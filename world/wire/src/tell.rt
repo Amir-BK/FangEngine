@@ -10,13 +10,14 @@ pub const SEED_MOST: u8 = 32;
 /// How many others one message has at most.
 pub const OTHERS_MOST: usize = 63;
 
-/// A client's own figure, to the bit: the client walks on from exactly here. The f64 and f32 of worldlib's Character as their bits.
+/// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
 #[derive(Clone, Copy)]
 pub struct Own {
     pub x: u64,
     pub y: u64,
     pub z: u64,
     pub road: u64,
+    pub depth: u64,
     pub yaw: u32,
     pub speed: u32,
     pub aside: u32,
@@ -56,6 +57,7 @@ fn put_own(out: &mut Vec<u8>, o: &Own)
     put_u64(out, o.y);
     put_u64(out, o.z);
     put_u64(out, o.road);
+    put_u64(out, o.depth);
     put_u32(out, o.yaw);
     put_u32(out, o.speed);
     put_u32(out, o.aside);
@@ -71,12 +73,13 @@ fn own(r: &mut Rest) -> Option<Own>
     let y = r.u64()?;
     let z = r.u64()?;
     let road = r.u64()?;
+    let depth = r.u64()?;
     let yaw = r.u32()?;
     let speed = r.u32()?;
     let aside = r.u32()?;
     let legs = r.u32()?;
     let state = r.u16()?;
-    Some(Own { x, y, z, road, yaw, speed, aside, legs, state })
+    Some(Own { x, y, z, road, depth, yaw, speed, aside, legs, state })
 }
 
 fn put_other(out: &mut Vec<u8>, o: &Other)

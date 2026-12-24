@@ -101,9 +101,9 @@ impl Dice {
             3 => return Tell::Left { who: self.u16() },
             _ => {
                 let (step, answered) = (self.u32(), self.u32());
-                let (x, y, z, road) = (self.next(), self.next(), self.next(), self.next());
+                let (x, y, z, road, depth) = (self.next(), self.next(), self.next(), self.next(), self.next());
                 let (yaw, speed, aside, legs, state) = (self.u32(), self.u32(), self.u32(), self.u32(), self.u16());
-                let own = Own { x, y, z, road, yaw, speed, aside, legs, state };
+                let own = Own { x, y, z, road, depth, yaw, speed, aside, legs, state };
                 let others = self.others();
                 return Tell::Now { step, answered, own, others };
             }

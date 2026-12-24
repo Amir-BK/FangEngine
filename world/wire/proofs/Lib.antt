@@ -7,7 +7,7 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use drop_left, elements, length-take_of_le, lengths, take-append-drop, take_left
 from Rattle.wire.crate.needs use
-    bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal, tell-others-each-init-goal, tell-others-each-preserved-goal,
+    bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal, tell-own-returns-clause-only-goal, tell-others-each-init-goal, tell-others-each-preserved-goal,
     tell-others-returns-clause-whole-goal, tell-others-returns-in_err-o-clause-whole-goal,
     tell-others-returns-then-not-done-clause-whole-goal
 from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
@@ -19,6 +19,19 @@ pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths
 
 pub bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole {𝓁} : bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal {𝓁}
 bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole known v fits is = grind (known.text-v.ensures.whole v [], append-nil v)
+
+pub tell-own-returns-clause-only {𝓁} : tell-own-returns-clause-only-goal {𝓁}
+tell-own-returns-clause-only known = grind only (append_assoc,
+    known.u64-x.ensures.only known.in_ok-x.field-0 known.in_ok-x.is,
+    known.u64-y.ensures.only known.in_ok-y.field-0 known.in_ok-y.is,
+    known.u64-z.ensures.only known.in_ok-z.field-0 known.in_ok-z.is,
+    known.u64-road.ensures.only known.in_ok-road.field-0 known.in_ok-road.is,
+    known.u64-depth.ensures.only known.in_ok-depth.field-0 known.in_ok-depth.is,
+    known.u32-yaw.ensures.only known.in_ok-yaw.field-0 known.in_ok-yaw.is,
+    known.u32-speed.ensures.only known.in_ok-speed.field-0 known.in_ok-speed.is,
+    known.u32-aside.ensures.only known.in_ok-aside.field-0 known.in_ok-aside.is,
+    known.u32-legs.ensures.only known.in_ok-legs.field-0 known.in_ok-legs.is,
+    known.u16-state.ensures.only known.in_ok-state.field-0 known.in_ok-state.is)
 
 pub tell-others-each-init {𝓁} : tell-others-each-init-goal {𝓁}
 tell-others-each-init known = (grind, grind, λ all fit long is. (all, grind, is, fit, long))

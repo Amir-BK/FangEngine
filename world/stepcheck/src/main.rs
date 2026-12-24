@@ -206,7 +206,7 @@ fn main() {
         at.x = x.to_bits();
         at.y = y.to_bits();
         settle(&mut t, &at);
-        if let Some(f) = walker::arrive(&t.many, &mut t.server, x, y, dice.below(65536) as u16, &mut t.near) {
+        if let Some(f) = walker::arrive(&t.many, &mut t.server, &at, dice.below(65536) as u16, &mut t.near) {
             tour(&mut t, f, &mut dice, 900, &mut walks);
             n += 1;
         }

@@ -16,11 +16,8 @@ pub struct Guest {
     unsent: Vec<u8>,
     /// Whether the socket did not take all of it the last time: then only news goes in, and no report until it has gone.
     pub behind: bool,
-    /// The guest's number, 0 until it has been let in.
+    /// The number of its player, 0 until it has been let in.
     pub who: u16,
-    pub name: Vec<u8>,
-    /// The number of its last input that has been used.
-    pub answered: u32,
     /// Steps that have gone by before it was let in.
     pub waited: u32,
     pub leaves: bool,
@@ -35,7 +32,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, name: Vec::new(), answered: 0, waited: 0, leaves: false }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, waited: 0, leaves: false }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.

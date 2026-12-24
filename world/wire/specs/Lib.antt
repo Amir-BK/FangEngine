@@ -26,13 +26,13 @@ ask_fits (Step seq _ _ held yaw pitch) = (seq < 4294967296) × (held < 65536) ×
 
 abbrev pub own_bytes : Own → List ℕ
 own_bytes o =
-  little_endian 8 o.x ++ little_endian 8 o.y ++ little_endian 8 o.z ++ little_endian 8 o.road ++ little_endian 4 o.yaw
-    ++ little_endian 4 o.speed ++ little_endian 4 o.aside ++ little_endian 4 o.legs ++ little_endian 2 o.state
+  little_endian 8 o.x ++ little_endian 8 o.y ++ little_endian 8 o.z ++ little_endian 8 o.road ++ little_endian 8 o.depth
+    ++ little_endian 4 o.yaw ++ little_endian 4 o.speed ++ little_endian 4 o.aside ++ little_endian 4 o.legs ++ little_endian 2 o.state
 
 abbrev pub own_fits : Own → Type 0
 own_fits o =
-  (o.x < 2 ^ 64) × (o.y < 2 ^ 64) × (o.z < 2 ^ 64) × (o.road < 2 ^ 64) × (o.yaw < 2 ^ 32) × (o.speed < 2 ^ 32)
-    × (o.aside < 2 ^ 32) × (o.legs < 2 ^ 32) × (o.state < 2 ^ 16)
+  (o.x < 2 ^ 64) × (o.y < 2 ^ 64) × (o.z < 2 ^ 64) × (o.road < 2 ^ 64) × (o.depth < 2 ^ 64) × (o.yaw < 2 ^ 32)
+    × (o.speed < 2 ^ 32) × (o.aside < 2 ^ 32) × (o.legs < 2 ^ 32) × (o.state < 2 ^ 16)
 
 abbrev pub other_bytes : Other → List ℕ
 other_bytes o =

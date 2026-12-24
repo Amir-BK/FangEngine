@@ -1,0 +1,286 @@
+//! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
+//! step itself are asked of worldlib (its walker.rs), which the clients walk with too.
+
+use crate::dice::Dice;
+use gate::pace::{Pace, SAVED_MOST};
+use worldlib::character::Character;
+use worldlib::obstacle::Obstacle;
+use worldlib::walker::{self, Feet, Press};
+use worldlib::world::World;
+
+/// Chunks (30 m) round everybody that are built ahead of them.
+const VIEW: i32 = 4;
+/// The most that is built ahead in a step: chunks, and houses' plans or rooms.
+const CHUNKS_A_STEP: i32 = 4;
+const ROOMS_A_STEP: i32 = 3;
+
+/// Inputs that wait for their step. When there are more, the client was cut off for a while: the oldest are let go, and it hears where it is.
+const WAITING_MOST: usize = 12;
+/// How many steps a figure stands on after its line has gone (15 s), before it is taken off the island.
+const STANDS_ON: u32 = 450;
+/// How many players are remembered after they have left.
+const KNOWN_MOST: usize = 512;
+
+/// How far from another player one arrives, in game units (3 cm): 60 to 150 m. Alone, up to 45 m from the landing.
+const NEAREST: u32 = 2000;
+const FARTHEST: u32 = 5000;
+const ROUND_HOME: u32 = 1500;
+/// One spot is tried round a place each step, this far from it at most, and after so many another place is thought of.
+const ROUND_PLACE: u32 = 400;
+const TRIES: u32 = 40;
+
+/// An input with its number.
+#[derive(Clone, Copy)]
+pub struct Asked {
+    pub seq: u32,
+    pub press: Press,
+}
+
+#[derive(Drop)]
+pub struct Player {
+    pub who: u16,
+    /// The SHA-256 of its key. The key itself is not kept.
+    pub hash: Vec<u8>,
+    pub name: Vec<u8>,
+    /// On the island, or only remembered.
+    pub here: bool,
+    /// It has a spot to stand on; until then `feet` is the place that a spot is looked for at.
+    pub placed: bool,
+    pub feet: Feet,
+    /// The number of the last input that is in `feet`.
+    pub answered: u32,
+    /// Steps since its line went, 0 while it has one.
+    pub alone: u32,
+    waiting: Vec<Asked>,
+    pace: Pace,
+    tries: u32,
+}
+
+impl Player {
+    #[unconfined]
+    pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>) -> Player {
+        Player { who, hash, name, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
+    }
+
+    /// Its player is there (again), with a new line: what the old one still had to say is void.
+    pub fn joins(&mut self) {
+        self.here = true;
+        self.alone = 0;
+        self.answered = 0;
+        self.waiting.clear();
+    }
+
+    /// An input has come.
+    pub fn ask(&mut self, a: Asked) {
+        if !self.placed {
+            self.answered = a.seq;
+            return;
+        }
+        if self.waiting.len() >= WAITING_MOST {
+            while self.waiting.len() > SAVED_MOST as usize {
+                let old = self.waiting.remove(0);
+                self.answered = old.seq;
+            }
+        }
+        self.waiting.push(a);
+    }
+}
+
+#[derive(Drop)]
+pub struct Island {
+    world: World,
+    body: Character,
+    near: Vec<Obstacle>,
+    /// Where the first player comes to.
+    home: Feet,
+    /// The world in a number: a client whose own is another has other walls.
+    pub stamp: u32,
+    pub players: Vec<Player>,
+}
+
+/// Where a player is in a list, by its number.
+pub fn index_of(players: &[Player], who: u16) -> Option<usize>
+    ensures { (i : ℕ) → result ≡ Some i → i < length players.now }
+{
+    let mut i = 0;
+    while i < players.len() {
+        if players[i].who == who {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+impl Island {
+    /// Takes a few seconds: the roads and rivers of the whole island are laid.
+    #[unconfined]
+    pub fn new(seed: &str) -> Island {
+        let mut world = World::for_many(seed, VIEW);
+        world.pictures = false;
+        walker::dress(&mut world);
+        let stamp = walker::stamp(&mut world);
+        let home = walker::home(&world);
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, players: Vec::new() }
+    }
+
+    /// How many are on it.
+    pub fn count(&self) -> usize {
+        let mut n: usize = 0;
+        for p in self.players.iter() {
+            if p.here {
+                n = n.saturating_add(1);
+            }
+        }
+        n
+    }
+
+    /// Chunks that are there now.
+    pub fn chunks(&self) -> u32 {
+        self.world.live
+    }
+
+    /// A number that no player has, 0 if there is none.
+    pub fn free_number(&self) -> u16 {
+        let mut n: u16 = 1;
+        while n < 65535 {
+            if index_of(&self.players, n).is_none() {
+                return n;
+            }
+            n += 1;
+        }
+        0
+    }
+
+    /// Somebody who has not been here before.
+    pub fn add(&mut self, p: Player) {
+        if self.players.len() >= KNOWN_MOST {
+            let mut i = 0;
+            while i < self.players.len() {
+                if !self.players[i].here {
+                    let _ = self.players.remove(i);
+                    break;
+                }
+                i += 1;
+            }
+        }
+        self.players.push(p);
+    }
+
+    /// A place to look for a spot at: near one of the others, or round the landing.
+    #[unconfined]
+    fn somewhere(&self, who: u16, dice: &mut Dice) -> Feet {
+        let mut others: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < self.players.len() {
+            let p = &self.players[i];
+            if p.here && p.placed && p.who != who {
+                others.push(i);
+            }
+            i += 1;
+        }
+        if others.len() > 0 && others.len() <= 4294967295 {
+            let k = dice.below(others.len() as u32) as usize;
+            if k < others.len() && others[k] < self.players.len() {
+                let (east, south) = dice.ring(walker::MIDST, NEAREST, FARTHEST);
+                return walker::beside(&self.players[others[k]].feet, east, south);
+            }
+        }
+        let (east, south) = dice.ring(walker::MIDST, 0, ROUND_HOME);
+        walker::beside(&self.home, east, south)
+    }
+
+    /// Looks for a spot for the player at `at`, who has none yet: first the ground round the place is built, then one spot a step is tried.
+    #[unconfined]
+    fn arrive(&mut self, at: usize, dice: &mut Dice) {
+        if at >= self.players.len() {
+            return;
+        }
+        if self.players[at].tries == 0 {
+            let place = self.somewhere(self.players[at].who, dice);
+            if at < self.players.len() {
+                self.players[at].feet = place;
+                self.players[at].tries = 1;
+            }
+            return;
+        }
+        let place = self.players[at].feet;
+        let c = place.chunk();
+        if !self.world.settled(c[0], c[1], 1) {
+            return;
+        }
+        let (east, south) = dice.ring(walker::MIDST, 0, ROUND_PLACE);
+        let yaw = (dice.below(65536) % 65536) as u16;
+        let spot = walker::arrive(&self.world, &mut self.body, &walker::beside(&place, east, south), yaw, &mut self.near);
+        if at < self.players.len() {
+            let p = &mut self.players[at];
+            match spot {
+                Some(feet) => {
+                    p.feet = feet;
+                    p.placed = true;
+                }
+                None => p.tries = if p.tries >= TRIES { 0 } else { p.tries + 1 },
+            }
+        }
+    }
+
+    /// The figure of the player at `at` takes the steps it may.
+    #[unconfined]
+    fn walk(&mut self, at: usize) {
+        if at >= self.players.len() {
+            return;
+        }
+        self.players[at].pace.tick();
+        while at < self.players.len() && self.players[at].waiting.len() > 0 {
+            if !self.players[at].pace.take() {
+                break;
+            }
+            let a = self.players[at].waiting.remove(0);
+            let mut feet = self.players[at].feet;
+            let c = feet.chunk();
+            let _ = self.world.settle(c[0], c[1], walker::NEAR);
+            let _ = walker::walk(&self.world, &mut self.body, &mut feet, &a.press, &mut self.near);
+            if at < self.players.len() {
+                self.players[at].feet = feet;
+                self.players[at].answered = a.seq;
+            }
+        }
+    }
+
+    /// One step of the island. Returns the numbers of those who are gone from it now.
+    #[unconfined]
+    pub fn step(&mut self, dice: &mut Dice) -> Vec<u16> {
+        let mut gone: Vec<u16> = Vec::new();
+        for p in self.players.iter_mut() {
+            if p.here && p.alone > 0 {
+                p.alone = p.alone.saturating_add(1);
+                if p.alone > STANDS_ON || !p.placed {
+                    p.here = false;
+                    p.alone = 0;
+                    gone.push(p.who);
+                }
+            }
+        }
+        let mut eyes: Vec<[i32; 2]> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && (p.placed || p.tries > 0) {
+                eyes.push(p.feet.chunk());
+            }
+        }
+        self.world.set_eyes(&eyes);
+        let _ = self.world.stream_many(0, CHUNKS_A_STEP);
+        self.world.prefetch_house_many(ROOMS_A_STEP);
+        let mut at = 0;
+        while at < self.players.len() {
+            if self.players[at].here {
+                if self.players[at].placed {
+                    self.walk(at);
+                } else {
+                    self.arrive(at, dice);
+                }
+            }
+            at += 1;
+        }
+        gone
+    }
+}

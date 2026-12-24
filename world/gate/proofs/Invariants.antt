@@ -1,10 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.gate.specs use begun
 from RattleGenerated.Prelude use ℕ, length, ⊤, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ◌%◌, ◌*◌
 from Rattle.gate.crate.given use
     digest-base64-given, digest-padded-given, digest-sha1-given, digest-sha256-given, digest-stir1-given, digest-stir256-given,
-    frames-unmask-given, greeting-end_of-given, greeting-field-given, greeting-is_at-given, greeting-last_of-given
+    frames-unmask-given, greeting-end_of-given, greeting-field-given, greeting-is_at-given, greeting-last_of-given, pace-granted-given
 
 abbrev pub digest-padded {𝓁} : digest-padded-given {𝓁, _}
 digest-padded = record {
@@ -86,4 +87,9 @@ greeting-field = record {
   value-measure = λ now. length now.bytes - now.to;
   behind = λ now. (now.from ≤ now.to) × (now.to ≤ length now.bytes.now);
   behind-measure = λ now. now.to;
+}
+
+abbrev pub pace-granted {𝓁} : pace-granted-given {𝓁, _}
+pace-granted = record {
+  loop-ask = λ now. (now.got + now.pace.saved + begun now.ask-iterator ≤ begun now.asks.now + 3) × (length now.asks.now ≤ 4294967295);
 }

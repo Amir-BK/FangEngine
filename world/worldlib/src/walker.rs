@@ -247,9 +247,10 @@ pub fn dress(world: &mut World) {
     world.set_houses(true);
 }
 
-// Can a figure be put at (x, y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.
+// Can a figure be put at a place (its x and y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.
 // The chunks round it have to be settled.
-pub fn arrive(world: &World, body: &mut Character, x: f64, y: f64, yaw: u16, near: &mut Vec<Obstacle>) -> Option<Feet> {
+pub fn arrive(world: &World, body: &mut Character, at: &Feet, yaw: u16, near: &mut Vec<Obstacle>) -> Option<Feet> {
+    let [x, y, _] = at.place();
     if !world.settled((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1) {
         return None;
     }
@@ -277,6 +278,28 @@ pub fn arrive(world: &World, body: &mut Character, x: f64, y: f64, yaw: u16, nea
     } else {
         None
     }
+}
+
+// The place `east` and `south` of another in game units, both less MIDST, so that MIDST is right there; standing, and looking the same way.
+// Only its x and y count: `arrive` says whether one can stand there.
+pub const MIDST: u32 = 5000;
+
+pub fn beside(by: &Feet, east: u32, south: u32) -> Feet {
+    let p = by.place();
+    let mut f = Feet::nowhere();
+    f.x = (p[0] + (east as f64) - (MIDST as f64)).to_bits();
+    f.y = (p[1] + (south as f64) - (MIDST as f64)).to_bits();
+    f.yaw = by.yaw;
+    f
+}
+
+// The landing as a place.
+pub fn home(world: &World) -> Feet {
+    let (x, y) = landing(world);
+    let mut f = Feet::nowhere();
+    f.x = x.to_bits();
+    f.y = y.to_bits();
+    f
 }
 
 // Where the first player comes to: the edge, towards the sea, of the village or hamlet that is nearest to the coast.
