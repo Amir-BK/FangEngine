@@ -93,7 +93,7 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
 }
 
 // What a car can knock down, as removals.
-const BREAKS: [u8; 9] = [edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
+const BREAKS: [u8; 10] = [edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
 const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
 pub struct World {

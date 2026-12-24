@@ -192,6 +192,13 @@ pub fn hits_obstacle(car: &CarState, o: &Obstacle) -> bool {
 // Ours: does a car at this speed go through it? Fences, hedges and benches, and posts no higher than a street sign.
 pub const SMASH_FROM: f64 = 170.0; // game units a second
 pub const SMASH_KEEPS: f64 = 0.86; // of its speed, after each
+// A street lamp: a post as thin as a sign's, but higher. It takes a faster car.
+pub const LAMP_FROM: f64 = 250.0;
+pub fn is_lamp(o: &Obstacle) -> bool {
+    let high = o.top - o.z0;
+    o.kind == KIND_POLE && o.hu < 5.5 && high > 160.0 && high < 180.0
+}
+
 pub fn breaks(o: &Obstacle) -> bool {
     let high = o.top - o.z0;
     if o.kind == KIND_FENCE { high < 75.0 } else { o.kind == KIND_POLE && o.hu < 11.5 && high < 100.0 }

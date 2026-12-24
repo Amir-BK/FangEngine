@@ -104,6 +104,7 @@ pub fn run(c: &mut Check) {
     horde_is_due(c);
     opening(c);
     brute(c);
+    siren(c);
     story(c);
 
     // a cry carries to one that has not seen the player
@@ -183,6 +184,43 @@ fn horde_is_due(c: &mut Check) {
 }
 
 // The second band has a brute with it: it comes on, nobody shoves it over, and it leaves a gun.
+// Q in a police car: the siren, a crowd within seconds, silence on foot; and ten kills in a row are worth a crate.
+fn siren(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
+    survival_mut(&mut g).director.opened = true;
+    survival_mut(&mut g).drops.wait = 1.0e9;
+    let (x, y) = (g.ch.x, g.ch.y);
+    let mut crowd = [0, 0];
+    let mut wails = [0, 0];
+    for turn in 0..2 {
+        if let Some(cars) = g.cars.as_mut() {
+            // a sedan has none
+            cars.put_driven(&g.world, x, y, 0.0, if turn == 0 { 0 } else { worldlib::carmodel::POLICE }, 0);
+        }
+        survival_mut(&mut g).foes.list.clear();
+        frame(&mut g, &input(0, 0));
+        frame(&mut g, &input(fang::host::KEY_Q, 0));
+        for _f in 0..((14.0 / DT) as usize) {
+            survival_mut(&mut g).needs.health = 90.0;
+            frame(&mut g, &input(0, 0));
+            wails[turn] += seen(&g, EventKind::Siren);
+            crowd[turn] = crowd[turn].max(survival(&g).foes.list.iter().filter(|z| z.mind == Mind::Hunt || z.mind == Mind::Chase).count());
+        }
+    }
+    println!("      after 14 s in a sedan {} are coming, with the siren of a police car {}; wails {:?}", crowd[0], crowd[1], wails);
+    c.line(wails[0] == 0 && wails[1] >= 5 && crowd[1] >= 14, "a police car's siren calls a crowd");
+    let s = survival_mut(&mut g);
+    s.kills += 10;
+    frame(&mut g, &input(0, 0));
+    c.line(seen(&g, EventKind::Reward) == 1 && !survival(&g).crate_free(), "ten kills in a row bring a crate");
+    if let Some(cars) = g.cars.as_mut() {
+        cars.driven = None;
+    }
+    frame(&mut g, &input(0, 0));
+    c.line(!survival(&g).siren, "out of the car it is off");
+}
+
 fn brute(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).director.on = true;

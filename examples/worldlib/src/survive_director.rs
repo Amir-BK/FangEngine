@@ -33,6 +33,11 @@ const ARC: f64 = 0.35; // radians to either side of its direction, and as much m
 const MOST: usize = 7; // in one band,
 const MOST_AT_NIGHT: usize = 3; // which has its pack
 const CAR_WAIT: f64 = 0.5; // times the wait, for a driver
+const SIREN_WAIT: f64 = 0.2; // and for one with the siren on,
+const SIREN_BAND: usize = 10; // who gets so many more,
+const SIREN_MOST: usize = 24; // up to this,
+const SIREN_BUSY: usize = 8; // and does not wait until the last ones are gone,
+const SIREN_SIDE: f64 = 1.0; // radians: half of them come from the sides
 const CAR_AFTER: f64 = 400.0; // who is on wheels has got away from those farther off
 const CAR_FROM: f64 = 1400.0; // a driver's band stands this far ahead,
 const CAR_SPREAD: f64 = 800.0; // or up to this much farther
@@ -149,12 +154,12 @@ impl Survival {
         }
         let due = self.director.called || (nights_own && self.director.dark >= HORDE_DUE && hunted <= HORDE_BUSY);
         self.director.called = false;
-        if hunted > 0 && !due {
+        if hunted > (if self.siren { SIREN_BUSY } else { 0 }) && !due {
             self.director.calm = 0.0;
             return;
         }
         self.director.calm += if self.player.indoors { s.dt * INDOOR_CALM } else { s.dt };
-        let sooner = if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
+        let sooner = if self.siren { SIREN_WAIT } else if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
         if !due && self.director.calm < self.director.wait * sooner {
             return;
         }
@@ -308,7 +313,8 @@ impl Survival {
     // One walker first; then more with every band, with a gun or a club in hand, and with the days.
     fn band_size(&self, driving: bool) -> usize {
         if driving {
-            return (CAR_BAND + self.director.bands as usize + (self.kills / 5) as usize).min(CAR_MOST);
+            let band = (CAR_BAND + self.director.bands as usize + (self.kills / 5) as usize).min(CAR_MOST);
+            return if self.siren { (band + SIREN_BAND).min(SIREN_MOST) } else { band };
         }
         if self.director.bands == 0 {
             return 1;
@@ -343,8 +349,10 @@ impl Survival {
             self.director.turned = 0.0;
         }
         let mut found = false;
-        for _try in 0..TRIES {
+        for k in 0..TRIES {
             let turn = (self.director.rng.next_f32() as f64 * 2.0 - 1.0) * ARC * (1.0 + self.director.turned);
+            // a siren calls them out of the side streets too
+            let turn = if self.siren && k % 2 == 1 { if turn > 0.0 { SIREN_SIDE + turn } else { turn - SIREN_SIDE } } else { turn };
             let roll = self.director.rng.next_f32() as f64;
             let far = if self.director.horde && !driving { HORDE_FROM + HORDE_SPREAD * roll } else if driving { CAR_FROM + CAR_SPREAD * roll } else { FROM + SPREAD * roll };
             let angle = (self.director.angle + turn) as f32;

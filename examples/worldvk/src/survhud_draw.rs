@@ -61,6 +61,14 @@ impl SurvHud {
             crate_line(gpu, game, s, &l);
             self.line(gpu, s, &l);
             self.killed(gpu, &l);
+            if s.police {
+                let y = l.h - (PROMPT * l.u) as i32;
+                if s.siren {
+                    word(gpu, &l, l.w / 2, y, "the siren calls them all", RED, 1.0);
+                } else {
+                    prompt(gpu, y, l.u, "Q", "siren");
+                }
+            }
             return;
         }
         self.edges(gpu, game, s, &l);
@@ -86,15 +94,16 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "searching", GREY, 1.0);
         } else if let Some(done) = s.bar_progress() {
             strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
-            word(gpu, &l, l.w / 2, base - 7 * l.text, "barring the door", GREY, 1.0);
+            word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
+            let front = s.door.map(|u| u.front).unwrap_or(false);
             if p == "Doorway blocked" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.own).unwrap_or(false) { "step out of the doorway to shut it" } else { "somebody stands in the doorway" }, GREY, 1.0);
             } else {
-                prompt(gpu, base, l.u, "E", &p);
+                prompt(gpu, base, l.u, "E", &if front { p.replace(" door", " front door") } else { p });
             }
             if s.bar_prompt() {
-                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { "shut and bar it" } else { "bar the door" });
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if s.door.map(|u| u.open).unwrap_or(false) { "shut and bar it" } else if s.door.map(|u| u.worn).unwrap_or(false) { "nail it up again" } else if front { "bar the front door" } else { "bar the door" });
             }
         }
         if s.beset && s.needs.stamina >= 22.0 {
@@ -107,17 +116,14 @@ impl SurvHud {
             let red = s.door_left < 0.35;
             let mut told = "the door ".to_string();
             let (dx, dy, dz) = (s.door_at.0 - s.player.x, s.door_at.1 - s.player.y, s.door_at.2 - s.player.z);
-            told.push_str(if dz > 60.0 {
-                "upstairs"
-            } else if dz < -60.0 {
-                "downstairs"
-            } else {
-                match side_of(game.cam.yaw, dx, dy) {
-                    0 => "ahead",
-                    1 => "behind you",
-                    2 => "to the left",
-                    _ => "to the right",
-                }
+            if dz.abs() > 60.0 {
+                told.push_str(if dz > 0.0 { "upstairs, " } else { "downstairs, " });
+            }
+            told.push_str(match side_of(game.cam.yaw, dx, dy) {
+                0 => "ahead",
+                1 => "behind you",
+                2 => "to the left",
+                _ => "to the right",
             });
             told.push_str(if gone { " is down" } else { " holds" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
@@ -239,7 +245,7 @@ impl SurvHud {
             // under the cross-hair: what the last kill was, and how many one after the other
             let a = (self.kill * 2.0).min(1.0);
             let y = cy + (34.0 * l.u) as i32;
-            let what = if self.head { "Headshot" } else { "Killed" };
+            let what = if self.road { "Road kill" } else if self.head { "Headshot" } else { "Killed" };
             word(gpu, l, cx, y, what, if self.head { RED } else { WHITE }, a);
             if self.streak > 1 {
                 let big = size(24.0 * l.u).max(l.text + 1);

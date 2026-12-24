@@ -47,6 +47,7 @@ const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
 const THROUGH: f32 = 0.36; // so wide round it what is before it is seen through,
 const THROUGH_CAR: f32 = 0.95; // and to a car
+const BAR_UP: f32 = 0.63; // the light bar over the road
 const TORCH_UP: f32 = 0.44; // the torch over the player's feet and ahead of the player, renderer units
 const TORCH_AHEAD: f32 = 0.10;
 const LABEL_SECONDS: f32 = 3.0; // the time is shown this long after a step
@@ -446,12 +447,35 @@ impl Daylight {
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, street);
         self.block[35] = count as f32;
+        if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
+            self.flash(game, camera_at);
+        }
 
         env.light_dir = light_direction(h);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
         env.sky_top = finished(k[5], k[6], k[7], exposure);
         env.sun_glow *= 1.0 - night;
         gpu.look_day(Some(&self.block))
+    }
+
+    // The light bar of a police car whose siren is on: red and blue by turns.
+    fn flash(&mut self, game: &Game, eye: Vec3) {
+        let d = match game.cars.as_ref().and_then(|c| c.driven) {
+            Some(d) => d,
+            None => return,
+        };
+        let s = match &game.survival {
+            Some(s) => s,
+            None => return,
+        };
+        let a = d.state.angle as f32;
+        let red = (s.seconds * 5.0) as u32 % 2 == 0;
+        let side = if red { 0.11 } else { -0.11 };
+        let at = Vec3::new(((d.state.x - game.ox) * 0.01) as f32 - sin(a) * side, (d.z * 0.01) as f32 + BAR_UP, ((d.state.y - game.oy) * 0.01) as f32 + cos(a) * side);
+        let to = at - eye;
+        let far = to.length_sq().sqrt().max(0.1);
+        let col = if red { Color::rgb(255, 40, 30) } else { Color::rgb(50, 90, 255) };
+        point(&mut self.extra, at - to * (0.4 / far), to * (1.0 / far), 0.055, col);
     }
 
     // The lamps of the loaded chunks: the nearest into the block, the far ones as points of light in `extra`, porch lanterns near by.
@@ -500,7 +524,7 @@ impl Daylight {
                     if grown > 0.0 {
                         // about a pixel and a half across at any distance, so that a town far off still twinkles
                         let half = far * if porch { 0.0011 } else { 0.0021 } * grown;
-                        point(&mut self.extra, at - to * (0.25 / far), to * (1.0 / far), half);
+                        point(&mut self.extra, at - to * (0.25 / far), to * (1.0 / far), half, Color::rgb(255, 233, 176));
                     }
                 }
             }
@@ -524,12 +548,11 @@ impl Daylight {
 }
 
 // A small diamond facing the eye (`look` is from the eye to it).
-fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32) {
+fn point(b: &mut Batch, at: Vec3, look: Vec3, half: f32, col: Color) {
     let side = look.cross(Vec3::new(0.0, 1.0, 0.0));
     let side = if side.length_sq() > 1.0e-6 { side.normalized() } else { Vec3::new(1.0, 0.0, 0.0) };
     let up = side.cross(look);
     b.mat = MAT_LAMP | MAT_LIT;
-    let col = Color::rgb(255, 233, 176);
     quad_pts(b, at - side * half, at - up * half, at + side * half, at + up * half, at + look, col);
 }
 

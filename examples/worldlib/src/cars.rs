@@ -141,6 +141,7 @@ pub struct Smashed {
     pub uy: f64,
     pub long: f64,
     pub green: bool, // a hedge or a shrub
+    pub metal: bool, // a street lamp
 }
 
 pub struct Cars {
@@ -717,10 +718,11 @@ impl Cars {
         let mut at: Vec<(f64, f64)> = Vec::new();
         for i in 0..self.scratch.len() {
             let o = self.scratch[i];
-            if cardrive::breaks(&o) && cardrive::hits_obstacle(&next, &o) {
+            let lamp = cardrive::is_lamp(&o) && (push || car.speed.abs() > cardrive::LAMP_FROM);
+            if (cardrive::breaks(&o) || lamp) && cardrive::hits_obstacle(&next, &o) {
                 at.push((o.x, o.y));
                 let round = !o.is_box();
-                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0 });
+                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
             }
         }
         if at.is_empty() {

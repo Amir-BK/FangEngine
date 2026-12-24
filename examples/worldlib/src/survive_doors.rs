@@ -42,7 +42,9 @@ pub struct DoorUse {
     pub occupied: bool, // somebody is in the way of shutting it,
     pub own: bool,      // the player
     pub barred: bool,   // bars hold it: E takes them off
+    pub front: bool,    // the front door of the house
     pub bare: bool,     // it is shut and may be barred
+    pub worn: bool,     // its bars were struck, and there are boards to mend them
 }
 
 // Is a disc of radius r at (a, f), feet at z, in the box?
@@ -102,7 +104,7 @@ impl Survival {
                             continue;
                         }
                         near = s;
-                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, barred: d.hp > world.doors.full, bare: !d.barred });
+                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, barred: d.hp > world.doors.full, bare: !d.barred, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
                     }
                 }
             }
@@ -221,7 +223,7 @@ impl Survival {
         self.door_told = (self.door_told - dt).max(0.0);
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
         let here = match &self.door {
-            Some(u) if u.bare && !u.open && self.player.indoors && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
+            Some(u) if (u.bare || u.worn) && !u.open && self.player.indoors && !struck && !self.ui_open() && self.loot.search.is_none() => Some(u.at),
             _ => None,
         };
         let (px, py) = (self.player.x, self.player.y);
@@ -245,7 +247,11 @@ impl Survival {
                     self.event(EventKind::Barred, x, y, z, 1.0);
                 }
                 if done >= door::BAR_SECONDS {
-                    world.bar_door(at, door::BARS);
+                    if world.door_barred(at) {
+                        world.mend_door(at, door::MEND, door::BARS, door::MENDS);
+                    } else {
+                        world.bar_door(at, door::BARS);
+                    }
                     self.barring = None;
                 } else {
                     self.barring = Some(Barring { at: at, x: b.x, y: b.y, done: done });
@@ -267,7 +273,7 @@ impl Survival {
     // Would B bar the door in front of the player?
     pub fn bar_prompt(&self) -> bool {
         match &self.door {
-            Some(u) => u.bare && !u.occupied && self.player.indoors && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
+            Some(u) => (u.bare || u.worn) && !u.occupied && self.player.indoors && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
             None => false,
         }
     }
@@ -282,9 +288,13 @@ impl Survival {
             if near {
                 // the screen tells how long the one just struck will hold
                 let whole = world.doors.full + if world.door_barred(at) { door::BARS } else { 0.0 };
-                self.door_left = (world.door_hp(at).max(0.0) / whole).min(1.0);
-                self.door_told = 3.0;
-                self.door_at = (x, y, z);
+                let left = (world.door_hp(at).max(0.0) / whole).min(1.0);
+                // of several the weakest, and one that is down for as long as it is told
+                if self.door_told <= 0.0 || self.door_at == (x, y, z) || left < self.door_left {
+                    self.door_left = left;
+                    self.door_told = 3.0;
+                    self.door_at = (x, y, z);
+                }
             }
             self.event(EventKind::DoorHit, x, y, z, damage);
             self.foes.noise(x, y, z, door::THUD);

@@ -14,7 +14,7 @@ use worldlib::survive::EventKind;
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
 // A car at speed goes through a fence, which is gone for good, also when its chunk is made again; the other cars of the street stay.
-fn smashing(c: &mut Check) {
+fn smashing(c: &mut Check, lamp: bool) {
     let mut g = new_game();
     g.world.set_rich(true); // the towns have no fences without it
     for _n in 0..120 {
@@ -27,11 +27,11 @@ fn smashing(c: &mut Check) {
         for k in 0..g.world.slots[i].obs.len() {
             let o = g.world.slots[i].obs[k];
             let d = (o.x - g.ch.x) * (o.x - g.ch.x) + (o.y - g.ch.y) * (o.y - g.ch.y);
-            if o.kind != worldlib::obstacle::KIND_FENCE || o.hu < 35.0 || d >= best {
+            if d >= best || (lamp && !worldlib::cardrive::is_lamp(&o)) || (!lamp && (o.kind != worldlib::obstacle::KIND_FENCE || o.hu < 35.0)) {
                 continue;
             }
             for side in [1.0, -1.0] {
-                let (nx, ny) = (o.uy * side, -o.ux * side);
+                let (nx, ny) = if lamp { (side, 0.0) } else { (o.uy * side, -o.ux * side) };
                 let at = |far: f64| worldlib::cardrive::CarState { x: o.x + nx * far, y: o.y + ny * far, angle: fang::math::atan2(-ny as f32, -nx as f32) as f64, speed: 0.0, steer: 0.0 };
                 let mut scratch = Vec::new();
                 if d < best && !worldlib::cardrive::blocked(&at(240.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(170.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(108.0), &g.world, None, &mut scratch) {
@@ -57,7 +57,7 @@ fn smashing(c: &mut Check) {
     let there = |g: &worldlib::game::Game| -> bool {
         let mut out = Vec::new();
         g.world.obstacles_near(o.x, o.y, 5.0, &mut out);
-        out.iter().any(|q| q.kind == worldlib::obstacle::KIND_FENCE && (q.x - o.x).abs() < 0.01 && (q.y - o.y).abs() < 0.01)
+        out.iter().any(|q| q.kind == o.kind && (q.x - o.x).abs() < 0.01 && (q.y - o.y).abs() < 0.01)
     };
     let before = there(&g);
     let mut smashed = 0;
@@ -75,8 +75,8 @@ fn smashing(c: &mut Check) {
         }
     }
     let gone = !there(&g);
-    println!("      a fence {:.0} units off: {} things broken, {} pieces, speed after {:.0}, the slowest frame {:.1} ms", best.sqrt(), smashed, bits, speed, slowest);
-    c.line(before && smashed > 0 && bits >= 7 && gone && speed > 200.0, "a car goes through a fence");
+    println!("      a {} {:.0} units off: {} things broken, {} pieces, speed after {:.0}, the slowest frame {:.1} ms", if lamp { "street lamp" } else { "fence" }, best.sqrt(), smashed, bits, speed, slowest);
+    c.line(before && smashed > 0 && bits >= 7 && gone && speed > 200.0, if lamp { "a fast car knocks a street lamp down" } else { "a car goes through a fence" });
     // the chunk is made anew when the player comes back
     let (x, y) = (g.ch.x, g.ch.y);
     g.teleport(x + 9000.0, y, 0.0);
@@ -356,7 +356,8 @@ pub fn run(c: &mut Check) {
 
     supplies(c);
     haunted(c);
-    smashing(c);
+    smashing(c, false);
+    smashing(c, true);
     shoving(c);
     stuck(c);
 

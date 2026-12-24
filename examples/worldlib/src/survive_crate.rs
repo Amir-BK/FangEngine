@@ -120,6 +120,14 @@ impl Survival {
         self.send_crate(world);
     }
 
+    // Is there none on its way or unopened?
+    pub fn crate_free(&self) -> bool {
+        match self.drops.lying {
+            Some(c) => c.open,
+            None => true,
+        }
+    }
+
     // Sends one down now, if a place is found; else it is tried again soon.
     pub fn send_crate(&mut self, world: &World) -> bool {
         self.drops.wait = 0.3;

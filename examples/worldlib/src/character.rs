@@ -445,6 +445,8 @@ const AIM_PIVOT: f32 = 46.0;
 pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
+const OVER_CAR: f64 = 45.0; // game units the camera goes up to look over a car
+const OVER_FROM: f32 = 0.6; // when the car leaves less than this of the boom
 const CAR_GAP: f64 = 10.0; // and between it and a parked car (a police car's lights stand above the box it collides as)
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
 // goes in. The camera then stands about 58 above the floor, under the lowest ceiling (71).
@@ -476,6 +478,7 @@ pub struct Boom {
     pub inside: f32, // 0 outdoors, 1 with the indoor pose
     pub side: f32,   // the share of the right offset in use: less where a wall or a door post is in the way of the full one
     pub close: bool, // the camera is about to be in the figure: do not draw it
+    pub over: f32,   // how far it is lifted to look over a car, 0 to 1
     pub door: f32,   // as t, for an outer door the camera has to come in through: eased, not snapped
 }
 
@@ -533,7 +536,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, door: 1.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -652,8 +655,21 @@ impl Boom {
             }
             reach = reach.min(self.door);
         }
+        let mut lifted = 0.0; // of the camera at the boom's full length
         if world.collide {
-            let clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            let mut clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            // a car right behind the player: from over its roof, if there is room
+            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
+            let goal = if lift { 1.0 } else { 0.0 };
+            self.over = if snap { goal } else { self.over + (goal - self.over) * (6.0 * dt).min(1.0) };
+            if self.over < 0.01 {
+                self.over = 0.0;
+            }
+            if self.over > 0.0 {
+                // on the way up or down it is still kept out of the car
+                clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
+                lifted = OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64);
+            }
             if clear < reach {
                 reach = clear;
                 self.t = clear;
@@ -662,7 +678,7 @@ impl Boom {
         let t = reach as f64;
         let x = px + (cx - px) * t;
         let y = py + (cy - py) * t;
-        let mut alt = pa + (ca - pa) * t;
+        let mut alt = pa + (ca + lifted - pa) * t;
         let g = world.footing(x, y).max(WATER_Y);
         if alt < g + CLEARANCE {
             alt = g + CLEARANCE;

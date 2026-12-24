@@ -137,6 +137,8 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::CrateLanded => "crate landed",
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
+        EventKind::Siren => "siren",
+        EventKind::Reward => "reward",
         EventKind::Horde => "horde",
         EventKind::Brute => "brute",
         EventKind::BruteDown => "brute down",
@@ -211,6 +213,10 @@ impl Once {
         let mut k = 0;
         while k < self.rings.len() {
             let r = &mut self.rings[k];
+            if r.patch == "siren" {
+                r.x = s.player.x; // it rides along
+                r.y = s.player.y;
+            }
             if loaded && r.until == Until::ReloadStops {
                 r.until = Until::Over; // it went through
             }
@@ -410,7 +416,10 @@ impl Once {
             EventKind::Brute => {
                 self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
             }
-            EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Siren => {
+                self.ring(game, "siren", "wail", chest, 14.0, 0.8);
+            }
+            EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Creak => {
                 let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
                 self.rings[i].inside = None;

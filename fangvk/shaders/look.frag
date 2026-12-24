@@ -168,7 +168,9 @@ void main() {
         float t = dot(v_rel, q) / max(far, 1.0e-3);
         if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : day.who.w)) {
             float off = length(v_rel - q * (t / max(far, 1.0e-3)));
-            float gone = 0.9 * (1.0 - smoothstep(0.7, 1.0, off * far / (t * day.who.w)));
+            // a wall that runs along the view beside the player hides nobody: only what faces the camera goes
+            float faces = abs(dot(normalize(cross(dy, dx)), view));
+            float gone = 0.9 * (1.0 - smoothstep(0.7, 1.0, off * far / (t * day.who.w))) * smoothstep(0.4, 0.6, faces);
             ivec2 d = ivec2(gl_FragCoord.xy) & 3;
             int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
             if (gone * 16.0 > float(b) + 0.5) {

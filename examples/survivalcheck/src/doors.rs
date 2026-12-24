@@ -296,6 +296,28 @@ fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
     quiet(g, 0, 1);
     let d = house(g, at).doors[at.n];
     c.line(d.hp == door::HP && d.barred && !survival(g).bar_prompt(), "bars that have been struck cannot be used again");
+    g.world.reset_doors();
+    stand_in(g, spec);
+    let at = match front(g, spec) {
+        Some(a) => a,
+        None => return,
+    };
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    let mut worn = true;
+    let mut held = Vec::new();
+    for _n in 0..4 {
+        g.world.hit_door(at, 5.0);
+        quiet(g, 0, 1);
+        worn = worn && (survival(g).bar_prompt() || held.len() == 3);
+        quiet(g, KEY_B, 1);
+        quiet(g, 0, 130);
+        held.push(house(g, at).doors[at.n].hp);
+    }
+    println!("      a barred door struck for 5 and nailed up again, four times: {:?}", held);
+    let whole = door::HP + door::BARS;
+    c.line(worn && held == [whole - 1.0, whole - 2.0, whole - 3.0, whole - 8.0], "B nails a struck door up again, three times");
+    g.world.reset_doors();
 }
 
 // A walker outside, the player in the hall behind the shut front door.

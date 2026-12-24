@@ -37,6 +37,11 @@ pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots
 pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
 const MAX_DT: f64 = 0.1;
 pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
+const STREAK_DRIVING: f64 = 9.0; // and at the wheel
+const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
+const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
+const SIREN_HEARD: f64 = 2600.0;
 const WIND_EVERY: u32 = 3;
 const WIND_HEALTH: f64 = 8.0;
 const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
@@ -67,6 +72,8 @@ pub enum EventKind {
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other
     Creak,        // somebody shifts his feet in the house
+    Siren,        // one wail of the police car's
+    Reward,       // a crate for `amount` kills one soon after the other
     Shove,        // `amount` zombies pushed back
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
@@ -211,6 +218,9 @@ pub struct Survival {
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched
     pub note_left: f64,  // and seconds the screen still shows it
+    pub police: bool,    // the player drives a police car,
+    pub siren: bool,     // and its siren is on,
+    siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
     streak_left: f64,    // and seconds until that ends
     streak_kills: u32,   // the kills counted so far
@@ -271,6 +281,9 @@ impl Survival {
             note: 0,
             drawers: 0,
             note_left: 0.0,
+            police: false,
+            siren: false,
+            siren_t: 0.0,
             streak: 0,
             streak_left: 0.0,
             streak_kills: 0,
@@ -358,7 +371,10 @@ impl Survival {
             self.apply_actions();
             if on_foot {
                 self.own_keys(pressed);
+            } else {
+                self.bind_aboard(pressed);
             }
+            self.siren_step(cars, pressed, dt);
         }
         let held = self.gait(input);
         self.player.sneaking = self.sneaking;
@@ -409,7 +425,7 @@ impl Survival {
             self.director_step(&s, world);
             self.crate_step(&s, world);
             self.haunt_step(&s, world);
-            self.streak_step(dt);
+            self.streak_step(dt, world);
             self.beset = on_foot && self.crowded(world);
             self.note_step(world, dt);
             self.crate_solid(ch);
@@ -430,8 +446,41 @@ impl Survival {
         self.foes_dolls(&s, world);
     }
 
-    // Every third kill of a row gives the breath back, and a little health.
-    fn streak_step(&mut self, dt: f64) {
+    // Q in a police car: its siren. Everybody hears it, and the director sends whom it called.
+    fn siren_step(&mut self, cars: Option<&Cars>, pressed: u64, dt: f64) {
+        self.police = match cars.and_then(|c| c.driven) {
+            Some(d) => d.style == crate::carmodel::POLICE,
+            None => false,
+        };
+        if self.police && pressed & KEY_Q != 0 {
+            self.siren = !self.siren;
+            self.siren_t = 0.0;
+        }
+        self.siren = self.siren && self.police;
+        self.siren_t -= dt;
+        if self.siren && self.siren_t <= 0.0 {
+            self.siren_t = SIREN_EVERY;
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.foes.noise(x, y, z, SIREN_HEARD);
+            self.event(EventKind::Siren, x, y, z, 0.0);
+        }
+    }
+
+    // At the wheel the key of the bandage works as on foot.
+    fn bind_aboard(&mut self, pressed: u64) {
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 {
+                if let Some(i) = self.bag.hotbar(n) {
+                    if self.bag.slot(i).map(|s| s.item == item::BANDAGE).unwrap_or(false) {
+                        self.bind_with(i);
+                    }
+                }
+            }
+        }
+    }
+
+    // Every third kill of a row gives the breath back, and a little health; every tenth brings a crate.
+    fn streak_step(&mut self, dt: f64, world: &World) {
         self.streak_left -= dt;
         if self.streak_left <= 0.0 {
             self.streak = 0;
@@ -439,7 +488,7 @@ impl Survival {
         let before = self.streak;
         if self.kills > self.streak_kills {
             self.streak += self.kills - self.streak_kills;
-            self.streak_left = STREAK;
+            self.streak_left = if self.player.on_foot { STREAK } else { STREAK_DRIVING };
         }
         self.streak_kills = self.kills;
         if self.streak / WIND_EVERY > before / WIND_EVERY {
@@ -448,6 +497,11 @@ impl Survival {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             let n = self.streak as f64;
             self.event(EventKind::SecondWind, x, y, z, n);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && self.director.on && self.crate_free() && self.send_crate(world) {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::Reward, x, y, z, n);
         }
     }
 
@@ -597,6 +651,8 @@ impl Survival {
         if self.dead {
             return;
         }
+        // through a car window they get at less of one
+        let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
         self.needs.hurt(damage);
         if bleed {
             self.needs.bleed();

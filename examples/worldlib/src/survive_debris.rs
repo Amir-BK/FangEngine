@@ -28,6 +28,7 @@ struct Bit {
     long: f64,
     age: f64,
     green: bool,
+    metal: bool,
 }
 
 pub struct Debris {
@@ -94,6 +95,7 @@ impl Survival {
                     long: 12.0 + 18.0 * (r.next_f32() as f64),
                     age: 0.0,
                     green: t.green,
+                    metal: t.metal,
                 };
                 self.debris.bits.push(b);
             }
@@ -103,7 +105,7 @@ impl Survival {
     pub fn debris_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         for i in 0..self.debris.bits.len() {
             let b = self.debris.bits[i];
-            let col = if b.green { Color::rgb(70, 104, 52) } else { Color::rgb(170, 146, 112) };
+            let col = if b.metal { Color::rgb(96, 100, 106) } else if b.green { Color::rgb(70, 104, 52) } else { Color::rgb(170, 146, 112) };
             slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, 4.0, 2.0, col);
         }
     }

@@ -4,7 +4,7 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
-use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, TABLE, WARDROBE};
+use worldgen::furnish::{Piece, ARMCHAIR, BED, BOOKSHELF, CHAIR, PLANT, RUG, COUNTER, DESK, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 use worldgen::terrain::STOREY;
@@ -145,7 +145,21 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
             add(out, BED, x(56.0), y(f), 34.0, 17.0, 19.0, 1);
         }
     } else {
-        add(out, WARDROBE, x(48.0), y(19.0), 23.0, 11.0, 62.0, turn);
+        if s.civic == POLICE {
+            // files along the wall; upstairs, to the front, the guard sleeps
+            add(out, BOOKSHELF, x(114.0), y(15.0), 26.0, 7.0, 56.0, turn);
+            add(out, PLANT, x(20.0), y(20.0), 9.0, 9.0, 30.0, turn);
+            if floor > 0 && !rear {
+                add(out, WARDROBE, x(62.0), y(19.0), 23.0, 11.0, 62.0, turn);
+                for a in [40.0, 100.0] {
+                    add(out, BED, x(a), y(110.0), 17.0, 34.0, 19.0, turn);
+                }
+                return;
+            }
+            add(out, ARMCHAIR, x(30.0), y(62.0), 15.0, 15.0, 32.0, turn);
+            out.push(Piece { kind: RUG, floor: floor, room: room, x: x(88.0), y: y(104.0), hx: 46.0, hy: 32.0, base: 0.0, height: 1.0, turn: turn, blocks: false, house: seed, tint: mix(seed, 77 + room as u32) });
+        }
+        add(out, WARDROBE, x(if s.civic == POLICE { 62.0 } else { 48.0 }), y(19.0), 23.0, 11.0, 62.0, turn);
         let lab = s.civic == LAB || s.civic == POWER || s.civic == NUCLEAR;
         add(out, if lab { COUNTER } else { DESK }, x(85.0), y(99.0), 40.0, 13.0, 26.0, turn);
         if lab {

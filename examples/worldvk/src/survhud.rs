@@ -26,7 +26,6 @@ use worldlib::survive_loot::{Container, Search};
 pub const FLASH: f32 = 0.6; // seconds of red at the edge after a blow
 pub const HIT: f32 = 0.18; // seconds of the mark after a hit
 pub const KILL: f32 = 1.6; // and of the word after a kill
-pub const STREAK: f32 = 6.0; // seconds after a kill in which the next one counts with it
 pub const MESSAGE: f32 = 4.0; // seconds a line about dusk, night or dawn stays ...
 pub const KEYS_SECONDS: f32 = 10.0; // the keys, after a new life
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
@@ -146,8 +145,8 @@ pub struct SurvHud {
     pub hit: f32,
     pub kill: f32,      // the word after a kill,
     pub head: bool,     // which was a shot in the head
+    pub road: bool,     // the last one died under the car
     pub streak: u32,    // kills one soon after the other
-    streak_left: f32,
     pub best_kills: u32, // of the lives before this one, since the program began
     pub best_seconds: f64,
     last: (u32, f64),   // kills and seconds of this life at the last frame
@@ -242,8 +241,8 @@ impl SurvHud {
             hit: 0.0,
             kill: 0.0,
             head: false,
+            road: false,
             streak: 0,
-            streak_left: 0.0,
             best_kills: 0,
             best_seconds: 0.0,
             last: (0, 0.0),
@@ -300,7 +299,12 @@ impl SurvHud {
             fresh.demo = String::new();
             fresh.best_kills = self.best_kills.max(self.last.0);
             fresh.best_seconds = self.best_seconds.max(self.last.1);
+            let later = s.clock.hour > 18.5;
             *self = fresh;
+            if later {
+                self.say("Another survivor. Night is close");
+                self.message_left *= 1.6;
+            }
         }
         self.prev_seconds = s.seconds;
         self.last = (s.kills, s.seconds);
@@ -314,10 +318,7 @@ impl SurvHud {
         self.flash = (self.flash - dt).max(0.0);
         self.hit = (self.hit - dt).max(0.0);
         self.kill = (self.kill - dt).max(0.0);
-        self.streak_left -= dt;
-        if self.streak_left <= 0.0 {
-            self.streak = 0;
-        }
+        self.streak = s.streak;
         self.message_left = (self.message_left - dt).max(0.0);
         self.big = (self.big - dt).max(0.0);
         self.keys_left = (self.keys_left - dt).max(0.0);
@@ -335,8 +336,7 @@ impl SurvHud {
             } else if e.kind == EventKind::ZombieDied {
                 self.kill = KILL;
                 self.head = false;
-                self.streak += 1;
-                self.streak_left = STREAK;
+                self.road = !s.player.on_foot;
             } else if e.kind == EventKind::Headshot {
                 self.head = true;
             } else if e.kind == EventKind::NightWarning {
@@ -364,6 +364,9 @@ impl SurvHud {
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::SecondWind {
                 self.say("Second wind");
+            } else if e.kind == EventKind::Reward {
+                self.say(if e.amount < 20.0 { "Ten in a row. A crate for you" } else { "What a run. A crate for you" });
+                self.message_left *= 1.6;
             }
         }
         let stamp = bag_stamp(s);

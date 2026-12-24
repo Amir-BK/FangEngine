@@ -33,6 +33,7 @@ pub struct DoorRecord {
     pub open: bool,
     pub hp: f64, // 0 and below: broken down
     pub barred: bool,
+    pub mends: u8,
 }
 
 pub struct Doors {
@@ -81,6 +82,7 @@ pub struct Door {
     pub open: bool,
     pub hp: f64,       // above Doors::full: the bars still hold
     pub barred: bool,  // it has been barred once
+    pub mends: u8,     // and nailed up again this often
     pub swing: f64,       // 0 shut, 1 open
     pub jolt: f64,        // seconds it still shakes
     pub lit: [bool; 2],   // is there light in the room on the low side of its wall, on the high side?
@@ -265,7 +267,7 @@ impl World {
     fn note_door(&mut self, at: DoorAt) {
         let h = &self.slots[at.slot].open[at.house];
         let d = &h.doors[at.n];
-        let r = DoorRecord { lot_x: h.spec.lcx, lot_y: h.spec.lcy, n: at.n, front: h.cuts[d.cut].front, open: d.open, hp: d.hp, barred: d.barred };
+        let r = DoorRecord { lot_x: h.spec.lcx, lot_y: h.spec.lcy, n: at.n, front: h.cuts[d.cut].front, open: d.open, hp: d.hp, barred: d.barred, mends: d.mends };
         match self.doors.find(&h.spec, at.n) {
             Some(i) => self.doors.list[i] = r,
             None => self.doors.list.push(r),
@@ -293,6 +295,18 @@ impl World {
         self.note_door(at);
     }
 
+    // Nails a barred door that was struck up again, no better than it was. After `most` times there are no boards left.
+    pub fn mend_door(&mut self, at: DoorAt, more: f64, bars: f64, most: u8) {
+        let whole = self.doors.full + bars;
+        let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+        if d.hp <= 0.0 || d.open || !d.barred || d.mends >= most {
+            return;
+        }
+        d.hp = (d.hp + more).min(whole);
+        d.mends += 1;
+        self.note_door(at);
+    }
+
     // Takes the bars off. Bars nobody has struck can be used again.
     pub fn unbar_door(&mut self, at: DoorAt, more: f64) {
         let full = self.doors.full;
@@ -300,7 +314,10 @@ impl World {
         if d.hp <= full {
             return;
         }
-        d.barred = d.hp < full + more;
+        d.barred = d.hp < full + more || d.mends > 0;
+        if d.barred {
+            d.mends = 255; // the boards are spent
+        }
         d.hp = full;
         self.note_door(at);
     }
@@ -334,6 +351,7 @@ impl World {
                     doors[n].jolt = 0.0;
                     doors[n].hp = self.doors.full;
                     doors[n].barred = false;
+                    doors[n].mends = 0;
                 }
             }
         }
