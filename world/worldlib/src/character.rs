@@ -21,6 +21,7 @@ use crate::body;
 use crate::motion::Motion;
 use crate::obstacle::Obstacle;
 use crate::people;
+use crate::rig::Held;
 use crate::rigdata;
 use crate::survive_held::{self, Overlay};
 use crate::waves;
@@ -118,6 +119,7 @@ pub struct Character {
     mesh: SkinMesh,
     pub(crate) dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
     pub outfit: people::Outfit,
+    pub held: Option<Held>, // a weapon with a haft as the last pose() has it in the hands
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     pub motion: Motion, // weight, blows, falling and the rest, on top of the clips (motion.rs)
     pub(crate) anim: Animator,
@@ -155,7 +157,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -277,7 +279,7 @@ impl Character {
         o.lw = 1.0;
         o.left = Some(grip_at(left - middle, 1.0));
         o.right = Some(grip_at(ride - middle, -1.0));
-        survive_held::pose_arms(&self.skel, &mut p, &o);
+        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
     }
@@ -780,7 +782,8 @@ impl Character {
         }
         let lively = self.lively();
         if lively {
-            let p = self.motion_pose();
+            let (p, held) = self.motion_pose();
+            self.held = held;
             self.skel.world(&p, &mut self.mats);
         } else if self.arms.on || self.crouch > 0.0 {
             let mut p = self.sidestep(&self.anim.pose); // the clip's pose unchanged when the legs are straight
@@ -788,7 +791,7 @@ impl Character {
                 self.apply_stealth(&mut p);
             }
             if self.arms.on {
-                survive_held::pose_arms(&self.skel, &mut p, &self.arms);
+                survive_held::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
             }
             self.skel.world(&p, &mut self.mats);
         } else if self.legs == 0.0 {

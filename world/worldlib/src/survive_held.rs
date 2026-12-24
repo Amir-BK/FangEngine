@@ -11,6 +11,9 @@ use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use survival::weapon;
 
+use crate::rig::{self, Held, Key};
+use crate::strikes;
+
 pub const UPPER_R: usize = 11;
 pub const HAND_R: usize = 13;
 const ARM_R: [usize; 3] = [11, 12, 13]; // upper arm, forearm, hand (rigdata::BONE_NAMES)
@@ -41,13 +44,18 @@ pub struct Overlay {
     pub weight: f32, // 0: the clip, 1: the stance
     pub rw: f32,     // per-hand blend weights (0..1)
     pub lw: f32,
+    pub key: Option<Key>, // a weapon with a haft, held or swung (rig.rs), and how much of it
+    pub kw: f32,
+    pub two: bool,
+    pub chest: f32, // turned to the left after a look aside
+    pub head: f32,
     pub right: Option<Reach>,
     pub left: Option<Reach>,
 }
 
 impl Overlay {
     pub fn none() -> Overlay {
-        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, right: None, left: None }
+        Overlay { on: false, twist: 0.0, lean: 0.0, weight: 0.0, rw: 0.0, lw: 0.0, key: None, kw: 0.0, two: false, chest: 0.0, head: 0.0, right: None, left: None }
     }
 }
 
@@ -105,7 +113,7 @@ pub(crate) fn point(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, weigh
 }
 
 // Bone `i` pointed along `dir` (its own +Y) and rolled so its bind-pose palm points toward `palm`, `weight` of the way.
-fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, palm: Vec3, weight: f32) {
+pub(crate) fn point_palm(skel: &Skeleton, pose: &mut Pose, i: usize, dir: Vec3, palm: Vec3, weight: f32) {
     if weight <= 0.001 {
         return;
     }
@@ -147,10 +155,17 @@ pub(crate) fn arm(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], middle: V
     let h = (a * a - x * x).max(0.0).sqrt();
     let side = (to.pole - u * to.pole.dot(u)).normalized();
     let elbow = shoulder + u * x + side * h;
-    point(skel, pose, bones[0], elbow - shoulder, weight);
-    let from = bone_frame(skel, pose, bones[1]).0;
-    point(skel, pose, bones[1], shoulder + u * d - from, weight);
+    if to.palm.length_sq() > 0.0001 {
+        rig::bend(skel, pose, bones, elbow - shoulder, shoulder + u * d - elbow, side.cross(u), weight);
+    } else {
+        point(skel, pose, bones[0], elbow - shoulder, weight);
+        let from = bone_frame(skel, pose, bones[1]).0;
+        point(skel, pose, bones[1], shoulder + u * d - from, weight);
+    }
     point_palm(skel, pose, bones[2], hand, to.palm, weight);
+    if to.palm.length_sq() > 0.0001 {
+        rig::share_roll(skel, pose, bones);
+    }
 }
 
 // The point midway between the shoulders, which a Reach's grip is from.
@@ -164,8 +179,10 @@ pub fn pose_leg(skel: &Skeleton, pose: &mut Pose, bones: [usize; 3], ankle: Vec3
     arm(skel, pose, bones, Vec3::ZERO, Reach { grip: grip, hand: toes, pole: pole, palm: Vec3::ZERO }, 1.0);
 }
 
-pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
+// Returns the weapon with a haft as the fists have it; `rolls`: Held's of the step before.
+pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay, rolls: [f32; 2]) -> Option<Held> {
     let up = Vec3::new(0.0, 1.0, 0.0);
+    rig::look_round(skel, pose, o.chest, o.head);
     if o.twist != 0.0 {
         let half = Quat::from_axis_angle(up, o.twist * o.weight * 0.5);
         turn(skel, pose, SPINE1, half);
@@ -177,6 +194,10 @@ pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
         let tilt = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -w).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), w * 0.45));
         turn(skel, pose, HEAD, tilt);
     }
+    let mut held = None;
+    if let Some(k) = &o.key {
+        held = Some(rig::hold(skel, pose, k, o.two, o.weight * o.kw, rolls));
+    }
     let middle = (bone_frame(skel, pose, ARM_L[0]).0 + bone_frame(skel, pose, ARM_R[0]).0) * 0.5;
     if let Some(r) = o.right {
         arm(skel, pose, ARM_R, middle, r, o.weight * o.rw);
@@ -184,6 +205,7 @@ pub fn pose_arms(skel: &Skeleton, pose: &mut Pose, o: &Overlay) {
     if let Some(r) = o.left {
         arm(skel, pose, ARM_L, middle, r, o.weight * o.lw);
     }
+    held
 }
 
 // ---- stances --------------------------------------------------------------------------------------------------------------
@@ -197,6 +219,7 @@ pub struct Holding {
     pub reload: f32,  // how far a reload has come, 0..1; below 0: none
     pub swung: f32,   // seconds since the last blow
     pub swings: u32,  // blows so far: the fists take turns
+    pub met: bool,    // the last one met something
     pub shot: f32,    // seconds since the last shot
     pub upm: f32,     // game units to a model metre
     pub speed: f32,   // ground speed in game units/s
@@ -209,8 +232,8 @@ pub struct Holding {
 #[derive(Clone, Copy)]
 pub struct Stance {
     pub arms: Overlay,
-    pub follow: bool, // the weapon is carried loose: the hand, as the clip swings it, turns it
-    pub forward: Vec3, // else: the weapon's x and y, in the model's space
+    pub follow: bool,  // the weapon is drawn as the hand has it (nothing uses it now but an empty stance)
+    pub forward: Vec3, // a gun's x and y, in the model's space; a weapon with a haft is drawn where the fists have it
     pub up: Vec3,
 }
 
@@ -270,6 +293,30 @@ impl StanceBlend {
             self.cur.up = if u.length_sq() > 0.0001 { u.normalized() } else { target.up };
         }
         let tw = if target.arms.on { target.arms.weight } else { 0.0 };
+        // a look round is slower than the hands
+        let kl = (8.0 * dt).max(quick).min(1.0);
+        let (chest, head) = if target.arms.on { (target.arms.chest, target.arms.head) } else { (0.0, 0.0) };
+        self.cur.arms.chest += (chest - self.cur.arms.chest) * kl;
+        self.cur.arms.head += (head - self.cur.arms.head) * kl;
+        match (self.cur.arms.key, target.arms.key) {
+            (Some(a), Some(b)) => {
+                self.cur.arms.key = Some(a.towards(&b, k));
+                self.cur.arms.kw += (1.0 - self.cur.arms.kw) * k;
+                self.cur.arms.two = target.arms.two;
+            }
+            (None, Some(b)) => {
+                self.cur.arms.key = Some(b);
+                self.cur.arms.kw = k;
+                self.cur.arms.two = target.arms.two;
+            }
+            (Some(_), None) => {
+                self.cur.arms.kw -= self.cur.arms.kw * k;
+                if self.cur.arms.kw < 0.02 {
+                    self.cur.arms.key = None;
+                }
+            }
+            (None, None) => {}
+        }
         self.cur.arms.weight += (tw - self.cur.arms.weight) * k;
         if target.arms.on {
             if !self.cur.arms.on {
@@ -342,11 +389,6 @@ fn across(v: Vec3, n: Vec3) -> Vec3 {
     w.normalized()
 }
 
-// How long a blow of this weapon is seen.
-pub fn swing_time(w: u8) -> f32 {
-    (weapon::def(w).cooldown as f32).min(0.45)
-}
-
 struct Frame {
     right: Vec3,
     up: Vec3,
@@ -405,6 +447,11 @@ fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f3
         weight: 1.0,
         rw: 1.0,
         lw: 1.0,
+        key: None,
+        kw: 0.0,
+        two: false,
+        chest: 0.0,
+        head: 0.0,
         right: reach_palm(f, grip, forward, 0.72, r_palm),
         left: reach_palm(f, left, (forward * 0.35 + side * 0.85 + up * 0.28).normalized(), -0.55, l_palm),
     };
@@ -473,6 +520,11 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             weight: 1.0,
             rw: 1.0,
             lw: 1.0,
+            key: None,
+            kw: 0.0,
+            two: false,
+            chest: 0.0,
+            head: 0.0,
             right: reach_palm(flat, grip, forward, 0.7, -side),
             left: reach_palm(flat, left, (forward * 0.6 + side * 0.75 + up * 0.2).normalized(), -0.6, (up * 0.6 + side * 0.8).normalized()),
         };
@@ -506,6 +558,11 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             weight: 1.0,
             rw: 1.0,
             lw: 1.0,
+            key: None,
+            kw: 0.0,
+            two: false,
+            chest: 0.0,
+            head: 0.0,
             right: reach_palm(flat, grip, forward, 0.62, -r),
             left: reach_palm(flat, cup, (forward + r * 0.55).normalized(), -0.62, r),
         };
@@ -538,6 +595,11 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         weight: 1.0,
         rw: 1.0,
         lw: 0.0,
+        key: None,
+        kw: 0.0,
+        two: false,
+        chest: 0.0,
+        head: 0.0,
         right: reach_palm(flat, grip, forward, 0.65, -flat.right),
         left: None,
     };
@@ -545,101 +607,27 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
 }
 
 fn melee_stance(h: Holding, f: &Frame) -> Stance {
-    let y = Vec3::new(0.0, 1.0, 0.0);
-    // read a step ahead: the rules count the blow in the step of the click, so the weapon is out by the third
-    let t = (h.swung + 1.0 / 60.0) / swing_time(h.weapon);
-    if h.weapon == weapon::FISTS {
-        // the fists' blows are clips (motion.rs)
-        return Stance { arms: Overlay::none(), follow: true, forward: f.front, up: y };
+    let mut arms = Overlay::none();
+    if h.weapon != weapon::FISTS {
+        // (the fists' blows are clips: motion.rs)
+        arms.on = true;
+        arms.weight = 1.0;
+        arms.kw = 1.0;
+        arms.two = strikes::two_handed(h.weapon);
+        // read a step ahead: the rules count the blow in the step of the click, so the weapon is out by the third
+        let since = h.swung + 1.0 / 60.0;
+        arms.key = Some(if striking(&h) {
+            strikes::blow(h.weapon, h.swings, since, h.met)
+        } else {
+            rig::swayed(&strikes::ready(h.weapon, h.sprint), h.time, h.phase, (h.speed / 185.0).max(0.0).min(1.3))
+        });
     }
-    if h.swung / swing_time(h.weapon) >= 1.0 {
-        let (sx, sy, syaw, spitch) = sway(h, 0.9);
-        if h.weapon == weapon::BAT {
-            // Two-handed ready carry for the bat (raised near right shoulder walking/idle, diagonal lower when sprinting).
-            if h.sprint {
-                let forward = f.at(-0.55 + syaw, 0.35 + spitch, 0.76).normalized();
-                let up = across(y, forward);
-                let grip = f.at(0.14 + sx, -0.20 + sy, 0.19);
-                return two_hands(f, grip, forward, up, 0.11, 0.0, -0.18, 0.0);
-            }
-            let forward = f.at(0.28 + syaw, 0.88 + spitch * 0.5, 0.38).normalized();
-            let up = across(f.front, forward);
-            let grip = f.at(0.18 + sx, -0.10 + sy, 0.20);
-            let left = grip + forward * 0.085;
-            let side = forward.cross(up).normalized();
-            let arms = Overlay {
-                on: true,
-                twist: -0.14,
-                lean: 0.0,
-                weight: 1.0,
-                rw: 1.0,
-                lw: 1.0,
-                right: reach_palm(f, grip, across(f.front, forward), 0.72, -side),
-                left: reach_palm(f, left, across(f.front, forward), -0.58, side),
-            };
-            return Stance { arms: arms, follow: false, forward: forward, up: up };
-        }
-        // Hatchet or knife: purposeful right-hand ready hold at the right hip, clear of the leg.
-        let forward = f.at(0.18 + syaw, if h.weapon == weapon::HATCHET { -0.05 } else { -0.18 } + spitch, 0.96).normalized();
-        let up = across(y, forward);
-        let grip = f.at(0.22 + sx, -0.26 + sy, 0.18);
-        let arms = Overlay {
-            on: true,
-            twist: -0.05,
-            lean: 0.0,
-            weight: 1.0,
-            rw: 1.0,
-            lw: 0.0,
-            right: reach_palm(f, grip, forward, 0.72, -f.right),
-            left: None,
-        };
-        return Stance { arms: arms, follow: false, forward: forward, up: up };
-    }
-    let t = t.min(1.0);
-    // the weight stays: the last key is the ready hold itself
-    let weight = 1.0;
-    // struck by 0.05 s, carried on through, brought back; what is seen from behind is the way through, so it goes wide of the body
-    let hit = 0.05 / swing_time(h.weapon);
-    let k: [f32; 4] = [0.0, hit, 0.42, 1.0];
-    let (grips, dirs, twist) = if h.weapon == weapon::BAT {
-        // from over the right shoulder across to the left
-        ([f.at(0.24, -0.04, 0.12), f.at(0.07, -0.1, 0.5), f.at(-0.38, -0.06, 0.2), f.at(0.18, -0.1, 0.2)],
-         [f.at(0.8, 0.5, -0.3), f.at(0.05, 0.05, 1.0), f.at(-1.0, 0.2, -0.2), f.at(0.28, 0.88, 0.38)],
-         [-0.5, 0.1, 0.85, -0.14])
-    } else if h.weapon == weapon::HATCHET {
-        // a chop from above
-        ([f.at(0.29, 0.19, 0.14), f.at(0.14, -0.06, 0.54), f.at(-0.48, -0.24, 0.2), f.at(0.22, -0.26, 0.18)],
-         [f.at(0.15, 0.75, -0.65), f.at(0.0, -0.05, 1.0), f.at(-0.95, -0.35, 0.15), f.at(0.18, -0.05, 0.96)],
-         [-0.35, 0.1, 0.95, -0.05])
-    } else {
-        // a stab, then drawn out to the side: across to the left, and the next one back out to the right
-        let (side, turned) = if h.swings % 2 == 1 { (f.at(0.64, -0.02, 0.18), -0.55) } else { (f.at(-0.46, -0.02, 0.22), 0.95) };
-        let way = if h.swings % 2 == 1 { f.at(1.0, 0.1, 0.35) } else { f.at(-1.0, 0.0, 0.3) };
-        ([f.at(0.24, -0.2, 0.1), f.at(0.12, -0.08, 0.6), side, f.at(0.22, -0.26, 0.18)],
-         [f.at(0.0, 0.0, 1.0), f.at(-0.1, 0.0, 1.0), way, f.at(0.18, -0.18, 0.96)],
-         [-0.3, 0.35, turned, -0.05])
-    };
-    let grip = along(&k, &grips, t);
-    let forward = along(&k, &dirs, t).normalized();
-    let mut bend = twist[0];
-    for i in 0..3 {
-        if t >= k[i] {
-            let s = ((t - k[i]) / (k[i + 1] - k[i])).max(0.0).min(1.0);
-            let e = s * s * (3.0 - 2.0 * s);
-            bend = twist[i] + (twist[i + 1] - twist[i]) * e;
-        }
-    }
-    // the fist leads with the weapon after it, and the palms stay as in the ready hold: a wrist that rolled over in a step would be a snap
-    let hand = (f.front + forward * 0.35 - f.up * 0.15).normalized();
-    let palm = if h.weapon == weapon::BAT { f.right } else { -f.right };
-    let left = if h.weapon == weapon::BAT {
-        reach_palm(f, grip + forward * 0.085, hand, -0.6, -f.right)
-    } else {
-        None
-    };
-    let lw = if left.is_some() { 1.0 } else { 0.0 };
-    let arms = Overlay { on: true, twist: bend, lean: 0.0, weight: weight, rw: 1.0, lw: lw, right: reach_palm(f, grip, hand, 0.7, palm), left: left };
-    Stance { arms: arms, follow: false, forward: forward, up: across(y, forward) }
+    Stance { arms: arms, follow: false, forward: f.front, up: Vec3::new(0.0, 1.0, 0.0) }
+}
+
+// Is a blow of a weapon under way?
+pub fn striking(h: &Holding) -> bool {
+    !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.swung, h.met) + strikes::LAND < strikes::length(h.weapon, h.swings)
 }
 
 pub fn stance(h: Holding) -> Stance {
@@ -653,15 +641,21 @@ pub fn stance(h: Holding) -> Stance {
     }
 }
 
-// The x and y of a weapon carried loose in a hand that points along `hand`, with the figure facing `front` (all unit vectors).
-pub fn carried(w: u8, hand: Vec3, front: Vec3) -> (Vec3, Vec3) {
-    if w == weapon::PISTOL {
-        return (hand, across(front, hand));
-    }
-    // a haft or a blade hangs from the fist, tipped forward and out: seen beside the leg, not hidden behind the body
-    let out = front.cross(Vec3::new(0.0, 1.0, 0.0)).normalized();
-    let f = (hand * 0.75 + front * 0.45 + out * 0.5).normalized();
-    (f, across(front, f))
+// The arms of one step, eased from the step before: `aside` is how far to the left of the figure's front the camera looks (or a gun
+// aims), `rise` how far up. Also what is held with its aim filled in.
+pub fn arms_now(blend: &mut StanceBlend, h: Holding, aside: f32, rise: f32, dt: f32, snap: bool) -> (Holding, Stance) {
+    let mut h = h;
+    // what is held ready stays before the chest, which with the head looks round as far as they go; only what is aimed goes with the
+    // camera, and the chest with it: the feet are on their way there (Gait::face_camera)
+    let (chest, head) = if h.raised { (aside.max(-0.7).min(0.7), 0.0) } else { rig::look(aside) };
+    let side = if h.raised { aside.max(-1.0).min(1.0) } else { chest };
+    h.aim = Vec3::new(sin(side) * cos(rise), sin(rise), cos(side) * cos(rise));
+    let mut to = stance(h);
+    to.arms.chest = chest;
+    to.arms.head = head;
+    // a blow is not eased: it is out by the third step
+    let quick = if striking(&h) { (0.65 + h.swung * 12.0).min(1.0) } else { 0.0 };
+    (h, blend.step(to, dt, snap, quick))
 }
 
 // Where the muzzle is in a gun's own space (x, y); (0, 0) for anything else.
@@ -683,6 +677,7 @@ pub fn muzzle(w: u8) -> (f32, f32) {
 #[derive(Clone, Copy)]
 struct Space {
     o: Vec3,
+    size: f32,
     x: Vec3,
     y: Vec3,
     z: Vec3,
@@ -690,7 +685,7 @@ struct Space {
 
 impl Space {
     fn at(&self, x: f32, y: f32, z: f32) -> Vec3 {
-        self.o + (self.x * x + self.y * y + self.z * z) * 0.01
+        self.o + (self.x * x + self.y * y + self.z * z) * self.size
     }
 }
 
@@ -738,10 +733,19 @@ pub fn build_weapon(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3) {
     draw_action(b, w, o, forward, up, 10.0, -1.0, false);
 }
 
+// The same `size` times as large, for a picture of it.
+pub fn build_scaled(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, size: f32) {
+    draw_sized(b, w, o, forward, up, 10.0, -1.0, false, 0.01 * size);
+}
+
 pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool) {
+    draw_sized(b, w, o, forward, up, shot, reload, empty, 0.01);
+}
+
+fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool, size: f32) {
     let x = forward.normalized();
     let y = across(up, x);
-    let s = Space { o: o, x: x, y: y, z: x.cross(y) };
+    let s = Space { o: o, size: size, x: x, y: y, z: x.cross(y) };
     let steel = Color::rgb(74, 78, 86);
     let black = Color::rgb(40, 40, 44);
     let blade = Color::rgb(178, 182, 190);
@@ -784,8 +788,8 @@ pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot:
             slab(b, s, 0.9, 1.5, 0.9, 1.4, 1.3, steel);
         }
         weapon::BAT => {
-            rod(b, s, -3.2, -2.5, 0.0, 0.0, 0.85, 0.85, ash);
-            rod(b, s, -2.5, 5.0, 0.0, 0.0, 0.55, 0.55, tape);
+            rod(b, s, -5.4, -4.7, 0.0, 0.0, 0.85, 0.85, ash);
+            rod(b, s, -4.7, 5.0, 0.0, 0.0, 0.55, 0.55, tape);
             rod(b, s, 5.0, 15.0, 0.0, 0.0, 0.55, 1.2, ash);
             rod(b, s, 15.0, 23.8, 0.0, 0.0, 1.2, 1.35, ash);
             rod(b, s, 23.8, 24.8, 0.0, 0.0, 1.35, 0.8, ash);
@@ -819,7 +823,7 @@ fn flame(b: &mut Batch, from: usize, forward: Vec3) {
 pub fn build_flash(b: &mut Batch, o: Vec3, forward: Vec3, size: f32) {
     let x = forward.normalized();
     let y = across(Vec3::new(0.0, 1.0, 0.0), x);
-    let s = Space { o: o, x: x, y: y, z: x.cross(y) };
+    let s = Space { o: o, size: 0.01, x: x, y: y, z: x.cross(y) };
     let from = b.triangle_count();
     b.mat = MAT_LAMP + MAT_LIT;
     let outer = Color::rgb(255, 196, 70);
@@ -839,7 +843,7 @@ pub fn build_flash(b: &mut Batch, o: Vec3, forward: Vec3, size: f32) {
 
 // A small eight-sided lump: dust off a wall, a mark on a zombie.
 pub fn build_lump(b: &mut Batch, o: Vec3, size: f32, c: Color) {
-    let s = Space { o: o, x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0), z: Vec3::new(0.0, 0.0, 1.0) };
+    let s = Space { o: o, size: 0.01, x: Vec3::new(1.0, 0.0, 0.0), y: Vec3::new(0.0, 1.0, 0.0), z: Vec3::new(0.0, 0.0, 1.0) };
     let px = s.at(size, 0.0, 0.0);
     let mx = s.at(-size, 0.0, 0.0);
     let py = s.at(0.0, size, 0.0);
@@ -937,7 +941,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
     slab(b, s, 0.3, 6.7, 0.9, 1.35, 0.62, iron);
     slab(b, s, 1.54, 1.78, -1.32, -0.54, 0.12, iron);
     // Wrist pins, sling slots and the front sight base break up the long silhouette.
-    let pin = Space { o: s.at(2.4, 0.22, 0.0), x: s.z, y: s.y, z: s.x * -1.0 };
+    let pin = Space { size: s.size, o: s.at(2.4, 0.22, 0.0), x: s.z, y: s.y, z: s.x * -1.0 };
     rod(b, pin, -0.76, 0.76, 0.0, 0.0, 0.145, 0.145, blue);
     rod(b, pin, -0.76, 0.76, 0.11, -3.22, 0.13, 0.13, iron);
     if mosin {
@@ -953,7 +957,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
         rod(b, s, 6.4, end - 0.6, 0.57, 0.0, 0.36, 0.33, blue);
         slab(b, s, end - 3.0, end - 2.5, 0.18, 1.68, 0.42, iron);
         let a = open * 1.05;
-        let loop_s = Space { o: s.at(2.9, -0.55, 0.0), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
+        let loop_s = Space { size: s.size, o: s.at(2.9, -0.55, 0.0), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
         slab(b, loop_s, -4.8, 0.0, -1.55, -1.26, 0.21, iron);
         slab(b, loop_s, -4.8, -4.45, -1.27, -0.12, 0.21, iron);
         slab(b, loop_s, -4.8, -0.1, -0.36, -0.1, 0.21, iron);
@@ -966,14 +970,14 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
         block(b, s, 2.7, 6.1, if mosin { -2.05 } else { -1.12 }, -0.55, -0.89, -0.55, 0.53, 0.0, iron);
         if mosin {
             let a = 1.28 * open;
-            let bolt = Space { o: s.at(x, 1.4, 0.0), x: s.z * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.z * sin(a), z: s.x * -1.0 };
+            let bolt = Space { size: s.size, o: s.at(x, 1.4, 0.0), x: s.z * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.z * sin(a), z: s.x * -1.0 };
             rod(b, bolt, 0.3, 2.1, 0.0, 0.0, 0.22, 0.17, silver);
             rod(b, bolt, 1.84, 2.52, 0.0, 0.0, 0.46, 0.38, blue);
             slab(b, s, 6.8, 8.3, 1.59, 2.12, 0.36, blue);
             slab(b, s, fore - 0.16, fore + 0.29, -0.02, 1.46, 0.36, blue);
             rod(b, s, fore - 0.2, end - 1.2, 0.17, 0.0, 0.12, 0.12, blue);
         } else {
-            let op = Space { o: s.at(x + 3.4, 1.2, 0.91), x: s.x, y: s.y, z: s.z };
+            let op = Space { size: s.size, o: s.at(x + 3.4, 1.2, 0.91), x: s.x, y: s.y, z: s.z };
             slab(b, op, -0.45, 6.0, -0.48, -0.11, 0.18, blue);
             slab(b, op, -0.65, 0.25, -0.25, 0.58, 0.56, iron);
             slab(b, s, end - 1.6, end - 0.8, 0.16, 1.38, 0.4, iron);
@@ -983,7 +987,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
     }
     if (lever && reload >= 0.0) || (reload > 0.18 && reload < 0.73) {
         let p = loading(w, reload);
-        let clip = Space { o: s.at(p.x, p.y, p.z), x: s.x, y: s.y, z: s.z };
+        let clip = Space { size: s.size, o: s.at(p.x, p.y, p.z), x: s.x, y: s.y, z: s.z };
         if !lever {
             slab(b, clip, -1.05, -0.75, -0.75, 1.11, 0.58, blue);
             for i in 1..4 {
@@ -995,7 +999,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
     let age = shot - (if mosin { 0.55 } else if lever { 0.31 } else { 0.05 });
     if age >= 0.0 && age < 0.5 && reload < 0.0 {
         let a = 14.0 * age;
-        let eject = Space { o: s.at(4.1 - 7.0 * age, 2.0 + age * (39.0 - 140.0 * age), 0.8 + 28.0 * age), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
+        let eject = Space { size: s.size, o: s.at(4.1 - 7.0 * age, 2.0 + age * (39.0 - 140.0 * age), 0.8 + 28.0 * age), x: s.x * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.x * sin(a), z: s.z };
         rod(b, eject, -0.65, 0.65, 0.0, 0.0, 0.2, 0.18, brass);
         if w == weapon::GARAND && empty {
             slab(b, eject, -1.5, 0.1, 1.5, 2.8, 0.46, blue);
