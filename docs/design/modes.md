@@ -33,7 +33,7 @@ says "another mode" and can still join, so a mode whose rules an old game would 
 
 ## Battle royale: a plan, nothing built
 
-Written on 24 December 2026, from what the server could do that day (with the branch `mp-loot`). It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
+Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
 
 **What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
 round another town and with other loot.
