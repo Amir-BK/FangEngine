@@ -245,13 +245,12 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
 }
 
 // The settings of the shared world, in the order that makes the caches only once more than needed: the game's island with everything on it that
-// stops a walker, and doors that work, shut until somebody opens them. The furniture keeps its fronts until there is loot in it.
+// stops a walker, and doors that work, shut until somebody opens them.
 pub fn dress(world: &mut World) {
     world.collide = true;
     world.set_airfield(true);
     world.seed.civic = true;
     world.doors.worked = true;
-    world.doors.whole = true;
     world.doors.full = survival::door::HP;
     world.set_rich(true);
     world.set_forest(true);

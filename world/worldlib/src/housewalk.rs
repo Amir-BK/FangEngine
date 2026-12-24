@@ -718,7 +718,7 @@ impl HouseWalk {
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
-        h.hollow = doors.worked && !doors.whole;
+        h.hollow = doors.worked;
         h
     }
 

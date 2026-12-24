@@ -312,14 +312,14 @@ Written on 24 December 2026, before any of it. The aim is small: E opens a cupbo
   goes to everybody within the reach that doors have (14 chunks), and a client lets go of what it has not asked for. A client forgets a house long before it is that far away, so it misses nothing.
 - **The seed** is the first four bytes of SHA-256 over a secret of the world (16 random bytes, in the save), the lot and `round`.
 - **E is a wish** (`Ask::Take` with the id; for a front whether it is to be open), worked between steps like a door, with the same four that wait and the same six steps from one to the next. The server lays the house as the client does (`lay_house`), so it knows
-  what the thing is and where, and keeps the last few laid. It asks: is it there and not taken, is its piece open, is it within reach with nothing between (the client's rule and 25 units more).
+  what the thing is and where. It asks: is it there and not taken, is its piece open, is it within reach with nothing between (the client's rule and 25 units more).
 - **The bag is the server's.** After a change the player hears all of it (`Tell::Bag`, 20 pockets at most). `Ask::Move` moves a stack. The client guesses nothing ahead.
 - **Proved in `areas`:** for `add`, what is in the bag of an item afterwards is what was there and what it answers, of every other item what was there; no pocket holds more than its item's stack; `move_slot` changes no item's count. Of a
   house's marks: a thing is marked with what was marked and what went into the bag, never more than there was. The save is format 2 with bags, secret, houses; a file of format 1 is still read, by the reader there is now, which stays as it is (nobody has a bag then).
 - **Another number for the tables.** Client and server must roll the same things, or an apple is a can. But the save compares `walker::stamp`, and with the tables in it every change of one would forget doors and places. So the walls' stamp stays as it is for the save,
   and what Hello and Here say is that number mixed with a sum over the rolls, the stack sizes and the laid houses of a few seeds (`rules`). The save keeps the sum it was made with: under another one the houses' marks are dropped, bags stay.
-- **First of all: do the four builds lay a house alike?** That a thing exists at all comes from `spots::lay`, that is from f32 sines and the bounds of meshes. The server is Rattle's build, the clients are three of `rustc`'s. `stepcheck` says it, for some hundred
-  houses, before any server code is written.
+- **The four builds lay a house alike**, although `spots::lay` goes by f32 sines and the bounds of meshes: 14,190 things in 226 houses, 3,704 of them behind fronts, the same in Rattle's build and `rustc`'s for Linux, Windows and the browser, places to the last bit
+  (`stepcheck`, 24 December 2026). Laying one takes 0.9 ms, so the server keeps the last few.
 - **The stack size comes from `item.rs`**, which nothing proves: what is proved of the bag holds for any size, 0 too.
 - **One set of rules for what E would do.** `survive_loot.rs` has it inside `Survival`. What asks only for the houses (keeping, fronts, the search for the target, drawing) moves into `shelves.rs` with the `Seeker` of doors, and both games use it. Single player
   must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
