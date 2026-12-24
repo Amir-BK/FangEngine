@@ -20,9 +20,18 @@ const loading = document.getElementById('loading');
 const message = document.getElementById('message');
 const lines = []; // the last of stderr
 
+// The multiplayer server is beside the page (Caddy leads .../ws to it), and for a page of this machine on its own port.
+function server() {
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return 'ws://127.0.0.1:3020/';
+  const url = new URL('ws', location.href);
+  url.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:';
+  url.search = url.hash = '';
+  return url.href;
+}
+
 function environment() {
   const asked = Object.fromEntries([...new URLSearchParams(location.search)].filter(([name]) => name.startsWith('FANG_')));
-  return { ...ALWAYS, ...(asked.FANG_VK_LAUNCHER === '0' ? SURVIVAL : LAUNCHER), ...asked };
+  return { ...ALWAYS, FANG_SERVER: server(), ...(asked.FANG_VK_LAUNCHER === '0' ? SURVIVAL : LAUNCHER), ...asked };
 }
 
 // The storage may be full, or shut off: then a file lasts as long as the page.

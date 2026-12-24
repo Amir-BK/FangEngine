@@ -34,12 +34,14 @@ root_flightlib=examples/flightlib/src/lib.rs; deps_flightlib="fang"
 root_survival=examples/survival/src/lib.rs; deps_survival="fang"
 root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib survival"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
-root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth fangnet"
+root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth netplay"
 root_vkcheck=build/vkcheck-src/main.rs;        deps_vkcheck="fang fangvk"
 root_rattlib=rattlib/src/lib.rs;           deps_rattlib="fang"
 root_fangsound=fangsound/src/lib.rs;       deps_fangsound=""
 root_fangsynth=fangsynth/src/lib.rs;       deps_fangsynth="fang"
 root_fangnet=fangnet/src/lib.rs;           deps_fangnet=""
+root_wire_rs=examples/wire_rs/src/lib.rs;  deps_wire_rs=""
+root_netplay=examples/netplay/src/lib.rs;  deps_netplay="worldlib wire_rs fangnet"
 root_rattlib_vk=rattlib-vk/src/lib.rs;     deps_rattlib_vk="fang fangvk fangsound rattlib"
 root_rollerlib=examples/rollerlib/src/lib.rs; deps_rollerlib="fang rattlib"
 root_rollervk=examples/rollervk/src/main.rs; deps_rollervk="fang fangvk fangsound rattlib rattlib_vk rollerlib"
@@ -49,7 +51,7 @@ root_starlanelib=examples/starlanelib/src/lib.rs; deps_starlanelib="fang rattlib
 root_starlanevk=examples/starlanevk/src/main.rs; deps_starlanevk="fang fangvk fangsound rattlib rattlib_vk starlanelib"
 ALL="fang worldgen flightlib survival worldlib fangvk"
 case $TARGET in
-  worldvk) CRATES="$ALL fangsound fangsynth fangnet worldvk" ;;
+  worldvk) CRATES="$ALL fangsound fangsynth fangnet wire_rs netplay worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;
   rollervk) CRATES="fang fangvk fangsound rattlib rattlib_vk rollerlib rollervk" ;;
   picturesvk) CRATES="fang fangvk fangsound rattlib rattlib_vk pictureslib picturesvk" ;;

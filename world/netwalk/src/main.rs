@@ -1,6 +1,7 @@
 // netwalk - scripted players against a running worldserver (docs/design/multiplayer.md), without a picture: the game's own prediction (worldlib's led.rs),
 // its own session (world/netplay) and its own socket (fangnet), with a delay on the way there and back. They come to the island, walk about by dice, walk
 // into one house, lose their line, and cheat. tools/check-together.sh runs it.
+//   netwalk way X Y Z [X Y Z]...     see print_ways
 //   netwalk URL WORD [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
 
 use std::cmp::Reverse;
@@ -277,6 +278,10 @@ struct Stage3 {
 }
 
 impl Stage3 {
+    fn new(world: World, delay: f64, jitter: f64) -> Stage3 {
+        Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: delay, jitter: jitter, off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 }
+    }
+
     fn now(&self) -> f64 {
         self.from.elapsed().as_secs_f64()
     }
@@ -449,16 +454,61 @@ fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f
     None
 }
 
+// netwalk way X Y Z [X Y Z]...: ways for players who stand at those places, one a line, into the house that is nearest to the first of them, for a
+// check that steers players of its own (tools/check-online.mjs). The points of a way are x,y with blanks between.
+fn print_ways(world: World, numbers: &[String]) {
+    let n: Vec<f64> = numbers.iter().filter_map(|s| s.parse().ok()).collect();
+    let mut s = Stage3::new(world, 0.0, 0.0);
+    s.settle_round(n[0], n[1], 7);
+    let from: Vec<[f64; 3]> = n.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    for h in houses_near(&s.world, from[0]).iter().take(12) {
+        for d in SPOTS {
+            let ways: Vec<_> = from.iter().filter_map(|&p| way(&s.world, p, (h.1 + d.0, h.2 + d.1))).collect();
+            if ways.len() == from.len() {
+                for w in ways.iter() {
+                    println!("{}", w.iter().map(|p| format!("{:.0},{:.0}", p.0, p.1)).collect::<Vec<_>>().join(" "));
+                }
+                return;
+            }
+        }
+    }
+    println!("no way");
+    std::process::exit(1);
+}
+
+// The middles of the houses round a place that one can go into, the nearest first, each after how far it is.
+fn houses_near(world: &World, p: [f64; 3]) -> Vec<(f64, f64, f64)> {
+    let mut houses: Vec<(f64, f64, f64)> = Vec::new();
+    let (cx, cy) = ((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32);
+    for dy in -5..6 {
+        for dx in -5..6 {
+            if let Some(i) = world.get(cx + dx, cy + dy) {
+                for h in world.slots[i].open.iter() {
+                    let q = to_world(&h.spec, h.spec.shift, h.spec.front_b - h.spec.d * 0.5);
+                    houses.push(((q.0 - p[0]).hypot(q.1 - p[1]), q.0, q.1));
+                }
+            }
+        }
+    }
+    houses.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    houses
+}
+
+const SPOTS: [(f64, f64); 5] = [(0.0, 0.0), (40.0, 0.0), (-40.0, 0.0), (0.0, 40.0), (0.0, -40.0)]; // round a house's middle
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let (url, word) = (args[1].clone(), args[2].clone());
     let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
     let mut check = Check { failures: 0 };
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
+    if args[1] == "way" {
+        return print_ways(world, &args[2..]);
+    }
+    let (url, word) = (args[1].clone(), args[2].clone());
     let stamp = walker::stamp(&mut world);
-    let mut s = Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: number(3, 100.0), jitter: number(4, 40.0), off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 };
+    let mut s = Stage3::new(world, number(3, 100.0), number(4, 40.0));
     println!("     {} players, {} ms of delay each way, {} more or less", PLAYERS, s.delay, s.jitter);
 
     // ---- arrival: the first alone, the others when somebody is there
@@ -528,23 +578,11 @@ fn main() {
     s.run(1.5, false);
     let p = s.clients[0].place();
     s.settle_round(p[0], p[1], 6);
-    let mut houses: Vec<(f64, f64, f64)> = Vec::new();
-    let (cx, cy) = ((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32);
-    for dy in -5..6 {
-        for dx in -5..6 {
-            if let Some(i) = s.world.get(cx + dx, cy + dy) {
-                for h in s.world.slots[i].open.iter() {
-                    let q = to_world(&h.spec, h.spec.shift, h.spec.front_b - h.spec.d * 0.5);
-                    houses.push(((q.0 - p[0]).hypot(q.1 - p[1]), q.0, q.1));
-                }
-            }
-        }
-    }
-    houses.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let houses = houses_near(&s.world, p);
     let mut target = None;
     for h in houses.iter().take(12) {
         // the first spot near its middle that has a way to it
-        for d in [(0.0, 0.0), (40.0, 0.0), (-40.0, 0.0), (0.0, 40.0), (0.0, -40.0)] {
+        for d in SPOTS {
             if target.is_none() {
                 if let Some(w) = way(&s.world, p, (h.1 + d.0, h.2 + d.1)) {
                     target = Some((h.1 + d.0, h.2 + d.1));

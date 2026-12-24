@@ -68,6 +68,7 @@ enum RowId {
     BtnCharBack,
     Name, // these are typed
     Word,
+    #[allow(dead_code)] // (not in a browser)
     Server,
 }
 

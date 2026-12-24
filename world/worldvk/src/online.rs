@@ -10,7 +10,6 @@ use netplay::line::Line;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::game::Game;
-use worldlib::led::Led;
 use worldlib::people::Outfit;
 
 use crate::figures::Figures;
@@ -173,15 +172,15 @@ pub struct Online {
     line: Line,
     bodies: Vec<Body>,
     since: f32, // seconds on the island
-    log: bool,  // FANG_ONLINE_LOG=1: once a second how things stand, for the checks
-    logged: f32,
+    log: f32,   // FANG_ONLINE_LOG=n: how things stand, n times a second, for the checks
+    logged: f32, // seconds since it was
 }
 
 impl Online {
     pub fn new(wishes: &mut Wishes, stamp: u32) -> Online {
         let log = match std::env::var("FANG_ONLINE_LOG") {
-            Ok(v) => v.trim() == "1",
-            Err(_) => false,
+            Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
+            Err(_) => 0.0,
         };
         Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0 }
     }
@@ -206,8 +205,8 @@ impl Online {
     pub fn say(&mut self, game: &mut Game, dt: f32) {
         if let Some(led) = game.led.as_mut() {
             self.line.say(&mut self.session, led, dt);
-            self.write_log(led, dt);
         }
+        self.write_log(game, dt);
         self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
         let company = &mut self.session.company;
         self.bodies.retain(|b| company.list.iter().any(|f| f.who == b.who));
@@ -244,11 +243,15 @@ impl Online {
         self.bodies.sort_by(|a, b| a.far.partial_cmp(&b.far).unwrap_or(std::cmp::Ordering::Equal));
     }
 
-    fn write_log(&mut self, led: &Led, dt: f32) {
+    fn write_log(&mut self, game: &Game, dt: f32) {
         self.logged += dt;
-        if !self.log || self.logged < 1.0 {
+        if self.log <= 0.0 || self.logged * self.log < 1.0 {
             return;
         }
+        let led = match &game.led {
+            Some(l) => l,
+            None => return,
+        };
         self.logged = 0.0;
         let p = led.shown().at;
         let mut others = String::new();
@@ -264,7 +267,7 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} corrected {} waiting {} others{} {}", stage, self.session.who, p[0], p[1], p[2], led.corrected, led.waiting(), others, self.line.trouble);
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), others, self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.
