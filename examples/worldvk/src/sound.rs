@@ -19,7 +19,7 @@ use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::{name_of, Once};
 
-const PATCHES: [&str; 10] = ["siren", "motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice"];
+const PATCHES: [&str; 11] = ["fire", "siren", "motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice"];
 const SLEEP_MS: u64 = 4;
 
 // The names of a patch, which the mixer has by number.

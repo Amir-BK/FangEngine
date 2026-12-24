@@ -1,7 +1,7 @@
 // thrill - checks of what is ours to make a life exciting, beside the director (director.rs): somebody on duty in every police
 // station, searches that seldom end with nothing, and what a kill gives back.
 
-use fang::host::{KEY_B, KEY_E, KEY_Q};
+use fang::host::{KEY_B, KEY_E, KEY_G, KEY_Q};
 use survival::foe;
 use survival::item;
 use survival::loot;
@@ -271,6 +271,71 @@ fn haunted(c: &mut Check, lies: bool) {
     c.line(came, "and comes");
 }
 
+// G throws a fire bottle: it breaks some way off, who stands there burns to death, also when he walks out of the flames, and the player
+// does well to stay out of them.
+fn burning(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    for _n in 0..30 {
+        frame(&mut g, &input(0, 0));
+    }
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).bag.clear();
+    frame(&mut g, &input(KEY_G, 0));
+    c.line(seen(&g, EventKind::Throws) == 0, "without a fire bottle G throws nothing");
+    frame(&mut g, &input(0, 0));
+    survival_mut(&mut g).bag.add(item::FIRE_BOTTLE, 2);
+    frame(&mut g, &input(KEY_G, 0));
+    let thrown = seen(&g, EventKind::Throws);
+    let mut at = None;
+    for _n in 0..300 {
+        if at.is_none() {
+            frame(&mut g, &input(0, 0));
+            if seen(&g, EventKind::Bursts) > 0 {
+                let f = survival(&g).fires.burning[0];
+                at = Some((f.x, f.y, f.z));
+            }
+        }
+    }
+    let (x, y, z) = match at {
+        Some(p) => p,
+        None => {
+            c.line(false, "a fire bottle breaks somewhere");
+            return;
+        }
+    };
+    let far = ((x - g.ch.x) * (x - g.ch.x) + (y - g.ch.y) * (y - g.ch.y)).sqrt();
+    println!("      a fire bottle breaks {:.0} away", far);
+    c.line(thrown == 1 && far > 200.0 && far < 1500.0 && survival(&g).bag.count(item::FIRE_BOTTLE) == 1, "a fire bottle breaks some way off");
+    let s = survival_mut(&mut g);
+    s.foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Hunt, false);
+    s.foes.spawn(foe::BRUTE, x + 20.0, y, z, 0.0, Mind::Hunt, false);
+    let kills = s.kills;
+    let mut dead = 0.0;
+    for n in 0..900 {
+        survival_mut(&mut g).needs.health = 100.0;
+        frame(&mut g, &input(0, 0));
+        if dead == 0.0 && survival(&g).kills > kills {
+            dead = (n as f64) / 60.0;
+        }
+    }
+    let hp = survival(&g).foes.list.iter().filter(|q| q.kind == foe::BRUTE).map(|q| q.hp).sum::<f64>();
+    println!("      a walker in it burns {:.1} s, a brute has {:.1} left", dead, hp);
+    c.line(dead > 2.0 && dead < 5.5 && hp > 0.5 && hp < 5.0, "a walker burns to death, a brute not from one alone");
+    c.line(survival(&g).fires.burning.is_empty(), "and the fire goes out");
+    // the player in one
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).needs = needs::Needs::new();
+    let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
+    survival_mut(&mut g).set_fire(px, py, pz);
+    for _n in 0..120 {
+        frame(&mut g, &input(0, 0));
+    }
+    let health = survival(&g).needs.health;
+    println!("      two seconds in a fire leave the player {:.0}", health);
+    c.line(health < 85.0 && health > 60.0, "the player burns too");
+}
+
 // B at a wardrobe: one that hunts and has not seen it comes and finds nobody; one that has seen it drags the player out.
 fn hiding(c: &mut Check) {
     let mut g = new_game();
@@ -460,11 +525,12 @@ pub fn run(c: &mut Check) {
             bare += 1;
         }
     }
-    c.line(none == 30 && bare == 0, "three empty cupboards in ten hold nothing after all, none in a police station");
-    c.line(loot::left_over(true, 99) == Some(item::MEDKIT) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
+    c.line(none == 20 && bare == 0, "two empty cupboards in ten hold nothing after all, none in a police station");
+    c.line(loot::left_over(true, 99) == Some(item::FIRE_BOTTLE) && loot::left_over(false, 79) == Some(item::FIRE_BOTTLE) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
 
     supplies(c);
     hiding(c);
+    burning(c);
     haunted(c, false);
     haunted(c, true);
     smashing(c, false);

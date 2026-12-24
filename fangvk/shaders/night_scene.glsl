@@ -13,6 +13,26 @@ float nt_sun(float seen, vec3 w, vec3 l, bool indoor) {
     return indoor ? seen * day.key.w : mix(lk_cloud_shade(w, l), seen, day.key.w);
 }
 
+// The light of burning petrol, `d2` away squared.
+vec3 nt_fire(float much, float d2, float reach, float facing) {
+    float fade = max(1.0 - d2 / (reach * reach), 0.0);
+    return vec3(1.0, 0.40, 0.11) * (much * facing * fade * fade * 5.5 / (1.0 + 0.45 * d2));
+}
+
+// The fires alone, for the rooms of a house.
+vec3 nt_fires(vec3 pos, vec3 n) {
+    vec3 sum = vec3(0.0);
+    int count = int(day.amb_below.w + 0.5);
+    for (int i = 0; i < count; i++) {
+        if (day.lamp[i].w > 5.5) {
+            vec3 to = day.lamp[i].xyz - pos;
+            float d2 = dot(to, to);
+            sum += nt_fire(day.lamp[i].w - 6.0, d2, 5.0, clamp((dot(n, to * inversesqrt(max(d2, 1.0e-6))) + 0.35) / 1.35, 0.0, 1.0));
+        }
+    }
+    return sum * (0.95 / day.zenith.w);
+}
+
 // The light of the street lamps and porch lamps near the camera (no shadows: a lamp hangs high and its pool is small).
 vec3 nt_lamps(vec3 pos, vec3 n) {
     vec3 sum = vec3(0.0);
@@ -31,6 +51,10 @@ vec3 nt_lamps(vec3 pos, vec3 n) {
         if (day.lamp[i].w > 1.5) {
             // the flare on a supply crate and the light bar of a police car (2 and the strength red, 4 and the strength blue): to all sides
             bool blue = day.lamp[i].w > 3.5;
+            if (day.lamp[i].w > 5.5) {
+                sum += nt_fire(day.lamp[i].w - 6.0, d2, reach, facing);
+                continue;
+            }
             sum += (blue ? vec3(0.10, 0.22, 1.0) : vec3(1.0, 0.16, 0.07)) * ((day.lamp[i].w - (blue ? 4.0 : 2.0)) * facing * fade * fade * 5.0 / (1.0 + 0.22 * d2));
             continue;
         }
@@ -107,6 +131,9 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
         }
         if (day.car.w > 0.0 && day.car_dir.w <= 0.0) {
             lit += col * nt_torch(pos, n);
+        }
+        if (day.amb_below.w > 0.5) {
+            lit += col * nt_fires(pos, n);
         }
         return lit;
     }

@@ -237,7 +237,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The word for an item in a prompt.
 fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "submachine gun"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "submachine gun", "fire bottle"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -325,6 +325,10 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         prism(out, x, y, z, 3.4, 2.0, 8, false, steel);
         prism(out, x, y, z + 2.0, 3.5, 4.5, 8, false, label);
         prism(out, x, y, z + 6.5, 3.4, 1.5, 8, true, pale);
+    } else if id == item::FIRE_BOTTLE {
+        prism(out, x, y, z, 3.0, 8.0, 8, true, Color::rgb(64, 112, 58));
+        prism(out, x, y, z + 8.0, 1.4, 3.0, 6, false, Color::rgb(80, 132, 72));
+        slab(out, x, y, z + 10.5, turn, 1.2, 3.6, 2.2, 4.0, Color::rgb(226, 88, 40));
     } else if id == item::WATER {
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));
@@ -411,10 +415,10 @@ impl Survival {
     fn start_things(&mut self, world: &World) {
         let mut rng = Rng::new(mix(self.seed, 0x57a27));
         // the bat nearest: somebody is on the way (survive_director.rs, opening)
-        let what = [item::BAT, item::WATER, item::random_food(false, rng.next_f32() as f64), item::BANDAGE];
+        let what = [item::BAT, item::WATER, item::random_food(false, rng.next_f32() as f64), item::BANDAGE, item::FIRE_BOTTLE];
         for i in 0..what.len() {
-            let turn = self.player.yaw + [-0.10, 0.52, -0.62, 0.18][i];
-            let far = 90.0 + 35.0 * (i as f64);
+            let turn = self.player.yaw + [-0.10, 0.52, -0.62, 0.18, -0.24][i];
+            let far = if i == 4 { 140.0 } else { 90.0 + 35.0 * (i as f64) };
             let mut x = self.player.x - (sin(turn) as f64) * far;
             let mut y = self.player.y - (cos(turn) as f64) * far;
             let z = world.footing(x, y);

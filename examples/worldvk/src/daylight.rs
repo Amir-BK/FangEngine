@@ -13,6 +13,7 @@ use fang::math::{cos, sin, Vec3, PI};
 use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_LAMPS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
+use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::shapes::quad_pts;
@@ -29,6 +30,8 @@ const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world
 const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
 const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
 const PORCH_REACH: f32 = 36.0;
+const FIRE_FLAMES: usize = 34; // of one fire
+const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
 const FLARE_HIGH: f32 = 7.0; // and how high they go
 const GLOW_FROM: f32 = 18.0; // a lamp farther than this gets a point of light over its head, which grows until GLOW_FULL
@@ -458,6 +461,7 @@ impl Daylight {
         self.extra = Batch::new();
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
+        let count = self.fires(game, camera_at, count);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
             self.flash(game, camera_at, night, count);
@@ -508,20 +512,81 @@ impl Daylight {
         n + 1
     }
 
+    // Burning petrol (worldlib's survive_fire.rs) and who walks about in flames. Each fire lights what is round it, day and night.
+    fn fires(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+        let s = match &game.survival {
+            Some(s) => s,
+            None => return n,
+        };
+        let mut n = n;
+        let t = s.seconds as f32;
+        for f in s.fires.burning.iter() {
+            let much = f.strength() as f32;
+            let foot = Vec3::new(((f.x - game.ox) * 0.01) as f32, (f.z * 0.01) as f32, ((f.y - game.oy) * 0.01) as f32);
+            for k in 0..FIRE_FLAMES {
+                // spread evenly over the round patch
+                let far = ((k as f32 + 0.5) / FIRE_FLAMES as f32).sqrt() * (survive_fire::WIDE as f32) * 0.0095 * much;
+                let turn = k as f32 * 2.39996;
+                let high = 0.62 - 0.30 * (far / 0.95);
+                self.flame(eye, foot + Vec3::new(cos(turn) * far, 0.0, sin(turn) * far), t, k, high * much, 0.062 * much);
+            }
+            n = self.glow(n, foot + Vec3::new(0.0, 0.55, 0.0), much * (0.85 + 0.15 * sin(t * 19.0)));
+        }
+        for z in s.foes.list.iter() {
+            if z.burn <= 0.0 {
+                continue;
+            }
+            let tall = survival::foe::def(z.kind).scale as f32;
+            let foot = Vec3::new(((z.x - game.ox) * 0.01) as f32, (z.z * 0.01) as f32, ((z.y - game.oy) * 0.01) as f32);
+            let fall = if z.alive() { 1.0 } else { 0.25 };
+            for k in 0..14usize {
+                let turn = k as f32 * 2.39996 + z.id as f32;
+                let up = 0.06 + 0.045 * (k as f32);
+                let wide = if z.alive() { 0.10 } else { 0.28 };
+                self.flame(eye, foot + Vec3::new(cos(turn) * wide, up * tall * fall, sin(turn) * wide), t + z.id as f32, k, 0.26, 0.036);
+            }
+            if n < FIRE_LAMPS {
+                n = self.glow(n, foot + Vec3::new(0.0, 0.5 * tall, 0.0), 0.45);
+            }
+        }
+        n
+    }
+
+    // One tongue of fire: three sparks that climb from `at` and shrink.
+    fn flame(&mut self, eye: Vec3, at: Vec3, t: f32, k: usize, high: f32, half: f32) {
+        for i in 0..3 {
+            let part = (t * (1.5 + 0.13 * ((k % 5) as f32)) + k as f32 * 0.37 + i as f32 / 3.0) % 1.0;
+            let p = at + Vec3::new(0.04 * sin(t * 7.0 + k as f32 * 1.7), part * high, 0.04 * cos(t * 6.0 + k as f32 * 2.3));
+            let to = p - eye;
+            let far = to.length_sq().sqrt().max(0.1);
+            point(&mut self.extra, p, to * (1.0 / far), half * (1.0 - part * 0.8), Color::rgb(255, (112.0 - 70.0 * part) as u8, (34.0 - 14.0 * part) as u8));
+        }
+    }
+
+    // The light of a fire as lamp `n` (6 and its strength: night_scene.glsl). Returns the next free lamp.
+    fn glow(&mut self, n: usize, at: Vec3, much: f32) -> usize {
+        let o = (DAY_HEAD + n) * 4;
+        if o + 3 >= self.block.len() || much <= 0.0 {
+            return n;
+        }
+        self.block[o] = at.x;
+        self.block[o + 1] = at.y;
+        self.block[o + 2] = at.z;
+        self.block[o + 3] = 6.0 + much;
+        n + 1
+    }
+
     // The light bar of a police car whose siren is on: red and blue by turns.
     fn flash(&mut self, game: &Game, eye: Vec3, night: f32, n: usize) {
-        let d = match game.cars.as_ref().and_then(|c| c.driven) {
-            Some(d) => d,
-            None => return,
-        };
         let s = match &game.survival {
             Some(s) => s,
             None => return,
         };
-        let a = d.state.angle as f32;
+        let a = s.siren_yaw as f32;
+        let (px, py, pz) = s.siren_at;
         let red = (s.seconds * 3.2) as u32 % 2 == 0;
         let side = if red { 0.11 } else { -0.11 };
-        let at = Vec3::new(((d.state.x - game.ox) * 0.01) as f32 - sin(a) * side, (d.z * 0.01) as f32 + BAR_UP, ((d.state.y - game.oy) * 0.01) as f32 + cos(a) * side);
+        let at = Vec3::new(((px - game.ox) * 0.01) as f32 - sin(a) * side, (pz * 0.01) as f32 + BAR_UP, ((py - game.oy) * 0.01) as f32 + cos(a) * side);
         let to = at - eye;
         let far = to.length_sq().sqrt().max(0.1);
         let col = if red { Color::rgb(255, 40, 30) } else { Color::rgb(50, 90, 255) };

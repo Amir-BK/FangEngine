@@ -162,12 +162,12 @@ impl Survival {
         }
         let due = self.director.called || (nights_own && self.director.dark >= HORDE_DUE && hunted <= HORDE_BUSY);
         self.director.called = false;
-        if hunted > (if self.siren { SIREN_BUSY } else { 0 }) && !due {
+        if hunted > (if self.siren_aboard { SIREN_BUSY } else { 0 }) && !due {
             self.director.calm = 0.0;
             return;
         }
         self.director.calm += if self.player.indoors { s.dt * INDOOR_CALM } else { s.dt };
-        let sooner = if self.siren { SIREN_WAIT } else if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
+        let sooner = if self.siren_aboard { SIREN_WAIT } else if nights_own { HORDE_NIGHT_WAIT } else if driving { CAR_WAIT } else { 1.0 };
         if !due && self.director.calm < self.director.wait * sooner {
             if self.player.indoors && self.player.on_foot {
                 self.prowl(world, self.director.wait * sooner - self.director.calm, s.dt * INDOOR_CALM);
@@ -348,7 +348,7 @@ impl Survival {
     fn band_size(&self, driving: bool) -> usize {
         if driving {
             let band = (CAR_BAND + self.director.bands as usize + (self.kills / 5) as usize).min(CAR_MOST);
-            return if self.siren { (band + SIREN_BAND).min(SIREN_MOST) } else { band };
+            return if self.siren_aboard { (band + SIREN_BAND).min(SIREN_MOST) } else { band };
         }
         if self.director.bands == 0 {
             return 1;
@@ -386,7 +386,7 @@ impl Survival {
         for k in 0..TRIES {
             let turn = (self.director.rng.next_f32() as f64 * 2.0 - 1.0) * ARC * (1.0 + self.director.turned);
             // a siren calls them out of the side streets too
-            let turn = if self.siren && k % 2 == 1 { if turn > 0.0 { SIREN_SIDE + turn } else { turn - SIREN_SIDE } } else { turn };
+            let turn = if self.siren_aboard && k % 2 == 1 { if turn > 0.0 { SIREN_SIDE + turn } else { turn - SIREN_SIDE } } else { turn };
             let roll = self.director.rng.next_f32() as f64;
             let far = if self.director.horde && !driving { HORDE_FROM + HORDE_SPREAD * roll } else if driving { CAR_FROM + CAR_SPREAD * roll } else { FROM + SPREAD * roll };
             let angle = (self.director.angle + turn) as f32;

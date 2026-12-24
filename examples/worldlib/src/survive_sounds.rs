@@ -147,6 +147,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::HordeBroken => "horde broken",
         EventKind::SecondWind => "second wind",
         EventKind::Charge => "charge",
+        EventKind::Throws => "throws",
+        EventKind::Bursts => "bursts",
+        EventKind::Decoy => "decoy",
         EventKind::Hides => "hides",
         EventKind::Smelt => "smelt",
         EventKind::Dragged => "dragged",
@@ -220,8 +223,8 @@ impl Once {
         while k < self.rings.len() {
             let r = &mut self.rings[k];
             if r.patch == "siren" {
-                r.x = s.player.x; // it rides along
-                r.y = s.player.y;
+                r.x = s.siren_at.0; // it rides along
+                r.y = s.siren_at.1;
             }
             if loaded && r.until == Until::ReloadStops {
                 r.until = Until::Over; // it went through
@@ -429,6 +432,13 @@ impl Once {
                 self.ring(game, "siren", "wail", chest, 14.0, 0.8);
             }
             EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Throws => {
+                self.ring(game, "blow", "swing_bat", chest, 5.0, 0.8);
+            }
+            EventKind::Bursts => {
+                self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
+            }
+            EventKind::Decoy => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
                 self.rings[i].inside = None;

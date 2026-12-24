@@ -217,8 +217,16 @@ fn siren(c: &mut Check) {
     if let Some(cars) = g.cars.as_mut() {
         cars.driven = None;
     }
+    survival_mut(&mut g).director.on = false;
     frame(&mut g, &input(0, 0));
-    c.line(!survival(&g).siren, "out of the car it is off");
+    let still = survival(&g).siren && !survival(&g).siren_aboard;
+    let mut lone = 0;
+    for _f in 0..((30.0 / DT) as usize) {
+        survival_mut(&mut g).needs.health = 90.0;
+        frame(&mut g, &input(0, 0));
+        lone += seen(&g, EventKind::Siren);
+    }
+    c.line(still && lone >= 6 && !survival(&g).siren, "it wails on for a while in a car the player has left");
 }
 
 fn brute(c: &mut Check) {

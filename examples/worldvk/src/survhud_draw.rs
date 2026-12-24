@@ -717,6 +717,14 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     }
     let x = right - gpu.hud_label_width(l.text, name);
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
+    let bottles = s.bag.count(item::FIRE_BOTTLE);
+    if bottles > 0 && s.player.on_foot {
+        let t = format!("fire bottle {}", bottles);
+        let x = right - gpu.hud_label_width(l.text, &t);
+        let y = y - 12 * l.text;
+        gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
+        gpu.hud_label(x - 9 * l.text, y, l.text, WHITE, 1.0, "G");
+    }
 }
 
 fn death(gpu: &mut Gpu, s: &Survival, l: &Layout, best_kills: u32, best_seconds: f64) {

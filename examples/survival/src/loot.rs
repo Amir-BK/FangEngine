@@ -289,10 +289,10 @@ fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
 }
 
 // Ours: what a search of something that holds nothing by the tables turns up after all, and what a body has beside its rags.
-// `roll` 0 to 99. The original leaves most cupboards empty; three in ten are here, and none in a police station.
+// `roll` 0 to 99. The original leaves most cupboards empty; two in ten are here, and none in a police station.
 pub fn left_over(police: bool, roll: u32) -> Option<item::ItemId> {
-    const HOUSE: [(u32, item::ItemId); 7] = [(18, item::AMMO_9), (32, item::BANDAGE), (42, item::SODA), (50, item::CRACKERS), (60, item::WATER), (66, item::SHELLS), (70, item::KNIFE)];
-    const STATION: [(u32, item::ItemId); 7] = [(35, item::AMMO_9), (50, item::BANDAGE), (62, item::SHELLS), (74, item::SHOTGUN), (84, item::PISTOL), (92, item::SMG), (100, item::MEDKIT)];
+    const HOUSE: [(u32, item::ItemId); 8] = [(18, item::AMMO_9), (32, item::BANDAGE), (42, item::SODA), (50, item::CRACKERS), (60, item::WATER), (66, item::SHELLS), (70, item::KNIFE), (80, item::FIRE_BOTTLE)];
+    const STATION: [(u32, item::ItemId); 8] = [(35, item::AMMO_9), (50, item::BANDAGE), (62, item::SHELLS), (74, item::SHOTGUN), (84, item::PISTOL), (90, item::SMG), (95, item::MEDKIT), (100, item::FIRE_BOTTLE)];
     let table = if police { STATION } else { HOUSE };
     for i in 0..table.len() {
         if roll < table[i].0 {
@@ -416,4 +416,5 @@ pub fn crate_contents(n: u32, out: &mut Vec<Stack>) {
     out.push(Stack { item: ammo, count: count });
     out.push(Stack { item: if n % 2 == 0 { item::BANDAGE } else { item::MEDKIT }, count: if n % 2 == 0 { 2 } else { 1 } });
     out.push(Stack { item: item::MRE, count: 1 });
+    out.push(Stack { item: item::FIRE_BOTTLE, count: 2 });
 }

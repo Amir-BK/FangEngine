@@ -348,6 +348,7 @@ impl Game {
                 s.fight.loaded[survival::weapon::PISTOL as usize] = AGAIN_LOADED;
                 s.bag.add(survival::item::BAT, 1);
                 s.bag.add(survival::item::BANDAGE, 2);
+                s.bag.add(survival::item::FIRE_BOTTLE, 1);
                 let again = if old.clock.is_night() { AGAIN_NIGHT } else { AGAIN_HOUR };
                 if s.clock.hour < again && s.clock.hour > survival::night::NIGHT_UNTIL {
                     s.clock.hour = again;

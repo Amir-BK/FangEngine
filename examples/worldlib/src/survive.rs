@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_D, KEY_DOWN, KEY_E, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_D, KEY_DOWN, KEY_E, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -26,6 +26,7 @@ use crate::survive_crate::Drops;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
+use crate::survive_fire::Fires;
 use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
 use crate::survive_doors::{Barring, DoorUse, Slip};
@@ -46,6 +47,7 @@ const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
 const FIRST_BITES: f64 = 0.6; // a bite does only so much
 const HEARD_TOLD: f64 = 1.6; // seconds
 const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
+const SIREN_ALONE: f64 = 25.0; // seconds it goes on in a car the player has left
 const SIREN_HEARD: f64 = 2600.0;
 const WIND_EVERY: u32 = 3;
 const WIND_HEALTH: f64 = 8.0;
@@ -79,6 +81,9 @@ pub enum EventKind {
     Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
     Smelt,        // somebody smells the player in it
     Dragged,      // and drags them out
+    Throws,       // the player throws a fire bottle
+    Bursts,       // and it breaks and burns there
+    Decoy,        // the player has got out of the police car with its siren on
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
     Creak,        // somebody shifts his feet in the house
@@ -238,7 +243,12 @@ pub struct Survival {
     pub heard: f64,      // how far off the player was just heard, game units,
     heard_left: f64,     // and for how long that is told
     pub police: bool,    // the player drives a police car,
-    pub siren: bool,     // and its siren is on,
+    pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
+    pub siren_aboard: bool, // with the player in the car
+    pub siren_at: (f64, f64, f64), // where that is
+    pub siren_yaw: f64,  // and how the car stands
+    siren_left: f64,
+    pub fires: Fires,
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
     streak_left: f64,    // and seconds until that ends
@@ -315,6 +325,11 @@ impl Survival {
             heard_left: 0.0,
             police: false,
             siren: false,
+            siren_aboard: false,
+            siren_at: (0.0, 0.0, 0.0),
+            siren_yaw: 0.0,
+            siren_left: 0.0,
+            fires: Fires::new(),
             siren_t: 0.0,
             streak: 0,
             streak_left: 0.0,
@@ -449,6 +464,8 @@ impl Survival {
         self.knock_doors(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
+        let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        self.fire_step(&s, world, thrown);
         self.door = None;
         if !self.dead {
             if on_foot && self.hide.is_some() {
@@ -503,14 +520,29 @@ impl Survival {
             None => false,
         };
         if self.police && pressed & KEY_Q != 0 {
-            self.siren = !self.siren;
+            self.siren = !(self.siren && self.siren_aboard);
             self.siren_t = 0.0;
         }
-        self.siren = self.siren && self.police;
+        if let Some(d) = cars.and_then(|c| c.driven) {
+            if self.police {
+                self.siren_at = (d.state.x, d.state.y, d.z);
+                self.siren_yaw = d.state.angle;
+                self.siren_left = SIREN_ALONE;
+            }
+        }
+        if self.siren && self.siren_aboard && !self.police {
+            let (x, y, z) = self.siren_at;
+            self.event(EventKind::Decoy, x, y, z, 0.0);
+        }
+        if !self.police {
+            self.siren_left -= dt;
+            self.siren = self.siren && self.siren_left > 0.0;
+        }
+        self.siren_aboard = self.siren && self.police;
         self.siren_t -= dt;
         if self.siren && self.siren_t <= 0.0 {
             self.siren_t = SIREN_EVERY;
-            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let (x, y, z) = self.siren_at;
             self.foes.noise(x, y, z, SIREN_HEARD);
             self.event(EventKind::Siren, x, y, z, 0.0);
         }
@@ -800,6 +832,7 @@ impl Survival {
         self.fight_props(ox, oy, out);
         self.crate_props(ox, oy, out);
         self.debris_props(ox, oy, out);
+        self.fire_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------
