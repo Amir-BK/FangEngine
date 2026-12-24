@@ -64,3 +64,32 @@ the public buildings on.
 - **From afar** a flat record with walls of 128 and on it the real one, its foot raised by 30 (shop) or 20 (diner).
 
 As in the other public buildings, the editor's moves inside do not see the inner walls.
+
+### Slice 2: petrol station
+
+Its plan, furniture, kiosk and forecourt are in `premises.rs`, its paving in `townprops.rs`, and `forecourt_collision` puts what stops into the chunk.
+
+- **Lots.** A town has one, a village of size 6 and more one, a hamlet none. The lot is at least 480 deep and 0.6 of the town's radius from its centre,
+  on a `through` street if there is one; with no such lot, no station. `assign` hands it out after every other entry (`civic::ORDER`), so nothing that stands moves.
+- **The lot.** The kiosk keeps the back edge of the house's footprint and is small (340 to 420 wide, 200 to 240 deep, by the lot's size). The front of the
+  footprint and the setback are the forecourt. Lots and pads are as they were.
+- **Kiosk.** One storey of 120, flat roof, a blue fascia with АЗС. A sales room with the till facing the door and shelves at both ends, a store room behind with a
+  table, a fridge and a back door. 2 to 4 things: tape, scrap, batteries, snacks, water.
+- **Forecourt**, in units ahead of the kiosk's front: a canopy from 50 to 290, as wide as the kiosk and 40 more, clear for 140, top at 160; two steel posts
+  and two pumps (red and yellow, boxy, with a hose) on an island at 170; a price board on its own pole at 315, beside the canopy. The paving is as wide as the
+  canopy and runs from the kiosk to the street. A car drives in from the street, along the street side of the island and out; the gap between the island and
+  the kiosk is free too.
+- **Collision.** Posts, pumps, board and pole are boxes of a new kind, `KIND_STAND`: walkers, cars and shots stop at them, and no tree is scattered into them.
+  The canopy is a `rooftop` box: walkers and cars go under it, the camera and aircraft do not go through it. A car now ignores any `rooftop` obstacle (the others
+  are masts and chimneys over walls it cannot pass anyway). No car is parked in the station's approach.
+- **From afar** the stand-in is kiosk and canopy as one box (as wide as the canopy, from the kiosk's back to the canopy's front, top at 160), two records like a
+  shop's. So beyond the chunks the space under the canopy looks solid. The map shows the kiosk alone.
+- **Editor.** A click on the canopy is a click on the station; the forecourt goes and comes with the house.
+
+Where it differs from the plan above: the clear height is 140 (the plan asked for 130 at least), and the price board stands by the canopy, not at the pavement's
+edge (at the first grid station 166 units behind it). The canopy's ceiling is lit as a room's is, since lit by the sky a face that looks down takes the ground's
+colour.
+
+Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot sizes, supplies, the forecourt clear and paved; over four seeds, how many of each
+new kind every village, hamlet and town has, and that no older kind's lot moved), `walkcheck` (in, both rooms, and across under the canopy), `carcheck` (under
+the canopy and out again, and into a pump), `farhousecheck` (the union of the two boxes, for this kind only), `editcheck` (removed by its canopy).

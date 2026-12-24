@@ -239,6 +239,13 @@ fn in_the_way(ctx: &Ctx, c: &Parked) -> bool {
 
 // Would the car stand on a house (the footprint the house's collision volume has, and a margin)?
 fn on_house(car: &CarState, s: &town::HouseSpec) -> bool {
+    // and a petrol station's forecourt with the way into it
+    if s.civic == worldgen::civic::FUEL {
+        let b = crate::premises::approach(s);
+        if hits_box(car, b.0, b.1, -s.fy, s.fx, b.2, b.3) {
+            return true;
+        }
+    }
     let c = town::house_centre(s);
     hits_box(car, c.0, c.1, -s.fy, s.fx, s.w * 0.5 + HOUSE_MARGIN, s.d * 0.5 + HOUSE_MARGIN)
 }

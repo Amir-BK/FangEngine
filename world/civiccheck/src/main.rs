@@ -1,10 +1,13 @@
 // civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
-// The shop and the diner (worldlib::premises) are also laid out on lots of every size: no piece in a wall, a doorway or before a window,
-// every room and every piece that holds things can be got to from the front door, and there is an aisle of 60 to each inner door. The
-// open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
-use worldgen::civic::{DINER, SHOP};
+// The shop, the diner and the petrol station's kiosk (worldlib::premises) are also laid out on lots of every size: no piece in a wall, a
+// doorway or before a window, every room and every piece that holds things can be got to from the front door, and there is an aisle of
+// 60 to each inner door. The open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
+// On four seeds every town's kinds are given out with and without the shops, the diner and the station: nothing that stood before moves,
+// and each class of town gets what it should. And before every station found, nothing stands between the street and the pumps.
+use worldgen::civic::{grid_sites, organic_sites, DINER, FIRE, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
+use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_INNER, OPEN_WINDOW};
@@ -18,6 +21,8 @@ use worldlib::gfx::Pal;
 use worldlib::doors::Doors;
 use worldlib::housewalk::{fits, HouseWalk, PlanSlot};
 use worldlib::outposts;
+use worldlib::obstacle::KIND_STAND;
+use worldlib::parkedcars::parked_cars;
 use worldlib::premises;
 use worldlib::survive_loot::room_things;
 use worldlib::town::{openable_lots, HouseSpec};
@@ -67,7 +72,7 @@ fn supplies(slot: &PlanSlot, civic: u8) -> bool {
         }
     }
     println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one", civic, some, all, least, most);
-    let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER { least >= 2 && most <= 4 } else { true };
+    let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER || civic == FUEL { least >= 2 && most <= 4 } else { true };
     some > 100 && fits
 }
 
@@ -147,7 +152,7 @@ fn holes(walk: &HouseWalk, plan: &HousePlan) -> String {
         let (start, scale) = if o.along_i { (s.shift - s.w * 0.5, s.w / plan.cw as f64) } else { (s.front_b - s.d, s.d / plan.ch as f64) };
         let (lo, hi) = (start + o.from * scale, start + o.to * scale);
         let street = o.along_i && o.at > 0.0;
-        let (low, top) = if !street { (44.0, 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else { (44.0, 102.0) };
+        let (low, top) = if !street { (44.0, 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else if s.civic == DINER { (44.0, 102.0) } else { (40.0, 100.0) };
         let found = walk.cuts.iter().any(|c| {
             if c.along_i != o.along_i || c.side < 0 {
                 return false;
@@ -169,12 +174,12 @@ fn holes(walk: &HouseWalk, plan: &HousePlan) -> String {
     String::new()
 }
 
-// The shop and the diner on lots of every size a town has, and a little beyond.
+// The shop, the diner and the kiosk on lots of every size a town has, and a little beyond.
 fn layouts(seed: &Seed) -> bool {
     let mut ok = true;
     let mut cache = Cache::new();
     let ctx = Ctx::new(seed, &mut cache, 0, 0);
-    for civic in [SHOP, DINER] {
+    for civic in [SHOP, DINER, FUEL] {
         let (mut lots, mut bad, mut fewest, mut most) = (0, 0, 10000, 0);
         for w in [512.0, 560.0, 620.0, 680.0, 740.0, 800.0] {
             for d in [320.0, 360.0, 400.0, 460.0, 520.0, 580.0, 620.0] {
@@ -184,6 +189,8 @@ fn layouts(seed: &Seed) -> bool {
                     slot.furnish_next(seed, &s);
                 }
                 lots += 1;
+                let (lot_w, lot_d) = (w, d);
+                let (w, d) = (s.w, s.d); // the kiosk is smaller than its lot
                 let geo = floor_geo(&slot.plan, w, d, 0);
                 let walls = solid(&geo);
                 let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new() });
@@ -230,7 +237,7 @@ fn layouts(seed: &Seed) -> bool {
                 }
                 if !wrong.is_empty() {
                     if bad < 4 {
-                        println!("  kind {} {} by {}: {}", civic, w, d, wrong);
+                        println!("  kind {} {} by {}: {}", civic, lot_w, lot_d, wrong);
                     }
                     bad += 1;
                 }
@@ -240,6 +247,190 @@ fn layouts(seed: &Seed) -> bool {
         ok = ok && bad == 0;
     }
     ok
+}
+
+// Every town of four seeds, its lots given out as before the shops, the diner and the station came, and as now.
+fn kinds() -> bool {
+    let mut ok = true;
+    for n in 0..SEEDS.len().min(4) {
+        let mut seed = Seed::new(SEEDS[n]);
+        seed.civic = true;
+        seed.relief = true;
+        let mut cache = Cache::new();
+        cache.air.on = true;
+        for organic in [false, true] {
+            seed.grown = organic;
+            cache.towns.organic = organic;
+            let mut towns = [0; 3]; // by class
+            let mut given = [0; 3]; // shops, diners, stations
+            let (mut old_kinds, mut moved, mut wrong, mut through, mut off_through) = (0, 0, 0, 0, 0);
+            for ty in -4..5 {
+                for tx in -4..5 {
+                    let t = cache.towns.town(&seed, tx, ty);
+                    if !t.ok {
+                        continue;
+                    }
+                    let (old, new) = if organic {
+                        let i = cache.org.slot(&seed, &mut cache.lakes, &t);
+                        let lots = &cache.org.slots[i].lots;
+                        let new = organic_sites(&t, lots, &ORDER);
+                        // (the plan's own lots say the same as a second giving out)
+                        wrong += (0..lots.len()).filter(|k| lots[*k].civic != new[*k].kind).count();
+                        (organic_sites(&t, lots, &ORDER[..OLDER]), new)
+                    } else {
+                        (grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER[..OLDER]), grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER))
+                    };
+                    towns[t.class as usize] += 1;
+                    let mut count = [0; 3];
+                    let mut spare = 0;
+                    let (mut eligible, mut on_through) = (0, false);
+                    let mut station = None;
+                    for k in 0..new.len() {
+                        let (o, s) = (old[k], new[k]);
+                        if [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND].contains(&o.kind) {
+                            old_kinds += 1;
+                        }
+                        if o.kind != s.kind && !(o.kind == 0 && (s.kind == SHOP || s.kind == DINER || s.kind == FUEL)) {
+                            moved += 1;
+                        }
+                        if o.kind == 0 && o.d >= 360.0 {
+                            spare += 1;
+                        }
+                        if o.kind == 0 && (s.kind == 0 || s.kind == FUEL) && s.d >= FUEL_DEEP && s.radius >= FUEL_OUT {
+                            eligible += 1;
+                            on_through = on_through || s.through;
+                        }
+                        if s.kind == SHOP {
+                            count[0] += 1;
+                        } else if s.kind == DINER {
+                            count[1] += 1;
+                        } else if s.kind == FUEL {
+                            count[2] += 1;
+                            station = Some(s);
+                        }
+                    }
+                    let shops = if t.class == VILLAGE { spare.min(1) } else if t.class == TOWN { if spare >= 3 { 2 } else { spare.min(1) } } else { 0 };
+                    let diners = (t.class == TOWN && spare >= 2) as i32;
+                    let allowed = t.class == TOWN || (t.class == VILLAGE && t.size >= 6);
+                    let fuel = (allowed && eligible > 0) as i32;
+                    if count != [shops, diners, fuel] || (t.class == HAMLET && new.iter().any(|s| s.kind != 0)) {
+                        println!("FAIL kinds: town ({}, {}) class {} size {}: shops, diners, stations {:?}, expected {} {} {}", tx, ty, t.class, t.size, count, shops, diners, fuel);
+                        ok = false;
+                    }
+                    if let Some(s) = station {
+                        if s.d < FUEL_DEEP || s.radius < FUEL_OUT || s.through != on_through {
+                            println!("FAIL kinds: the station of town ({}, {}) is {} deep, {} out, through {} of {}", tx, ty, s.d, s.radius, s.through, on_through);
+                            ok = false;
+                        }
+                        through += s.through as i32;
+                        off_through += !s.through as i32;
+                    }
+                    for k in 0..3 {
+                        given[k] += count[k];
+                    }
+                }
+            }
+            println!(
+                "{} {} kinds: {} hamlets, {} villages, {} towns; {} shops, {} diners, {} stations ({} on a through street, {} not); {} older kinds, {} lots moved, {} unlike the plan's",
+                SEEDS[n], if organic { "organic" } else { "grid" }, towns[0], towns[1], towns[2], given[0], given[1], given[2], through, off_through, old_kinds, moved, wrong
+            );
+            if moved > 0 || wrong > 0 || given[2] == 0 || old_kinds == 0 {
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+// Before the station of lot `s` nothing stands between the street and the kiosk but its own posts, pumps and board; the pumps, the
+// posts and the board stand on level ground at the floor's height; the paving reaches from the kiosk to the street, which lies `reach`
+// or farther before the kiosk.
+fn forecourt(seed: &Seed, cache: &mut Cache, s: &HouseSpec) -> bool {
+    let pal = Pal::new();
+    let half = premises::canopy_half(s);
+    let (lx, ly) = (-s.fy, s.fx);
+    // the places of the forecourt's frame: across from its middle, forward from the kiosk's front
+    let local = |x: f64, y: f64| {
+        let (dx, dy) = (x - s.lcx, y - s.lcy);
+        (lx * dx + ly * dy - s.shift, s.fx * dx + s.fy * dy - s.front_b)
+    };
+    let at = |a: f64, f: f64| (s.lcx + lx * (s.shift + a) + s.fx * (s.front_b + f), s.lcy + ly * (s.shift + a) + s.fy * (s.front_b + f));
+    let grid = !seed.grown;
+    let reach = if grid { 960.0 - 155.0 - s.front_b } else { 325.0 };
+    let (mx, my) = at(0.0, 300.0);
+    let (cx, cy) = ((mx / 1000.0).floor() as i32, (my / 1000.0).floor() as i32);
+    let mut wrong = String::new();
+    let mut paving = Vec::new();
+    let mut own = (0, 0); // stands and canopies
+    for y in cy - 1..cy + 2 {
+        for x in cx - 1..cx + 2 {
+            let c = chunk::build(seed, cache, &Look::new(), &pal, x, y, true);
+            let ctx = Ctx::new(seed, cache, x, y);
+            for o in c.obs.iter() {
+                // the obstacle's reach across and forward in the forecourt's frame
+                let (a, f) = local(o.x, o.y);
+                let (mut ra, mut rf) = (o.hu, o.hu);
+                if o.is_box() {
+                    let across = (o.ux * lx + o.uy * ly).abs();
+                    let along = (o.ux * s.fx + o.uy * s.fy).abs();
+                    ra = o.hu * across + o.hv * along;
+                    rf = o.hu * along + o.hv * across;
+                }
+                if a + ra <= -half - 52.0 || a - ra >= half || f + rf <= 2.0 || f - rf >= reach {
+                    continue;
+                }
+                if o.kind == KIND_STAND {
+                    own.0 += 1;
+                } else if o.rooftop && o.z0 == s.base + premises::CANOPY_UNDER {
+                    own.1 += 1;
+                } else {
+                    wrong = format!("an obstacle of kind {} at {:.0} across, {:.0} forward, {:.0} by {:.0}", o.kind, a, f, ra, rf);
+                }
+            }
+            let mut props = Vec::new();
+            worldlib::townprops::list_props(&ctx, x, y, &mut props);
+            paving.extend(props.into_iter().filter(|p| p.kind == worldlib::townprops::PROP_DRIVE));
+            let mut cars = Vec::new();
+            parked_cars(&ctx, &mut cars);
+            for car in cars.iter() {
+                let (a, f) = local(car.x, car.y);
+                if a > -half - 100.0 && a < half + 100.0 && f > 0.0 && f < reach + 130.0 {
+                    wrong = format!("a parked car at {:.0} across, {:.0} forward", a, f);
+                }
+            }
+            // the ground under the island, the posts and the board
+            for p in [(-110.0, 170.0), (0.0, 170.0), (110.0, 170.0), (-88.0, 170.0), (88.0, 170.0), (premises::board_a(s) - s.shift, premises::BOARD_F)] {
+                let q = at(p.0, p.1);
+                if (q.0 / 1000.0).floor() as i32 == x && (q.1 / 1000.0).floor() as i32 == y {
+                    let g = ctx.ground(q.0, q.1);
+                    if (g - s.base).abs() > 3.0 {
+                        wrong = format!("the ground at {:.0} across, {:.0} forward is {:.1} off the floor", p.0, p.1, g - s.base);
+                    }
+                }
+            }
+        }
+    }
+    let mut bare = 0;
+    for i in 0..9 {
+        for j in 0..9 {
+            let a = -half + 4.0 + (2.0 * half - 8.0) * i as f64 / 8.0;
+            let f = 4.0 + (reach - 8.0) * j as f64 / 8.0;
+            let q = at(a, f);
+            let paved = paving.iter().any(|p| {
+                let (dx, dy) = (q.0 - p.x, q.1 - p.y);
+                (dx * p.ux + dy * p.uy).abs() <= p.len * 0.5 + 0.5 && (dy * p.ux - dx * p.uy).abs() <= p.wid * 0.5 + 0.5
+            });
+            bare += !paved as i32;
+        }
+    }
+    if bare > 0 {
+        wrong = format!("{} of 81 places of the forecourt are not paved", bare);
+    }
+    if own.0 < 6 || own.1 < 1 {
+        wrong = format!("{} stands and {} canopies in the chunks round it", own.0, own.1);
+    }
+    println!("station at {:.0} {:.0} facing {:.2} {:.2}: kiosk {:.0} by {:.0}, street {:.0} or more before it: {}", s.lcx, s.lcy, s.fx, s.fy, s.w, s.d, reach, if wrong.is_empty() { "clear and paved" } else { &wrong });
+    wrong.is_empty()
 }
 
 fn check(seed: &Seed, cache: &mut Cache, s: &HouseSpec, x: i32, y: i32) -> bool {
@@ -367,13 +558,14 @@ fn main() {
     seed.relief = true;
     let mut ok = density();
     ok = layouts(&seed) && ok;
+    ok = kinds() && ok;
     for organic in [false, true] {
         seed.grown = organic; // as the game has them
         let mut cache = Cache::new();
         cache.air.on = true;
         cache.towns.organic = organic;
         let mut counts = [0; 7];
-        let mut premises_found = [0; 2]; // shops and diners
+        let mut premises_found = [0; 3]; // shops, diners and stations
         let mut signs = [0; 7];
         let mut water = [0; 4];
         for y in -13..14 {
@@ -424,6 +616,10 @@ fn main() {
                             println!("FAIL kind {} at {} {}", k, lots[i].lcx, lots[i].lcy);
                             ok = false;
                         }
+                        if lots[i].civic == FUEL && !forecourt(&seed, &mut cache, &lots[i]) {
+                            println!("FAIL the forecourt of the station at {} {}", lots[i].lcx, lots[i].lcy);
+                            ok = false;
+                        }
                     }
                     if k > 0 && k < 5 {
                         counts[k] += 1;
@@ -435,9 +631,9 @@ fn main() {
             }
         }
         println!("organic {} counts {:?} signs {:?}", organic, counts, signs);
-        println!("organic {} shops {} diners {}", organic, premises_found[0], premises_found[1]);
-        if premises_found[0] < 1 || premises_found[1] < 1 {
-            println!("FAIL no shop or no diner");
+        println!("organic {} shops {} diners {} stations {}", organic, premises_found[0], premises_found[1], premises_found[2]);
+        if premises_found.iter().any(|n| *n < 1) {
+            println!("FAIL no shop, no diner or no station");
             ok = false;
         }
         println!("pumps and wells {:?}", water);

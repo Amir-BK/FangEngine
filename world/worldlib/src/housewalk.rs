@@ -1307,7 +1307,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich && !sites::of_sites(self.spec.civic) {
+            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }

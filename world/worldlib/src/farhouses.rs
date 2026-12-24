@@ -54,7 +54,7 @@ use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
-use crate::sites;
+use crate::premises;
 use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -142,6 +142,14 @@ fn push(mut b: Block, height: f64, ox: f64, oy: f64, chunk: u8, out: &mut Vec<Tr
 
 // One house: `ground` the far map's height at its middle.
 fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
+    // a petrol station's kiosk and canopy are one stand-in: as wide as the canopy, from the kiosk's back to the canopy's front
+    let mut stand = *s;
+    if s.civic == worldgen::civic::FUEL {
+        stand.w = 2.0 * premises::canopy_half(s);
+        stand.d = s.d + premises::CANOPY_FRONT;
+        stand.front_b = s.front_b + premises::CANOPY_FRONT;
+    }
+    let s = &stand;
     let (cx, cy) = house_centre(s);
     // the ridge runs along the lot's lateral axis (-fy, fx) for a lateral ridge or a flat roof, else along the front (fx, fy)
     let along_lateral = s.ridge_lat || !s.pitched;
@@ -251,7 +259,7 @@ fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OL
         Some(g) => g.h,
         None => lot.alt,
     };
-    push(house(&spec, ground, pal), sites::height(&spec), ox, oy, chunk_in_tile(lot.px, lot.py, ox, oy), out, owners);
+    push(house(&spec, ground, pal), premises::far_height(&spec), ox, oy, chunk_in_tile(lot.px, lot.py, ox, oy), out, owners);
 }
 
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
@@ -337,7 +345,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 Some(g) => g,
                 None => continue,
             };
-            push(house(&spec, g.h, pal), sites::height(&spec), ox, oy, chunk_in_tile(lcx, lcy, ox, oy), out, owners);
+            push(house(&spec, g.h, pal), premises::far_height(&spec), ox, oy, chunk_in_tile(lcx, lcy, ox, oy), out, owners);
         }
     }
 
@@ -406,6 +414,6 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             Some(g) => g.h,
             None => spec.base,
         };
-        push(house(&spec, ground, pal), sites::height(&spec), ox, oy, chunk_in_tile(p.x, p.y, ox, oy), out, owners);
+        push(house(&spec, ground, pal), premises::far_height(&spec), ox, oy, chunk_in_tile(p.x, p.y, ox, oy), out, owners);
     }
 }

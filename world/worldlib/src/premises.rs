@@ -1,14 +1,17 @@
-// premises - the shop and the diner (docs/design/buildings.md): public buildings of one storey on a town's lot, each with a plan,
-// furniture and a shell of its own. Their codes are worldgen's (civic.rs). worldlib's civic.rs hands them on to here, so that the rest
-// of the world asks one module about every public building.
+// premises - the shop, the diner and the petrol station (docs/design/buildings.md): public buildings of one storey on a town's lot, each
+// with a plan, furniture and a shell of its own. Their codes are worldgen's (civic.rs). worldlib's civic.rs hands them on to here, so
+// that the rest of the world asks one module about every public building.
 //
-// Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front. Both have a
-// wide room behind the street and two rooms behind it: a shop its sales floor, store room and office; a diner its dining room, kitchen
-// and lavatory. All of it is laid out by the lot's real width (512..800) and depth (360..620).
+// Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front. Each has a
+// room behind the street and what is behind it: a shop its sales floor, store room and office; a diner its dining room, kitchen and
+// lavatory; the station's kiosk its sales room and store room. Shop and diner are laid out by the lot's real width (512..800) and depth
+// (360..620). The kiosk is small (340..420 by 200..240) and stands at the back of its lot; before it, on the rest of the lot, are the
+// canopy over its pumps and the price board. Those are placed from the kiosk's front alone (`f` forward from it), near enough to stay
+// on the lot's level pad.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_INDOOR, MAT_LAMP, MAT_LIT, MAT_PLAIN, MAT_PLASTER, MAT_WOOD};
 use fang::color::Color;
-use worldgen::civic::{DINER, SHOP};
+use worldgen::civic::{DINER, FUEL, SHOP};
 use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, PLANT, SINK, STOVE, TABLE, TOILET, BASIN, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
@@ -16,7 +19,8 @@ use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Wall, OPEN_BACK, OPEN
 use crate::civic::SERVICE;
 use crate::doors::{BRASS, FRONT_HALF};
 use crate::gfx::Pal;
-use crate::housewalk::{HouseWalk, GROUND_UP, INNER_T, OUTER_T};
+use crate::housewalk::{to_world, HouseWalk, GROUND_UP, INNER_T, OUTER_T};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_STAND};
 use crate::town::{rich_window, Frame, HouseSpec};
 
 // The kinds of the rooms (worldgen::houseplan's numbering is the homes'; a public building's are SERVICE and on).
@@ -26,6 +30,19 @@ pub const STOREROOM: u8 = SERVICE + 30;
 pub const OFFICE: u8 = SERVICE + 31;
 pub const KITCHEN: u8 = SERVICE + 32;
 pub const LAVATORY: u8 = SERVICE + 33;
+pub const KIOSK: u8 = SERVICE + FUEL;
+pub const BACKROOM: u8 = SERVICE + 34;
+
+// The station's forecourt. `f` is forward from the kiosk's front, heights are above the base.
+pub const CANOPY_BACK: f64 = 50.0; // the canopy reaches from here to CANOPY_FRONT, over the island in its middle
+pub const CANOPY_FRONT: f64 = 290.0;
+pub const CANOPY_UNDER: f64 = 140.0; // the lowest of it: a walker and a car go under
+pub const CANOPY_TOP: f64 = 160.0;
+pub const ISLAND_F: f64 = 170.0;
+pub const ISLAND_HALF: (f64, f64) = (110.0, 16.0); // along the front and across
+pub const POST_A: f64 = 88.0; // the posts and the pumps, both on the island, as far to either side of the middle
+pub const PUMP_A: f64 = 36.0;
+pub const BOARD_F: f64 = 315.0; // the price board, beside the canopy by the street
 
 const CW: i32 = 24; // the plan's cells, stretched over the lot
 const CH: i32 = 16;
@@ -33,10 +50,17 @@ const WINDOW: (f64, f64) = (44.0, 82.0); // the sill and the top of an ordinary 
 const AWNING_HALF: f64 = 52.0;
 
 pub fn is(civic: u8) -> bool {
-    civic == SHOP || civic == DINER
+    civic == SHOP || civic == DINER || civic == FUEL
 }
 
 pub fn spec(mut s: HouseSpec) -> HouseSpec {
+    if s.civic == FUEL {
+        // the kiosk keeps the footprint's back edge, and by the lot's size is a little wider and deeper
+        let back = s.front_b - s.d;
+        s.w = 340.0 + ((s.w - 520.0) / 280.0).max(0.0).min(1.0) * 80.0;
+        s.d = 200.0 + ((s.d - 480.0) / 140.0).max(0.0).min(1.0) * 40.0;
+        s.front_b = back + s.d;
+    }
     s.storeys = 1;
     s.pitched = false;
     s.ridge_lat = false;
@@ -44,7 +68,13 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
 }
 
 pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
-    let tones: [u32; 4] = if s.civic == SHOP { [0xded3b4, 0xc3d1cc, 0xd9c08e, 0xcfd2d6] } else { [0xdcb08a, 0xbfcda9, 0xd8c79c, 0xcc9f8c] };
+    let tones: [u32; 4] = if s.civic == SHOP {
+        [0xded3b4, 0xc3d1cc, 0xd9c08e, 0xcfd2d6]
+    } else if s.civic == DINER {
+        [0xdcb08a, 0xbfcda9, 0xd8c79c, 0xcc9f8c]
+    } else {
+        [0xd9d6c8, 0xc9d2d8, 0xd8cfae, 0xc7d0c0]
+    };
     pal.hex(tones[s.wi & 3])
 }
 
@@ -52,8 +82,10 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
 fn paint(civic: u8) -> u32 {
     if civic == SHOP {
         0x2f6b46
-    } else {
+    } else if civic == DINER {
         0xa03c2c
+    } else {
+        0x2d5d8c
     }
 }
 
@@ -61,8 +93,10 @@ fn paint(civic: u8) -> u32 {
 pub(crate) fn fascia(civic: u8) -> f64 {
     if civic == SHOP {
         114.0
-    } else {
+    } else if civic == DINER {
         108.0
+    } else {
+        105.0
     }
 }
 
@@ -72,8 +106,10 @@ fn window(civic: u8, street: bool) -> (f64, f64) {
         WINDOW
     } else if civic == SHOP {
         (40.0, 108.0)
-    } else {
+    } else if civic == DINER {
         (44.0, 102.0)
+    } else {
+        (40.0, 100.0)
     }
 }
 
@@ -81,6 +117,8 @@ fn window(civic: u8, street: bool) -> (f64, f64) {
 fn layout(s: &HouseSpec) -> (f64, f64) {
     if s.civic == SHOP {
         ((s.d * 0.32).max(112.0).min(176.0), s.w * 0.62)
+    } else if s.civic == FUEL {
+        ((s.d * 0.37).max(74.0).min(90.0), s.w)
     } else {
         ((s.d * 0.34).max(118.0).min(180.0), s.w - (s.w * 0.3).max(176.0))
     }
@@ -92,7 +130,30 @@ fn opening(f: &mut Floor, s: &HouseSpec, kind: u8, along: bool, at: f64, mid: f6
     f.openings.push(Opening { kind: kind, along_i: along, at: at, from: (mid - half) * cell, to: (mid + half) * cell, a: a, b: b });
 }
 
+// The kiosk: the sales room on the street with a wide window at each side of its door, the store room behind it with the back door.
+fn plan_kiosk(s: &HouseSpec) -> HousePlan {
+    let (back, _split) = layout(s);
+    let (cw, ch) = (CW as f64, CH as f64);
+    let j = back * ch / s.d;
+    let mut f = Floor { rooms: Vec::new(), walls: Vec::new(), openings: Vec::new(), stairs: Vec::new() };
+    f.rooms.push(Room { kind: KIOSK, rects: vec![[0.0, j - 0.5, cw, ch]] });
+    f.rooms.push(Room { kind: BACKROOM, rects: vec![[0.0, 0.0, cw, j - 0.5]] });
+    f.walls.push(Wall { along_i: true, outer: false, at: j, from: 0.0, to: cw });
+    let mid = s.w * 0.5;
+    opening(&mut f, s, OPEN_FRONT, true, ch, mid, 21.0, 0, -1);
+    opening(&mut f, s, OPEN_BACK, true, 0.0, s.w * 0.27, 21.0, 1, -1);
+    opening(&mut f, s, OPEN_INNER, true, j, s.w * 0.76, 21.0, 1, 0);
+    let (near, far) = (24.0, mid - 44.0);
+    for u in [(near + far) * 0.5, s.w - (near + far) * 0.5] {
+        opening(&mut f, s, OPEN_WINDOW, true, ch, u, (far - near) * 0.5, 0, -1);
+    }
+    HousePlan { cw: CW, ch: CH, floors: vec![f] }
+}
+
 pub fn plan(s: &HouseSpec) -> HousePlan {
+    if s.civic == FUEL {
+        return plan_kiosk(s);
+    }
     let (back, split) = layout(s);
     let shop = s.civic == SHOP;
     let (cw, ch) = (CW as f64, CH as f64);
@@ -169,8 +230,28 @@ pub fn furnish(s: &HouseSpec, seed: u32, room: usize, out: &mut Vec<Piece>) {
     let mut p = Put { out: out, room: room, seed: seed };
     if s.civic == SHOP {
         furnish_shop(s, room, &mut p);
-    } else {
+    } else if s.civic == DINER {
         furnish_diner(s, room, &mut p);
+    } else {
+        furnish_kiosk(s, room, &mut p);
+    }
+}
+
+fn furnish_kiosk(s: &HouseSpec, room: usize, p: &mut Put) {
+    let (back, _split) = layout(s);
+    let (w, d) = (s.w, s.d);
+    let face = OUTER_T + 6.5;
+    if room == 0 {
+        // the till across from the way in, its chair behind; shelves along both ends, and goods on a table under one window
+        p.add(COUNTER, w * 0.5, back + INNER_T * 0.5 + 31.0, 80.0, 22.0, 27.0, 0);
+        p.add(CHAIR, w * 0.5, back + INNER_T * 0.5 + 10.0, 15.0, 15.0, 30.0, 0);
+        p.shelves(face, back + 8.0, d - 30.0, 60.0, 1);
+        p.shelves(w - face, back + 8.0, d - 30.0, 60.0, 3);
+        p.add(TABLE, w * 0.24, d - 38.0, 52.0, 26.0, 25.0, 0);
+    } else {
+        p.shelves(face, OUTER_T + 4.0, back - 7.0, 60.0, 1);
+        p.shelves(w - face, OUTER_T + 4.0, back - 7.0, 60.0, 3);
+        p.add(FRIDGE, w * 0.52, OUTER_T + 11.5, 22.0, 21.0, 58.0, 0);
     }
 }
 
@@ -276,9 +357,10 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     b.mat = MAT_PLAIN;
     let low = s.base + fascia(s.civic);
     fr.cuboid(b, a - w - 1.0, a + w + 1.0, f - 1.0, f + 4.0, low, low + 31.0, accent);
-    // striped, over the step: the camera stops under it as under a house's porch (housewalk.rs, add_steps)
+    // striped, over the step: the camera stops under it as under a house's porch (housewalk.rs, add_steps). The kiosk has the canopy.
     let z = s.base + GROUND_UP + 82.0;
-    for k in 0..7 {
+    let stripes = if s.civic == FUEL { 0 } else { 7 };
+    for k in 0..stripes {
         let u0 = a - AWNING_HALF + (k as f64) * AWNING_HALF * 2.0 / 7.0;
         let u1 = u0 + AWNING_HALF * 2.0 / 7.0;
         let col = if k % 2 == 0 { accent } else { cream };
@@ -287,6 +369,147 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     }
     if near {
         crate::civic::sign(b, fr, pal, s, paint(s.civic));
+    }
+    if s.civic == FUEL {
+        forecourt(b, fr, pal, s, near);
+    }
+}
+
+// Half the canopy's width: it stands out past the kiosk on both sides.
+pub fn canopy_half(s: &HouseSpec) -> f64 {
+    s.w * 0.5 + 20.0
+}
+
+// Where the price board stands, across the front: beside the canopy, clear of the paving.
+pub fn board_a(s: &HouseSpec) -> f64 {
+    s.shift - canopy_half(s) - 26.0
+}
+
+// The station's forecourt, the same in the near and the far variant of a chunk but for what is too small to see from there. The paving
+// under it is the towns' (townprops.rs).
+fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    let (a, f, z) = (s.shift, s.front_b, s.base);
+    let blue = pal.hex(paint(FUEL));
+    let cream = pal.hex(0xe8dfc4);
+    let steel = pal.hex(0xc9ccc9);
+    let black = pal.hex(0x25272a);
+    b.mat = MAT_CONCRETE;
+    fr.cuboid(b, a - ISLAND_HALF.0, a + ISLAND_HALF.0, f + ISLAND_F - ISLAND_HALF.1, f + ISLAND_F + ISLAND_HALF.1, z - 10.0, z + 5.0, pal.kerb);
+    b.mat = MAT_ENAMEL;
+    for side in [-1.0, 1.0] {
+        let u = a + side * POST_A;
+        fr.cuboid(b, u - 5.0, u + 5.0, f + ISLAND_F - 5.0, f + ISLAND_F + 5.0, z - 30.0, z + CANOPY_UNDER + 8.0, steel);
+    }
+    // two boxy pumps, a red one and a yellow one, each with a head, a dial on both faces and a hose on its outer side
+    for side in [-1.0, 1.0] {
+        let u = a + side * PUMP_A;
+        let body = pal.hex(if side < 0.0 { 0xb83b2a } else { 0xd39a27 });
+        b.mat = MAT_ENAMEL;
+        fr.cuboid(b, u - 11.0, u + 11.0, f + ISLAND_F - 8.0, f + ISLAND_F + 8.0, z + 5.0, z + 58.0, body);
+        fr.cuboid(b, u - 13.0, u + 13.0, f + ISLAND_F - 10.0, f + ISLAND_F + 10.0, z + 58.0, z + 68.0, cream);
+        for face in [-1.0, 1.0] {
+            let v = f + ISLAND_F + face * 8.0;
+            fr.cuboid(b, u - 8.0, u + 8.0, v - 0.8, v + 0.8, z + 38.0, z + 54.0, cream);
+            if near {
+                let w = f + ISLAND_F + face * 9.4;
+                fr.cuboid(b, u - 0.8, u + 0.8, w - 0.6, w + 0.6, z + 45.0, z + 52.0, black);
+                fr.cuboid(b, u - 6.0, u + 6.0, w - 0.6, w + 0.6, z + 30.0, z + 34.0, black);
+            }
+        }
+        if near {
+            // out from the head, down, and back to the nozzle in its holder
+            let (e, o) = (u + side * 11.0, u + side * 17.0);
+            b.mat = MAT_PLAIN;
+            fr.cuboid(b, e.min(o), e.max(o), f + ISLAND_F - 1.5, f + ISLAND_F + 1.5, z + 50.0, z + 53.0, black);
+            fr.cuboid(b, o - 1.5, o + 1.5, f + ISLAND_F - 1.5, f + ISLAND_F + 1.5, z + 14.0, z + 53.0, black);
+            fr.cuboid(b, e.min(o), e.max(o), f + ISLAND_F - 1.5, f + ISLAND_F + 1.5, z + 14.0, z + 17.0, black);
+            fr.cuboid(b, e - 1.0, e + 3.0, f + ISLAND_F - 4.0, f + ISLAND_F + 4.0, z + 30.0, z + 38.0, steel);
+        }
+    }
+    // the canopy: a pale ceiling, the roof on it and a blue band with a cream line round both
+    let (half, back, front) = (canopy_half(s), f + CANOPY_BACK, f + CANOPY_FRONT);
+    let t = 6.0;
+    // (its underside takes a room's even light: by the sky's it would have the colour of the ground)
+    b.mat = MAT_PLASTER | MAT_INDOOR;
+    fr.cuboid(b, a - half + t, a + half - t, back + t, front - t, z + CANOPY_UNDER + 6.0, z + CANOPY_TOP - 6.0, pal.hex(0xb4b1a6));
+    b.mat = MAT_CONCRETE;
+    fr.cuboid(b, a - half + t, a + half - t, back + t, front - t, z + CANOPY_TOP - 6.0, z + CANOPY_TOP - 3.0, pal.roofs[s.ri]);
+    b.mat = MAT_ENAMEL;
+    for edge in [[a - half, a + half, front - t, front], [a - half, a + half, back, back + t], [a - half, a - half + t, back + t, front - t], [a + half - t, a + half, back + t, front - t]] {
+        fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], z + CANOPY_UNDER, z + CANOPY_TOP, blue);
+    }
+    for edge in [[a - half - 0.8, a + half + 0.8, front, front + 0.8], [a - half - 0.8, a + half + 0.8, back - 0.8, back], [a - half - 0.8, a - half, back, front], [a + half, a + half + 0.8, back, front]] {
+        fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], z + CANOPY_UNDER + 7.0, z + CANOPY_UNDER + 11.0, cream);
+    }
+    if near {
+        // the lamps under it, over the lanes
+        b.mat = MAT_LAMP | MAT_LIT;
+        for side in [-1.0, 1.0] {
+            for row in [-1.0, 1.0] {
+                let (u, v) = (a + side * half * 0.5, f + ISLAND_F + row * 64.0);
+                fr.cuboid(b, u - 22.0, u + 22.0, v - 7.0, v + 7.0, z + CANOPY_UNDER + 4.0, z + CANOPY_UNDER + 6.0, pal.hex(0xfff3cc));
+            }
+        }
+    }
+    // the price board on its pole, the station's letters on both faces and two rows of prices under them
+    let (u, v) = (board_a(s), f + BOARD_F);
+    b.mat = MAT_ENAMEL;
+    fr.cuboid(b, u - 3.0, u + 3.0, v - 3.0, v + 3.0, z - 30.0, z + 96.0, steel);
+    fr.cuboid(b, u - 24.0, u + 24.0, v - 4.0, v + 4.0, z + 96.0, z + 142.0, blue);
+    b.mat = MAT_PLAIN;
+    for row in [101.0, 110.0] {
+        fr.cuboid(b, u - 17.0, u + 17.0, v - 4.8, v + 4.8, z + row, z + row + 5.0, cream);
+    }
+    if near {
+        for dir in [-1.0, 1.0] {
+            crate::civic::letters(b, fr, pal, &crate::civic::FUEL_WORD, u, v + 4.0 * dir, z + 116.0, 3.4, dir);
+        }
+    }
+}
+
+// What of the forecourt stops: the canopy (only what is as high as it: the camera and aircraft; walkers and cars go under), the posts,
+// the pumps, and the price board with its pole.
+pub fn forecourt_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
+    if s.civic != FUEL {
+        return;
+    }
+    let mut add = |kind: u8, a: f64, f: f64, hu: f64, hv: f64, z0: f64, top: f64, over: bool| {
+        let mut o = Obstacle::new(kind);
+        let (x, y) = to_world(s, a, s.front_b + f);
+        o.x = x;
+        o.y = y;
+        o.ux = -s.fy;
+        o.uy = s.fx;
+        o.hu = hu;
+        o.hv = hv;
+        o.z0 = s.base + z0;
+        o.top = s.base + top;
+        o.rooftop = over;
+        (o.lot_x, o.lot_y) = (s.lcx, s.lcy); // (whose it is: the editor takes the canopy for its station)
+        obs.push(o);
+    };
+    add(KIND_BOX, s.shift, (CANOPY_BACK + CANOPY_FRONT) * 0.5, canopy_half(s), (CANOPY_FRONT - CANOPY_BACK) * 0.5, CANOPY_UNDER, CANOPY_TOP, true);
+    for side in [-1.0, 1.0] {
+        add(KIND_STAND, s.shift + side * POST_A, ISLAND_F, 5.0, 5.0, -10.0, CANOPY_UNDER, false);
+        add(KIND_STAND, s.shift + side * PUMP_A, ISLAND_F, 13.0, 10.0, -10.0, 68.0, false);
+    }
+    add(KIND_STAND, board_a(s), BOARD_F, 3.0, 3.0, -30.0, 96.0, false);
+    add(KIND_STAND, board_a(s), BOARD_F, 24.0, 4.0, 96.0, 142.0, true);
+}
+
+// The ground a car needs to get from the street to the pumps, as a box (its middle, half its width along the front, half its depth):
+// no car is parked there (parkedcars.rs).
+pub fn approach(s: &HouseSpec) -> (f64, f64, f64, f64) {
+    let (x, y) = to_world(s, s.shift, s.front_b + 360.0);
+    (x, y, canopy_half(s) + 56.0, 360.0)
+}
+
+// From the base to the top of what is seen from afar (farhouses.rs): the station's is its canopy.
+pub fn far_height(s: &HouseSpec) -> f64 {
+    if s.civic == FUEL {
+        CANOPY_TOP
+    } else {
+        crate::sites::height(s)
     }
 }
 
@@ -350,6 +573,8 @@ pub fn room_colour(pal: &Pal, room: u8) -> Option<Color> {
         SALES => 0xd8e0cc,
         STOREROOM => 0xbcb8ac,
         OFFICE => 0xb6c2cc,
+        KIOSK => 0xd5ddd2,
+        BACKROOM => 0xb9b4a4,
         DINING => 0xe2c9a0,
         KITCHEN => 0xe8e2c8,
         LAVATORY => 0x9cc7bd,
@@ -359,5 +584,5 @@ pub fn room_colour(pal: &Pal, room: u8) -> Option<Color> {
 }
 
 pub fn tiled(room: u8) -> bool {
-    room == SALES || room == KITCHEN || room == LAVATORY
+    room == SALES || room == KITCHEN || room == LAVATORY || room == KIOSK
 }

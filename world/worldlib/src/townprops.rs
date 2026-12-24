@@ -383,11 +383,13 @@ fn grid_plot(ctx: &Ctx, k: usize) -> Plot {
 // How far along `f` from the house the street's kerb band begins (a march towards it), or -1 if none is near. From the context's
 // own pieces round the door, so that the answer does not depend on which chunk asks.
 fn reach_street(ctx: &Ctx, p: &Plot, a: f64) -> f64 {
+    // a petrol station's kiosk stands at the back of its lot, so its street is farther off
+    let (look, far) = if p.civic == worldgen::civic::FUEL { (1100.0, 720.0) } else { (700.0, 420.0) };
     let q = p.at(a, p.front_b);
     let mut near: Vec<OPiece> = Vec::new();
     for k in 0..ctx.opieces.len() {
         let s = ctx.opieces[k];
-        if seg_point(q.0, q.1, s.x1, s.y1, s.x2, s.y2) < 700.0 {
+        if seg_point(q.0, q.1, s.x1, s.y1, s.x2, s.y2) < look {
             near.push(s);
         }
     }
@@ -406,7 +408,7 @@ fn reach_street(ctx: &Ctx, p: &Plot, a: f64) -> f64 {
             return f;
         }
         f += gap.min(60.0);
-        if f > p.front_b + 420.0 {
+        if f > p.front_b + far {
             break;
         }
     }
@@ -504,7 +506,7 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let drive_side = if gap[1] >= gap[0] { 1 } else { 0 };
     let sg = if drive_side == 1 { 1.0 } else { -1.0 };
     let room = gap[drive_side];
-    let has = room >= 2.0 * DRIVE_HW + 60.0 && p.edge - p.front_b >= 60.0 && draw(p.hx, p.hy, 307) < 0.7;
+    let has = room >= 2.0 * DRIVE_HW + 60.0 && p.edge - p.front_b >= 60.0 && p.civic != worldgen::civic::FUEL && draw(p.hx, p.hy, 307) < 0.7;
     let q = &mut sc.plots[k];
     q.left = p.shift - p.w * 0.5 - at[0];
     q.right = p.shift + p.w * 0.5 + at[1];
@@ -665,6 +667,13 @@ fn free(ctx: &Ctx, sc: &Scene, x0: f64, y0: f64, x1: f64, y1: f64, r: f64, own: 
         let gap = if k == own && (how & AGAINST_WALL) != 0 { 2.0 } else { HOUSE_GAP };
         if seg_box(a.0, a.1, b.0, b.1, p.shift - p.w * 0.5, p.shift + p.w * 0.5, p.front_b - p.d, p.front_b) < gap + r {
             return false;
+        }
+        // a petrol station's forecourt, its price board, and the verge before them: cars come in there
+        if p.civic == worldgen::civic::FUEL && !p.bare {
+            let half = forecourt_half(&p);
+            if seg_box(a.0, a.1, b.0, b.1, p.shift - half - 56.0, p.shift + half + 10.0, p.front_b, p.edge + 110.0) < r {
+                return false;
+            }
         }
         // the way to the door
         if seg_box(a.0, a.1, b.0, b.1, p.door - DOOR_HW, p.door + DOOR_HW, p.front_b, p.edge + 4.0) < r {
@@ -864,10 +873,15 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
+// Half the width of a petrol station's paving: its canopy's (premises::canopy_half).
+fn forecourt_half(p: &Plot) -> f64 {
+    p.w * 0.5 + 20.0
+}
+
 // The paving before a public building, from `a0` to `a1`. A strip belongs to the one chunk its middle line is in and is cut off at that
 // chunk's edge, so one as wide as this is laid in parts that meet at the edge; on a slanting lot, which the edge crosses at an angle,
 // in narrow ones.
-fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
+fn forecourt(ctx: &Ctx, sc: &mut Scene, own: usize, a0: f64, a1: f64) {
     let p = sc.plots[own];
     // the coordinate that runs along `a`: its value at a = 0 and which way it goes
     let along_x = p.fx.abs() < 1.0e-6;
@@ -875,6 +889,11 @@ fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
     let mut a = a0;
     while a < a1 - 0.5 {
         let mut end = a1;
+        // (a station's is wide and deep, and follows its street in parts)
+        let station = p.civic == worldgen::civic::FUEL;
+        if station {
+            end = end.min(a + 64.0);
+        }
         if along_x || along_y {
             let base = if along_x { p.x } else { p.y };
             let way = if along_x { -p.fy } else { p.fx };
@@ -884,7 +903,15 @@ fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
         } else {
             end = end.min(a + 32.0);
         }
-        strip(sc, own, PROP_DRIVE, (a + end) * 0.5, p.front_b, p.edge, end - a);
+        let mid = (a + end) * 0.5;
+        let mut edge = p.edge;
+        if station && !p.grid && p.kerbed {
+            let here = reach_street(ctx, &p, mid);
+            if here > p.front_b + 40.0 {
+                edge = here;
+            }
+        }
+        strip(sc, own, PROP_DRIVE, mid, p.front_b, edge, end - a);
         a = end;
     }
 }
@@ -913,8 +940,8 @@ fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let hy = p.hy;
     if p.civic != 0 {
         // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
-        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
-        forecourt(sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
+        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else if p.civic == worldgen::civic::FUEL { 2.0 * forecourt_half(&p) } else { 144.0 };
+        forecourt(ctx, sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
         return;
     }
     let front = front_style(&p);

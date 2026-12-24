@@ -94,7 +94,7 @@ pub fn storey(civic: u8) -> f64 {
         STOREY
     } else if civic == worldgen::civic::SHOP {
         130.0
-    } else if civic == worldgen::civic::DINER {
+    } else if civic == worldgen::civic::DINER || civic == worldgen::civic::FUEL {
         120.0
     } else {
         HOME_STOREY

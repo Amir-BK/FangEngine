@@ -18,6 +18,16 @@ pub const PLAYGROUND: u8 = 15;
 // Town lots again (LOT_KINDS and on; worldlib::premises).
 pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
+pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
+
+// The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
+// so that no kind that stood before moves (civiccheck gives a town out both ways and compares).
+pub const ORDER: [u8; 10] = [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP, FUEL];
+pub const OLDER: usize = 6;
+
+// What the station asks of a lot: this deep, and this far from the centre in town radii.
+pub const FUEL_DEEP: f64 = 480.0;
+pub const FUEL_OUT: f64 = 0.6;
 
 pub fn park(kind: u8) -> bool {
     kind == SQUARE || kind == PLAYGROUND
@@ -49,29 +59,32 @@ pub fn footprint(seed: &Seed, x: i32, y: i32) -> (MixRng, f64, f64) {
     (r, w, d)
 }
 
-struct Site {
-    x: i32,
-    y: i32,
-    px: f64,
-    py: f64,
-    radius: f64, // from the centre, in town radii
-    w: f64,
-    d: f64,
-    through: bool,
-    kind: u8,
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub x: i32, // of a grid lot (an organic one is its number in the list)
+    pub y: i32,
+    pub px: f64,
+    pub py: f64,
+    pub radius: f64, // from the centre, in town radii
+    pub w: f64,
+    pub d: f64,
+    pub through: bool,
+    pub kind: u8,
 }
 
-fn assign(t: &Town, sites: &mut Vec<Site>) {
+fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
     if t.class == HAMLET {
         return;
     }
     let mut school = (0.0, 0.0);
     let mut shop = false;
-    // Only take spare plots after all essential services have chosen theirs. The shops and the diner choose last, so that no kind
-    // that stood before them moves.
-    for kind in [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP] {
-        // Small villages share a district police station and power plant with town, and have one shop and no diner.
-        if t.class != TOWN && (kind == POWER || kind == DINER || (kind == SHOP && shop) || (kind == POLICE && t.size < 6)) {
+    // Only take spare plots after all essential services have chosen theirs. The shops, the diner and the station choose last, so that
+    // no kind that stood before them moves.
+    for k in 0..kinds.len() {
+        let kind = kinds[k];
+        // Small villages share a district police station and power plant with town, and have one shop and no diner; the smallest
+        // have no petrol station either.
+        if t.class != TOWN && (kind == POWER || kind == DINER || (kind == SHOP && shop) || ((kind == POLICE || kind == FUEL) && t.size < 6)) {
             continue;
         }
         let mut best = sites.len();
@@ -93,6 +106,13 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
                 }
                 FIRE => road + s.w / 400.0 - (s.radius - 0.7).abs(),
                 SHOP | DINER => road * 0.3 - s.radius,
+                FUEL => {
+                    // on the way out of town: a street that goes on wins outright, then the farther the better
+                    if s.d < FUEL_DEEP || s.radius < FUEL_OUT {
+                        continue;
+                    }
+                    road * 10.0 + s.radius
+                }
                 _ => {
                     if s.radius < 0.62 {
                         continue;
@@ -116,6 +136,14 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
 }
 
 pub fn organic(t: &Town, lots: &mut Vec<OLot>) {
+    let sites = organic_sites(t, lots, &ORDER);
+    for i in 0..sites.len() {
+        lots[i].civic = sites[i].kind;
+    }
+}
+
+// The lots of an organic town's plan with the kinds of `kinds` given out among them, in their order.
+pub fn organic_sites(t: &Town, lots: &Vec<OLot>, kinds: &[u8]) -> Vec<Site> {
     let mut sites = Vec::new();
     for i in 0..lots.len() {
         let l = lots[i];
@@ -123,10 +151,8 @@ pub fn organic(t: &Town, lots: &mut Vec<OLot>) {
         let dy = l.py - t.cy as f64 * OMT_F;
         sites.push(Site { x: 0, y: 0, px: dx, py: dy, radius: (dx * dx + dy * dy).sqrt() / organic_radius(t), w: l.w, d: l.d, through: l.through, kind: 0 });
     }
-    assign(t, &mut sites);
-    for i in 0..sites.len() {
-        lots[i].civic = sites[i].kind;
-    }
+    assign(t, &mut sites, kinds);
+    sites
 }
 
 pub struct District {
@@ -139,6 +165,13 @@ pub struct District {
 }
 
 fn district(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> District {
+    let mut sites = grid_sites(seed, towns, tx, ty, &ORDER);
+    sites.retain(|s| s.kind != 0);
+    District { sh: seed.sh, relief: seed.relief, island: seed.island, tx: tx, ty: ty, sites: sites }
+}
+
+// The town lots of grid town (tx, ty) with the kinds of `kinds` given out among them, in their order. None for a hamlet.
+pub fn grid_sites(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32, kinds: &[u8]) -> Vec<Site> {
     let t = towns.town(seed, tx, ty);
     let mut sites = Vec::new();
     if t.ok && t.class != HAMLET {
@@ -173,10 +206,9 @@ fn district(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> District {
                 }
             }
         }
-        assign(&t, &mut sites);
-        sites.retain(|s| s.kind != 0);
+        assign(&t, &mut sites, kinds);
     }
-    District { sh: seed.sh, relief: seed.relief, island: seed.island, tx: tx, ty: ty, sites: sites }
+    sites
 }
 
 pub fn grid(seed: &Seed, towns: &mut TownCache, cache: &mut Vec<District>, lot: &Lot) -> u8 {

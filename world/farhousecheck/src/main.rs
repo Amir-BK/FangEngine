@@ -12,11 +12,14 @@
 //
 // The towns are looked at a second time with the public buildings on (Seed::civic). One whose walls are of no record's height (a shop, a
 // diner: worldgen::civic::LOT_KINDS and on) is two stand-ins there, a flat one from its floor and on it one that ends at the real top.
+// A petrol station's two are of its kiosk and canopy together: from the kiosk's back to the canopy's front, as wide and as high as the
+// canopy, all of it from the two boxes the chunk has for them.
 //
 // The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
 
 use worldgen::airfield::{HALF_LEN, HALF_WID};
+use worldgen::civic::FUEL;
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::{Ctx, HOME_STOREY};
@@ -26,7 +29,7 @@ use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{build_tile, BIG_MIN, BIG_STEP, DIM_MIN, DIM_STEP, GAP_STEP, MARGIN_GU, POS_STEP, RISE_STEP};
 use worldlib::farmap::FarBaker;
 use worldlib::obstacle::{KIND_BOX, RIDGE_V};
-use worldlib::town::{grid_spec_of, house_centre, organic_spec_of};
+use worldlib::town::{grid_spec_of, house_centre, openable_lots, organic_spec_of};
 use worldlib::world::World;
 
 const SIDE: i32 = 7; // chunks a side of the square looked at
@@ -264,6 +267,29 @@ fn survey(world: &mut World) {
     );
 }
 
+// The middle of the nearest petrol station's lot to the start.
+fn station_near(world: &mut World) -> Option<(f64, f64)> {
+    let seed = world.seed;
+    for ring in 0..16i32 {
+        for cy in -ring..ring + 1 {
+            for cx in -ring..ring + 1 {
+                if cx.abs().max(cy.abs()) != ring {
+                    continue;
+                }
+                let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                let mut lots = Vec::new();
+                openable_lots(&ctx, cx, cy, &mut lots);
+                for s in lots.iter() {
+                    if s.civic == FUEL {
+                        return Some((s.lcx, s.lcy));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     let name = worldlib::game::SEEDS[0];
     let mut world = World::new(name);
@@ -316,7 +342,15 @@ fn main() {
         let seed = world.seed;
         // (the hamlet and the airfield have no public buildings; the town the game starts in has a diner as well as shops. Its pads are at
         // height 0, and no record's floor goes below that: every house there, of any kind, is 10 out at the floor and most at the eaves)
-        let list = if civic { vec![places[0], places[1], ("start", (0.0, 0.0))] } else { places.to_vec() };
+        let mut list = if civic { vec![places[0], places[1], ("start", (0.0, 0.0))] } else { places.to_vec() };
+        if civic {
+            // and round the nearest petrol station to the start
+            match station_near(&mut world) {
+                Some(at) => list.push(("station", at)),
+                None => println!("FAIL no petrol station near the start"),
+            }
+        }
+        let mut stations_seen = 0;
         for place in list.iter() {
             let at = place.1;
             baker.bake_now(&world.pal, &seed, at.0, at.1);
@@ -329,6 +363,7 @@ fn main() {
             let mut w = Worst::default();
             let mut real: Vec<Block> = Vec::new();
             let mut meshes = Vec::new(); // each chunk's vertices (renderer units, from its corner)
+            let mut stations = 0u32;
             for cy in c0.1..(c0.1 + SIDE) {
                 for cx in c0.0..(c0.0 + SIDE) {
                     let ch = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false);
@@ -367,7 +402,26 @@ fn main() {
                         }
                         let v = o.ridge == RIDGE_V;
                         let (dx, dy, along, across) = if v { (-o.uy, o.ux, 2.0 * o.hv, 2.0 * o.hu) } else { (o.ux, o.uy, 2.0 * o.hu, 2.0 * o.hv) };
-                        real.push(Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar, level: -1, kind: o.civic });
+                        let mut block = Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar, level: -1, kind: o.civic };
+                        if o.house && o.civic == FUEL {
+                            // forward from the kiosk, on the same line: its canopy, the box overhead
+                            let (fx, fy) = (o.uy, -o.ux);
+                            let canopy = ch.obs.iter().find(|c| {
+                                let (ex, ey) = (c.x - o.x, c.y - o.y);
+                                c.kind == KIND_BOX && c.rooftop && !c.house && (ex * o.ux + ey * o.uy).abs() < 1.0 && ex * fx + ey * fy > 0.0 && ex * fx + ey * fy < 500.0
+                            });
+                            if let Some(c) = canopy {
+                                let ahead = (c.x - o.x) * fx + (c.y - o.y) * fy;
+                                let (back, front) = (-o.hv, ahead + c.hv);
+                                block.x += fx * (back + front) * 0.5;
+                                block.y += fy * (back + front) * 0.5;
+                                block.along = 2.0 * o.hu.max(c.hu);
+                                block.across = front - back;
+                                block.top = c.top;
+                                stations += 1;
+                            }
+                        }
+                        real.push(block);
                     }
                 }
             }
@@ -405,7 +459,7 @@ fn main() {
                 }
             }
             let mut used = vec![false; stand.len()];
-            let (mut two, mut flat, mut eaves) = ([0u32; 2], 0.0f64, 0.0f64); // shops and diners
+            let (mut two, mut flat, mut eaves) = ([0u32; 3], 0.0f64, 0.0f64); // shops, diners and stations
             for r in real.iter() {
                 let mut best = stand.len();
                 let mut bd = 100.0;
@@ -424,7 +478,7 @@ fn main() {
                 let mut u = stand[best];
                 // a building of no record's height: the one above the flat one, which ends at its real top
                 if r.kind >= worldgen::civic::LOT_KINDS {
-                    two[(r.kind == worldgen::civic::DINER) as usize] += 1;
+                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else { 0 }] += 1;
                     let mut upper = stand.len();
                     for k in 0..stand.len() {
                         if !used[k] && (stand[k].x - u.x).abs() < 1.0 && (stand[k].y - u.y).abs() < 1.0 && stand[k].floor > u.floor && stand[k].floor < u.top {
@@ -506,8 +560,15 @@ fn main() {
                 w.covered
             );
             if civic {
-                println!("  {} shops and {} diners of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], eaves, flat);
+                println!("  {} shops, {} diners and {} petrol stations of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], eaves, flat);
+                stations_seen += stations;
+                if stations != two[2] {
+                    println!("FAIL {} stations with their canopies, {} of them compared", stations, two[2]);
+                }
             }
+        }
+        if civic && stations_seen == 0 {
+            println!("FAIL no petrol station was compared");
         }
     }
     world.seed.civic = false;

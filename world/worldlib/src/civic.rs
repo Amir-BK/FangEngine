@@ -2,7 +2,7 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{DINER, FIRE, POLICE, POWER, SCHOOL, SHOP};
+use worldgen::civic::{DINER, FIRE, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
@@ -44,7 +44,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         PRISON => pal.hex(0xb9b5a6),
         BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
         crate::sites::STORE => pal.hex(0x80877c),
-        SHOP | DINER => premises::wall_colour(pal, s),
+        SHOP | DINER | FUEL => premises::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -202,13 +202,51 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
 }
 
 // Enamel placards. Five rows per letter, read from outside (positive a is left).
-pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
-    // П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С Д У Ы Ф Е
+// П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С Д У Ы Ф Е
+pub(crate) const FUEL_WORD: [usize; 3] = [3, 16, 18];
+
+fn glyph_width(i: usize) -> usize {
+    if i == 2 || i == 7 || i == 11 || i == 19 || i == 21 || i == 22 { 5 } else if i == 8 || i == 10 { 4 } else { 3 }
+}
+
+// The columns a word takes: its letters' and one between two.
+fn word_width(word: &[usize]) -> i32 {
+    let mut count: i32 = -1;
+    for j in 0..word.len() {
+        count += glyph_width(word[j]) as i32 + 1;
+    }
+    count
+}
+
+// A word on a face at `f`, its middle at `a`, the foot of its letters 4.5 above z, a dot `step` wide. `dir` 1: on a face to the front,
+// -1: on one to the back.
+pub(crate) fn letters(b: &mut Batch, fr: &Frame, pal: &Pal, word: &[usize], a: f64, f: f64, z: f64, step: f64, dir: f64) {
     let glyphs = [[7,5,5,5,5], [7,5,5,5,7], [21,21,14,21,21], [2,5,7,5,5], [7,5,7,4,4],
         [5,5,7,5,5], [7,5,7,3,5], [17,27,21,17,17], [9,11,13,9,9], [3,5,5,5,5],
         [10,10,10,15,1], [21,21,21,21,31], [5,5,6,5,5], [7,2,2,2,2], [6,1,7,1,6],
         [7,4,7,5,7], [6,1,2,1,6], [6,5,6,5,6], [7,4,4,4,7], [14,10,10,31,17], [5,5,3,1,6],
         [17,17,29,21,29], [14,21,21,14,4], [7,4,7,4,7]];
+    let w = word_width(word) as f64 * step * 0.5;
+    let mut left = a + w;
+    for j in 0..word.len() {
+        let id = word[j];
+        for row in 0..5 {
+            let bottom = z + 4.5 + (4 - row) as f64 * step;
+            let bits = glyphs[id][row];
+            for col in 0..glyph_width(id) {
+                if bits & (1 << col) == 0 {
+                    continue;
+                }
+                let x = left - (glyph_width(id) - col) as f64 * step;
+                let p = |u: f64, h| fr.at(if dir > 0.0 { u } else { 2.0 * a - u }, f + 0.6 * dir, h);
+                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), pal.hex(0xffefca));
+            }
+        }
+        left -= (glyph_width(id) + 1) as f64 * step;
+    }
+}
+
+pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
     let word = match s.civic {
         POLICE => vec![7,8,9,8,10,8,6],
         FIRE => vec![0,1,2,3,4,5,3,6],
@@ -219,35 +257,15 @@ pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u
         BASE => vec![15,3,16,3],
         SHOP => vec![0,4,1,19,20,12,13,21],
         DINER => vec![12,3,22,23],
+        FUEL => FUEL_WORD.to_vec(),
         _ => vec![16,1,5,3],
     };
-    let width = |i: usize| if i == 2 || i == 7 || i == 11 || i == 19 || i == 21 || i == 22 { 5 } else if i == 8 || i == 10 { 4 } else { 3 };
-    let mut count = -1;
-    for j in 0..word.len() {
-        count += width(word[j]) + 1;
-    }
     let a = s.shift;
     let (f, z) = if premises::is(s.civic) { (s.front_b + 9.0, s.base + premises::fascia(s.civic) + 0.5) } else { (s.front_b + 14.0, s.base + 106.0) };
     let step = 4.2;
-    let w = count as f64 * step * 0.5;
+    let w = word_width(&word) as f64 * step * 0.5;
     fr.cuboid(b, a - w - 8.0, a + w + 8.0, f - 15.0, f, z, z + 30.0, pal.hex(paint));
-    let mut left = a + w;
-    for j in 0..word.len() {
-        let id = word[j];
-        for row in 0..5 {
-            let bottom = z + 4.5 + (4 - row) as f64 * step;
-            let bits = glyphs[id][row];
-            for col in 0..width(id) {
-                if bits & (1 << col) == 0 {
-                    continue;
-                }
-                let x = left - (width(id) - col) as f64 * step;
-                let p = |u,h| fr.at(u, f + 0.6, h);
-                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), pal.hex(0xffefca));
-            }
-        }
-        left -= (width(id) + 1) as f64 * step;
-    }
+    letters(b, fr, pal, &word, a, f, z, step, 1.0);
 }
 
 pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {

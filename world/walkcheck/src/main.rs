@@ -17,10 +17,11 @@ mod sites;
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
-use worldgen::civic::{DINER, SHOP};
+use worldgen::civic::{DINER, FUEL, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
+use worldlib::premises;
 use worldlib::housewalk::{self, DOOR_MIN, GROUND_UP, INNER_T, OUTER_T};
 use worldlib::obstacle::KIND_CAR;
 use worldlib::town::HouseSpec;
@@ -760,7 +761,7 @@ fn new_game(organic: bool, houses: bool) -> Game {
     g
 }
 
-// A game of towns with their public buildings, for the shop and the diner.
+// A game of towns with their public buildings, for the shop, the diner and the petrol station.
 fn civic_game(organic: bool) -> Game {
     let mut g = new_game(organic, false);
     g.world.seed.civic = true;
@@ -768,16 +769,16 @@ fn civic_game(organic: bool) -> Game {
     g
 }
 
-// The first shop and the first diner of the chunks round the spawn, grid towns and then organic ones.
+// The first shop, diner and petrol station of the chunks round the spawn, grid towns and then organic ones.
 fn pick_premises(out: &mut Vec<Pick>) {
     for organic in [false, true] {
         let mut g = civic_game(organic);
-        let mut had = [false; 2];
+        let mut had = [false; 3];
         for ring in 0..16 {
             for cy in -ring..ring + 1 {
                 for cx in -ring..ring + 1 {
                     let (icx, icy): (i32, i32) = (cx, cy);
-                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1]) {
+                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1] && had[2]) {
                         continue;
                     }
                     g.world.stream(icx, icy, 0, 0);
@@ -787,8 +788,8 @@ fn pick_premises(out: &mut Vec<Pick>) {
                     };
                     for n in 0..g.world.slots[slot].lots.len() {
                         let s = g.world.slots[slot].lots[n];
-                        for k in 0..2 {
-                            if !had[k] && s.civic == [SHOP, DINER][k] {
+                        for k in 0..3 {
+                            if !had[k] && s.civic == [SHOP, DINER, FUEL][k] {
                                 had[k] = true;
                                 out.push(Pick { organic: organic, spec: s });
                             }
@@ -1273,6 +1274,67 @@ fn car_boxes(houses: bool) -> (usize, usize) {
     (cars, all)
 }
 
+fn kind_name(civic: u8) -> &'static str {
+    if civic == SHOP {
+        "shop"
+    } else if civic == DINER {
+        "diner"
+    } else {
+        "petrol station"
+    }
+}
+
+// Walks about under a station's canopy, in both lanes and between the pumps: nothing stops the figure there but the pumps and posts,
+// and the camera stays as far behind it as in the open (but for the kiosk's own wall), under the canopy and never in it.
+fn check_forecourt(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let s = p.spec;
+    let half = premises::canopy_half(&s);
+    let at = |a: f64, f: f64| (s.shift + a, s.front_b + f);
+    let start = at(0.0, 330.0);
+    put(&mut g, &geo, start.0, start.1);
+    let mut t = Tally::new();
+    let mut script: Vec<(u64, i32)> = Vec::new();
+    wait(&mut g, 90, &mut t, &mut script);
+    let reach = |g: &Game| {
+        let (dx, dy, dz) = (g.cam.x - g.ch.x, g.cam.y - g.ch.y, g.cam.alt - (g.ch.z + 44.0));
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let open = reach(&g);
+    let way = [(half - 10.0, 250.0), (-half + 10.0, 250.0), (-half + 10.0, 120.0), (half - 10.0, 120.0), (0.0, 130.0), (0.0, 250.0), (0.0, 330.0)];
+    let (mut from, mut arrived, mut least, mut high, mut hidden, mut under) = ((0.0, 330.0), true, open, 0.0f64, 0, 0);
+    for to in way {
+        // in short steps, so that the camera is looked at all the way
+        let dx: f64 = to.0 - from.0;
+        let dy: f64 = to.1 - from.1;
+        let n = ((dx * dx + dy * dy).sqrt() / 16.0).ceil().max(1.0);
+        for k in 1..n as i32 + 1 {
+            let q = k as f64 / n;
+            arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + dx * q, from.1 + dy * q)], &mut t, &mut script);
+            // (only the kiosk's own front may bring the camera in, when the figure walks away from it)
+            let (ca, cf) = housewalk::to_local(&s, g.cam.x, g.cam.y);
+            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 20.0) {
+                least = least.min(reach(&g));
+            }
+            high = high.max(g.cam.alt - s.base);
+            hidden += !g.character_visible() as u32;
+            let f = from.1 + dy * q;
+            under += (f > premises::CANOPY_BACK && f < premises::CANOPY_FRONT) as u32;
+        }
+        from = to;
+    }
+    rep.line(arrived && under > 40, &format!("walks across under the canopy, both lanes and between the pumps ({} places under it)", under));
+    rep.line(least > open * 0.9 && hidden == 0 && high < premises::CANOPY_UNDER - 8.0, &format!("the camera has no trouble there: {:.0} behind in the open, {:.0} at least away from the kiosk, at most {:.0} high, figure hidden {} times", open, least, high, hidden));
+    rep.line(t.off_floor == 0 && t.cam_wall == 0 && t.cam_line == 0, &format!("on the ground, the camera in no wall ({} off, {} and {} frames)", t.off_floor, t.cam_wall, t.cam_line));
+    // a pump is in the way
+    let beside = at(premises::PUMP_A, 250.0);
+    let mut ok = walk(&mut g, &geo, &vec![at(0.0, 250.0), beside], &mut t, &mut script);
+    ok = ok && !walk(&mut g, &geo, &vec![at(premises::PUMP_A, 110.0)], &mut t, &mut script);
+    let (_a, f) = housewalk::to_local(&s, g.ch.x, g.ch.y);
+    rep.line(ok && f > s.front_b + premises::ISLAND_F + 15.0, &format!("a pump stops the figure {:.0} short of its middle", f - s.front_b - premises::ISLAND_F));
+}
+
 fn run_checks() -> bool {
     let mut rep = Report { fails: 0 };
     println!("digest off {}", off_digest());
@@ -1325,11 +1387,14 @@ fn run_checks() -> bool {
     }
     let mut premises: Vec<Pick> = Vec::new();
     pick_premises(&mut premises);
-    rep.line(premises.len() == 4, &format!("a shop and a diner found in grid and in organic towns ({} of 4)", premises.len()));
+    rep.line(premises.len() == 6, &format!("a shop, a diner and a petrol station found in grid and in organic towns ({} of 6)", premises.len()));
     for p in premises.iter() {
-        println!("-- the {} below", if p.spec.civic == SHOP { "shop" } else { "diner" });
+        println!("-- the {} below", kind_name(p.spec.civic));
         check_house(&mut rep, p);
         check_door(&mut rep, p);
+        if p.spec.civic == FUEL {
+            check_forecourt(&mut rep, p);
+        }
     }
     let (cars_off, all_off) = car_boxes(false);
     let (cars_on, all_on) = car_boxes(true);
@@ -1643,7 +1708,7 @@ fn print_premises_times() {
         }
         ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
         if ms.len() > 0 {
-            println!("{} {}x{} ({}): {} triangles inside, the frame that makes its chunk {:.2} ms in the middle, {:.2} at worst", if p.spec.civic == SHOP { "shop" } else { "diner" }, p.spec.w.round() as i64, p.spec.d.round() as i64, if p.organic { "organic" } else { "grid" }, tris, ms[ms.len() / 2], ms[ms.len() - 1]);
+            println!("{} {}x{} ({}): {} triangles inside, the frame that makes its chunk {:.2} ms in the middle, {:.2} at worst", kind_name(p.spec.civic), p.spec.w.round() as i64, p.spec.d.round() as i64, if p.organic { "organic" } else { "grid" }, tris, ms[ms.len() / 2], ms[ms.len() - 1]);
         }
     }
 }

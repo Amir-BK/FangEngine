@@ -407,10 +407,10 @@ fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
     None
 }
 
-// A shop's and a diner's rooms hold several things, each on a piece of its own: 3 to 6 in a shop, most of them on its floor, and 2
-// to 4 in a diner. False for a room of no such building.
+// A shop's, a diner's and a station's rooms hold several things, each on a piece of its own: 3 to 6 in a shop, most of them on its
+// floor, and 2 to 4 in a diner or a station's kiosk. False for a room of no such building.
 fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
-    use crate::premises::{DINING, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
+    use crate::premises::{BACKROOM, DINING, KIOSK, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
     let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
         SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
         STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE]),
@@ -418,6 +418,8 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
         DINING => (1, 1, &[item::WATER, item::SODA, item::BREAD, item::APPLE]),
         KITCHEN => (1, 2, &[item::BREAD, item::SOUP, item::BEANS, item::CHEESE, item::JAM, item::WATER, item::KNIFE]),
         LAVATORY => (0, 2, &[item::SOAP]),
+        KIOSK => (1, 2, &[item::TAPE, item::BATTERIES, item::CHOCOLATE, item::CHIPS, item::CRACKERS, item::WATER, item::SODA]),
+        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER]),
         _ => return false,
     };
     let mut on: Vec<usize> = Vec::new();

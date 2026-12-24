@@ -299,6 +299,10 @@ pub fn hits_circle(car: &CarState, x: f64, y: f64, r: f64) -> bool {
 }
 
 pub fn hits_obstacle(car: &CarState, o: &Obstacle) -> bool {
+    // what is only overhead (a roof's chimney, a station's canopy) stops no car
+    if o.rooftop {
+        return false;
+    }
     if o.is_box() {
         return hits_box(car, o.x, o.y, o.ux, o.uy, o.hu, o.hv);
     }

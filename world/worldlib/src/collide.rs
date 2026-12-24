@@ -2,7 +2,7 @@
 // buildings, trunks and rocks so that it slides along them, and a sphere swept along a segment against the obstacles and the terrain
 // (for the aeroplane of the next slice). Nothing here allocates per query: the caller passes the scratch vector.
 
-use crate::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_ROCK, KIND_TRUNK, RIDGE_U, RIDGE_V};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_ROCK, KIND_STAND, KIND_TRUNK, RIDGE_U, RIDGE_V};
 use crate::world::World;
 
 pub const HIT_TERRAIN: u8 = 255; // `kind` of a hit on the ground or the water; else the obstacle's kind (obstacle::KIND_*)
@@ -186,7 +186,8 @@ impl World {
 
     // Is the line from a to b (game units: x, y, height) stopped on the way? The answer is how far it gets, as a fraction of the way
     // (0 at a, 1 at b), or None if it is free. Stopped by: closed houses and hangars (walls and roof), the walls, floors and roofs of
-    // open houses (their doorways and window holes let it through), tree trunks (not the crowns), rocks and standing cars. Not by
+    // open houses (their doorways and window holes let it through), tree trunks (not the crowns), rocks, standing cars and a petrol
+    // station's canopy, posts and pumps. Not by
     // the ground, fences and hedges, the windsock pole, furniture, or anything that moves. Only loaded chunks count. `scratch` is
     // working space.
     pub fn sight_blocked(&self, a: [f64; 3], b: [f64; 3], scratch: &mut Vec<Obstacle>) -> Option<f64> {
@@ -209,7 +210,7 @@ impl World {
                     for k in 0..list.len() {
                         let o = &list[k];
                         let kind = o.kind;
-                        if kind != KIND_BOX && kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK {
+                        if kind != KIND_BOX && kind != KIND_CAR && kind != KIND_TRUNK && kind != KIND_ROCK && kind != KIND_STAND {
                             continue;
                         }
                         let reach = if o.is_box() { o.reach() } else { o.hu };
