@@ -5,7 +5,7 @@
 // find back to it by themselves, and to where they stood.
 // Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 90 s; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
@@ -46,6 +46,17 @@ function wsl(...args) {
   const child = spawn('wsl', ['-d', 'rattle', '-u', 'root', '--', 'bash', '-l', '-c', `cd ${linux} && ${args.join(' ')}`], { windowsHide: true });
   return watch(child);
 }
+// What a program there says. (On a busy machine Windows sometimes does not reach the distro: its message then has a zero after every letter)
+async function answer(command) {
+  let asked;
+  for (let i = 0; i < 3; i++) {
+    asked = wsl(command);
+    await asked.over;
+    if (!asked.text.includes('\0')) break;
+    await sleep(2000);
+  }
+  return asked.text;
+}
 function watch(child) {
   child.text = '';
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (child.text += d));
@@ -53,7 +64,7 @@ function watch(child) {
   children.push(child);
   return child;
 }
-let failed = 0;
+let failed = 0, unlucky = false;
 function check(what, good, seen = '') {
   if (!good) failed++;
   console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
@@ -213,10 +224,9 @@ try {
 
   // ---- into one house
   await builder.over;
-  const asked = wsl(`build/together/netwalk way ${a0.at.join(' ')} ${b0.at.join(' ')}`);
-  await asked.over;
-  const ways = asked.text.trim().split('\n').map((l) => l.split(' ').map((p) => p.split(',').map(Number)));
-  if (ways.length !== 2) throw new Error(`no ways: ${asked.text}`);
+  const asked = await answer(`build/together/netwalk way ${a0.at.join(' ')} ${b0.at.join(' ')}`);
+  const ways = asked.trim().split('\n').map((l) => l.split(' ').map((p) => p.split(',').map(Number)));
+  if (ways.length !== 2) throw new Error(`no ways: ${asked}`);
   ways[1].splice(-4); // the second stops a little before the first, and not in the same spot
   // (the page takes the mouse's motion only while it is captured)
   for (const p of pages) {
@@ -249,8 +259,7 @@ try {
   check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
 
   // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: until there is something
-  const wants = wsl(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
-  await wants.over;
+  const wants = await answer(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
   const face = async (p, [x, y]) => {
     const s = last(p.log);
     const want = Math.atan2(s.at[0] - x, s.at[1] - y);
@@ -264,7 +273,7 @@ try {
   };
   const hands = () => pages.map((p) => last(p.log).hand);
   let looked = 0, full = null;
-  for (const line of wants.text.trim().split('\n').filter((l) => l.includes(' | '))) {
+  for (const line of wants.trim().split('\n').filter((l) => l.includes(' | '))) {
     const [front, ...ways] = line.split('|').map((w) => w.split(' ').filter(Boolean).map((p) => p.split(',').map(Number))); // (a way may be none: already there)
     looked++;
     await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
@@ -279,7 +288,10 @@ try {
     if (hands().every((h) => h.startsWith('Take_'))) { full = front[0]; break; }
     if (looked === 1) check('one opens a cupboard, and it stands open for the other', hands().every((h) => h.startsWith('Close_') || h.startsWith('Take_')), hands());
   }
-  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.text.slice(0, 200)}`);
+  // (what lies where is by the world's own secret: now and then there is nothing in a whole house. Then everything once more, in another world)
+  unlucky = !full && !failed && process.env.FANG_AGAIN !== '1' && looked > 0;
+  if (unlucky) throw new Error(`nothing in the ${looked} cupboards of that house`);
+  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.slice(0, 200)}`);
   if (full) {
     const shot = await bob.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/cupboard.png`, Buffer.from(shot.data, 'base64'));
@@ -418,8 +430,8 @@ try {
   check('the server still runs', server.exitCode === null, server.text);
 } catch (e) {
   failed++;
-  console.log(`FAIL ${e.message}`);
-  for (const p of pages) {
+  console.log(unlucky ? `     (${e.message}: once more, in another world)` : `FAIL ${e.message}`);
+  for (const p of unlucky ? [] : pages) {
     const loading = await p.evaluate("document.getElementById('loading').hidden ? '' : document.getElementById('loading').textContent", 5000).catch(() => '');
     console.log(`${p.log.slice(-4).join('\n')}\n${loading}`);
   }
@@ -432,5 +444,6 @@ try {
   await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
   for (const c of children) if (c.exitCode === null) c.kill();
 }
+if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
 console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : 0);

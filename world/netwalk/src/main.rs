@@ -473,6 +473,11 @@ fn percentile(v: &mut Vec<f64>, share: f64) -> f64 {
 
 // A way on foot from `from` to `to`, on a grid of CELL, between everything that stops a walker, doors and rooms included.
 fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f64)>> {
+    way_to_floor(world, from, to, None)
+}
+
+// The same, to the floor at that height (else one may end over or under what it leads to).
+fn way_to_floor(world: &World, from: [f64; 3], to: (f64, f64), floor: Option<f64>) -> Option<VecDeque<(f64, f64)>> {
     let mut near: Vec<Obstacle> = Vec::new();
     let at = |c: (i32, i32)| (from[0] + (c.0 as f64) * CELL, from[1] + (c.1 as f64) * CELL);
     let goal = (((to.0 - from[0]) / CELL).round() as i32, ((to.1 - from[1]) / CELL).round() as i32);
@@ -483,7 +488,7 @@ fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f
     open.push(Reverse((guess((0, 0)), 0u32, (0, 0))));
     let mut looked = 0;
     while let Some(Reverse((_, cost, c))) = open.pop() {
-        if (c.0 - goal.0).abs() <= 1 && (c.1 - goal.1).abs() <= 1 {
+        if (c.0 - goal.0).abs() <= 1 && (c.1 - goal.1).abs() <= 1 && floor.map_or(true, |f| (seen[&c].0 - f).abs() < 20.0) {
             let mut list = VecDeque::new();
             let mut c = c;
             while c != (0, 0) {
@@ -573,7 +578,7 @@ fn print_cupboards(world: World, numbers: &[String]) {
     for f in fronts.iter() {
         // (side by side before it)
         let spots: Vec<(f64, f64)> = (0..at.len()).map(|k| { let aside = 16.0 * (k as f64) - 8.0 * (at.len() - 1) as f64; (f.1 + f.3 * 28.0 - f.4 * aside, f.2 + f.4 * 28.0 + f.3 * aside) }).collect();
-        let ways: Vec<_> = (0..at.len()).filter_map(|k| way(&s.world, at[k], spots[k])).collect();
+        let ways: Vec<_> = (0..at.len()).filter_map(|k| way_to_floor(&s.world, at[k], spots[k], Some(at[k][2]))).collect();
         if ways.len() < at.len() || told == 10 {
             continue;
         }
