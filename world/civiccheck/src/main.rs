@@ -7,7 +7,7 @@
 // On four seeds every town's kinds are given out with and without the shops, the diner and the station: nothing that stood before moves,
 // and each class of town gets what it should. And before every station found, nothing stands between the street and the pumps.
 use worldgen::civic::{grid_sites, organic_sites, DINER, FIRE, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
-use worldgen::roads::{HAMLET, TOWN, VILLAGE};
+use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_INNER, OPEN_WINDOW};
@@ -25,7 +25,7 @@ use worldlib::obstacle::KIND_STAND;
 use worldlib::parkedcars::parked_cars;
 use worldlib::premises;
 use worldlib::survive_loot::room_things;
-use worldlib::town::{openable_lots, HouseSpec};
+use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 
 // What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
 fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
@@ -263,6 +263,9 @@ fn kinds() -> bool {
             cache.towns.organic = organic;
             let mut towns = [0; 3]; // by class
             let mut given = [0; 3]; // shops, diners, stations
+            // a grid town's station by its lot's place, an organic one's from the plan's own lot
+            let mut stations: Vec<(f64, f64)> = Vec::new();
+            let mut planned: Vec<HouseSpec> = Vec::new();
             let (mut old_kinds, mut moved, mut wrong, mut through, mut off_through) = (0, 0, 0, 0, 0);
             for ty in -4..5 {
                 for tx in -4..5 {
@@ -276,6 +279,7 @@ fn kinds() -> bool {
                         let new = organic_sites(&t, lots, &ORDER);
                         // (the plan's own lots say the same as a second giving out)
                         wrong += (0..lots.len()).filter(|k| lots[*k].civic != new[*k].kind).count();
+                        planned.extend((0..lots.len()).filter(|k| new[*k].kind == FUEL).map(|k| organic_spec_of(&seed, &lots[k])));
                         (organic_sites(&t, lots, &ORDER[..OLDER]), new)
                     } else {
                         (grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER[..OLDER]), grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER))
@@ -324,6 +328,9 @@ fn kinds() -> bool {
                         }
                         through += s.through as i32;
                         off_through += !s.through as i32;
+                        if !organic {
+                            stations.push((s.x as f64 * OMT_F, s.y as f64 * OMT_F));
+                        }
                     }
                     for k in 0..3 {
                         given[k] += count[k];
@@ -334,7 +341,26 @@ fn kinds() -> bool {
                 "{} {} kinds: {} hamlets, {} villages, {} towns; {} shops, {} diners, {} stations ({} on a through street, {} not); {} older kinds, {} lots moved, {} unlike the plan's",
                 SEEDS[n], if organic { "organic" } else { "grid" }, towns[0], towns[1], towns[2], given[0], given[1], given[2], through, off_through, old_kinds, moved, wrong
             );
-            if moved > 0 || wrong > 0 || given[2] == 0 || old_kinds == 0 {
+            // the forecourt of every one of them, not only of the first that is found
+            let mut clear = 0;
+            for &(wx, wy) in stations.iter() {
+                let mut lots = Vec::new();
+                {
+                    let (cx, cy) = ((wx / 1000.0).floor() as i32, (wy / 1000.0).floor() as i32);
+                    let ctx = Ctx::new(&seed, &mut cache, cx, cy);
+                    openable_lots(&ctx, cx, cy, &mut lots);
+                }
+                match lots.iter().find(|l| l.civic == FUEL && (l.lcx - wx).abs() < 1.0 && (l.lcy - wy).abs() < 1.0) {
+                    Some(l) => clear += forecourt(&seed, &mut cache, l, false) as usize,
+                    None => println!("FAIL kinds: no station's lot at {} {}", wx, wy),
+                }
+            }
+            for l in planned.iter() {
+                clear += forecourt(&seed, &mut cache, l, false) as usize;
+            }
+            let all = stations.len() + planned.len();
+            println!("     {} of {} forecourts clear and paved", clear, all);
+            if moved > 0 || wrong > 0 || given[2] == 0 || old_kinds == 0 || clear != all {
                 ok = false;
             }
         }
@@ -345,7 +371,7 @@ fn kinds() -> bool {
 // Before the station of lot `s` nothing stands between the street and the kiosk but its own posts, pumps and board; the pumps, the
 // posts and the board stand on level ground at the floor's height; the paving reaches from the kiosk to the street, which lies `reach`
 // or farther before the kiosk.
-fn forecourt(seed: &Seed, cache: &mut Cache, s: &HouseSpec) -> bool {
+fn forecourt(seed: &Seed, cache: &mut Cache, s: &HouseSpec, say: bool) -> bool {
     let pal = Pal::new();
     let half = premises::canopy_half(s);
     let (lx, ly) = (-s.fy, s.fx);
@@ -429,7 +455,9 @@ fn forecourt(seed: &Seed, cache: &mut Cache, s: &HouseSpec) -> bool {
     if own.0 < 6 || own.1 < 1 {
         wrong = format!("{} stands and {} canopies in the chunks round it", own.0, own.1);
     }
-    println!("station at {:.0} {:.0} facing {:.2} {:.2}: kiosk {:.0} by {:.0}, street {:.0} or more before it: {}", s.lcx, s.lcy, s.fx, s.fy, s.w, s.d, reach, if wrong.is_empty() { "clear and paved" } else { &wrong });
+    if say || !wrong.is_empty() {
+        println!("{}station at {:.0} {:.0} facing {:.2} {:.2}: kiosk {:.0} by {:.0}, street {:.0} or more before it: {}", if wrong.is_empty() { "" } else { "FAIL " }, s.lcx, s.lcy, s.fx, s.fy, s.w, s.d, reach, if wrong.is_empty() { "clear and paved" } else { &wrong });
+    }
     wrong.is_empty()
 }
 
@@ -616,7 +644,7 @@ fn main() {
                             println!("FAIL kind {} at {} {}", k, lots[i].lcx, lots[i].lcy);
                             ok = false;
                         }
-                        if lots[i].civic == FUEL && !forecourt(&seed, &mut cache, &lots[i]) {
+                        if lots[i].civic == FUEL && !forecourt(&seed, &mut cache, &lots[i], true) {
                             println!("FAIL the forecourt of the station at {} {}", lots[i].lcx, lots[i].lcy);
                             ok = false;
                         }

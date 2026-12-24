@@ -394,6 +394,11 @@ fn forecourt(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     let steel = pal.hex(0xc9ccc9);
     let black = pal.hex(0x25272a);
     b.mat = MAT_CONCRETE;
+    // a far chunk has no paving of the towns: one slab stands for it, so that the forecourt does not turn to grass at a distance
+    if !near {
+        let half = canopy_half(s);
+        fr.cuboid(b, a - half, a + half, f, f + BOARD_F, z - 10.0, z + 1.6, pal.hex(0x9d9a94));
+    }
     fr.cuboid(b, a - ISLAND_HALF.0, a + ISLAND_HALF.0, f + ISLAND_F - ISLAND_HALF.1, f + ISLAND_F + ISLAND_HALF.1, z - 10.0, z + 5.0, pal.kerb);
     b.mat = MAT_ENAMEL;
     for side in [-1.0, 1.0] {

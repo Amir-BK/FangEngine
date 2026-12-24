@@ -46,7 +46,8 @@ pub(crate) fn sight_enter(o: &Obstacle, p: [f64; 3], d: [f64; 3], roof_only: boo
     let mut t1 = 1.0f64;
     let dx = p[0] - o.x;
     let dy = p[1] - o.y;
-    let bottom = if roof_only { o.top - 1.0 } else { o.z0 - SIGHT_UNDER };
+    // (what is only overhead has nothing under it: a station's canopy)
+    let bottom = if roof_only { o.top - 1.0 } else if o.rooftop { o.z0 } else { o.z0 - SIGHT_UNDER };
     if !clip(&mut t0, &mut t1, bottom - p[2], -d[2]) {
         return 2.0;
     }

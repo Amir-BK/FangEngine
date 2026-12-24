@@ -1327,6 +1327,32 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
     rep.line(arrived && under > 40, &format!("walks across under the canopy, both lanes and between the pumps ({} places under it)", under));
     rep.line(least > open * 0.9 && hidden == 0 && high < premises::CANOPY_UNDER - 8.0, &format!("the camera has no trouble there: {:.0} behind in the open, {:.0} at least away from the kiosk, at most {:.0} high, figure hidden {} times", open, least, high, hidden));
     rep.line(t.off_floor == 0 && t.cam_wall == 0 && t.cam_line == 0, &format!("on the ground, the camera in no wall ({} off, {} and {} frames)", t.off_floor, t.cam_wall, t.cam_line));
+    // shots pass under the canopy at any height there is, and stop at a pump, a post and the canopy itself
+    let mut scratch = Vec::new();
+    let point = |a: f64, f: f64, h: f64| {
+        let q = at(a, f);
+        let (x, y) = housewalk::to_world(&s, q.0, q.1);
+        [x, y, s.base + h]
+    };
+    let mut free_of = |p: [f64; 3], q: [f64; 3]| g.world.sight_blocked(p, q, &mut scratch).is_none();
+    let top = premises::CANOPY_UNDER;
+    let mut clear = true;
+    for h in [30.0, 64.0, top - 30.0, top - 4.0] {
+        clear = clear && free_of(point(half - 4.0, 250.0, h), point(4.0 - half, 250.0, h)) && free_of(point(0.0, 330.0, h), point(0.0, 120.0, h));
+    }
+    let pump = free_of(point(premises::PUMP_A, 250.0, 40.0), point(premises::PUMP_A, 110.0, 40.0));
+    let post = free_of(point(premises::POST_A, 250.0, 100.0), point(premises::POST_A, 110.0, 100.0));
+    let roof = free_of(point(0.0, 250.0, top + 80.0), point(0.0, 250.0, top - 40.0));
+    rep.line(clear && !pump && !post && !roof, &format!("shots pass under the canopy and stop at a pump, a post and the canopy (clear {}, through a pump {}, a post {}, the canopy {})", clear, pump, post, roof));
+    // and a zombie walks there as the figure does (both are stopped by `collide_circle`)
+    let r = 19.0; // a walker zombie's (survival's foe.rs)
+    let mut walks = true;
+    for (a, f) in [(half - 10.0, 250.0), (10.0 - half, 250.0), (10.0 - half, 120.0), (half - 10.0, 120.0), (0.0, 130.0), (0.0, 250.0)] {
+        let p = point(a, f, 0.0);
+        walks = walks && free(&g, p[0], p[1], s.base, r, &mut scratch);
+    }
+    let p = point(premises::PUMP_A, premises::ISLAND_F, 0.0);
+    rep.line(walks && !free(&g, p[0], p[1], s.base, r, &mut scratch), "a zombie walks freely under the canopy, and not into a pump");
     // a pump is in the way
     let beside = at(premises::PUMP_A, 250.0);
     let mut ok = walk(&mut g, &geo, &vec![at(0.0, 250.0), beside], &mut t, &mut script);

@@ -12,7 +12,7 @@ without it nothing changes. Each has a plan (`HousePlan`), furniture, a shell (n
 |---|---|---|---|---|
 | 20 `SHOP` | towns, by the centre; villages one | 1 x 130 | sales floor with rows of shelves and a till, store room and office behind | food, drink, soap, batteries, tape |
 | 21 `DINER` | towns, by the centre, on a street of its own if there is one | 1 x 120 | dining room with tables, a counter, kitchen, lavatory | food, drink, a knife |
-| 22 `FUEL` | towns and larger villages, a `through` lot away from the centre | 1 x 120 | kiosk with a till and shelves, store room; outside a canopy over two pumps | tape, scrap, batteries, snacks |
+| 22 `FUEL` | towns and larger villages, a `through` lot away from the centre | 1 x 120 | kiosk with a till and shelves, store room; outside a canopy over two pumps | tape, scrap, batteries, snacks, water |
 | 23 `FLATS` | towns only, one to three by size | 4 x 100 | a stair in the middle, two flats a landing: living room with kitchen, bedroom, bathroom | what a house's rooms have |
 | 24 `BARN` | beside some farmhouses along the island's roads | 1 x 200, pitched | one hall, a hay loft's edge as scenery, workbench, shelves | twine, scrap, tools |
 
@@ -79,17 +79,20 @@ Its plan, furniture, kiosk and forecourt are in `premises.rs`, its paving in `to
   and two pumps (red and yellow, boxy, with a hose) on an island at 170; a price board on its own pole at 315, beside the canopy. The paving is as wide as the
   canopy and runs from the kiosk to the street. A car drives in from the street, along the street side of the island and out; the gap between the island and
   the kiosk is free too.
-- **Collision.** Posts, pumps, board and pole are boxes of a new kind, `KIND_STAND`: walkers, cars and shots stop at them, and no tree is scattered into them.
-  The canopy is a `rooftop` box: walkers and cars go under it, the camera and aircraft do not go through it. A car now ignores any `rooftop` obstacle (the others
+- **Collision.** Posts, pumps, board and pole are boxes of a new kind, `KIND_STAND`: walkers, cars and shots stop at them, and no bush grows into them.
+  The canopy is a `rooftop` box: walkers and cars go under it; the camera, aircraft and shots do not go through it, and there is
+  nothing under it (the line-of-sight test takes no 40 of slack below a `rooftop` box, as it does below a building). A car now ignores any `rooftop` obstacle (the others
   are masts and chimneys over walls it cannot pass anyway). No car is parked in the station's approach.
 - **From afar** the stand-in is kiosk and canopy as one box (as wide as the canopy, from the kiosk's back to the canopy's front, top at 160), two records like a
   shop's. So beyond the chunks the space under the canopy looks solid. The map shows the kiosk alone.
 - **Editor.** A click on the canopy is a click on the station; the forecourt goes and comes with the house.
 
 Where it differs from the plan above: the clear height is 140 (the plan asked for 130 at least), and the price board stands by the canopy, not at the pavement's
-edge (at the first grid station 166 units behind it). The canopy's ceiling is lit as a room's is, since lit by the sky a face that looks down takes the ground's
+edge (at the first grid station 166 units behind it). The towns' paving, as before every public building, is drawn in near chunks only; a far
+chunk has one slab for it from the kiosk to the board, and the strip from there to the street appears as the camera comes near. The canopy's ceiling is lit as a room's is, since lit by the sky a face that looks down takes the ground's
 colour.
 
-Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot sizes, supplies, the forecourt clear and paved; over four seeds, how many of each
-new kind every village, hamlet and town has, and that no older kind's lot moved), `walkcheck` (in, both rooms, and across under the canopy), `carcheck` (under
+Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot sizes, supplies; over four seeds, how many of each new kind every village,
+hamlet and town has, that no older kind's lot moved, and that every station's forecourt is clear and paved), `walkcheck` (in, both rooms, across under the
+canopy, shots and a zombie there), `carcheck` (under
 the canopy and out again, and into a pump), `farhousecheck` (the union of the two boxes, for this kind only), `editcheck` (removed by its canopy).
