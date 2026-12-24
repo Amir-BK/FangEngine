@@ -238,6 +238,15 @@ impl World {
         self.doors.wrecks.clear();
     }
 
+    // The furniture of the house of this lot is to be gone through again for what is broken.
+    pub(crate) fn plan_again(&mut self, lot_x: f64, lot_y: f64) {
+        for k in 0..self.plans.len() {
+            if self.plans[k].x == lot_x && self.plans[k].y == lot_y {
+                self.plans[k].stamp = NOT_APPLIED;
+            }
+        }
+    }
+
     // Can this door be beaten down by hand? Not the gate of a hangar or a barn.
     pub fn door_breaks(&self, at: DoorAt) -> bool {
         let h = &self.slots[at.slot].open[at.house];

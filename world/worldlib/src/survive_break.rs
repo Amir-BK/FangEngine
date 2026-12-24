@@ -42,13 +42,14 @@ pub struct Breaking {
     pub what: u8,  // what it is made of (survival::breaking),
     pub named: &'static str, // what it is called,
     pub hard: bool, // and whether this weapon does it no harm
+    pub low: bool, // what broke last left a hole that one cannot walk through
     pub broken: u32, // things and pieces of wall broken in this life
     pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, broken: 0, scrapped: Vec::new() }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new() }
     }
 }
 
@@ -244,6 +245,7 @@ impl Survival {
         self.breaking.left = left;
         self.breaking.told = TOLD;
         self.breaking.hard = hard;
+        self.breaking.low = false;
     }
 
     // `blow`: by hand, which is heard as a blow; a bullet is heard as a shot.
@@ -269,6 +271,7 @@ impl Survival {
         let floor = h.floor_z(m.cut.floor);
         self.debris.burst([x, y, (m.cut.z0 + m.cut.z1) * 0.5], way, 9, (m.cut.hi - m.cut.lo) * 0.5, m.stuff);
         self.gone(m.stuff, 1.0, [x, y, floor]);
+        self.breaking.low = !world.way_through(m.slot, m.house, &m.cut);
         // on the side of the wall the player is on: nobody has to climb after it
         self.leave(world, m.stuff, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, floor);
         self.foes.forget_ways();

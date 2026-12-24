@@ -8,6 +8,7 @@
 //   set FANG_NAME=value          every switch of SWITCHES that was set; what the full game has (settings.rs, FULL), always, 1 or 0: a tape without one of
 //                                them is of the time when they were off by default; and FANG_ORGANIC=full, always: the towns every world has. A tape without
 //                                that is of the time when they were a choice, and plays in those that it began with (old_towns)
+//   base LINE                    a line of what was built when the session began (worldlib's keep.rs), if anything was
 //   settings KEY=VALUE;...       the menu's settings (settings.rs), with launcher=1 for a session the launcher started; the size is not taken from it
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
@@ -163,7 +164,7 @@ pub struct Recorder {
 
 impl Recorder {
     // To the file `path`, None for no name or a file that cannot be written.
-    pub fn new(path: &str, settings: &str) -> Option<Recorder> {
+    pub fn new(path: &str, settings: &str, base: &str) -> Option<Recorder> {
         if path.len() == 0 {
             return None;
         }
@@ -177,6 +178,9 @@ impl Recorder {
         let mut head = String::from("tape 1\n");
         head.push_str(&format!("build {}\n", fang::reports::build()));
         head.push_str(&format!("settings {}\n", settings));
+        for l in base.lines() {
+            head.push_str(&format!("base {}\n", l));
+        }
         // (its towns are the played tape's, or a check's grid)
         let given = std::env::var("FANG_TAPE_PLAY").is_ok() || std::env::var("FANG_ORGANIC").map_or(false, |v| v == GRID);
         for i in 0..SWITCHES.len() {
@@ -331,6 +335,7 @@ fn every() -> u64 {
 // ---- playing -------------------------------------------------------------------------------------------------------------
 
 pub struct Player {
+    pub base: String, // what was built when it began, as keep.rs writes it
     pub settings: Option<String>, // the session began with
     pub steps: Vec<Step>,
     marks: Vec<(u64, [u64; PARTS])>,
@@ -411,7 +416,7 @@ impl Player {
             Ok(t) => t,
             Err(e) => refuse(&format!("cannot read {}: {}", path, e)),
         };
-        let mut p = Player { settings: None, steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
+        let mut p = Player { base: String::new(), settings: None, steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
         let mut set: Vec<(String, String)> = Vec::new();
         let mut going = false;
         let mut last = Step::new();
@@ -429,6 +434,9 @@ impl Player {
                     going = true;
                 } else if let Some(rest) = line.strip_prefix("settings ") {
                     p.settings = Some(rest.to_string());
+                } else if let Some(rest) = line.strip_prefix("base ") {
+                    p.base.push_str(rest);
+                    p.base.push('\n');
                 } else if let Some(rest) = line.strip_prefix("set ") {
                     if let Some((name, v)) = rest.split_once('=') {
                         set.push((name.to_string(), v.to_string()));

@@ -7,7 +7,9 @@ use crate::item::{self, ItemId};
 pub const WOOD: u8 = 0; // a block of planks
 pub const STAIRS: u8 = 1; // a flight of four steps, one block high
 pub const METAL: u8 = 2; // a block of sheet metal
-pub const KINDS: u8 = 3;
+pub const DOOR: u8 = 3; // a door in its frame, two blocks high
+pub const WINDOW: u8 = 4; // a wooden block with an opening to look and shoot through
+pub const KINDS: u8 = 5;
 
 pub const SIDE: f64 = 40.0; // game units: 1.2 m each way, so that two on each other are higher than a zombie
 pub const REACH: f64 = 130.0; // from the chest
@@ -31,8 +33,15 @@ pub fn def(kind: u8) -> KindDef {
     match kind {
         STAIRS => KindDef { name: "wooden stairs", item: item::WOOD, cost: 1, stuff: breaking::PLANKS, size: 1.5, hp: 8.0 },
         METAL => KindDef { name: "metal block", item: item::SCRAP, cost: 2, stuff: breaking::PLATE, size: 1.0, hp: 32.0 },
+        DOOR => KindDef { name: "wooden door", item: item::WOOD, cost: 2, stuff: breaking::PLANKS, size: 2.0, hp: 12.0 },
+        WINDOW => KindDef { name: "window", item: item::WOOD, cost: 1, stuff: breaking::PLANKS, size: 1.5, hp: 8.0 },
         _ => KindDef { name: "wooden block", item: item::WOOD, cost: 1, stuff: breaking::PLANKS, size: 1.5, hp: 8.0 },
     }
+}
+
+// How high it is.
+pub fn tall(kind: u8) -> f64 {
+    if kind == DOOR { SIDE * 2.0 } else { SIDE }
 }
 
 // The kind after this one, or `by` before it.

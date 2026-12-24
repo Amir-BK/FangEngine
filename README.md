@@ -597,7 +597,8 @@ army bases have one, and so does the first supply crate. In the console (F1): `g
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 
 **And you can build.** Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
-wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+wheel changes between wooden blocks, stairs, metal blocks, doors and windows, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+Your base stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.

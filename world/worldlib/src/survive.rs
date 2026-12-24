@@ -573,6 +573,7 @@ impl Survival {
         let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;
+        self.building.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
             if on_foot && self.hide.is_some() {

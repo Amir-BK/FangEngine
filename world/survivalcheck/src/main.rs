@@ -7,6 +7,7 @@ mod director;
 mod boats;
 mod breaking;
 mod building;
+mod keep;
 mod wreck;
 mod doors;
 mod edits;
@@ -59,6 +60,7 @@ fn main() {
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
+    if part("keep") { keep::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }

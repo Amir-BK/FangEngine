@@ -225,7 +225,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, takes food and drink off the furniture until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put before each thing (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** fuel and damage of cars, saving.
+- **Not there yet:** fuel and damage of cars, saving a life (what is built is saved: "Building").
 
 ## As built: loot
 
@@ -460,21 +460,28 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **Furniture** goes as a whole, with what stands on it (`Doors::wrecks`, by the house's lot and the piece's place); what lay on or in it falls to the floor. A level blow that would meet nothing goes down to low furniture. **Doors** take the
   player's blows as they take the zombies', and the bars hold as they do then; the gates of hangars and barns do not break. Bullets do neither any harm. **Cars** are taken apart for scrap and cloth; **rocks** leave nothing.
 - **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
-- **How long:** a new life has whole walls, doors, furniture and cars. Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- **How long:** a new life has whole walls, doors, furniture and cars, but not round what the player has built ("Building", below). Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
 - With nothing broken every picture, fingerprint and tape is as before.
 - **Not there:** the buildings of the airfields, boats and aircraft, the barn's bales and posts; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
 **Building** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
 
-- **T** begins and ends it. A frame shows where the next block goes, red where it cannot; the left button places, held or clicked, the right one takes back, the wheel or R changes the kind. Any number key ends it too.
-- Blocks are 40 units (1.2 m) each way: a wooden one and a flight of stairs cost 1 wood, a metal one 2 scrap. At most 1500 in a world. Taking one back gives all of that, unless less than half of its strength is left.
+- **T** begins and ends it. A frame shows where the next block goes, red where it cannot; the left button places, held or clicked, the right one takes back, the wheel or R changes the kind; all the kinds stand in a line over the keys. Any number key ends it too.
+- Blocks are 40 units (1.2 m) each way: a wooden one, a flight of stairs and a window cost 1 wood, a door (two blocks high) 2 wood, a metal one 2 scrap.
+  **A door** is worked with E, as a house's; zombies do not open it, they beat on it. **A window** lets sight, shots and light through along its way and nobody else.
+  At most 1500 in a world. Taking one back gives all of that, unless less than half of its strength is left.
 - **Where it goes:** against the side of the block looked at, within 130 units of the chest; on top of that one where the player stands in the way; else on the ground, in line with a block within 140 units, or with a house. Before a doorway or a hole in
-  a wall it goes into the opening (behind a shut door), so that two close it. Its foot is made down to the ground. Nothing needs holding up, and nothing falls when what is under it goes. Looked down at, a block under the feet raises the player: there is no jump.
+  a wall it goes into the opening (behind a shut door), so that two close it. Looked at through a window it stands before that on this side, in as many beside each other as the window is
+  wide, and against a wall flat against it. Not through a ceiling: three close a room of a home up to it. Its foot is made down to the ground. Nothing needs holding up, and nothing falls when what is under it goes. Looked down at, a block under the feet raises the player: there is no jump.
 - **What it stops:** walkers, zombies, sight, shots, the camera, cars, boats, aircraft and the fallen. A flight is walked as a slope from its foot and is a wall from the side. Off a block one falls in time, and more than 90 units hurts.
 - **Zombies** that a block keeps from somebody look for a way round for two seconds in all, then beat on it as on a door: a walker is through wood in about 20 s, a brute in 12; metal bears four times as much. The hatchet needs 3 blows for wood, 18 for metal.
-- **How long:** until a new life, as doors and walls. Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
-- **Not there:** saving, the gamepad and online play; doors and windows to build; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
+- **How long:** for good. In a new life the base is still there, and round it (36 m from any block) everything as it was left: walls, doors, furniture, and what lies on the ground; the rest of the world is whole again
+  (`keep.rs`; check: `survivalcheck keep`). The bag is not kept, so put down what is to last. The same is written every 5 s, when it has changed, to `fang-base.txt` beside the settings file (`worldvk/src/basefile.rs`;
+  `FANG_BASE=FILE` names another, `none` none), and is there when the game is started again. It has a part for each world: another seed or island does not touch it. The file before the last writing stays as `.old`.
+  Without a settings file (scripts, checks) nothing is read or written unless `FANG_BASE` is set. A tape has the base it began with in its head (`base` lines) and reads no file.
+- Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
+- **Not there:** the gamepad and online play; the bag, the day and the player after the game was closed; a chest; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
 
 **What there is to gain**
 

@@ -38,6 +38,7 @@ use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
 const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
+const START_ROUND: f64 = 400.0; // of the things that lie about a new life's start
 const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
@@ -934,6 +935,10 @@ impl Survival {
             let z = world.footing(x, y);
             world.collide_circle(&mut x, &mut y, 8.0, z, &mut self.scratch);
             let z = world.stand(x, y, self.player.z);
+            // (beside a base the last life's may still lie there)
+            if self.loot.ground.iter().any(|g| g.stack.item == what[i] && (g.x - x).abs().max((g.y - y).abs()) < START_ROUND) {
+                continue;
+            }
             self.loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: what[i], count: item::def(what[i]).pickup } });
         }
     }
@@ -1562,10 +1567,15 @@ impl Survival {
             // looks straight at goes before any door)
             let score = if score < 0.0 { score } else { score + DOOR_FIRST };
             self.door = self.find_door(world, score);
+            if self.door.is_none() && score >= 0.0 && world.blocks.any() {
+                self.find_built_door(world);
+            }
             if s.keys.interact && !self.loot.closed {
                 if let Some(u) = self.door {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
+                } else if self.building.door.is_some() {
+                    self.use_built_door(world);
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
@@ -1588,6 +1598,9 @@ impl Survival {
         }
         if let Some(u) = &self.door {
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
+        }
+        if let Some((_at, open)) = self.building.door {
+            return Some((if open { "Close door" } else { "Open door" }).to_string());
         }
         let t = self.loot.target?;
         let mut words = String::new();

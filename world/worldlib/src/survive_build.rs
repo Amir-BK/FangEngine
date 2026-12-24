@@ -6,6 +6,7 @@
 use fang::batch::{Batch, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_R, KEY_T};
+use fang::math::{cos, sin};
 use survival::bag::Stack;
 use survival::building::{self, REACH, SIDE};
 use survival::door;
@@ -44,12 +45,13 @@ pub struct Building {
     pub placed: u32,         // in this life
     wait: f64,
     fell: f64, // how far the player has just come down
+    pub door: Option<([f64; 3], bool)>, // the built door E would work, and whether it is open
     pub thumps: Vec<([f64; 3], f64)>, // the blows of zombies on blocks in this step, and their damage
 }
 
 impl Building {
     pub fn new() -> Building {
-        Building { on: false, kind: building::WOOD, spot: None, back: None, placed: 0, wait: 0.0, fell: 0.0, thumps: Vec::new() }
+        Building { on: false, kind: building::WOOD, spot: None, back: None, placed: 0, wait: 0.0, fell: 0.0, door: None, thumps: Vec::new() }
     }
 }
 
@@ -119,11 +121,24 @@ impl Survival {
         let from = at(along);
         let long = REACH * 2.0;
         let to = at(along + long);
-        let stop = world.sight_blocked(from, to, &mut self.scratch).unwrap_or(2.0);
+        let mut stop = world.sight_blocked(from, to, &mut self.scratch).unwrap_or(2.0);
         let mut met = world.blocks.met(from, to);
         if let Some((_i, t, _side)) = met {
             if t > stop + 0.01 || away(at(along + long * t)) > REACH {
                 met = None;
+            }
+        }
+        // a window looked at is closed from this side, not from beyond it
+        let at_hand = |m: &(f64, f64, f64, f64)| (m.0 - aim.chest[0]) * (m.0 - aim.chest[0]) + (m.1 - aim.chest[1]) * (m.1 - aim.chest[1]) < REACH * REACH;
+        let mut pane = None;
+        if let Some((t, m)) = world.window_before(from, to, pz) {
+            let near = t <= stop + 0.01 && met.map(|k| t < k.1).unwrap_or(true);
+            if near {
+                if at_hand(&m) {
+                    pane = Some(m);
+                }
+                met = None;
+                stop = t;
             }
         }
         // which way a flight goes up: away from the player
@@ -139,8 +154,8 @@ impl Survival {
                 blocks::SOUTH
             }
         };
-        let mut b = Built { kind: kind, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, z: 0.0, foot: 0.0, turn: 0, over: false, left: 1.0, hid: 0 };
-        if let Some((i, _t, side)) = met {
+        let mut b = Built { kind: kind, x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, z: 0.0, foot: 0.0, turn: 0, over: false, left: 1.0, hid: 0, open: false };
+        if let Some((i, t, side)) = met {
             self.building.back = Some(i);
             let on = world.blocks.list[i];
             b.ux = on.ux;
@@ -150,6 +165,11 @@ impl Survival {
             b.x = p.0;
             b.y = p.1;
             b.z = p.2;
+            if side == blocks::UNDER {
+                b.z = on.z - building::tall(kind);
+            } else if side < blocks::TOP && at(along + long * t)[2] > on.z + SIDE {
+                b.z += SIDE; // beside the upper half of a door
+            }
             if side < blocks::TOP && b.has(px, py) && b.z < pz + TALL && b.top() > pz {
                 // the player stands there, right before it: on top of it, then
                 let p = on.beside(blocks::TOP);
@@ -174,8 +194,10 @@ impl Survival {
             }
             let ground = world.stand(p[0], p[1], pz);
             // a doorway or a hole in a wall is filled as it is; else in line with a block, or with a house
-            let hole = world.opening_near((p[0], p[1]), (px, py), ground);
+            let hole = if pane.is_some() { None } else { world.opening_near((p[0], p[1]), (px, py), ground) };
             let near = if hole.is_some() { None } else { world.blocks.nearest(p[0], p[1], ground, LINE) };
+            // the first at a window stands before its middle, the first at a wall flat against it
+            let hole = if near.is_some() || hole.is_some() { hole } else { pane.or_else(|| world.wall_before(from, to, stop).filter(|m| at_hand(m))) };
             let (mut ox, mut oy) = (SIDE * 0.5, SIDE * 0.5);
             if let Some(i) = near {
                 let on = world.blocks.list[i];
@@ -241,6 +263,9 @@ impl Survival {
         if b.z > pz + REACH {
             return ("too high from here", false);
         }
+        if b.z > world.ceiling_over(b.x, b.y, pz + 20.0) - 2.0 {
+            return ("that is up to the ceiling", false); // (what is over it is built from there)
+        }
         if world.blocks.list.len() >= building::MOST {
             return ("no more blocks in this world", false);
         }
@@ -296,6 +321,27 @@ impl Survival {
         self.event(EventKind::Placed, s.block.x, s.block.y, s.block.z + SIDE * 0.5, s.block.kind as f64);
         self.loud(building::HEARD);
         self.foes.forget_ways();
+    }
+
+    // The built door before the player, for E.
+    pub fn find_built_door(&mut self, world: &World) {
+        let (fx, fy) = (-(sin(self.gaze) as f64), -(cos(self.gaze) as f64));
+        let found = world.blocks.door_near(self.player.x, self.player.y, self.player.z, fx, fy);
+        self.building.door = found.map(|i| ([world.blocks.list[i].x, world.blocks.list[i].y, world.blocks.list[i].z], world.blocks.list[i].open));
+    }
+
+    // Opens or shuts it. Who stands where its leaf comes to be is pushed aside, as by any wall.
+    pub fn use_built_door(&mut self, world: &mut World) {
+        let (at, open) = match self.building.door {
+            Some(d) => d,
+            None => return,
+        };
+        if let Some(i) = world.blocks.at(at[0], at[1], at[2]) {
+            world.blocks.list[i].open = !open;
+            self.building.door = Some((at, !open));
+            self.event(EventKind::Door, at[0], at[1], at[2] + SIDE, if open { 0.0 } else { 1.0 });
+            self.foes.forget_ways();
+        }
     }
 
     fn take_block(&mut self, world: &mut World, i: usize) {

@@ -641,6 +641,25 @@ impl World {
         best
     }
 
+    // Is there a hole now, where this piece was, that one can walk through: from a step above the floor to over one's head? (The piece of
+    // a ground floor; one of an upper floor is no way anyhow.)
+    pub fn way_through(&self, slot: usize, house: usize, c: &Cut) -> bool {
+        const HEAD: f64 = 58.0;
+        let h = &self.slots[slot].open[house];
+        let floor = h.floor_z(c.floor);
+        let mut top = floor + crate::housewalk::STEP_UP;
+        for _n in 0..4 {
+            for w in self.doors.holes.iter() {
+                let q = &w.cut;
+                let same = w.lot_x == h.spec.lcx && w.lot_y == h.spec.lcy && w.left <= 0.0 && q.along_i == c.along_i && (q.t0 - c.t0).abs() < 1.0;
+                if same && q.lo.max(c.lo) + 24.0 < q.hi.min(c.hi) && q.z0 <= top + 0.5 && q.z1 > top {
+                    top = q.z1;
+                }
+            }
+        }
+        top >= floor + HEAD
+    }
+
     // Takes `part` of its strength off the piece of wall that was met. Answers what is left of it, 1 to 0; at 0 it is a hole, and the
     // house is made again with it in this frame or the next. A window goes with the first piece that breaks under or over it.
     pub fn hurt_wall(&mut self, m: &WallHit, part: f64) -> f64 {

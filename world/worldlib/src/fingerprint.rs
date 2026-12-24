@@ -133,6 +133,9 @@ fn doors(g: &Game) -> u64 {
         m.long(b.y);
         m.long(b.z);
         m.long(b.left);
+        if b.open {
+            m.int(1);
+        }
     }
     m.get()
 }

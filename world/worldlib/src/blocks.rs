@@ -6,7 +6,7 @@
 
 use fang::batch::{Batch, MAT_ENAMEL, MAT_WOOD};
 use fang::color::Color;
-use survival::building::{self, SIDE, STAIRS};
+use survival::building::{self, DOOR, SIDE, STAIRS, WINDOW};
 use survival::door;
 
 use crate::housewalk::{enter_box, push_rect, Block, STEP_UP};
@@ -22,6 +22,13 @@ const SEAM: f64 = 0.01; // so that no line slips through between two that touch
 const STEPS: usize = 4; // of a flight
 const NEAR: f64 = 900.0; // planks are drawn one by one within this
 const FAR: f64 = 4500.0; // and nothing beyond this
+// Of a door and a window, whose way through is along their turn, from -HALF, the side the builder stood at:
+const POST: f64 = 3.0; // the posts beside a door,
+const HEAD: f64 = 6.0; // the ceiling over it and the board over a window,
+const SILL: f64 = 5.0; // the board under a window
+const CHEEK: f64 = 4.0; // and those beside it
+const LEAF: f64 = 3.0; // how thick a door is
+const IN_REACH: f64 = 80.0; // a door is worked from this near to its middle
 const OVERHEAD: f64 = 50.0; // one that starts this high above the ground lets cars through
 
 // The sides of a block, as bits of `hid` and as what a ray meets.
@@ -39,12 +46,13 @@ pub struct Built {
     pub y: f64,
     pub ux: f64,
     pub uy: f64,
-    pub z: f64,    // its bottom; its top is SIDE above
+    pub z: f64,    // its bottom; its top is SIDE above, or as building::tall() says
     pub foot: f64, // how far down it is made: to the ground, where that falls away a little under it
     pub turn: u8,  // the side a flight goes up to: EAST ..= SOUTH
     pub over: bool, // well above the ground: a car goes under it
     pub left: f64, // of its strength, 1 to 0
     pub hid: u8,   // the sides that another block covers
+    pub open: bool, // a door that stands open
 }
 
 impl Built {
@@ -58,7 +66,7 @@ impl Built {
     }
 
     pub fn top(&self) -> f64 {
-        self.z + SIDE
+        self.z + building::tall(self.kind)
     }
 
     // How far up the flight (u, v) is: -HALF at its foot.
@@ -81,10 +89,56 @@ impl Built {
 
     // Its solid parts, (u, v) as (a, f): one, or one for each step.
     pub fn parts(&self) -> usize {
-        if self.kind == STAIRS { STEPS } else { 1 }
+        if self.kind == STAIRS || self.kind == DOOR || self.kind == WINDOW { STEPS } else { 1 }
+    }
+
+    // A box from p0 to p1 along the way through it and from s0 to s1 across.
+    fn across(&self, p0: f64, p1: f64, s0: f64, s1: f64, z0: f64, z1: f64) -> Block {
+        match self.turn {
+            EAST => Block::new(p0, p1, s0, s1, z0, z1),
+            NORTH => Block::new(s0, s1, p0, p1, z0, z1),
+            WEST => Block::new(-p1, -p0, s0, s1, z0, z1),
+            _ => Block::new(s0, s1, -p1, -p0, z0, z1),
+        }
+    }
+
+    // Of a door the leaf, the two posts and the ceiling; of a window the sill, the cheeks and the head.
+    fn framed(&self, k: usize) -> Block {
+        let (top, side) = (self.top(), if k == 1 { -1.0 } else { 1.0 });
+        if self.kind == WINDOW {
+            return match k {
+                0 => self.across(-HALF, HALF, -HALF, HALF, self.foot, self.z + SILL),
+                3 => self.across(-HALF, HALF, -HALF, HALF, top - HEAD, top),
+                _ => self.across(-HALF, HALF, (side * HALF).min(side * (HALF - CHEEK)), (side * HALF).max(side * (HALF - CHEEK)), self.z + SILL, top - HEAD),
+            };
+        }
+        let (front, inner) = (-HALF + LEAF + 1.0, HALF - POST);
+        match k {
+            0 if self.open => self.across(front, front + 2.0 * inner, -inner, -inner + LEAF, self.foot, top - HEAD),
+            0 => self.across(-HALF + 0.5, -HALF + 0.5 + LEAF, -inner, inner, self.foot, top - HEAD),
+            3 => self.across(-HALF, HALF, -HALF, HALF, top - HEAD, top),
+            _ => self.across(-HALF, front, (side * HALF).min(side * inner), (side * HALF).max(side * inner), self.foot, top - HEAD),
+        }
+    }
+
+    // What of it is in a walker's way whose feet are at z: the part `k` of a door, else (k = 0) the whole.
+    fn wall(&self, k: usize, z: f64) -> Option<Block> {
+        if self.kind == DOOR {
+            let c = self.framed(k);
+            return if c.z0 < z + TALL && c.z1 > z + STEP_UP { Some(c) } else { None };
+        }
+        if k == 0 { Some(Block::new(-HALF, HALF, -HALF, HALF, self.foot, self.top())) } else { None }
+    }
+
+    // Does it fill its place, so that nothing is to be seen of what is behind it?
+    fn full(&self) -> bool {
+        self.kind != STAIRS && self.kind != DOOR && self.kind != WINDOW
     }
 
     pub fn part(&self, k: usize) -> Block {
+        if self.kind == DOOR || self.kind == WINDOW {
+            return self.framed(k);
+        }
         if self.kind != STAIRS {
             return Block::new(-HALF, HALF, -HALF, HALF, self.foot, self.top());
         }
@@ -112,7 +166,7 @@ impl Built {
             SOUTH => self.world(0.0, -SIDE),
             _ => (self.x, self.y),
         };
-        let z = if side == TOP { self.z + SIDE } else if side == UNDER { self.z - SIDE } else { self.z };
+        let z = if side == TOP { self.top() } else if side == UNDER { self.z - SIDE } else { self.z };
         (x, y, z)
     }
 
@@ -191,8 +245,25 @@ impl Blocks {
         b
     }
 
+    // All of these at once, where nothing is built (what was kept: they had room).
+    pub fn fill(&mut self, all: Vec<Built>) {
+        self.list = all;
+        self.list.truncate(building::MOST);
+        self.squares();
+        for i in 0..self.list.len() {
+            self.cover(i);
+        }
+    }
+
     // After a change at (x, y): the squares, and which sides are covered there.
     fn sort(&mut self, x: f64, y: f64) {
+        self.squares();
+        for i in self.pick(x - SIDE, x + SIDE, y - SIDE, y + SIDE) {
+            self.cover(i);
+        }
+    }
+
+    fn squares(&mut self) {
         self.bins.clear();
         for _n in 0..BINS {
             self.bins.push(Vec::new());
@@ -201,20 +272,21 @@ impl Blocks {
             let b = bin_of(square(self.list[i].x), square(self.list[i].y));
             self.bins[b].push(i as u16);
         }
-        for i in self.pick(x - SIDE, x + SIDE, y - SIDE, y + SIDE) {
-            let b = self.list[i];
-            let mut hid = 0;
-            for side in 0..6u8 {
-                let (x, y, z) = b.beside(side);
-                if let Some(k) = self.at(x, y, z) {
-                    // (one that is turned, or a flight, leaves something to see)
-                    if self.list[k].kind != STAIRS && (self.list[k].ux - b.ux).abs() + (self.list[k].uy - b.uy).abs() < 0.01 {
-                        hid |= 1 << side;
-                    }
+    }
+
+    fn cover(&mut self, i: usize) {
+        let b = self.list[i];
+        let mut hid = 0;
+        for side in 0..6u8 {
+            let (x, y, z) = b.beside(side);
+            if let Some(k) = self.at(x, y, z) {
+                // (one that is turned, a flight, a door and a window leave something to see)
+                if self.list[k].full() && (self.list[k].ux - b.ux).abs() + (self.list[k].uy - b.uy).abs() < 0.01 {
+                    hid |= 1 << side;
                 }
             }
-            self.list[i].hid = hid;
         }
+        self.list[i].hid = hid;
     }
 
     // Those that may reach into the rectangle.
@@ -275,6 +347,11 @@ impl Blocks {
         false
     }
 
+    // Is one of them within `far` of (x, y) in plan?
+    pub fn within(&self, x: f64, y: f64, far: f64) -> bool {
+        self.list.iter().any(|b| (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < far * far)
+    }
+
     // The nearest one to (x, y) within `far` in plan that is about at the height z.
     pub fn nearest(&self, x: f64, y: f64, z: f64, far: f64) -> Option<usize> {
         let mut best = far * far;
@@ -319,15 +396,21 @@ impl Blocks {
         let mut moved = false;
         for i in self.pick(*x - r, *x + r, *y - r, *y + r) {
             let b = &self.list[i];
-            let (mut u, mut v) = b.local(*x, *y);
-            if !Blocks::stops(b, u.max(-HALF).min(HALF), v.max(-HALF).min(HALF), z) {
-                continue;
-            }
-            if push_rect(&mut u, &mut v, r, &Block::new(-HALF, HALF, -HALF, HALF, b.foot, b.top())) {
-                let p = b.world(u, v);
-                *x = p.0;
-                *y = p.1;
-                moved = true;
+            for k in 0..STEPS {
+                let c = match b.wall(k, z) {
+                    Some(c) => c,
+                    None => continue,
+                };
+                let (mut u, mut v) = b.local(*x, *y);
+                if !Blocks::stops(b, u.max(-HALF).min(HALF), v.max(-HALF).min(HALF), z) {
+                    continue;
+                }
+                if push_rect(&mut u, &mut v, r, &c) {
+                    let p = b.world(u, v);
+                    *x = p.0;
+                    *y = p.1;
+                    moved = true;
+                }
             }
         }
         moved
@@ -342,9 +425,14 @@ impl Blocks {
         for i in self.pick(x - far, x + far, y - far, y + far) {
             let b = &self.list[i];
             let (u, v) = b.local(x, y);
-            let (nu, nv) = (u.max(-HALF).min(HALF), v.max(-HALF).min(HALF));
-            if !Blocks::stops(b, nu, nv, z) {
+            let (mut nu, mut nv) = (u.max(-HALF).min(HALF), v.max(-HALF).min(HALF));
+            if !Blocks::stops(b, nu, nv, z) || b.open {
                 continue;
+            }
+            if b.kind == DOOR {
+                let c = b.framed(0);
+                nu = u.max(c.a0).min(c.a1);
+                nv = v.max(c.f0).min(c.f1);
             }
             let q = b.world(nu, nv);
             let (gx, gy) = (q.0 - x, q.1 - y);
@@ -355,6 +443,25 @@ impl Blocks {
             // (of two over each other the lower one)
             let d = (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) + (b.z - z).abs();
             if d < best {
+                best = d;
+                found = Some(i);
+            }
+        }
+        found
+    }
+
+    // The door that somebody at (x, y), feet at z, who looks along (fx, fy), would open or shut.
+    pub fn door_near(&self, x: f64, y: f64, z: f64, fx: f64, fy: f64) -> Option<usize> {
+        let mut best = IN_REACH;
+        let mut found = None;
+        for i in self.pick(x - IN_REACH, x + IN_REACH, y - IN_REACH, y + IN_REACH) {
+            let b = &self.list[i];
+            if b.kind != DOOR || z + TALL < b.z || z > b.z + SIDE {
+                continue;
+            }
+            let (dx, dy) = (b.x - x, b.y - y);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d < best && (b.has(x, y) || dx * fx + dy * fy > d * 0.3) {
                 best = d;
                 found = Some(i);
             }
@@ -523,6 +630,10 @@ fn draw_one(b: &Built, ox: f64, oy: f64, near: bool, seed: usize, out: &mut Batc
         }
         return;
     }
+    if !b.full() {
+        draw_framed(b, ox, oy, near, col, out);
+        return;
+    }
     let c = b.part(0);
     for side in 0..6u8 {
         if b.hid & (1 << side) != 0 || (side == UNDER && !b.over && b.foot < b.z) {
@@ -539,6 +650,37 @@ fn draw_one(b: &Built, ox: f64, oy: f64, near: bool, seed: usize, out: &mut Batc
             for k in 0..3 {
                 let tone = 0.88 + 0.06 * (((seed * 7 + side as usize * 5 + k * 3) % 5) as f64);
                 face(b, &c, side, 0.0, 1.0, (k as f64) / 3.0, ((k + 1) as f64) / 3.0, 0.0, ox, oy, shade(col, tone), out);
+            }
+        }
+    }
+}
+
+// A door or a window.
+fn draw_framed(b: &Built, ox: f64, oy: f64, near: bool, col: Color, out: &mut Batch) {
+    for k in 0..STEPS {
+        let c = b.part(k);
+        let leaf = b.kind == DOOR && k == 0;
+        for side in 0..6u8 {
+            if side == TOP && k == 3 && b.hid & (1 << TOP) != 0 {
+                continue;
+            }
+            let tone = if side == TOP { 1.05 } else if side == UNDER { 0.7 } else { 0.92 };
+            // the broad sides of the leaf: across the way through while it is shut
+            let broad = leaf && side < 4 && (side % 2 == b.turn % 2) != b.open;
+            if broad && near {
+                for n in 0..3 {
+                    face(b, &c, side, (n as f64) / 3.0, ((n + 1) as f64) / 3.0, 0.0, 1.0, 0.0, ox, oy, shade(col, if n == 1 { 1.12 } else { 1.2 }), out);
+                }
+                for h in 0..2 {
+                    let at = 0.12 + 0.66 * (h as f64);
+                    face(b, &c, side, 0.04, 0.96, at, at + 0.09, 0.4, ox, oy, shade(col, 0.8), out);
+                }
+                // the knob is at the end away from the hinge
+                let end = if b.open { b.turn == EAST || b.turn == NORTH } else { true };
+                let at = if end { 0.88 } else { 0.08 };
+                face(b, &c, side, at, at + 0.05, 0.5, 0.53, 0.8, ox, oy, Color::rgb(181, 154, 92), out);
+            } else {
+                face(b, &c, side, 0.0, 1.0, 0.0, 1.0, 0.0, ox, oy, shade(col, if leaf { 1.1 } else { tone }), out);
             }
         }
     }

@@ -428,7 +428,7 @@ impl Game {
 
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
-        self.world.reset_doors();
+        self.world.renew();
         if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
             self.life += 1;
         }
@@ -439,6 +439,12 @@ impl Game {
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
             s.story = old.story;
+            // what lies about a base stays there (keep.rs)
+            for g in old.loot.ground.iter() {
+                if self.world.is_kept(g.x, g.y) {
+                    s.loot.ground.push(*g);
+                }
+            }
             if old.dead {
                 // who has died once knows the start: something to fight with, and the dark is close
                 s.bag.add(survival::item::PISTOL, 1);

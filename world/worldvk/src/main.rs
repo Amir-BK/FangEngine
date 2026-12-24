@@ -93,6 +93,7 @@ mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
+mod basefile; // what was built, in a file (FANG_BASE)
 mod menu;
 
 const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
@@ -1566,6 +1567,9 @@ fn run_offscreen(width: i32, height: i32) {
     let mut game = new_game(false, None);
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
+    // (no settings here: only what FANG_BASE names)
+    let mut base = basefile::Base::new(None, game.led.is_none() && game.survival.is_some());
+    base.begin(&mut game);
     let mut scene = Scene::new(&game, None);
     let mut screen = screen::Screen::new();
     let mut console = console::Console::new();
@@ -1617,6 +1621,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&seen);
+        base.step(&mut game, input.dt);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
@@ -1703,6 +1708,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.frames += 1;
         timing.report(&mut timing_lines);
     }
+    base.write(&game);
     sound.close();
     for line in timing_lines.iter() {
         eprintln!("{}", line);
@@ -2429,6 +2435,15 @@ fn open_session(
     let mut game = new_game(true, Some(settings));
     game.editor.sealed = play.is_some();
     game.mouse_sens = settings.mouse_sens();
+    // (a tape brings its own)
+    let mut base = basefile::Base::new(save_path.as_deref(), play.is_none() && game.led.is_none() && game.survival.is_some());
+    let kept = match &play {
+        Some(p) => {
+            game.take_kept(&p.base);
+            p.base.clone()
+        }
+        None => base.begin(&mut game),
+    };
     let mut scene = Scene::new(&game, Some(settings));
     if let Some(led) = &game.led {
         scene.online = Some(online::Online::new(&mut settings.online, led.stamp));
@@ -2479,7 +2494,7 @@ fn open_session(
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
-    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line()) };
+    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &kept) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2912,6 +2927,7 @@ fn open_session(
         let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
         game.update_horde(&seen);
+        base.step(&mut game, input.dt);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
@@ -3082,6 +3098,7 @@ fn open_session(
         Some(p) => p.close(&game),
         None => true,
     };
+    base.write(&game);
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
     sound.close();

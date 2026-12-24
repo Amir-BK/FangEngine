@@ -232,7 +232,7 @@ impl SurvHud {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
         } else if let Some(w) = s.leap_at {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
-        } else if s.build_hint() && s.use_prompt().is_none() && s.search_progress().is_none() && !s.beset {
+        } else if s.build_hint() && s.use_prompt().is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
         if s.beset && s.needs.stamina >= 22.0 {
@@ -242,7 +242,7 @@ impl SurvHud {
             // what the player is breaking
             let y = base - (108.0 * l.u) as i32;
             let mut told = s.breaking.named.to_string();
-            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
+            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { ": broken, but too small to get through" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
             if !s.breaking.hard {
                 strip(gpu, &l, y, s.breaking.left, WHITE);
@@ -757,8 +757,7 @@ fn behind(game: &Game, s: &Survival) -> bool {
 const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
 const DOOR_FAR: f64 = 620.0;
 
-// The front door nearest to the player that still stands.
-// What is being built with, what is against it, and the keys.
+// What can be built, with the kind at hand lit up; how many of it, or what is against it; and the keys.
 fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     let d = building::def(s.building.kind);
     let mut told = d.name.to_string();
@@ -780,7 +779,23 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
             color = GREY;
         }
     }
-    word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, color, 1.0);
+    let y = base - (34.0 * l.u) as i32 - 7 * l.text;
+    word(gpu, l, l.w / 2, y, &told, color, 1.0);
+    let gap = 10 * l.text;
+    let mut x = l.w / 2 - (gap * (building::KINDS as i32 - 1)) / 2;
+    for k in 0..building::KINDS {
+        x -= gpu.hud_label_width(l.text, building::def(k).name) / 2;
+    }
+    for k in 0..building::KINDS {
+        let name = building::def(k).name;
+        let here = k == s.building.kind;
+        let w = gpu.hud_label_width(l.text, name);
+        gpu.hud_label(x, y - 13 * l.text, l.text, if here { WHITE } else { GREY }, if here { 1.0 } else { 0.55 }, name);
+        if here {
+            gpu.hud_panel(x, y - 4 * l.text, w, l.text, WHITE, 1.0);
+        }
+        x += w + gap;
+    }
     let mut line: Vec<&str> = vec!["Left mouse", "place"];
     if s.building.back.is_some() {
         line.push("Right mouse");
@@ -793,6 +808,7 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     crate::screen::keys_at(gpu, base, l.u, 1.0, &line);
 }
 
+// The front door nearest to the player that still stands.
 fn front_door(game: &Game, s: &Survival) -> Option<(f64, f64)> {
     let mut near = DOOR_FAR;
     let mut best = None;
