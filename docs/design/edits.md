@@ -145,7 +145,7 @@ The console (`` ` `` or F1) edits the same text the file holds. By hand in the w
   If none is hit, the thing nearest to where the ray meets the ground, within 60. Looking at the sky: it says so. While the console is open a small cross marks the middle of the view.
 - **What is not shown is not touched.** Without `FANG_CARS=1` there are no cars to remove, and `place car` is refused with the switch to set; the same for the dressing without the look. A car the player took or left is not an edit's.
 - **Another world.** When the text is for another world than the one shown, editing is refused with both names. With no text yet the first edit writes the `world` line of the world shown.
-- **`save`** refuses to write over a file it neither read nor wrote: `save FILE over` does it. A file that cannot be written is said, and the changes stay unsaved.
+- **`save`** refuses to write over a file it neither read nor wrote, or one that was changed outside the game since it last read or wrote it (a file that can no longer be read counts as changed): `save FILE over` replaces it. A deleted file is written again. A file that cannot be written is said, and the changes stay unsaved.
 
 ## Only what was touched is made again
 

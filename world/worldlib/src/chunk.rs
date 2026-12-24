@@ -6,7 +6,7 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_weights, Weights};
-use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
+use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, snow_of, wet_shore, Look, LAKE_SAND, WET_BAND};
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
@@ -136,7 +136,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
     }
     let mut c1 = relief_colour(c0, h, sl, look, height_scale(&ctx.seed));
     if mount >= 0.0 {
-        c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look);
+        c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look, &snow_of(&ctx.seed));
     }
     // coastal sandy beach and wet surf edge (island mode)
     if ctx.seed.island > 0 {
@@ -234,7 +234,7 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
                 } else {
                     let px = ox + (ii as f64) * 100.0;
                     let py = oy + (jj as f64) * 100.0;
-                    h[k] = ctx.ground(px, py) + ctx.bed(px, py);
+                    h[k] = ((ctx.ground(px, py) + ctx.bed(px, py)) as f32) as f64;
                 }
             }
             let gx = (h[1] - h[0]) / 200.0;
@@ -314,16 +314,23 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             let v10 = (k + 1) as u32;
             let v01 = (k + NODES) as u32;
             let v11 = (k + NODES + 1) as u32;
-            // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
-            let ha = (h00 + h01 + h10) / 3.0;
-            let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
-            let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
             b.mat = MAT_GROUND;
-            b.add_tri(v00, v01, v10, ca);
-            let hb = (h10 + h01 + h11) / 3.0;
-            let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
-            let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
-            b.add_tri(v10, v01, v11, cb);
+            if pal.rich && b.smooth_colors.len() >= 121 {
+                // the richer look draws with the vertices' own colours, so the triangles' face colours are never read
+                let c = b.smooth_colors[k];
+                b.add_tri(v00, v01, v10, c);
+                b.add_tri(v10, v01, v11, c);
+            } else {
+                // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
+                let ha = (h00 + h01 + h10) / 3.0;
+                let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
+                let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
+                b.add_tri(v00, v01, v10, ca);
+                let hb = (h10 + h01 + h11) / 3.0;
+                let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
+                let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
+                b.add_tri(v10, v01, v11, cb);
+            }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
             if see {
@@ -406,6 +413,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
+    }
+    if let Some(net) = cache.laid(seed) {
+        if let Some(lift) = &net.lift {
+            crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
+        }
     }
     if seed.civic {
         crate::parks::add(&mut b, &ctx, pal, &mut obs, &mut ch.keep, cx, cy, detail);

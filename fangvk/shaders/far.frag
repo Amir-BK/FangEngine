@@ -399,6 +399,7 @@ const vec3 LITTER_1 = vec3(0.323143, 0.162029, 0.051269);
 const vec3 BARE_SOIL = vec3(0.391572, 0.296138, 0.162029);
 const vec3 OCHRE = vec3(0.564712, 0.274677, 0.093059);
 const vec3 ROCK = vec3(0.266356, 0.238398, 0.194618); // MOUNTAIN_ROCK, MOUNTAIN_HIGH
+const vec3 SNOW = vec3(0.887923, 0.913099, 0.947307); // MOUNTAIN_SNOW
 const vec3 ROCK_HIGH = vec3(0.473531, 0.445201, 0.401978);
 
 float cover_share(float n, float at, float most) {
@@ -487,21 +488,19 @@ void main() {
     float pixel = v1.w * fwidth(v_ndc.y); // the angle of a pixel
 #ifdef LOOK
     vec3 at = far.v[13].xyz; // the eye's place in the world
-    vec3 raw = lk_sky_full(ray, light, at);
-    vec3 sky = lk_finish(raw);
-    float sky_alpha = 1.0 - smoothstep(2.5, 8.0, raw.g); // below 1 glows, as in sky.frag
-#else
-    vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
-    float sky_alpha = 1.0;
 #endif
-
     float horiz = max(length(ray.xz), 1.0e-4);
     float t_max = radius / horiz;
     float t = 0.0;
     gl_FragDepth = 0.0;
     if (o.y > hmax) {
         if (ray.y >= 0.0) {
-            out_color = vec4(sky, sky_alpha);
+#ifdef LOOK
+            vec3 raw = lk_sky_full(ray, light, at);
+            out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+#else
+            out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
+#endif
             return;
         }
         t = (o.y - hmax) / (-ray.y);
@@ -535,7 +534,12 @@ void main() {
         t += max(c * 0.6, floor_step);
     }
     if (!hit) {
-        out_color = vec4(sky, sky_alpha);
+#ifdef LOOK
+        vec3 raw = lk_sky_full(ray, light, at);
+        out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+#else
+        out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
+#endif
         return;
     }
     float a = t_prev;
@@ -629,11 +633,27 @@ void main() {
         float grit = world_noise(w / 130.0, 42);
         float rock = max(0.6 * step01((high - 4200.0 - (jitter - 0.5) * 2400.0) / 5000.0), 0.95 * step01((steep - 0.26) / 0.36));
         float up = step01((high - 6000.0) / 14000.0);
-        float snow = step01((high - 17000.0 - (jitter - 0.5) * 5200.0) / 3200.0) * (1.0 - 0.9 * step01((steep - 0.46) / 0.4));
+        // (no snow on an island here: it is laid over the strata below)
+        float snow = far.v[16].x > 0.0 ? 0.0 : step01((high - 17000.0 - (jitter - 0.5) * 5200.0) / 3200.0) * (1.0 - 0.9 * step01((steep - 0.46) / 0.4));
         float band = step01(abs(fract(high / 380.0 + jitter * 5.0 + grit * 0.6) * 2.0 - 1.0));
         vec3 dark = mix(ROCK * vec3(0.776, 0.760, 0.744), ROCK, 0.5 * up);
         vec3 pale = mix(ROCK, ROCK_HIGH, up);
         col = srgb_of(max(linear_of(col) + (pale - dark) * (0.5 * (band - 0.5) * rock * (1.0 - snow) * bands), vec3(0.0)));
+    }
+    // an island's snow (colour.rs, snow_of: the same numbers and the same noise). Its line is ragged on a scale of 24 m, less than a texel of
+    // the colour map, which leaves it out (colour.rs, far_snow_of). Where that is smaller than some pixels it is a wider, even fade.
+    if (far.v[16].x > 0.0 && high > 5500.0) {
+        vec2 w = (p.xz + corner) * 100.0;
+        float even = smoothstep(1.0, 4.0, t * pixel);
+        float line = 8500.0 + (world_noise(w / 800.0, 41) - 0.5) * 2600.0 * (1.0 - even) + (world_noise(w / 130.0, 42) - 0.5) * 700.0 * bands - 900.0 * even;
+        float snow = step01((high - line) / (2200.0 + 1800.0 * even));
+        // how steep it is, over a shorter way than the light asks: the chunks have 1.0 (relief.rs, slope), which would show the texels here
+        if (snow > 0.0 && share > 0.0) {
+            float gx = ground(p.xz + vec2(2.0, 0.0)) - ground(p.xz - vec2(2.0, 0.0));
+            float gz = ground(p.xz + vec2(0.0, 2.0)) - ground(p.xz - vec2(0.0, 2.0));
+            steep = mix(steep, 0.25 * length(vec2(gx, gz)), share);
+        }
+        col = srgb_of(mix(linear_of(col), SNOW, snow * (1.0 - 0.9 * step01((steep - 0.75) / 0.4))));
     }
     // forest: tinted in beyond the stand-in trees (their radius, v[13].w; 0 without them: then beyond the chunk view, as the chunks
     // past the detail radius have no trees, so near the join the ground is bare)
@@ -653,12 +673,14 @@ void main() {
     // and less with distance (it is far smaller than a pixel beyond a few kilometres). Not where the fine heights are: the chunks' ground has none
     // of it, and the join would show.
     float dfade = (1.0 - smoothstep(600.0, 2800.0, t)) * (1.0 - share);
-    float rough = (0.12 + smoothstep(0.06, 0.35, steep)) * dfade * (1.0 - wet);
-    vec2 q = p.xz;
-    float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));
-    float gdz = ground_detail(q + vec2(0.0, 0.7)) - ground_detail(q - vec2(0.0, 0.7));
-    n = normalize(n + vec3(-gdx, 0.0, -gdz) * (rough / 1.4));
-    col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet) * (1.0 - grass * grain);
+    if (dfade > 0.0 && wet < 1.0) {
+        float rough = (0.12 + smoothstep(0.06, 0.35, steep)) * dfade * (1.0 - wet);
+        vec2 q = p.xz;
+        float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));
+        float gdz = ground_detail(q + vec2(0.0, 0.7)) - ground_detail(q - vec2(0.0, 0.7));
+        n = normalize(n + vec3(-gdx, 0.0, -gdz) * (rough / 1.4));
+        col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet) * (1.0 - grass * grain);
+    }
 
     float ambient = v5.w;
     float wrap = WRAP * away * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
@@ -693,7 +715,11 @@ void main() {
         lcol = mix(lcol, lk_water_light(lk_water_albedo(0.3 + 0.7 * lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
     }
     col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
-    col = mix(col, sky, smoothstep(0.9 * radius, radius, length((p - o).xz)));
+    float edge_l = length((p - o).xz);
+    if (edge_l > 0.9 * radius) {
+        vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+        col = mix(col, sky, smoothstep(0.9 * radius, radius, edge_l));
+    }
     out_color = vec4(col, 1.0);
     return;
 #endif
@@ -705,6 +731,9 @@ void main() {
     col = mix(col, v6.rgb, f);
     // and into the sky over the last tenth of the radius, so that the edge of the maps never shows
     float edge = length((p - o).xz);
-    col = mix(col, sky, smoothstep(0.9 * radius, radius, edge));
+    if (edge > 0.9 * radius) {
+        vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
+        col = mix(col, sky, smoothstep(0.9 * radius, radius, edge));
+    }
     out_color = vec4(min(col, vec3(1.0)), 1.0);
 }

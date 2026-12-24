@@ -158,7 +158,10 @@ vec3 lk_haze(vec3 col, vec3 rel, vec3 l, float start, float end) {
     float dist = length(rel);
     vec3 dir = rel / max(dist, 1.0e-4);
 #ifdef LK_TIME
-    float share = lk_haze_share(dist, start, end);
+    // the air thins with the height (by e in 1,300 m), and takes blue sooner than red: far hills turn blue, and from high up the ground is clear
+    float edge = clamp((dist - start) / max(end - start, 1.0e-4), 0.0, 1.0);
+    vec3 veil = 0.62 * (1.0 - exp(-lk_air_path(dir.y, dist) * vec3(0.72, 1.0, 1.42) / 4300.0));
+    vec3 share = max(vec3(edge * edge * (3.0 - 2.0 * edge)), veil);
     if (day.haze.x > 0.0) {
         share += (1.0 - share) * wx_haze(dir, dist);
     }

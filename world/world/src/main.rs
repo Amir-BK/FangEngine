@@ -38,7 +38,7 @@ fn env_on(name: &str) -> bool {
     }
 }
 
-// True if an environment variable is set to 0 (FANG_AIRFIELD=0, FANG_COLLIDE=0 turn those off).
+// True if an environment variable is set to 0.
 fn env_float(name: &str) -> Option<f64> {
     match std::env::var(name) {
         Ok(v) => match v.trim().parse::<f64>() {
@@ -67,8 +67,8 @@ fn main() {
     r.light_dir = Vec3::new(0.45, 0.85, 0.35);
     r.ambient = 0.6;
 
-    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
-    let mut game = Game::with_options(world::R_MAX, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), env_on("FANG_RELIEF"));
+    // FANG_RELIEF=1: the mountain layer (off by default)
+    let mut game = Game::with_options(world::R_MAX, true, true, env_on("FANG_RELIEF"));
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
     let survival = env_on("FANG_SURVIVAL");
     if env_off("FANG_ISLAND") {
@@ -109,23 +109,17 @@ fn main() {
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     if env_on("FANG_SURVIVAL") {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
         }
     }
-    // onslaught mode (key O): FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
-    // the detailed body is used, FANG_HORDE_NAIVE=1 skins every figure on its own
+    // onslaught mode (key O): FANG_HORDE=n starts every run with n zombies alive and holds the count
     game.onslaught.horde_cap = HORDE_CAP;
     game.onslaught.lod_dist = HORDE_LOD;
     if let Some(n) = env_count("FANG_HORDE") {
         game.onslaught.stress = n.min(4000);
-    }
-    if let Some(n) = env_count("FANG_HORDE_LOD") {
-        game.onslaught.lod_dist = (n as f32) * 0.01; // game units within which the detailed body is used
-    }
-    if let Some(n) = env_count("FANG_HORDE_NAIVE") {
-        game.onslaught.naive = n == 1;
     }
     let half_tan = tan(r.camera.fov_y * 0.5);
     let mut announced = false;

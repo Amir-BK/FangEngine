@@ -1,0 +1,95 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gate.specs use begun
+from RattleGenerated.Prelude use ℕ, length, ⊤, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ◌%◌, ◌*◌
+from Rattle.gate.crate.given use
+    digest-base64-given, digest-padded-given, digest-sha1-given, digest-sha256-given, digest-stir1-given, digest-stir256-given,
+    frames-unmask-given, greeting-end_of-given, greeting-field-given, greeting-is_at-given, greeting-last_of-given, pace-granted-given
+
+abbrev pub digest-padded {𝓁} : digest-padded-given {𝓁, _}
+digest-padded = record {
+  pad = λ now. ((length now.m + now.left) % 64 ≡ 56) × (length now.m + now.left ≤ 65792);
+  pad-measure = λ now. now.left;
+}
+
+abbrev pub digest-stir1 {𝓁} : digest-stir1-given {𝓁, _}
+digest-stir1 = record {
+  load = λ now. (now.i ≤ 16) × (length now.w ≡ now.i);
+  load-measure = λ now. 16 - now.i;
+  grow = λ now. (16 ≤ now.k) × (now.k ≤ 80) × (length now.w ≡ now.k);
+  grow-measure = λ now. 80 - now.k;
+  mix = λ now. (now.t ≤ 80) × (length now.w ≡ 80);
+  mix-measure = λ now. 80 - now.t;
+}
+
+abbrev pub digest-stir256 {𝓁} : digest-stir256-given {𝓁, _}
+digest-stir256 = record {
+  load = λ now. (now.i ≤ 16) × (length now.w ≡ now.i);
+  load-measure = λ now. 16 - now.i;
+  grow = λ now. (16 ≤ now.k) × (now.k ≤ 64) × (length now.w ≡ now.k);
+  grow-measure = λ now. 64 - now.k;
+  mix = λ now. (now.t ≤ 64) × (length now.w ≡ 64);
+  mix-measure = λ now. 64 - now.t;
+}
+
+abbrev pub digest-sha1 {𝓁} : digest-sha1-given {𝓁, _}
+digest-sha1 = record {
+  blocks = λ now. now.at ≤ length now.m;
+  blocks-measure = λ now. length now.m - now.at;
+  loop-x = λ now. length now.out + 4 * length now.x-iterator ≡ 20;
+}
+
+abbrev pub digest-sha256 {𝓁} : digest-sha256-given {𝓁, _}
+digest-sha256 = record {
+  blocks = λ now. now.at ≤ length now.m;
+  blocks-measure = λ now. length now.m - now.at;
+  loop-x = λ now. length now.out + 4 * length now.x-iterator ≡ 32;
+}
+
+abbrev pub digest-base64 {𝓁} : digest-base64-given {𝓁, _}
+digest-base64 = record {
+  threes = λ now. now.i ≤ length now.bytes.now;
+  threes-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub frames-unmask {𝓁} : frames-unmask-given {𝓁, _}
+frames-unmask = record {
+  each = λ now. (now.i ≤ length now.payload.now) × (length now.out ≡ now.i);
+  each-measure = λ now. length now.payload - now.i;
+}
+
+abbrev pub greeting-end_of {𝓁} : greeting-end_of-given {𝓁, _}
+greeting-end_of = record {
+  find = λ now. 4 ≤ now.i;
+  find-measure = λ now. (length now.bytes + 1) - now.i;
+}
+
+abbrev pub greeting-is_at {𝓁} : greeting-is_at-given {𝓁, _}
+greeting-is_at = record {
+  each = λ now. now.at + length now.word.now ≤ length now.bytes.now;
+  each-measure = λ now. length now.word - now.i;
+}
+
+abbrev pub greeting-last_of {𝓁} : greeting-last_of-given {𝓁, _}
+greeting-last_of = record {
+  back = λ now. now.from ≤ length now.list.now;
+  back-measure = λ now. now.from;
+}
+
+abbrev pub greeting-field {𝓁} : greeting-field-given {𝓁, _}
+greeting-field = record {
+  lines = λ now. 1 ≤ now.i;
+  lines-measure = λ now. length now.bytes - now.i;
+  spaces = λ now. now.from ≤ length now.bytes.now;
+  spaces-measure = λ now. length now.bytes - now.from;
+  value = λ now. (now.from ≤ now.to) × (now.to ≤ length now.bytes.now);
+  value-measure = λ now. length now.bytes - now.to;
+  behind = λ now. (now.from ≤ now.to) × (now.to ≤ length now.bytes.now);
+  behind-measure = λ now. now.to;
+}
+
+abbrev pub pace-granted {𝓁} : pace-granted-given {𝓁, _}
+pace-granted = record {
+  loop-ask = λ now. (now.got + now.pace.saved + begun now.ask-iterator ≤ begun now.asks.now + 3) × (length now.asks.now ≤ 4294967295);
+}

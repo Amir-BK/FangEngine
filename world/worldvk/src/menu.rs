@@ -7,9 +7,11 @@ use fang::color::Color;
 use fang::font;
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_ESCAPE, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_TAB, KEY_UP};
 use fangvk::gpu::Gpu;
+use fangvk::typing;
 use worldlib::people::{self, Outfit};
 
-use crate::settings::{Settings, TIME_PRESETS};
+use crate::online::{NAME_MOST, SERVER_MOST, WORD_MOST};
+use crate::settings::{GameMode, Settings, TIME_PRESETS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum MenuKind {
@@ -38,12 +40,10 @@ enum RowId {
     Volume,
     Sensitivity,
     ViewDistance,
-    Look,
     Clouds,
     Ao,
     Bloom,
     Grade,
-    FarTerrain,
     TimePreset,
     Dash,
     DebugHud,
@@ -64,6 +64,10 @@ enum RowId {
     CharSkin,
     BtnRandomChar,
     BtnCharBack,
+    Name, // these are typed
+    Word,
+    #[allow(dead_code)] // (not in a browser)
+    Server,
 }
 
 #[derive(Clone, Copy)]
@@ -100,29 +104,51 @@ const TEXT_DIM: Color = Color { r: 118, g: 132, b: 150 };
 const TEXT_ACCENT: Color = Color { r: 130, g: 196, b: 255 };
 const TEXT_GOOD: Color = Color { r: 122, g: 222, b: 148 };
 
-const LAUNCHER_PLAY: [RowId; 8] = [
+const LAUNCHER_PLAY: [RowId; 7] = [
     RowId::Mode,
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::Volume,
-    RowId::Look,
     RowId::TimePreset,
     RowId::BtnLaunch,
     RowId::BtnQuit,
 ];
 
-const LAUNCHER_GFX: [RowId; 11] = [
+// playing with others; a page in a browser knows its server
+#[cfg(not(target_arch = "wasm32"))]
+const LAUNCHER_ONLINE: [RowId; 9] = [
+    RowId::Mode,
+    RowId::Name,
+    RowId::Word,
+    RowId::Server,
+    RowId::Resolution,
+    RowId::Fullscreen,
+    RowId::Volume,
+    RowId::BtnLaunch,
+    RowId::BtnQuit,
+];
+#[cfg(target_arch = "wasm32")]
+const LAUNCHER_ONLINE: [RowId; 8] = [
+    RowId::Mode,
+    RowId::Name,
+    RowId::Word,
+    RowId::Resolution,
+    RowId::Fullscreen,
+    RowId::Volume,
+    RowId::BtnLaunch,
+    RowId::BtnQuit,
+];
+
+const LAUNCHER_GFX: [RowId; 9] = [
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::VSync,
     RowId::Msaa,
     RowId::ViewDistance,
-    RowId::Look,
     RowId::Clouds,
     RowId::Ao,
     RowId::Bloom,
     RowId::Grade,
-    RowId::FarTerrain,
 ];
 
 const LAUNCHER_AUDIO: [RowId; 8] = [
@@ -148,7 +174,7 @@ const PAUSE_MAIN: [RowId; 9] = [
     RowId::BtnQuit,
 ];
 
-const PAUSE_GFX: [RowId; 10] = [
+const PAUSE_GFX: [RowId; 9] = [
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::VSync,
@@ -157,7 +183,6 @@ const PAUSE_GFX: [RowId; 10] = [
     RowId::Bloom,
     RowId::Grade,
     RowId::Msaa,
-    RowId::Look,
     RowId::Clouds,
 ];
 
@@ -185,9 +210,10 @@ const CHAR_ROWS: [RowId; 10] = [
     RowId::BtnCharBack,
 ];
 
-fn rows_for(kind: MenuKind, tab: usize) -> &'static [RowId] {
+fn rows_for(kind: MenuKind, tab: usize, mode: GameMode) -> &'static [RowId] {
     match kind {
         MenuKind::Launcher => match tab {
+            0 if mode == GameMode::Online => &LAUNCHER_ONLINE,
             0 => &LAUNCHER_PLAY,
             1 => &LAUNCHER_GFX,
             _ => &LAUNCHER_AUDIO,
@@ -210,6 +236,13 @@ fn tab_names(kind: MenuKind) -> [&'static str; 3] {
 fn is_button(id: RowId) -> bool {
     match id {
         RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack => true,
+        _ => false,
+    }
+}
+
+fn is_text(id: RowId) -> bool {
+    match id {
+        RowId::Name | RowId::Word | RowId::Server => true,
         _ => false,
     }
 }
@@ -346,6 +379,7 @@ pub struct Menu {
     prev_cx: i32,
     prev_cy: i32,
     dragging: Option<RowId>,
+    writing: Option<RowId>, // a row that is being typed: the keys are letters
     status: String,
     status_ttl: f32,
     status_good: bool,
@@ -371,6 +405,7 @@ impl Menu {
             prev_cx: -1,
             prev_cy: -1,
             dragging: None,
+            writing: None,
             status: String::new(),
             status_ttl: 0.0,
             status_good: true,
@@ -409,12 +444,10 @@ impl Menu {
             RowId::Volume => "Master Volume",
             RowId::Sensitivity => "Mouse Sensitivity",
             RowId::ViewDistance => "View Distance",
-            RowId::Look => if pause { "Richer Look (Restart)" } else { "Richer Look" },
             RowId::Clouds => if pause { "Clouds (Restart)" } else { "Volumetric Clouds" },
             RowId::Ao => "Ambient Occlusion",
             RowId::Bloom => "Bloom",
             RowId::Grade => "Color Grade",
-            RowId::FarTerrain => "Far Terrain",
             RowId::TimePreset => "Start Time",
             RowId::Dash => "HUD Instruments",
             RowId::DebugHud => "Debug Overlay",
@@ -435,6 +468,9 @@ impl Menu {
             RowId::CharSkin => "Skin Tone",
             RowId::BtnRandomChar => "RANDOMIZE",
             RowId::BtnCharBack => "BACK",
+            RowId::Name => "Your Name",
+            RowId::Word => "Invitation Word",
+            RowId::Server => "Server",
         }
     }
 
@@ -450,12 +486,10 @@ impl Menu {
             RowId::Volume => format!("{}%", s.volume),
             RowId::Sensitivity => format!("{}%", s.sensitivity),
             RowId::ViewDistance => format!("{} ch", s.view_distance),
-            RowId::Look => on_off(s.look),
             RowId::Clouds => on_off(s.clouds),
             RowId::Ao => on_off(s.ao),
             RowId::Bloom => on_off(s.bloom),
             RowId::Grade => on_off(s.grade),
-            RowId::FarTerrain => on_off(s.far_terrain),
             RowId::TimePreset => s.time_preset_label().to_string(),
             RowId::Dash => on_off(s.dash),
             RowId::DebugHud => on_off(s.debug_hud),
@@ -467,8 +501,44 @@ impl Menu {
             RowId::CharHair => people::HAIR_NAMES[o.hair as usize].to_string(),
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
+            RowId::Name => s.online.name.clone(),
+            RowId::Word => s.online.word().to_string(),
+            RowId::Server => s.online.server.clone(),
             _ => String::new(),
         }
+    }
+
+    // What was typed since the last frame. True: a row takes it, and no key is one of the menu's.
+    fn write(&mut self, typed: &str, s: &mut Settings) -> bool {
+        let id = match self.writing {
+            Some(id) => id,
+            None => return false,
+        };
+        let mut text = self.row_value(id, s);
+        let most = match id {
+            RowId::Name => NAME_MOST,
+            RowId::Word => WORD_MOST,
+            _ => SERVER_MOST,
+        };
+        for c in typed.chars() {
+            if c == typing::ENTER {
+                self.writing = None;
+                self.log_msg(&format!("typed {}", self.row_label(id)));
+                break;
+            } else if c == typing::BACKSPACE {
+                text.pop();
+            } else if c >= ' ' && c != typing::CONSOLE && text.len() < most {
+                // (keys type small letters: a name's words begin with a large one)
+                let first = id == RowId::Name && (text.is_empty() || text.ends_with(' '));
+                text.push(if first { c.to_ascii_uppercase() } else { c });
+            }
+        }
+        match id {
+            RowId::Name => s.online.name = text,
+            RowId::Word => s.online.set_word(&text),
+            _ => s.online.server = text,
+        }
+        true
     }
 
     fn slider_frac(&self, id: RowId, s: &Settings) -> f32 {
@@ -527,12 +597,6 @@ impl Menu {
             RowId::Volume => s.volume = (s.volume + dir * 5).max(0).min(100),
             RowId::Sensitivity => s.sensitivity = (s.sensitivity + dir * 5).max(25).min(250),
             RowId::ViewDistance => s.view_distance = (s.view_distance + dir * 2).max(4).min(self.max_view),
-            RowId::Look => {
-                s.look = !s.look;
-                if pause {
-                    self.set_status("Richer Look applies on next launch", true);
-                }
-            }
             RowId::Clouds => {
                 s.clouds = !s.clouds;
                 if pause {
@@ -542,7 +606,6 @@ impl Menu {
             RowId::Ao => s.ao = !s.ao,
             RowId::Bloom => s.bloom = !s.bloom,
             RowId::Grade => s.grade = !s.grade,
-            RowId::FarTerrain => s.far_terrain = !s.far_terrain,
             RowId::TimePreset => {
                 if TIME_PRESETS.len() > 0 {
                     s.step_time_preset(dir);
@@ -566,6 +629,11 @@ impl Menu {
 
     fn activate(&mut self, id: RowId, s: &mut Settings, save_path: Option<&str>) -> MenuAction {
         match id {
+            RowId::Name | RowId::Word | RowId::Server => {
+                self.writing = Some(id);
+                self.log_msg(&format!("typing {}", self.row_label(id)));
+                MenuAction::None
+            }
             RowId::BtnLaunch => {
                 if let Some(p) = save_path {
                     let _ = s.save(p);
@@ -595,7 +663,9 @@ impl Menu {
             }
             RowId::BtnReset => {
                 let keep_from = s.from_launcher;
+                let online = s.online.clone();
                 *s = Settings::launcher_defaults();
+                s.online = online;
                 s.from_launcher = keep_from;
                 self.set_status("Defaults restored", true);
                 self.log_msg("reset defaults");
@@ -646,6 +716,7 @@ impl Menu {
 
     pub fn update(
         &mut self,
+        typed: &str,
         keys: u64,
         buttons: u8,
         cx: i32,
@@ -668,13 +739,24 @@ impl Menu {
         self.prev_cx = cx;
         self.prev_cy = cy;
 
-        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab) };
+        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab, s.mode) };
         if self.selected >= rows.len() {
             self.selected = 0;
         }
         let docked = self.char_page && self.kind == MenuKind::Pause;
         let layout = if docked { Layout::new_docked(frame_w, frame_h, rows.len(), true) } else { Layout::new(frame_w, frame_h, rows.len()) };
 
+        // a click elsewhere, or Escape, ends the typing
+        if self.write(typed, s) {
+            if pressed & KEY_ESCAPE != 0 {
+                self.writing = None;
+                return MenuAction::None;
+            }
+            if !clicked {
+                return MenuAction::None;
+            }
+            self.writing = None;
+        }
         if pressed & KEY_ESCAPE != 0 {
             if self.char_page {
                 self.char_page = false;
@@ -756,7 +838,7 @@ impl Menu {
             if let Some(i) = layout.row_at(cx, cy) {
                 self.selected = i;
                 let id = rows[i];
-                if is_button(id) {
+                if is_button(id) || is_text(id) {
                     return self.activate(id, s, save_path);
                 }
                 if is_slider(id) {
@@ -781,7 +863,7 @@ impl Menu {
     }
 
     pub fn draw(&self, gpu: &mut Gpu, s: &Settings) {
-        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab) };
+        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab, s.mode) };
         let docked = self.char_page && self.kind == MenuKind::Pause;
         let l = if docked { Layout::new_docked(gpu.width(), gpu.height(), rows.len(), true) } else { Layout::new(gpu.width(), gpu.height(), rows.len()) };
         let look = gpu.look_on();
@@ -877,6 +959,22 @@ impl Menu {
                 let val = self.row_value(id, s);
                 let vx = bar.x + bar.w + (10.0 * l.u) as i32;
                 draw_text(gpu, look, vx, ty, l.text, if sel { TEXT_WHITE } else { TEXT_ACCENT }, &val);
+            } else if is_text(id) {
+                // the end of it, if it is longer than the row
+                let writes = self.writing == Some(id);
+                let mut val = self.row_value(id, s);
+                if val.is_empty() && !writes {
+                    val = "(Enter to type)".to_string();
+                }
+                if writes {
+                    val.push('_');
+                }
+                let room = l.panel.w - 2 * l.pad - font::text_width(label, l.text) - (40.0 * l.u) as i32;
+                while font::text_width(&val, l.text) > room && val.len() > 1 {
+                    val.remove(0);
+                }
+                let vx = r.x + r.w - (12.0 * l.u) as i32 - font::text_width(&val, l.text);
+                draw_text(gpu, look, vx, ty, l.text, if sel || writes { TEXT_WHITE } else { TEXT_ACCENT }, &val);
             } else {
                 let val = format!("< {} >", self.row_value(id, s));
                 let vw = font::text_width(&val, l.text);

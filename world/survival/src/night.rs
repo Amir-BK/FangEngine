@@ -9,6 +9,7 @@ pub const NIGHT_UNTIL: f64 = 5.5;
 pub const DUSK_HOURS: f64 = 1.6;
 pub const WARNING_AT: f64 = 18.4; // the dusk warning (18:24): NIGHT_FROM - DUSK_HOURS
 pub const NIGHT_SIGHT: f64 = 0.55; // of a zombie's sight by day
+pub const TORCH_SIGHT: f64 = 0.70; // ours: and of a player with a torch on
 
 pub const PACK_BASE: f64 = 6.0;
 pub const PACK_PER_NIGHT: f64 = 4.0;

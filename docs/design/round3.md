@@ -57,7 +57,7 @@ wheels where they were. With the look off nothing of it is used; `carmodel.rs` i
 - **Six shapes** (sedan, hatchback, estate, pickup, van, police) and **old cars** (about one in seven: dull paint, rust, a dented door,
   a broken head lamp or a bare wheel). Both come from draws `parkedcars.rs` already made (`carbody::variant`): a sedan of the rules may
   look like a hatchback or estate and a pickup like a van. Where cars stand, their paint and the number of draws are as before. A
-  police car is never parked (the rules only make sedans and pickups); only `put_driven` with style 2 shows one.
+  police car is parked only before a police station (`parkedcars::station_candidates`, in a world with public buildings); an edit file cannot place one.
 - **Glass** is one layer that covers three of the four samples (`gl_SampleMask` in look.frag), so the inside shows through faintly in
   any draw order with no blending; at one or two samples a pixel the windows are opaque. A broad and a thin stripe of glare are
   painted across the windscreen and the rear window.
@@ -143,7 +143,7 @@ Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattl
 worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. world/streetcheck checks that the road heights are the same with the look on and off
 and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=streetcheck tools/build-rustc.sh`, then build/streetcheck-rustc in WSL).
 
-- **The dark line at the kerb's foot** was a gap: the kerb was a flat strip 2 units above the asphalt with no face, so the ground showed under it, in its own shadow (with `FANG_VK_AO=0` the line stays). It has a face now, lit partly as the ground is.
+- **The dark line at the kerb's foot** was a gap: the kerb was a flat strip 2 units above the asphalt with no face, so the ground showed under it, in its own shadow (without the ambient occlusion the line stays). It has a face now, lit partly as the ground is.
 - **Direction and distance across.** A street's corners carry data where other triangles carry a colour and a normal: the distance from the centre line, the road's direction, how far from a junction (where wheel tracks and cracks fade out), and half the asphalt's width. It goes through
   `Batch`'s smooth lists, which cover the first vertices of a batch: the ground, the water, then the roads. So the roads must stay right after the water in chunk.rs; streetcheck fails if they do not.
 - Asphalt: chips of three sizes, soft repairs with sealed edges, cracks along and across, sealed tar lines, wheel tracks, drips, grit in the gutter, drains and manholes, all in the shader and filtered by the size of a pixel on the ground.

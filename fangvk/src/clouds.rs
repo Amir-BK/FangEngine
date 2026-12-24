@@ -3,7 +3,7 @@
 // as an input attachment (every sample of it, so silhouettes stay antialiased), blends the clouds over the colour (premultiplied), then
 // draws what goes on top (the see-through blend draw, the HUD) and resolves. With the switch off nothing here is used and the render
 // pass, the pipelines and every frame are what they were.
-// Large frames (more pixels than HALF_ABOVE; FANG_VK_CLOUD_HALF=0|1 overrides) march the sky at half size: a render pass of its own,
+// Large frames (more pixels than HALF_ABOVE) march the sky at half size: a render pass of its own,
 // recorded before the scene's (record_low), fills a target half as wide and high without reading any depth, and the cloud subpass takes
 // its pixels from there wherever no surface lies within the ray's band of cloud (cloud.frag). The low pass is always begun and ended, so
 // that the target's layout is right for the descriptor; on small frames the target is one pixel and nothing is drawn.
@@ -19,13 +19,13 @@ use crate::sys::*;
 pub const PERIOD: f64 = 7680.0; // renderer units (23 km): the weather map repeats; the 3D noise periods (480 and 96) divide it
 pub const PARAM_BYTES: usize = 224; // fourteen vec4, see cloud.frag
 pub const SHADE_SIDE: i32 = 1024; // the map of what the clouds do to the light (cloud.frag with SHADOW): texels across one PERIOD
-const HALF_ABOVE: i64 = 2560 * 1440; // pixels of the frame
+const HALF_ABOVE: i64 = 1280 * 720; // pixels of the frame
 pub const WEATHER_N: usize = 512; // texels of the weather map (15 units, 45 m each), stored with a border of one texel
 pub const VOLUME_N: usize = 64; // voxels a side of the noise volume, stored as 8 x 8 slices with a border of one texel
 pub const ATLAS_SIZE: usize = 8 * (VOLUME_N + 2);
 const BASE: f32 = 230.0; // renderer units (3 m): the flat bases, 690 m
 const TOP: f32 = 520.0; // the highest tops, 1560 m
-const COVER: f32 = 0.3; // FANG_VK_CLOUD_COVER: the fraction of the ground with cloud above it
+const COVER: f32 = 0.27; // the fraction of the ground with cloud above it
 const TIME_PERIOD: f64 = 19200.0; // seconds: cloud.frag's WIND (1.6, -0.4) moves (4, -1) PERIODs in it
 pub const SUN_COLOUR: [f32; 3] = [1.0, 0.955, 0.87]; // the scenery has no sun colour of its own (its light is white, a little warm in the sky's glow)
 // The share of the sky's colour that lights a cloud from around, at its base and at its top.
@@ -58,6 +58,7 @@ pub struct CloudPass {
     params: [f32; 56],
     // the half-size march: its render pass and pipeline, and the target (made and freed by Gpu with the frame's images)
     half: bool,
+    low_ready: bool,
     low_pass: u64,
     low_module: u64,
     low_pipe: u64,
@@ -123,7 +124,7 @@ pub fn wanted_with(depth_format: u32, forced: Option<bool>) -> bool {
 impl CloudPass {
     pub fn off() -> CloudPass {
         CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, usual: COVER, params: [0.0; 56],
-            half: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
+            half: false, low_ready: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
             mode: 0, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0 }
     }
 
@@ -138,11 +139,7 @@ impl CloudPass {
 
     // The size of the half-size target for a frame of width x height (and whether the march is at half size at all).
     pub fn low_size(&mut self, width: i32, height: i32) -> (i32, i32) {
-        let set = match std::env::var("FANG_VK_CLOUD_HALF") {
-            Ok(v) => v,
-            Err(_) => String::new(),
-        };
-        self.half = set == "1" || (set != "0" && (width as i64) * (height as i64) > HALF_ABOVE);
+        self.half = (width as i64) * (height as i64) > HALF_ABOVE;
         let (w, h) = if self.half { ((width + 1) / 2, (height + 1) / 2) } else { (1, 1) };
         self.low_extent = VkExtent2D { width: w as u32, height: h as u32 };
         let p = &mut self.params;
@@ -348,11 +345,8 @@ impl CloudPass {
 
     // The descriptor set and the pipeline. `vert` is sky.vert's module (the screen-covering triangle), `sampler` the renderer's linear,
     // clamping one, the views those of the weather map and the noise atlas; `ubo` has been set (PARAM_BYTES bytes).
-    pub fn create(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, sampler: u64, weather: u64, atlas: u64) -> Result<(), String> {
-        self.cover = match std::env::var("FANG_VK_CLOUD_COVER") {
-            Ok(v) => v.trim().parse::<f32>().unwrap_or(COVER).max(0.0).min(1.0),
-            Err(_) => COVER,
-        };
+    pub fn create(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, sampler: u64, weather: u64, atlas: u64) -> Result<(), String> {
+        self.cover = COVER;
         self.usual = self.cover;
         if samples > 1 {
             self.module = shader_module(device, &spv::CLOUD_FRAG)?;
@@ -458,14 +452,14 @@ impl CloudPass {
         // SAFETY: valid device; the set is not in use (nothing was recorded yet); `writes`, `binfo` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(device, 3, writes.as_ptr(), 0, std::ptr::null()) };
 
-        self.pipe = self.create_pipeline(device, self.layout, render_pass, 1, samples, vert, self.module, TRUE)?;
-        self.low_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
+        self.pipe = self.create_pipeline(device, cache, self.layout, render_pass, 1, samples, vert, self.module, TRUE)?;
+        self.low_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
         Ok(())
     }
 
     // With the richer look: the layout with the look's set as set 1, the framebuffer and the pipeline of the shade's map (its image has
     // been made: shade_view), and the pipelines for the light without a time of day.
-    pub fn create_look(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_set: u64) -> Result<(), String> {
+    pub fn create_look(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_set: u64) -> Result<(), String> {
         self.look_set = look_set;
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: 128 };
         let sets: [u64; 2] = [self.set_layout, look_layout];
@@ -501,12 +495,12 @@ impl CloudPass {
         vk("vkCreateFramebuffer", r)?;
         self.shade_fb = fb;
         self.shade_module = shader_module(device, &spv::CLOUD_SHADOW_FRAG)?;
-        self.shade_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
-        self.create_look_pipes(device, render_pass, samples, vert, LOOK)
+        self.shade_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
+        self.create_look_pipes(device, cache, render_pass, samples, vert, LOOK)
     }
 
     // The clouds and their half-size march in the look's light: `mode` LOOK, or TIMED for the light of a time of day (made at the first one).
-    pub fn create_look_pipes(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
+    pub fn create_look_pipes(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
         let k = (mode - LOOK) * 2;
         self.look_modules[k] = if mode == TIMED {
             if samples > 1 { shader_module(device, &spv::TIME_CLOUD_FRAG)? } else { shader_module(device, &spv::TIME_CLOUD1_FRAG)? }
@@ -514,8 +508,8 @@ impl CloudPass {
             if samples > 1 { shader_module(device, &spv::LOOK_CLOUD_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD1_FRAG)? }
         };
         self.look_modules[k + 1] = if mode == TIMED { shader_module(device, &spv::TIME_CLOUD_LOW_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD_LOW_FRAG)? };
-        self.look_pipes[k] = self.create_pipeline(device, self.look_layout, render_pass, 1, samples, vert, self.look_modules[k], TRUE)?;
-        self.look_pipes[k + 1] = self.create_pipeline(device, self.look_layout, self.low_pass, 0, 1, vert, self.look_modules[k + 1], FALSE)?;
+        self.look_pipes[k] = self.create_pipeline(device, cache, self.look_layout, render_pass, 1, samples, vert, self.look_modules[k], TRUE)?;
+        self.look_pipes[k + 1] = self.create_pipeline(device, cache, self.look_layout, self.low_pass, 0, 1, vert, self.look_modules[k + 1], FALSE)?;
         Ok(())
     }
 
@@ -570,7 +564,7 @@ impl CloudPass {
 
     // A pipeline of the screen-covering triangle without depth: subpass 1's (premultiplied alpha over the colour, BLEND_ALPHA_*) or
     // the half-size march's (no blending).
-    fn create_pipeline(&self, device: VkDevice, layout: u64, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
+    fn create_pipeline(&self, device: VkDevice, cache: u64, layout: u64, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
         let entry = b"main\0".as_ptr();
         let stages: [VkPipelineShaderStageCreateInfo; 2] = [
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: std::ptr::null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: vert, p_name: entry, p_specialization_info: std::ptr::null() },
@@ -677,7 +671,7 @@ impl CloudPass {
         };
         let mut pipe: u64 = 0;
         // SAFETY: the info and all it points to (locals above) live until the call returns
-        let r = unsafe { vkCreateGraphicsPipelines(device, 0, 1, &info, std::ptr::null(), &mut pipe) };
+        let r = unsafe { vkCreateGraphicsPipelines(device, cache, 1, &info, std::ptr::null(), &mut pipe) };
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(pipe)
     }
@@ -703,6 +697,7 @@ impl CloudPass {
             let r = unsafe { vkCreateFramebuffer(device, &info, std::ptr::null(), &mut fb) };
             vk("vkCreateFramebuffer", r)?;
             self.low_fb = fb;
+            self.low_ready = false;
         }
         if self.set == 0 {
             return Ok(());
@@ -791,7 +786,7 @@ impl CloudPass {
         }
     }
 
-    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, or FANG_VK_CLOUD_COVER's, 1 is all of it.
+    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, 1 is all of it.
     pub fn close(&mut self, closed: f32) {
         self.cover = self.usual + (1.0 - self.usual) * closed.max(0.0).min(1.0);
     }
@@ -810,6 +805,9 @@ impl CloudPass {
         unsafe { std::ptr::copy_nonoverlapping(self.params.as_ptr() as *const u8, self.ubo_ptr, PARAM_BYTES) };
         if self.mode != 0 {
             self.record_shade(cmd);
+        }
+        if !self.half && self.low_ready {
+            return;
         }
         let area = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: self.low_extent };
         let begin = VkRenderPassBeginInfo {
@@ -833,6 +831,7 @@ impl CloudPass {
             }
             vkCmdEndRenderPass(cmd);
         }
+        self.low_ready = true;
     }
 
     // Moves on to subpass 1 and draws the clouds. Called once a frame, after everything opaque.
@@ -977,7 +976,7 @@ fn stretch(v: &mut Vec<f32>) {
 }
 
 // The noise volume as an RGBA8 atlas of ATLAS_SIZE a side: red the broad billows (cells of an eighth and a sixteenth... of the period),
-// green finer ones, blue unused. Slice z is the tile (z % 8, z / 8); each tile repeats its neighbour across its one-texel border, so that
+// green finer ones, blue soft noise without cells (the ice of the high clouds, the frayed edges). Slice z is the tile (z % 8, z / 8); each tile repeats its neighbour across its one-texel border, so that
 // linear filtering wraps.
 pub fn noise_atlas() -> Vec<u8> {
     let n = VOLUME_N;
@@ -986,6 +985,7 @@ pub fn noise_atlas() -> Vec<u8> {
     let p16 = points(16, 13);
     let mut broad: Vec<f32> = Vec::with_capacity(n * n * n);
     let mut fine: Vec<f32> = Vec::with_capacity(n * n * n);
+    let mut wisp: Vec<f32> = Vec::with_capacity(n * n * n);
     for z in 0..n {
         for y in 0..n {
             for x in 0..n {
@@ -998,11 +998,13 @@ pub fn noise_atlas() -> Vec<u8> {
                 let soft = value(u * 8.0, v * 8.0, w * 8.0, 8, 21);
                 broad.push(0.55 * w4 + 0.27 * w8 + 0.18 * soft);
                 fine.push(0.6 * w8 + 0.4 * w16);
+                wisp.push(0.50 * value(u * 4.0, v * 4.0, w * 4.0, 4, 22) + 0.32 * soft + 0.18 * value(u * 16.0, v * 16.0, w * 16.0, 16, 23));
             }
         }
     }
     stretch(&mut broad);
     stretch(&mut fine);
+    stretch(&mut wisp);
     let side = ATLAS_SIZE;
     let tile = n + 2;
     let mut out: Vec<u8> = vec![0u8; side * side * 4];
@@ -1016,8 +1018,52 @@ pub fn noise_atlas() -> Vec<u8> {
                 let o = ((ty + y) * side + tx + x) * 4;
                 out[o] = byte(broad[i]);
                 out[o + 1] = byte(fine[i]);
-                out[o + 2] = 0;
+                out[o + 2] = byte(wisp[i]);
                 out[o + 3] = 255;
+            }
+        }
+    }
+    out
+}
+
+// One heap of cloud on the weather map: a place, a radius (both as shares of the map's side) and how strong it is.
+struct Lobe {
+    x: f32,
+    y: f32,
+    r: f32,
+    top: f32,
+    tall: f32, // how high it may grow, 0 to 1: a cloud is seldom taller than it is wide
+}
+
+// The groups of heaps: a few large ones with heads of unequal size on one shelf, more middling ones, and many small clouds by themselves. They
+// stand where a broad field leaves room, so that there are crowds of cloud and wide open sky.
+fn lobes() -> Vec<Lobe> {
+    let mut out: Vec<Lobe> = Vec::new();
+    // how many are tried, how large they are (units), how many heads they have, how much of the broad field they need
+    let kinds: [(i32, f32, f32, i32, f32); 3] = [(26, 150.0, 230.0, 9, 0.50), (90, 70.0, 130.0, 5, 0.40), (210, 28.0, 60.0, 2, 0.28)];
+    for k in 0..3 {
+        let (count, small, large, heads, needs) = kinds[k];
+        let seed = 700 + k as u32 * 10;
+        for i in 0..count {
+            let x = unit(hash(i, 1, 0, seed));
+            let y = unit(hash(i, 2, 0, seed));
+            if value(x * 5.0, y * 5.0, 0.0, 5, 41) < needs {
+                continue;
+            }
+            let u = unit(hash(i, 3, 0, seed));
+            let r = (small + (large - small) * u * u) / (PERIOD as f32);
+            // the shelf is longer one way: a unit vector from a point in a square
+            let ax = unit(hash(i, 4, 0, seed)) - 0.5;
+            let ay = unit(hash(i, 5, 0, seed)) - 0.5;
+            let l = (ax * ax + ay * ay).sqrt().max(0.05);
+            let (ax, ay) = (ax / l, ay / l);
+            for j in 0..heads {
+                let along = (unit(hash(i, 6, j, seed)) - 0.5) * 2.4 * r;
+                let aside = (unit(hash(i, 7, j, seed)) - 0.5) * 1.1 * r;
+                let v = unit(hash(i, 8, j, seed));
+                let size = r * (0.34 + 0.50 * v * v);
+                let near = 1.0 - 0.45 * (along.abs() / (1.2 * r));
+                out.push(Lobe { x: x + ax * along - ay * aside, y: y + ay * along + ax * aside, r: size, top: near * (0.55 + 0.45 * u.max(0.4)), tall: (r * (PERIOD as f32) / 190.0 * (0.55 + 0.75 * v)).min(1.0) });
             }
         }
     }
@@ -1026,26 +1072,55 @@ pub fn noise_atlas() -> Vec<u8> {
 
 // The weather map, RGBA8 of WEATHER_N + 2 a side (a wrapping border): red the cover (spread evenly over 0 to 1, so that the texels above
 // 1 - c are a fraction c of the ground), green how tall the cloud there may grow, blue the largest red within SKIP texels (where that is
-// under the threshold, the shader steps over the empty air), alpha unused.
+// under the threshold, the shader steps over the empty air), alpha the cells of the middle deck.
 pub fn weather_map() -> Vec<u8> {
     let n = WEATHER_N;
-    let p = points(28, 31); // one layer of cells is read (z = 0.5 of a cell): round heaps about 800 m apart
-    let p2 = points(56, 32);
+    let p = points(56, 32);
+    let p2 = points(48, 33);
+    let mut heap: Vec<f32> = vec![0.0; n * n];
+    let mut tops: Vec<f32> = vec![0.0; n * n];
+    for l in lobes().iter() {
+        let reach = (l.r * 1.6 * (n as f32)) as i32 + 1;
+        let cx = (l.x * (n as f32)) as i32;
+        let cy = (l.y * (n as f32)) as i32;
+        for dy in -reach..(reach + 1) {
+            for dx in -reach..(reach + 1) {
+                let ex = ((cx + dx) as f32 + 0.5) / (n as f32) - l.x;
+                let ey = ((cy + dy) as f32 + 0.5) / (n as f32) - l.y;
+                let d = (ex * ex + ey * ey).sqrt() / (l.r * 1.6);
+                if d >= 1.0 {
+                    continue;
+                }
+                let i = (modi(cy + dy, n as i32) as usize) * n + modi(cx + dx, n as i32) as usize;
+                let v = (1.0 - d * d) * l.top;
+                // heads that touch grow together
+                heap[i] = heap[i] + v - heap[i] * v;
+                tops[i] = tops[i].max(l.tall * (1.0 - d * d * d));
+            }
+        }
+    }
     let mut cover: Vec<f32> = Vec::with_capacity(n * n);
     let mut tall: Vec<f32> = Vec::with_capacity(n * n);
+    let mut cells: Vec<f32> = Vec::with_capacity(n * n);
     for y in 0..n {
         for x in 0..n {
             let u = ((x as f32) + 0.5) / (n as f32);
             let v = ((y as f32) + 0.5) / (n as f32);
-            let big = value(u * 7.0, v * 7.0, 0.0, 7, 41); // where the fields of cloud are
+            let big = value(u * 5.0, v * 5.0, 0.0, 5, 41); // where the crowds of cloud are
             let mid = value(u * 24.0, v * 24.0, 0.0, 24, 42);
             let small = value(u * 56.0, v * 56.0, 0.0, 56, 43);
-            let heap = worley(u * 28.0, v * 28.0, 0.5, 28, &p);
-            let lump = worley(u * 56.0, v * 56.0, 0.5, 56, &p2);
-            cover.push(0.46 * heap + 0.18 * lump + 0.30 * big + 0.20 * mid + 0.12 * small);
-            tall.push(value(u * 11.0, v * 11.0, 0.0, 11, 44) * 0.7 + mid * 0.3);
+            let lump = worley(u * 56.0, v * 56.0, 0.5, 56, &p);
+            let i = y * n + x;
+            cover.push(heap[i] + 0.16 * big + 0.10 * mid + 0.04 * small + 0.05 * lump);
+            tall.push(tops[i] + 0.12 * mid);
+            // rows of cells, bent, with thin places and holes
+            let bend = 0.018 * (mid - 0.5);
+            let fine = worley((u + bend) * 48.0, (v - bend) * 48.0, 0.5, 48, &p2);
+            let holes = 0.6 * value(u * 9.0, v * 9.0, 0.0, 9, 45) + 0.4 * value(u * 20.0, v * 20.0, 0.0, 20, 46);
+            cells.push(0.55 * fine + 0.75 * holes);
         }
     }
+    stretch(&mut cells);
     stretch(&mut tall);
     equalize(&mut cover);
     let skip: usize = SKIP;
@@ -1078,13 +1153,13 @@ pub fn weather_map() -> Vec<u8> {
             out[o] = byte(cover[i]);
             out[o + 1] = byte(tall[i]);
             out[o + 2] = byte(far[i]);
-            out[o + 3] = 255;
+            out[o + 3] = byte(cells[i]);
         }
     }
     out
 }
 
-pub const SKIP: usize = 12; // texels: the reach of the blue channel (cloud.frag's CLEAR_REACH is it in units, less its warp)
+pub const SKIP: usize = 12; // texels: the reach of the blue channel (cloud.frag's CLEAR_REACH is it in units, less a margin)
 
 // Replaces every value by its rank, 0 to 1 (by a histogram of 4096 steps).
 fn equalize(v: &mut Vec<f32>) {

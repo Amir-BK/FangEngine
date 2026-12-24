@@ -171,7 +171,7 @@ pub fn run(c: &mut Check) {
     println!("      pulses {} arrivals {} at {} to {}, {} degrees off", sizes(&w), w.arrived, w.near as u32, w.far as u32, degrees(w.off));
     c.line(w.events == "warn1 night1 pack pack pack dawn1 ", "warning, night, three pulses, dawn: once each, in order");
     c.line(pulses_are(&w, 1) && w.arrived == night::pack_size(1), "the pulses of the first night have their numbers");
-    c.line(w.pulses.len() == 3 && (w.pulses[0].0 - 20.0).abs() < 0.3 && (w.pulses[1].0 - 23.33).abs() < 0.3 && (w.pulses[2].0 - 2.65).abs() < 0.3, "they come at 0, 35 and 70 percent of the night");
+    c.line(w.pulses.len() == 3 && (w.pulses[0].0 - 20.0).abs() < 0.3 && (w.pulses[1].0 - 23.325).abs() < 0.3 && (w.pulses[2].0 - 2.65).abs() < 0.3, "they come at 0, 35 and 70 percent of the night");
     c.line(w.near > 1350.0 && w.far < 1810.0 && w.off < 0.65, "they appear 1400 to 1800 away, from the night's direction");
     c.line(w.in_view == 0 && w.badly_placed == 0, "nobody appears in view, in water, in a house or off the map");
     c.line(w.long_lines == 0, "the objective line is always there and short");
@@ -307,7 +307,7 @@ pub fn run(c: &mut Check) {
     c.line(line == "Dark in 1:53, get indoors or be ready" && line.len() <= 40, "armed at dusk");
     survival_mut(&mut g).command("give", "bandage");
     survival_mut(&mut g).needs.bleed();
-    c.line(survival(&g).objective() == "Bleeding: use a bandage", "bleeding, with a bandage");
+    c.line(survival(&g).objective().starts_with("Bleeding: press "), "bleeding, with a bandage");
 
     // steps longer than hours: nothing is missed
     let mut g = game("08:00", "0.02");

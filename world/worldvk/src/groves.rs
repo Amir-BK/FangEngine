@@ -6,7 +6,7 @@
 // The two wide shadow maps cover hundreds of metres and thousands of trees, and little of that changes from one frame to the next: their
 // lists are made anew every REUSE frames (and when the chunk under the camera changes, which moves the origin) and drawn again in between.
 //
-// FANG_VK_FOREST_LEAVES=k (default 1) keeps k times as many blades at every distance. With FANG_VK_TIMING=1 it prints every 200 frames
+// With FANG_VK_TIMING=1 it prints every 200 frames
 // what the lists cost and hold.
 
 use fang::math::{cos, sin, Vec3};
@@ -71,7 +71,6 @@ struct List {
 pub struct Groves {
     shapes: Vec<Shape>,
     lists: Vec<List>,
-    leaves: f32,
     beyond: Vec<List>, // the trees past the chunks: two for each shape, those with the fewest blades and those with more
     kept: Vec<Kept>,
     frame: u64,
@@ -231,17 +230,11 @@ impl Groves {
             Ok(v) => v == "1",
             Err(_) => false,
         };
-        let mut leaves = 1.0f32;
-        if let Ok(v) = std::env::var("FANG_VK_FOREST_LEAVES") {
-            if let Ok(k) = v.trim().parse::<f32>() {
-                leaves = k.max(0.05).min(20.0);
-            }
-        }
         let mut beyond = Vec::new();
         for _k in 0..(2 * SHAPES) {
             beyond.push(List { trees: Vec::new(), keep: 0.0 });
         }
-        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), leaves: leaves, kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
+        Ok(Groves { beyond: beyond, shapes: shapes, lists: empty_lists(), kept: kept, frame: 0, picture: 0, timing: timing, us: [0, 0], drawn: 0 })
     }
 
     // `whole`: 1, or less where it gives way to its stand-in; `twigs`: the girth of the branches that the next bark is without.
@@ -404,7 +397,7 @@ impl Groves {
                     let shape = t.shape as usize;
                     let blades = self.shapes[shape].blades as f32;
                     let near = FULL * height / (c - eye).length().max(0.01);
-                    let keep = (near * near * self.leaves).max(FEWEST / blades).min(WHOLE);
+                    let keep = (near * near).max(FEWEST / blades).min(WHOLE);
                     let whole = come * come * (3.0 - 2.0 * come) * (1.0 - go * go * (3.0 - 2.0 * go));
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, tall * stay];
@@ -516,7 +509,7 @@ impl Groves {
                         }
                         let away = ((c - eye).length() / height).max(0.01);
                         let near = FULL / away;
-                        let keep = (near * near * self.leaves).max(FEWEST / blades).min(WHOLE);
+                        let keep = (near * near).max(FEWEST / blades).min(WHOLE);
                         let fine = ((COARSE - away) / (COARSE - FINE)).max(0.0).min(1.0);
                         let bark = if away < BARK_NEAR { 0 } else if away < BARK_MIDDLE { 1 } else { 2 };
                         let next = if bark == 0 { BARK_NEAR } else { BARK_MIDDLE };

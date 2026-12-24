@@ -12,7 +12,7 @@ verdict() { if [ "$1" = 0 ]; then echo "PASS report: $2"; else echo "FAIL report
 # game NAME FRAMES SCRIPT TYPED [NAME=value ...]: a session with the reports' folder $D/NAME
 game() {
   local n=$1 frames=$2 script=$3 typed=$4; shift 4
-  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
+  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 \
     FANG_VK_SIZE=1280x720 FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_VK_TYPE="$typed" FANG_REPORT=1 FANG_REPORTS=$D/$n "$@" ./build/worldvk.exe --window > $D/$n.log 2>&1
   echo $? > $D/$n.rc
 }
@@ -26,7 +26,7 @@ game edit 460 "[[60,0],[4,$F2],[20,0,0,6],[4,1024],[40,0],[4,0,0,0,1],[20,0,9,0]
 game fly 420 "[[60,0],[360,4]]" "$wait20~the wing is blue|" FANG_SURVIVAL=0 FANG_VK_START=1595953,-212432,280,272,3 FANG_VK_AT_PLANE=1 &
 # from the launcher: down to Launch, Enter; then in the game the menu (Escape), a shorter view and a slower mouse, a report over the menu, on with the game
 d="[1,8],[1,0]"; l="[1,1],[1,0]"
-game menu 460 "[[2,0],$d,$d,$d,$d,$d,$d,[1,64],[60,0],[2,32768],[4,0],$d,$d,$d,$d,$d,$l,$l,$d,$l,$l,$l,[60,0],[2,32768],[30,0],[200,4,2,0]]" "$(printf '%130s' "")~the menu|" FANG_VK_LAUNCHER=1 FANG_SETTINGS=$D/settings.txt FANG_MENU_LOG=1 &
+game menu 460 "[[4,0],$d,$d,$d,$d,$d,[1,64],[60,0],[2,32768],[4,0],$d,$d,$d,$d,$d,$l,$l,$d,$l,$l,$l,[60,0],[2,32768],[30,0],[200,4,2,0]]" "$(printf '%130s' "")~the menu|" FANG_VK_LAUNCHER=1 FANG_SETTINGS=$D/settings.txt FANG_MENU_LOG=1 &
 game early 90 "[[90,4]]" "$(printf '%20s' "")~early|" "FANG_CMD=tp town" &
 game none 200 "[[60,4],[60,0]]" "" "FANG_CMD=tp town" "FANG_TAPE=$D/none.tape" &
 game crash 900 "[[900,4]]" "$wait20\`crash|" "FANG_CMD=tp town" &
@@ -74,7 +74,7 @@ result edited 0 '^same frames=460 of=460 ' "a session in edit mode, through a re
 result flown 0 '^same frames=420 of=420 ' "a session at the airfield, without survival, through a report, is the same again"
 [ -f $D/fly/R1/report.txt ]; verdict $? "and it has its report"
 T=$D/menu/sessions/S1/tape
-[ "$(grep -c '^settings ' $T)" -ge 5 ] && grep -q '^settings launcher=1;mode=survival' $T && [ "$(grep -c '^f.* p=1' $T)" -gt 60 ]; verdict $? "a session from the launcher has its settings, the changed ones and the pause on the tape"
+[ "$(grep -c '^settings ' $T)" -ge 5 ] && grep -q '^settings launcher=1;look=1;far_terrain=1;mode=survival' $T && [ "$(grep -c '^f.* p=1' $T)" -gt 60 ]; verdict $? "a session from the launcher has its settings, the changed ones and the pause on the tape"
 result menued 0 '^same frames=460 of=460 ' "it is the same again, through menu and report"
 [ -f $D/menu/R1/report.txt ]; verdict $? "and it has its report"
 places=$(grep -c '^worldvk: edit: ' $D/edit.log); [ "$places" -ge 2 ]; verdict $? "edit mode did place things ($places lines)"

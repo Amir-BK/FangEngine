@@ -583,7 +583,8 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
         let lot = ctx.olots[k];
         // (a barn's yard reaches farther than a house's garden)
         let reach = if lot.civic == worldgen::civic::BARN { PLOT_REACH + 800.0 } else { PLOT_REACH };
-        if (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
+        // (no garden, fence or path round the lodge in the mountains)
+        if !crate::lodge::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -1635,6 +1636,8 @@ fn fence_height(kind: u8) -> f64 {
     }
 }
 
+pub const PUMP_R: f64 = 9.0; // nothing else that stands in a town is as thick (cardrive::breaks)
+
 // The radius of a round obstacle of a prop, 0 if it has none; and how high it stands.
 fn post_of(kind: u8) -> (f64, f64) {
     if kind == PROP_LAMP {
@@ -1650,7 +1653,7 @@ fn post_of(kind: u8) -> (f64, f64) {
     } else if kind == PROP_SIGN {
         (3.0, 90.0)
     } else if kind == PROP_PUMP {
-        (9.0, 48.0)
+        (PUMP_R, 48.0)
     } else if kind == PROP_WELL {
         (31.0, 66.0)
     } else if kind == PROP_TABLE {
@@ -2312,7 +2315,11 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             draw_prop(b, pal, hn, &l, &p, g);
         }
         let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
+        let from = list.len();
         obstacle_of(&p, g, list);
+        for k in from..list.len() {
+            list[k].prop = true;
+        }
         if let Some(s) = shed {
             let last = list.len() - 1;
             sites::name(&mut list[last], &s);

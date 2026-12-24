@@ -14,7 +14,7 @@ if (process.argv.includes('--help')) {
   console.log(readFileSync('tools/check-web.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
   process.exit(0);
 }
-const FAR = 'FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1';
+const FAR = 'FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1';
 const VIEWS = {
   plain: 'FANG_VK_HUD=0',
   look: 'FANG_VK_LOOK=1',
@@ -26,15 +26,14 @@ const VIEWS = {
   sea: `${FAR} FANG_ISLAND=1 FANG_SEA=1 FANG_VK_CLOUDS=1 FANG_VK_START=311000,0,90,20,-12`, // the see-through water, the surf and the sheet on the sand (FANG_SEA=1)
   boat: `${FAR} FANG_SURVIVAL=1 FANG_RIVERS=1 FANG_SEA=1 FANG_VK_START=28671,-213459,600,337.7,-10`, // a boat at the shore, and the lid that keeps the water out of it
   roads: `${FAR} FANG_ISLAND=1 FANG_ROADS=1 FANG_VK_START=0,9000,3500,0,-20`, // the island's own roads, near and far, and a town on them
-  // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same);
-  // with the small plain trees
-  packed: `${FAR} FANG_VK_FOREST=0 FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
+  // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same)
+  packed: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
   forest: `${FAR} FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
 };
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
-const COMMON = `FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
+const COMMON = `FANG_PLAIN=1 FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
 const MAX_MEAN = 0.3; // of 255, the largest of the three channels, over the picture
 const MAX_FAR_OFF = 0.1; // percent of the pixels that are more than 40 off
 

@@ -1,0 +1,1 @@
+pub from Rattle.wire.specs use ask_short, tell_short

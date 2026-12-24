@@ -240,7 +240,7 @@ impl Survival {
 
     // May one of the pack appear at (x, y)? On loaded ground, not in water, a building, a trunk or another one, and not where the
     // camera could see it.
-    fn arrival_ok(&mut self, world: &World, aim: &Aim, x: f64, y: f64, radius: f64) -> bool {
+    pub fn arrival_ok(&mut self, world: &World, aim: &Aim, x: f64, y: f64, radius: f64) -> bool {
         if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
             return false;
         }
@@ -281,17 +281,35 @@ impl Survival {
         let mut drink = false;
         let mut armed = false;
         let mut bandage = false;
+        let mut rag = false;
+        let mut key = 0;
         for i in 0..self.bag.slots.len() {
             if let Some(stack) = self.bag.slot(i) {
                 let what = item::def(stack.item);
                 food = food || what.kind == Kind::Food;
                 drink = drink || what.kind == Kind::Drink;
                 armed = armed || what.weapon != weapon::FISTS;
+                if what.stops_bleeding && !bandage {
+                    key = i + 1;
+                }
                 bandage = bandage || what.stops_bleeding;
+                rag = rag || self.rag(i);
             }
         }
         if self.needs.bleeding > 0 && bandage {
+            if key <= 9 {
+                let mut line = "Bleeding: press ".to_string();
+                line.push_str(&key.to_string());
+                line.push_str(" for the bandage");
+                return line;
+            }
             return "Bleeding: use a bandage".to_string();
+        }
+        if rag {
+            return "Bleeding: bind it with the clothes in your bag".to_string();
+        }
+        if self.needs.bleeding > 0 {
+            return "Bleeding: find a bandage, or clothes to bind it".to_string();
         }
         // about to cost health: said by night and at dusk too
         if self.needs.water < DIRE {

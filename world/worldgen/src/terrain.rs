@@ -156,6 +156,7 @@ const EDIT_REACH: f64 = 1500.0;
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
     pub sites: Vec<crate::outposts::Entry>,
+    pub sites_kept: usize, // how many of `sites` are held
     pub given: Vec<crate::outposts::Given>, // the sites an island has for certain
     pub districts: Vec<crate::civic::District>,
     pub towns: TownCache,
@@ -173,7 +174,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
+        Cache { sites: Vec::new(), sites_kept: 256, given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
     }
 
     // The island's network if it is there and of this world.
@@ -670,9 +671,11 @@ impl Ctx {
         // relief nodes of the chunk and its far border
         for j in 0..11 {
             for i in 0..11 {
-                let v = c.relief_node(cx * 10 + (i as i32), cy * 10 + (j as i32));
+                let gi = cx * 10 + (i as i32);
+                let gj = cy * 10 + (j as i32);
+                let rr = c.road_reach((gi as f64) * NODE, (gj as f64) * NODE);
+                let v = c.relief_node_with_reach(gi, gj, rr);
                 c.nodes[j * 11 + i] = v;
-                let rr = c.road_reach(((cx * 10 + (i as i32)) as f64) * NODE, ((cy * 10 + (j as i32)) as f64) * NODE);
                 if !c.fresh.none {
                     c.nodes[j * 11 + i] = c.fresh.dig(seed, i, j, v, rr);
                 }
@@ -820,10 +823,14 @@ impl Ctx {
 
     // reliefNode(seed, i, j): altitude + capped hills - ditch at the 100-unit node (i, j).
     pub fn relief_node(&self, i: i32, j: i32) -> f64 {
+        let reach = self.road_reach((i as f64) * NODE, (j as f64) * NODE);
+        self.relief_node_with_reach(i, j, reach)
+    }
+
+    fn relief_node_with_reach(&self, i: i32, j: i32, reach: f64) -> f64 {
         let x = (i as f64) * NODE;
         let y = (j as f64) * NODE;
         let sh = self.seed.sh;
-        let reach = self.road_reach(x, y);
         let road_d = if reach >= 1.0e11 { 1.0e12 } else { (reach - 120.0).max(0.0) - FLAT_ROAD };
         let mut d = REACH.min(road_d);
         for k in 0..self.npads {
@@ -855,10 +862,15 @@ impl Ctx {
         (alt + h - ditch).max(0.0)
     }
 
+    // The relief node (i, j): the chunk's own are kept, one just outside is worked out again, so that the normals and slopes on the
+    // border see the neighbour's ground and not a copy of the edge.
     pub fn node(&self, i: i32, j: i32) -> f64 {
-        let a = clampi(i - self.cx * 10, 0, 10) as usize;
-        let b = clampi(j - self.cy * 10, 0, 10) as usize;
-        self.nodes[b * 11 + a]
+        let a = i - self.cx * 10;
+        let b = j - self.cy * 10;
+        if a < 0 || a > 10 || b < 0 || b > 10 {
+            return self.relief_node(i, j);
+        }
+        self.nodes[(b * 11 + a) as usize]
     }
 
     // legacyFree: the nodes interpolated bilinearly.
@@ -869,7 +881,11 @@ impl Ctx {
         let j = fj as i32;
         let u = x / NODE - fi;
         let v = y / NODE - fj;
-        (self.node(i, j) * (1.0 - u) + self.node(i + 1, j) * u) * (1.0 - v) + (self.node(i, j + 1) * (1.0 - u) + self.node(i + 1, j + 1) * u) * v
+        // a node that weighs nothing is not asked for: outside the chunk it would be worked out for nothing
+        let n10 = if u == 0.0 { 0.0 } else { self.node(i + 1, j) };
+        let n01 = if v == 0.0 { 0.0 } else { self.node(i, j + 1) };
+        let n11 = if u == 0.0 || v == 0.0 { 0.0 } else { self.node(i + 1, j + 1) };
+        (self.node(i, j) * (1.0 - u) + n10 * u) * (1.0 - v) + (n01 * (1.0 - u) + n11 * u) * v
     }
 
     // The ground: the seed's, and where a placed house brings its own, that.
@@ -1097,6 +1113,13 @@ impl Ctx {
             if lot_near(&l, x0, y0, x1, y1, 4100.0) {
                 self.olots.push(l);
                 self.rpads.push(lot_pad(&l));
+            }
+        }
+        if let Some(lift) = &net.lift {
+            for p in lift.pads() {
+                if (p[0] - x0 - 500.0).abs().max((p[1] - y0 - 500.0).abs()) < 2000.0 {
+                    self.rpads.push(p);
+                }
             }
         }
     }

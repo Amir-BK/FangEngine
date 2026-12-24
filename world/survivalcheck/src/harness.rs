@@ -37,6 +37,10 @@ pub fn input(keys: u64, buttons: u8) -> Input {
 pub fn new_game() -> Game {
     let mut g = Game::with_options(6, true, true, false);
     g.enable_survival();
+    // the checks are about one thing at a time: nobody comes because it has been quiet (director.rs has it on)
+    if let Some(s) = g.survival.as_mut() {
+        s.director.on = false;
+    }
     g
 }
 

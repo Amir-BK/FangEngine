@@ -1,6 +1,7 @@
 // civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
+use survival::item;
 // The shop, the diner and the petrol station's kiosk (worldlib::premises) are also laid out on lots of every size: no piece in a wall, a
 // doorway or before a window, every room and every piece that holds things can be got to from the front door, and there is an aisle of
 // 60 to each inner door. The open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
@@ -11,7 +12,10 @@
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
-use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
+// The ski lodge and the cable car of every island: skilift.rs.
+mod skilift;
+
+use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, LODGE, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
 use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
@@ -59,30 +63,41 @@ fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
     lost == 0 && (all > 0 || s.kind == WATCH)
 }
 
-// Of 200 houses with this plan, how many hold anything, and how many things there are in all.
+// Of 200 houses with this plan, how many hold anything, and how many things there are in all; and of a police station or a base, how
+// many hold a submachine gun: some, and not most.
 fn supplies(slot: &PlanSlot, civic: u8) -> bool {
     let mut some = 0;
     let mut all = 0;
+    let mut armed = 0;
     let (mut least, mut most) = (1000, 0);
     let mut out = Vec::new();
     for house in 0..200u32 {
         let mut n = 0;
+        let mut smg = false;
         for floor in 0..slot.plan.floors.len() {
             for room in 0..slot.plan.floors[floor].rooms.len() {
                 things_in(civic, house * 7919 + 1, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
                 n += out.len();
+                for i in 0..out.len() {
+                    smg = smg || out[i].stack.item == item::SMG;
+                }
             }
         }
         all += n;
+        if smg {
+            armed += 1;
+        }
         least = least.min(n);
         most = most.max(n);
         if n > 0 {
             some += 1;
         }
     }
-    println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one", civic, some, all, least, most);
+    println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one, {} hold a submachine gun", civic, some, all, least, most, armed);
+    let may = civic == POLICE || civic == worldgen::outposts::BASE;
+    let guns = if may { armed > 0 && armed < 120 } else { armed == 0 };
     let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER || civic == FUEL || civic == BARN { least >= 2 && most <= 4 } else { true };
-    some > 100 && fits
+    some > 100 && fits && guns
 }
 
 // The walls of a storey less their doorways.
@@ -774,6 +789,11 @@ fn farms() -> bool {
                 wrong.push(format!("the road signs are not what they were: {} and {}", was.len(), now.len()));
             }
         }
+        // (the last lot is the ski lodge's: skilift.rs)
+        let ends = lots.iter().position(|l| l.civic == LODGE).unwrap_or(lots.len());
+        if ends + 1 != lots.len() {
+            wrong.push("the lodge is not the last lot".to_string());
+        }
         let mut fields = 0;
         let mut levels: Vec<f64> = Vec::new();
         let mut steep = 0;
@@ -781,7 +801,7 @@ fn farms() -> bool {
         let mut cut: Vec<f64> = Vec::new(); // the pad over or under the ground it was laid on
         let mut banked = [0; 3]; // behind, and to either side
         let mut farthest: f64 = 0.0;
-        for k in houses..lots.len() {
+        for k in houses..ends {
             let l = lots[k];
             let say = |text: &str| format!("barn at {:.0} {:.0}: {}", l.x, l.y, text);
             if l.civic != BARN || l.tx != worldgen::isleroads::FARM || l.idx != k as i32 {
@@ -925,7 +945,7 @@ fn farms() -> bool {
         }
         // a barn as the game builds it, with its door and its supplies
         let mut built = 0;
-        for k in houses..lots.len() {
+        for k in houses..ends {
             if built >= 2 {
                 break;
             }
@@ -944,7 +964,7 @@ fn farms() -> bool {
                 None => wrong.push(format!("barn at {:.0} {:.0}: not among the openable lots", l.x, l.y)),
             }
         }
-        let barns = lots.len() - houses;
+        let barns = ends - houses;
         all_houses += houses;
         all_barns += barns;
         levels.sort_by(|a, b| a.total_cmp(b));
@@ -968,6 +988,11 @@ fn farms() -> bool {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "lodge" {
+        println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
+        return;
+    }
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
@@ -977,6 +1002,9 @@ fn main() {
     ok = loot(&seed) && ok;
     ok = kinds() && ok;
     ok = farms() && ok;
+    for name in SEEDS.iter() {
+        ok = skilift::run(name) && ok;
+    }
     for organic in [false, true] {
         seed.grown = organic; // as the game has them
         let mut cache = Cache::new();

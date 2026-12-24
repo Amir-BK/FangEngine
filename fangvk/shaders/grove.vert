@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// The branching trees of the richer look (FANG_VK_FOREST=1, docs/design/forest.md), instanced: from binding 0 the bark or the leaves of
+// The branching trees of the richer look (docs/design/forest.md), instanced: from binding 0 the bark or the leaves of
 // one variant (worldlib's eztree.rs), a tree of height 1 with its foot at the origin, from binding 1 one record per tree (mesh.rs
 // GroveInstance). Shaded by look.frag; with SHADOW the same trees seen from the sun, the light's matrix in place of the camera's.
 //

@@ -15,6 +15,7 @@ pub const WATER_SECONDS: f64 = 9.0;
 pub const STARVE_DAMAGE: f64 = 3.0; // a whole second of starving costs this much health (survival.js deprivation)
 pub const SPRINT_DRAIN: f64 = 18.0; // stamina a second
 pub const STAMINA_REGEN: f64 = 20.0; // stamina a second, once it may come back
+pub const KILL_STAMINA: f64 = 15.0; // ours: what a kill gives back at once
 pub const REGEN_DELAY: f64 = 1.0; // seconds after spending before it comes back
 pub const WINDED_UNTIL: f64 = 12.0; // once empty, no sprinting below this
 pub const SWING_COST: f64 = 12.0; // times the weapon's own factor

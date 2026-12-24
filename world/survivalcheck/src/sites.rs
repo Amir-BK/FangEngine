@@ -6,7 +6,7 @@ use fang::batch::Batch;
 use fang::host::{KEY_E, KEY_UP};
 use survival::needs::Needs;
 use survival::senses::Mind;
-use worldgen::civic::BARN;
+use worldgen::civic::{BARN, LODGE};
 use worldgen::colour::Look;
 use worldlib::chunk::build_with;
 use worldlib::doors::DoorAt;
@@ -27,6 +27,8 @@ fn name(code: u8) -> &'static str {
         "the hangar"
     } else if code == BARN {
         "a barn"
+    } else if code == LODGE {
+        "the ski lodge"
     } else {
         "a garden shed"
     }
@@ -67,16 +69,16 @@ fn bring(g: &mut Game, code: u8) -> Option<HouseSpec> {
     None
 }
 
-// A game on the island with its roads, and one of its barns with its rooms, the figure before it.
-fn bring_barn() -> Option<(Game, HouseSpec)> {
+// A game on the island with its roads, and one of its barns, or its ski lodge, with its rooms, the figure before it.
+fn bring_lot(code: u8) -> Option<(Game, HouseSpec)> {
     let mut g = Game::with_options(6, true, true, true);
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_roads(true);
     g.enable_survival();
-    let lot = *g.world.cache.roads.as_ref()?.lots.iter().find(|l| l.civic == BARN)?;
+    let lot = *g.world.cache.roads.as_ref()?.lots.iter().find(|l| l.civic == code)?;
     g.teleport(lot.x + lot.fx * (lot.d * 0.5 + 40.0), lot.y + lot.fy * (lot.d * 0.5 + 40.0), 0.0);
     quiet(&mut g, 0, 400);
-    let s = *g.world.slots.iter().filter(|c| c.live).flat_map(|c| c.lots.iter()).find(|s| s.civic == BARN && s.lcx == lot.x && s.lcy == lot.y)?;
+    let s = *g.world.slots.iter().filter(|c| c.live).flat_map(|c| c.lots.iter()).find(|s| s.civic == code && s.lcx == lot.x && s.lcy == lot.y)?;
     front(&g, &s)?;
     Some((g, s))
 }
@@ -133,7 +135,7 @@ fn check_door(c: &mut Check, g: &mut Game, s: &HouseSpec) {
 // Where somebody hides in it: the cab, the far end of the hangar, the shed's other half.
 fn den(s: &HouseSpec) -> (f64, f64, f64) {
     let floor = s.base + GROUND_UP;
-    let (a, f, z) = if s.civic == CONTROL { (150.0, 0.0, floor + 810.0) } else if s.civic == HANGAR { (-380.0, -200.0, floor) } else if s.civic == BARN { (-40.0, 70.0 - s.d * 0.5, floor) } else { (-28.0, 0.0, floor) };
+    let (a, f, z) = if s.civic == CONTROL { (150.0, 0.0, floor + 810.0) } else if s.civic == HANGAR { (-380.0, -200.0, floor) } else if s.civic == BARN { (-40.0, 70.0 - s.d * 0.5, floor) } else if s.civic == LODGE { (32.0, 60.0 - s.d * 0.5, floor) } else { (-28.0, 0.0, floor) };
     let p = housewalk::to_world(s, a, f);
     (p.0, p.1, z)
 }
@@ -227,7 +229,7 @@ pub fn run(c: &mut Check) {
         check_hunt(c, &mut g, &s, false);
         check_hunt(c, &mut g, &s, true);
     }
-    match bring_barn() {
+    match bring_lot(BARN) {
         Some((mut g, s)) => {
             check_door(c, &mut g, &s);
             check_hunt(c, &mut g, &s, false);
@@ -235,5 +237,18 @@ pub fn run(c: &mut Check) {
             check_way_out(c, &mut g, &s);
         }
         None => c.line(false, "a barn was found"),
+    }
+}
+
+// The ski lodge (lodge.rs): somebody hides behind the stair, by the back door (no inner door is on the way).
+pub fn run_lodge(c: &mut Check) {
+    match bring_lot(LODGE) {
+        Some((mut g, s)) => {
+            check_door(c, &mut g, &s);
+            check_hunt(c, &mut g, &s, false);
+            check_hunt(c, &mut g, &s, true);
+            check_way_out(c, &mut g, &s);
+        }
+        None => c.line(false, "the ski lodge was found"),
     }
 }

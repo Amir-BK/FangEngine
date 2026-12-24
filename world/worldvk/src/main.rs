@@ -6,39 +6,34 @@
 //   --window (or FANG_VK_WINDOW=1): a window (on the X server, or a Win32 window in the Windows build); frames are presented through a swapchain with no readback and no pipe,
 //     the HUD is drawn by the GPU as rectangles, keys come from the window, and the time between frames is the real one.
 // Environment, both: FANG_VK_SIZE=WxH (offscreen: the frame size, default 1280x720; in a window: an explicit size that is rendered
-// at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks, default 8), and fangvk's
+// at and scaled to the window by the blit, where without it the frame is the size of the window), FANG_VK_VIEW=n (starting view distance in chunks), and fangvk's
 // own (FANG_VK_VALIDATE, FANG_VK_MSAA, FANG_VK_DEVICE, FANG_VK_HLSL=1: the sky from HLSL). Offscreen: FANG_VK_TIMING=1 (print where the time goes, every 120 frames, to
-// stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_KEYS=mask (keys held all the time:
-// the bridge's key mask, decimal or 0x..), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
+// stderr). Window: FANG_VK_VSYNC=0|1 (default 1), FANG_VK_FRAMES=n (leave after n frames), FANG_VK_SCRIPT=[[frames,mask],...] or [[frames,mask,dx,dy,buttons,wheel],...] (the
 // snapshot tool's script format: keys and mouse for a number of frames, in turn; then none; the mask bit 0x8000 is Escape), FANG_VK_RESIZE=frame:WxH[,frame:WxH...] (ask the window
 // manager for a new window size at a frame), FANG_VK_CAPTURE=path (write the last frame, HUD included, as a PPM; with
 // FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
+// The full game is what there is without a switch: the richer look, clouds, mountains, the land beyond the chunks, cars, houses with rooms, and an
+// island's sea, rivers and roads. FANG_VK_LOOK, FANG_VK_CLOUDS, FANG_RELIEF, FANG_VK_FAR, FANG_CARS, FANG_HOUSES, FANG_SEA, FANG_RIVERS and FANG_ROADS=0
+// each turn one off, for the checks; FANG_PLAIN=1 all of them that are not set to 1 (settings.rs, FULL).
 // The towns are organic: free-angle streets and lots (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
-// FANG_HORDE=n starts every run with n zombies alive and holds the count, FANG_HORDE_LOD=n sets the distance (game units) within which
-// the detailed body is used, FANG_HORDE_NAIVE=1 skins and draws every figure on its own
-// instead (for comparison; the dynamic vertex buffer holds about a hundred).
+// FANG_HORDE=n starts every run with n zombies alive and holds the count.
 // Far view: FANG_VK_MAXVIEW=n (the farthest - and + go, default 48, at most 64; it sizes the chunk store), FANG_VK_DETAIL=n (chunks farther than n from
-// the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Airfields (key G goes to the
-// nearest) and collision: FANG_AIRFIELD=0 and FANG_COLLIDE=0 turn them off; FANG_RELIEF=1 adds the mountain layer (worldgen's relief.rs; off by default, and then every frame is as before). FANG_RIVERS=1 makes the rivers of an island with that layer (worldgen's islerivers.rs; off by default; nothing draws them yet). The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. FANG_CARS=1 parks cars in the towns (worldlib's cars.rs, cardraw.rs; off by default). Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
+// the camera are the far variant, default 16), FANG_VK_STREAM_MS=n (window: chunk-building budget per frame, default 2). Key G goes to the
+// nearest airfield. The An-2 (worldlib's flight.rs) stands on the apron of the airfield the figure arrives at (F boards it near the plane): FANG_AUTOPILOT=takeoff|circuit flies it by script (take-off, or take-off, a left-hand circuit and a landing on the same strip), FANG_FLIGHT_CAM=chase|cockpit|flyby picks the camera it starts with (key V cycles), and the plane is skinned on the CPU into the dynamic vertex buffer like the figure. Window measurement: FANG_VK_SECONDS=n (leave after n seconds), FANG_VK_STILL_SECONDS=n
 // (hold the script back and fill the view first), FANG_VK_SCRIPT_MS=1 (script times in milliseconds), FANG_VK_SLOW_MS=n (report frames slower than n ms,
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
-// FANG_VK_FAR=1 (with FANG_RELIEF=1 for something to see): the distant terrain, a ray-marched height map out to about 16 km behind the chunks, with sun shadows and haze (off by default; for the GPU path, see fangvk/README.md). FANG_VK_SUN=azimuth,elevation (degrees) moves the sun.
-// FANG_VK_CLOUDS=1 (off by default; fangvk's clouds.rs, "Clouds" in fangvk/README.md): cumulus to fly through, FANG_VK_CLOUD_COVER=0..1, FANG_VK_CLOUD_HALF=0|1 (else by frame size).
-// FANG_VK_GRASS=0 leaves out the thin blades between the tufts (plants.rs). FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// Beyond the chunks: a ray-marched height map out to about 16 km with sun shadows and haze (fangvk/README.md), and on it stand-in trees, houses, and
+// flat strips of road, runway and apron (trees.rs).
+// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
 // F2 (or `edit` in the console): edit mode, aim and click to place, move and remove things (worldlib's pointer.rs; drawn by pointerdraw.rs).
-// FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km with FANG_VK_FAR=1, else as far as the view; FANG_TRAFFIC_TRACE=n prints
-// each one's state every n frames.
-// FANG_VK_LEAF_KM=k (default 1.5, at most 2.3, 0 for none): so far the branching trees beyond the chunks keep their leaves (trees.rs, groves.rs)
-// FANG_VK_TREES=1 (with FANG_VK_FAR=1; off by default, and then every frame is as before): stand-in trees beyond the chunks, FANG_VK_TREES_KM=k (radius, default 24,
-// at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16) and FANG_VK_TREES_RATE=n (tiles built a frame, default 2); see trees.rs. The same switch brings the stand-in houses of the towns
-// beyond the chunks (FANG_VK_HOUSES=0 leaves them out), and the distant roads: flat strips of road, runway and apron on the far ground (FANG_VK_ROADS=0
-// leaves them out, and with them the forest's clearance round the airfields; FANG_VK_ROADS_KM=k is the radius of the ordinary roads, default 6, the runways
-// and aprons go as far as the houses). With FANG_VK_FAR=1 the starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
+// FANG_TRAFFIC=n (off by default): n other aeroplanes in the sky (worldlib's traffic.rs), drawn out to 6.5 km.
+// FANG_VK_TREES_KM=k: the radius of the distant trees (default 24, at most 32; the houses and roads stay at 12 unless it is set, and go to at most 16);
+// FANG_VK_TREES_RATE=n: tiles built a frame (default 2); see trees.rs. The starting view is 24 chunks unless FANG_VK_VIEW says otherwise.
 // Measuring (offscreen, tools/check-pop.sh): FANG_VK_FILL=1 (the first frame builds the whole view and its stand-ins), FANG_VK_PREFILL=n (only the
 // first n frames do; then the streaming budget again), FANG_VK_RANGE=n (in frame n the fog runs from the eye to RANGE_END and is black, the sky too;
 // from frame n + 1 it is white: white minus black is each pixel's distance) or FANG_VK_RANGE=alpha (every frame is the usual picture with that
@@ -90,15 +85,19 @@ mod survhud; // survival: its words on the screen
 mod survhud_draw;
 mod survhud_icons;
 mod frames;
+mod heavens; // the stars and the moon's phase
 mod birds;
 mod trees;
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
+mod online; // a world shared with others
 mod menu;
 
+const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const LENS: f64 = 40.0; // game units: a zombie nearer to the camera is not drawn
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
@@ -157,7 +156,7 @@ fn micros(t: Instant) -> u64 {
 
 // What the light does and where the fog runs (renderer units). `far` is the radius of the far pass, or 0 when it is off: then the fog
 // ends a little short of the chunk view, as ever; with the pass on it runs out to the far terrain's distance instead. `light` is the
-// direction towards the sun (FANG_VK_SUN, or the usual one).
+// direction towards the sun.
 fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
     let mut fog_start = (reach - 2.0) * 0.586;
     let mut fog_end = reach - 2.0;
@@ -176,8 +175,7 @@ fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
     }
 }
 
-// FANG_VK_SUN=azimuth,elevation (degrees; azimuth 0 is north, 90 east): where the sun is, for the pictures that want long shadows. Unset: the
-// usual light, about 56 degrees up, which no mountain of this world shadows anything with; with the distant terrain on (`far`) the sun is
+// Where the sun is without the richer look. The usual light is about 56 degrees up, which no mountain of this world shadows anything with; with the distant terrain on (`far`) the sun is
 // FAR_SUN_ELEVATION degrees up in the west-south-west, so that the ranges stand in light and shade.
 fn sun_direction(far: bool) -> Vec3 {
     let mut usual = Vec3::new(0.45, 0.85, 0.35);
@@ -185,17 +183,6 @@ fn sun_direction(far: bool) -> Vec3 {
         let a = FAR_SUN_AZIMUTH * PI / 180.0;
         let e = FAR_SUN_ELEVATION * PI / 180.0;
         usual = Vec3::new(cos(e) * sin(a), sin(e), -cos(e) * cos(a));
-    }
-    if let Ok(v) = std::env::var("FANG_VK_SUN") {
-        let parts: Vec<&str> = v.split(',').collect();
-        if parts.len() == 2 {
-            if let (Ok(az), Ok(el)) = (parts[0].trim().parse::<f32>(), parts[1].trim().parse::<f32>()) {
-                let a = az * PI / 180.0;
-                let e = el * PI / 180.0;
-                return Vec3::new(cos(e) * sin(a), sin(e), -cos(e) * cos(a));
-            }
-        }
-        eprintln!("worldvk: ignoring FANG_VK_SUN={} (want azimuth,elevation in degrees)", v);
     }
     usual
 }
@@ -254,7 +241,7 @@ struct FarView {
     peak_budget: usize,
     kind: u32,
     bytes: Vec<u8>,
-    depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
+    depth: bool,  // the pass writes the depth of the ground it finds (far.frag)
     tree_radius: f32, // of the stand-in trees, renderer units (0: none): the forest tint of the ground starts there
     highest: f32, // renderer units
     radius: f32,  // renderer units
@@ -273,7 +260,7 @@ struct FarView {
     started: Vec<u64>,     // the frames at which a background bake began and at which its map went in, in turn
     swapped: Vec<u64>,
     sync_us: u64,
-    trigger: f64, // game units from the centre of the maps beyond which a new one is baked (FANG_VK_FAR_REBAKE)
+    trigger: f64, // game units from the centre of the maps beyond which a new one is baked
 }
 
 fn push_f32(out: &mut Vec<u8>, v: f32) {
@@ -292,7 +279,7 @@ fn push4(out: &mut Vec<u8>, a: f32, b: f32, c: f32, d: f32) {
 }
 
 impl FarView {
-    fn new(gpu: &mut Gpu, game: &Game, trees_on: bool) -> FarView {
+    fn new(gpu: &mut Gpu, game: &Game) -> FarView {
         let hf = gpu.height_format();
         let kind = if hf == FORMAT_R16_UNORM {
             farmap::KIND_R16
@@ -332,8 +319,8 @@ impl FarView {
             peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
-            depth: trees_on || gpu.clouds_on(), // the clouds stop at the far ground
-            tree_radius: if trees_on { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
+            depth: true, // the trees and the clouds stop at the far ground
+            tree_radius: (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32,
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -350,10 +337,7 @@ impl FarView {
             started: Vec::new(),
             swapped: Vec::new(),
             sync_us: 0,
-            trigger: match env_number("FANG_VK_FAR_REBAKE") {
-                Some(n) => n as f64,
-                None => farmap::extent() * FAR_TRIGGER,
-            },
+            trigger: farmap::extent() * FAR_TRIGGER,
         };
         let (px, py) = FarView::camera_xy(game);
         fv.last_x = px;
@@ -630,6 +614,9 @@ impl FarView {
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
 struct Scene {
     resident: Vec<Resident>,
+    resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
+    chunk_order: Vec<(i32, i32)>, // (dx, dy) sorted front-to-back for Early-Z when look is on
+    chunk_order_rad: i32,
     wake: Vec<[f32; 4]>, // of a boat or a swimmer (Game::wake_line)
     verts: Vec<Vertex>,
     skin_verts: Vec<Vertex>,
@@ -649,12 +636,11 @@ struct Scene {
     announced: bool,
     in_view: u32, // chunks within the view radius that are loaded, and their triangles (before culling)
     tris_in_view: u64,
-    far_on: bool, // FANG_VK_FAR=1
+    far_on: bool, // the ground, trees, houses and roads beyond the chunks (FANG_VK_FAR=0: nothing is there)
     far: Option<FarView>, // made at the first frame
-    trees_on: bool,       // FANG_VK_TREES=1 (with the far pass): stand-in trees beyond the chunks, see trees.rs
     trees: Option<trees::TreeField>, // made at the first frame
-    houses: Option<trees::TreeField>, // the stand-in houses (the same switch; FANG_VK_HOUSES=0 leaves them out), made at the first frame
-    roads: Option<trees::TreeField>,  // the road strips (the same switch; FANG_VK_ROADS=0 leaves them out), made at the first frame
+    houses: Option<trees::TreeField>, // the stand-in houses (the same switch), made at the first frame
+    roads: Option<trees::TreeField>,  // the road strips (the same switch), made at the first frame
     tree_fill: bool,      // the host is filling the view (the window loop before a measured run): tiles are built many a frame
     tree_far: f32,        // the far plane the trees need (renderer units)
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
@@ -664,7 +650,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
-    groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
@@ -675,41 +661,23 @@ struct Scene {
     birds_n: usize,       // FANG_VK_BIRDS=n: flocks of birds, simulated on the GPU (birds.rs); 0: none
     birds: Option<birds::Birds>, // made at the first frame
     dt: f32,              // the frame's time step, seconds (the birds' step)
+    online: Option<online::Online>, // the server and the other players, in a shared world
 }
 
 impl Scene {
     fn new(game: &Game, settings: Option<&settings::Settings>) -> Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
-        let (far_on, trees_on, look_on, birds_n) = match settings {
-            Some(s) if s.from_launcher => {
-                let is_flight = s.mode == settings::GameMode::Flight;
-                let is_sandbox = s.mode == settings::GameMode::Sandbox;
-                let f = s.far_terrain;
-                let t = f;
-                let l = s.look && !is_flight;
-                let b = if let Some(n) = env_number("FANG_VK_BIRDS") {
-                    n.max(0) as usize
-                } else if is_sandbox {
-                    2048
-                } else {
-                    0
-                };
-                (f, t, l, b)
-            }
-            Some(s) => {
-                let f = s.far_terrain;
-                let t = f && env_on("FANG_VK_TREES");
-                (f, t, s.look, env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
-            }
-            None => {
-                let f = env_on("FANG_VK_FAR");
-                let t = f && env_on("FANG_VK_TREES");
-                (f, t, env_on("FANG_VK_LOOK"), env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
-            }
+        let (far_on, look_on, sandbox) = match settings {
+            Some(s) => (s.far_terrain, s.look, s.from_launcher && s.mode == settings::GameMode::Sandbox),
+            None => (settings::full("FANG_VK_FAR", false), settings::full("FANG_VK_LOOK", false), false),
         };
+        let birds_n = env_number("FANG_VK_BIRDS").unwrap_or(if sandbox { 2048 } else { 0 }).max(0) as usize;
         Scene {
             resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            resident_live: Vec::new(),
+            chunk_order: Vec::new(),
+            chunk_order_rad: -1,
             wake: Vec::new(),
             verts: Vec::new(),
             skin_verts: Vec::new(),
@@ -730,13 +698,12 @@ impl Scene {
             tris_in_view: 0,
             far_on: far_on,
             far: None,
-            trees_on: trees_on,
             trees: None,
             houses: None,
             roads: None,
             tree_fill: false,
             air_placed: false,
-            tree_far: if trees_on { trees::far_plane() } else { 0.0 },
+            tree_far: if far_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
             boats: boatdraw::BoatDraw::new(),
@@ -753,6 +720,7 @@ impl Scene {
             split: frames::NO_SPLIT,
             birds_n: birds_n,
             birds: None,
+            online: None,
             dt: 0.0,
         }
     }
@@ -802,7 +770,9 @@ impl Scene {
         if let Err(e) = self.boats.upload(gpu, game) {
             fail("cannot upload the boats", e);
         }
-        for i in 0..game.world.slots.len() {
+        let mut li = 0;
+        while li < self.resident_live.len() {
+            let i = self.resident_live[li];
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
@@ -812,8 +782,14 @@ impl Scene {
                     if let Some(w) = self.resident[i].water.take() {
                         gpu.release_mesh(w);
                     }
+                    self.resident_live.swap_remove(li);
+                    continue;
                 }
+            } else {
+                self.resident_live.swap_remove(li);
+                continue;
             }
+            li += 1;
         }
         self.in_view = 0;
         self.tris_in_view = 0;
@@ -826,7 +802,10 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
+                            Ok(m) => {
+                                self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch };
+                                self.resident_live.push(i);
+                            }
                             Err(e) => fail("cannot upload a chunk", e),
                         }
                         if !s.water.positions.is_empty() {
@@ -852,7 +831,7 @@ impl Scene {
     fn record(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let rad = game.world.radius;
         self.camera.far = game.reach + 10.0;
-        if self.trees_on {
+        if self.far_on {
             // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
             self.camera.far = self.camera.far.max(self.tree_far);
         }
@@ -886,20 +865,32 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
+            // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
+            // there it would be whoever bites him
+            let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
+            let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
+            let far = (wx * wx + wy * wy).sqrt().max(1.0);
+            let lens = LENS.min(far * 0.42).max(24.0);
+            self.figs.retain(|f| {
+                let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
+                let along = (dx * wx + dy * wy) / far;
+                let aside = (dx * wy - dy * wx).abs() / far;
+                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+            });
             game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
             let t = Instant::now();
             if self.far.is_none() {
-                self.far = Some(FarView::new(gpu, game, self.trees_on));
+                self.far = Some(FarView::new(gpu, game));
             }
             if let Some(fv) = self.far.as_mut() {
                 fv.update(gpu, game);
             }
             self.split.far = micros(t);
         }
-        if self.trees_on && !self.again {
+        if self.far_on && !self.again {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
@@ -919,24 +910,20 @@ impl Scene {
             }
             self.split.trees = micros(t);
             let t = Instant::now();
-            if !env_off("FANG_VK_HOUSES") {
-                if self.houses.is_none() {
-                    self.houses = Some(trees::TreeField::new(gpu, game, 1));
-                }
-                if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
-                    hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
-                    self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
-                }
+            if self.houses.is_none() {
+                self.houses = Some(trees::TreeField::new(gpu, game, 1));
+            }
+            if let (Some(hf), Some(fv)) = (self.houses.as_mut(), self.far.as_ref()) {
+                hf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
+                self.landmarks.update(gpu, game, hf, &fv.baker.front, self.tree_fill);
             }
             self.split.houses = micros(t);
             let t = Instant::now();
-            if !env_off("FANG_VK_ROADS") {
-                if self.roads.is_none() {
-                    self.roads = Some(trees::TreeField::new(gpu, game, 2));
-                }
-                if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
-                    rf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
-                }
+            if self.roads.is_none() {
+                self.roads = Some(trees::TreeField::new(gpu, game, 2));
+            }
+            if let (Some(rf), Some(fv)) = (self.roads.as_mut(), self.far.as_ref()) {
+                rf.update(gpu, game, &fv.baker.front, None, self.tree_fill, &mut may_make);
             }
             self.split.roads = micros(t);
         }
@@ -1000,11 +987,31 @@ impl Scene {
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
-        for dy in -rad..(rad + 1) {
-            for dx in -rad..(rad + 1) {
+        if gpu.look_on() {
+            if self.chunk_order_rad != rad {
+                self.chunk_order.clear();
+                for dy in -rad..(rad + 1) {
+                    for dx in -rad..(rad + 1) {
+                        self.chunk_order.push((dx, dy));
+                    }
+                }
+                self.chunk_order.sort_by_key(|&(dx, dy)| dx * dx + dy * dy);
+                self.chunk_order_rad = rad;
+            }
+            for &(dx, dy) in self.chunk_order.iter() {
                 if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
                     if let Some(m) = self.resident[i].mesh {
                         gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                    }
+                }
+            }
+        } else {
+            for dy in -rad..(rad + 1) {
+                for dx in -rad..(rad + 1) {
+                    if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                        if let Some(m) = self.resident[i].mesh {
+                            gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                        }
                     }
                 }
             }
@@ -1036,6 +1043,9 @@ impl Scene {
         let t = Instant::now();
         if let Some(b) = self.birds.as_ref() {
             b.draw(gpu, game);
+        }
+        if let Some(o) = self.online.as_mut() {
+            o.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
@@ -1104,26 +1114,12 @@ impl Scene {
     }
 
     // The onslaught zombies and the shots' tracers. Shared poses: each bucket in use is skinned once into its region of the
-    // persistent buffer, then every instance of it goes down in one instanced draw. With `naive`: every figure is skinned
-    // into the dynamic buffer and drawn on its own.
+    // persistent buffer, then every instance of it goes down in one instanced draw.
     fn draw_horde(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let ox = game.ox;
         let oy = game.oy;
         let on = &mut game.onslaught;
-        if on.naive {
-            let t = Instant::now();
-            for b in 0..on.buckets() {
-                let (a, e) = on.bucket_range(b);
-                for i in a..e {
-                    let model = on.instances[i].model;
-                    on.bucket_bones(b, &mut self.bones);
-                    self.skin_verts.clear();
-                    push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &model, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-                    gpu.draw_dynamic(&self.skin_verts);
-                }
-            }
-            self.t_pose = micros(t);
-        } else if on.dressed(0).is_some() {
+        if on.dressed(0).is_some() {
             match self.figures.crowd(gpu, on) {
                 Ok((pose, fill)) => {
                     self.t_pose = pose;
@@ -1172,6 +1168,14 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
+                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
+                let near = (a - self.camera.position).length();
+                let long = (b - a).length();
+                let skip = (BEAM_FROM - near).max(0.0);
+                if long <= skip {
+                    continue;
+                }
+                let a = a + (b - a) * (skip / long.max(0.001));
                 push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
@@ -1185,7 +1189,7 @@ fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
         return;
     }
     if let Some(s) = &game.survival {
-        day.follow(s.clock.hour as f32);
+        day.follow(s.clock.hour as f32, s.clock.day);
     }
 }
 
@@ -1203,7 +1207,7 @@ fn env_number(name: &str) -> Option<i64> {
     }
 }
 
-// True if an environment variable is set to 1 (FANG_RELIEF=1 turns the mountain layer on).
+// True if an environment variable is set to 1.
 // FANG_VK_HUD=0: no text over the picture (for recording clips); read every frame, which costs a microsecond
 fn hud_hidden() -> bool {
     match std::env::var("FANG_VK_HUD") {
@@ -1239,21 +1243,30 @@ fn env_off(name: &str) -> bool {
     }
 }
 
-// FANG_TRAFFIC_TRACE=n: every n frames, where every other aeroplane is and what it is doing, to stderr
-fn trace_traffic(game: &Game, frame: u64, every: u64) {
-    if every == 0 || frame % every != 0 {
-        return;
-    }
-    if let Some(t) = &game.traffic {
-        for i in 0..t.count() {
-            eprintln!("worldvk: traffic f={} {}", frame, t.trace(i));
-        }
-    }
+// The island as the multiplayer server has it (Game::enable_shared): nothing of it is a matter of taste.
+fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
+    let max_view = match env_number("FANG_VK_MAXVIEW") {
+        Some(n) => (n as i32).max(world::R_MIN).min(world::R_LIMIT),
+        None => DEFAULT_MAX_VIEW,
+    };
+    let mut game = Game::with_options(max_view, true, true, true);
+    game.host_streams = host_streams;
+    game.world.set_detail(DEFAULT_DETAIL);
+    game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
+    game.ch.set_outfit(s.outfit);
+    game.ch.set_rich(true);
+    game.enable_shared();
+    game
 }
 
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
 fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
+    if let Some(s) = settings {
+        if s.shared() {
+            return shared_game(host_streams, s);
+        }
+    }
     let from_launcher = match settings {
         Some(s) => s.from_launcher,
         None => false,
@@ -1266,9 +1279,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
-    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
-    let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
+    let relief = settings::full("FANG_RELIEF", from_launcher);
+    // FANG_RELIEF=0: no mountains
+    let mut game = Game::with_options(max_view, true, true, relief);
     let old_towns = tape::old_towns(settings); // (a session of the time when towns were a choice)
     if old_towns.is_some() {
         game.start_grid_towns();
@@ -1290,15 +1303,15 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     game.world.set_detail(detail);
     let look_on = match settings {
-        Some(s) => s.look && !(from_launcher && mode == settings::GameMode::Flight),
-        None => env_on("FANG_VK_LOOK"),
+        Some(s) => s.look,
+        None => settings::full("FANG_VK_LOOK", false),
     };
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
     }
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
-        game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
+        game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }
@@ -1309,18 +1322,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             game.onslaught.stress = n.min(5000);
         }
     }
-    if let Ok(v) = std::env::var("FANG_HORDE_LOD") {
-        if let Ok(n) = v.trim().parse::<u32>() {
-            game.onslaught.lod_dist = (n as f32) * 0.01; // game units within which the detailed body is used
-        }
-    }
-    if let Ok(v) = std::env::var("FANG_HORDE_NAIVE") {
-        game.onslaught.naive = v.trim() == "1";
-    }
     // with the far pass the chunks are not all there is to see: the view starts at 24 chunks (720 m), where the stand-in houses begin
     let default_view = match settings {
         Some(s) => s.view_distance,
-        None => if env_on("FANG_VK_FAR") { FAR_VIEW } else { DEFAULT_VIEW },
+        None => if settings::full("FANG_VK_FAR", false) { FAR_VIEW } else { DEFAULT_VIEW },
     };
     game.world.radius = default_view.max(world::R_MIN).min(game.world.rmax);
     if settings.is_none() {
@@ -1352,13 +1357,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if env_on("FANG_CIVIC") {
         game.world.seed.civic = true;
     }
-    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    let want_houses = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_HOUSES") };
-    if want_houses || game.world.seed.civic {
+    // the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
+    let before = from_launcher && mode != settings::GameMode::Flight;
+    if settings::full("FANG_HOUSES", before) || game.world.seed.civic {
         game.enable_houses();
     }
-    let want_cars = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_CARS") };
-    if want_cars {
+    if settings::full("FANG_CARS", before) {
         game.enable_cars();
     }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
@@ -1383,15 +1387,16 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
-    if env_on("FANG_SEA") && game.world.island != 0 {
+    // a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
+    if settings::full("FANG_SEA", false) && game.world.island != 0 {
         game.set_sea(true);
     }
-    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
-    // world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+    // the island's roads, and with them its rivers, organic towns and sites; FANG_ROADS=0: its rivers alone; FANG_RIVERS=0: neither. Made now,
+    // while the world loads (FANG_SURVIVAL changes nothing about them)
+    let rivers = settings::full("FANG_RIVERS", false);
+    if settings::full("FANG_ROADS", false) && !env_off("FANG_RIVERS") {
         game.set_roads(true);
-    } else if env_on("FANG_RIVERS") {
+    } else if rivers {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
@@ -1402,6 +1407,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         env_on("FANG_SURVIVAL")
     };
     if want_survival {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();
@@ -1441,6 +1447,8 @@ fn main() {
     }
     if launcher {
         run_launcher(width, height, explicit_size);
+    } else if windowed && env_on("FANG_ONLINE") {
+        run_online(width, height, explicit_size);
     } else if windowed {
         run_window(width, height, explicit_size);
     } else {
@@ -1525,7 +1533,10 @@ impl Timing {
 }
 
 fn run_offscreen(width: i32, height: i32) {
-    let mut gpu = match Gpu::new(width, height) {
+    let mut opts = GpuOptions::from_env();
+    opts.look = Some(settings::full("FANG_VK_LOOK", false));
+    opts.clouds = Some(settings::full("FANG_VK_CLOUDS", false));
+    let mut gpu = match Gpu::new_with(width, height, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan", e),
     };
@@ -1564,7 +1575,6 @@ fn run_offscreen(width: i32, height: i32) {
     };
     let pose = env_on("FANG_VK_POSE");
     let mut frame: i64 = 0;
-    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
     let mut timing_lines: Vec<String> = Vec::new();
     let mut sound = sound::Sound::new(None);
 
@@ -1596,7 +1606,6 @@ fn run_offscreen(width: i32, height: i32) {
             screen.map.toggle();
         }
         pointerdraw::aim(&mut game, &console);
-        trace_traffic(&game, frame as u64, trace_every);
         sound.frame(&game, input.dt);
         let filling = fill || frame <= prefill;
         if filling {
@@ -1792,40 +1801,6 @@ fn parse_script(v: &str) -> Vec<Segment> {
     out
 }
 
-// A key mask in decimal or as 0x...; 0 if unset or unreadable.
-fn env_mask(name: &str) -> u64 {
-    let v = match std::env::var(name) {
-        Ok(v) => v,
-        Err(_) => return 0,
-    };
-    let t = v.trim();
-    let mut m: u64 = 0;
-    if t.starts_with("0x") || t.starts_with("0X") {
-        for b in t.bytes().skip(2) {
-            let d = if b >= 48 && b <= 57 {
-                (b - 48) as u64
-            } else if b >= 97 && b <= 102 {
-                (b - 97 + 10) as u64
-            } else if b >= 65 && b <= 70 {
-                (b - 65 + 10) as u64
-            } else {
-                eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
-                return 0;
-            };
-            m = (m * 16 + d).min(MASK_LIMIT);
-        }
-    } else {
-        for b in t.bytes() {
-            if b < 48 || b > 57 {
-                eprintln!("worldvk: ignoring {}={} (not a number)", name, v);
-                return 0;
-            }
-            m = (m * 10 + ((b - 48) as u64)).min(MASK_LIMIT);
-        }
-    }
-    m
-}
-
 fn env_frames() -> Option<u64> {
     match std::env::var("FANG_VK_FRAMES") {
         Ok(v) => match v.trim().parse::<u64>() {
@@ -1941,34 +1916,37 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let fw = gpu.width();
     let fh = gpu.height();
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
-    game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
-    let mode = gpu.present_mode_name();
-    let short = match mode.split(' ').next() {
-        Some(m) => m.to_string(),
-        None => String::new(),
-    };
-    let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
-    x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
-    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
-    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
-    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
-    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
-    push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
-    if hud_hidden() {
-        rates.items.clear();
-    } else if gpu.look_on() && (!screen.debug || screen.map.open) {
-        rates.items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
+    let hidden = hud_hidden();
+    let clean_look = gpu.look_on() && (!screen.debug || screen.map.open);
+    if !hidden && !clean_look {
+        game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
+        let mode = gpu.present_mode_name();
+        let short = match mode.split(' ').next() {
+            Some(m) => m.to_string(),
+            None => String::new(),
+        };
+        let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
+        x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
+        x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
+        x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
+        x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
+        x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
+        push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
+    } else if !hidden && clean_look {
         screen.clean(gpu, game);
     }
     for it in rates.items.iter() {
         gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
     }
-    if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
+    if gpu.look_on() && !hidden && game.survival.is_none() {
         scene.day.draw_label(gpu);
     }
-    if !hud_hidden() {
+    if !hidden {
         let rich = gpu.look_on() && !screen.debug;
         pointerdraw::hud(gpu, game, &scene.camera, rich, scale);
+        if let Some(o) = &scene.online {
+            o.hud(gpu, game, &scene.camera, screen.map.open);
+        }
     }
     console.draw(gpu);
     if let Some((m, s)) = menu {
@@ -2067,7 +2045,7 @@ type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option
 fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
-    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false) };
+    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), reserve_blocks: Some(0) };
     let mut gpu = match Gpu::new_windowed_with(ww.max(64), wh.max(64), &target, true, true, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),
@@ -2078,6 +2056,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         script = parse_script(&v);
     }
     let capture_path = std::env::var("FANG_VK_CAPTURE").ok();
+    let mut to_type: Vec<char> = std::env::var("FANG_MENU_TYPE").unwrap_or_default().chars().rev().collect(); // as FANG_VK_TYPE, in the launcher
     let mut capture_fb = Framebuffer::new(1, 1);
     let mut max_view = DEFAULT_MAX_VIEW;
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
@@ -2127,7 +2106,11 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         let buttons = window.buttons() | seg.buttons;
         let (wx, wy) = window.cursor();
         let (fx, fy) = gpu.window_to_frame(wx, wy);
-        let act = m.update(keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
+        let mut typed = window.take_typed();
+        if let Some(c) = to_type.pop() {
+            typed.push(report::scripted(c));
+        }
+        let act = m.update(&typed, keys, buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
         let toggled = window.take_fullscreen_toggle();
         if toggled {
             settings.fullscreen = !window.fullscreen();
@@ -2263,6 +2246,11 @@ impl Shell {
         } else {
             // back to the launcher: the window stays open and shows the menu again
             self.window.set_capture(false);
+            // A --window session's sandbox defaults are not the launcher's: take the file's, which the menu has just saved.
+            // With saving off there is no file, and the values in memory stay.
+            if !self.settings.from_launcher && self.save_path.is_some() {
+                self.settings = settings::Settings::for_launcher(self.interactive);
+            }
             self.settings.from_launcher = true;
             self.open_launcher();
         }
@@ -2283,6 +2271,23 @@ fn run_launcher(width: i32, height: i32, explicit_size: bool) {
     let window = open_window(init_w, init_h, headless);
     let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
     shell.open_launcher();
+    run_shell(shell);
+}
+
+// FANG_ONLINE=1: straight into a shared world, without the launcher.
+fn run_online(width: i32, height: i32, explicit_size: bool) {
+    let headless = env_on("FANG_VK_HEADLESS");
+    let interactive = is_interactive(headless);
+    let mut settings = settings::Settings::for_online(interactive);
+    if explicit_size {
+        settings.width = width;
+        settings.height = height;
+    }
+    let (w, h) = settings.window_size();
+    let window = open_window(w, h, headless);
+    let save_path = settings::settings_path(interactive);
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    shell.open_session();
     run_shell(shell);
 }
 
@@ -2358,7 +2363,6 @@ fn open_session(
         Some(n) => 1000.0 / (n.max(1) as f64),
         None => 0.0,
     };
-    let held = env_mask("FANG_VK_KEYS");
     let mut script: Vec<Segment> = Vec::new();
     if let Ok(v) = std::env::var("FANG_VK_SCRIPT") {
         script = parse_script(&v);
@@ -2393,8 +2397,8 @@ fn open_session(
         true
     };
     let mut gpu_opts = settings.gpu_options();
-    if settings.from_launcher && settings.mode == settings::GameMode::Flight {
-        gpu_opts.look = Some(false);
+    if settings.shared() {
+        gpu_opts.look = Some(true); // its houses and trees are those of the richer look for everybody: they stop a walker
     }
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
     let mut gpu = match Gpu::new_windowed_with(init_w, init_h, &target, vsync, follow, gpu_opts) {
@@ -2405,7 +2409,10 @@ fn open_session(
     game.editor.sealed = play.is_some();
     game.mouse_sens = settings.mouse_sens();
     let mut scene = Scene::new(&game, Some(settings));
-    if settings.from_launcher && !settings.time_preset_value().is_empty() && gpu.look_on() && game.survival.is_none() {
+    if let Some(led) = &game.led {
+        scene.online = Some(online::Online::new(&mut settings.online, led.stamp));
+    }
+    if settings.from_launcher && !settings.time_preset_value().is_empty() && gpu.look_on() && game.survival.is_none() && game.led.is_none() {
         scene.day.set(settings.time_preset_value());
     }
     let mut capture_fb = Framebuffer::new(1, 1); // made at the frame's size when it is wanted
@@ -2439,7 +2446,6 @@ fn open_session(
         None => WARMUP_FRAMES,
     };
     let mut frame: u64 = 0;
-    let trace_every = env_number("FANG_TRAFFIC_TRACE").unwrap_or(0).max(0) as u64;
     let hist_after = match env_number("FANG_VK_HIST_AFTER") {
         Some(n) => n.max(0) as f64,
         None => 5.0,
@@ -2452,7 +2458,7 @@ fn open_session(
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
-    let mut record = if play.is_some() { None } else { report::recorder(&reports, &settings.line()) };
+    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line()) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2468,13 +2474,21 @@ fn open_session(
     pause_menu.open = false;
     let mut start_onslaught = settings.from_launcher && settings.mode == settings::GameMode::Onslaught;
     let mut console = console::Console::new();
-    console.start(&mut game, &mut scene.day, gpu.look_on());
+    if game.led.is_none() {
+        console.start(&mut game, &mut scene.day, gpu.look_on());
+    }
     let mut muted_buttons: u8 = 0; // the same after a report
     if settings.from_launcher && settings.mode == settings::GameMode::Airlift {
         console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
     }
     if env_on("FANG_MENU_LOG") {
-        eprintln!("worldvk: menu: session open {}", settings.summary());
+        eprintln!(
+            "worldvk: menu: session open {} cars={} houses={} relief={}",
+            settings.summary(),
+            if game.cars.is_some() { 1 } else { 0 },
+            if game.world.houses { 1 } else { 0 },
+            if game.world.relief { 1 } else { 0 }
+        );
     }
     let mut outcome = SessionOutcome::Quit;
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
@@ -2578,7 +2592,9 @@ fn open_session(
                 r.typed(&typed);
             }
         }
-        console.feed(&typed, &mut game, &mut scene.day, gpu.look_on());
+        if game.led.is_none() {
+            console.feed(&typed, &mut game, &mut scene.day, gpu.look_on()); // (the console changes the world, and a shared one is the server's)
+        }
         if console.take_menu() {
             want_menu_toggle = play.is_none(); // a tape has what the menu did
         }
@@ -2598,7 +2614,7 @@ fn open_session(
         muted &= win_keys;
         win_keys &= !muted;
         // with the map open, or survival's bag or a container, Escape closes it: it neither lets the mouse go nor leaves
-        let escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
+        let escape = (win_keys | seg.keys) & KEY_ESCAPE != 0;
         if (escape && !window_esc && !pause_menu.open && play.is_none()) || step.shut_window {
             if screen.map.open {
                 screen.map.toggle();
@@ -2616,7 +2632,7 @@ fn open_session(
         if window_esc {
             win_keys &= !KEY_ESCAPE;
         }
-        let raw_escape = (win_keys | held | seg.keys) & KEY_ESCAPE != 0;
+        let raw_escape = (win_keys | seg.keys) & KEY_ESCAPE != 0;
         if want_menu_toggle && menu_enabled && !console.open {
             if pause_menu.open {
                 pause_menu.open = false;
@@ -2628,9 +2644,9 @@ fn open_session(
             } else {
                 pause_menu.open = true;
                 window.set_capture(false);
-                settings.view_distance = game.world.radius;
+                settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
-                pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
+                pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
                     eprintln!("worldvk: menu: open {}", settings.summary());
                 }
@@ -2639,9 +2655,9 @@ fn open_session(
         if !pause_menu.open && menu_enabled && raw_escape && !swallow_esc && !window_esc {
             pause_menu.open = true;
             window.set_capture(false);
-            settings.view_distance = game.world.radius;
+            settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
-            pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
+            pause_menu.sync_keys(win_keys | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;
             if env_on("FANG_MENU_LOG") {
                 eprintln!("worldvk: menu: open (esc) {}", settings.summary());
@@ -2679,7 +2695,7 @@ fn open_session(
         if !console.open && !was_open {
             win_buttons |= pad.buttons;
         }
-        let mut mask = win_keys | held | seg.keys;
+        let mut mask = win_keys | seg.keys;
         if window_esc || swallow_esc {
             mask &= !KEY_ESCAPE;
         }
@@ -2708,7 +2724,7 @@ fn open_session(
         if pause_menu.open {
             let (wx, wy) = window.cursor();
             let (fx, fy) = gpu.window_to_frame(wx, wy);
-            let act = pause_menu.update(mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
+            let act = pause_menu.update("", mask, win_buttons | seg.buttons, fx, fy, dt, gpu.width(), gpu.height(), settings, save_path.as_deref());
             match act {
                 menu::MenuAction::Resume => {
                     pause_menu.open = false;
@@ -2742,9 +2758,10 @@ fn open_session(
             apply_game_settings(settings, &mut gpu, &mut game, &mut screen);
         }
         if play.is_none() {
-            step.paused = pause_menu.open;
+            step.paused = pause_menu.open && game.led.is_none(); // a shared world does not wait
         }
         let paused = step.paused;
+        let still = paused || (pause_menu.open && play.is_none());
         let out_of_time = match max_seconds {
             Some(sec) => run_start.elapsed().as_secs_f64() >= still_seconds + sec,
             None => false,
@@ -2778,7 +2795,7 @@ fn open_session(
             wwheel = 0;
         }
         let mut frame_keys = mask & !KEY_ESCAPE;
-        if paused {
+        if still {
             frame_keys = 0;
         }
         if start_onslaught && !paused {
@@ -2788,10 +2805,10 @@ fn open_session(
         let mut input = Input {
             keys: frame_keys,
             dt: if paused { 0.0 } else { dt },
-            buttons: if paused { 0 } else { win_buttons | seg.buttons },
-            dx: if paused { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
-            dy: if paused { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
-            wheel: if paused { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
+            buttons: if still { 0 } else { win_buttons | seg.buttons },
+            dx: if still { 0 } else { (wdx + seg.dx).max(-32768).min(32767) },
+            dy: if still { 0 } else { (wdy + seg.dy).max(-32768).min(32767) },
+            wheel: if still { 0 } else { (wwheel + seg.wheel).max(-128).min(127) },
         };
         if play.is_some() {
             input = step.input;
@@ -2816,10 +2833,20 @@ fn open_session(
         if !paused {
             game.pointer.console = console.open || screen.map.open;
             game.pointer.hold_right = step.hold_right;
-            input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
+            if game.led.is_none() {
+                input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
+            }
             seen = screen.map.for_game(&input);
+            if let Some(o) = scene.online.as_mut() {
+                o.hear(&mut game, &mut settings.online, save_path.as_deref(), input.dt);
+            }
             game.update(&seen);
-            console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
+            if let Some(o) = scene.online.as_mut() {
+                o.say(&mut game, input.dt);
+            }
+            if game.led.is_none() {
+                console.frame(frame + 1, &mut game, &mut scene.day, gpu.look_on());
+            }
             if console.map_toggle {
                 console.map_toggle = false;
                 screen.map.toggle();
@@ -2832,7 +2859,6 @@ fn open_session(
             scene.weather_step(&mut gpu, &game, input.dt);
         }
         let game_us = micros(t);
-        trace_traffic(&game, frame + 1, trace_every);
         sound.frame(&game, if paused { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least
         // one; the airfields the view can touch are placed here too, one step of a placement a frame (worldgen::airfield)

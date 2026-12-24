@@ -15,7 +15,10 @@ const SIZE = '1280x720';
 const STANDIN_VIEW = 24;
 const TRUTH_VIEW = 44;
 
-// name: [x, y, alt (game units, 3 cm), heading, pitch]. Default seed, FANG_RELIEF=1. Each place is framed so that it lies in the ring.
+// What the views of an island's mountains need besides (docs/design/mountains.md).
+const ISLE = { FANG_ISLAND: '1', FANG_RIVERS: '1', FANG_ROADS: '1', FANG_CIVIC: '1', FANG_HOUSES: '1' };
+
+// name: [x, y, alt (game units, 3 cm), heading, pitch, settings of its own]. Default seed, FANG_RELIEF=1. Each place is framed so that it lies in the ring.
 export const VIEWS = {
   'roads-low': [1627130, -262805, 3000, 297, -8],        // open country with roads
   'roads-mid': [1627130, -262805, 9000, 297, -10],
@@ -31,6 +34,9 @@ export const VIEWS = {
   'town-high': [1642010, -255223, 12000, 297, -12],
   'foot-mid': [1567000, -249000, 9000, 257, -8],         // a mountain's foot: the trees end and the slope begins in the ring
   'foot-high': [1567000, -249000, 12000, 257, -8],
+  'snow-lodge': [101000, 204000, 11500, 315, -3, ISLE],  // the ski lodge and the cable car over it
+  'snow-ridge': [91000, 150000, 13500, 310, -4, ISLE],   // the snow line across a ridge, bare and steep on one side
+  'snow-line': [48000, 176000, 13500, 90, -4, ISLE],     // ragged patches of it on easy ground
 };
 const QUICK = ['roads-mid', 'lakes-mid', 'town-mid'];
 
@@ -76,9 +82,9 @@ function wslPath(p) {
 async function render(view, settings, extra) {
   const env = {
     VK_ICD_FILENAMES: '/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', LD_LIBRARY_PATH: '/usr/lib/wsl/lib',
-    FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1', ...extra,
+    FANG_PLAIN: '1', FANG_RELIEF: '1', FANG_VK_FAR: '1', ...view[5], ...extra,
     // the measurement's own settings, which FANG_X=value cannot change
-    FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_FILL: '1', FANG_VK_TREES_RATE: '4000', ...settings, FANG_VK_START: view.join(','), FANG_VK_RANGE: String(FRAMES + 1),
+    FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_FILL: '1', FANG_VK_TREES_RATE: '4000', ...settings, FANG_VK_START: view.slice(0, 5).join(','), FANG_VK_RANGE: String(FRAMES + 1),
   };
   const bin = `${wslPath(ROOT)}/build/worldvk-rustc`;
   const args = ['-d', 'rattle', '-u', 'root', '--', 'env', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), bin];

@@ -160,7 +160,7 @@ text. `hear.sh play motor pickup drive`, `... 3000@1` for steady revs and load, 
 - **Cost:** 0.2% of a core for A, 0.7% for B (rustc build, 3000 rpm, 20 s rendered).
 - **What no number here says is whether either sounds good.**
 
-Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down, so its four gears go by in about a third of a second each.
+Found on the way, for step 3: the car reaches its top speed 1.4 s after the pedal goes down (now 1.7 s in a sedan, 1.2 s in a pickup), so its four gears go by in about a third of a second each.
 The sound follows, but it can only be hurried. A softer sound needs a slower car or fewer gears.
 
 The survival design's "Sound of the world" still plans the old `synth.rs`; it should use patches instead.
@@ -196,8 +196,8 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 - **A sound that is played once** is a patch with a line `once SECONDS`. Three blocks serve it: `envelope` (attack, hold, decay), `clock` (seconds since the start)
   and `chance` (a number drawn once for every time it is played, so that no two steps are the same). The game gives it a key and an age; the mixer starts it once, ends it by
   itself and never cuts it short unless the game takes it back. 48 voices at most, and it counts what found none.
-- **The patches:** `gun` (six weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
-  feral, player). `hear play gun shotgun takes DIR` renders four takes and fails on an end that is cut off, on silence and on full scale.
+- **The patches:** `gun` (seven weapons, outside and in a room), `step` (player, walker, feral; road, grass, wood, sand, mud, water), `door`, `blow`, `handling`, `voice` (walker,
+  feral, brute, player), `siren` (a police car) and `fire` (petrol that burns; its filters take controls only, so a sound cannot steer them). `hear play gun shotgun takes DIR` renders four takes and fails on an end that is cut off, on silence and on full scale.
 - **When they sound** is in `worldlib/src/survive_sounds.rs`, which only reads the game: `Survival::events`, the phase of the player's and the four nearest zombies' legs
   (a step falls where the foot lands), and a timer per zombie within 60 m for its moans. A voice follows its zombie and stops when that dies. At most four moan and four call out at once.
 - **Walls:** what is on the other side of a house wall is dull and at about half the loudness; through an open door or a window it is not.

@@ -1,0 +1,430 @@
+//! worldserver - the multiplayer server of Fang Survival (docs/design/multiplayer.md). So far players walk about on one island: it lets
+//! them in, finds them a spot, takes the steps of their figures, and tells everybody who is near where the others are.
+//!
+//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--steps N]
+//!     --listen  127.0.0.1:3020 if not given
+//!     --word    the invite word that a client has to know
+//!     --steps   ends after so many steps (30 a second), for the checks
+//!
+//! One thread, one loop, always the same length of step; a late step is caught up, at most five.
+
+#![targets("x86_64-linux")]
+
+mod dice;
+mod guest;
+mod island;
+
+use dice::Dice;
+use gate::digest::sha256;
+use guest::Guest;
+use island::{index_of, Asked, Island, Player};
+use std::env;
+use std::io;
+use std::net::TcpListener;
+use std::os::linux::getrandom;
+use std::process;
+use std::thread;
+use std::time::{Duration, Instant};
+use wire::ask::{self, Ask};
+use wire::tell::{Other, Own, Tell};
+use worldlib::walker::{self, Feet, Press};
+
+/// Goes up with every change of the messages.
+const PROTOCOL: u16 = 2;
+const SEED: &str = "dead-signal";
+const ISLAND: u32 = 333333;
+/// Others are told of within 1 km, in game units.
+const SEEN_FROM: u32 = 33333;
+
+const PLAYERS_MOST: usize = 32;
+/// Connections, with those that have not said who they are, in all and from one address.
+const LINES_MOST: usize = 96;
+const LINES_AN_ADDRESS: usize = 8;
+
+/// How many steps a line may be there without having been let in: pings alone keep no place.
+const HELLO_WITHIN: u32 = 300;
+
+/// A step in microseconds.
+const STEP: u64 = 33333;
+
+/// Why a client is not let in (Tell::No).
+const NO_VERSION: u8 = 1;
+const NO_WORD: u8 = 2;
+const NO_NAME: u8 = 3;
+const NO_ROOM: u8 = 4;
+/// And why one that was in is let go: the same player has come in on another line.
+const ELSEWHERE: u8 = 5;
+
+#[derive(Drop)]
+struct Options {
+    listen: String,
+    word: String,
+    steps: u64,
+}
+
+#[unconfined]
+fn options() -> Option<Options> {
+    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), steps: 0 };
+    let mut args = env::args();
+    let _ = args.next();
+    while let Some(name) = args.next() {
+        let value = args.next()?;
+        if name == "--listen" {
+            o.listen = value;
+        } else if name == "--word" {
+            o.word = value;
+        } else if name == "--steps" {
+            o.steps = value.parse::<u64>().ok()?;
+        } else {
+            return None;
+        }
+    }
+    Some(o)
+}
+
+/// Sixteen bytes that nobody can guess.
+#[unconfined]
+fn new_key() -> Vec<u8> {
+    let mut bytes = [0u8; 16];
+    while getrandom(&mut bytes, 0) != 16 {}
+    let mut key = Vec::new();
+    key.extend_from_slice(&bytes);
+    key
+}
+
+/// Whether a name can be shown: a text without control characters, and not only spaces.
+fn is_name(name: &[u8]) -> bool {
+    match std::str::from_utf8(name) {
+        Ok(text) => {
+            let mut seen = false;
+            for c in text.chars() {
+                if c.is_control() {
+                    return false;
+                }
+                if !c.is_whitespace() {
+                    seen = true;
+                }
+            }
+            seen
+        }
+        Err(_) => false,
+    }
+}
+
+/// The news that somebody is here. (No name is longer than wire's 24 bytes; one that were would be left out.)
+fn came(who: u16, name: &[u8]) -> Tell
+    ensures { specs.tell_short result }
+{
+    let mut n: Vec<u8> = Vec::new();
+    if name.len() <= 24 {
+        n.extend_from_slice(name);
+    }
+    Tell::Came { who, name: n }
+}
+
+/// Tells all guests who are in, but for the player of number `but`.
+fn news(guests: &mut Vec<Guest>, but: u16, t: &Tell)
+    requires { specs.tell_short t.now }
+{
+    for g in guests.iter_mut() {
+        if g.who != 0 && g.who != but {
+            g.tell(t);
+        }
+    }
+}
+
+/// The player whose key has this hash.
+fn known(players: &[Player], hash: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < players.len() {
+        if players[i].hash.as_slice() == hash {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// What a guest says first. True if it is let in.
+#[unconfined]
+fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &[u8], step: u32) -> bool {
+    let (protocol, world, key, name, said) = match a {
+        Ask::Hello { protocol, world, key, name, word } => (*protocol, *world, key, name, word),
+        Ask::Step { .. } => return false,
+    };
+    // whoever has no key gets one; the server keeps no more of it than its hash
+    let given = if key.len() == 16 { Vec::new() } else { new_key() };
+    let hash = if key.len() == 16 { sha256(key) } else if given.len() == 16 { sha256(&given) } else { return false };
+    let old = known(&isle.players, &hash);
+    let mut was_here = false;
+    let mut who = isle.free_number();
+    if let Some(i) = old {
+        if i < isle.players.len() {
+            was_here = isle.players[i].here;
+            who = isle.players[i].who;
+        }
+    }
+    let why = if protocol != PROTOCOL || world != isle.stamp {
+        NO_VERSION
+    } else if said.as_slice() != word {
+        NO_WORD
+    } else if !is_name(name) {
+        NO_NAME
+    } else if !was_here && isle.count() >= PLAYERS_MOST {
+        NO_ROOM
+    } else {
+        0
+    };
+    let mut seed = Vec::new();
+    seed.extend_from_slice(SEED.as_bytes());
+    if at >= guests.len() {
+        return false;
+    }
+    if why != 0 || who == 0 || given.len() > 16 || seed.len() > 32 {
+        guests[at].tell(&Tell::No { why });
+        return false;
+    }
+    // the newest line has the player: the one before it is let go
+    for g in guests.iter_mut() {
+        if g.who == who {
+            g.tell(&Tell::No { why: ELSEWHERE });
+            g.who = 0;
+            g.leaves = true;
+        }
+    }
+    match old {
+        Some(i) => {
+            if i < isle.players.len() {
+                isle.players[i].joins();
+                isle.players[i].name = name.clone();
+            }
+        }
+        None => isle.add(Player::new(who, hash, name.clone())),
+    }
+    if at >= guests.len() {
+        return false;
+    }
+    guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: 0 });
+    for p in isle.players.iter() {
+        if p.here && p.who != who && at < guests.len() {
+            guests[at].tell(&came(p.who, &p.name));
+        }
+    }
+    if !was_here {
+        news(guests, who, &came(who, name));
+    }
+    if at < guests.len() {
+        guests[at].who = who;
+    }
+    true
+}
+
+/// Everything that the guest at `at` has sent. False: hang up.
+#[unconfined]
+fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, word: &[u8], step: u32) -> bool {
+    if at >= guests.len() || !guests[at].hear() {
+        return false;
+    }
+    loop {
+        if at >= guests.len() || guests[at].leaves {
+            return false;
+        }
+        let bytes = match guests[at].next() {
+            guest::Next::Nothing => return true,
+            guest::Next::Bye => return false,
+            guest::Next::Message(bytes) => bytes,
+        };
+        let a = match ask::read(&bytes) {
+            Some(a) => a,
+            None => return false,
+        };
+        if at >= guests.len() {
+            return false;
+        }
+        if guests[at].who == 0 {
+            if !hello(guests, isle, at, &a, word, step) {
+                return false;
+            }
+            continue;
+        }
+        match a {
+            Ask::Step { seq, ahead, aside, held, yaw, pitch } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].ask(Asked { seq, press: Press { ahead, aside, held, yaw, pitch } });
+                    }
+                }
+            }
+            // nobody says hello twice
+            Ask::Hello { .. } => return false,
+        }
+    }
+}
+
+fn own(f: &Feet) -> Own {
+    Own { x: f.x, y: f.y, z: f.z, road: f.road, depth: f.depth, yaw: f.yaw, speed: f.speed, aside: f.aside, legs: f.legs, state: f.state }
+}
+
+/// Everybody that the player at `at` can see.
+#[unconfined]
+fn others(players: &[Player], at: usize) -> Vec<Other>
+    requires { at < length players.now }
+    ensures { length result ≤ 63 }
+{
+    let mut out: Vec<Other> = Vec::new();
+    let mut i = 0;
+    while i < players.len() {
+        let p = &players[i];
+        if i != at && p.here && p.placed && out.len() < 63 && p.feet.within(&players[at].feet, SEEN_FROM) {
+            let s = p.feet.seen();
+            out.push(Other { who: p.who, x: s.x, y: s.y, z: s.z, yaw: s.yaw, speed: s.speed, aside: s.aside, state: s.state });
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Tells every guest how things stand.
+#[unconfined]
+fn report(guests: &mut Vec<Guest>, isle: &Island, step: u32) {
+    for g in guests.iter_mut() {
+        if g.who == 0 || g.behind {
+            continue;
+        }
+        if let Some(i) = index_of(&isle.players, g.who) {
+            if i < isle.players.len() && isle.players[i].placed {
+                let p = &isle.players[i];
+                g.tell(&Tell::Now { step, answered: p.answered, waiting: p.waits(), own: own(&p.feet), others: others(&isle.players, i) });
+            }
+        }
+    }
+}
+
+/// How many lines there are from this address. A proxy's own address is no client's, so only what it says of the client counts.
+fn lines_from(guests: &[Guest], from: &[u8]) -> usize {
+    let mut n = 0usize;
+    for g in guests {
+        if from.len() > 0 && g.line.from() == from && n < LINES_MOST {
+            n += 1;
+        }
+    }
+    n
+}
+
+#[unconfined]
+fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, dice: &mut Dice, word: &[u8], step: u32) {
+    let mut new = 0;
+    while new < 16 && guests.len() < LINES_MOST {
+        match listener.accept() {
+            Ok((socket, _)) => {
+                if socket.set_nonblocking(true).is_ok() && socket.set_nodelay(true).is_ok() {
+                    guests.push(Guest::new(socket));
+                }
+            }
+            Err(_) => break,
+        }
+        new += 1;
+    }
+    let mut at = 0;
+    while at < guests.len() {
+        let was_open = guests[at].line.is_open();
+        let mut stays = listen(guests, isle, at, word, step);
+        if at < guests.len() {
+            if !was_open && guests[at].line.is_open() && lines_from(guests, guests[at].line.from()) > LINES_AN_ADDRESS {
+                stays = false;
+            }
+            if guests[at].who == 0 {
+                if guests[at].waited >= HELLO_WITHIN {
+                    stays = false;
+                } else {
+                    guests[at].waited += 1;
+                }
+            }
+            if !stays {
+                guests[at].leaves = true;
+            }
+        }
+        at += 1;
+    }
+    let gone = isle.step(dice);
+    for &who in gone.iter() {
+        news(guests, who, &Tell::Left { who });
+    }
+    if step % 2 == 0 {
+        report(guests, isle, step);
+    }
+    for g in guests.iter_mut() {
+        if !g.send() {
+            g.leaves = true;
+        }
+    }
+    // the lines that go: their players' figures stand on for a while
+    let mut at = 0;
+    while at < guests.len() {
+        if !guests[at].leaves {
+            at += 1;
+            continue;
+        }
+        let line = guests.swap_remove(at);
+        if line.who != 0 {
+            if let Some(i) = index_of(&isle.players, line.who) {
+                if i < isle.players.len() {
+                    isle.players[i].alone = 1;
+                }
+            }
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let o = match options() {
+        Some(o) => o,
+        None => {
+            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--steps N]");
+            process::exit(2);
+        }
+    };
+    let listener = TcpListener::bind(o.listen.as_str())?;
+    listener.set_nonblocking(true)?;
+    let from = Instant::now();
+    let mut isle = Island::new(SEED);
+    let mut bytes = [0u8; 8];
+    let _ = getrandom(&mut bytes, 0);
+    let mut dice = Dice::new(u64::from_le_bytes(bytes));
+    println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.stamp, from.elapsed().as_millis(), o.listen);
+    let mut guests: Vec<Guest> = Vec::new();
+    let mut step: u32 = 0;
+    let mut done: u64 = 0;
+    let mut worst: u64 = 0;
+    let mut spent: u64 = 0;
+    let mut due = Instant::now();
+    loop {
+        let start = Instant::now();
+        one_step(&listener, &mut guests, &mut isle, &mut dice, o.word.as_bytes(), step);
+        step = step.wrapping_add(1);
+        done = done.wrapping_add(1);
+        let took = (start.elapsed().as_micros() % 1000000000) as u64;
+        worst = worst.max(took);
+        spent = spent.saturating_add(took);
+        if done % 1800 == 0 {
+            println!("step {}: {} lines, {} players, {} chunks, mean {} us, worst {} us", done, guests.len(), isle.count(), isle.chunks(), spent / 1800, worst);
+            worst = 0;
+            spent = 0;
+        }
+        if o.steps != 0 && done >= o.steps {
+            return Ok(());
+        }
+        // (time that has gone by for more than five steps is let go)
+        due += Duration::from_micros(STEP);
+        let now = Instant::now();
+        let late = now.duration_since(due);
+        if late > Duration::from_micros(STEP * 5) {
+            due = now;
+        }
+        let ahead = due.duration_since(now);
+        if ahead > Duration::from_micros(0) {
+            thread::sleep(ahead);
+        }
+    }
+}

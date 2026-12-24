@@ -1,4 +1,4 @@
-// farforest - trees beyond the chunks: where the stand-ins of the distant forest stand (worldvk's FANG_VK_TREES=1, drawn as instances of one
+// farforest - trees beyond the chunks: where the stand-ins of the distant forest stand (worldvk's FANG_VK_FAR, drawn as instances of one
 // small shape on top of the far terrain). No drawing and no Vulkan in here, and no clock: a tile's trees are a pure function of the seed, the
 // tile, the thinning band it is built for and the far map it stands on.
 //
@@ -701,6 +701,13 @@ impl TileGround {
             for m in 0..net.lots.len() {
                 if lot_near(&net.lots[m], ox, oy, x1, y1, 1000.0) {
                     g.add_pad(lot_pad(&net.lots[m]));
+                }
+            }
+            if let Some(lift) = &net.lift {
+                for p in lift.pads() {
+                    if p[0] > ox - 1000.0 && p[0] < x1 + 1000.0 && p[1] > oy - 1000.0 && p[1] < y1 + 1000.0 {
+                        g.add_pad(p);
+                    }
                 }
             }
         }

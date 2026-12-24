@@ -19,7 +19,7 @@ flock 9
 tmp=$(mktemp /tmp/fang-timing-log.XXXXXX)
 trap 'cp "$tmp" "build/timing-$n.log"; rm -f "$tmp"' EXIT
 load0=$(cut -d' ' -f1 /proc/loadavg)
-BIN=${BIN:-build/worldvk-rustc} bash tools/run-worldvk.sh --gpu --headless FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_AUTOPILOT=circuit \
+BIN=${BIN:-build/worldvk-rustc} bash tools/run-worldvk.sh --gpu --headless FANG_PLAIN=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_AUTOPILOT=circuit \
   FANG_FLIGHT_CAM=chase FANG_VK_START=1595953,-212432,280,272,3 FANG_VK_SIZE=1280x720 FANG_VK_VSYNC=0 FANG_VK_MSAA=4 FANG_VK_TIMING=1 \
   FANG_VK_SLOW_MS=50 FANG_VK_STILL_SECONDS=4 FANG_VK_SECONDS=${SECS:-50} "$@" > "$tmp" 2>&1
 echo "flight-timing: $(nproc) processors, load average $load0 before and $(cut -d' ' -f1 /proc/loadavg) after" >> "$tmp"

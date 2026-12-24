@@ -1,7 +1,7 @@
 // shapes - small low-poly solids added to a fang Batch. Coordinates are game units local to the chunk: x and y on the ground,
 // h up; SCALE turns them into fang units (Fang X = game x, Fang Y = height, Fang Z = game y).
 
-use fang::batch::Batch;
+use fang::batch::{grain_along, Batch, GRAIN_NONE, MAT_CONCRETE, MAT_INDOOR, MAT_LIT, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::hash::hash_int;
@@ -32,13 +32,32 @@ pub fn quad_out(b: &mut Batch, a: u32, c: u32, d: u32, e: u32, inside: Vec3, col
     tri_out(b, a, d, e, inside, col);
 }
 
+// The grain of a level quad of boards or indoor tiles: along its longer side, so that they follow the thing they are on however it is turned.
+fn grain_of(b: &Batch, p0: Vec3, p1: Vec3, p2: Vec3) -> u8 {
+    let mat = b.mat & !MAT_LIT;
+    if b.grain != GRAIN_NONE || (mat & !MAT_INDOOR != MAT_WOOD && mat != MAT_CONCRETE | MAT_INDOOR) {
+        return b.grain;
+    }
+    let u = p1 - p0;
+    let v = p2 - p1;
+    if u.y.abs() > 0.02 * (u.x.abs() + u.z.abs()) || v.y.abs() > 0.02 * (v.x.abs() + v.z.abs()) {
+        return GRAIN_NONE;
+    }
+    // (a square one: along its first side, whatever rounding says)
+    let along = if v.length() > u.length() * 1.01 { v } else { u };
+    grain_along(along.x, along.z)
+}
+
 // A quad from four points.
 pub fn quad_pts(b: &mut Batch, p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, inside: Vec3, col: Color) {
     let a = b.add_vertex(p0);
     let c = b.add_vertex(p1);
     let d = b.add_vertex(p2);
     let e = b.add_vertex(p3);
+    let was = b.grain;
+    b.grain = grain_of(b, p0, p1, p2);
     quad_out(b, a, c, d, e, inside, col);
+    b.grain = was;
 }
 
 pub fn tri_pts(b: &mut Batch, p0: Vec3, p1: Vec3, p2: Vec3, inside: Vec3, col: Color) {

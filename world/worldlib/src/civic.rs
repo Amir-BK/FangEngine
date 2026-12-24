@@ -4,13 +4,14 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
-use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
+use worldgen::furnish::{Piece, ARMCHAIR, BED, BOOKSHELF, CHAIR, PLANT, RUG, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 use crate::barn;
 use crate::doors::FRONT_HALF;
 use crate::flats;
 use crate::gfx::Pal;
+use crate::lodge;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
 use crate::premises;
 use crate::shapes::{disc, link, quad_pts};
@@ -27,6 +28,9 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
     }
     if barn::is(s.civic) {
         return barn::spec(s);
+    }
+    if lodge::is(s.civic) {
+        return lodge::spec(s);
     }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
@@ -55,6 +59,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
         FLATS => flats::wall_colour(pal, s),
         worldgen::civic::BARN => barn::wall_colour(pal, s),
+        worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -72,6 +77,9 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     }
     if barn::is(s.civic) {
         return barn::plan(s);
+    }
+    if lodge::is(s.civic) {
+        return lodge::plan(s);
     }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
@@ -177,7 +185,21 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
             add(out, BED, x(56.0), y(f), 34.0, 17.0, 19.0, 1);
         }
     } else {
-        add(out, WARDROBE, x(48.0), y(19.0), 23.0, 11.0, 62.0, turn);
+        if s.civic == POLICE {
+            // files along the wall; upstairs, to the front, the guard sleeps
+            add(out, BOOKSHELF, x(114.0), y(15.0), 24.0, 7.0, 56.0, turn);
+            add(out, PLANT, x(20.0), y(20.0), 7.0, 7.0, 30.0, turn);
+            if floor > 0 && !rear {
+                add(out, WARDROBE, x(62.0), y(19.0), 23.0, 11.0, 62.0, turn);
+                for a in [40.0, 100.0] {
+                    add(out, BED, x(a), y(110.0), 17.0, 34.0, 19.0, turn);
+                }
+                return;
+            }
+            add(out, ARMCHAIR, x(30.0), y(62.0), 15.0, 14.0, 28.0, turn);
+            out.push(Piece { kind: RUG, floor: floor, room: room, x: x(88.0), y: y(104.0), hx: 46.0, hy: 32.0, base: 0.0, height: 1.0, turn: turn, blocks: false, house: seed, tint: mix(seed, 77 + room as u32), state: 0 });
+        }
+        add(out, WARDROBE, x(if s.civic == POLICE { 62.0 } else { 48.0 }), y(19.0), 23.0, 11.0, 62.0, turn);
         let lab = s.civic == LAB || s.civic == POWER || s.civic == NUCLEAR;
         add(out, if lab { COUNTER } else { DESK }, x(85.0), y(99.0), 40.0, 13.0, 26.0, turn);
         if lab {
@@ -199,6 +221,10 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
     }
     if barn::is(s.civic) {
         barn::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
+    if lodge::is(s.civic) {
+        lodge::closed(b, fr, pal, s, near, ajar);
         return;
     }
     let p = plan(s);
@@ -326,6 +352,10 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     }
     if barn::is(s.civic) {
         barn::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if lodge::is(s.civic) {
+        lodge::exterior(b, fr, pal, s, near);
         return;
     }
     let paint = match s.civic {

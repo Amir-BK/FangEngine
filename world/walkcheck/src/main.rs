@@ -5,6 +5,7 @@
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
+//   walkcheck lodge      only the ski lodge and the dead cable car behind it (skilift.rs)
 //   walkcheck list       the houses taken
 //   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
@@ -13,18 +14,21 @@
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
 mod sites;
+mod skilift;
 
 use fang::batch::Batch;
-use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_F, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
-use worldgen::civic::{DINER, FLATS, FUEL, SHOP};
+use worldgen::civic::{DINER, FLATS, FUEL, LODGE, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
+use worldlib::cars::Cars;
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
 use worldlib::flats;
 use worldlib::premises;
 use worldlib::housewalk::{self, DOOR_MIN, GROUND_UP, INNER_T, OUTER_T};
 use worldlib::obstacle::KIND_CAR;
+use worldlib::onslaught;
 use worldlib::town::HouseSpec;
 use worldlib::world::World;
 
@@ -855,6 +859,9 @@ fn check_balconies(rep: &mut Report, p: &Pick) {
 
 // The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
 fn game_for(p: &Pick) -> Game {
+    if p.spec.civic == LODGE {
+        return skilift::game(rich_for(p));
+    }
     let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
     if rich_for(p) {
         g.world.set_rich(true);
@@ -1303,6 +1310,292 @@ fn check_zombies(rep: &mut Report, p: &Pick) {
     rep.line(floating == 0, &format!("no zombie floating ({})", floating));
 }
 
+// What a brute with its feet at `zombie` takes off a player whose feet are at `player`, in a second and a half. None: it could
+// not be put there.
+fn blows(g: &mut Game, zombie: (f64, f64, f64), player: (f64, f64, f64)) -> Option<f32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0; // none but ours
+    g.onslaught.update(DT, true, &g.world, player.0, player.1, player.2);
+    if !g.onslaught.put_zombie(&g.world, onslaught::BRUTE, zombie.0, zombie.1, zombie.2) {
+        return None;
+    }
+    for _i in 0..90 {
+        g.onslaught.update(DT, false, &g.world, player.0, player.1, player.2);
+    }
+    Some(100.0 - g.onslaught.hp)
+}
+
+// The same through the game, for a player who sits in something: the zombie `off` units from it, on the ground.
+fn blows_seated(g: &mut Game, off: (f64, f64)) -> Option<f32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.update_horde(&input(KEY_O));
+    let (x, y) = (g.ch.x + off.0, g.ch.y + off.1);
+    let z = g.world.footing(x, y);
+    if !g.onslaught.put_zombie(&g.world, onslaught::BRUTE, x, y, z) {
+        return None;
+    }
+    for _i in 0..90 {
+        g.update_horde(&input(0));
+    }
+    Some(100.0 - g.onslaught.hp)
+}
+
+// What the automatic weapon does in a second to walkers with their feet at `zombies`, the player's feet at `player`: the kills, and
+// where its shots ended. None: they could not be put there.
+fn shots(g: &mut Game, weapon: usize, zombies: &[(f64, f64, f64)], player: (f64, f64, f64)) -> Option<(i32, Vec<(f64, f64)>)> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.onslaught.update(DT, true, &g.world, player.0, player.1, player.2);
+    g.onslaught.weapon = weapon;
+    for i in 0..zombies.len() {
+        if !g.onslaught.put_zombie(&g.world, onslaught::WALKER, zombies[i].0, zombies[i].1, zombies[i].2) {
+            return None;
+        }
+    }
+    let mut ends = Vec::new();
+    for _i in 0..60 {
+        g.onslaught.tracers.clear();
+        g.onslaught.update(DT, false, &g.world, player.0, player.1, player.2);
+        for k in 0..g.onslaught.tracers.len() {
+            ends.push((g.onslaught.tracers[k].bx, g.onslaught.tracers[k].by));
+        }
+    }
+    Some((g.onslaught.kills, ends))
+}
+
+// The same through the game, for a player who sits in something: the kills.
+fn shots_seated(g: &mut Game, off: (f64, f64)) -> Option<i32> {
+    g.onslaught.stop();
+    g.onslaught.horde_cap = 0;
+    g.update_horde(&input(KEY_O));
+    let (x, y) = (g.ch.x + off.0, g.ch.y + off.1);
+    let z = g.world.footing(x, y);
+    if !g.onslaught.put_zombie(&g.world, onslaught::WALKER, x, y, z) {
+        return None;
+    }
+    for _i in 0..60 {
+        g.update_horde(&input(0));
+    }
+    Some(g.onslaught.kills)
+}
+
+// (kills, shots) of a run of shots(); (-1, 0) if there was none.
+fn tally_shots(s: &Option<(i32, Vec<(f64, f64)>)>) -> (i32, usize) {
+    match s {
+        Some((kills, ends)) => (*kills, ends.len()),
+        None => (-1, 0),
+    }
+}
+
+fn hurts(d: Option<f32>) -> bool {
+    match d {
+        Some(v) => v > 0.0,
+        None => false,
+    }
+}
+
+fn harmless(d: Option<f32>) -> bool {
+    match d {
+        Some(v) => v == 0.0,
+        None => false,
+    }
+}
+
+// A place along the outer wall at a0 of the ground floor with no window or door near it.
+fn blind_spot(geo: &Geo) -> Option<f64> {
+    let mut f = geo.f0 + 30.0;
+    while f < geo.f1 - 30.0 {
+        let mut clear = true;
+        for n in 0..geo.plan.floors[0].openings.len() {
+            let o = geo.plan.floors[0].openings[n];
+            if !o.along_i && o.at <= 0.01 && f > geo.f(o.from) - 30.0 && f < geo.f(o.to) + 30.0 {
+                clear = false;
+            }
+        }
+        if clear {
+            return Some(f);
+        }
+        f += 4.0;
+    }
+    None
+}
+
+// A place of the ground floor, away from the stair, where a brute stands without being pushed aside.
+fn free_spot(g: &Game, geo: &Geo) -> Option<(f64, f64)> {
+    let mut scratch = Vec::new();
+    let mut a = geo.a0 + 30.0;
+    while a < geo.a1 - 30.0 {
+        let mut f = geo.f0 + 30.0;
+        while f < geo.f1 - 30.0 {
+            let by_stair = match geo.stair() {
+                Some((r, _up)) => r.has(a, f, 50.0),
+                None => false,
+            };
+            let (mut x, mut y) = housewalk::to_world(&geo.spec, a, f);
+            if !by_stair && !g.world.collide_circle(&mut x, &mut y, 15.0, geo.floor_z(0), &mut scratch) {
+                return Some((a, f));
+            }
+            f += 4.0;
+        }
+        a += 4.0;
+    }
+    None
+}
+
+// A zombie's blow needs the same level and nothing in between; a shot of the automatic weapon needs nothing in between.
+fn check_blows(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let door = front_door(&geo);
+    let street = door_point(&geo, &door, 150.0);
+    put(&mut g, &geo, street.0, street.1);
+    let mut t = Tally::new();
+    let mut waited = 0;
+    while is_open(&g, &p.spec).is_none() && waited < 300 {
+        frame(&mut g, &input(0), &mut t);
+        waited += 1;
+    }
+    println!("-- blows round a house of {} storeys", geo.spec.storeys);
+    let f = match blind_spot(&geo) {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a stretch of outer wall without an opening");
+            return;
+        }
+    };
+    let at = |a: f64, f: f64, z: f64| {
+        let (x, y) = housewalk::to_world(&geo.spec, a, f);
+        (x, y, z)
+    };
+    let inside = at(geo.a0 + OUTER_T + 12.0, f, geo.floor_z(0));
+    let mut outside = at(geo.a0 - 17.0, f, 0.0);
+    outside.2 = g.world.footing(outside.0, outside.1);
+    let through = blows(&mut g, outside, inside);
+    rep.line(harmless(through), &format!("none through an outer wall ({:?})", through));
+    let (sa, sf) = match free_spot(&g, &geo) {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a free place on the ground floor");
+            return;
+        }
+    };
+    let above = at(sa + 6.0, sf, geo.floor_z(1));
+    let below = at(sa, sf, geo.floor_z(0));
+    let under = blows(&mut g, below, above);
+    rep.line(harmless(under), &format!("none from the floor below ({:?})", under));
+    let mut open = at(street.0, street.1, 0.0);
+    open.2 = g.world.footing(open.0, open.1);
+    let mut near = at(street.0 - (OUTER_T + 29.0), street.1, 0.0);
+    near.2 = g.world.footing(near.0, near.1);
+    let beside = blows(&mut g, near, open);
+    rep.line(hurts(beside), &format!("the same zombie beside the player in the open hurts ({:?})", beside));
+    let within = door_point(&geo, &door, -14.0);
+    let without = door_point(&geo, &door, 22.0);
+    let player = at(within.0, within.1, geo.floor_z(0));
+    let mut zombie = at(without.0, without.1, 0.0);
+    zombie.2 = g.world.footing(zombie.0, zombie.1);
+    let doorway = blows(&mut g, zombie, player);
+    rep.line(hurts(doorway), &format!("through the open front door it hurts ({:?})", doorway));
+    // the shots
+    let s = tally_shots(&shots(&mut g, 0, &[inside], outside));
+    rep.line(s == (0, 0), &format!("no shot through an outer wall (kills, shots: {:?})", s));
+    let s = tally_shots(&shots(&mut g, 0, &[below], above));
+    rep.line(s == (0, 0), &format!("no shot through a floor ({:?})", s));
+    let s = tally_shots(&shots(&mut g, 0, &[near], open));
+    rep.line(s.0 == 1, &format!("a zombie in the open is shot ({:?})", s));
+    let step = door_point(&geo, &door, 100.0);
+    let mut caller = at(step.0, step.1, 0.0);
+    caller.2 = g.world.footing(caller.0, caller.1);
+    let s = tally_shots(&shots(&mut g, 0, &[caller], player));
+    rep.line(s.0 == 1, &format!("a zombie is shot through the open front door ({:?})", s));
+    // the player outside the wall, a zombie behind it, and one in the open that is farther away
+    let mut stand = at(geo.a0 - 60.0, f, 0.0);
+    stand.2 = g.world.footing(stand.0, stand.1);
+    let ways: [(f64, f64); 8] = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (-0.7, -0.7), (0.7, -0.7)];
+    let mut found = None;
+    let mut scratch = Vec::new();
+    for k in 0..ways.len() {
+        let (x, y) = (stand.0 + 150.0 * ways[k].0, stand.1 + 150.0 * ways[k].1);
+        let z = g.world.footing(x, y);
+        if found.is_none() && g.world.sight_blocked([stand.0, stand.1, stand.2 + 42.0], [x, y, z + 42.0], &mut scratch).is_none() {
+            found = Some((k, (x, y, z)));
+        }
+    }
+    let (way, seen) = match found {
+        Some(v) => v,
+        None => {
+            rep.line(false, "a place in the open beside the house");
+            return;
+        }
+    };
+    let r = shots(&mut g, 0, &[inside, seen], stand);
+    let mut astray = 0;
+    if let Some((_kills, ends)) = &r {
+        for k in 0..ends.len() {
+            let (dx, dy) = (ends[k].0 - seen.0, ends[k].1 - seen.1);
+            if dx * dx + dy * dy > 90.0 * 90.0 {
+                astray += 1;
+            }
+        }
+    }
+    let s = tally_shots(&r);
+    rep.line(s.0 == 1 && astray == 0, &format!("the one in sight is shot, not a nearer one behind the wall ({:?}, {} astray)", s, astray));
+    // the rifle goes through two
+    let mut front = at(geo.a0 - 25.0, f, 0.0);
+    front.2 = g.world.footing(front.0, front.1);
+    let s = tally_shots(&shots(&mut g, 2, &[front, inside], stand));
+    rep.line(s.0 == 1, &format!("the rifle does not go on through the wall ({:?})", s));
+    let mut first = (stand.0 + 90.0 * ways[way].0, stand.1 + 90.0 * ways[way].1, 0.0);
+    first.2 = g.world.footing(first.0, first.1);
+    let s = tally_shots(&shots(&mut g, 2, &[first, seen], stand));
+    rep.line(s == (2, 2), &format!("in the open two shots of it kill both ({:?})", s));
+    // in a car, which is no cover to its driver
+    g.enable_cars();
+    for _i in 0..200 {
+        frame(&mut g, &input(0), &mut t);
+    }
+    let by = Cars::nearest_door(&mut g.world, g.ch.x, g.ch.y, 2);
+    if let Some((x, y, yaw)) = by {
+        g.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
+        g.ch.place(x, y, yaw);
+        g.ch.z = g.world.footing(x, y);
+        g.boom = Boom::new(yaw);
+        for _i in 0..200 {
+            frame(&mut g, &input(0), &mut t);
+        }
+        g.update(&input(KEY_F));
+        g.update(&input(0));
+    }
+    let seated = if g.driving() {
+        // on the side of the door the figure got in by
+        let (dx, dy) = match by {
+            Some((x, y, _yaw)) => (x - g.ch.x, y - g.ch.y),
+            None => (0.0, 0.0),
+        };
+        let d = (dx * dx + dy * dy).sqrt().max(1.0);
+        let hurt = blows_seated(&mut g, (dx / d * 45.0, dy / d * 45.0));
+        (hurt, shots_seated(&mut g, (dx / d * 100.0, dy / d * 100.0)))
+    } else {
+        (None, None)
+    };
+    rep.line(hurts(seated.0), &format!("a driver is still hurt ({:?})", seated.0));
+    rep.line(seated.1 == Some(1), &format!("a driver still shoots ({:?})", seated.1));
+    // and in the aeroplane that stands, whose middle is well above the ground
+    let mut g = new_game(false, true);
+    g.go_to_airfield();
+    for _i in 0..300 {
+        g.update(&input(0));
+    }
+    g.update(&input(KEY_F));
+    g.update(&input(0));
+    let aboard = g.aboard();
+    let pilot = if aboard { blows_seated(&mut g, (45.0, 0.0)) } else { None };
+    let kills = if aboard { shots_seated(&mut g, (100.0, 0.0)) } else { None };
+    rep.line(kills == Some(1), &format!("a pilot on the ground still shoots ({:?})", kills));
+    rep.line(hurts(pilot), &format!("a pilot on the ground is still hurt ({:?})", pilot));
+}
+
 // The parked cars in the collision round the spawn, and all obstacles there.
 fn car_boxes(houses: bool) -> (usize, usize) {
     let mut g = new_game(false, houses);
@@ -1467,6 +1760,12 @@ fn run_checks() -> bool {
             }
         }
     }
+    for n in 0..picks.len() {
+        if picks[n].spec.storeys == 2 {
+            check_blows(&mut rep, &picks[n]);
+            break;
+        }
+    }
     let mut premises: Vec<Pick> = Vec::new();
     pick_premises(&mut premises);
     rep.line(premises.len() == 8, &format!("a shop, a diner, a petrol station and a block of flats found in grid and in organic towns ({} of 8)", premises.len()));
@@ -1485,6 +1784,7 @@ fn run_checks() -> bool {
     let (cars_on, all_on) = car_boxes(true);
     rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
     sites::run(&mut rep);
+    skilift::run(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {
@@ -1928,6 +2228,14 @@ fn main() {
         }
         let mut rep = Report { fails: 0 };
         sites::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "lodge" {
+        let mut rep = Report { fails: 0 };
+        skilift::run(&mut rep);
         if rep.fails > 0 {
             std::process::exit(1);
         }

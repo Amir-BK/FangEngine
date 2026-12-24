@@ -6,6 +6,7 @@
 // The block is in the look's set (look.glsl).
 
 const int LK_LAMPS = 48;
+const int LK_STARS = 64;
 
 layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 sun;       // xyz: towards the sun (below the horizon at night), w: how much it is night (0 to 1)
@@ -18,10 +19,14 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 amb_side;  // rgb, w: the moon
     vec4 amb_below; // rgb, w: number of lamps below
     vec4 car;       // xyz: the middle of the car being driven (renderer units), w: its headlamps on
-    vec4 car_dir;   // xyz: the way it faces, w: half its length
+    vec4 car_dir;   // xyz: the way it faces, w: half its length; 0: not a car but a
+                    // torch in somebody's hand, at `car` and shining along this
     vec4 air;       // the weather (weather.glsl): how wet things are, how much snow lies, how much rain falls, clouds beyond a fair day's
-    vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height; w unused
+    vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height (always set); w unused
+    vec4 who;       // xyz: the player (renderer units), w: so wide round there the scenery before the player is thinned out; 0: not
     vec4 lamp[LK_LAMPS]; // xyz: place (renderer units), w: strength, below zero for a porch lamp
+    vec4 heaven;    // x: how much the moon's lit side faces us (-1 new, 1 full), y: its light (0 to 1), zw: cosine and sine of the stars' turn
+    vec4 star[LK_STARS]; // the brightest stars. xyz: towards one, w: its brightness (0 to 1), plus 2 for a red one, 4 for a blue one
 } day;
 
 vec3 lk_sun(vec3 l) {
@@ -36,22 +41,48 @@ vec3 lk_ambient(vec3 n) {
 vec3 lk_room(vec3 n) {
     float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
     float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
-    return mix(vec3(1.00, 0.94, 0.85), vec3(0.165, 0.165, 0.22), day.sun.w) * k;
+    // the power is out (windows below zero): what gets in at the windows does not get far
+    bool dead = day.glow.w < 0.0;
+    vec3 bright = dead ? vec3(0.135, 0.142, 0.165) : vec3(1.00, 0.94, 0.85);
+    vec3 dark = dead ? vec3(0.015, 0.016, 0.027) : vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0);
+    return mix(bright, dark, day.sun.w) * k;
+}
+
+// The length of a way through the air as the air at the ground would have it: `y` is how steeply it goes up from the eye.
+float lk_air_path(float y, float dist) {
+    float k = clamp(y * dist / 430.0, -60.0, 60.0);
+    float mean = abs(k) < 1.0e-3 ? 1.0 : (1.0 - exp(-k)) / k;
+    return dist * min(exp(-max(day.haze.z, 0.0) / 430.0) * mean, 1.0);
 }
 
 vec3 lk_sky(vec3 ray, vec3 l) {
     float y = max(ray.y, 0.0);
-    vec3 col = mix(day.horizon.rgb, day.zenith.rgb, 1.0 - exp(-3.2 * y));
+    // from high up there is less air overhead: a deeper blue, and the pale band lies closer to the horizon
+    float up = 1.0 - exp(-max(day.haze.z, 0.0) / 1800.0);
+    vec3 col = mix(day.horizon.rgb, day.zenith.rgb * (1.0 - 0.45 * up), 1.0 - exp(-(3.2 + 3.0 * up) * y));
     float hz = exp(-5.0 * y);
     float d = max(dot(ray, day.sun.xyz), 0.0);
-    col += day.glow.rgb * (0.10 * pow(d, 6.0) * hz + 0.07 * pow(d, 32.0));
+    // haze sends most light on nearly the way it came: a wide glow low down round the sun, and a narrow one
+    col += day.glow.rgb * ((0.10 * pow(d, 6.0) + 0.05 * d * d * d) * hz + 0.07 * pow(d, 32.0) + 0.10 * pow(d, 160.0));
     // at dawn and dusk the colour lies along that whole side of the horizon
     float low = 1.0 - smoothstep(0.04, 0.36, abs(day.sun.y));
     if (low > 0.0) {
-        float side = max(dot(normalize(ray.xz + vec2(1.0e-5, 0.0)), normalize(day.sun.xz + vec2(1.0e-5, 0.0))), 0.0);
+        float facing = dot(normalize(ray.xz + vec2(1.0e-5, 0.0)), normalize(day.sun.xz + vec2(1.0e-5, 0.0)));
+        float side = max(facing, 0.0);
         col += day.glow.rgb * (low * 0.16 * side * side * side * exp(-11.0 * y));
+        // and across from it the Earth's own shadow comes up, dull blue, under a band of rose
+        float dusk = smoothstep(-0.20, -0.02, day.sun.y) * (1.0 - smoothstep(0.03, 0.15, day.sun.y)) * smoothstep(0.0, 0.8, -facing);
+        if (dusk > 0.0) {
+            float edge = 0.10 - 0.6 * min(day.sun.y, 0.05);
+            float band = (y - edge - 0.05) / 0.09;
+            col += day.glow.r * vec3(0.085, 0.035, 0.050) * (dusk * exp(-band * band));
+            col *= 1.0 - dusk * vec3(0.42, 0.34, 0.20) * (1.0 - smoothstep(0.3 * edge, edge + 0.03, y));
+        }
     }
-    float m = max(dot(ray, day.moon.xyz), 0.0);
-    col += vec3(0.10, 0.14, 0.24) * (day.amb_side.w * (0.12 * pow(m, 24.0) + 0.35 * pow(m, 600.0)));
+    float shine = day.amb_side.w * day.heaven.y * day.sun.w;
+    if (shine > 0.0) {
+        float m = max(dot(ray, day.moon.xyz), 0.0);
+        col += vec3(0.10, 0.14, 0.24) * (shine * (0.14 * pow(m, 24.0) + 0.45 * pow(m, 600.0)));
+    }
     return col;
 }

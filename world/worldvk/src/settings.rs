@@ -1,10 +1,15 @@
 // settings - persistent configuration for worldvk's launcher and in-game settings menu.
 // Saved as plain key=value lines in fang-settings.txt (or FANG_SETTINGS=path; "none" disables).
-// Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values.
+// Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values, for that run
+// only: a save writes what the user changed, and for every other key what the file already holds. In a session started from the
+// launcher FANG_RELIEF, FANG_HOUSES and FANG_CARS also win over the mode (main.rs). FANG_SURVIVAL does not: there the player
+// picks the mode, and the mode says whether it is survival.
 
 use fangvk::gpu::GpuOptions;
 use worldlib::people::Outfit;
 use worldlib::world;
+
+use crate::online::Wishes;
 
 pub const DEFAULT_SETTINGS_FILE: &str = "fang-settings.txt";
 pub const WINDOW_MOUSE_SENS: f32 = 0.0025; // base radians per window pixel at 100% sensitivity
@@ -36,9 +41,10 @@ pub enum GameMode {
     Flight,
     Sandbox,
     Onslaught,
+    Online,
 }
 
-pub const MODE_COUNT: i32 = 5;
+pub const MODE_COUNT: i32 = 6;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
@@ -48,6 +54,7 @@ impl GameMode {
             GameMode::Flight => 2,
             GameMode::Sandbox => 3,
             GameMode::Onslaught => 4,
+            GameMode::Online => 5,
         }
     }
 
@@ -58,7 +65,8 @@ impl GameMode {
             1 => GameMode::Airlift,
             2 => GameMode::Flight,
             3 => GameMode::Sandbox,
-            _ => GameMode::Onslaught,
+            4 => GameMode::Onslaught,
+            _ => GameMode::Online,
         }
     }
 
@@ -73,6 +81,7 @@ impl GameMode {
             GameMode::Flight => "Flight",
             GameMode::Sandbox => "Sandbox",
             GameMode::Onslaught => "Onslaught",
+            GameMode::Online => "Online",
         }
     }
 
@@ -83,6 +92,7 @@ impl GameMode {
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
             GameMode::Onslaught => "Endless zombie horde instancing arena",
+            GameMode::Online => "Walk the island together with other players",
         }
     }
 
@@ -93,6 +103,7 @@ impl GameMode {
             GameMode::Flight => "flight",
             GameMode::Sandbox => "sandbox",
             GameMode::Onslaught => "onslaught",
+            GameMode::Online => "online",
         }
     }
 
@@ -108,6 +119,8 @@ impl GameMode {
             Some(GameMode::Sandbox)
         } else if t == "onslaught" {
             Some(GameMode::Onslaught)
+        } else if t == "online" {
+            Some(GameMode::Online)
         } else {
             None
         }
@@ -138,6 +151,9 @@ pub struct Settings {
     pub time_preset: usize,
     pub from_launcher: bool,
     pub outfit: Outfit,
+    file: Vec<String>,  // the lines the settings file holds (the launcher's default where it has none)
+    start: Vec<String>, // the lines of the values as the session, or the last save, began
+    pub online: Wishes, // in a file of its own, and not in line(): a tape or a report must not have the player's key
 }
 
 fn env_is_one(name: &str) -> bool {
@@ -147,14 +163,27 @@ fn env_is_one(name: &str) -> bool {
     }
 }
 
-fn env_is_zero(name: &str) -> bool {
-    match std::env::var(name) {
-        Ok(v) => v.trim() == "0",
-        Err(_) => false,
+// What the full game has, on unless its switch is 0. No way to play sets these: they are for checks, which look at one thing at a time, and
+// FANG_PLAIN=1 turns off all that are not set to 1: the small plain world the first pictures were made of. A tape has all of them (tape.rs).
+pub const FULL: [&str; 9] = ["FANG_CARS", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
+
+// Is this one of FULL on? `before`: what it was without its switch when they were off by default. A tape of that time does not have it.
+pub fn full(name: &str, before: bool) -> bool {
+    if let Ok(v) = std::env::var(name) {
+        if let Some(on) = parse_bool(&v) {
+            return on;
+        }
+    }
+    if env_is_one("FANG_PLAIN") {
+        false
+    } else if std::env::var("FANG_TAPE_PLAY").is_ok() {
+        before
+    } else {
+        true
     }
 }
 
-fn parse_bool(v: &str) -> Option<bool> {
+pub fn parse_bool(v: &str) -> Option<bool> {
     let t = v.trim();
     if t == "1" || t == "true" || t == "on" || t == "yes" {
         Some(true)
@@ -209,8 +238,9 @@ pub fn settings_path(interactive: bool) -> Option<String> {
 }
 
 impl Settings {
+    // Both baselines are the defaults too, so after "Reset defaults" a save writes the default for every key.
     pub fn launcher_defaults() -> Settings {
-        Settings {
+        let mut s = Settings {
             mode: GameMode::Survival,
             width: 1280,
             height: 720,
@@ -233,7 +263,13 @@ impl Settings {
             time_preset: 0,
             from_launcher: true,
             outfit: Outfit::default(),
-        }
+            file: Vec::new(),
+            start: Vec::new(),
+            online: Wishes::new(),
+        };
+        s.file = s.lines();
+        s.start = s.lines();
+        s
     }
 
     pub fn for_launcher(interactive: bool) -> Settings {
@@ -241,13 +277,28 @@ impl Settings {
         if let Some(path) = settings_path(interactive) {
             s.load(&path);
         }
+        s.file = s.lines();
         s.from_launcher = true;
+        s.look = full("FANG_VK_LOOK", true);
+        s.far_terrain = full("FANG_VK_FAR", true);
         s.apply_env_overrides(false);
+        s.start = s.lines();
         s
     }
 
+    // Straight into a shared world, with what the launcher would have (FANG_ONLINE=1).
+    pub fn for_online(interactive: bool) -> Settings {
+        let mut s = Settings::for_launcher(interactive);
+        s.mode = GameMode::Online;
+        s
+    }
+
+    pub fn shared(&self) -> bool {
+        self.from_launcher && self.mode == GameMode::Online
+    }
+
     pub fn for_window(width: i32, height: i32, explicit_size: bool, interactive: bool) -> Settings {
-        let far = env_is_one("FANG_VK_FAR");
+        let far = full("FANG_VK_FAR", false);
         let mut s = Settings {
             mode: GameMode::Sandbox,
             width: if explicit_size { width } else { 0 },
@@ -259,20 +310,25 @@ impl Settings {
             volume: 100,
             sensitivity: 100,
             view_distance: if far { 24 } else { 8 },
-            look: env_is_one("FANG_VK_LOOK"),
-            clouds: env_is_one("FANG_VK_CLOUDS"),
-            ao: !env_is_zero("FANG_VK_AO"),
-            bloom: !env_is_zero("FANG_VK_BLOOM"),
-            grade: !env_is_zero("FANG_VK_GRADE"),
+            look: full("FANG_VK_LOOK", false),
+            clouds: full("FANG_VK_CLOUDS", false),
+            ao: true,
+            bloom: true,
+            grade: true,
             far_terrain: far,
             old_organic: false,
-            dash: !env_is_zero("FANG_VK_DASH"),
+            dash: true,
             debug_hud: false,
             time_preset: 0,
             from_launcher: false,
             outfit: Outfit::default(),
+            file: Vec::new(),
+            start: Vec::new(),
+            online: Wishes::new(),
         };
+        let mut file = Settings::launcher_defaults();
         if let Some(path) = settings_path(interactive) {
+            file.load(&path);
             let mut loaded = s.clone();
             if loaded.load(&path) {
                 if !explicit_size {
@@ -292,12 +348,15 @@ impl Settings {
                 s.outfit = loaded.outfit;
             }
         }
+        s.file = file.lines();
         s.from_launcher = false;
         s.apply_env_overrides(explicit_size);
+        s.start = s.lines();
         s
     }
 
     pub fn apply_env_overrides(&mut self, explicit_size: bool) {
+        self.online.from_env();
         if explicit_size || std::env::var("FANG_VK_SIZE").is_ok() {
             if let Ok(v) = std::env::var("FANG_VK_SIZE") {
                 if let Some((w, h)) = parse_resolution(&v) {
@@ -306,13 +365,10 @@ impl Settings {
                 }
             }
         }
-        if let Ok(v) = std::env::var("FANG_VK_FULLSCREEN") {
-            if let Some(b) = parse_bool(&v) {
-                self.fullscreen = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_VSYNC") {
-            self.vsync = v.trim() != "0";
+            if let Some(b) = parse_bool(&v) {
+                self.vsync = b;
+            }
         }
         if let Ok(v) = std::env::var("FANG_VK_MSAA") {
             if let Ok(m) = v.trim().parse::<u32>() {
@@ -320,7 +376,9 @@ impl Settings {
             }
         }
         if let Ok(v) = std::env::var("FANG_VK_SOUND") {
-            self.sound = v.trim() == "1";
+            if let Some(b) = parse_bool(&v) {
+                self.sound = b;
+            }
         }
         if let Ok(v) = std::env::var("FANG_SOUND") {
             if v.trim() == "0" {
@@ -339,39 +397,9 @@ impl Settings {
                 self.view_distance = n.max(world::R_MIN).min(world::R_LIMIT);
             }
         }
-        if let Ok(v) = std::env::var("FANG_VK_LOOK") {
-            if let Some(b) = parse_bool(&v) {
-                self.look = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_CLOUDS") {
             if let Some(b) = parse_bool(&v) {
                 self.clouds = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_AO") {
-            if let Some(b) = parse_bool(&v) {
-                self.ao = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_BLOOM") {
-            if let Some(b) = parse_bool(&v) {
-                self.bloom = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_GRADE") {
-            if let Some(b) = parse_bool(&v) {
-                self.grade = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_FAR") {
-            if let Some(b) = parse_bool(&v) {
-                self.far_terrain = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_DASH") {
-            if let Some(b) = parse_bool(&v) {
-                self.dash = b;
             }
         }
     }
@@ -379,15 +407,24 @@ impl Settings {
     pub fn load(&mut self, path: &str) -> bool {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(_) => return false,
+            Err(_) => {
+                self.online.load(path);
+                return false;
+            }
         };
+        self.online.load(path);
+        // rows of the menu once: a file may still turn them off, which nobody could undo now
+        let (look, far) = (self.look, self.far_terrain);
         self.read(&text);
+        self.look = look;
+        self.far_terrain = far;
         true
     }
 
     // All of them in one line, for a tape (tape.rs); read() takes it.
     pub fn line(&self) -> String {
-        format!("launcher={};{}", if self.from_launcher { 1 } else { 0 }, self.text().replace("\n", ";"))
+        let one = |on: bool| if on { 1 } else { 0 };
+        format!("launcher={};look={};far_terrain={};{}", one(self.from_launcher), one(self.look), one(self.far_terrain), self.text().replace("\n", ";"))
     }
 
     // Lines, or a line with semicolons between them.
@@ -528,40 +565,79 @@ impl Settings {
         }
     }
 
+    // The file's lines, one per key: a line is what a save compares and writes (the window size is one of them).
+    fn lines(&self) -> Vec<String> {
+        vec![
+            format!("mode={}", self.mode.key()),
+            format!("resolution={}", if self.width == 0 || self.height == 0 { "native".to_string() } else { format!("{}x{}", self.width, self.height) }),
+            format!("fullscreen={}", if self.fullscreen { 1 } else { 0 }),
+            format!("vsync={}", if self.vsync { 1 } else { 0 }),
+            format!("msaa={}", self.msaa),
+            format!("sound={}", if self.sound { 1 } else { 0 }),
+            format!("volume={}", self.volume),
+            format!("sensitivity={}", self.sensitivity),
+            format!("view_distance={}", self.view_distance),
+            format!("clouds={}", if self.clouds { 1 } else { 0 }),
+            format!("ao={}", if self.ao { 1 } else { 0 }),
+            format!("bloom={}", if self.bloom { 1 } else { 0 }),
+            format!("grade={}", if self.grade { 1 } else { 0 }),
+            format!("dash={}", if self.dash { 1 } else { 0 }),
+            format!("debug_hud={}", if self.debug_hud { 1 } else { 0 }),
+            format!("time_preset={}", self.time_preset),
+            format!("outfit_top={}", self.outfit.top),
+            format!("outfit_color={}", self.outfit.top_color),
+            format!("outfit_pants={}", self.outfit.pants),
+            format!("outfit_pack={}", self.outfit.pack),
+            format!("outfit_hat={}", self.outfit.hat),
+            format!("outfit_hair={}", self.outfit.hair),
+            format!("outfit_hair_color={}", self.outfit.hair_color),
+            format!("outfit_skin={}", self.outfit.skin),
+        ]
+    }
+
+    // The program is about to show the world's view radius. It differs from what was asked for either because the user changed it
+    // with the keys, which counts, or only because the world holds no more, which does not.
+    pub fn sync_view(&mut self, radius: i32, rmax: i32) {
+        if radius != self.view_distance.max(world::R_MIN).min(rmax) {
+            self.view_distance = radius;
+            return;
+        }
+        let old = format!("view_distance={}", self.view_distance);
+        self.view_distance = radius;
+        for i in 0..self.start.len() {
+            if self.start[i] == old {
+                self.start[i] = format!("view_distance={}", radius);
+            }
+        }
+    }
+
+    // All the values as they are, a line each.
     pub fn text(&self) -> String {
         let mut out = String::new();
-        out.push_str(&format!("mode={}\n", self.mode.key()));
-        out.push_str(&format!("resolution={}\n", if self.width == 0 || self.height == 0 { "native".to_string() } else { format!("{}x{}", self.width, self.height) }));
-        out.push_str(&format!("fullscreen={}\n", if self.fullscreen { 1 } else { 0 }));
-        out.push_str(&format!("vsync={}\n", if self.vsync { 1 } else { 0 }));
-        out.push_str(&format!("msaa={}\n", self.msaa));
-        out.push_str(&format!("sound={}\n", if self.sound { 1 } else { 0 }));
-        out.push_str(&format!("volume={}\n", self.volume));
-        out.push_str(&format!("sensitivity={}\n", self.sensitivity));
-        out.push_str(&format!("view_distance={}\n", self.view_distance));
-        out.push_str(&format!("look={}\n", if self.look { 1 } else { 0 }));
-        out.push_str(&format!("clouds={}\n", if self.clouds { 1 } else { 0 }));
-        out.push_str(&format!("ao={}\n", if self.ao { 1 } else { 0 }));
-        out.push_str(&format!("bloom={}\n", if self.bloom { 1 } else { 0 }));
-        out.push_str(&format!("grade={}\n", if self.grade { 1 } else { 0 }));
-        out.push_str(&format!("far_terrain={}\n", if self.far_terrain { 1 } else { 0 }));
-        out.push_str(&format!("dash={}\n", if self.dash { 1 } else { 0 }));
-        out.push_str(&format!("debug_hud={}\n", if self.debug_hud { 1 } else { 0 }));
-        out.push_str(&format!("time_preset={}\n", self.time_preset));
-        out.push_str(&format!("outfit_top={}\n", self.outfit.top));
-        out.push_str(&format!("outfit_color={}\n", self.outfit.top_color));
-        out.push_str(&format!("outfit_pants={}\n", self.outfit.pants));
-        out.push_str(&format!("outfit_pack={}\n", self.outfit.pack));
-        out.push_str(&format!("outfit_hat={}\n", self.outfit.hat));
-        out.push_str(&format!("outfit_hair={}\n", self.outfit.hair));
-        out.push_str(&format!("outfit_hair_color={}\n", self.outfit.hair_color));
-        out.push_str(&format!("outfit_skin={}\n", self.outfit.skin));
+        for line in self.lines() {
+            out.push_str(&line);
+            out.push_str("\n");
+        }
         out
     }
 
-    pub fn save(&self, path: &str) -> Result<(), String> {
-        match std::fs::write(path, format!("# FangEngine settings\n{}", self.text())) {
-            Ok(()) => Ok(()),
+    // Writes the keys the user changed since the start, and leaves the others as the file had them.
+    pub fn save(&mut self, path: &str) -> Result<(), String> {
+        let now = self.lines();
+        let mut written: Vec<String> = Vec::new();
+        let mut out = "# FangEngine settings\n".to_string();
+        for i in 0..now.len() {
+            let line = if now[i] != self.start[i] { now[i].clone() } else { self.file[i].clone() };
+            out.push_str(&line);
+            out.push_str("\n");
+            written.push(line);
+        }
+        match std::fs::write(path, out) {
+            Ok(()) => {
+                self.file = written;
+                self.start = now;
+                self.online.save(path)
+            }
             Err(e) => Err(format!("cannot write {}: {}", path, e)),
         }
     }
@@ -574,6 +650,7 @@ impl Settings {
             ao: Some(self.ao),
             bloom: Some(self.bloom),
             grade: Some(self.grade),
+            reserve_blocks: None,
         }
     }
 

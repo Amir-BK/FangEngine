@@ -13,9 +13,9 @@
 //   runs where the camera looks, as before) and dy tilts it up and down; free-fly, dx and dy look around (yaw, pitch) and the wheel changes
 //   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
-//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
+//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield).
 //   FANG_RELIEF=1 in the binaries puts mountains in the world (worldgen::relief; off by default, and then nothing changes).
-//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
+//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs).
 //   The An-2 (flight.rs): one stands on the apron of the airfield nearest the spawn; G arrives beside it. F within 6 m boards it, F again
 //   leaves it (on the ground, below 5 km/h); after a crash F or G puts a fresh plane back. Aboard (the figure is hidden, C does nothing):
 //   up / down or W / S elevator (down pulls)   left / right or A / D aileron   Q / E  rudder (on the ground the whole pedal, with the inside wheel braked)
@@ -49,6 +49,7 @@ use crate::editor::Editor;
 use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES, SWIM_DEPTH, SWIM_IN};
 use crate::flight::{self, Flight, PlaneView, GU};
+use crate::led::Led;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
@@ -57,11 +58,16 @@ use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
 pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
+const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this, indoors, the figure is not drawn (look.frag)
+const SQUEEZED: f64 = 52.0;
 const EYE: f64 = 60.0; // game units
 pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
 // Mouse look: radians per pixel of a 640-pixel-wide frame (a host with another width scales it), the limit of the free-fly pitch, and
 // the factor one wheel notch changes the flight speed by (the speed stays within FLY_MUL_MIN and FLY_MUL_MAX times the base).
+const AGAIN_LOADED: u16 = 12; // of its 24 rounds are in the pistol
+const AGAIN_NIGHT: f64 = 19.7; // the same, for who died by night
+const AGAIN_HOUR: f64 = 19.0; // of the clock when a life after a death begins, if it would begin earlier in the day
 pub const MOUSE_SENS: f32 = 0.0035;
 const FLY_PITCH_LIMIT: f32 = 1.4;
 const FLY_NOTCH: f64 = 1.25;
@@ -140,7 +146,10 @@ pub struct Game {
     pub char_mode: bool,
     pub onslaught: Onslaught,
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
+    pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
+    pub newcomers: bool,        // the first life is spared a little (the game itself; checks have it off)
+    pub life: u32,              // how many times the player has died in the survival game
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub boats: Option<Boats>,   // the boats (boats.rs); present while the deep sea is on (set_sea)
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
@@ -151,12 +160,12 @@ pub struct Game {
     pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
-    obs_scratch: Vec<Obstacle>,
+    pub(crate) obs_scratch: Vec<Obstacle>,
     pub seconds: f64, // the game's own time since the start, for what moves by itself (the water)
     pub mouse_sens: f32, // radians per pixel of mouse motion (the host sets it for its frame size)
     fly_pitch: f32,      // the mouse's pitch of the free-fly camera on top of the automatic one (0 until the mouse moves)
     fly_mul: f64,        // the wheel's factor on the free-fly speed (1 until the wheel moves)
-    snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
+    pub(crate) snap: bool, // put the boom camera straight behind the figure (first frame, mode switch, new seed)
     prev_restart: bool,
     prev_gear: bool,
     prev_board: bool,
@@ -204,8 +213,11 @@ impl Game {
             char_mode: true,
             onslaught: Onslaught::new(),
             survival: None,
+            led: None,
             flight: flight,
             cars: None,
+            life: 0,
+            newcomers: false,
             boats: None,
             boats_for: (usize::MAX, 0, false),
             traffic: None,
@@ -417,10 +429,29 @@ impl Game {
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
         self.world.reset_doors();
-        let mut s = Survival::new(&self.world);
+        if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
+            self.life += 1;
+        }
+        let mut s = Survival::again(&self.world, self.life);
+        s.newcomer = self.life == 0 && self.newcomers;
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
+            s.director.on = old.director.on;
+            s.story = old.story;
+            if old.dead {
+                // who has died once knows the start: something to fight with, and the dark is close
+                s.bag.add(survival::item::PISTOL, 1);
+                s.bag.add(survival::item::AMMO_9, 24 - AGAIN_LOADED);
+                s.fight.loaded[survival::weapon::PISTOL as usize] = AGAIN_LOADED;
+                s.bag.add(survival::item::BAT, 1);
+                s.bag.add(survival::item::BANDAGE, 2);
+                s.bag.add(survival::item::FIRE_BOTTLE, 1);
+                let again = if old.clock.is_night() { AGAIN_NIGHT } else { AGAIN_HOUR };
+                if s.clock.hour < again && s.clock.hour > survival::night::NIGHT_UNTIL {
+                    s.clock.hour = again;
+                }
+            }
         }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         self.survival = Some(s);
@@ -444,6 +475,9 @@ impl Game {
     fn restart_survival(&mut self) {
         let (x, y) = self.start_place();
         self.abandon_car();
+        if let Some(c) = self.cars.as_mut() {
+            c.start_over();
+        }
         self.teleport(x, y, 0.0);
         self.new_life();
     }
@@ -454,6 +488,50 @@ impl Game {
             Some(c) => c.driving(),
             None => false,
         }
+    }
+
+    // Before the nearest wardrobe of the open houses round here, looking at it. False: there is none.
+    pub fn teleport_wardrobe(&mut self) -> bool {
+        let mut near = 1.0e12;
+        let mut place = None;
+        let ccx = (self.ch.x / 1000.0).floor() as i32;
+        let ccy = (self.ch.y / 1000.0).floor() as i32;
+        for cy in (ccy - 1)..(ccy + 2) {
+            for cx in (ccx - 1)..(ccx + 2) {
+                let slot = match self.world.get(cx, cy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for h in self.world.slots[slot].open.iter() {
+                    let at = match crate::housewalk::find_plan(&self.world.plans, &h.spec) {
+                        Some(p) if self.world.plans[p].ready() => p,
+                        _ => continue,
+                    };
+                    for p in self.world.plans[at].pieces.iter() {
+                        if p.kind != worldgen::furnish::WARDROBE || p.floor >= h.storeys {
+                            continue;
+                        }
+                        let f = worldgen::furnish::front_of(p.turn);
+                        let (x, y) = crate::housewalk::to_world(&h.spec, h.a0 + p.x + f.0 * 40.0, h.f0 + p.y + f.1 * 40.0);
+                        let (wx, wy) = crate::housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);
+                        let d = (x - self.ch.x) * (x - self.ch.x) + (y - self.ch.y) * (y - self.ch.y);
+                        if d < near {
+                            near = d;
+                            place = Some((x, y, h.floor_z(p.floor), atan2((x - wx) as f32, (y - wy) as f32)));
+                        }
+                    }
+                }
+            }
+        }
+        let (x, y, z, yaw) = match place {
+            Some(p) => p,
+            None => return false,
+        };
+        self.ch.place(x, y, yaw);
+        self.ch.z = z;
+        self.boom = Boom::new(yaw);
+        self.snap = true;
+        true
     }
 
     // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.
@@ -691,6 +769,9 @@ impl Game {
     // The player is out of whatever they are in: the car stays where it is, and so does a plane that stands; one in the air goes back to
     // its parking spot.
     fn get_out(&mut self) {
+        if let Some(s) = self.survival.as_mut() {
+            s.moved_away();
+        }
         self.abandon_car();
         if !self.aboard() {
             return;
@@ -713,6 +794,9 @@ impl Game {
     // Puts the figure at a place of the world, or the nearest to it where it can stand (within 45 m), on foot. False, and nothing has
     // happened, if there is none.
     pub fn teleport(&mut self, x: f64, y: f64, yaw: f32) -> bool {
+        if self.led.is_some() {
+            return false;
+        }
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
         let mut spot: Option<(f64, f64)> = None;
         for ring in 0..31 {
@@ -935,14 +1019,14 @@ impl Game {
 
     // The figure is drawn unless it is in the plane or a car, or the camera is in it (indoors, or flying freely where it was left).
     pub fn character_visible(&self) -> bool {
-        if self.aboard() || self.driving() {
+        if self.aboard() || self.driving() || !self.placed() {
             return false;
         }
         if self.boating() {
             return true; // he sits in it
         }
         if self.char_mode {
-            return !self.boom.close;
+            return !self.boom.close && !self.survival.as_ref().map(|s| s.hide.is_some()).unwrap_or(false);
         }
         let dx = self.cam.x - self.ch.x;
         let dy = self.cam.y - self.ch.y;
@@ -1090,6 +1174,9 @@ impl Game {
             self.leave_boat();
             return;
         }
+        if self.survival.as_ref().map(|s| s.tucked()).unwrap_or(false) {
+            return;
+        }
         if let Some((_d, i)) = self.boat_in_reach() {
             if let Some(b) = self.boats.as_mut() {
                 b.board(&mut self.world, i, self.boom.yaw, (self.cam.x, self.cam.y, self.cam.alt));
@@ -1143,7 +1230,7 @@ impl Game {
         let dt = input.dt;
         let dtd = dt as f64;
         self.seconds += dtd;
-        let survival = self.survival.is_some();
+        let survival = self.survival.is_some() || self.led.is_some(); // no other worlds, aeroplanes and flying cameras there
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
             again = s.dead && input.restart() && !self.prev_restart;
@@ -1201,6 +1288,7 @@ impl Game {
                 self.cam.alt = self.cam.alt.max(0.0);
             }
         }
+        let sneak_key = input.camera() && !self.prev_camera;
         self.prev_camera = input.camera();
         // view distance: [ and ] change how many chunks are streamed and drawn, and the fog and far plane with them
         if input.more() && !self.prev_more && self.world.radius < self.world.rmax {
@@ -1243,6 +1331,7 @@ impl Game {
         } else if driving {
             // the car drives, the figure goes with it, and the camera is the car's (finished after the streaming)
             if let Some(c) = self.cars.as_mut() {
+                c.smash = self.survival.is_some();
                 c.step(&mut self.world, self.flight.as_ref(), &hands, self.mouse_sens);
             }
             let mut speed = 0.0;
@@ -1279,6 +1368,9 @@ impl Game {
             self.cam.x = self.ch.x;
             self.cam.y = self.ch.y;
             speed_now = speed as f32;
+            ground = self.ch.z;
+        } else if self.led.is_some() {
+            speed_now = self.walk_shared(input, sneak_key);
             ground = self.ch.z;
         } else if self.char_mode {
             // what the keys do on foot: survival changes some of them
@@ -1350,7 +1442,8 @@ impl Game {
             let ox = self.ch.x;
             let oy = self.ch.y;
             // standing in a house that has no rooms yet (walk-in houses): held until they are built
-            let held = self.world.shut_in(self.ch.x, self.ch.y, self.ch.z);
+            let hidden = self.survival.as_ref().and_then(|s| s.hide);
+            let held = self.world.shut_in(self.ch.x, self.ch.y, self.ch.z) || hidden.is_some();
             if held {
                 self.ch.speed = 0.0;
                 dir = None;
@@ -1391,6 +1484,20 @@ impl Game {
             self.cam.alt = v.alt;
             self.cam.yaw = v.yaw;
             self.cam.pitch = v.pitch;
+            if let Some(h) = hidden {
+                // through the slats of the wardrobe
+                let (x, y, alt, yaw) = h.eye(self.boom.yaw);
+                self.boom.yaw = yaw;
+                self.cam.x = x;
+                self.cam.y = y;
+                self.cam.alt = alt;
+                self.cam.yaw = yaw;
+                self.cam.pitch = -0.04;
+            }
+            if let Some(s) = self.survival.as_mut() {
+                let (dx, dy, dz) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y, self.cam.alt - self.ch.z - CHEST);
+                s.fight.unseen = s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
+            }
             ground = self.ch.z;
         } else {
             // the figure stands still while the camera flies
@@ -1574,6 +1681,13 @@ impl Game {
                 self.cam_orient = f.look;
             }
         }
+        if let Some(s) = &self.survival {
+            let (up, round) = s.fight.jolt();
+            if up != 0.0 || round != 0.0 {
+                let knock = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), up).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), round));
+                self.cam_orient = self.cam_orient.mul(knock).normalized();
+            }
+        }
         self.ccx = ccx;
         self.ccy = ccy;
         self.ox = ox;
@@ -1605,6 +1719,9 @@ impl Game {
     // The onslaught mode's simulation for this frame (O starts and ends a run): call after update(). A separate call so that
     // a host can time it on its own.
     pub fn update_horde(&mut self, input: &Input) {
+        if self.led.is_some() {
+            return;
+        }
         // in survival its step goes here instead: there is no onslaught
         if let Some(s) = self.survival.as_mut() {
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
@@ -1621,6 +1738,11 @@ impl Game {
             Some(f) => f.aboard && f.plane.readouts().altitude_agl > 3.0,
             None => false,
         };
+        // aboard, ch.z is the aeroplane's middle: blows go for the ground under it ('safe' already says when it is too high)
+        self.onslaught.lift = 0.0;
+        if self.aboard() {
+            self.onslaught.lift = self.ch.z - self.world.footing(self.ch.x, self.ch.y);
+        }
         self.onslaught.update(input.dt, input.onslaught(), &self.world, self.ch.x, self.ch.y, self.ch.z);
     }
 

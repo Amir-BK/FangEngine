@@ -35,7 +35,20 @@ vec3 wx_lamps(vec3 pos, vec3 n, vec3 view, float gloss) {
         vec3 off = dir - r;
         off.y *= 0.30;
         float hit = exp(-dot(off, off) * gloss);
-        sum += (day.lamp[i].w < 0.0 ? vec3(0.30, 0.16, 0.06) : vec3(1.0, 0.70, 0.42)) * (hit * abs(day.lamp[i].w) * (1.0 - d2 / 900.0));
+        // flares, light bars and fires: their strength is what is over 2, 4 and 6 (night_scene.glsl)
+        float much = abs(day.lamp[i].w);
+        vec3 tint = day.lamp[i].w < 0.0 ? vec3(0.30, 0.16, 0.06) : vec3(1.0, 0.70, 0.42);
+        if (day.lamp[i].w > 5.5) {
+            much -= 6.0;
+            tint = vec3(1.0, 0.40, 0.11);
+        } else if (day.lamp[i].w > 3.5) {
+            much -= 4.0;
+            tint = vec3(0.10, 0.22, 1.0);
+        } else if (day.lamp[i].w > 1.5) {
+            much -= 2.0;
+            tint = vec3(1.0, 0.16, 0.07);
+        }
+        sum += tint * (hit * much * (1.0 - d2 / 900.0));
     }
     return sum * (0.5 / day.zenith.w);
 }

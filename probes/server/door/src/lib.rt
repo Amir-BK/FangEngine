@@ -1,0 +1,153 @@
+//! Spike: what stands between the network and the game. Total: no bytes a client sends can crash it.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod hello;
+
+pub const MAX_PAYLOAD: usize = 4096;
+
+/// What the bytes received so far begin with.
+#[derive(Drop)]
+pub enum Head {
+    /// Not a whole frame yet.
+    More,
+    /// Nothing that a client of ours sends: hang up.
+    Bad,
+    /// A whole frame: its opcode, where its payload starts, how long that is, and its mask.
+    Frame { opcode: u8, start: usize, len: usize, mask: [u8; 4] },
+}
+
+/// Reads a client's WebSocket frame (RFC 6455, 5.2). Fragments, extensions, unmasked frames and long payloads are Bad.
+pub fn head(bytes: &[u8]) -> Head
+    ensures inside { (opcode start len : ℕ) (mask : List ℕ) → result ≡ types.Frame opcode start len mask → start + len ≤ length bytes.now }
+    ensures short { (opcode start len : ℕ) (mask : List ℕ) → result ≡ types.Frame opcode start len mask → len ≤ 4096 }
+{
+    if bytes.len() < 6 {
+        return Head::More;
+    }
+    let first = bytes[0];
+    let second = bytes[1];
+    if first < 128 || first >= 144 || second < 128 {
+        return Head::Bad;
+    }
+    let opcode = first - 128;
+    let short = (second - 128) as usize;
+    if short < 126 {
+        let mask = [bytes[2], bytes[3], bytes[4], bytes[5]];
+        if bytes.len() - 6 < short {
+            return Head::More;
+        }
+        return Head::Frame { opcode: opcode, start: 6, len: short, mask: mask };
+    }
+    if short > 126 {
+        return Head::Bad;
+    }
+    if bytes.len() < 8 {
+        return Head::More;
+    }
+    let len = (bytes[2] as usize) * 256 + (bytes[3] as usize);
+    if len > MAX_PAYLOAD {
+        return Head::Bad;
+    }
+    let mask = [bytes[4], bytes[5], bytes[6], bytes[7]];
+    if bytes.len() - 8 < len {
+        return Head::More;
+    }
+    Head::Frame { opcode: opcode, start: 8, len: len, mask: mask }
+}
+
+/// The payload without its mask.
+pub fn unmask(payload: &[u8], mask: [u8; 4]) -> Vec<u8>
+    ensures { length result ≡ length payload.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    while i < payload.len() {
+        let k = match i % 4 {
+            0 => mask[0],
+            1 => mask[1],
+            2 => mask[2],
+            _ => mask[3],
+        };
+        out.push(payload[i] ^ k);
+        i += 1;
+    }
+    out
+}
+
+/// A player's input as it comes over the wire: a number that counts up, which way, how long. Anything else is None.
+#[derive(Clone, Copy)]
+pub struct Move {
+    pub seq: u32,
+    pub dx: i32,
+    pub dy: i32,
+    ghost honest: { (pos 0 -ℤ pos 256 ≤ℤ dx × dx ≤ℤ pos 256) × (pos 0 -ℤ pos 256 ≤ℤ dy × dy ≤ℤ pos 256) },
+}
+
+const TOP: i32 = 256;
+
+fn clamp(v: i32) -> i32
+    ensures { pos 0 -ℤ pos 256 ≤ℤ result × result ≤ℤ pos 256 }
+{
+    if v > TOP { TOP } else if v < -256 { -256 } else { v }
+}
+
+pub fn read_move(p: &[u8]) -> Option<Move>
+{
+    if p.len() != 9 || p[0] != 1 {
+        return None;
+    }
+    let seq = u32::from_le_bytes([p[1], p[2], p[3], p[4]]);
+    let dx = i16::from_le_bytes([p[5], p[6]]) as i32;
+    let dy = i16::from_le_bytes([p[7], p[8]]) as i32;
+    Some(Move { seq: seq, dx: clamp(dx), dy: clamp(dy) })
+}
+
+/// Where somebody stands, in 1/256 of a game unit. Never off the map.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    ghost on_map: { (pos 0 -ℤ pos 134217728 ≤ℤ x × x ≤ℤ pos 134217728) × (pos 0 -ℤ pos 134217728 ≤ℤ y × y ≤ℤ pos 134217728) },
+}
+
+const EDGE: i32 = 134217728;
+
+fn within(v: i32) -> i32
+    ensures { pos 0 -ℤ pos 134217728 ≤ℤ result × result ≤ℤ pos 134217728 }
+{
+    if v > EDGE { EDGE } else if v < -134217728 { -134217728 } else { v }
+}
+
+impl Place {
+    pub fn start() -> Place {
+        Place { x: 0, y: 0 }
+    }
+
+    /// One tick's walk. However hard a client pushes, `m` was clamped at the door.
+    pub fn walk(self, dx: i32, dy: i32) -> Place
+        requires { (pos 0 -ℤ pos 256 ≤ℤ dx × dx ≤ℤ pos 256) × (pos 0 -ℤ pos 256 ≤ℤ dy × dy ≤ℤ pos 256) }
+    {
+        Place { x: within(self.x + dx * 8), y: within(self.y + dy * 8) }
+    }
+}
+
+/// A server's frame round a short binary message.
+pub fn frame(body: &[u8]) -> Vec<u8>
+    requires { length body.now ≤ 60000 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    out.push(130);
+    if body.len() < 126 {
+        out.push(body.len() as u8);
+    } else {
+        out.push(126);
+        out.push((body.len() / 256) as u8);
+        out.push((body.len() % 256) as u8);
+    }
+    for &b in body {
+        out.push(b);
+    }
+    out
+}

@@ -1,0 +1,136 @@
+//! One connection, from its first byte: what it has sent, what it may still send, and how long it has been silent.
+
+use crate::frames::{head, put_frame, unmask, Head, BINARY, CLOSE, PING, PONG};
+use crate::greeting::{answer, request, Request};
+
+/// The most bytes that wait to be read. More than any whole frame or request, so a line never gets stuck.
+pub const INBOX_MOST: usize = 8192;
+/// How many frames a client may send in a step on average, and how many it may have saved up. (Ours sends one a step.)
+pub const FRAMES_A_STEP: u32 = 4;
+pub const FRAMES_MOST: u32 = 240;
+/// How many steps in a row a client may have used up all it had saved: more than it takes to work off what a bad network held back.
+pub const SPENT_MOST: u32 = 90;
+/// How many steps a client may be silent: before the greeting, and after it (30 steps are a second).
+pub const GREET_WITHIN: u32 = 300;
+pub const SILENT_MOST: u32 = 1800;
+
+#[derive(Drop)]
+pub struct Line {
+    inbox: Vec<u8>,
+    open: bool,
+    from: Vec<u8>,
+    left: u32,
+    spent: u32,
+    silent: u32,
+    ghost small: { length inbox ≤ 8192 },
+    ghost saved: { left ≤ 240 },
+}
+
+/// What a line has next.
+#[derive(Drop)]
+pub enum Got {
+    /// Nothing until more bytes have come, or another step has begun.
+    Nothing,
+    /// Something that needed no more than an answer, which is in `out`. Ask again.
+    Done,
+    Message(Vec<u8>),
+    /// Hang up.
+    Bye,
+}
+
+impl Line {
+    pub fn new() -> Line {
+        Line { inbox: Vec::new(), open: false, from: Vec::new(), left: FRAMES_MOST, spent: 0, silent: 0 }
+    }
+
+    /// Whether the greeting is over.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The address the client comes from, if a proxy in front of the server said so.
+    pub fn from(&self) -> &[u8] {
+        &self.from
+    }
+
+    /// How many bytes may be handed over now. The others wait in the socket, and the client waits with them.
+    pub fn room(&self) -> usize
+        ensures { result + length self.now.inbox ≡ 8192 }
+    {
+        INBOX_MOST - self.inbox.len()
+    }
+
+    /// Bytes that have come.
+    pub fn take(&mut self, bytes: &[u8])
+        requires { length bytes.now + length self.old.inbox ≤ 8192 }
+        ensures { self.new.inbox ≡ self.old.inbox ++ bytes.now }
+    {
+        self.inbox.extend_from_slice(bytes);
+    }
+
+    /// A step has begun. False: hang up, it has been silent for too long, or sends more than it may for too long.
+    pub fn step(&mut self) -> bool {
+        if self.left > 0 {
+            self.spent = 0;
+        } else if self.spent >= SPENT_MOST {
+            return false;
+        } else {
+            self.spent += 1;
+        }
+        self.left = if self.left > FRAMES_MOST - FRAMES_A_STEP { FRAMES_MOST } else { self.left + FRAMES_A_STEP };
+        let most = if self.open { SILENT_MOST } else { GREET_WITHIN };
+        if self.silent >= most {
+            return false;
+        }
+        self.silent += 1;
+        true
+    }
+
+    /// The next thing the client has sent; what has to be sent back for it is put behind `out`.
+    pub fn next(&mut self, out: &mut Vec<u8>) -> Got
+        ensures short { (m : List ℕ) → result ≡ types.line-Got.Message m → length m ≤ 4096 }
+        ensures costs { (m : List ℕ) → result ≡ types.line-Got.Message m → self.old.left ≡ self.new.left + 1 }
+        ensures waits { result ≡ types.line-Got.Nothing → (length self.new.inbox < 8192) ⊎ (self.new.left ≡ 0) }
+        ensures eats { (result ≡ types.line-Got.Done) ⊎ ((m : List ℕ) × (result ≡ types.line-Got.Message m)) → length self.new.inbox < length self.old.inbox }
+    {
+        if !self.open {
+            return match request(&self.inbox) {
+                Request::More => Got::Nothing,
+                Request::Bad => Got::Bye,
+                Request::Good { len, key, from } => {
+                    out.extend_from_slice(&answer(&key));
+                    self.inbox = self.inbox.split_off(len);
+                    self.open = true;
+                    self.from = from;
+                    self.silent = 0;
+                    Got::Done
+                }
+            };
+        }
+        if self.left == 0 {
+            return Got::Nothing;
+        }
+        match head(&self.inbox) {
+            Head::More => Got::Nothing,
+            Head::Bad => Got::Bye,
+            Head::Frame { opcode, start, len, mask } => {
+                let end = start + len;
+                let body = unmask(&self.inbox[start..end], mask);
+                self.inbox = self.inbox.split_off(end);
+                self.left -= 1;
+                self.silent = 0;
+                if opcode == BINARY {
+                    return Got::Message(body);
+                }
+                if opcode == CLOSE {
+                    put_frame(out, CLOSE, &[]);
+                    return Got::Bye;
+                }
+                if opcode == PING {
+                    put_frame(out, PONG, &body);
+                }
+                Got::Done
+            }
+        }
+    }
+}

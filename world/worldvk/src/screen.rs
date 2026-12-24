@@ -105,7 +105,7 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (36.0 * u) as i32;
         let foot = (h - 58.0 * u) as i32;
-        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (FANG_VK_DASH=0: the numbers)
+        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
@@ -175,6 +175,10 @@ impl Screen {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR {
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if game.led.is_some() {
+            if game.placed() {
+                keys(gpu, u, shown, &["WASD", "move", "Shift", "sprint", "C", "sneak", "Alt", "look round", "M", "map", "Esc", "menu"]);
+            }
         } else if self.mode == WALK && game.survival.is_some() {
             // survival shows its own keys, after each new life (survhud_draw.rs)
         } else if self.mode == FLY {

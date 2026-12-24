@@ -20,6 +20,7 @@ pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
 pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
 pub const FLATS: u8 = 23; // a block of flats of four storeys (worldlib::flats)
+pub const LODGE: u8 = 25; // the ski lodge of an island (skilift.rs, worldlib::lodge)
 pub const BARN: u8 = 24; // beside a farmhouse of an island's roads (isleroads.rs, worldlib::barn)
 
 // The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
@@ -45,7 +46,7 @@ pub fn blocks_of_flats(class: i32, size: i32) -> usize {
 
 // Are a lot's rooms a home's: a house's, or a flat's?
 pub fn homes(kind: u8) -> bool {
-    planned(kind) || kind == FLATS
+    planned(kind) || kind == FLATS || kind == LODGE
 }
 
 // What the station asks of a lot: this deep, and this far from the centre in town radii.
