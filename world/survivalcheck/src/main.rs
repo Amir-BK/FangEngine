@@ -24,6 +24,7 @@ mod rivers;
 mod roads;
 mod sea;
 mod sight;
+mod signal;
 mod thrill;
 mod sites;
 mod swim;
@@ -73,6 +74,7 @@ fn main() {
     }
     if part("swim") { swim::run(&mut c); }
     if part("places") { places::run(&mut c); }
+    if part("signal") { signal::run(&mut c); }
     if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");

@@ -37,6 +37,7 @@ const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
 const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
+const CRATE: Color = Color { r: 240, g: 140, b: 40 };
 const PLAYER: Color = Color { r: 235, g: 64, b: 56 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 205, g: 210, b: 205 };
@@ -198,6 +199,16 @@ impl MapView {
         if let Some(b) = &game.boats {
             if let Some(at) = b.left_at {
                 boat_mark(gpu, &v, at);
+            }
+        }
+        // the radio tower's answer: its crate, until somebody has been at it
+        if let Some(c) = game.survival.as_ref().and_then(|s| s.drops.answer) {
+            if !c.open {
+                let (x, y) = (v.sx(c.x), v.sy(c.y));
+                let r = 5.0 * u;
+                v.fill(gpu, x - r - u, y - r - u, x + r + u, y + r + u, BACK);
+                v.fill(gpu, x - r, y - r, x + r, y + r, CRATE);
+                v.fill(gpu, x - r, y - 0.8 * u, x + r, y + 0.8 * u, BACK);
             }
         }
         if self.gps {

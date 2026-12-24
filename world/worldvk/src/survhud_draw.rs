@@ -261,8 +261,11 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective; and a note, if one was found.
+    // Dusk, night or dawn, under the clock and the objective; a note, if one was found; and under them what the radio tower's Morse says.
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if let Some(text) = s.signal.line() {
+            word(gpu, l, l.w / 2, (150.0 * l.u) as i32 + 33 * l.text, text, WHITE, 0.95);
+        }
         if s.note_left > 0.0 {
             let (first, second) = s.note_text();
             let a = (s.note_left as f32).min(1.0);

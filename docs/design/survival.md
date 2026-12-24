@@ -47,7 +47,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
 
-At the wheel the left button shoots out of the window, and the hotbar's keys work for bandages. Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, and R is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
 ## Wave 0: the frame (one builder, before everything else that is survival)
 
@@ -102,7 +102,7 @@ It checks that the parts are connected, not the balance: ten walkers beat a play
 ### How it is put together
 
 - `Game::survival: Option<Survival>`; `Game::enable_survival()`. `Game::update_horde` runs `Survival::step` and returns: the onslaught never runs. `Game::update` asks `Survival::gait(input) -> Gait` (walk, sprint, strafing, mouse look,
-  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night` (words: `item::WORDS`).
+  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night`, `tower on|off` (words: `item::WORDS`).
 - `Game::toggle_fly()` is the console's `fly`. `Survival::set_clock(time, day)` takes `FANG_TIME` and `FANG_DAY`; `clock_at_start` is what Enter after death puts back.
 - `Survival::step(input, world, cars, flight, crowd, ch, boom, cam)`: the design's arguments, plus `crowd: &Onslaught` (`cycle_rate`, so that feet do not slide) and `cam` (the aim ray). In order: the windows' `Action`s and this file's own keys
   (C, I, X, 1 to 9), the clock, the needs, `foes_step`, then on foot and alive `fight_step`, `loot_step`, and `night_step`; then death. `events` is cleared first.

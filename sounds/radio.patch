@@ -1,0 +1,37 @@
+patch radio
+about What the radio tower sends, as a small loudspeaker gives it: the buzz of its hum, a Morse tone, and the noise that covers both far off. Held: the game works the keys.
+
+in    buzz       0         0..1    smooth 40 ms    The hum's buzz is sounding
+in    key        0         0..1    smooth 8 ms     The Morse key is down
+in    other      0         0..1    smooth 20 ms    It is somebody else's key: a higher, thinner tone
+in    clear      1         0..1    smooth 300 ms   How well the tower is received: 0 is noise alone
+in    static     0         0..1    smooth 80 ms    It is a receiver, and noise gets into it
+in    full       0         0..1    smooth 600 ms   The tower at full power: the hum is louder and deeper
+
+knob  hum_hz     96   Hz   40..300       The buzz
+knob  deep       0.7       0.4..1        Its pitch at full power, as a share
+knob  tone_hz    680  Hz   300..1500     The Morse tone
+knob  hiss       1         0..3          The noise
+knob  level      1         0..4          Loudness
+
+f       = hum_hz*(1-full*(1-deep))
+rasp    = pulse    hz=f width=0.28
+low     = sine     hz=f
+dull    = lowpass  in=rasp hz=520+260*full q=1.1
+hum     = (0.55*dull + 0.45*low) * buzz * (0.8+0.45*full)
+
+tone    = sine     hz=tone_hz*(1+0.27*other)
+morse   = 0.3*tone*key
+
+sig     = (hum + morse) * (0.05 + 0.95*clear)
+
+white   = noise    seed=1
+slow    = drift    seconds=0.9 seed=2
+quick   = drift    seconds=0.11 seed=3
+band    = bandpass in=white hz=1500+500*slow q=0.7
+crackle = band * clamp(1+0.6*slow+0.5*quick, 0.2, 2)
+noisy   = 0.7*hiss*static*(0.04 + (1-clear))*crackle
+
+speaker = highpass in=sig+noisy hz=60+110*static
+box     = lowpass  in=speaker hz=3600-800*static q=0.7
+out     = limiter  in=level*box at=0.5

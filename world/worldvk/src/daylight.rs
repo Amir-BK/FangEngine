@@ -570,9 +570,12 @@ impl Daylight {
             Some(s) => s,
             None => return n,
         };
-        let c = match s.drops.lying {
-            Some(c) if !c.open && c.high <= 0.0 => c,
-            _ => return n,
+        // one flare at a time: the radio tower's crate once one is near it, else the other
+        let burns = |c: &worldlib::survive_crate::Crate| !c.open && c.high <= 0.0;
+        let near = s.drops.answer.filter(|c| burns(c) && (c.x - game.ch.x).abs().max((c.y - game.ch.y).abs()) < 4000.0);
+        let c = match near.or(s.drops.lying.filter(|c| burns(c))) {
+            Some(c) => c,
+            None => return n,
         };
         let foot = Vec3::new(((c.x - game.ox) * 0.01) as f32, ((c.z + 38.0) * 0.01) as f32, ((c.y - game.oy) * 0.01) as f32);
         for k in 0..FLARE_SPARKS {
