@@ -38,6 +38,7 @@ const BALCONY_HALF: f64 = 46.0;
 const BALCONY_OUT: f64 = 24.0;
 const BALCONY_RAIL: f64 = 28.0; // above the balcony's floor
 const HUT_HIGH: f64 = 40.0;
+const TABLE_CLEAR: f64 = 30.0; // round a kitchen's table: its chairs, and a body past them
 const EMPTY_SHARE: u32 = 50; // of the flats have been cleared out, percent
 
 pub fn is(civic: u8) -> bool {
@@ -265,13 +266,30 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         let p = all[n];
         // (a flat eats in its kitchen: a second table in the front room would be in the way of it)
         let dining = part == 0 && (p.kind == TABLE || p.kind == CHAIR);
-        if !trimmed(p.kind) && !dining && !(part < 2 && p.blocks && p.rect().hits(&way)) {
+        if !trimmed(p.kind) && !dining && !(part < 2 && p.blocks && p.rect().grown(if p.kind == TABLE { TABLE_CLEAR } else { 0.0 }).hits(&way)) {
             kept.push(p);
+        }
+    }
+    // the table stays if a body gets past it and its chairs to everything round them; chairs go with it
+    let mut table = false;
+    for n in (0..kept.len()).rev() {
+        if kept[n].kind == TABLE {
+            let room = kept[n].rect().grown(TABLE_CLEAR);
+            let crowds = |q: &Piece| q.floor == floor && q.blocks && q.kind != CHAIR && q.kind != TABLE && q.rect().hits(&room);
+            if kept.iter().any(|q| crowds(q)) || out.iter().any(|q| crowds(q)) {
+                kept.remove(n);
+            } else {
+                table = true;
+            }
         }
     }
     for n in 0..kept.len() {
         let p = kept[n];
-        if !searchable(p.kind) || (faced(&g, &p, &kept, floor) && faced(&g, &p, out, floor)) {
+        if part == 1 && p.kind == CHAIR && !table {
+            continue;
+        }
+        // (a table is got at from any side)
+        if p.kind == TABLE || !searchable(p.kind) || (faced(&g, &p, &kept, floor) && faced(&g, &p, out, floor)) {
             out.push(p);
         }
     }
@@ -376,7 +394,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let sill = s.base + GROUND_UP;
     let hall = hall_half(s);
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, a - w, a + w, back, f, roof, roof + 4.0, pal.hex(0x5d5f5c));
+    fr.cuboid(b, a - w, a + w, back, f, roof, roof + 4.0, pal.roofs[s.ri]); // (the stand-in's roof is one of these)
     let (out, t, high) = (3.0, 8.0, 12.0);
     for edge in [[a - w - out, a + w + out, f - t, f + out], [a - w - out, a + w + out, back - out, back + t], [a - w - out, a - w + t, back + t, f - t], [a + w - t, a + w + out, back + t, f - t]] {
         fr.cuboid(b, edge[0], edge[1], edge[2], edge[3], roof - 2.0, roof + high, joint);

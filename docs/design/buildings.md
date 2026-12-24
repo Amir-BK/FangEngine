@@ -97,3 +97,37 @@ Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot 
 village, hamlet and town has, that no older kind's lot moved, and that every station's forecourt is clear and paved), `walkcheck` (in, both rooms,
 across under the canopy, shots and a zombie there), `carcheck` (under the canopy and out again, and into a pump), `farhousecheck` (the union of the two
 boxes, for this kind only), `editcheck` (removed by its canopy).
+
+### Slice 3: blocks of flats
+
+`world/worldlib/src/flats.rs` has the plan, what of it is furnished, the shell and what of the shell stops; `civic.rs` hands them on to it.
+
+- **Lots.** Only towns: one block at size 7, two at 8, three at 9 and more (`civic::blocks_of_flats`). A block wants a lot 600 by 440 or larger, about 0.55
+  of the town's radius from its centre, 2 cells or more from the other blocks. `assign` hands them out after every other entry, so nothing that stood moves.
+- **Building.** Four storeys of 100, a flat roof in the lot's roof colour (the stand-in has one of those), walls in one of three colours. Panel joints, the
+  stair's bay standing a little proud over the front door, a roof over the door, a blue plate with a number, balconies on the upper storeys of the
+  living rooms, a roof hut and aerials. The closed block takes its doors and windows from the open one's plan.
+- **Inside.** A stair hall in the middle with a front and a back door, flights one above the other (the upper two hung), a stair window at the back of
+  each upper storey. On every storey two flats, left and right: the living room with its kitchen corner at the front, behind it the bedroom and the bathroom.
+  The bedroom's door is off the living room and the bathroom's off the bedroom. In half the flats, by a hash, the kitchen and the bathroom are at the end of
+  the house, else beside the stair. The plan is in whole cells of about 14, so worldgen's furnishing takes it.
+- **Furniture** is worldgen's, less: rugs, pictures, plants, mirrors and lamps; the dining table of the living room; a kitchen's table and chairs unless a body
+  gets past them (about one flat in five has them); what stands in the way between the bedroom's door and the front room; and what holds things but has no room
+  before it (a nightstand between a bed and a wall).
+- **Supplies.** Half of the flats have been cleared out (`flats::EMPTY_SHARE` 50), with nothing in any room. A block holds 25.2
+  things on the average where a house of three storeys holds 15.8 (1.6 times).
+- **Zombies** live in a block as in a house (by the lot, not the storeys), and on any of its storeys.
+- **Night.** The windows light by flat and by storey; the stair hall on its own.
+- **From afar** a flat record with walls of 328 and on it the real one. No balconies or bay there.
+- **Collision.** Balconies, the roof over the door and the roof hut are `rooftop` boxes: walkers and cars go under, the camera, aircraft and shots do not go through.
+- **Cost.** 35 000 and 39 000 triangles inside in the first grid and organic towns, 42 400 at most over 24 blocks; the frame that makes the chunk takes
+  2.6 to 3.5 ms (`walkcheck time`).
+
+Where it differs from the plan above: the flat has no hall of its own: its door opens into the living room. Balconies are scenery and have no
+door. In narrow bedrooms there is no nightstand. The editor's placed houses keep 1 to 3 storeys, and as in the other public
+buildings its moves inside do not see the inner walls.
+
+Checks: `civiccheck` (found on the first seed in grid and organic towns, 108 lots of many sizes and forms laid out on all four storeys with every room
+reached and nothing that holds things out of reach, supplies against houses'; over four seeds, only towns have blocks, one to three, on lots no other kind
+had), `walkcheck` (in, up all three flights, all 36 rooms, down and out, in grid and organic towns), `survivalcheck` (a hunter climbs to somebody on the top
+storey and comes down from it), `farhousecheck` (two stand-ins, same eaves and colour).

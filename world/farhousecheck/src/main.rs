@@ -13,13 +13,14 @@
 // The towns are looked at a second time with the public buildings on (Seed::civic). One whose walls are of no record's height (a shop, a
 // diner: worldgen::civic::LOT_KINDS and on) is two stand-ins there, a flat one from its floor and on it one that ends at the real top.
 // A petrol station's two are of its kiosk and canopy together: from the kiosk's back to the canopy's front, as wide and as high as the
-// canopy, all of it from the two boxes the chunk has for them.
+// canopy, all of it from the two boxes the chunk has for them. A block of flats (worldlib::flats) is two, as its four storeys are of no
+// record's height, in its own colour.
 //
 // The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
 
 use worldgen::airfield::{HALF_LEN, HALF_WID};
-use worldgen::civic::FUEL;
+use worldgen::civic::{FLATS, FUEL};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::{Ctx, HOME_STOREY};
@@ -267,8 +268,8 @@ fn survey(world: &mut World) {
     );
 }
 
-// The middle of the nearest petrol station's lot to the start.
-fn station_near(world: &mut World) -> Option<(f64, f64)> {
+// The middle of the nearest lot of `kind` (a petrol station, a block of flats) to the start.
+fn station_near(world: &mut World, kind: u8) -> Option<(f64, f64)> {
     let seed = world.seed;
     for ring in 0..16i32 {
         for cy in -ring..ring + 1 {
@@ -280,7 +281,7 @@ fn station_near(world: &mut World) -> Option<(f64, f64)> {
                 let mut lots = Vec::new();
                 openable_lots(&ctx, cx, cy, &mut lots);
                 for s in lots.iter() {
-                    if s.civic == FUEL {
+                    if s.civic == kind {
                         return Some((s.lcx, s.lcy));
                     }
                 }
@@ -345,12 +346,17 @@ fn main() {
         let mut list = if civic { vec![places[0], places[1], ("start", (0.0, 0.0))] } else { places.to_vec() };
         if civic {
             // and round the nearest petrol station to the start
-            match station_near(&mut world) {
+            match station_near(&mut world, FUEL) {
                 Some(at) => list.push(("station", at)),
                 None => println!("FAIL no petrol station near the start"),
             }
+            match station_near(&mut world, FLATS) {
+                Some(at) => list.push(("flats", at)),
+                None => println!("FAIL no block of flats near the start"),
+            }
         }
         let mut stations_seen = 0;
+        let mut blocks_seen = 0;
         for place in list.iter() {
             let at = place.1;
             baker.bake_now(&world.pal, &seed, at.0, at.1);
@@ -395,7 +401,7 @@ fn main() {
                             for s in specs.iter() {
                                 let (sx, sy) = house_centre(s);
                                 if (sx - o.x).abs() < 1.0 && (sy - o.y).abs() < 1.0 {
-                                    wall = rgb(if worldlib::premises::is(s.civic) { worldlib::premises::wall_colour(&world.pal, s) } else { world.pal.walls[s.wi] });
+                                    wall = rgb(if worldlib::premises::is(s.civic) { worldlib::premises::wall_colour(&world.pal, s) } else if worldlib::flats::is(s.civic) { worldlib::flats::wall_colour(&world.pal, s) } else { world.pal.walls[s.wi] });
                                     roof = roofs[s.ri];
                                 }
                             }
@@ -459,7 +465,7 @@ fn main() {
                 }
             }
             let mut used = vec![false; stand.len()];
-            let (mut two, mut flat, mut eaves) = ([0u32; 3], 0.0f64, 0.0f64); // shops, diners and stations
+            let (mut two, mut flat, mut eaves) = ([0u32; 4], 0.0f64, 0.0f64); // shops, diners, stations and blocks of flats
             for r in real.iter() {
                 let mut best = stand.len();
                 let mut bd = 100.0;
@@ -478,7 +484,7 @@ fn main() {
                 let mut u = stand[best];
                 // a building of no record's height: the one above the flat one, which ends at its real top
                 if r.kind >= worldgen::civic::LOT_KINDS {
-                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else { 0 }] += 1;
+                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else if r.kind == FLATS { 3 } else { 0 }] += 1;
                     let mut upper = stand.len();
                     for k in 0..stand.len() {
                         if !used[k] && (stand[k].x - u.x).abs() < 1.0 && (stand[k].y - u.y).abs() < 1.0 && stand[k].floor > u.floor && stand[k].floor < u.top {
@@ -560,12 +566,16 @@ fn main() {
                 w.covered
             );
             if civic {
-                println!("  {} shops, {} diners and {} petrol stations of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], eaves, flat);
+                println!("  {} shops, {} diners, {} petrol stations and {} blocks of flats of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], two[3], eaves, flat);
                 stations_seen += stations;
+                blocks_seen += two[3];
                 if stations != two[2] {
                     println!("FAIL {} stations with their canopies, {} of them compared", stations, two[2]);
                 }
             }
+        }
+        if civic && blocks_seen == 0 {
+            println!("FAIL no block of flats was compared");
         }
         if civic && stations_seen == 0 {
             println!("FAIL no petrol station was compared");
