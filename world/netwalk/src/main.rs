@@ -115,7 +115,8 @@ struct Client {
     asked: u32,             // frames until it asks for a door again
     opened: u32,            // doors it has asked to be opened,
     shuts: bool,            // and it shuts them behind itself:
-    mine: Option<(DoorName, u32)>, // the one in front of it, and 0: not there yet, 1: it was in it, and asked for it to be shut on itself, 2: through, and asked again
+    mine: Option<(DoorName, u32)>, // the one it stands in, and 1: it has asked for it to be shut on itself, 2: it is through, and has asked again
+    behind: Vec<DoorName>,  // those that it has been through, which it leaves as they are
     shut: u32,              // how many have shut behind it
     shut_on: u32,           // ... and how many on it
     stands: u32,            // frames that it still stands in the doorway, having asked for that,
@@ -152,6 +153,7 @@ impl Client {
             opened: 0,
             shuts: false,
             mine: None,
+            behind: Vec::new(),
             shut: 0,
             shut_on: 0,
             stands: 0,
@@ -182,17 +184,29 @@ impl Client {
         let who = Seeker { x: x, y: y, z: z, gaze: yaw, yaw: yaw, struck: None };
         if let Some(u) = who.find(world, 1.0e12, &mut self.near) {
             let name = world.door_name(u.at);
-            let done = matches!(self.mine, Some((n, 2)) if n == name);
-            if !u.open && self.asked == 0 && !done {
+            if !u.open && self.asked == 0 && !self.behind.contains(&name) {
                 self.asked = 80;
                 self.opened += 1;
                 self.led.works.push((name, true));
             }
-            if self.shuts && !done && matches!(self.mine, None | Some((_, 0))) {
-                self.mine = Some((name, 0));
+        }
+        // some shut each behind themselves; and try to while they stand in it, which must not be
+        if self.shuts && self.mine.is_none() {
+            for i in 0..world.slots.len() {
+                for k in 0..world.slots[i].open.len() {
+                    for n in 0..world.slots[i].open[k].doors.len() {
+                        let at = DoorAt { slot: i, house: k, n: n };
+                        let name = world.door_name(at);
+                        if self.mine.is_none() && world.door_left(at).state & OPEN != 0 && in_door(world, at, x, y, z, BODY_RADIUS - 1.0) && !self.behind.contains(&name) {
+                            self.led.works.push((name, false));
+                            self.behind.push(name);
+                            self.mine = Some((name, 1));
+                            self.stands = 90;
+                        }
+                    }
+                }
             }
         }
-        // one shuts it behind itself; and tries to while it stands in it, which must not be
         let (name, stage) = match self.mine {
             Some(m) => m,
             None => return,
@@ -210,10 +224,6 @@ impl Client {
                 } else if self.stands == 0 && inside {
                     self.stood += 1;
                 }
-            } else if stage == 0 && open && inside {
-                self.led.works.push((name, false));
-                self.mine = Some((name, 1));
-                self.stands = 90;
             } else if stage == 1 && !in_door(world, at, x, y, z, BODY_RADIUS + 14.0) {
                 self.led.works.push((name, false));
                 self.mine = Some((name, 2));
@@ -765,7 +775,9 @@ fn main() {
     }
     s.world.reset_doors();
     check.line(as_made, "nobody has opened a door so far");
-    s.clients[0].shuts = true;
+    for c in s.clients[..3].iter_mut() {
+        c.shuts = true;
+    }
     // (looking for the ways took a while, in which nobody sent anything)
     let before = s.clients.iter().map(|c| c.led.corrected).sum::<u32>();
     s.last = s.now();
@@ -781,7 +793,7 @@ fn main() {
     check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
 
     let (opened, shut, shut_on, stood) = s.clients.iter().fold((0, 0, 0, 0), |t, c| (t.0 + c.opened, t.1 + c.shut, t.2 + c.shut_on, t.3 + c.stood));
-    check.line(opened > 0 && shut > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times); {} shut behind the first", opened, shut));
+    check.line(opened > 0 && shut > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times); {} shut behind the first three", opened, shut));
     check.line(stood > 0 && shut_on == 0, &format!("and none on somebody who stands in it and asks for that ({} times)", stood));
     // doors that are none of their business: behind a wall, or too far away. Each asks for the nearest of those it cannot reach, and for one far off
     let mut asked: Vec<(DoorName, u8)> = Vec::new();

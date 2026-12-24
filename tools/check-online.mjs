@@ -225,7 +225,12 @@ try {
   await until('the mouse', 10, async () => (await Promise.all(pages.map((p) => p.evaluate('fang.input.captured')))).every(Boolean));
   const setOut = Date.now();
   await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
+  // (a picture of the first door that one of them comes to)
+  const atDoor = until('a door', 60, async () => {
+    for (const p of pages) if (last(p.log)?.door === 'shut') return p;
+  }).then((p) => p.send('Page.captureScreenshot', { format: 'png' })).then((shot) => writeFileSync(`${OUT}/door.png`, Buffer.from(shot.data, 'base64')), () => {});
   await until('both to be in the house', 70, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
+  await atDoor;
   await sleep(1200);
   const [a1, b1] = pages.map((p) => last(p.log));
   const gone = [[a0, a1], [b0, b1]].map(([p, q]) => Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]) / METRE);
