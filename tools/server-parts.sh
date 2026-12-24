@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Linux half of tools/check-server.sh, which calls it; not for use by itself.
-#   server-parts.sh OUT                     messages, digests and frames by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
+#   server-parts.sh OUT                     messages, digests, frames and saves by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
 #   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped
 #   server-parts.sh OUT stop PORT           stops that server
 [ "${1:-}" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
@@ -39,4 +39,5 @@ else
   wait
   build/netcheck digests > "$O/digests.txt"
   build/netcheck frames > "$O/frames.txt"
+  build/netcheck saves 2000 "$T/save.bin" > "$O/saves.txt"
 fi

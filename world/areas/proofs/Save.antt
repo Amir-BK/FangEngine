@@ -1,0 +1,75 @@
+-- The file as a whole: how long a body gets, that its sum is eight bytes, and that the header read back is the one in front of the body.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use List, ℕ, [], length, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from native.List use lengths
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.areas.crate.proofs.Lists use each_bytes-short
+from Rattle.areas.specs use
+    all_of, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed, sum_from, sum_of
+from Rattle.areas.types use save-Door as Door, save-Folk as Folk, save-Save as Save
+from Rattle.wire.specs use text_bytes
+
+pub folk-short : (f : Folk) → folk_fits f → length (folk_bytes f) ≤ 140
+folk-short f fits = grind (lengths, fits.1, fits.2, fits.3)
+
+pub door-short : (d : Door) → door_fits d → length (door_bytes d) ≤ 34
+door-short d _ = omega
+
+pub body-short : (s : Save) → length s.word ≤ 32 → length s.given ≤ 32 → length s.folk ≤ 65535 → all_of folk_fits s.folk →
+  length s.doors ≤ 65535 → all_of door_fits s.doors → length (body_bytes s) < 4294967296
+body-short s word given many folk shut doors =
+  let them : length (each_bytes folk_bytes s.folk) ≤ 140 * length s.folk = each_bytes-short folk_bytes folk_fits 140 folk-short s.folk folk in
+  let those : length (each_bytes door_bytes s.doors) ≤ 34 * length s.doors = each_bytes-short door_bytes door_fits 34 door-short s.doors doors in
+  grind (lengths, word, given, many, shut, them, those)
+
+pub sum_from-small : (h : ℕ) (bytes : List ℕ) → h < 18446744073709551616 → sum_from h bytes < 18446744073709551616
+sum_from-small _ [] below = below
+sum_from-small h (b ∷ rest) _ = sum_from-small ((h * 1099511628211 % 18446744073709551616 + (b + 1)) % 18446744073709551616) rest omega
+
+pub sum_of-small : (bytes : List ℕ) → sum_of bytes < 18446744073709551616
+sum_of-small bytes = sum_from-small 14695981039346656037 bytes omega
+
+-- `++` groups to the left, and a reader takes what stands at the front: the same bytes grouped to the right, with what comes after them.
+pub folk-front : (f : Folk) (rest : List ℕ) → folk_bytes f ++ rest
+  ≡ little_endian 2 f.who ++ (text_bytes f.hash ++ (text_bytes f.name ++ (text_bytes f.looks
+    ++ (f.placed ∷ (feet_bytes f.feet ++ (little_endian 4 f.spent ++ rest))))))
+folk-front f rest = grind (append_assoc)
+
+-- What stands behind each part of a body.
+abbrev pub tail_doors : Save → List ℕ
+tail_doors s = little_endian 2 (length s.doors) ++ each_bytes door_bytes s.doors
+
+abbrev pub tail_folk : Save → List ℕ
+tail_folk s = little_endian 2 (length s.folk) ++ (each_bytes folk_bytes s.folk ++ tail_doors s)
+
+abbrev pub tail_given : Save → List ℕ
+tail_given s = text_bytes s.given ++ tail_folk s
+
+abbrev pub tail_word : Save → List ℕ
+tail_word s = text_bytes s.word ++ tail_given s
+
+abbrev pub tail_at : Save → List ℕ
+tail_at s = little_endian 8 s.at ++ tail_word s
+
+pub body-front : (s : Save) → body_bytes s ≡ little_endian 4 s.stamp ++ tail_at s
+body-front s = grind (append_assoc)
+
+-- What the readers of the header found, put together again.
+pub header : (bytes r1 r2 r3 r4 r5 body : List ℕ) (m f n c : ℕ) →
+  bytes ≡ little_endian 8 m ++ r1 → r1 ≡ little_endian 2 f ++ r2 → r2 ≡ little_endian 4 n ++ r3 → r3 ≡ little_endian 8 c ++ r4 →
+  r4 ≡ body ++ r5 → r5 ≡ [] → m ≡ 4996252662548545862 → f ≡ 1 → length body ≡ n → c ≡ sum_of body → bytes ≡ framed body
+header bytes r1 r2 r3 r4 r5 body m f n c at1 at2 at3 at4 at5 end magic format long sound =
+  let last : r4 ≡ body = at5 ∙ ap (λ l. body ++ l) end ∙ append-nil body in
+  let four : r3 ≡ little_endian 8 (sum_of body) ++ body =
+    at4 ∙ ap (λ l. little_endian 8 c ++ l) last ∙ ap (λ v. little_endian 8 v ++ body) sound in
+  let three : r2 ≡ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body =
+    at3 ∙ ap (λ l. little_endian 4 n ++ l) four ∙ ap (λ v. little_endian 4 v ++ little_endian 8 (sum_of body) ++ body) (sym long) in
+  let two : r1 ≡ little_endian 2 1 ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body =
+    at2 ∙ ap (λ l. little_endian 2 f ++ l) three
+      ∙ ap (λ v. little_endian 2 v ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body) format in
+  at1 ∙ ap (λ l. little_endian 8 m ++ l) two
+    ∙ ap (λ v. little_endian 8 v ++ little_endian 2 1 ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body) magic

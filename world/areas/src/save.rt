@@ -1,0 +1,336 @@
+//! What a server's world remembers, as the bytes of a file: who has been there, and what became of its doors. Nothing is read but
+//! what `write` gives, so a torn, shortened or damaged file is an error and not half a world.
+//!
+//!     "FANGSAVE"  format u16  length of the body u32  checksum of the body u64  body
+//!     body: stamp u32  at u64  word  given  number of folk u16  folk ..  number of doors u16  doors ..
+
+use wire::ask::{LOOKS_MOST, NAME_MOST, WORD_MOST};
+use wire::bytes::{put_text, put_u16, put_u32, put_u64, Rest};
+use wire::tell::Own;
+
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from Rattle.wire.types use tell-Own as Own_value };
+
+/// The longest hash of a key, in bytes.
+pub const HASH_MOST: u8 = 32;
+/// The format of the file. It goes up with every change of the layout.
+pub const FORMAT: u16 = 1;
+/// "FANGSAVE".
+const MAGIC: u64 = 0x45564153474e4146;
+
+/// Somebody who has been here.
+#[derive(Drop)]
+pub struct Folk {
+    pub who: u16,
+    /// Of the key, up to 32 bytes.
+    pub hash: Vec<u8>,
+    /// Up to 24 bytes.
+    pub name: Vec<u8>,
+    /// Up to 16 bytes.
+    pub looks: Vec<u8>,
+    pub placed: u8,
+    pub feet: Own,
+    pub spent: u32,
+}
+
+/// What became of a door. The lot's bits and the door's number in its house name it.
+#[derive(Clone, Copy)]
+pub struct Door {
+    pub lot_x: u64,
+    pub lot_y: u64,
+    pub n: u16,
+    /// The chunk of the lot, each number plus 32768.
+    pub area_x: u16,
+    pub area_y: u16,
+    /// 1: open, 2: a front door, 4: barred.
+    pub state: u8,
+    pub points: u16,
+    pub mends: u8,
+    /// When, in seconds since 1970.
+    pub touched: u64,
+}
+
+#[derive(Drop)]
+pub struct Save {
+    /// Of the world that the lots belong to.
+    pub stamp: u32,
+    pub at: u64,
+    /// The password that holds now, up to 32 bytes.
+    pub word: Vec<u8>,
+    /// The one the server was started with, up to 32 bytes: a new one given at a start wins over the saved one.
+    pub given: Vec<u8>,
+    pub folk: Vec<Folk>,
+    pub doors: Vec<Door>,
+}
+
+// The readers below have the two promises of wire's: `whole`, what the writer of the same name put there is read; `only`, nothing else is.
+
+// The save has its own bytes for a figure, so that a change of the protocol does not change what an old file means.
+fn put_feet(out: &mut Vec<u8>, o: &Own)
+    ensures { out.new ≡ out.old ++ specs.feet_bytes o.now }
+{
+    put_u64(out, o.x);
+    put_u64(out, o.y);
+    put_u64(out, o.z);
+    put_u64(out, o.road);
+    put_u64(out, o.depth);
+    put_u32(out, o.yaw);
+    put_u32(out, o.speed);
+    put_u32(out, o.aside);
+    put_u32(out, o.legs);
+    put_u16(out, o.state);
+}
+
+fn feet(r: &mut Rest) -> Option<Own>
+    ensures whole { (o : Own_value) (rest : List ℕ) → specs.feet_fits o → r.old ≡ specs.feet_bytes o ++ rest → (result ≡ Some o) × (r.new ≡ rest) }
+    ensures only { (o : Own_value) → result ≡ Some o → (r.old ≡ specs.feet_bytes o ++ r.new) × specs.feet_fits o }
+{
+    let x = r.u64()?;
+    let y = r.u64()?;
+    let z = r.u64()?;
+    let road = r.u64()?;
+    let depth = r.u64()?;
+    let yaw = r.u32()?;
+    let speed = r.u32()?;
+    let aside = r.u32()?;
+    let legs = r.u32()?;
+    let state = r.u16()?;
+    Some(Own { x, y, z, road, depth, yaw, speed, aside, legs, state })
+}
+
+fn put_folk(out: &mut Vec<u8>, f: &Folk)
+    requires { specs.folk_short f.now }
+    ensures bytes { out.new ≡ out.old ++ specs.folk_bytes f.now }
+    ensures fits { specs.folk_fits f.now }
+{
+    put_u16(out, f.who);
+    put_text(out, &f.hash);
+    put_text(out, &f.name);
+    put_text(out, &f.looks);
+    out.push(f.placed);
+    put_feet(out, &f.feet);
+    put_u32(out, f.spent);
+}
+
+fn folk(r: &mut Rest) -> Option<Folk>
+    ensures whole { (f : types.save-Folk) (rest : List ℕ) → specs.folk_fits f → r.old ≡ specs.folk_bytes f ++ rest → (result ≡ Some f) × (r.new ≡ rest) }
+    ensures only { (f : types.save-Folk) → result ≡ Some f → (r.old ≡ specs.folk_bytes f ++ r.new) × specs.folk_fits f }
+{
+    let who = r.u16()?;
+    let hash = r.text(HASH_MOST)?;
+    let name = r.text(NAME_MOST)?;
+    let looks = r.text(LOOKS_MOST)?;
+    let placed = r.u8()?;
+    let stand = feet(r)?;
+    let spent = r.u32()?;
+    Some(Folk { who, hash, name, looks, placed, feet: stand, spent })
+}
+
+fn put_door(out: &mut Vec<u8>, d: &Door)
+    ensures bytes { out.new ≡ out.old ++ specs.door_bytes d.now }
+    ensures fits { specs.door_fits d.now }
+{
+    put_u64(out, d.lot_x);
+    put_u64(out, d.lot_y);
+    put_u16(out, d.n);
+    put_u16(out, d.area_x);
+    put_u16(out, d.area_y);
+    out.push(d.state);
+    put_u16(out, d.points);
+    out.push(d.mends);
+    put_u64(out, d.touched);
+}
+
+fn door(r: &mut Rest) -> Option<Door>
+    ensures whole { (d : types.save-Door) (rest : List ℕ) → specs.door_fits d → r.old ≡ specs.door_bytes d ++ rest → (result ≡ Some d) × (r.new ≡ rest) }
+    ensures only { (d : types.save-Door) → result ≡ Some d → (r.old ≡ specs.door_bytes d ++ r.new) × specs.door_fits d }
+{
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let n = r.u16()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let state = r.u8()?;
+    let points = r.u16()?;
+    let mends = r.u8()?;
+    let touched = r.u64()?;
+    Some(Door { lot_x, lot_y, n, area_x, area_y, state, points, mends, touched })
+}
+
+fn put_folks(out: &mut Vec<u8>, them: &[Folk])
+    requires { specs.all_of specs.folk_short them.now }
+    ensures bytes { out.new ≡ out.old ++ specs.each_bytes specs.folk_bytes them.now }
+    ensures fits { specs.all_of specs.folk_fits them.now }
+{
+    for f in them {
+        put_folk(out, f);
+    }
+}
+
+fn put_doors(out: &mut Vec<u8>, them: &[Door])
+    ensures bytes { out.new ≡ out.old ++ specs.each_bytes specs.door_bytes them.now }
+    ensures fits { specs.all_of specs.door_fits them.now }
+{
+    for d in them {
+        put_door(out, d);
+    }
+}
+
+/// Exactly n of them.
+fn folks(r: &mut Rest, n: u16) -> Option<Vec<Folk>>
+    ensures whole {
+        (v : List types.save-Folk) (rest : List ℕ) → specs.all_of specs.folk_fits v → length v ≡ n → r.old ≡ specs.each_bytes specs.folk_bytes v ++ rest →
+        (result ≡ Some v) × (r.new ≡ rest)
+    }
+    ensures only {
+        (v : List types.save-Folk) → result ≡ Some v → (length v ≡ n) × (r.old ≡ specs.each_bytes specs.folk_bytes v ++ r.new) × specs.all_of specs.folk_fits v
+    }
+{
+    let mut out: Vec<Folk> = Vec::new();
+    let mut left = n;
+    'each: while left > 0 {
+        let f = folk(r)?;
+        out.push(f);
+        left -= 1;
+    }
+    Some(out)
+}
+
+/// Exactly n of them.
+fn doors(r: &mut Rest, n: u16) -> Option<Vec<Door>>
+    ensures whole {
+        (v : List types.save-Door) (rest : List ℕ) → specs.all_of specs.door_fits v → length v ≡ n → r.old ≡ specs.each_bytes specs.door_bytes v ++ rest →
+        (result ≡ Some v) × (r.new ≡ rest)
+    }
+    ensures only {
+        (v : List types.save-Door) → result ≡ Some v → (length v ≡ n) × (r.old ≡ specs.each_bytes specs.door_bytes v ++ r.new) × specs.all_of specs.door_fits v
+    }
+{
+    let mut out: Vec<Door> = Vec::new();
+    let mut left = n;
+    'each: while left > 0 {
+        let d = door(r)?;
+        out.push(d);
+        left -= 1;
+    }
+    Some(out)
+}
+
+/// Made to notice a file that was torn or changed, not one that somebody forged. A change of one byte always changes it.
+fn sum(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.sum_of bytes.now }
+{
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h = h.wrapping_mul(0x100000001b3).wrapping_add(b as u64 + 1);
+    }
+    h
+}
+
+pub fn write(s: &Save) -> Vec<u8>
+    requires { specs.save_short s.now }
+    ensures bytes { result ≡ specs.file_bytes s.now }
+    ensures fits { specs.save_fits s.now }
+{
+    let mut body: Vec<u8> = Vec::new();
+    put_u32(&mut body, s.stamp);
+    put_u64(&mut body, s.at);
+    put_text(&mut body, &s.word);
+    put_text(&mut body, &s.given);
+    put_u16(&mut body, s.folk.len() as u16);
+    put_folks(&mut body, &s.folk);
+    put_u16(&mut body, s.doors.len() as u16);
+    put_doors(&mut body, &s.doors);
+    let mut out: Vec<u8> = Vec::new();
+    put_u64(&mut out, MAGIC);
+    put_u16(&mut out, FORMAT);
+    put_u32(&mut out, body.len() as u32);
+    put_u64(&mut out, sum(&body));
+    out.extend_from_slice(&body);
+    out
+}
+
+fn body_read(mut r: Rest) -> Option<Save>
+    ensures whole { (s : types.save-Save) → specs.save_fits s → r ≡ specs.body_bytes s → result ≡ Some s }
+    ensures only { (s : types.save-Save) → result ≡ Some s → (r ≡ specs.body_bytes s) × specs.save_fits s }
+{
+    let stamp = r.u32()?;
+    let at = r.u64()?;
+    let word = r.text(WORD_MOST)?;
+    let given = r.text(WORD_MOST)?;
+    let many = r.u16()?;
+    let folk_read = folks(&mut r, many)?;
+    let shut = r.u16()?;
+    let doors_read = doors(&mut r, shut)?;
+    if !r.done() {
+        return None;
+    }
+    Some(Save { stamp, at, word, given, folk: folk_read, doors: doors_read })
+}
+
+/// The save, or why it is none (the numbers of `why`).
+fn parse(bytes: &[u8]) -> Result<Save, u8>
+    ensures whole { (s : types.save-Save) → specs.save_fits s → bytes.now ≡ specs.file_bytes s → result ≡ Ok s }
+    ensures only { (s : types.save-Save) → result ≡ Ok s → (bytes.now ≡ specs.file_bytes s) × specs.save_fits s }
+    ensures told { (w : ℕ) → result ≡ Err w → 0 < w }
+{
+    let mut r = Rest::of(bytes);
+    let magic = match r.u64() {
+        Some(v) => v,
+        None => return Err(1),
+    };
+    if magic != MAGIC {
+        return Err(1);
+    }
+    let format = match r.u16() {
+        Some(v) => v,
+        None => return Err(3),
+    };
+    if format != FORMAT {
+        return Err(2);
+    }
+    let long = match r.u32() {
+        Some(v) => v,
+        None => return Err(3),
+    };
+    let sound = match r.u64() {
+        Some(v) => v,
+        None => return Err(3),
+    };
+    let body = match r.some(long as usize) {
+        Some(v) => v,
+        None => return Err(3),
+    };
+    if !r.done() {
+        return Err(3);
+    }
+    if sum(&body) != sound {
+        return Err(4);
+    }
+    match body_read(Rest::of(&body)) {
+        Some(s) => Ok(s),
+        None => Err(5),
+    }
+}
+
+/// The save these bytes are, if they are one, to the last byte.
+pub fn read(bytes: &[u8]) -> Option<Save>
+    ensures whole { (s : types.save-Save) → specs.save_fits s → bytes.now ≡ specs.file_bytes s → result ≡ Some s }
+    ensures only { (s : types.save-Save) → result ≡ Some s → (bytes.now ≡ specs.file_bytes s) × specs.save_fits s }
+{
+    match parse(bytes) {
+        Ok(s) => Some(s),
+        Err(_) => None,
+    }
+}
+
+/// Why `read` gives nothing, for the server's log: 0 it gives the save, 1 not a save at all, 2 another format, 3 shortened or longer,
+/// 4 damaged, 5 a sound sum but not readable.
+pub fn why(bytes: &[u8]) -> u8
+    ensures { result ≡ 0 → (s : types.save-Save) × specs.save_fits s × (bytes.now ≡ specs.file_bytes s) }
+{
+    match parse(bytes) {
+        Ok(_) => 0,
+        Err(w) => w,
+    }
+}
