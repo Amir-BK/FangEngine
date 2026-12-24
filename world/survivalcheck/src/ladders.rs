@@ -3,6 +3,7 @@
 // over it; one shot off falls to the foot; and who climbs has no hand for a weapon. On a shop (`ladders`), and to a barn's loft (`loft`).
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_UP};
+use survival::item;
 use survival::needs::Needs;
 use survival::senses::Mind;
 use worldgen::civic::BARN;
@@ -11,7 +12,7 @@ use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
 use worldlib::ladders::{mount, Hold};
-use worldlib::survive::EventKind;
+use worldlib::survive::{Action, EventKind};
 use worldlib::survive_foes::{ALOFT, GOES_DOWN, GOES_UP, GROUNDED};
 use worldlib::town::{openable_lots, HouseSpec};
 
@@ -218,6 +219,16 @@ pub fn run(c: &mut Check, kind: u8) {
         shots += seen(&g, EventKind::Shot) + seen(&g, EventKind::Swing);
     }
     c.line(busy && shots == 0, &format!("{}: on the ladder nothing is aimed, fired or swung", what));
+    // (what is let go of there would hang in the air, out of everybody's reach)
+    let n = survival(&g).loot.ground.len();
+    let s = survival_mut(&mut g);
+    s.bag.add(item::BANDAGE, 1);
+    let slot = (0..s.bag.slots.len()).find(|&i| s.bag.slot(i).map_or(false, |k| k.item == item::BANDAGE)).unwrap_or(0);
+    s.act(Action::Drop(slot));
+    play(&mut g, 0, 0);
+    survival_mut(&mut g).foes.list.clear();
+    let lies = survival(&g).loot.ground.get(n).map_or(1.0e9, |t| (t.z - hold.foot).abs().max(flat(t.x, t.y, hold.x, hold.y)));
+    c.line(g.ch.climbing && g.ch.z - hold.foot > 90.0 && lies < 12.0, &format!("{}: what is dropped from {:.0} up it lies at its foot", what, g.ch.z - hold.foot));
     let p = hold.at(0.0, 60.0);
     let id = spawn(&mut g, p.0, p.1, 0.0, Mind::Hunt, true);
     survival_mut(&mut g).foes.list[0].z = hold.foot;

@@ -527,6 +527,17 @@ impl Survival {
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
+        if climbing && self.loot.ground.len() > lay {
+            // what is let go of on a ladder falls to its foot
+            if let Some(h) = world.ladder_by(ch.x, ch.y, ch.z) {
+                let (x, y) = h.at(0.0, 6.0);
+                for k in lay..self.loot.ground.len() {
+                    self.loot.ground[k].x = x;
+                    self.loot.ground[k].y = y;
+                    self.loot.ground[k].z = h.foot;
+                }
+            }
+        }
         let turn = self.clock.advance(dt);
         if !self.dead {
             let mut water = 0.0;
