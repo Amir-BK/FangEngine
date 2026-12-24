@@ -213,6 +213,7 @@ void main() {
     float wrap = 0.0;   // light that goes round (leaves)
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
     float inner = 0.0; // light scattered inside a crown
+    vec3 tinge = vec3(1.0); // ... and its colour
     float shaded = 1.0; // of the sunlight that the shadow maps let through
     float outside = 1.0; // the share of the sun beyond their reach
     // along the wall (horizontal) and up it, or across a roof and down its slope
@@ -408,7 +409,10 @@ void main() {
         through = 0.18;
     } else if (mat == CROWN || mat == FARCROWN) {
         // light falls through leaves and from one to the next: the shaded side of a crown is a deep green, not black
-        col = lk_green(col);
+        // (no lk_green: that is for the palette's vivid greens, and grove.rs's are muted ones, which it would make vivid. The film curve deepens
+        // colours too: so some grey, and more red than blue, the olive of a wood in late summer)
+        col = mix(vec3(dot(col, vec3(0.30, 0.59, 0.11))), col, 0.70) * vec3(0.78, 0.65, 0.54);
+        tinge = vec3(1.06, 1.04, 0.86);
         col *= 0.92 + 0.20 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 4.0);
         if (mat == FARCROWN) {
             // a few smooth faces stand for a crown of thousands of leaves: clumps in the light and gaps in the shade
@@ -503,7 +507,7 @@ void main() {
     vec3 light = lk_sun(l);
     vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
     if (inner > 0.0) {
-        lit += col * vec3(1.05, 1.15, 0.60) * lk_ambient(vec3(0.0, 1.0, 0.0)) * inner;
+        lit += col * tinge * lk_ambient(vec3(0.0, 1.0, 0.0)) * inner;
     }
     if (mirror > 0.0) {
         vec3 r = reflect(view, n);
@@ -521,7 +525,7 @@ void main() {
         if (cshade < 0.0) {
             cshade = lk_cloud_shade(w, l);
         }
-        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * cshade);
+        lit += light * col * (inner > 0.0 ? vec3(1.12, 1.08, 0.72) : vec3(1.1, 1.15, 0.45)) * (through * back * back * back * cshade);
     }
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
