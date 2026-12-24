@@ -1,12 +1,12 @@
-// portside - the port's houses (docs/design/landmarks.md, "The port"): the harbour master's office, the warehouse, the fish hall, the light keeper's
-// house, the freighter's hold and the lighthouse, all of them houses of wharf.rs.
+// portside - the port's houses (docs/design/landmarks.md, "The port"): the harbour master's office, the warehouse, the fish hall and the light
+// keeper's house, all of them houses of wharf.rs.
 //
 // So far each is a plain hall with a door, two windows and lockers (wharf.rs): what it is to become is in the design.
 
 use fang::batch::{Batch, MAT_PLASTER};
 use fang::color::Color;
 use survival::item::{self, ItemId};
-use worldgen::civic::{HARBOUR_OFFICE, WAREHOUSE, FISH_HALL, LIGHT_KEEPER, FREIGHTER, LIGHTHOUSE};
+use worldgen::civic::{HARBOUR_OFFICE, WAREHOUSE, FISH_HALL, LIGHT_KEEPER};
 use worldgen::furnish::Piece;
 use worldgen::houseplan::HousePlan;
 
@@ -17,9 +17,9 @@ use crate::obstacle::Obstacle;
 use crate::town::{Frame, HouseSpec};
 use crate::wharf;
 
-// (kinds of rooms of their own: SERVICE + 75 to 89)
+// (kinds of rooms of its own: SERVICE + 75 to 79)
 pub fn is(civic: u8) -> bool {
-    civic == HARBOUR_OFFICE || civic == WAREHOUSE || civic == FISH_HALL || civic == LIGHT_KEEPER || civic == FREIGHTER || civic == LIGHTHOUSE
+    civic == HARBOUR_OFFICE || civic == WAREHOUSE || civic == FISH_HALL || civic == LIGHT_KEEPER
 }
 
 pub fn spec(mut s: HouseSpec) -> HouseSpec {

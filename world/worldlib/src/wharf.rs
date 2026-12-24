@@ -1,6 +1,6 @@
 // wharf - the houses of the places an island has one of (worldgen::places, docs/design/landmarks.md): the transmitter hall, the port's, the
 // fishermen's sheds and the ferry's terminals. Every rule about a kind of house (civic.rs, town.rs, housewalk.rs, interior.rs, ...) asks here, and
-// here each is handed to the file it is made in: transmitter.rs, portside.rs, sheds.rs, terminal.rs, which all have the same functions. What
+// here each is handed to the file it is made in: transmitter.rs, portside.rs, ship.rs, lighthouse.rs, sheds.rs, terminal.rs, which all have the same functions. What
 // those files share is below: the maker of a plan, the closed house read off its plan, and a plain hall.
 
 use fang::batch::Batch;
@@ -14,10 +14,10 @@ use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk};
 use crate::obstacle::Obstacle;
 use crate::town::{rich_window, Frame, HouseSpec};
-use crate::{portside, sheds, terminal, transmitter};
+use crate::{lighthouse, portside, sheds, ship, terminal, transmitter};
 
 pub fn is(civic: u8) -> bool {
-    transmitter::is(civic) || portside::is(civic) || sheds::is(civic) || terminal::is(civic)
+    transmitter::is(civic) || portside::is(civic) || ship::is(civic) || lighthouse::is(civic) || sheds::is(civic) || terminal::is(civic)
 }
 
 // Storeys, roof and looks (town.rs's HouseSpec), from the lot's own.
@@ -26,6 +26,10 @@ pub fn spec(s: HouseSpec) -> HouseSpec {
         transmitter::spec(s)
     } else if portside::is(s.civic) {
         portside::spec(s)
+    } else if ship::is(s.civic) {
+        ship::spec(s)
+    } else if lighthouse::is(s.civic) {
+        lighthouse::spec(s)
     } else if sheds::is(s.civic) {
         sheds::spec(s)
     } else if terminal::is(s.civic) {
@@ -41,6 +45,10 @@ pub fn storey(civic: u8) -> Option<f64> {
         transmitter::storey(civic)
     } else if portside::is(civic) {
         portside::storey(civic)
+    } else if ship::is(civic) {
+        ship::storey(civic)
+    } else if lighthouse::is(civic) {
+        lighthouse::storey(civic)
     } else if sheds::is(civic) {
         sheds::storey(civic)
     } else if terminal::is(civic) {
@@ -55,6 +63,10 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         transmitter::wall_colour(pal, s)
     } else if portside::is(s.civic) {
         portside::wall_colour(pal, s)
+    } else if ship::is(s.civic) {
+        ship::wall_colour(pal, s)
+    } else if lighthouse::is(s.civic) {
+        lighthouse::wall_colour(pal, s)
     } else if sheds::is(s.civic) {
         sheds::wall_colour(pal, s)
     } else if terminal::is(s.civic) {
@@ -70,6 +82,10 @@ pub fn wall_material(s: &HouseSpec) -> u8 {
         transmitter::wall_material(s)
     } else if portside::is(s.civic) {
         portside::wall_material(s)
+    } else if ship::is(s.civic) {
+        ship::wall_material(s)
+    } else if lighthouse::is(s.civic) {
+        lighthouse::wall_material(s)
     } else if sheds::is(s.civic) {
         sheds::wall_material(s)
     } else if terminal::is(s.civic) {
@@ -85,6 +101,10 @@ pub fn rise(s: &HouseSpec) -> Option<f64> {
         transmitter::rise(s)
     } else if portside::is(s.civic) {
         portside::rise(s)
+    } else if ship::is(s.civic) {
+        ship::rise(s)
+    } else if lighthouse::is(s.civic) {
+        lighthouse::rise(s)
     } else if sheds::is(s.civic) {
         sheds::rise(s)
     } else if terminal::is(s.civic) {
@@ -99,6 +119,10 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
         transmitter::plan(s)
     } else if portside::is(s.civic) {
         portside::plan(s)
+    } else if ship::is(s.civic) {
+        ship::plan(s)
+    } else if lighthouse::is(s.civic) {
+        lighthouse::plan(s)
     } else if sheds::is(s.civic) {
         sheds::plan(s)
     } else if terminal::is(s.civic) {
@@ -113,6 +137,10 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         transmitter::furnish(plan, s, seed, floor, room, out);
     } else if portside::is(s.civic) {
         portside::furnish(plan, s, seed, floor, room, out);
+    } else if ship::is(s.civic) {
+        ship::furnish(plan, s, seed, floor, room, out);
+    } else if lighthouse::is(s.civic) {
+        lighthouse::furnish(plan, s, seed, floor, room, out);
     } else if sheds::is(s.civic) {
         sheds::furnish(plan, s, seed, floor, room, out);
     } else if terminal::is(s.civic) {
@@ -126,6 +154,10 @@ pub fn fit(h: &mut HouseWalk) {
         transmitter::fit(h);
     } else if portside::is(h.spec.civic) {
         portside::fit(h);
+    } else if ship::is(h.spec.civic) {
+        ship::fit(h);
+    } else if lighthouse::is(h.spec.civic) {
+        lighthouse::fit(h);
     } else if sheds::is(h.spec.civic) {
         sheds::fit(h);
     } else if terminal::is(h.spec.civic) {
@@ -139,6 +171,10 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
         transmitter::inside(b, fr, pal, s);
     } else if portside::is(s.civic) {
         portside::inside(b, fr, pal, s);
+    } else if ship::is(s.civic) {
+        ship::inside(b, fr, pal, s);
+    } else if lighthouse::is(s.civic) {
+        lighthouse::inside(b, fr, pal, s);
     } else if sheds::is(s.civic) {
         sheds::inside(b, fr, pal, s);
     } else if terminal::is(s.civic) {
@@ -152,6 +188,10 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
         transmitter::closed(b, fr, pal, s, near, ajar);
     } else if portside::is(s.civic) {
         portside::closed(b, fr, pal, s, near, ajar);
+    } else if ship::is(s.civic) {
+        ship::closed(b, fr, pal, s, near, ajar);
+    } else if lighthouse::is(s.civic) {
+        lighthouse::closed(b, fr, pal, s, near, ajar);
     } else if sheds::is(s.civic) {
         sheds::closed(b, fr, pal, s, near, ajar);
     } else if terminal::is(s.civic) {
@@ -165,6 +205,10 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         transmitter::exterior(b, fr, pal, s, near);
     } else if portside::is(s.civic) {
         portside::exterior(b, fr, pal, s, near);
+    } else if ship::is(s.civic) {
+        ship::exterior(b, fr, pal, s, near);
+    } else if lighthouse::is(s.civic) {
+        lighthouse::exterior(b, fr, pal, s, near);
     } else if sheds::is(s.civic) {
         sheds::exterior(b, fr, pal, s, near);
     } else if terminal::is(s.civic) {
@@ -178,6 +222,10 @@ pub fn collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
         transmitter::collision(s, obs);
     } else if portside::is(s.civic) {
         portside::collision(s, obs);
+    } else if ship::is(s.civic) {
+        ship::collision(s, obs);
+    } else if lighthouse::is(s.civic) {
+        lighthouse::collision(s, obs);
     } else if sheds::is(s.civic) {
         sheds::collision(s, obs);
     } else if terminal::is(s.civic) {
@@ -186,17 +234,12 @@ pub fn collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
 }
 
 pub fn room_colour(pal: &Pal, room: u8) -> Option<Color> {
-    transmitter::room_colour(pal, room).or(portside::room_colour(pal, room)).or(sheds::room_colour(pal, room)).or(terminal::room_colour(pal, room))
+    transmitter::room_colour(pal, room).or(portside::room_colour(pal, room)).or(ship::room_colour(pal, room)).or(lighthouse::room_colour(pal, room)).or(sheds::room_colour(pal, room)).or(terminal::room_colour(pal, room))
 }
 
 // What is found in a kind of room: at least so many things, up to so many more less one, each one of these.
 pub fn supplies(room: u8) -> Option<(u32, u32, &'static [ItemId])> {
-    transmitter::supplies(room).or(portside::supplies(room)).or(sheds::supplies(room)).or(terminal::supplies(room))
-}
-
-// Is it drawn from afar with its place (landmarks.rs), and not as one of the distant houses (farhouses.rs), whose boxes would not look like it?
-pub fn own_far(civic: u8) -> bool {
-    civic == worldgen::civic::FREIGHTER || civic == worldgen::civic::LIGHTHOUSE
+    transmitter::supplies(room).or(portside::supplies(room)).or(ship::supplies(room)).or(lighthouse::supplies(room)).or(sheds::supplies(room)).or(terminal::supplies(room))
 }
 
 // ---------------------------------------------------------------- for the files above

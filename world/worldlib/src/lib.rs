@@ -23,9 +23,11 @@ pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod deck;
 pub mod fishers;
+pub mod lighthouse;
 pub mod port;
 pub mod portside;
 pub mod sheds;
+pub mod ship;
 pub mod statuepark;
 pub mod terminal;
 pub mod tower;

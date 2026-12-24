@@ -17,6 +17,10 @@ use crate::town::{Frame, HouseSpec};
 use crate::wharf;
 
 // (kinds of rooms of its own: SERVICE + 70 to 74)
+
+// Where the main switch is, as `wharf::piece` has places in the plan, and its height over the floor: the back wall of the ground floor, facing the
+// front (survive_signal.rs).
+pub const SWITCH: [f64; 3] = [440.0, 12.0, 44.0];
 pub fn is(civic: u8) -> bool {
     civic == TRANSMITTER
 }
