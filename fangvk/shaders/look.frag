@@ -558,6 +558,18 @@ void main() {
         vec3 falls = lk_sun(l) * (max(l.y, 0.0) * cshade) + lk_ambient(vec3(0.0, 1.0, 0.0));
         lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
     }
+#if defined(SAMPLE_MASK) && !defined(ROAD)
+    // the ground of the farthest chunks gives way to the far pass's, sample by sample (which has written its depth a little under its
+    // surface there: far.frag), so that no line runs where the chunks end; the streets and what stands on the ground stay whole
+    if (lk.join.y > 0.0 && (mat == GROUND || mat == VERGE || mat == ROCK) && !indoor) {
+        float left = 1.0 - smoothstep(lk.join.x, lk.join.y, length(v_rel.xz));
+        if (left < 1.0) {
+            // (a mask has four steps: a pattern of the pixels goes between them)
+            float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+            gl_SampleMask[0] &= sk_mask(left + 0.24 * grain);
+        }
+    }
+#endif
     out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)

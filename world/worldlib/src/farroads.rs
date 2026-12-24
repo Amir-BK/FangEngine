@@ -17,7 +17,7 @@
 //    street's half width;
 //  * the runway and the apron are wide, so they are cut into cells of about 250 units in their own frame, which stay until every chunk
 //    they reach into is drawn (worldvk's trees.rs), so that no ground shows between them and the chunks' own tarmac. The chunks level an
-//    airfield, the far map does not: where its ground is higher, it meets the chunks' tarmac in a green step, and a look along the ground
+//    airfield, the far map only on the island with its own roads (farmap.rs, levelled): elsewhere, where its ground is higher, it meets the chunks' tarmac in a green step, and a look along the ground
 //    sees the step's face. So a cell on such ground is there twice, on the ground and at the height of the chunks' tarmac: the far pass
 //    writes no depth inside the chunk view, so the second one shows in the step's face, and beyond it is hidden under the ground.
 // Every strip is a little larger than its exact size (a unit, rounded up to 4), so neighbours overlap and nothing between them shows (all
