@@ -165,7 +165,8 @@ impl Wishes {
                 list.push(url.clone());
             }
         }
-        if list.is_empty() && !cfg!(target_arch = "wasm32") {
+        #[cfg(not(target_arch = "wasm32"))]
+        if list.is_empty() {
             list.push(HOME.to_string());
         }
         list

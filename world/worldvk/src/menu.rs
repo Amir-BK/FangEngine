@@ -244,6 +244,13 @@ fn is_text(id: RowId) -> bool {
     }
 }
 
+fn is_server(id: RowId) -> bool {
+    match id {
+        RowId::ServerAt(_) => true,
+        _ => false,
+    }
+}
+
 fn is_slider(id: RowId) -> bool {
     match id {
         RowId::Volume | RowId::Sensitivity | RowId::ViewDistance => true,
@@ -330,7 +337,7 @@ impl Layout {
         let footer_h = (30.0 * l.u) as i32;
         let top = (12.0 * l.u) as i32;
         if l.header_h + top + n * (l.row_h + l.row_gap) + footer_h > h - 8 {
-            l.header_h = (h * 15 / 100).min(l.header_h).max(30);
+            l.header_h = (h * 17 / 100).min(l.header_h).max(34); // (the title and the line under it need 34)
             let each = (h - 8 - l.header_h - top - footer_h) / n;
             l.row_gap = (each / 8).max(1);
             l.row_h = (each - l.row_gap).min(l.row_h);
@@ -574,7 +581,6 @@ impl Menu {
         let why = match self.found(&s.online.server) {
             Found::Looking => None,
             Found::There(sign) if !sign.ours => Some("That server has another version"),
-            Found::There(sign) if sign.players >= sign.most => Some("The server is full"),
             Found::There(_) => None,
             Found::Other => Some("That server has another version"),
             Found::Nobody(_) => Some("Nobody answers at that server"),
@@ -1093,7 +1099,7 @@ impl Menu {
             if let Some(i) = layout.row_at(cx, cy) {
                 self.selected = i;
                 let id = rows[i];
-                if is_button(id) || is_text(id) || matches!(id, RowId::ServerAt(_)) {
+                if is_button(id) || is_text(id) || is_server(id) {
                     return self.activate(id, s, save_path);
                 }
                 if is_slider(id) {
@@ -1183,7 +1189,7 @@ impl Menu {
             let sel = i == self.selected;
             let ty = r.y + (r.h - 7 * l.text) / 2;
             if is_button(id) {
-                let is_primary = matches!(id, RowId::BtnLaunch | RowId::BtnResume | RowId::BtnServers | RowId::BtnJoin);
+                let is_primary = id == RowId::BtnLaunch || id == RowId::BtnResume || id == RowId::BtnServers || id == RowId::BtnJoin;
                 let is_danger = id == RowId::BtnQuit;
                 let bg = if is_primary {
                     if sel { BTN_PRIMARY_SEL } else { BTN_PRIMARY }
@@ -1280,7 +1286,6 @@ impl Menu {
     }
 
     // A server's row: its name, and on the right how it stands. The chosen one has a frame and an arrow.
-    #[allow(clippy::too_many_arguments)]
     fn draw_server(&self, gpu: &mut Gpu, look: bool, l: &Layout, r: Rect, ty: i32, sel: bool, i: usize, s: &Settings) {
         let list = s.online.servers();
         if i >= list.len() {
