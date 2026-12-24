@@ -9,7 +9,7 @@ use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
-use crate::boatmodel::MOTOR;
+use crate::boatmodel::{FERRY, MOTOR};
 use crate::cars::heavy;
 use crate::flight::GU;
 use crate::game::Game;
@@ -104,7 +104,12 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let a = s.angle as f32;
             ear = Vec3::new(fang::math::cos(a), 0.0, fang::math::sin(a)) * ((s.ahead() / GU) as f32);
             rush = speed;
-            if d.kind == MOTOR {
+            if d.kind == FERRY {
+                // a big engine turning slowly, under the deck
+                let at = from_camera(s.x, s.y, d.pose.z + 10.0);
+                let load = s.engine.abs() as f32;
+                out.push(Emitter { key: BOAT, patch: "motor", preset: "ferry", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.9, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 500.0 + 1100.0 * load), ("load", load), ("pop", 0.0)] });
+            } else if d.kind == MOTOR {
                 let at = from_camera(s.x, s.y, d.pose.z + 15.0);
                 let load = s.engine.abs() as f32;
                 out.push(Emitter { key: BOAT, patch: "motor", preset: "outboard", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 900.0 + 4300.0 * load), ("load", load), ("pop", 0.0)] });

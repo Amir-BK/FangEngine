@@ -6,7 +6,7 @@
 // The shore line and the bed are as they were (far.frag draws them from the same numbers): walls and piles go down to the bed.
 
 use fang::batch::{Batch, MAT_CONCRETE, MAT_WOOD};
-use worldgen::places::{Places, Quay};
+use worldgen::places::{Places, Quay, FERRY, FERRY_ISLE};
 
 use crate::chunk::surf;
 use crate::landmarks::{Patch, SEA_BED};
@@ -117,7 +117,8 @@ pub fn lay(patch: &mut Patch, q: &Quay) {
                 let low = if d.solid { foot(u).min(foot(w)) } else { z - PLANK };
                 let back = pt(within.0, z - 1.0, within.1);
                 quad_pts(b, pt(u.0, low, u.1), pt(w.0, low, w.1), pt(w.0, z, w.1), pt(u.0, z, u.1), back, side);
-                if detail {
+                // (no kerb across the ferry's ramp where her own comes down on it)
+                if detail && !(e == 0 && k == 0 && (q.kind == FERRY || q.kind == FERRY_ISLE)) {
                     let (u1, w1) = (spot(t0, KERB[0]), spot(t1, KERB[0]));
                     let (u1, w1) = (at(u1.0, u1.1), at(w1.0, w1.1));
                     let up = z + KERB[1];

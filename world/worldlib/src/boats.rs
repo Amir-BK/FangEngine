@@ -15,19 +15,20 @@ use fang::render::Renderer;
 use fang::skin::SkinMesh;
 use worldgen::hash::{hash2, js_round, Seed};
 use worldgen::island;
+use worldgen::places;
 use worldgen::organic_rng::{js_atan2, js_cos, js_sin};
 use worldgen::roads::{town_at, OMT_F};
 use worldgen::terrain::Ctx;
 
-use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, KINDS, MOTOR, PAINTS, ROW};
+use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, KINDS, MOTOR, PAINTS, ROW};
 use crate::character::BODY_RADIUS;
-use crate::chunk::surf;
+use crate::chunk::{surf, WATER_Y};
 use crate::fingerprint::Mix;
 use crate::rigdata;
 use crate::obstacle::{Obstacle, KIND_BOAT};
 use crate::town;
 use crate::waves;
-use crate::world::World;
+use crate::world::{Raft, World};
 
 pub const BOAT_RADIUS: i32 = 7; // boats are settled and drawn this many chunks around the camera (less when the view is smaller)
 const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
@@ -43,6 +44,12 @@ pub const MOTOR_SPEED: f64 = 330.0;
 pub const STROKE_SECONDS: f64 = 1.8;
 const ROW_PULL: f64 = 120.0; // the hardest push of a stroke
 const MOTOR_PUSH: f64 = 167.0; // the drag at MOTOR_SPEED
+// The ferry: heavy, so slow to gather way and to stop, and wide in her turns.
+pub const FERRY_SPEED: f64 = 260.0;
+const FERRY_PUSH: f64 = 55.5; // the drag at FERRY_SPEED
+const FERRY_SLOWING: f64 = 120.0; // how fast she eases onto a shore ahead
+const FERRY_REACH: f64 = 100.0; // F takes her wheel from farther: from the walkway beside her berth too
+const FERRY_SWELL: f64 = 0.2; // of the swell she follows
 const BACKWARDS: f64 = 0.55; // backing water, against pulling
 const SCREW_BACKWARDS: f64 = 0.45;
 
@@ -103,6 +110,10 @@ pub const AT_VILLAGE: u8 = 1;
 pub const AT_START: u8 = 2;
 pub const AT_LAKE: u8 = 3;
 pub const AT_ISLET: u8 = 4;
+pub const AT_FERRY: u8 = 5; // the ferry at the main island's landing
+// Where she lies there, in the landing's frame: her bow to the end of the ramp, the walkway along her port side.
+pub const FERRY_BERTH_A: f64 = 1318.0; // her bow
+pub const FERRY_BERTH_O: f64 = 230.0; // her middle line
 
 // A spot at a shore: a point near the waterline and the way up the land from it.
 #[derive(Clone, Copy)]
@@ -206,7 +217,7 @@ pub fn rowing(p: f32, engine: f64) -> Moving {
 pub fn seated_in(kind: u8, m: &Moving, dead: bool) -> Seated {
     let (at, aft) = boatmodel::seat(kind);
     let grips = boatmodel::grips(kind, m);
-    let motor = kind == MOTOR;
+    let motor = kind != ROW; // sits at a wheel
     // the back goes with the handles: forward to the catch, back at the finish
     let lean = if dead { 0.7 } else if motor { 0.12 } else { 0.04 + 0.42 * m.sweep };
     Seated {
@@ -248,6 +259,11 @@ pub struct Boats {
 
 const LOOK_HOLD: f32 = 2.5;
 const CAM_UP: f64 = 80.0;
+const FERRY_CAM_UP: f64 = 220.0; // over her wheelhouse
+
+fn cam_up(kind: u8) -> f64 {
+    if kind == FERRY { FERRY_CAM_UP } else { CAM_UP }
+}
 const CAM_PITCH: f32 = -0.24;
 
 fn wrap(a: f32) -> f32 {
@@ -282,6 +298,11 @@ pub fn length(kind: u8) -> f64 {
 // The points of a hull that must float: the stern's corners and middle, amidships, the shoulders and the stem.
 fn sample(kind: u8, k: usize) -> (f64, f64) {
     let h = hull(kind);
+    if kind == FERRY {
+        let x = h.stern + 4.0 + (h.bow - h.stern - 8.0) * ((k / 3) as f32) / 6.0;
+        let side = (k % 3) as f32 - 1.0;
+        return (x as f64, (side * h.half * 0.9) as f64);
+    }
     let along: [f32; 4] = [h.stern + 3.0, (h.stern + h.bow) * 0.5, h.bow - (h.bow - h.stern) * 0.22, h.bow - 4.0];
     if k == 9 {
         return (along[3] as f64, 0.0);
@@ -292,12 +313,17 @@ fn sample(kind: u8, k: usize) -> (f64, f64) {
 }
 
 const SAMPLES: usize = 10;
+const FERRY_SAMPLES: usize = 21; // seven stations of three: nothing as wide as the walkway gets between them
+
+fn samples(kind: u8) -> usize {
+    if kind == FERRY { FERRY_SAMPLES } else { SAMPLES }
+}
 
 // The outline of a boat as a box: its middle (the hull is not quite centred), half length and half beam.
 fn outline(kind: u8, x: f64, y: f64, angle: f64) -> (f64, f64, f64, f64) {
     let h = hull(kind);
     let c = hull_point(x, y, angle, ((h.bow + h.stern) * 0.5) as f64, 0.0);
-    (c.0, c.1, ((h.bow - h.stern) * 0.5) as f64, (h.half * 0.9) as f64)
+    (c.0, c.1, ((h.bow - h.stern) * 0.5) as f64, (h.half * if kind == FERRY { 1.0 } else { 0.9 }) as f64)
 }
 
 // Does the box (cx, cy), axis `angle`, half extents hl and hw, overlap the obstacle?
@@ -337,7 +363,7 @@ pub fn grounding(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> f64 {
     let draught = hull(kind).draught as f64;
     let net = if world.rivers { world.cache.network(&world.seed) } else { None };
     let mut sum = 0.0;
-    for k in 0..SAMPLES {
+    for k in 0..samples(kind) {
         let l = sample(kind, k);
         let p = hull_point(x, y, angle, l.0, l.1);
         let mut short = draught - world.water_over(p.0, p.1);
@@ -404,7 +430,11 @@ pub fn step_free(kind: u8, s: &BoatState, throttle: f64, steer: f64, h: f64) -> 
     n.wheel = ease(s.wheel, st, h * if out { 4.0 } else { 2.5 });
     let push;
     let drag;
-    if kind == MOTOR {
+    if kind == FERRY {
+        n.engine = ease(s.engine, t, h * 0.45);
+        push = if n.engine > 0.0 { n.engine * FERRY_PUSH } else { n.engine * FERRY_PUSH * 0.7 };
+        drag = 0.12 * u.abs() + 0.0003 * u * u + 4.0;
+    } else if kind == MOTOR {
         n.engine = ease(s.engine, t, h * 1.6);
         push = if n.engine > 0.0 { n.engine * MOTOR_PUSH } else { n.engine * MOTOR_PUSH * SCREW_BACKWARDS };
         drag = 0.2 * u.abs() + 0.0009 * u * u + 3.0;
@@ -436,10 +466,10 @@ pub fn step_free(kind: u8, s: &BoatState, throttle: f64, steer: f64, h: f64) -> 
         u = (u + drag * h).min(0.0);
     }
     // the hull holds against going sideways, not all at once: in a turn the boat carries on as it went and its bow swings wide
-    let grip: f64 = if kind == MOTOR { 1.7 } else { 2.5 };
+    let grip: f64 = if kind == FERRY { 1.0 } else if kind == MOTOR { 1.7 } else { 2.5 };
     w -= w * (grip * h).min(1.0);
     // it turns only with way on, the other way round going astern
-    let (most, at, quick) = if kind == MOTOR { (0.85, 90.0, 2.4) } else { (0.55, 28.0, 1.8) };
+    let (most, at, quick) = if kind == FERRY { (0.2, 100.0, 0.7) } else if kind == MOTOR { (0.85, 90.0, 2.4) } else { (0.55, 28.0, 1.8) };
     let way = (u / at).max(-1.0).min(1.0);
     let want = -n.wheel * most * way;
     n.rate = s.rate + (want - s.rate) * (quick * h).min(1.0);
@@ -460,9 +490,10 @@ pub fn step_on(world: &World, kind: u8, s: &BoatState, throttle: f64, steer: f64
     let v = (n.vx * n.vx + n.vy * n.vy).sqrt();
     if v > 25.0 {
         let reach = if n.ahead() >= 0.0 { hu.bow as f64 } else { -hu.stern as f64 };
-        let far = reach + v * 0.7;
+        let heavy = kind == FERRY;
+        let far = reach + v * if heavy { 1.3 } else { 0.7 };
         if world.water_over(n.x + n.vx / v * far, n.y + n.vy / v * far) < hu.draught as f64 {
-            let k = (v - 260.0 * h).max(25.0) / v;
+            let k = (v - if heavy { FERRY_SLOWING } else { 260.0 } * h).max(25.0) / v;
             n.vx *= k;
             n.vy *= k;
         }
@@ -585,6 +616,9 @@ pub fn level_at(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> f64 {
 // How a boat at rest lies on the still water: afloat level, or its bow up on the sand. (World heights of the loaded chunks.)
 fn resting(world: &World, kind: u8, x: f64, y: f64, angle: f64) -> Pose {
     let h = hull(kind);
+    if kind == FERRY {
+        return Pose { z: level_at(world, kind, x, y, angle), pitch: 0.0, roll: 0.0 }; // she does not climb the beach
+    }
     let fore = hull_point(x, y, angle, h.bow as f64 * 0.6, 0.0);
     Pose { z: level_at(world, kind, x, y, angle), pitch: 0.0, roll: 0.0 }.beached(kind, world.footing(fore.0, fore.1))
 }
@@ -612,7 +646,8 @@ fn swell(world: &World, kind: u8, x: f64, y: f64, angle: f64, t: f64) -> [f64; 3
         let p = hull_point(x, y, angle, at[k].0, at[k].1);
         z[k] = waves::height(p.0, p.1, t, world.water_over(p.0, p.1), open);
     }
-    [(z[0] + z[1] + z[2] + z[3]) * 0.25, (z[0] - z[1]) / (fore - aft), (z[2] - z[3]) / (2.0 * side)]
+    let k = if kind == FERRY { FERRY_SWELL } else { 1.0 };
+    [(z[0] + z[1] + z[2] + z[3]) * 0.25 * k, (z[0] - z[1]) / (fore - aft) * k, (z[2] - z[3]) / (2.0 * side) * k]
 }
 
 // What a leaning or trimmed hull must be lifted by for its floor to stay over the water.
@@ -654,6 +689,60 @@ fn bake(b: &mut Batch, m: &SkinMesh, s: &Boat, ox: f64, oy: f64) {
 
 fn chunk(v: f64) -> i32 {
     (v / 1000.0).floor() as i32
+}
+
+// ---------------------------------------------------------------- what a lying boat stops
+
+const PARTS: usize = 4; // of the ferry's length: a box may not reach farther than a chunk is searched beyond (World::obstacles_near)
+
+// A box of a boat's space: its middle (x ahead, y to starboard), its half extents and its top over the still water.
+fn part(b: &Boat, x: f64, y: f64, hu: f64, hv: f64, top: f64) -> Obstacle {
+    let c = hull_point(b.x, b.y, b.angle, x, y);
+    let mut t = Obstacle::new(KIND_BOAT);
+    t.x = c.0;
+    t.y = c.1;
+    t.ux = js_cos(b.angle);
+    t.uy = js_sin(b.angle);
+    t.hu = hu;
+    t.hv = hv;
+    t.z0 = b.pose.z - hull(b.kind).draught as f64 - 5.0;
+    t.top = b.pose.z + top;
+    t
+}
+
+// What stops people and other boats. A small boat is one low box. The ferry is her hull up to just under the deck (a walker on it is over
+// that, a swimmer is not), and on it the rails and the walls of the wheelhouse.
+pub fn boxes(b: &Boat) -> Vec<Obstacle> {
+    let h = hull(b.kind);
+    let mut out: Vec<Obstacle> = Vec::new();
+    if b.kind != FERRY {
+        let o = outline(b.kind, b.x, b.y, b.angle);
+        let mut t = part(b, 0.0, 0.0, o.2, o.3, h.sheer as f64 + 2.0);
+        t.x = o.0;
+        t.y = o.1;
+        out.push(t);
+        return out;
+    }
+    let deck = h.floor as f64;
+    let half = (h.bow - h.stern) as f64 * 0.5 / PARTS as f64;
+    for k in 0..PARTS {
+        let x = h.stern as f64 + half * (2 * k + 1) as f64;
+        out.push(part(b, x, 0.0, half, h.half as f64, deck - 4.0));
+        for side in 0..2 {
+            let y = (if side == 0 { -1.0 } else { 1.0 }) * boatmodel::RAIL_Y as f64;
+            out.push(part(b, x, y, half, 2.0, deck + boatmodel::RAIL_HIGH as f64));
+        }
+    }
+    for w in boatmodel::wheelhouse_walls().iter() {
+        let (x0, x1, y0, y1) = (w[0] as f64, w[1] as f64, w[2] as f64, w[3] as f64);
+        out.push(part(b, (x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5, deck + boatmodel::HOUSE_HIGH as f64));
+    }
+    out
+}
+
+// The chunk that keeps a box: a small boat's is the boat's own, each of the ferry's that of its middle.
+fn box_chunk(b: &Boat, t: &Obstacle) -> (i32, i32) {
+    if b.kind == FERRY { (chunk(t.x), chunk(t.y)) } else { (chunk(b.x), chunk(b.y)) }
 }
 
 // ---------------------------------------------------------------- where they lie
@@ -997,7 +1086,25 @@ pub fn survey(world: &World, start: (f64, f64)) -> Vec<Berth> {
     survey_coast(world, start, &villages, &mut out);
     survey_islets(world, &mut out);
     survey_lakes(world, &mut out);
+    survey_ferry(world, &mut out); // last: the numbers of the other berths stay as they were
     out
+}
+
+// The ferry's berth at the main island's landing, where the landings are built (with public buildings, as deck.rs's floors).
+fn survey_ferry(world: &World, out: &mut Vec<Berth>) {
+    let net = match world.cache.laid(&world.seed) {
+        Some(n) => n,
+        None => return,
+    };
+    if !net.civic {
+        return;
+    }
+    let q = match net.places.quay(places::FERRY) {
+        Some(q) => q,
+        None => return,
+    };
+    let (x, y) = q.at.at(FERRY_BERTH_A - hull(FERRY).stern as f64, FERRY_BERTH_O);
+    out.push(Berth { what: AT_FERRY, of: 0, x: x, y: y, want: 1, spots: vec![Spot { x: x, y: y, ix: -q.at.ux, iy: -q.at.uy }], settled: false });
 }
 
 // ---------------------------------------------------------------- the fleet
@@ -1046,7 +1153,7 @@ impl Boats {
 
     // Another world (or the switch turned) starts over.
     fn retag(&mut self, world: &World) {
-        let tag = 1 + ((world.seed.sh as u64) << 8) + ((world.organic as u64) << 1) + ((world.rivers as u64) << 2) + ((world.sea as u64) << 3) + ((world.relief as u64) << 4) + ((world.roads as u64) << 5) + ((world.island as u64) << 40);
+        let tag = 1 + ((world.seed.sh as u64) << 8) + ((world.organic as u64) << 1) + ((world.rivers as u64) << 2) + ((world.sea as u64) << 3) + ((world.relief as u64) << 4) + ((world.roads as u64) << 5) + ((world.seed.civic as u64) << 6) + ((world.island as u64) << 40);
         if tag == self.tag {
             return;
         }
@@ -1083,6 +1190,13 @@ impl Boats {
                 break;
             }
             let s = self.berths[i].spots[k];
+            if what == AT_FERRY {
+                // she lies where the landing was built for her, with nothing to try
+                let angle = js_atan2(s.iy, s.ix);
+                let pose = Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 };
+                self.launch(Boat { kind: FERRY, paint: 0, x: s.x, y: s.y, angle: angle, pose: pose }, i as u32);
+                break;
+            }
             let mut close = false;
             for b in self.standing.iter() {
                 // only the berth's own: what a berth gets does not depend on which berths were settled before it
@@ -1128,6 +1242,9 @@ impl Boats {
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
         let mut out: Vec<(f64, f64, f32)> = Vec::new();
         for (_, i) in order.iter().take(8) {
+            if self.berths[*i].what == AT_FERRY {
+                continue; // there is no beach before her bow
+            }
             if !self.berths[*i].settled {
                 self.settle_berth(world, *i);
             }
@@ -1165,8 +1282,10 @@ impl Boats {
         self.sync(world, ccx, ccy, rad);
     }
 
-    // Puts the boats that lie near into their chunks' obstacles where they are not (a chunk built again has lost them).
+    // Puts the boats that lie near into their chunks' obstacles where they are not (a chunk built again has lost them), and the ferry's deck
+    // where one can stand on it.
     fn sync(&self, world: &mut World, ccx: i32, ccy: i32, rad: i32) {
+        self.refloat(world);
         for i in 0..(self.standing.len() + self.left.len()) {
             let b = if i < self.standing.len() {
                 if self.standing[i].taken {
@@ -1180,44 +1299,47 @@ impl Boats {
             if (cx - ccx).abs() > rad || (cy - ccy).abs() > rad {
                 continue;
             }
-            let w = match world.get(cx, cy) {
-                Some(w) => w,
-                None => continue,
-            };
-            let o = outline(b.kind, b.x, b.y, b.angle);
-            let obs = &mut world.slots[w].obs;
-            let mut there = false;
-            for k in 0..obs.len() {
-                there = there || (obs[k].kind == KIND_BOAT && obs[k].x == o.0 && obs[k].y == o.1);
+            for t in boxes(&b).iter() {
+                let w = match world.get(box_chunk(&b, t).0, box_chunk(&b, t).1) {
+                    Some(w) => w,
+                    None => continue,
+                };
+                let obs = &mut world.slots[w].obs;
+                let mut there = false;
+                for k in 0..obs.len() {
+                    there = there || (obs[k].kind == KIND_BOAT && obs[k].x == t.x && obs[k].y == t.y && obs[k].top == t.top);
+                }
+                if !there {
+                    obs.push(*t);
+                }
             }
-            if !there {
-                let h = hull(b.kind);
-                let mut t = Obstacle::new(KIND_BOAT);
-                t.x = o.0;
-                t.y = o.1;
-                t.ux = js_cos(b.angle);
-                t.uy = js_sin(b.angle);
-                t.hu = o.2;
-                t.hv = o.3;
-                t.z0 = b.pose.z - h.draught as f64 - 5.0;
-                t.top = b.pose.z + h.sheer as f64 + 2.0;
-                obs.push(t);
+        }
+    }
+
+    // The decks of the ferries that lie: what a walker stands on there (World::house_surface).
+    fn refloat(&self, world: &mut World) {
+        world.rafts.clear();
+        for b in self.lying().iter() {
+            if b.kind == FERRY {
+                let h = hull(FERRY);
+                world.rafts.push(Raft { x: b.x, y: b.y, ux: js_cos(b.angle), uy: js_sin(b.angle), hl: h.bow as f64 + boatmodel::FLAP as f64, hw: h.half as f64, z: WATER_Y + h.floor as f64 });
             }
         }
     }
 
     fn unlist(world: &mut World, b: &Boat) {
-        let o = outline(b.kind, b.x, b.y, b.angle);
-        if let Some(w) = world.get(chunk(b.x), chunk(b.y)) {
-            let obs = &mut world.slots[w].obs;
-            let mut keep = 0;
-            for k in 0..obs.len() {
-                if !(obs[k].kind == KIND_BOAT && obs[k].x == o.0 && obs[k].y == o.1) {
-                    obs[keep] = obs[k];
-                    keep += 1;
+        for t in boxes(b).iter() {
+            if let Some(w) = world.get(box_chunk(b, t).0, box_chunk(b, t).1) {
+                let obs = &mut world.slots[w].obs;
+                let mut keep = 0;
+                for k in 0..obs.len() {
+                    if !(obs[k].kind == KIND_BOAT && obs[k].x == t.x && obs[k].y == t.y) {
+                        obs[keep] = obs[k];
+                        keep += 1;
+                    }
                 }
+                obs.truncate(keep);
             }
-            obs.truncate(keep);
         }
     }
 
@@ -1263,11 +1385,11 @@ impl Boats {
             } else {
                 self.left[i - self.standing.len()]
             };
-            if (b.x - x).abs() > 300.0 || (b.y - y).abs() > 300.0 {
+            if (b.x - x).abs() > 500.0 || (b.y - y).abs() > 500.0 {
                 continue;
             }
             let d = outline_distance(b.kind, b.x, b.y, b.angle, x, y);
-            if d <= bd {
+            if d <= bd || (b.kind == FERRY && best.is_none() && d <= FERRY_REACH) {
                 bd = d;
                 best = Some((d, i));
             }
@@ -1308,8 +1430,9 @@ impl Boats {
             return;
         }
         Boats::unlist(world, &b);
+        self.refloat(world);
         self.begin(&b);
-        self.off = [camera.0 - b.x, camera.1 - b.y, camera.2 - (b.pose.z + CAM_UP)];
+        self.off = [camera.0 - b.x, camera.1 - b.y, camera.2 - (b.pose.z + cam_up(b.kind))];
         self.follow_yaw = yaw;
         self.cam_yaw = yaw;
         self.cam_pitch = CAM_PITCH;
@@ -1326,7 +1449,7 @@ impl Boats {
 
     pub fn driven_label(&self) -> &'static str {
         match &self.driven {
-            Some(d) => if d.kind == MOTOR { "MOTOR BOAT" } else { "ROWING BOAT" },
+            Some(d) => if d.kind == FERRY { "FERRY" } else if d.kind == MOTOR { "MOTOR BOAT" } else { "ROWING BOAT" },
             None => "BOAT",
         }
     }
@@ -1335,7 +1458,7 @@ impl Boats {
     pub fn noise(&self) -> f64 {
         match &self.driven {
             Some(d) => {
-                if d.kind == MOTOR {
+                if d.kind != ROW {
                     0.2 + 0.8 * d.state.engine.abs()
                 } else if d.state.engine != 0.0 {
                     0.04
@@ -1410,7 +1533,9 @@ impl Boats {
         for i in 0..3 {
             d.heave[i] += (w[i] - d.heave[i]) * k;
         }
-        let trim = if d.kind == MOTOR {
+        let trim = if d.kind == FERRY {
+            0.0
+        } else if d.kind == MOTOR {
             // the bow rises as she gathers way and comes down again when she planes
             0.11 * smooth01(u / 140.0) * (1.0 - 0.75 * smooth01((u - 150.0) / 160.0))
         } else if d.state.engine != 0.0 && d.state.stroke < 3.141592653589793 {
@@ -1418,14 +1543,14 @@ impl Boats {
         } else {
             0.0
         };
-        let lean = (d.state.rate * u.abs() * 0.00045).max(-0.12).min(0.12);
+        let lean = if d.kind == FERRY { 0.0 } else { (d.state.rate * u.abs() * 0.00045).max(-0.12).min(0.12) };
         let slow = (4.0 * dt).min(1.0);
         d.trim += (trim - d.trim) * slow;
         d.lean += (lean - d.lean) * slow;
         let level = level_at(world, d.kind, d.state.x, d.state.y, d.state.angle);
         let z = level + d.heave[0] + lift(d.kind, d.trim, d.lean);
         let mut pose = Pose { z: z, pitch: d.heave[1] + d.trim, roll: d.heave[2] + d.lean };
-        if d.aground {
+        if d.aground && d.kind != FERRY {
             let h = hull(d.kind);
             let fore = hull_point(d.state.x, d.state.y, d.state.angle, h.bow as f64 * 0.6, 0.0);
             let lying = Pose { z: level, pitch: 0.0, roll: 0.0 }.beached(d.kind, world.footing(fore.0, fore.1));
@@ -1481,7 +1606,7 @@ impl Boats {
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
         self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
-        let back = if d.kind == MOTOR { 500.0 } else { 340.0 };
+        let back = if d.kind == FERRY { 1250.0 } else if d.kind == MOTOR { 500.0 } else { 340.0 };
         let flat = back * (cos(self.cam_pitch) as f64);
         let want = [(sin(self.cam_yaw) as f64) * flat, (cos(self.cam_yaw) as f64) * flat, -back * (sin(self.cam_pitch) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
@@ -1498,7 +1623,7 @@ impl Boats {
         };
         let px = d.state.x;
         let py = d.state.y;
-        let pz = level_at(world, d.kind, px, py, d.state.angle) + CAM_UP;
+        let pz = level_at(world, d.kind, px, py, d.state.angle) + cam_up(d.kind);
         let mut t = 1.0f64;
         if world.collide {
             for i in 1..13 {
@@ -1530,6 +1655,7 @@ impl Boats {
         self.left_at = Some((s.x, s.y));
         self.driven = None;
         self.wake.clear();
+        self.refloat(world);
     }
 
     // May somebody stand or swim at (x, y)?
@@ -1581,6 +1707,10 @@ impl Boats {
                 }
             }
         }
+        if d.kind == FERRY {
+            // on to her own deck, before the wheelhouse's door
+            return Some(hull_point(s.x, s.y, s.angle, 0.0, boatmodel::DOOR_STEP as f64));
+        }
         for side in 0..2 {
             for k in 0..3 {
                 let p = hull_point(s.x, s.y, s.angle, (k as f64 - 1.0) * 35.0, if side == 0 { -out } else { out });
@@ -1619,7 +1749,7 @@ impl Boats {
     fn moving(d: &Driven) -> Moving {
         let s = &d.state;
         let steer = s.wheel as f32;
-        if d.kind == MOTOR {
+        if d.kind != ROW {
             return Moving { sweep: 0.0, dip: 0.0, steer: steer, spin: d.spin as f32, shipped: false };
         }
         rowing(s.stroke as f32, s.engine)
