@@ -822,6 +822,15 @@ impl IsleRoads {
         }
     }
 
+    // (and the planted park: places.rs's `cleared`)
+    pub fn cleared(&self) -> Option<[f64; 9]> {
+        if self.civic {
+            self.places.cleared()
+        } else {
+            None
+        }
+    }
+
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let all = isles(seed);
         let mut park = None;

@@ -32,6 +32,8 @@ mod portside_looks;
 pub mod sheds;
 pub mod ship;
 pub mod statuepark;
+mod statuepark_figures;
+pub mod statuepark_hall;
 pub mod terminal;
 pub mod tower;
 pub mod transmitter;

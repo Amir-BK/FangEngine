@@ -11,7 +11,7 @@ use worldlib::game::Game;
 use worldlib::obstacle::{KIND_ROCK, KIND_TRUNK};
 
 use crate::harness::{frame, survival_mut, Check};
-use crate::{place_port, place_tower};
+use crate::{place_park, place_port, place_tower};
 
 const STEP: f32 = 0.05;
 
@@ -29,7 +29,7 @@ pub fn put(g: &mut Game, p: (f64, f64)) -> bool {
 }
 
 // Runs towards a place for at most so many frames, alone; what the water over the feet was at most on the way, and the least height.
-fn run_to(g: &mut Game, p: (f64, f64), most: i32) -> (f64, f64) {
+pub fn run_to(g: &mut Game, p: (f64, f64), most: i32) -> (f64, f64) {
     let mut out = (-1.0e9f64, 1.0e9f64);
     for _ in 0..most {
         let (dx, dy) = (p.0 - g.ch.x, p.1 - g.ch.y);
@@ -130,6 +130,10 @@ pub fn run(c: &mut Check) {
     }
     c.line(looked > 100 && grown == 0, &format!("no tree or rock stands on their ground: {} of {} near it", grown, looked));
     c.line(places.tower.is_some() && places.park.is_some() && places.quays.len() == 4 && places.crossing > 0.0, "the island has a radio tower, a park, a port, a jetty and a ferry's two landings");
+    if let Some(p) = &places.park {
+        place_park::park(c, &mut g, &places, p);
+    }
+    place_park::elsewhere(c);
     if let Some(q) = places.quay(PORT) {
         place_port::port(c, &mut g, q);
     }

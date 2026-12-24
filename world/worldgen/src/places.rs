@@ -268,6 +268,11 @@ impl Places {
         out
     }
 
+    // Where nothing wild grows although the ground is as it was, or a bank: all of the park, the mound and the slopes between its terraces.
+    pub fn cleared(&self) -> Option<[f64; 9]> {
+        self.park.as_ref().map(|p| p.at.pad(-PARK_FROM, p.terraces[4].a1 + 120.0, -PARK_HALF - 60.0, PARK_HALF + 60.0, p.at.z, 1.0))
+    }
+
     // The decks, as pads.
     pub fn decks(&self) -> Vec<[f64; 9]> {
         let mut out = Vec::new();
