@@ -16,7 +16,7 @@ if (process.argv.includes('--help')) {
 const OUT = 'build/console';
 const WORD = 'sesame';
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
-const PROTOCOL = 6;
+const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('../world/worldserver/src/main.rt', import.meta.url), 'utf8'))[1];
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
@@ -146,7 +146,7 @@ try {
   await open(SECRET);
   await until('the console', 15, () => shown('console'));
   await until('the status', 10, async () => /Check/.test(await textOf('heading')));
-  check('the right secret opens', (await textOf('status')).includes('0 of 32'), await textOf('status'));
+  check('the right secret opens, and the page says how survival is played there', (await textOf('status')).includes('0 of 32') && (await textOf('status')).includes('Hardcore Survival'), await textOf('status'));
   check('nothing of the secret is kept unless remembered', !(await stored()).includes(SECRET) && !(await js('location.href')).includes('only'), await stored());
 
   const bo = player(server.world, '<b>Bo</b>');

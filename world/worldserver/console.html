@@ -391,6 +391,7 @@ function showStatus(lines) {
   const up = +v.up, mean = v.mean / 1000, worst = v.worst / 1000, mb = v.memory / 1024;
   const items = [
     ['Name', v.title],
+    ['Mode', v.mode],
     ['Up since', `${new Date(Date.now() - up * 1000).toLocaleString([], up > 43200 ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })} (${duration(up)})`],
     ['Players', `${v.players} of ${v.most}`],
     // (the server measures a minute at a time: there is nothing before the first is over)

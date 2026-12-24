@@ -16,6 +16,7 @@ use crate::island::{index_of, Island};
 use gate::digest::sha256;
 use std::fs;
 use std::str;
+use survival::mode::{self, Mode};
 use wire::tell::Tell;
 
 const NOTES_MOST: usize = 60;
@@ -34,6 +35,10 @@ struct Note {
 pub struct Desk {
     /// The server's name in a list of servers.
     pub title: String,
+    /// How survival is played here: what it was started with.
+    pub mode: Mode,
+    /// The same as the messages say it: its number, where their `options` have it.
+    pub played: u16,
     /// The password. Large and small letters are the same, since the launcher's font has only large ones.
     pub word: String,
     /// The SHA-256 of the keeper's secret in hexadecimal digits, empty if nobody keeps this server.
@@ -72,9 +77,10 @@ fn short(text: &str) -> Vec<u8>
 }
 
 impl Desk {
-    pub fn new(title: String, word: String, secret: String) -> Desk {
+    #[unconfined]
+    pub fn new(title: String, mode: Mode, word: String, secret: String) -> Desk {
         let given = word.clone();
-        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, given, unsaved: false, saved: String::from("not kept"), notes: Vec::new() }
+        Desk { title, mode, played: mode::to_options(mode), word, secret, steps: 0, mean: 0, worst: 0, last: 0, given, unsaved: false, saved: String::from("not kept"), notes: Vec::new() }
     }
 
     /// The passwords of a save: the one that held then holds again, unless the server has now been started with another one than then.
@@ -232,6 +238,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
     if verb == "status" {
         let (protocol, most) = numbers;
         line(guests, at, &format!("title\t{}", desk.title));
+        line(guests, at, &format!("mode\t{}", desk.mode.name));
         line(guests, at, &format!("protocol\t{}", protocol));
         line(guests, at, &format!("world\t{:08x}", isle.sign));
         line(guests, at, &format!("up\t{}", desk.steps / 30));

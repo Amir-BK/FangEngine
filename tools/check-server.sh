@@ -53,6 +53,7 @@ sys.exit(open(sys.argv[1]).read().split('\n')[:-1] != want)
 E2
 verdict $? "WebSocket frames of 0 to 65000 bytes against Python's"
 [ "$(cat "$O/saves.txt" 2>/dev/null)" = "saves 2000 back 2000 refused 6000" ]; verdict $? "2000 saves come back from a file as they were, and 6000 spoilt ones are refused"
+lin tools/server-parts.sh "$O" mode > "$O/mode.txt" 2>&1; grep -q "^mode x: refused" "$O/mode.txt"; verdict $? "a mode that there is not: the server says how it is started, and ends"
 PORT=$((20000 + RANDOM % 20000))
 lin tools/server-parts.sh "$O" $PORT sesame $(((SECONDS_OF_NOISE + 60) * 30)) > "$O/server.txt" 2>&1 &
 server=$!

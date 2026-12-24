@@ -2,10 +2,11 @@
 // Saved as plain key=value lines in fang-settings.txt (or FANG_SETTINGS=path; "none" disables).
 // Explicit environment variables (FANG_VK_SIZE, FANG_VK_VSYNC, FANG_SOUND_VOLUME, etc.) always override file values, for that run
 // only: a save writes what the user changed, and for every other key what the file already holds. In a session started from the
-// launcher FANG_RELIEF, FANG_HOUSES and FANG_CARS also win over the mode (main.rs). FANG_SURVIVAL does not: there the player
-// picks the mode, and the mode says whether it is survival.
+// launcher FANG_RELIEF, FANG_HOUSES and FANG_CARS also win over the mode (main.rs). FANG_SURVIVAL and FANG_HARDCORE do not: there the player
+// picks the mode, and the mode says whether it is survival, and which.
 
 use fangvk::gpu::GpuOptions;
+use survival::mode;
 use worldlib::people::Outfit;
 use worldlib::world;
 
@@ -36,7 +37,8 @@ pub const TIME_PRESETS: [(&str, &str); 5] = [
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum GameMode {
-    Survival,
+    Survival, // arcade (survival's mode.rs)
+    Hardcore,
     Airlift,
     Flight,
     Sandbox,
@@ -44,17 +46,18 @@ pub enum GameMode {
     Online,
 }
 
-pub const MODE_COUNT: i32 = 6;
+pub const MODE_COUNT: i32 = 7;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
         match self {
             GameMode::Survival => 0,
-            GameMode::Airlift => 1,
-            GameMode::Flight => 2,
-            GameMode::Sandbox => 3,
-            GameMode::Onslaught => 4,
-            GameMode::Online => 5,
+            GameMode::Hardcore => 1,
+            GameMode::Airlift => 2,
+            GameMode::Flight => 3,
+            GameMode::Sandbox => 4,
+            GameMode::Onslaught => 5,
+            GameMode::Online => 6,
         }
     }
 
@@ -62,10 +65,11 @@ impl GameMode {
         let k = ((i % MODE_COUNT) + MODE_COUNT) % MODE_COUNT;
         match k {
             0 => GameMode::Survival,
-            1 => GameMode::Airlift,
-            2 => GameMode::Flight,
-            3 => GameMode::Sandbox,
-            4 => GameMode::Onslaught,
+            1 => GameMode::Hardcore,
+            2 => GameMode::Airlift,
+            3 => GameMode::Flight,
+            4 => GameMode::Sandbox,
+            5 => GameMode::Onslaught,
             _ => GameMode::Online,
         }
     }
@@ -76,7 +80,8 @@ impl GameMode {
 
     pub fn name(&self) -> &'static str {
         match self {
-            GameMode::Survival => "Survival",
+            GameMode::Survival => mode::ARCADE.name,
+            GameMode::Hardcore => mode::HARDCORE.name,
             GameMode::Airlift => "Airlift",
             GameMode::Flight => "Flight",
             GameMode::Sandbox => "Sandbox",
@@ -87,7 +92,8 @@ impl GameMode {
 
     pub fn description(&self) -> &'static str {
         match self {
-            GameMode::Survival => "Scavenge towns by day, survive the pack at night",
+            GameMode::Survival => "Hordes, brutes, supply crates, a pack every night",
+            GameMode::Hardcore => "Slow and quiet: they come for what they see and hear",
             GameMode::Airlift => "Survival beside an aircraft with rifles and ammo",
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
@@ -99,6 +105,7 @@ impl GameMode {
     pub fn key(&self) -> &'static str {
         match self {
             GameMode::Survival => "survival",
+            GameMode::Hardcore => mode::HARDCORE.key,
             GameMode::Airlift => "airlift",
             GameMode::Flight => "flight",
             GameMode::Sandbox => "sandbox",
@@ -107,10 +114,17 @@ impl GameMode {
         }
     }
 
+    // One of the ways to play the survival game?
+    pub fn survival(&self) -> bool {
+        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift
+    }
+
     pub fn from_key(s: &str) -> Option<GameMode> {
         let t = s.trim();
         if t == "survival" {
             Some(GameMode::Survival)
+        } else if t == mode::HARDCORE.key {
+            Some(GameMode::Hardcore)
         } else if t == "airlift" {
             Some(GameMode::Airlift)
         } else if t == "flight" {

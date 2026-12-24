@@ -7,6 +7,7 @@ rattle_binary(
         "//world/areas",
         "//world/gate",
         "//world/wire",
+        "//examples/survival",
         "//examples/worldlib",
         "@rattle//library/std",
     ],
