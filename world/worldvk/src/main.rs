@@ -634,6 +634,9 @@ impl FarView {
 // The game's world on the GPU: which chunk is in which mesh, and the scratch space of a frame.
 struct Scene {
     resident: Vec<Resident>,
+    resident_live: Vec<usize>, // indices into `resident` with a mesh uploaded
+    chunk_order: Vec<(i32, i32)>, // (dx, dy) sorted front-to-back for Early-Z when look is on
+    chunk_order_rad: i32,
     wake: Vec<[f32; 4]>, // of a boat or a swimmer (Game::wake_line)
     verts: Vec<Vertex>,
     skin_verts: Vec<Vertex>,
@@ -715,6 +718,9 @@ impl Scene {
         };
         Scene {
             resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
+            resident_live: Vec::new(),
+            chunk_order: Vec::new(),
+            chunk_order_rad: -1,
             wake: Vec::new(),
             verts: Vec::new(),
             skin_verts: Vec::new(),
@@ -808,7 +814,9 @@ impl Scene {
         if let Err(e) = self.boats.upload(gpu, game) {
             fail("cannot upload the boats", e);
         }
-        for i in 0..game.world.slots.len() {
+        let mut li = 0;
+        while li < self.resident_live.len() {
+            let i = self.resident_live[li];
             let s = &game.world.slots[i];
             let r = self.resident[i];
             if let Some(m) = r.mesh {
@@ -818,8 +826,14 @@ impl Scene {
                     if let Some(w) = self.resident[i].water.take() {
                         gpu.release_mesh(w);
                     }
+                    self.resident_live.swap_remove(li);
+                    continue;
                 }
+            } else {
+                self.resident_live.swap_remove(li);
+                continue;
             }
+            li += 1;
         }
         self.in_view = 0;
         self.tris_in_view = 0;
@@ -832,7 +846,10 @@ impl Scene {
                         self.verts.clear();
                         push_batch(&s.land, &mut self.verts);
                         match gpu.upload_mesh(&self.verts) {
-                            Ok(m) => self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch },
+                            Ok(m) => {
+                                self.resident[i] = Resident { mesh: Some(m), water: None, cx: s.cx, cy: s.cy, detail: s.detail, inner: s.inner, ajar: s.ajar, made: s.made, epoch: game.world.epoch };
+                                self.resident_live.push(i);
+                            }
                             Err(e) => fail("cannot upload a chunk", e),
                         }
                         if !s.water.positions.is_empty() {
@@ -1018,11 +1035,31 @@ impl Scene {
         if let Some(fv) = self.far.as_ref() {
             fv.draw(gpu, &self.camera, game, &env);
         }
-        for dy in -rad..(rad + 1) {
-            for dx in -rad..(rad + 1) {
+        if gpu.look_on() {
+            if self.chunk_order_rad != rad {
+                self.chunk_order.clear();
+                for dy in -rad..(rad + 1) {
+                    for dx in -rad..(rad + 1) {
+                        self.chunk_order.push((dx, dy));
+                    }
+                }
+                self.chunk_order.sort_by_key(|&(dx, dy)| dx * dx + dy * dy);
+                self.chunk_order_rad = rad;
+            }
+            for &(dx, dy) in self.chunk_order.iter() {
                 if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
                     if let Some(m) = self.resident[i].mesh {
                         gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                    }
+                }
+            }
+        } else {
+            for dy in -rad..(rad + 1) {
+                for dx in -rad..(rad + 1) {
+                    if let Some(i) = game.world.get(game.ccx + dx, game.ccy + dy) {
+                        if let Some(m) = self.resident[i].mesh {
+                            gpu.draw_mesh(m, Vec3::new((dx * 10) as f32, 0.0, (dy * 10) as f32));
+                        }
                     }
                 }
             }
@@ -2002,32 +2039,32 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let fw = gpu.width();
     let fh = gpu.height();
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
-    game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
-    let mode = gpu.present_mode_name();
-    let short = match mode.split(' ').next() {
-        Some(m) => m.to_string(),
-        None => String::new(),
-    };
-    let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
-    x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
-    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
-    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
-    x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
-    x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
-    push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
-    if hud_hidden() {
-        rates.items.clear();
-    } else if gpu.look_on() && (!screen.debug || screen.map.open) {
-        rates.items.clear(); // the richer look: the clean overlay, unless Tab asked for all of this (screen.rs)
+    let hidden = hud_hidden();
+    let clean_look = gpu.look_on() && (!screen.debug || screen.map.open);
+    if !hidden && !clean_look {
+        game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
+        let mode = gpu.present_mode_name();
+        let short = match mode.split(' ').next() {
+            Some(m) => m.to_string(),
+            None => String::new(),
+        };
+        let mut x = push_label(&mut rates.items, 8 * scale, 76 * scale, scale, "FPS");
+        x = push_value(&mut rates.items, x, 76 * scale, scale, rates.fps as i32);
+        x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "FRAME");
+        x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.avg_ms)));
+        x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
+        x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
+        push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
+    } else if !hidden && clean_look {
         screen.clean(gpu, game);
     }
     for it in rates.items.iter() {
         gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
     }
-    if gpu.look_on() && !hud_hidden() && game.survival.is_none() {
+    if gpu.look_on() && !hidden && game.survival.is_none() {
         scene.day.draw_label(gpu);
     }
-    if !hud_hidden() {
+    if !hidden {
         let rich = gpu.look_on() && !screen.debug;
         pointerdraw::hud(gpu, game, &scene.camera, rich, scale);
         if let Some(o) = &scene.online {
@@ -2131,7 +2168,7 @@ type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option
 fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, headless: bool, save_path: Option<String>) -> LauncherStep {
     let (ww, wh) = window.size();
     let target = WindowTarget { connection: window.connection(), window: window.id() as usize };
-    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false) };
+    let opts = GpuOptions { look: Some(false), clouds: Some(false), msaa: Some(1), ao: Some(false), bloom: Some(false), grade: Some(false), reserve_blocks: Some(0) };
     let mut gpu = match Gpu::new_windowed_with(ww.max(64), wh.max(64), &target, true, true, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan launcher", e),

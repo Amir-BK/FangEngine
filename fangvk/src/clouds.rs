@@ -58,6 +58,7 @@ pub struct CloudPass {
     params: [f32; 56],
     // the half-size march: its render pass and pipeline, and the target (made and freed by Gpu with the frame's images)
     half: bool,
+    low_ready: bool,
     low_pass: u64,
     low_module: u64,
     low_pipe: u64,
@@ -123,7 +124,7 @@ pub fn wanted_with(depth_format: u32, forced: Option<bool>) -> bool {
 impl CloudPass {
     pub fn off() -> CloudPass {
         CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, usual: COVER, params: [0.0; 56],
-            half: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
+            half: false, low_ready: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
             mode: 0, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0 }
     }
 
@@ -348,7 +349,7 @@ impl CloudPass {
 
     // The descriptor set and the pipeline. `vert` is sky.vert's module (the screen-covering triangle), `sampler` the renderer's linear,
     // clamping one, the views those of the weather map and the noise atlas; `ubo` has been set (PARAM_BYTES bytes).
-    pub fn create(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, sampler: u64, weather: u64, atlas: u64) -> Result<(), String> {
+    pub fn create(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, sampler: u64, weather: u64, atlas: u64) -> Result<(), String> {
         self.cover = match std::env::var("FANG_VK_CLOUD_COVER") {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(COVER).max(0.0).min(1.0),
             Err(_) => COVER,
@@ -458,14 +459,14 @@ impl CloudPass {
         // SAFETY: valid device; the set is not in use (nothing was recorded yet); `writes`, `binfo` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(device, 3, writes.as_ptr(), 0, std::ptr::null()) };
 
-        self.pipe = self.create_pipeline(device, self.layout, render_pass, 1, samples, vert, self.module, TRUE)?;
-        self.low_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
+        self.pipe = self.create_pipeline(device, cache, self.layout, render_pass, 1, samples, vert, self.module, TRUE)?;
+        self.low_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.low_module, FALSE)?;
         Ok(())
     }
 
     // With the richer look: the layout with the look's set as set 1, the framebuffer and the pipeline of the shade's map (its image has
     // been made: shade_view), and the pipelines for the light without a time of day.
-    pub fn create_look(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_set: u64) -> Result<(), String> {
+    pub fn create_look(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, look_layout: u64, look_set: u64) -> Result<(), String> {
         self.look_set = look_set;
         let range = VkPushConstantRange { stage_flags: SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, offset: 0, size: 128 };
         let sets: [u64; 2] = [self.set_layout, look_layout];
@@ -501,12 +502,12 @@ impl CloudPass {
         vk("vkCreateFramebuffer", r)?;
         self.shade_fb = fb;
         self.shade_module = shader_module(device, &spv::CLOUD_SHADOW_FRAG)?;
-        self.shade_pipe = self.create_pipeline(device, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
-        self.create_look_pipes(device, render_pass, samples, vert, LOOK)
+        self.shade_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
+        self.create_look_pipes(device, cache, render_pass, samples, vert, LOOK)
     }
 
     // The clouds and their half-size march in the look's light: `mode` LOOK, or TIMED for the light of a time of day (made at the first one).
-    pub fn create_look_pipes(&mut self, device: VkDevice, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
+    pub fn create_look_pipes(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, mode: usize) -> Result<(), String> {
         let k = (mode - LOOK) * 2;
         self.look_modules[k] = if mode == TIMED {
             if samples > 1 { shader_module(device, &spv::TIME_CLOUD_FRAG)? } else { shader_module(device, &spv::TIME_CLOUD1_FRAG)? }
@@ -514,8 +515,8 @@ impl CloudPass {
             if samples > 1 { shader_module(device, &spv::LOOK_CLOUD_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD1_FRAG)? }
         };
         self.look_modules[k + 1] = if mode == TIMED { shader_module(device, &spv::TIME_CLOUD_LOW_FRAG)? } else { shader_module(device, &spv::LOOK_CLOUD_LOW_FRAG)? };
-        self.look_pipes[k] = self.create_pipeline(device, self.look_layout, render_pass, 1, samples, vert, self.look_modules[k], TRUE)?;
-        self.look_pipes[k + 1] = self.create_pipeline(device, self.look_layout, self.low_pass, 0, 1, vert, self.look_modules[k + 1], FALSE)?;
+        self.look_pipes[k] = self.create_pipeline(device, cache, self.look_layout, render_pass, 1, samples, vert, self.look_modules[k], TRUE)?;
+        self.look_pipes[k + 1] = self.create_pipeline(device, cache, self.look_layout, self.low_pass, 0, 1, vert, self.look_modules[k + 1], FALSE)?;
         Ok(())
     }
 
@@ -570,7 +571,7 @@ impl CloudPass {
 
     // A pipeline of the screen-covering triangle without depth: subpass 1's (premultiplied alpha over the colour, BLEND_ALPHA_*) or
     // the half-size march's (no blending).
-    fn create_pipeline(&self, device: VkDevice, layout: u64, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
+    fn create_pipeline(&self, device: VkDevice, cache: u64, layout: u64, render_pass: u64, subpass: u32, samples: u32, vert: u64, frag: u64, blending: u32) -> Result<u64, String> {
         let entry = b"main\0".as_ptr();
         let stages: [VkPipelineShaderStageCreateInfo; 2] = [
             VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: std::ptr::null(), flags: 0, stage: SHADER_STAGE_VERTEX_BIT, module: vert, p_name: entry, p_specialization_info: std::ptr::null() },
@@ -677,7 +678,7 @@ impl CloudPass {
         };
         let mut pipe: u64 = 0;
         // SAFETY: the info and all it points to (locals above) live until the call returns
-        let r = unsafe { vkCreateGraphicsPipelines(device, 0, 1, &info, std::ptr::null(), &mut pipe) };
+        let r = unsafe { vkCreateGraphicsPipelines(device, cache, 1, &info, std::ptr::null(), &mut pipe) };
         vk("vkCreateGraphicsPipelines", r)?;
         Ok(pipe)
     }
@@ -703,6 +704,7 @@ impl CloudPass {
             let r = unsafe { vkCreateFramebuffer(device, &info, std::ptr::null(), &mut fb) };
             vk("vkCreateFramebuffer", r)?;
             self.low_fb = fb;
+            self.low_ready = false;
         }
         if self.set == 0 {
             return Ok(());
@@ -811,6 +813,9 @@ impl CloudPass {
         if self.mode != 0 {
             self.record_shade(cmd);
         }
+        if !self.half && self.low_ready {
+            return;
+        }
         let area = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: self.low_extent };
         let begin = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -833,6 +838,7 @@ impl CloudPass {
             }
             vkCmdEndRenderPass(cmd);
         }
+        self.low_ready = true;
     }
 
     // Moves on to subpass 1 and draws the clouds. Called once a frame, after everything opaque.
