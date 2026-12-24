@@ -31,8 +31,7 @@ if [ "${1:-}" = parts ]; then # the Linux half, called by this script
         rustc $F -A dead_code --crate-type rlib --crate-name $c $E -o "$T/lib$c.rlib" $src/lib.rs || exit 1
         E="$E --extern $c=$T/lib$c.rlib"
       done
-      # (made in a folder of its own: rustc puts its object files beside the program, and those of the others have the same names)
-      mkdir "$T/made" && rustc $F $E -o "$T/made/${out##*/}" world/stepcheck/src/main.rs && cp -f "$T/made/${out##*/}" "$out" ;;
+      rustc $F $E -o "$out" world/stepcheck/src/main.rs ;;
   esac
   exit $?
 fi
