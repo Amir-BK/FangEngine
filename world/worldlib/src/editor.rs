@@ -5,7 +5,6 @@
 
 use worldgen::edits::{self, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::outposts::NUCLEAR;
 
 use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use crate::character::BODY_RADIUS;
@@ -288,9 +287,21 @@ fn standing(chunks: &Chunks, along: &[usize], x: f64, y: f64, skip: Option<(f64,
     None
 }
 
+// The house of the listed chunks `along` on the lot at (lx, ly).
+fn of_lot(chunks: &Chunks, along: &[usize], lx: f64, ly: f64, skip: Option<(f64, f64)>) -> Option<Obstacle> {
+    for i in 0..along.len() {
+        for o in chunks.list[along[i]].houses.iter() {
+            if o.house && o.lot_x == lx && o.lot_y == ly && !moving(o.lot_x, o.lot_y, skip) {
+                return Some(*o);
+            }
+        }
+    }
+    None
+}
+
 // A building that no line removes: an outpost's, an airfield's hangar or tower, a wall.
 fn stays(o: &Obstacle) -> bool {
-    !o.house || o.civic >= NUCLEAR
+    !o.house || worldgen::civic::fixed(o.civic)
 }
 
 // A house as a thing to aim at: its middle, and how far its box reaches; `n` is 1 for one that stays.
@@ -507,8 +518,8 @@ fn look(game: &mut Game, chunks: &mut Chunks, kind: Option<u8>, eye: [f64; 3], d
         if o.house && o.civic == sites::SHED {
             hit = None;
         } else if o.rooftop {
-            // what stands on a roof is that house's
-            hit = standing(chunks, &along, o.x, o.y, skip).or(Some(o));
+            // what stands on a roof is that house's, and what is overhead beside one (a station's canopy) is its lot's
+            hit = standing(chunks, &along, o.x, o.y, skip).or_else(|| of_lot(chunks, &along, o.lot_x, o.lot_y, skip)).or(Some(o));
         }
     }
     if thing.is_none() && wanted(edits::HOUSE) {

@@ -33,7 +33,7 @@ fn aim(p: &mut Play, eye: [f64; 3], to: [f64; 3]) {
 
 // Straight down at (x, y) from under the ceiling of storey k of the house `s`.
 fn over_in(p: &mut Play, s: &HouseSpec, x: f64, y: f64, k: usize) {
-    let z = s.base + housewalk::GROUND_UP + (k as f64) * 90.0;
+    let z = s.level(k as i32) + housewalk::GROUND_UP;
     aim(p, [x, y, z + 60.0], [x, y, z]);
 }
 

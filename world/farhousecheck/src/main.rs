@@ -10,20 +10,28 @@
 // chunk's (detailed) mesh: its four corners must be there. An airfield's control tower is one box to walk into and one stand-in for each
 // box it is drawn as (airfield::TOWER); each is compared as a house is.
 //
+// The towns are looked at a second time with the public buildings on (Seed::civic). One whose walls are of no record's height (a shop, a
+// diner: worldgen::civic::LOT_KINDS and on) is two stand-ins there, a flat one from its floor and on it one that ends at the real top.
+// Last, a farm of the island with its roads, for its barn.
+// A petrol station's two are of its kiosk and canopy together: from the kiosk's back to the canopy's front, as wide and as high as the
+// canopy, all of it from the two boxes the chunk has for them. A block of flats (worldlib::flats) is two, as its four storeys are of no
+// record's height, in its own colour.
+//
 // The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
 
 use worldgen::airfield::{HALF_LEN, HALF_WID};
+use worldgen::civic::{BARN, FLATS, FUEL};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
-use worldgen::terrain::Ctx;
+use worldgen::terrain::{Ctx, HOME_STOREY};
 use worldlib::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use worldlib::chunk;
 use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{build_tile, BIG_MIN, BIG_STEP, DIM_MIN, DIM_STEP, GAP_STEP, MARGIN_GU, POS_STEP, RISE_STEP};
 use worldlib::farmap::FarBaker;
 use worldlib::obstacle::{KIND_BOX, RIDGE_V};
-use worldlib::town::{grid_spec_of, house_centre, organic_spec_of};
+use worldlib::town::{grid_spec_of, house_centre, openable_lots, organic_spec_of};
 use worldlib::world::World;
 
 const SIDE: i32 = 7; // chunks a side of the square looked at
@@ -46,6 +54,7 @@ struct Block {
     gap: f64, // stand-ins only
     hangar: bool,
     level: i32, // a real box of a tower: which one, from the ground up (else -1)
+    kind: u8,   // real boxes of houses: the lot's code
 }
 
 // A record as tree.vert's house mode reads it.
@@ -64,13 +73,14 @@ fn unpack(t: &TreeInst, ox: f64, oy: f64, roofs: &[[u8; 3]; 4]) -> Block {
         along: dim(((sb >> 3) & 7) * 2 + ((pz >> 2) & 1)),
         across: dim((sb & 7) * 2 + ((pz >> 3) & 1)),
         floor: floor,
-        top: floor + if big { 210.0 } else { ((sb >> 6) as f64 + 1.0) * 90.0 + 10.0 },
-        rise: (t.size & 63) as f64 * RISE_STEP,
+        top: floor + if big { 210.0 } else { ((sb >> 6) as f64 + 1.0) * if t.size & 63 == 0 { 90.0 } else { HOME_STOREY } + if t.size & 63 == 0 { 10.0 } else { 28.0 } },
+        rise: ((t.size & 63) as f64).max(1.0) * RISE_STEP,
         wall: [t.r, t.g, t.b],
         roof: roofs[(t.size >> 6) as usize],
         gap: ((px & 15) | ((pz & 3) << 4)) as f64 * GAP_STEP,
         hangar: big,
         level: -1,
+        kind: 0,
     }
 }
 
@@ -259,6 +269,29 @@ fn survey(world: &mut World) {
     );
 }
 
+// The middle of the nearest lot of `kind` (a petrol station, a block of flats) to the start.
+fn station_near(world: &mut World, kind: u8) -> Option<(f64, f64)> {
+    let seed = world.seed;
+    for ring in 0..16i32 {
+        for cy in -ring..ring + 1 {
+            for cx in -ring..ring + 1 {
+                if cx.abs().max(cy.abs()) != ring {
+                    continue;
+                }
+                let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                let mut lots = Vec::new();
+                openable_lots(&ctx, cx, cy, &mut lots);
+                for s in lots.iter() {
+                    if s.civic == kind {
+                        return Some((s.lcx, s.lcy));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     let name = worldlib::game::SEEDS[0];
     let mut world = World::new(name);
@@ -305,10 +338,43 @@ fn main() {
         .expect("no airfield at 1595953,-212432");
     let places = [("town", found[0].0), ("lake town", found[1].0), ("hamlet", found[2].0), ("airfield", hangar)];
 
-    for organic in [false, true] {
-        world.set_organic(organic);
+    for (civic, organic, farm) in [(false, false, false), (false, true, false), (true, false, false), (true, true, false), (true, true, true)] {
+        if farm {
+            world = World::new(name);
+            world.set_relief(true);
+            world.set_island(worldgen::island::DEFAULT_RADIUS);
+            world.set_roads(true);
+        }
+        world.seed.civic = civic;
+        if !farm {
+            world.set_organic(organic);
+        }
         let seed = world.seed;
-        for place in places.iter() {
+        // (the hamlet and the airfield have no public buildings; the town the game starts in has a diner as well as shops. Its pads are at
+        // height 0, and no record's floor goes below that: every house there, of any kind, is 10 out at the floor and most at the eaves)
+        let mut list = if civic { vec![places[0], places[1], ("start", (0.0, 0.0))] } else { places.to_vec() };
+        if farm {
+            world.cache.ready_isle(&seed);
+            list.clear();
+            match world.cache.laid(&seed).and_then(|net| net.lots.iter().find(|l| l.civic == BARN)) {
+                Some(l) => list.push(("farm", (l.x, l.y))),
+                None => println!("FAIL no barn on the island"),
+            }
+        } else if civic {
+            // and round the nearest petrol station to the start
+            match station_near(&mut world, FUEL) {
+                Some(at) => list.push(("station", at)),
+                None => println!("FAIL no petrol station near the start"),
+            }
+            match station_near(&mut world, FLATS) {
+                Some(at) => list.push(("flats", at)),
+                None => println!("FAIL no block of flats near the start"),
+            }
+        }
+        let mut stations_seen = 0;
+        let mut blocks_seen = 0;
+        let mut barns_seen = 0;
+        for place in list.iter() {
             let at = place.1;
             baker.bake_now(&world.pal, &seed, at.0, at.1);
             let c0 = ((at.0 / 1000.0).floor() as i32 - SIDE / 2, (at.1 / 1000.0).floor() as i32 - SIDE / 2);
@@ -320,6 +386,7 @@ fn main() {
             let mut w = Worst::default();
             let mut real: Vec<Block> = Vec::new();
             let mut meshes = Vec::new(); // each chunk's vertices (renderer units, from its corner)
+            let mut stations = 0u32;
             for cy in c0.1..(c0.1 + SIDE) {
                 for cx in c0.0..(c0.0 + SIDE) {
                     let ch = chunk::build(&seed, &mut world.cache, &look, &world.pal, cx, cy, false);
@@ -333,14 +400,14 @@ fn main() {
                         specs.push(organic_spec_of(&seed, l));
                     }
                     for o in ch.obs.iter() {
-                        if o.kind != KIND_BOX || (o.x / 1000.0).floor() as i32 != cx || (o.y / 1000.0).floor() as i32 != cy {
+                        if o.kind != KIND_BOX || o.rooftop || (o.x / 1000.0).floor() as i32 != cx || (o.y / 1000.0).floor() as i32 != cy {
                             continue;
                         }
                         let hangar = o.hu == HANGAR_HALF;
                         if !hangar && !o.house {
                             for k in 0..TOWER.len() {
                                 let q = TOWER[k];
-                                real.push(Block { x: o.x, y: o.y, dx: o.ux, dy: o.uy, along: 2.0 * q[2], across: 2.0 * q[2], floor: o.z0 + q[0], top: o.z0 + q[0] + q[1], rise: TOWER_RISE, wall: rgb(tower_paint(&world.pal, k)), roof: roofs[TOWER_ROOF], gap: 0.0, hangar: false, level: k as i32 });
+                                real.push(Block { x: o.x, y: o.y, dx: o.ux, dy: o.uy, along: 2.0 * q[2], across: 2.0 * q[2], floor: o.z0 + q[0], top: o.z0 + q[0] + q[1], rise: TOWER_RISE, wall: rgb(tower_paint(&world.pal, k)), roof: roofs[TOWER_ROOF], gap: 0.0, hangar: false, level: k as i32, kind: 0 });
                                 w.towers += 1;
                             }
                             continue;
@@ -351,14 +418,33 @@ fn main() {
                             for s in specs.iter() {
                                 let (sx, sy) = house_centre(s);
                                 if (sx - o.x).abs() < 1.0 && (sy - o.y).abs() < 1.0 {
-                                    wall = rgb(world.pal.walls[s.wi]);
+                                    wall = rgb(if worldlib::premises::is(s.civic) { worldlib::premises::wall_colour(&world.pal, s) } else if worldlib::flats::is(s.civic) { worldlib::flats::wall_colour(&world.pal, s) } else if worldlib::barn::is(s.civic) { worldlib::barn::wall_colour(&world.pal, s) } else { world.pal.walls[s.wi] });
                                     roof = roofs[s.ri];
                                 }
                             }
                         }
                         let v = o.ridge == RIDGE_V;
                         let (dx, dy, along, across) = if v { (-o.uy, o.ux, 2.0 * o.hv, 2.0 * o.hu) } else { (o.ux, o.uy, 2.0 * o.hu, 2.0 * o.hv) };
-                        real.push(Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar, level: -1 });
+                        let mut block = Block { x: o.x, y: o.y, dx: dx, dy: dy, along: along, across: across, floor: o.z0, top: o.top, rise: o.rise, wall: wall, roof: roof, gap: 0.0, hangar: hangar, level: -1, kind: o.civic };
+                        if o.house && o.civic == FUEL {
+                            // forward from the kiosk, on the same line: its canopy, the box overhead
+                            let (fx, fy) = (o.uy, -o.ux);
+                            let canopy = ch.obs.iter().find(|c| {
+                                let (ex, ey) = (c.x - o.x, c.y - o.y);
+                                c.kind == KIND_BOX && c.rooftop && !c.house && (ex * o.ux + ey * o.uy).abs() < 1.0 && ex * fx + ey * fy > 0.0 && ex * fx + ey * fy < 500.0
+                            });
+                            if let Some(c) = canopy {
+                                let ahead = (c.x - o.x) * fx + (c.y - o.y) * fy;
+                                let (back, front) = (-o.hv, ahead + c.hv);
+                                block.x += fx * (back + front) * 0.5;
+                                block.y += fy * (back + front) * 0.5;
+                                block.along = 2.0 * o.hu.max(c.hu);
+                                block.across = front - back;
+                                block.top = c.top;
+                                stations += 1;
+                            }
+                        }
+                        real.push(block);
                     }
                 }
             }
@@ -381,9 +467,13 @@ fn main() {
                                 doors += 1;
                             }
                         }
+                        let inside = out.iter().any(|o| {
+                            let o = unpack(o, tx as f64 * TILE_GU, ty as f64 * TILE_GU, &roofs);
+                            !u.hangar && (o.x - u.x).abs() < 1.0 && (o.y - u.y).abs() < 1.0 && o.floor > u.floor && o.floor < u.top
+                        });
                         if let Some(m) = meshes.iter().find(|m| m.0 == owner) {
                             looked += 1;
-                            if !drawn_by(&m.1, owner, &u) {
+                            if !inside && !drawn_by(&m.1, owner, &u) {
                                 elsewhere += 1;
                             }
                         }
@@ -392,6 +482,7 @@ fn main() {
                 }
             }
             let mut used = vec![false; stand.len()];
+            let (mut two, mut flat, mut eaves) = ([0u32; 5], 0.0f64, 0.0f64); // shops, diners, stations, blocks of flats and barns
             for r in real.iter() {
                 let mut best = stand.len();
                 let mut bd = 100.0;
@@ -407,7 +498,25 @@ fn main() {
                     continue;
                 }
                 used[best] = true;
-                let u = stand[best];
+                let mut u = stand[best];
+                // a building of no record's height: the one above the flat one, which ends at its real top
+                if r.kind >= worldgen::civic::LOT_KINDS {
+                    two[if r.kind == worldgen::civic::DINER { 1 } else if r.kind == FUEL { 2 } else if r.kind == FLATS { 3 } else if r.kind == BARN { 4 } else { 0 }] += 1;
+                    let mut upper = stand.len();
+                    for k in 0..stand.len() {
+                        if !used[k] && (stand[k].x - u.x).abs() < 1.0 && (stand[k].y - u.y).abs() < 1.0 && stand[k].floor > u.floor && stand[k].floor < u.top {
+                            upper = k;
+                        }
+                    }
+                    if upper == stand.len() {
+                        w.missing += 1;
+                    } else {
+                        used[upper] = true;
+                        flat = flat.max(u.rise);
+                        u = Block { floor: u.floor, gap: u.gap, ..stand[upper] };
+                        w.wall = w.wall.max(colour_diff(stand[best].wall, r.wall));
+                    }
+                }
                 if r.hangar {
                     w.hangars += 1;
                 } else if r.level < 0 {
@@ -419,6 +528,9 @@ fn main() {
                 w.turn = w.turn.max((u.dx * r.dx + u.dy * r.dy).abs().min(1.0).acos().to_degrees());
                 w.floor = w.floor.max((u.floor - r.floor).abs());
                 w.top = w.top.max((u.top - r.top).abs());
+                if r.kind >= worldgen::civic::LOT_KINDS {
+                    eaves = eaves.max((u.top - r.top).abs());
+                }
                 w.rise = w.rise.max((u.rise - r.rise).abs());
                 w.wall = w.wall.max(colour_diff(u.wall, r.wall));
                 w.roof = w.roof.max(colour_diff(u.roof, r.roof));
@@ -443,8 +555,9 @@ fn main() {
                 }
             }
             println!(
-                "{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} boxes of towers, {} without a stand-in, {} stand-ins too many, {} of {} not drawn by their chunk, {} hangar doors in place; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
+                "{}{} {} ({:.0}, {:.0}): {} houses, {} hangars, {} boxes of towers, {} without a stand-in, {} stand-ins too many, {} of {} not drawn by their chunk, {} hangar doors in place; worst: position {:.0} units, width/depth {:.0}, turn {:.1} deg, floor {:.0}, eaves {:.0}, rise {:.0}, wall {}/255, roof {}/255; far ground over the floor: mean {:.0}, worst {:.0} units (the record short of it by {:.1} at most), over the eaves at {}",
                 if organic { "organic" } else { "grid" },
+                if civic { " civic" } else { "" },
                 place.0,
                 at.0,
                 at.1,
@@ -469,7 +582,28 @@ fn main() {
                 w.short,
                 w.covered
             );
+            if civic {
+                println!("  {} shops, {} diners, {} petrol stations, {} blocks of flats and {} barns of them two stand-ins, their eaves within {:.0}, the lower one's roof {:.0} high", two[0], two[1], two[2], two[3], two[4], eaves, flat);
+                barns_seen += two[4];
+                stations_seen += stations;
+                blocks_seen += two[3];
+                if stations != two[2] {
+                    println!("FAIL {} stations with their canopies, {} of them compared", stations, two[2]);
+                }
+            }
+        }
+        if farm && barns_seen == 0 {
+            println!("FAIL no barn was compared");
+        }
+        if civic && !farm && blocks_seen == 0 {
+            println!("FAIL no block of flats was compared");
+        }
+        if civic && !farm && stations_seen == 0 {
+            println!("FAIL no petrol station was compared");
         }
     }
+    world = World::new(name);
+    world.set_relief(true);
+    world.set_organic(true);
     survey(&mut world);
 }

@@ -3,6 +3,7 @@
 // (game.rs). The software binary (world/world) and the Vulkan one (world/worldvk) are both a thin loop around it.
 pub mod airbase;
 pub mod airfield;
+pub mod barn;
 pub mod boatmodel;
 pub mod boats;
 pub mod body;
@@ -28,6 +29,7 @@ pub mod farhouses;
 pub mod farmap;
 pub mod farroads;
 pub mod fingerprint;
+pub mod flats;
 pub mod flight;
 pub mod foliage;
 pub mod furniture;
@@ -47,6 +49,7 @@ pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod people; // the dressed figures of the richer look
+pub mod premises;
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;

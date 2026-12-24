@@ -17,9 +17,12 @@ mod sites;
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
+use worldgen::civic::{DINER, FLATS, FUEL, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
+use worldlib::flats;
+use worldlib::premises;
 use worldlib::housewalk::{self, DOOR_MIN, GROUND_UP, INNER_T, OUTER_T};
 use worldlib::obstacle::KIND_CAR;
 use worldlib::town::HouseSpec;
@@ -130,7 +133,6 @@ fn off_digest() -> u64 {
 }
 
 
-const STOREY: f64 = 90.0;
 const RADIUS: f64 = 12.0; // the figure's
 const PLAN_R: f64 = 13.0; // the walker's way keeps this far from what stops it
 const CELL: f64 = 6.0; // the grid the walker finds its way on
@@ -181,7 +183,7 @@ impl Geo {
     }
 
     fn floor_z(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     fn new(spec: &HouseSpec, plan: HousePlan) -> Geo {
@@ -392,7 +394,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
 
     let (ca, cf) = housewalk::to_local(&geo.spec, g.cam.x, g.cam.y);
     let calt = g.cam.alt;
-    let top = geo.spec.base + (storeys as f64) * STOREY;
+    let top = geo.spec.top();
     let cam_inside = ca > geo.a0 && ca < geo.a1 && cf > geo.f0 && cf < geo.f1 && calt < top;
     let ck = geo.level(calt, 3.0);
     // a camera in a wall: within 3 of one (a doorway is clear up to its head)
@@ -760,9 +762,100 @@ fn new_game(organic: bool, houses: bool) -> Game {
     g
 }
 
+// A game of towns with their public buildings, for the shop, the diner and the petrol station.
+fn civic_game(organic: bool) -> Game {
+    let mut g = new_game(organic, false);
+    g.world.seed.civic = true;
+    g.enable_houses();
+    g
+}
+
+// The first shop, diner, petrol station and block of flats of the chunks round the spawn, grid towns and then organic ones.
+fn pick_premises(out: &mut Vec<Pick>) {
+    for organic in [false, true] {
+        let mut g = civic_game(organic);
+        let mut had = [false; 4];
+        for ring in 0..16 {
+            for cy in -ring..ring + 1 {
+                for cx in -ring..ring + 1 {
+                    let (icx, icy): (i32, i32) = (cx, cy);
+                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1] && had[2] && had[3]) {
+                        continue;
+                    }
+                    g.world.stream(icx, icy, 0, 0);
+                    let slot = match g.world.get(icx, icy) {
+                        Some(i) => i,
+                        None => continue,
+                    };
+                    for n in 0..g.world.slots[slot].lots.len() {
+                        let s = g.world.slots[slot].lots[n];
+                        for k in 0..4 {
+                            if !had[k] && s.civic == [SHOP, DINER, FUEL, FLATS][k] {
+                                had[k] = true;
+                                out.push(Pick { organic: organic, spec: s });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The balconies of a block of flats hang over somebody's head: one walks, and a zombie stands, under them; a shot does not go through.
+fn check_balconies(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let s = p.spec;
+    let at = |a: f64, f: f64| (s.shift + a, s.front_b + f);
+    let end = s.w * 0.5 - 30.0;
+    let lanes = [[(-end, 18.0), (-80.0, 18.0)], [(80.0, 18.0), (end, 18.0)]];
+    let balconies = flats::balconies(&s);
+    let mut t = Tally::new();
+    let mut script: Vec<(u64, i32)> = Vec::new();
+    let start = at(-end, 90.0);
+    put(&mut g, &geo, start.0, start.1);
+    wait(&mut g, 90, &mut t, &mut script);
+    let mut arrived = true;
+    let mut under = [0u32; 2];
+    for side in 0..2 {
+        let from = lanes[side][0];
+        let to = lanes[side][1];
+        arrived = arrived && walk(&mut g, &geo, &vec![at(from.0, 90.0), at(from.0, from.1)], &mut t, &mut script);
+        for k in 1..21 {
+            let q = k as f64 / 20.0;
+            arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + (to.0 - from.0) * q, to.1)], &mut t, &mut script);
+            let (a, f) = housewalk::to_local(&s, g.ch.x, g.ch.y);
+            under[side] += (f < s.front_b + 24.0 && balconies.iter().any(|b| b.1 == side && (a - b.2).abs() < 40.0)) as u32;
+        }
+        arrived = arrived && walk(&mut g, &geo, &vec![at(to.0, 90.0)], &mut t, &mut script);
+    }
+    rep.line(arrived && under[0] > 0 && under[1] > 0, &format!("walks along the front wall under the balconies of both sides ({} and {} places under one)", under[0], under[1]));
+    rep.line(t.off_floor == 0 && t.cam_wall == 0 && t.cam_line == 0, &format!("on the ground, the camera in no wall ({} off, {} and {} frames)", t.off_floor, t.cam_wall, t.cam_line));
+    let mut scratch = Vec::new();
+    let point = |a: f64, f: f64, z: f64| {
+        let q = at(a, f);
+        let (x, y) = housewalk::to_world(&s, q.0, q.1);
+        [x, y, z]
+    };
+    let (mut free_under, mut stops, mut beside, mut stands) = (true, true, true, true);
+    for b in balconies.iter() {
+        let a = b.2 - s.shift;
+        let floor = s.level(b.0 as i32) + GROUND_UP;
+        stops = stops && g.world.sight_blocked(point(a, 12.0, floor + 60.0), point(a, 12.0, floor - 30.0), &mut scratch).is_some();
+        beside = beside && g.world.sight_blocked(point(a + 60.0, 12.0, floor + 60.0), point(a + 60.0, 12.0, floor - 30.0), &mut scratch).is_none();
+        if b.0 == 1 {
+            free_under = free_under && g.world.sight_blocked(point(a - 60.0, 12.0, floor - 30.0), point(a + 60.0, 12.0, floor - 30.0), &mut scratch).is_none();
+            let q = point(a, 21.0, s.base);
+            stands = stands && free(&g, q[0], q[1], s.base, 19.0, &mut scratch);
+        }
+    }
+    rep.line(stops && beside && free_under && stands, &format!("each of the {} balconies stops a shot, one beside it or under it passes, and a zombie stands under it (stops {}, beside {}, under {}, stands {})", balconies.len(), stops, beside, free_under, stands));
+}
+
 // The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
 fn game_for(p: &Pick) -> Game {
-    let mut g = new_game(p.organic, true);
+    let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
     if rich_for(p) {
         g.world.set_rich(true);
     }
@@ -1091,7 +1184,9 @@ fn check_house(rep: &mut Report, p: &Pick) {
     }
 // the largest houses of three storeys have about 35000, half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the
     // middle and one of two storeys 3.4 (walkcheck time, rustc, the whole update)
-    rep.line(tris.unwrap_or(0) < 40000, "triangles of the house's inside are bounded (under 40000)");
+    // (a block of flats has four storeys and eight flats: it has 50000)
+    let most = if p.spec.civic == FLATS { 50000 } else { 40000 };
+    rep.line(tris.unwrap_or(0) < most, &format!("triangles of the house's inside are bounded (under {})", most));
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));
@@ -1233,6 +1328,95 @@ fn car_boxes(houses: bool) -> (usize, usize) {
     (cars, all)
 }
 
+fn kind_name(civic: u8) -> &'static str {
+    if civic == SHOP {
+        "shop"
+    } else if civic == DINER {
+        "diner"
+    } else if civic == FLATS {
+        "block of flats"
+    } else {
+        "petrol station"
+    }
+}
+
+// Walks about under a station's canopy, in both lanes and between the pumps: nothing stops the figure there but the pumps and posts,
+// and the camera stays as far behind it as in the open (but for the kiosk's own wall), under the canopy and never in it.
+fn check_forecourt(rep: &mut Report, p: &Pick) {
+    let mut g = game_for(p);
+    let geo = geo_of(&g, &p.spec);
+    let s = p.spec;
+    let half = premises::canopy_half(&s);
+    let at = |a: f64, f: f64| (s.shift + a, s.front_b + f);
+    let start = at(0.0, 330.0);
+    put(&mut g, &geo, start.0, start.1);
+    let mut t = Tally::new();
+    let mut script: Vec<(u64, i32)> = Vec::new();
+    wait(&mut g, 90, &mut t, &mut script);
+    let reach = |g: &Game| {
+        let (dx, dy, dz) = (g.cam.x - g.ch.x, g.cam.y - g.ch.y, g.cam.alt - (g.ch.z + 44.0));
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    };
+    let open = reach(&g);
+    let way = [(half - 10.0, 250.0), (-half + 10.0, 250.0), (-half + 10.0, 120.0), (half - 10.0, 120.0), (0.0, 130.0), (0.0, 250.0), (0.0, 330.0)];
+    let (mut from, mut arrived, mut least, mut high, mut hidden, mut under) = ((0.0, 330.0), true, open, 0.0f64, 0, 0);
+    for to in way {
+        // in short steps, so that the camera is looked at all the way
+        let dx: f64 = to.0 - from.0;
+        let dy: f64 = to.1 - from.1;
+        let n = ((dx * dx + dy * dy).sqrt() / 16.0).ceil().max(1.0);
+        for k in 1..n as i32 + 1 {
+            let q = k as f64 / n;
+            arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + dx * q, from.1 + dy * q)], &mut t, &mut script);
+            // (only the kiosk's own front may bring the camera in, when the figure walks away from it)
+            let (ca, cf) = housewalk::to_local(&s, g.cam.x, g.cam.y);
+            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 20.0) {
+                least = least.min(reach(&g));
+            }
+            high = high.max(g.cam.alt - s.base);
+            hidden += !g.character_visible() as u32;
+            let f = from.1 + dy * q;
+            under += (f > premises::CANOPY_BACK && f < premises::CANOPY_FRONT) as u32;
+        }
+        from = to;
+    }
+    rep.line(arrived && under > 40, &format!("walks across under the canopy, both lanes and between the pumps ({} places under it)", under));
+    rep.line(least > open * 0.9 && hidden == 0 && high < premises::CANOPY_UNDER - 8.0, &format!("the camera has no trouble there: {:.0} behind in the open, {:.0} at least away from the kiosk, at most {:.0} high, figure hidden {} times", open, least, high, hidden));
+    rep.line(t.off_floor == 0 && t.cam_wall == 0 && t.cam_line == 0, &format!("on the ground, the camera in no wall ({} off, {} and {} frames)", t.off_floor, t.cam_wall, t.cam_line));
+    // shots pass under the canopy at any height there is, and stop at a pump, a post and the canopy itself
+    let mut scratch = Vec::new();
+    let point = |a: f64, f: f64, h: f64| {
+        let q = at(a, f);
+        let (x, y) = housewalk::to_world(&s, q.0, q.1);
+        [x, y, s.base + h]
+    };
+    let mut free_of = |p: [f64; 3], q: [f64; 3]| g.world.sight_blocked(p, q, &mut scratch).is_none();
+    let top = premises::CANOPY_UNDER;
+    let mut clear = true;
+    for h in [30.0, 64.0, top - 30.0, top - 4.0] {
+        clear = clear && free_of(point(half - 4.0, 250.0, h), point(4.0 - half, 250.0, h)) && free_of(point(0.0, 330.0, h), point(0.0, 120.0, h));
+    }
+    let pump = free_of(point(premises::PUMP_A, 250.0, 40.0), point(premises::PUMP_A, 110.0, 40.0));
+    let post = free_of(point(premises::POST_A, 250.0, 100.0), point(premises::POST_A, 110.0, 100.0));
+    let roof = free_of(point(0.0, 250.0, top + 80.0), point(0.0, 250.0, top - 40.0));
+    rep.line(clear && !pump && !post && !roof, &format!("shots pass under the canopy and stop at a pump, a post and the canopy (clear {}, through a pump {}, a post {}, the canopy {})", clear, pump, post, roof));
+    // and a zombie walks there as the figure does (both are stopped by `collide_circle`)
+    let r = 19.0; // a walker zombie's (survival's foe.rs)
+    let mut walks = true;
+    for (a, f) in [(half - 10.0, 250.0), (10.0 - half, 250.0), (10.0 - half, 120.0), (half - 10.0, 120.0), (0.0, 130.0), (0.0, 250.0)] {
+        let p = point(a, f, 0.0);
+        walks = walks && free(&g, p[0], p[1], s.base, r, &mut scratch);
+    }
+    let p = point(premises::PUMP_A, premises::ISLAND_F, 0.0);
+    rep.line(walks && !free(&g, p[0], p[1], s.base, r, &mut scratch), "a zombie walks freely under the canopy, and not into a pump");
+    // a pump is in the way
+    let beside = at(premises::PUMP_A, 250.0);
+    let mut ok = walk(&mut g, &geo, &vec![at(0.0, 250.0), beside], &mut t, &mut script);
+    ok = ok && !walk(&mut g, &geo, &vec![at(premises::PUMP_A, 110.0)], &mut t, &mut script);
+    let (_a, f) = housewalk::to_local(&s, g.ch.x, g.ch.y);
+    rep.line(ok && f > s.front_b + premises::ISLAND_F + 15.0, &format!("a pump stops the figure {:.0} short of its middle", f - s.front_b - premises::ISLAND_F));
+}
+
 fn run_checks() -> bool {
     let mut rep = Report { fails: 0 };
     println!("digest off {}", off_digest());
@@ -1281,6 +1465,20 @@ fn run_checks() -> bool {
                 check_zombies(&mut rep, &picks[n]);
                 break;
             }
+        }
+    }
+    let mut premises: Vec<Pick> = Vec::new();
+    pick_premises(&mut premises);
+    rep.line(premises.len() == 8, &format!("a shop, a diner, a petrol station and a block of flats found in grid and in organic towns ({} of 8)", premises.len()));
+    for p in premises.iter() {
+        println!("-- the {} below", kind_name(p.spec.civic));
+        check_house(&mut rep, p);
+        check_door(&mut rep, p);
+        if p.spec.civic == FUEL {
+            check_forecourt(&mut rep, p);
+        }
+        if flats::is(p.spec.civic) {
+            check_balconies(&mut rep, p);
         }
     }
     let (cars_off, all_off) = car_boxes(false);
@@ -1533,8 +1731,8 @@ fn check_moves() -> bool {
 
 // The frames in which a chunk with rooms is made, by the storeys of its tallest house: how many, how long they take (the whole update).
 fn print_times(picks: &Vec<Pick>) {
-    let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    let mut tris = [0u32; 4];
+    let mut ms: Vec<Vec<f64>> = vec![Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()]; // (a block of flats has four storeys)
+    let mut tris = [0u32; 5];
     for p in picks.iter() {
         let mut g = game_for(p);
         g.world.set_rich(true);
@@ -1561,11 +1759,41 @@ fn print_times(picks: &Vec<Pick>) {
             }
         }
     }
-    for k in 0..4 {
+    for k in 0..5 {
         ms[k].sort_by(|a, b| a.partial_cmp(b).unwrap());
         let n = ms[k].len();
         if n > 0 {
             println!("tallest {}: {} frames, middle {:.2} ms, 95 percent under {:.2}, worst {:.2}, {} triangles at most", k, n, ms[k][n / 2], ms[k][n * 95 / 100], ms[k][n - 1], tris[k]);
+        }
+    }
+}
+
+// The frame that makes the chunk with a shop or a diner (the whole update), five times each, and the triangles of its inside.
+fn print_premises_times() {
+    let mut picks: Vec<Pick> = Vec::new();
+    pick_premises(&mut picks);
+    for p in picks.iter() {
+        let mut ms: Vec<f64> = Vec::new();
+        let mut tris = 0;
+        for _k in 0..5 {
+            let mut g = game_for(p);
+            g.world.set_rich(true);
+            let geo = geo_of(&g, &p.spec);
+            put(&mut g, &geo, 0.0, geo.f1 + 150.0);
+            for _n in 0..300 {
+                let start = std::time::Instant::now();
+                g.update(&input(0));
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                if let Some(t) = is_open(&g, &p.spec) {
+                    ms.push(took);
+                    tris = t;
+                    break;
+                }
+            }
+        }
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        if ms.len() > 0 {
+            println!("{} {}x{} ({}): {} triangles inside, the frame that makes its chunk {:.2} ms in the middle, {:.2} at worst", kind_name(p.spec.civic), p.spec.w.round() as i64, p.spec.d.round() as i64, if p.organic { "organic" } else { "grid" }, tris, ms[ms.len() / 2], ms[ms.len() - 1]);
         }
     }
 }
@@ -1651,6 +1879,7 @@ fn main() {
         let mut picks: Vec<Pick> = Vec::new();
         pick_houses(&mut picks);
         print_times(&picks);
+        print_premises_times();
         return;
     }
     if args.len() > 2 && args[1] == "map" {

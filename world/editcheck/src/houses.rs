@@ -2,6 +2,7 @@
 // houses that open and the distant tile, and nothing else moved. The world here has its public buildings (seed.civic), so that there are
 // some to take and outposts to leave.
 
+use fang::host::KEY_F2;
 use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits};
 use worldgen::outposts;
@@ -13,12 +14,15 @@ use worldlib::editor;
 use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{self, MARGIN_GU, POS_STEP};
 use worldlib::farmap::FarBaker;
+use worldlib::game::Game;
 use worldlib::housewalk;
 use worldlib::nightlights;
+use worldlib::premises;
 use worldlib::shapes::SCALE;
 use worldlib::town::{self, house_centre, organic_spec_of, HouseSpec};
 use worldlib::world::World;
 
+use crate::pointer;
 use crate::same::{self, differ, equal, Print};
 use crate::things;
 use crate::Tally;
@@ -285,7 +289,7 @@ fn radius(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, house: Ho
             for i in 0..list.len() {
                 let (hx, hy) = house_centre(&list[i].0);
                 if inside(hx, hy) && (list[i].1 / TILE_GU).floor() as i32 == tx && (list[i].2 / TILE_GU).floor() as i32 == ty {
-                    in_tile += 1;
+                    in_tile += if worldlib::premises::is(list[i].0.civic) { 2 } else { 1 }; // a shop and a diner are two records each
                 }
             }
         }
@@ -472,8 +476,40 @@ fn told(t: &mut Tally) {
     t.check(said.starts_with("remove house 1 2: takes nothing, no line added; the nearest house: ") && g.world.edits.is_empty(), &format!("the console: {}", said));
 }
 
+// A petrol station is one thing to the editor: a click on its canopy takes the kiosk, the canopy, the posts, the pumps and the board.
+fn station(t: &mut Tally) {
+    let mut g = crate::things::grid_game();
+    g.world.set_rich(true);
+    g.world.seed.civic = true;
+    let s = match find(&mut g.world, |s| s.civic == worldgen::civic::FUEL) {
+        Some((s, _px, _py)) => s,
+        None => {
+            t.check(false, "a petrol station");
+            return;
+        }
+    };
+    // what of it is in the way: the obstacles that name its lot (a chunk keeps all of those of a lot that reaches near it)
+    let parts = |g: &mut Game| {
+        let (x, y) = house_centre(&s);
+        let c = built(&mut g.world, &Look::new(), chunk_of(x), chunk_of(y), true);
+        c.c.obs.iter().filter(|o| o.lot_x == s.lcx && o.lot_y == s.lcy).count()
+    };
+    let had = parts(&mut g);
+    let (x, y) = housewalk::to_world(&s, s.shift, s.front_b + (premises::CANOPY_BACK + premises::CANOPY_FRONT) * 0.5);
+    let (hx, hy) = house_centre(&s);
+    pointer::press(&mut g, KEY_F2);
+    pointer::camera(&mut g, [x, y, s.base + 600.0], [x + 1.0, y, s.base]);
+    pointer::settle(&mut g);
+    let aimed = g.pointer.frame().map(|f| (f.x - hx).abs() < 0.01 && (f.y - hy).abs() < 0.01) == Some(true);
+    pointer::right(&mut g);
+    let line = format!("remove house {} {}\n", hx.round(), hy.round());
+    let left = parts(&mut g);
+    t.check(had == 8 && aimed && g.editor.text().contains(&line) && left == 0, &format!("a petrol station: aimed at by its canopy, a right click removes all of it ({} obstacles, {} left)", had, left));
+}
+
 pub fn run(t: &mut Tally) {
     told(t);
+    station(t);
     let look = Look::new();
     let mut w = things::world_for(0, false, false);
     w.seed.civic = true;

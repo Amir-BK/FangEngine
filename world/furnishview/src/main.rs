@@ -16,6 +16,7 @@ use worldgen::furnish::{
 };
 use worldgen::houseplan::{ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
+use worldgen::terrain::HOME_STOREY;
 use worldlib::furniture::{add_piece, Place};
 use worldlib::gfx::Pal;
 use worldlib::shapes::{pt, quad_pts};
@@ -132,7 +133,7 @@ fn draw_floor(b: &mut Batch, pal: &Pal, seed: u32, mw: i32, storeys: i32, w: f64
             if p.floor != k {
                 continue;
             }
-            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * 90.0 };
+            let at = Place { x: ox, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: -(k as f64) * HOME_STOREY, storey: HOME_STOREY };
             add_piece(b, p, &at, pal);
         }
     }

@@ -1,8 +1,10 @@
 // The buildings with rooms that are no houses (worldlib/sites.rs): the figure walks up an airfield's control tower into the cab and down
-// again, through a hangar's big door and into garden sheds. The sizes they are checked against are written out here.
+// again, through a hangar's big door, into garden sheds, and from a farm's yard through a barn and out at its back door. The sizes they
+// are checked against are written out here.
 //   walkcheck sites      only these
 
 use worldlib::housewalk::{self, HouseWalk};
+use worldgen::civic::BARN;
 use worldlib::sites::{CONTROL, HANGAR, SHED};
 use worldlib::town::HouseSpec;
 
@@ -15,15 +17,18 @@ struct Shape {
     t: f64,
     door: (f64, f64),
     cab: f64,
+    back: f64, // half the doorway in the back, 0 for none
 }
 
 fn shape(s: &HouseSpec) -> Shape {
     if s.civic == CONTROL {
-        Shape { ha: 160.0, hf: 160.0, t: 12.0, door: (-21.0, 21.0), cab: 208.0 }
+        Shape { ha: 160.0, hf: 160.0, t: 12.0, door: (-21.0, 21.0), cab: 208.0, back: 0.0 }
     } else if s.civic == HANGAR {
-        Shape { ha: 550.0, hf: 400.0, t: 12.0, door: (-165.0, 165.0), cab: 0.0 }
+        Shape { ha: 550.0, hf: 400.0, t: 12.0, door: (-165.0, 165.0), cab: 0.0, back: 0.0 }
+    } else if s.civic == BARN {
+        Shape { ha: s.w * 0.5, hf: s.d * 0.5, t: 12.0, door: (-55.0, 55.0), cab: 0.0, back: 21.0 }
     } else {
-        Shape { ha: 48.0, hf: 37.0, t: 4.0, door: (2.0, 42.0), cab: 0.0 }
+        Shape { ha: 48.0, hf: 37.0, t: 4.0, door: (2.0, 42.0), cab: 0.0, back: 0.0 }
     }
 }
 
@@ -43,7 +48,7 @@ impl Walker {
     }
 
     fn floor(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     // How far (a, f) at height z is inside the outer face of the walls (below 0: outside).
@@ -64,7 +69,7 @@ impl Walker {
         let z = g.ch.z;
         let d = self.depth(a, f, z + 2.0);
         self.steps = self.steps.max((z - z0).abs());
-        let door = |a: f64, f: f64, slack: f64| a > self.sh.door.0 + slack && a < self.sh.door.1 - slack && f > 0.0;
+        let door = |a: f64, f: f64, slack: f64| a > self.sh.door.0 + slack && a < self.sh.door.1 - slack && f > 0.0 || a.abs() < self.sh.back - slack && f < 0.0;
         if d > -9.0 && d < self.sh.t + 9.0 && !(door(a, f, 9.0) && z < self.floor(0) + 12.0) {
             self.walls += 1;
             self.t.note("figure in a wall", a, f, z - self.floor(0));
@@ -81,7 +86,7 @@ impl Walker {
     }
 
     fn top(&self) -> f64 {
-        self.floor(0) + if self.spec.civic == CONTROL { 1000.0 } else if self.spec.civic == HANGAR { 194.0 } else { 56.0 }
+        self.floor(0) + if self.spec.civic == CONTROL { 1000.0 } else if self.spec.civic == HANGAR { 194.0 } else if self.spec.civic == BARN { 200.0 } else { 56.0 }
     }
 
     // Walks to a point of its frame. False if it gets stuck.
@@ -301,6 +306,61 @@ fn check_hangar(rep: &mut Report, rich: bool) {
     w.done(rep, "the hangar");
 }
 
+// From the yard of a farm of the island in through the big door, round the barn and out at the back.
+fn check_barn(rep: &mut Report, rich: bool) {
+    let mut g = Game::with_options(6, true, true, true);
+    g.world.set_island(worldgen::island::DEFAULT_RADIUS);
+    g.set_roads(true);
+    g.enable_houses();
+    g.world.set_rich(rich);
+    println!("-- a barn, {} look", if rich { "rich" } else { "plain" });
+    // one with a field beside it
+    let seed = g.world.seed;
+    let mut cache = worldgen::terrain::Cache::new();
+    cache.air.on = true;
+    cache.towns.organic = true;
+    cache.ready_isle(&seed);
+    let lot = match cache.laid(&seed).and_then(|net| net.lots.iter().find(|l| l.civic == BARN && l.ty % 4 != 0)) {
+        Some(l) => *l,
+        None => return rep.line(false, "a barn was found"),
+    };
+    g.teleport(lot.x, lot.y, 0.0);
+    for _i in 0..300 {
+        g.update(&input(0));
+    }
+    let s = match g.world.slots.iter().filter(|c| c.live).flat_map(|c| c.lots.iter()).find(|s| s.civic == BARN && s.lcx == lot.x && s.lcy == lot.y) {
+        Some(s) => *s,
+        None => return rep.line(false, "the barn stands where its lot is"),
+    };
+    let mut w = Walker::new(&s);
+    let (ha, hf) = (w.sh.ha, w.sh.hf);
+    // (on the yard's gravel before the door)
+    let there = stand(&mut g, &mut w, 240.0);
+    rep.line(there && boxed(&g, &s), "it has its rooms, and is one box to a car and an aeroplane");
+    let mut ok = w.go(&mut g, 0.0, hf + 40.0) && w.go(&mut g, 0.0, 40.0) && w.on(&g, 0);
+    rep.line(ok, "from the yard in at the big door");
+    for to in [(-130.0, 40.0), (-130.0, 70.0 - hf), (0.0, 75.0 - hf), (130.0, 70.0 - hf), (130.0, 40.0)] {
+        ok = ok && w.go(&mut g, to.0, to.1) && w.on(&g, 0);
+    }
+    rep.line(ok, "round the hall, past the posts to either side of them");
+    // against each side wall, and into the bales
+    for to in [(-900.0, 40.0), (900.0, 40.0)] {
+        w.press(&mut g, to.0, to.1, 200);
+        let p = w.at(&g);
+        ok = ok && w.on(&g, 0) && p.0.abs() < ha - 11.0;
+        ok = ok && w.go(&mut g, 0.0, 40.0);
+    }
+    ok = ok && w.go(&mut g, -130.0, 75.0 - hf);
+    w.press(&mut g, -ha, -hf, 200);
+    let p = w.at(&g);
+    let bales = !(p.0 < -ha + 84.0 && p.1 < -hf + 56.0);
+    ok = ok && w.go(&mut g, -130.0, 75.0 - hf);
+    rep.line(ok && bales, &format!("its walls and its bales hold (at {:.0} {:.0} against the bales)", p.0, p.1));
+    ok = ok && w.go(&mut g, 0.0, 75.0 - hf) && w.go(&mut g, 0.0, -hf - 30.0) && w.go(&mut g, 0.0, -hf - 140.0);
+    rep.line(ok && w.at(&g).1 < -hf - 100.0, "out at the back door");
+    w.done(rep, "the barn");
+}
+
 fn check_sheds(rep: &mut Report, organic: bool) {
     let mut g = new_game(organic, true);
     g.world.set_rich(true);
@@ -358,6 +418,7 @@ pub fn run(rep: &mut Report) {
     for rich in [false, true] {
         check_tower(rep, rich);
         check_hangar(rep, rich);
+        check_barn(rep, rich);
     }
     check_sheds(rep, false);
     check_sheds(rep, true);

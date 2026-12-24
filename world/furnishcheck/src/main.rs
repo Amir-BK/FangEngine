@@ -11,6 +11,7 @@ use fang::batch::Batch;
 use worldgen::furnish::{furnish, kind_name, stands_on, Piece, BED, COUNTER, FRIDGE, MIRROR, NIGHTSTAND, PICTURE, RUG, SOFA, TABLE_LAMP, TOILET};
 use worldgen::houseplan::{HousePlan, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 use worldgen::houseplanner::house_plan;
+use worldgen::terrain::HOME_STOREY;
 use worldlib::furniture::{add_piece, piece_box, Place};
 use worldlib::gfx::Pal;
 
@@ -304,7 +305,7 @@ fn check_floor(t: &mut Tally, plan: &HousePlan, w: f64, d: f64, k: usize, all: &
     let geo = geometry(plan, w, d, k);
     let pieces: Vec<Piece> = all.iter().filter(|p| p.floor == k).cloned().collect();
     for (n, p) in pieces.iter().enumerate() {
-        let b = piece_box(p);
+        let b = piece_box(p, HOME_STOREY);
         let q = r(b.x0, b.y0, b.x1, b.y1);
         let name = format!("{} floor {} {} at {:.0},{:.0}", who, k, kind_name(p.kind), p.x, p.y);
         if q.x0 < 12.0 - 0.01 || q.y0 < 12.0 - 0.01 || q.x1 > w - 12.0 + 0.01 || q.y1 > d - 12.0 + 0.01 || geo.walls.iter().any(|(_, v)| hit(v, &q)) {
@@ -325,7 +326,7 @@ fn check_floor(t: &mut Tally, plan: &HousePlan, w: f64, d: f64, k: usize, all: &
             t.fail(3, name.clone());
         }
         for o in pieces.iter().skip(n + 1) {
-            let c = piece_box(o);
+            let c = piece_box(o, HOME_STOREY);
             if (p.kind == RUG) == (o.kind == RUG) && hit(&q, &r(c.x0, c.y0, c.x1, c.y1)) && b.z0 < c.z1 - 0.01 && c.z0 < b.z1 - 0.01 {
                 t.fail(4, format!("{} and {}", name, kind_name(o.kind)));
             }
@@ -354,7 +355,7 @@ fn check_floor(t: &mut Tally, plan: &HousePlan, w: f64, d: f64, k: usize, all: &
             .iter()
             .filter(|p| p.blocks && p.room == n)
             .map(|p| {
-                let b = piece_box(p);
+                let b = piece_box(p, HOME_STOREY);
                 r(b.x0, b.y0, b.x1, b.y1)
             })
             .collect();
@@ -427,7 +428,7 @@ fn main() {
                     add_piece(&mut batch, p, &Place::flat(), &pal);
                     let n = batch.triangle_count();
                     house_tris += n;
-                    let b = piece_box(p);
+                    let b = piece_box(p, HOME_STOREY);
                     let out = batch.positions.iter().any(|v| {
                         let (x, h, y) = (v.x as f64 / SCALE, v.y as f64 / SCALE, v.z as f64 / SCALE);
                         x < b.x0 - 0.05 || x > b.x1 + 0.05 || y < b.y0 - 0.05 || y > b.y1 + 0.05 || h < b.z0 - 0.05 || h > b.z1 + 0.05

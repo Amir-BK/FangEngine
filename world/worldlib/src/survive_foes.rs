@@ -14,7 +14,6 @@ use survival::foe::{self, FoeKind};
 use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
 use worldgen::rng::MixRng;
-use worldgen::terrain::STOREY;
 
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
@@ -676,7 +675,7 @@ fn spec_of(o: &Obstacle) -> HouseSpec {
     let dy = o.y - o.lot_y;
     let base = o.z0 + 10.0;
     let d = o.hv * 2.0;
-    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: ((o.top - base) / STOREY).round() as i32, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base, door_side: o.door_side }
+    HouseSpec { civic: o.civic, lcx: o.lot_x, lcy: o.lot_y, fx: fx, fy: fy, w: o.hu * 2.0, d: d, front_b: dx * fx + dy * fy + d * 0.5, shift: dx * o.ux + dy * o.uy, storeys: crate::sites::storeys_in(o.civic, o.top - base), wi: 0, ri: 0, pitched: false, ridge_lat: false, base: base, door_side: o.door_side }
 }
 
 // The houses whose lot is in a loaded chunk, appended to `out`.
@@ -685,16 +684,38 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
         let obs = &world.slots[i].obs;
         for k in 0..obs.len() {
             let o = &obs[k];
-            if o.kind == KIND_BOX && o.house && o.civic < crate::sites::CONTROL && o.own_cx == cx && o.own_cy == cy {
+            // (nobody lives in a barn)
+            if o.kind == KIND_BOX && o.house && !crate::sites::of_sites(o.civic) && !crate::barn::is(o.civic) && o.own_cx == cx && o.own_cy == cy {
                 out.push(spec_of(o));
             }
         }
     }
 }
 
+// The chunk that has a lot's house: the lot's own. An organic lot is drawn by the chunk of its middle, though, and a block of flats is
+// deep enough for that to be the next one; it is looked for there. (A house's residents stay outside in that case.)
+fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
+    let (cx, cy) = (chunk_of(lot_x), chunk_of(lot_y));
+    let here = |s: &HouseSpec| s.lcx == lot_x && s.lcy == lot_y;
+    let own = world.get(cx, cy);
+    if own.map_or(false, |i| world.slots[i].lots.iter().any(|s| here(s))) {
+        return own;
+    }
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if let Some(i) = world.get(cx + dx, cy + dy) {
+                if world.slots[i].lots.iter().any(|s| crate::flats::is(s.civic) && here(s)) {
+                    return Some(i);
+                }
+            }
+        }
+    }
+    own
+}
+
 // The open house of a lot: its chunk's slot and its number there.
 fn open_house(world: &World, lot_x: f64, lot_y: f64) -> Option<(usize, usize)> {
-    if let Some(i) = world.get(chunk_of(lot_x), chunk_of(lot_y)) {
+    if let Some(i) = drawn_in(world, lot_x, lot_y) {
         let open = &world.slots[i].open;
         for k in 0..open.len() {
             if open[k].spec.lcx == lot_x && open[k].spec.lcy == lot_y {
@@ -1416,16 +1437,20 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
     }
 }
 
-// A free spot on the ground floor of an open house for one of its residents, the same one for the same resident.
+// A free spot on the ground floor of an open house for one of its residents, the same one for the same resident. In a block of flats
+// it may be on any storey.
 fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
     let lot = (h.spec.lcx.floor() as i64 as u32).wrapping_mul(2654435761) ^ (h.spec.lcy.floor() as i64 as u32).wrapping_mul(40503);
     let mut rng = Rng::new((id ^ lot) | 1);
-    let z = h.floor_z(0);
+    let block = crate::flats::is(h.spec.civic);
+    let storey = if block { ((rng.next_f32() * h.storeys as f32) as usize).min(h.storeys - 1) } else { 0 };
+    let z = h.floor_z(storey);
     for _n in 0..60 {
         let a = h.a0 + 24.0 + (rng.next_f32() as f64) * (h.a1 - h.a0 - 48.0);
         let f = h.f0 + 24.0 + (rng.next_f32() as f64) * (h.f1 - h.f0 - 48.0);
         let (mut x, mut y) = to_world(&h.spec, a, f);
-        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) {
+        // (upstairs the well of the stair has no floor)
+        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) && (!block || h.surface(x, y, z).map_or(false, |s| (s.0 - z).abs() < 0.5)) {
             return Some((x, y, z));
         }
     }
@@ -1636,7 +1661,7 @@ impl Survival {
                 }
                 None => {
                     // its chunk has its rooms and the house is not among the open ones: it never opens, so this one stays outside
-                    match world.get(chunk_of(z.lot_x), chunk_of(z.lot_y)) {
+                    match drawn_in(world, z.lot_x, z.lot_y) {
                         Some(i) => {
                             if !world.slots[i].inner {
                                 return false;
@@ -1649,7 +1674,7 @@ impl Survival {
             }
         } else if z.inside == INDOORS {
             // put away indoors: wait for the rooms
-            match world.get(chunk_of(z.lot_x), chunk_of(z.lot_y)) {
+            match drawn_in(world, z.lot_x, z.lot_y) {
                 Some(i) => {
                     if !world.slots[i].inner {
                         return false;

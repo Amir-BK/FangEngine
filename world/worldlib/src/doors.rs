@@ -9,7 +9,9 @@ use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 
+use crate::barn;
 use crate::chunk::Chunk;
+use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
 use crate::shapes::quad_pts;
 use crate::sites;
@@ -157,11 +159,17 @@ impl Turned<'_> {
 }
 
 // Door `n` of a house as it stands now. `fr` is the house's frame relative to the origin of the batch.
-fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, wood: Color, brass: Color) {
+fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, pal: &Pal, wood: Color, brass: Color) {
     let d = &h.doors[n];
-    if h.spec.civic == sites::HANGAR {
+    let slides = h.spec.civic == sites::HANGAR || barn::is(h.spec.civic) && h.cuts[d.cut].front;
+    if slides {
         let t = if d.hp <= 0.0 { 1.0 } else { d.swing + if d.open { 0.0 } else { 0.03 * d.jolt / JOLT_TIME } };
-        sites::gate(b, fr, &h.spec, t * t * (3.0 - 2.0 * t), wood);
+        let t = t * t * (3.0 - 2.0 * t);
+        if barn::is(h.spec.civic) {
+            barn::gate(b, fr, pal, &h.spec, t, wood);
+        } else {
+            sites::gate(b, fr, &h.spec, t, wood);
+        }
         return;
     }
     let c = &h.cuts[d.cut];
@@ -235,7 +243,7 @@ impl World {
                 let near = (h.cx - x).abs().max((h.cy - y).abs()) < INNER_FAR;
                 for n in 0..h.doors.len() {
                     if near || h.cuts[h.doors[n].cut].side >= 0 {
-                        draw_door(b, &fr, h, n, sites::wood(&self.pal, &h.spec), brass);
+                        draw_door(b, &fr, h, n, &self.pal, sites::wood(&self.pal, &h.spec), brass);
                     }
                 }
             }

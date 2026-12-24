@@ -9,7 +9,6 @@ use survival::loot::{self, Rolled};
 use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits, ALL_FURNITURE, FURNITURE};
 use worldgen::furnish::{self, floor_geo, stands_on, Piece, NIGHTSTAND, OF_SEED, PLACED, REMOVED, RUG, TABLE_LAMP};
-use worldgen::outposts::NUCLEAR;
 use worldgen::terrain::Ctx;
 use worldlib::airfield;
 use worldlib::chunk;
@@ -98,8 +97,8 @@ fn placing_parser(t: &mut Tally) {
     refused(t, "place sofa 1 2 wide 68.1", "expected a width from 42 to 68 for the sofa, found '68.1'");
     refused(t, "place sofa 1 2 deep 5", "expected a depth from 26 to 30 for the sofa, found '5'");
     refused(t, "place sofa 1 2 high 50", "expected a height from 25 to 28 for the sofa, found '50'");
-    refused(t, "place picture 1 2 up -1", "expected up from 0 to 84, found '-1'");
-    refused(t, "place picture 1 2 up 90", "expected up from 0 to 84, found '90'");
+    refused(t, "place picture 1 2 up -1", "expected up from 0 to 94, found '-1'");
+    refused(t, "place picture 1 2 up 100", "expected up from 0 to 94, found '100'");
     refused(t, "place sofa 1 2 look -1", "expected a look from 0 to 4294967295, found '-1'");
     refused(t, "place sofa 1 2 look 4294967296", "expected a look from 0 to 4294967295");
     refused(t, "place sofa 1 2 turn 0 turn 0", "expected 'turn' once, found it again");
@@ -261,9 +260,9 @@ fn many() -> Vec<(World, Vec<HouseSpec>)> {
 // One building of each code of civic.rs and the outposts' that the lists above lack: the first found round the start town.
 fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
     let seed = w.seed;
-    let mut found = [false; 16];
+    let mut found = [false; 32];
     for i in 0..have.len() {
-        found[(have[i].civic as usize).min(15)] = true;
+        found[(have[i].civic as usize).min(31)] = true;
     }
     let mut out = Vec::new();
     for ring in 0..30 {
@@ -286,7 +285,7 @@ fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
                     lots.push(posts[i]);
                 }
                 for i in 0..lots.len() {
-                    let c = (lots[i].civic as usize).min(15);
+                    let c = (lots[i].civic as usize).min(31);
                     if !found[c] && indoor::furnished(w, &lots[i]).map_or(false, |v| v.pieces.len() > 0) {
                         found[c] = true;
                         out.push(lots[i]);
@@ -302,7 +301,7 @@ fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
 // its removal, puts it back with its colour and in its room, and the check's test has nothing against it.
 fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
     let (mut houses, mut public, mut posts, mut towers, mut hangars, mut pieces) = (0, 0, 0, 0, 0, 0);
-    let mut codes = [false; 16];
+    let mut codes = [false; 32];
     let (mut outside, mut unread, mut moved, mut looks, mut warned) = (0, 0, 0, 0, 0);
     let mut first = [String::new(), String::new(), String::new(), String::new(), String::new()];
     for (w, list) in worlds.iter_mut() {
@@ -312,9 +311,9 @@ fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
                 None => continue,
             };
             houses += 1;
-            codes[(s.civic as usize).min(15)] = true;
-            public += (s.civic != 0 && s.civic < NUCLEAR) as u32;
-            posts += (s.civic >= NUCLEAR && s.civic < sites::CONTROL) as u32;
+            codes[(s.civic as usize).min(31)] = true;
+            public += (!worldgen::civic::planned(s.civic) && !worldgen::civic::fixed(s.civic)) as u32;
+            posts += (worldgen::civic::fixed(s.civic) && !sites::of_sites(s.civic)) as u32;
             towers += (s.civic == sites::CONTROL) as u32;
             hangars += (s.civic == sites::HANGAR) as u32;
             let all = slot.pieces.clone();
@@ -381,7 +380,7 @@ fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
     // every code a furnished building can have: 1 to 4 the towns', 5 to 9 the outposts', 11 the control tower, 12 the hangar
     let mut kinds = String::new();
     let mut lacking = 0;
-    for c in 1..16 {
+    for c in 1..32 {
         if codes[c] {
             kinds.push_str(&format!(" {}", c));
         } else if c <= 9 || c == sites::CONTROL as usize || c == sites::HANGAR as usize {
@@ -625,7 +624,7 @@ fn warnings(t: &mut Tally, h: &mut Home) {
         None => t.check(false, "a nightstand without a lamp"),
     }
     told(t, says(w, &line_at(&s, "picture", fx, fy, 0, 0, "")), "no wall behind it", "a picture in the middle of a room");
-    told(t, says(w, &line_at(&s, "mirror", fx, fy, 0, 0, " up 70")), "through the ceiling: up and high together are at most 84", "a mirror hung too high");
+    told(t, says(w, &line_at(&s, "mirror", fx, fy, 0, 0, " up 85")), "through the ceiling: up and high together are at most 94", "a mirror hung too high");
     // the turn
     let (wx, wy) = point(&s, fx, fy);
     let (vx, vy) = looks(&s, 0);
@@ -879,7 +878,7 @@ fn find(organic: bool, public: bool) -> Option<(HouseSpec, i32, i32)> {
                 town::houses(&ctx, 1 + dx, -2 + dy, 0.0, &mut list);
                 for i in 0..list.len() {
                     let s = list[i].0;
-                    if s.storeys < 2 || (s.civic != 0) != public || s.civic >= sites::CONTROL {
+                    if s.storeys < 2 || worldgen::civic::planned(s.civic) == public || sites::of_sites(s.civic) {
                         continue;
                     }
                     if let Some(slot) = indoor::furnished(&w, &s) {

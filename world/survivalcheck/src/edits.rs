@@ -486,7 +486,7 @@ fn candidates(g: &mut Game, public: bool) -> Vec<HouseSpec> {
                 let mut list = Vec::new();
                 town::houses(&ctx, ccx + dx, ccy + dy, 0.0, &mut list);
                 for i in 0..list.len() {
-                    if list[i].0.civic != 0 && list[i].0.civic < sites::CONTROL {
+                    if !worldgen::civic::planned(list[i].0.civic) && !sites::of_sites(list[i].0.civic) {
                         out.push(list[i].0);
                     }
                 }
@@ -976,7 +976,7 @@ fn put_on_zombies(c: &mut Check) {
             let through = h.sight([x, y, z + 10.0], [now.x, now.y, z + 10.0]) < 1.0;
             if stuck || fell || through {
                 bad += 1;
-                said = format!(" (at {} {} floor {}: in something {}, off its floor {}, through a wall {})", x.round(), y.round(), ((z - h.floor_z(0)) / 90.0).round() + 1.0, stuck, fell, through);
+                said = format!(" (at {} {} floor {}: in something {}, off its floor {}, through a wall {})", x.round(), y.round(), (h.spec.storey_at(z - 18.0 + 2.0) as f64) + 1.0, stuck, fell, through);
             }
         }
         if let Some(d) = dead {

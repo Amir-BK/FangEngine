@@ -16,6 +16,7 @@ use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{hash2, js_round, roll};
+use worldgen::isleroads::{FARM, YARD_GAP, YARD_W};
 use worldgen::noise::smooth;
 use worldgen::organic::{rpad_distance, OPiece};
 use worldgen::organic_rng::{js_cos, js_sin};
@@ -62,7 +63,10 @@ pub const PROP_PORCH: u8 = 22; // the ground under the steps of a front door, wh
 const PORCH_BARE: u8 = 1; // the tint of the porch of a house an edit removed: it goes with the house (`removed`)
 pub const PROP_PUMP: u8 = 23;
 pub const PROP_WELL: u8 = 24;
-pub const PROP_KINDS: usize = 25;
+pub const PROP_YARD: u8 = 25; // the gravel of a farm's yard, a strip (farm_yard)
+pub const PROP_FURROW: u8 = 26; // the earth under a row of a farm's field, a strip; its tint the crop's
+pub const PROP_CROP: u8 = 27; // the plants of such a row, a line
+pub const PROP_KINDS: usize = 28;
 
 #[derive(Clone, Copy)]
 pub struct Prop {
@@ -102,6 +106,10 @@ pub const DRIVE_HW: f64 = 50.0; // half a drive (a car is 90 wide)
 const CELL_HALF: f64 = 480.0; // half a lattice lot
 const ORG_LAMP_SPACE: f64 = 640.0; // from one lamp to the next along an organic street
 const BUSH_SIDES: usize = 7;
+const YARD_HW: f64 = 70.0; // half the way from a barn's door to the road
+const YARD_DEEP: f64 = 150.0; // the yard before a barn
+const GATE_WIDE: f64 = 140.0; // the gap in a field's fence: a car is 90 wide
+const CROPS: [(u32, f64); 3] = [(0xc9ad55, 40.0), (0x5f9440, 22.0), (0x86a447, 52.0)]; // each crop's colour and height
 const SLAB: f64 = 42.0; // the length of a slab of a path
 const RAMP: f64 = 22.0; // a path or drive climbs onto the pavement over this far
 
@@ -146,6 +154,8 @@ struct Plot {
     hy: i32,
     street: i32,   // what its street's draws are hashed from
     bare: bool,    // an edit removed the house: the garden stays, the porch goes
+    farm: bool,    // a farmhouse or a barn of the island's roads
+    tie: i32,      // a barn's: whose it is and where its field is (isleroads.rs, barns)
 }
 
 // A tree, a cactus or a rock that may stand here: what is kept off it.
@@ -257,6 +267,8 @@ impl Plot {
             hy: 0,
             street: 0,
             bare: false,
+            farm: false,
+            tie: 0,
         }
     }
 }
@@ -383,11 +395,14 @@ fn grid_plot(ctx: &Ctx, k: usize) -> Plot {
 // How far along `f` from the house the street's kerb band begins (a march towards it), or -1 if none is near. From the context's
 // own pieces round the door, so that the answer does not depend on which chunk asks.
 fn reach_street(ctx: &Ctx, p: &Plot, a: f64) -> f64 {
+    // a petrol station's kiosk stands at the back of its lot, so its street is farther off
+    // (a barn may stand as far back as that again behind its house)
+    let (look, far) = if p.civic == worldgen::civic::FUEL { (1100.0, 720.0) } else if p.civic == worldgen::civic::BARN { (2300.0, 1650.0) } else { (700.0, 420.0) };
     let q = p.at(a, p.front_b);
     let mut near: Vec<OPiece> = Vec::new();
     for k in 0..ctx.opieces.len() {
         let s = ctx.opieces[k];
-        if seg_point(q.0, q.1, s.x1, s.y1, s.x2, s.y2) < 700.0 {
+        if seg_point(q.0, q.1, s.x1, s.y1, s.x2, s.y2) < look {
             near.push(s);
         }
     }
@@ -406,7 +421,7 @@ fn reach_street(ctx: &Ctx, p: &Plot, a: f64) -> f64 {
             return f;
         }
         f += gap.min(60.0);
-        if f > p.front_b + 420.0 {
+        if f > p.front_b + far {
             break;
         }
     }
@@ -419,6 +434,8 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     let mut p = Plot::of_spec(&s);
     p.bare = town::house_gone(&ctx.edits, &s);
     p.rank = lot.idx;
+    p.farm = lot.tx == FARM;
+    p.tie = if p.civic == worldgen::civic::BARN { lot.ty } else { 0 };
     p.hx = lot.x.floor() as i32;
     p.hy = lot.y.floor() as i32;
     let edge = reach_street(ctx, &p, p.door);
@@ -438,6 +455,12 @@ fn organic_plot(ctx: &Ctx, k: usize) -> Plot {
     let gy = (q.1 / 2600.0).floor() as i32;
     p.street = gx.wrapping_mul(8191).wrapping_add(gy);
     p.back = p.front_b - p.d - 230.0;
+    if p.civic == worldgen::civic::BARN {
+        // no garden of its own
+        p.back = p.front_b - p.d;
+        p.left = p.shift - p.w * 0.5;
+        p.right = p.shift + p.w * 0.5;
+    }
     p
 }
 
@@ -450,6 +473,7 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let wall = p.front_b - p.d;
     let mut behind = wall - p.back; // free behind the back wall: the whole garden, or as far as the wall of a house there
     let mut back_rank = -1i32;
+    let mut yard_side = [false; 2]; // on this side lies the yard to the house's barn: no fence
     for j in 0..ctx.olots.len() {
         let lot = ctx.olots[j];
         let apart = (lot.x - p.x).abs() + (lot.y - p.y).abs();
@@ -457,6 +481,13 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
             continue;
         }
         let o = Plot::of_spec(&town::organic_spec_of(&ctx.seed, &lot));
+        if o.civic == worldgen::civic::BARN {
+            if p.farm && lot.ty / 4 == p.rank {
+                let side = if p.local(lot.x, lot.y).0 < p.shift { 0 } else { 1 };
+                yard_side[side] = true;
+            }
+            continue;
+        }
         let mut a0 = 1.0e9;
         let mut a1 = -1.0e9;
         let mut f0 = 1.0e9;
@@ -504,12 +535,12 @@ fn organic_sides(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let drive_side = if gap[1] >= gap[0] { 1 } else { 0 };
     let sg = if drive_side == 1 { 1.0 } else { -1.0 };
     let room = gap[drive_side];
-    let has = room >= 2.0 * DRIVE_HW + 60.0 && p.edge - p.front_b >= 60.0 && draw(p.hx, p.hy, 307) < 0.7;
+    let has = room >= 2.0 * DRIVE_HW + 60.0 && p.edge - p.front_b >= 60.0 && p.civic != worldgen::civic::FUEL && draw(p.hx, p.hy, 307) < 0.7;
     let q = &mut sc.plots[k];
     q.left = p.shift - p.w * 0.5 - at[0];
     q.right = p.shift + p.w * 0.5 + at[1];
-    q.own_left = own[0];
-    q.own_right = own[1];
+    q.own_left = own[0] && !yard_side[0];
+    q.own_right = own[1] && !yard_side[1];
     if back_rank >= 0 {
         q.back = wall - (behind * 0.5).max(HOUSE_GAP);
         q.own_back = behind >= 2.0 * STRIP_MIN && p.rank < back_rank;
@@ -550,13 +581,17 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if (!ctx.seed.civic || lot.civic < worldgen::outposts::NUCLEAR || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        // (a barn's yard reaches farther than a house's garden)
+        let reach = if lot.civic == worldgen::civic::BARN { PLOT_REACH + 800.0 } else { PLOT_REACH };
+        if (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
     }
     for k in first..sc.plots.len() {
-        organic_sides(ctx, sc, k);
+        if sc.plots[k].civic != worldgen::civic::BARN {
+            organic_sides(ctx, sc, k);
+        }
     }
 }
 
@@ -666,8 +701,16 @@ fn free(ctx: &Ctx, sc: &Scene, x0: f64, y0: f64, x1: f64, y1: f64, r: f64, own: 
         if seg_box(a.0, a.1, b.0, b.1, p.shift - p.w * 0.5, p.shift + p.w * 0.5, p.front_b - p.d, p.front_b) < gap + r {
             return false;
         }
+        // a petrol station's forecourt, its price board, and the verge before them: cars come in there
+        if p.civic == worldgen::civic::FUEL && !p.bare {
+            let half = forecourt_half(&p);
+            if seg_box(a.0, a.1, b.0, b.1, p.shift - half - 56.0, p.shift + half + 10.0, p.front_b, p.edge + 110.0) < r {
+                return false;
+            }
+        }
         // the way to the door
-        if seg_box(a.0, a.1, b.0, b.1, p.door - DOOR_HW, p.door + DOOR_HW, p.front_b, p.edge + 4.0) < r {
+        let half = if p.civic == worldgen::civic::BARN { YARD_HW } else { DOOR_HW };
+        if seg_box(a.0, a.1, b.0, b.1, p.door - half, p.door + half, p.front_b, p.edge + 4.0) < r {
             return false;
         }
         if p.has_drive && seg_box(a.0, a.1, b.0, b.1, p.drive - DRIVE_HW - 2.0, p.drive + DRIVE_HW + 2.0, p.front_b - 140.0, p.drive_edge + 4.0) < r {
@@ -864,27 +907,30 @@ fn strip(sc: &mut Scene, own: usize, kind: u8, a: f64, f0: f64, f1: f64, wid: f6
     lay(sc, kind, q.0, q.1, r.0, r.1, wid, tint, 0, street);
 }
 
+// Half the width of a petrol station's paving: its canopy's (premises::canopy_half).
+fn forecourt_half(p: &Plot) -> f64 {
+    p.w * 0.5 + 20.0
+}
+
 // The paving before a public building, from `a0` to `a1`. A strip belongs to the one chunk its middle line is in and is cut off at that
 // chunk's edge, so one as wide as this is laid in parts that meet at the edge; on a slanting lot, which the edge crosses at an angle,
 // in narrow ones.
-fn forecourt(sc: &mut Scene, own: usize, a0: f64, a1: f64) {
+fn forecourt(ctx: &Ctx, sc: &mut Scene, own: usize, a0: f64, a1: f64) {
     let p = sc.plots[own];
-    // the coordinate that runs along `a`: its value at a = 0 and which way it goes
-    let along_x = p.fx.abs() < 1.0e-6;
-    let along_y = p.fy.abs() < 1.0e-6;
     let mut a = a0;
     while a < a1 - 0.5 {
-        let mut end = a1;
-        if along_x || along_y {
-            let base = if along_x { p.x } else { p.y };
-            let way = if along_x { -p.fy } else { p.fx };
-            let here = (base + (a + 0.01) * way) / CHUNK;
-            let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
-            end = end.min((next * CHUNK - base) / way);
-        } else {
-            end = end.min(a + 32.0);
+        // (a station's is wide and deep, and follows its street in parts)
+        let station = p.civic == worldgen::civic::FUEL;
+        let end = part_end(&p, a, if station { a1.min(a + 64.0) } else { a1 });
+        let mid = (a + end) * 0.5;
+        let mut edge = p.edge;
+        if station && !p.grid && p.kerbed {
+            let here = reach_street(ctx, &p, mid);
+            if here > p.front_b + 40.0 {
+                edge = here;
+            }
         }
-        strip(sc, own, PROP_DRIVE, (a + end) * 0.5, p.front_b, p.edge, end - a);
+        strip(sc, own, PROP_DRIVE, mid, p.front_b, edge, end - a);
         a = end;
     }
 }
@@ -906,15 +952,106 @@ fn corner(a0: f64, a1: f64, sg: f64, half: f64) -> f64 {
     }
 }
 
+// Where a part of paving that starts at `a` ends, so that the parts meet at a chunk's edge (a strip belongs to the one chunk its
+// middle line is in and is cut off at that chunk's edge): at the edge, or on a slanting lot, which the edge crosses at an angle, narrow.
+fn part_end(p: &Plot, a: f64, a1: f64) -> f64 {
+    let along_x = p.fx.abs() < 1.0e-6;
+    let along_y = p.fy.abs() < 1.0e-6;
+    if along_x || along_y {
+        let base = if along_x { p.x } else { p.y };
+        let way = if along_x { -p.fy } else { p.fx };
+        let here = (base + (a + 0.01) * way) / CHUNK;
+        let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
+        a1.min((next * CHUNK - base) / way)
+    } else {
+        a1.min(a + 32.0)
+    }
+}
+
+// Strips of kind `kind` over a0..a1 by f0..f1 of plot `own`. On a slanting lot they are narrow only where a chunk's edge crosses them.
+fn area(sc: &mut Scene, own: usize, kind: u8, a0: f64, a1: f64, f0: f64, f1: f64) {
+    let p = sc.plots[own];
+    let slant = p.fx.abs() >= 1.0e-6 && p.fy.abs() >= 1.0e-6;
+    let chunk = |q: (f64, f64)| ((q.0 / CHUNK).floor(), (q.1 / CHUNK).floor());
+    let mut a = a0;
+    while a < a1 - 0.5 {
+        let end = if slant {
+            let wide = a1.min(a + 60.0);
+            let here = chunk(p.at(a, f0));
+            if chunk(p.at(a, f1)) == here && chunk(p.at(wide, f0)) == here && chunk(p.at(wide, f1)) == here { wide } else { a1.min(a + 12.0) }
+        } else {
+            part_end(&p, a, a1)
+        };
+        strip(sc, own, kind, (a + end) * 0.5, f0, f1, end - a);
+        a = end;
+    }
+}
+
+// A barn's ground: the gravel way from its door to the road, a yard before it, a cross way to its farmhouse's door, and beside it
+// (where isleroads.rs found room) a field of rows with a rail fence round it and a gap towards the road.
+fn farm_yard(ctx: &Ctx, sc: &mut Scene, k: usize) {
+    let p = sc.plots[k];
+    if p.bare {
+        return;
+    }
+    let (hw, front) = (p.w * 0.5, p.front_b);
+    // (no strip over another: they would flicker)
+    area(sc, k, PROP_YARD, -hw, hw, front - 12.0, front + YARD_DEEP);
+    area(sc, k, PROP_YARD, -YARD_HW, YARD_HW, front + YARD_DEEP, p.edge);
+    for j in 0..ctx.olots.len() {
+        let lot = ctx.olots[j];
+        if lot.tx != FARM || lot.civic != 0 || lot.idx != p.tie / 4 {
+            continue;
+        }
+        let (a, f) = p.local(lot.x, lot.y);
+        let before = f + lot.d * 0.5; // the house's front
+        let (f0, mut f1) = (before + 20.0, (before + 130.0).min(p.edge - 10.0));
+        // to the side of the yard, or where the house stands farther forward than it reaches, to the way
+        let mut from = YARD_HW;
+        if f0 < front + YARD_DEEP {
+            f1 = f1.min(front + YARD_DEEP);
+            from = hw;
+        }
+        if a < 0.0 {
+            area(sc, k, PROP_YARD, a, -from, f0, f1);
+        } else {
+            area(sc, k, PROP_YARD, from, a, f0, f1);
+        }
+    }
+    let side = if p.tie % 4 == 1 { 1.0 } else if p.tie % 4 == 2 { -1.0 } else { return };
+    let (near, far) = (side * (hw + YARD_GAP), side * (hw + YARD_GAP + YARD_W));
+    let (lo, hi) = (near.min(far), near.max(far));
+    let (f0, f1) = (front - p.d - 40.0, front);
+    let wood = (draw(p.hx, p.hy, 361) * 3.0) as u8;
+    let mid = (lo + hi) * 0.5;
+    boundary(ctx, sc, k, S_RAIL, lo, f0, hi, f0, wood);
+    boundary(ctx, sc, k, S_RAIL, lo, f0, lo, f1, wood);
+    boundary(ctx, sc, k, S_RAIL, hi, f0, hi, f1, wood);
+    boundary(ctx, sc, k, S_RAIL, lo, f1, mid - GATE_WIDE * 0.5, f1, wood);
+    boundary(ctx, sc, k, S_RAIL, mid + GATE_WIDE * 0.5, f1, hi, f1, wood);
+    let crop = ((draw(p.hx, p.hy, 362) * 3.0) as u8).min(2);
+    for row in 0..6 {
+        let a = lo + 30.0 + (row as f64) * (YARD_W - 60.0) / 5.0;
+        let q = p.at(a, f0 + 24.0);
+        let r = p.at(a, f1 - 30.0);
+        lay(sc, PROP_FURROW, q.0, q.1, r.0, r.1, 30.0, crop, 0, false);
+        lay(sc, PROP_CROP, q.0, q.1, r.0, r.1, 14.0, crop, p.hx.wrapping_mul(31).wrapping_add(row), false);
+    }
+}
+
 // (a thing is put only in its own chunk, but what lies under it may reach into the next one: every chunk asks the same question)
 fn plot_props(ctx: &Ctx, sc: &mut Scene, k: usize) {
     let p = sc.plots[k];
     let hx = p.hx;
     let hy = p.hy;
+    if p.civic == worldgen::civic::BARN {
+        farm_yard(ctx, sc, k);
+        return;
+    }
     if p.civic != 0 {
         // Paved forecourt. No garden fence, shrub or residential driveway across the bays.
-        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else { 144.0 };
-        forecourt(sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
+        let width = if p.civic == worldgen::civic::FIRE { p.w - 20.0 } else if p.civic == worldgen::civic::FUEL { 2.0 * forecourt_half(&p) } else { 144.0 };
+        forecourt(ctx, sc, k, p.shift - width * 0.5, p.shift + width * 0.5);
         return;
     }
     let front = front_style(&p);
@@ -1266,9 +1403,9 @@ fn edit_kind(kind: u8) -> u8 {
         PROP_PICKET | PROP_RAIL | PROP_BOARD => edits::FENCE,
         PROP_HEDGE => edits::HEDGE,
         PROP_PATH => edits::PATH,
-        PROP_DRIVE => edits::DRIVE,
+        PROP_DRIVE | PROP_YARD => edits::DRIVE,
         PROP_SLAB => edits::PAVING,
-        PROP_SOIL => edits::SOIL,
+        PROP_SOIL | PROP_FURROW => edits::SOIL,
         PROP_LAMP => edits::LAMP,
         PROP_POLE => edits::POLE,
         PROP_MAILBOX => edits::MAILBOX,
@@ -1278,7 +1415,7 @@ fn edit_kind(kind: u8) -> u8 {
         PROP_SIGN => edits::SIGN,
         PROP_SHED => edits::SHED,
         PROP_WASHING => edits::WASHING,
-        PROP_VEG => edits::VEG,
+        PROP_VEG | PROP_CROP => edits::VEG,
         PROP_FLOWERS => edits::FLOWERS,
         PROP_TABLE => edits::TABLE,
         PROP_SHRUB => edits::SHRUB,
@@ -1370,7 +1507,7 @@ fn generated_props(ctx: &Ctx, cx: i32, cy: i32, out: &mut Vec<Prop>) {
     for k in 0..sc.plots.len() {
         let p = sc.plots[k];
         // (a garden reaches less than this from its house's origin)
-        if near_box(cx, cy, p.x, p.y, p.x, p.y, 1100.0) {
+        if near_box(cx, cy, p.x, p.y, p.x, p.y, if p.civic == worldgen::civic::BARN { 1900.0 } else { 1100.0 }) {
             plot_props(ctx, &mut sc, k);
         }
     }
@@ -1681,12 +1818,21 @@ fn draw_wire(b: &mut Batch, pal: &Pal, ctx: &Ctx, hn: &[f32; 121], l: &Local, p:
 }
 
 // A path or a drive laid on the mesh, just above the ground.
-fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
+// `far`: in a chunk drawn from afar, where a field's rows have the crop's colour (the plants are not drawn there).
+fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, far: bool) {
     let half = p.len * 0.5;
-    let w = p.wid * 0.5;
+    // The narrow parts of a yard beside a chunk's edge (`area`) reach over their neighbours and past a cut end: every part is clipped
+    // to its chunk, which would otherwise leave teeth of grass along a slanting edge. One colour at one height, so no overlap shows.
+    let narrow = p.kind == PROP_YARD && p.wid < 12.5;
+    let w = if narrow { p.wid * 1.5 } else { p.wid * 0.5 };
+    let past = |end: f64| {
+        let (x, y) = (l.x + l.ux * end, l.y + l.uy * end);
+        if narrow && (x < 0.5 || x > 999.5 || y < 0.5 || y > 999.5) { w } else { 0.0 }
+    };
+    let (back, ahead) = (past(-half), past(half));
     let mut poly: Vec<(f64, f64)> = Vec::new();
     for k in 0..4 {
-        let a = if k == 0 || k == 3 { -half } else { half };
+        let a = if k == 0 || k == 3 { -half - back } else { half + ahead };
         let c = if k < 2 { -w } else { w };
         poly.push((l.x + l.ux * a - l.uy * c, l.y + l.uy * a + l.ux * c));
     }
@@ -1696,6 +1842,10 @@ fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
         (MAT_CONCRETE, 0xc4bba9, 2.0)
     } else if p.kind == PROP_SLAB {
         (MAT_CONCRETE, 0xb9ab96, 1.8)
+    } else if p.kind == PROP_YARD {
+        (MAT_DIRT, 0x9b8a6c, 1.5)
+    } else if p.kind == PROP_FURROW && far {
+        (MAT_DIRT, CROPS[(p.tint % 3) as usize].0, 1.4)
     } else {
         (MAT_DIRT, 0x6e5238, 1.4)
     };
@@ -1705,7 +1855,7 @@ fn draw_strip(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     if p.kind == PROP_PATH {
         path_joints(b, pal, hn, l, p, lift);
     }
-    if (p.tint & 128) != 0 {
+    if (p.tint & 128) != 0 && p.kind != PROP_FURROW {
         apron(b, pal, hn, l, p, lift, hex);
     }
     b.mat = MAT_PLAIN;
@@ -1839,6 +1989,29 @@ fn draw_veg(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
             let h = surf(hn, x, y);
             let s = size * (0.8 + 0.4 * draw(p.seed, r * 11 + i, 356));
             blob(b, x, y, h + s * 0.6, s, s * 1.1, s, 5, (p.seed as u32).wrapping_add((r * 11 + i) as u32), col);
+        }
+    }
+    b.mat = MAT_PLAIN;
+}
+
+// A row of a field: a plant every 22 units, each three faces up to a point.
+fn draw_crop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
+    let (hex, high) = CROPS[(p.tint % 3) as usize];
+    b.mat = MAT_FOLIAGE;
+    let n = (p.len / 22.0) as i32;
+    for i in 0..n {
+        let a = -p.len * 0.5 + 11.0 + (i as f64) * 22.0;
+        let (x, y) = (l.x + l.ux * a, l.y + l.uy * a);
+        let g = surf(hn, x, y);
+        let h = high * (0.8 + 0.4 * draw(p.seed, i, 363));
+        let turn = draw(p.seed, i, 364) * 2.0;
+        let col = pal.hex(hex).scaled((0.9 + 0.2 * draw(p.seed, i, 365)) as f32);
+        let at = |k: i32| {
+            let t = turn + (k as f64) * 2.0943951;
+            pt(x + 9.0 * js_cos(t), g, y + 9.0 * js_sin(t))
+        };
+        for k in 0..3 {
+            tri_pts(b, at(k), at(k + 1), pt(x, g + h, y), pt(x, g + h * 0.3, y), col);
         }
     }
     b.mat = MAT_PLAIN;
@@ -2008,8 +2181,10 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
 fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: f64) {
     if p.kind <= PROP_BOARD {
         draw_fence(b, pal, hn, l, p);
-    } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL {
-        draw_strip(b, pal, hn, l, p);
+    } else if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_YARD || p.kind == PROP_FURROW {
+        draw_strip(b, pal, hn, l, p, false);
+    } else if p.kind == PROP_CROP {
+        draw_crop(b, pal, hn, l, p);
     } else if p.kind == PROP_SHED {
         draw_shed(b, pal, l, p, g, true, true);
     } else if p.kind == PROP_WASHING {
@@ -2112,10 +2287,12 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
         if !detail {
             if p.kind == PROP_SHED {
                 draw_shed(b, pal, &l, &p, g, false, true);
+            } else if p.kind == PROP_YARD || p.kind == PROP_FURROW {
+                draw_strip(b, pal, hn, &l, &p, true);
             }
             continue;
         }
-        if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH || p.kind == PROP_PUMP || p.kind == PROP_WELL {
+        if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH || p.kind == PROP_PUMP || p.kind == PROP_WELL || p.kind == PROP_YARD || p.kind == PROP_FURROW {
             keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
         }
         if p.kind == PROP_PORCH {
@@ -2145,7 +2322,7 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
     if detail {
         for i in 0..gone.len() {
             let p = gone[i];
-            if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH {
+            if p.kind == PROP_PATH || p.kind == PROP_DRIVE || p.kind == PROP_SLAB || p.kind == PROP_SOIL || p.kind == PROP_PORCH || p.kind == PROP_YARD || p.kind == PROP_FURROW {
                 keep.push([p.x, p.y, p.ux, p.uy, p.len * 0.5, p.wid * 0.5]);
             }
             obstacle_of(&p, surf(hn, p.x - ox, p.y - oy), &mut moved.gone);

@@ -12,7 +12,7 @@ use worldgen::furnish::{
     PICTURE, PLANT, RUG, SHOE_CABINET, SINK, SOFA, STOVE, TABLE, TABLE_LAMP, TOILET, TV, WARDROBE,
 };
 use worldgen::hash::mix;
-use worldgen::terrain::STOREY;
+use worldgen::terrain::HOME_STOREY;
 
 use crate::gfx::Pal;
 use crate::shapes::{pt, quad_pts, tri_pts};
@@ -27,12 +27,13 @@ pub struct Place {
     pub vx: f64, // and of its y
     pub vy: f64,
     pub z: f64, // the height of the ground floor
+    pub storey: f64, // from one floor to the next
 }
 
 impl Place {
     // The house frame as the world's own, on height 0.
     pub fn flat() -> Place {
-        Place { x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: 0.0 }
+        Place { x: 0.0, y: 0.0, ux: 1.0, uy: 0.0, vx: 0.0, vy: 1.0, z: 0.0, storey: HOME_STOREY }
     }
 
     pub fn at(&self, a: f64, b: f64, h: f64) -> Vec3 {
@@ -52,8 +53,8 @@ pub struct Box3 {
 }
 
 // The box of a piece. Whether it stops anybody is the piece's `blocks`.
-pub fn piece_box(p: &Piece) -> Box3 {
-    let z = (p.floor as f64) * STOREY + p.base;
+pub fn piece_box(p: &Piece, storey: f64) -> Box3 {
+    let z = (p.floor as f64) * storey + p.base;
     Box3 { x0: p.x - p.hx, y0: p.y - p.hy, z0: z, x1: p.x + p.hx, y1: p.y + p.hy, z1: z + p.height }
 }
 
@@ -572,7 +573,7 @@ pub fn add_board(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, light: u8) {
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
     let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
-    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p).z0, w: w, d: d, h: p.height };
+    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p, at.storey).z0, w: w, d: d, h: p.height };
     let (col, mat) = match p.kind {
         FRIDGE => (c.white, MAT_ENAMEL),
         COUNTER | SINK => (c.cabinet.scaled(1.07), MAT_PLAIN),
@@ -604,7 +605,7 @@ pub fn add_fronts(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, open: f64, li
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
     let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
-    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p).z0, w: w, d: d, h: p.height };
+    let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: piece_box(p, at.storey).z0, w: w, d: d, h: p.height };
     let hd = d * 0.5;
     let (col, knob, mat) = match p.kind {
         FRIDGE => (c.white, c.steel, MAT_ENAMEL),
@@ -663,7 +664,7 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
     let c = paints(pal, p.house);
     let (fx, fy) = front_of(p.turn);
     let (w, d) = if p.turn % 2 == 0 { (p.hx * 2.0, p.hy * 2.0) } else { (p.hy * 2.0, p.hx * 2.0) };
-    let box3 = piece_box(p);
+    let box3 = piece_box(p, at.storey);
     let k = Kit { at: *at, x: p.x, y: p.y, fx: fx, fy: fy, z: box3.z0, w: w, d: d, h: p.height };
     let hw = w * 0.5;
     let hd = d * 0.5;

@@ -2,21 +2,32 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
+use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
-use worldgen::terrain::STOREY;
+use crate::barn;
 use crate::doors::FRONT_HALF;
+use crate::flats;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
+use crate::premises;
 use crate::shapes::{disc, link, quad_pts};
 use crate::town::{Frame, HouseSpec};
 
 pub const SERVICE: u8 = 10; // room kind, plus the building code. The lobby itself has no supplies.
 
 pub fn spec(mut s: HouseSpec) -> HouseSpec {
+    if premises::is(s.civic) {
+        return premises::spec(s);
+    }
+    if flats::is(s.civic) {
+        return flats::spec(s);
+    }
+    if barn::is(s.civic) {
+        return barn::spec(s);
+    }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
         s.wi = match s.civic {
@@ -41,6 +52,9 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         PRISON => pal.hex(0xb9b5a6),
         BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
         crate::sites::STORE => pal.hex(0x80877c),
+        SHOP | DINER | FUEL => premises::wall_colour(pal, s),
+        FLATS => flats::wall_colour(pal, s),
+        worldgen::civic::BARN => barn::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -50,6 +64,15 @@ fn opening(f: &mut Floor, kind: u8, along: bool, at: f64, mid: f64, hw: f64, a: 
 }
 
 pub fn plan(s: &HouseSpec) -> HousePlan {
+    if premises::is(s.civic) {
+        return premises::plan(s);
+    }
+    if flats::is(s.civic) {
+        return flats::plan(s);
+    }
+    if barn::is(s.civic) {
+        return barn::plan(s);
+    }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
     let w = p.cw as f64;
@@ -115,6 +138,14 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
 
 // The inner third of each wing stays clear for the door leaf and circulation.
 pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
+    if premises::is(s.civic) {
+        premises::furnish(s, seed, room, out);
+        return;
+    }
+    if barn::is(s.civic) {
+        barn::furnish(s, seed, room, out);
+        return;
+    }
     let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
         out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
     };
@@ -158,6 +189,18 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
 }
 
 pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, ajar: bool) {
+    if premises::is(s.civic) {
+        premises::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
+    if flats::is(s.civic) {
+        flats::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
+    if barn::is(s.civic) {
+        barn::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
     let p = plan(s);
     for k in 0..p.floors.len() {
         let holes = &p.floors[k].openings;
@@ -181,18 +224,57 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
                 (if o.at == 0.0 { 3 } else { 2 }, s.front_b - s.d, s.d / p.ch as f64)
             };
             let u = start + (o.from + o.to) * scale * 0.5;
-            crate::town::rich_window(b, fr, pal, s, side, u, s.base + k as f64 * STOREY + 44.0, (o.to - o.from) * scale * 0.5, 38.0, near);
+            crate::town::rich_window(b, fr, pal, s, side, u, s.level(k as i32) + 44.0, (o.to - o.from) * scale * 0.5, 38.0, near);
         }
     }
 }
 
 // Enamel placards. Five rows per letter, read from outside (positive a is left).
-fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
-    // П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С
+// П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С Д У Ы Ф Е
+pub(crate) const FUEL_WORD: [usize; 3] = [3, 16, 18];
+
+fn glyph_width(i: usize) -> usize {
+    if i == 2 || i == 7 || i == 11 || i == 19 || i == 21 || i == 22 { 5 } else if i == 8 || i == 10 { 4 } else { 3 }
+}
+
+// The columns a word takes: its letters' and one between two.
+fn word_width(word: &[usize]) -> i32 {
+    let mut count: i32 = -1;
+    for j in 0..word.len() {
+        count += glyph_width(word[j]) as i32 + 1;
+    }
+    count
+}
+
+// A word on a face at `f`, its middle at `a`, the foot of its letters 4.5 above z, a dot `step` wide. `dir` 1: on a face to the front,
+// -1: on one to the back.
+pub(crate) fn letters(b: &mut Batch, fr: &Frame, pal: &Pal, word: &[usize], a: f64, f: f64, z: f64, step: f64, dir: f64) {
     let glyphs = [[7,5,5,5,5], [7,5,5,5,7], [21,21,14,21,21], [2,5,7,5,5], [7,5,7,4,4],
         [5,5,7,5,5], [7,5,7,3,5], [17,27,21,17,17], [9,11,13,9,9], [3,5,5,5,5],
         [10,10,10,15,1], [21,21,21,21,31], [5,5,6,5,5], [7,2,2,2,2], [6,1,7,1,6],
-        [7,4,7,5,7], [6,1,2,1,6], [6,5,6,5,6], [7,4,4,4,7]];
+        [7,4,7,5,7], [6,1,2,1,6], [6,5,6,5,6], [7,4,4,4,7], [14,10,10,31,17], [5,5,3,1,6],
+        [17,17,29,21,29], [14,21,21,14,4], [7,4,7,4,7]];
+    let w = word_width(word) as f64 * step * 0.5;
+    let mut left = a + w;
+    for j in 0..word.len() {
+        let id = word[j];
+        for row in 0..5 {
+            let bottom = z + 4.5 + (4 - row) as f64 * step;
+            let bits = glyphs[id][row];
+            for col in 0..glyph_width(id) {
+                if bits & (1 << col) == 0 {
+                    continue;
+                }
+                let x = left - (glyph_width(id) - col) as f64 * step;
+                let p = |u: f64, h| fr.at(if dir > 0.0 { u } else { 2.0 * a - u }, f + 0.6 * dir, h);
+                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), pal.hex(0xffefca));
+            }
+        }
+        left -= (glyph_width(id) + 1) as f64 * step;
+    }
+}
+
+pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
     let word = match s.civic {
         POLICE => vec![7,8,9,8,10,8,6],
         FIRE => vec![0,1,2,3,4,5,3,6],
@@ -201,36 +283,17 @@ fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
         NUCLEAR => vec![3,14,18],
         LAB => vec![9,3,15],
         BASE => vec![15,3,16,3],
+        SHOP => vec![0,4,1,19,20,12,13,21],
+        DINER => vec![12,3,22,23],
+        FUEL => FUEL_WORD.to_vec(),
         _ => vec![16,1,5,3],
     };
-    let width = |i: usize| if i == 2 || i == 7 || i == 11 { 5 } else if i == 8 || i == 10 { 4 } else { 3 };
-    let mut count = -1;
-    for j in 0..word.len() {
-        count += width(word[j]) + 1;
-    }
     let a = s.shift;
-    let f = s.front_b + 14.0;
-    let z = s.base + 106.0;
+    let (f, z) = if premises::is(s.civic) { (s.front_b + 9.0, s.base + premises::fascia(s.civic) + 0.5) } else { (s.front_b + 14.0, s.base + 106.0) };
     let step = 4.2;
-    let w = count as f64 * step * 0.5;
+    let w = word_width(&word) as f64 * step * 0.5;
     fr.cuboid(b, a - w - 8.0, a + w + 8.0, f - 15.0, f, z, z + 30.0, pal.hex(paint));
-    let mut left = a + w;
-    for j in 0..word.len() {
-        let id = word[j];
-        for row in 0..5 {
-            let bottom = z + 4.5 + (4 - row) as f64 * step;
-            let bits = glyphs[id][row];
-            for col in 0..width(id) {
-                if bits & (1 << col) == 0 {
-                    continue;
-                }
-                let x = left - (width(id) - col) as f64 * step;
-                let p = |u,h| fr.at(u, f + 0.6, h);
-                quad_pts(b, p(x,bottom), p(x+step,bottom), p(x+step,bottom+step), p(x,bottom+step), fr.at(a,f,z), pal.hex(0xffefca));
-            }
-        }
-        left -= (width(id) + 1) as f64 * step;
-    }
+    letters(b, fr, pal, &word, a, f, z, step, 1.0);
 }
 
 pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
@@ -238,7 +301,7 @@ pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
         return;
     }
     let (x, y) = crate::housewalk::to_world(s, s.shift + s.w * 0.31, s.front_b - s.d * 0.7);
-    let roof = s.base + STOREY * s.storeys as f64;
+    let roof = s.top();
     let (r,h) = match s.civic {
         POWER => (39.0, 550.0),
         FIRE => (68.0, 230.0),
@@ -253,6 +316,18 @@ pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
 }
 
 pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    if premises::is(s.civic) {
+        premises::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if flats::is(s.civic) {
+        flats::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if barn::is(s.civic) {
+        barn::exterior(b, fr, pal, s, near);
+        return;
+    }
     let paint = match s.civic {
         POWER | NUCLEAR => 0x8d4732,
         FIRE => 0xad3127,
@@ -270,12 +345,12 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     let f = s.front_b;
     let z = s.base;
     let w = s.w * 0.5;
-    let roof = z + s.storeys as f64 * STOREY;
+    let roof = s.top();
     b.mat = MAT_CONCRETE;
     fr.cuboid(b, a-w-7.0, a+w+7.0, f-s.d-7.0, f+7.0, roof, roof+6.0, pal.roofs[s.ri]);
     // Precast floor bands and exposed end columns.
     for k in 0..s.storeys {
-        let h = z + STOREY * k as f64;
+        let h = s.level(k);
         let col = if k == 0 || s.civic == WATCH { accent } else { chalk };
         for side in [-1.0, 1.0] {
             let x = a + side * w;
@@ -295,7 +370,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     if s.civic == WATCH {
         fr.cuboid(b, a-w-23.0, a+w+23.0, f-s.d-23.0, f+23.0, roof-3.0, roof+9.0, accent);
         for k in 0..4 {
-            let h = z + k as f64 * STOREY;
+            let h = s.level(k);
             for side in [-1.0, 1.0] {
                 let x = a + side * w;
                 link(b, fr.at(x, f+7.0, h+2.0), fr.at(a+side*34.0, f+7.0, h+88.0), 4.0, 4.0, dark);

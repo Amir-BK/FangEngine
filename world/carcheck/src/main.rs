@@ -3,7 +3,9 @@
 //                       tools/golden/cars.mjs to compare with the original JavaScript;
 //   carcheck            drives the real game (worldlib::game::Game with cars) by input records: the parked cars of the chunks round the
 //                       spawn stand clear of everything, the figure walks to one, F gets in, it drives along the street, into a house,
-//                       into a parked car and at a lake, F gets out, and the car is still there after the player has been far away;
+//                       into a parked car and at a lake, F gets out, and the car is still there after the player has been far away; at a
+//                       petrol station (towns with their public buildings) it drives from the street under the canopy past the pumps
+//                       and back out, and into a pump;
 //   carcheck streets    a tool, not a check: where the parked cars round the spawn are (grid and organic towns), for taking pictures;
 //   carcheck route N [S]  a tool: the input script (for bridge/snapshot.mjs, mouse and keys only) that walks the real binaries from the
 //                       spawn to the nearest parked car (of style S), gets in and drives N frames along its street (N = 0: stops short
@@ -14,6 +16,8 @@
 
 use fang::host::{Input, KEY_ALT, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
+use worldgen::civic::FUEL;
+use worldgen::roads::OMT_F;
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::cardrive::{blocked, step_free, step_free_spec, vehicle_spec, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{car_mesh, car_parts, style_name, ALL_STYLES, AMBULANCE, PICKUP, POLICE, SEDAN, SPORTS, STYLES, SUV, TRUCK};
@@ -22,6 +26,8 @@ use worldlib::chunk::WATER_Y;
 use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
 use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK};
+use worldlib::premises;
+use worldlib::town::{openable_lots, HouseSpec};
 use worldlib::world::World;
 
 const DT: f32 = 1.0 / 60.0;
@@ -906,6 +912,138 @@ fn check_freelook(rep: &mut Report, rich: bool) {
     rep.check("f.drive", same, "and the car drives the same while its driver looks around", &format!("{} {} and {} {}", fx(a.x, 1), fx(a.y, 1), fx(b.x, 1), fx(b.y, 1)));
 }
 
+// The first petrol station's lot of the chunks round the spawn.
+fn find_station(g: &Game) -> Option<HouseSpec> {
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    cache.towns.organic = g.world.organic;
+    let seed = g.world.seed;
+    for ring in 0..16i32 {
+        for cy in -ring..ring + 1 {
+            for cx in -ring..ring + 1 {
+                if cx.abs().max(cy.abs()) != ring {
+                    continue;
+                }
+                let ctx = Ctx::new(&seed, &mut cache, cx, cy);
+                let mut lots = Vec::new();
+                openable_lots(&ctx, cx, cy, &mut lots);
+                for i in 0..lots.len() {
+                    if lots[i].civic == FUEL {
+                        return Some(lots[i]);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+// How far before the kiosk's front the middle of the street runs.
+fn street_of(g: &Game, s: &HouseSpec) -> f64 {
+    if !g.world.organic {
+        return OMT_F - s.front_b;
+    }
+    let mut cache = Cache::new();
+    cache.air.on = true;
+    cache.towns.organic = true;
+    let ctx = Ctx::new(&g.world.seed, &mut cache, chunk_of(s.lcx), chunk_of(s.lcy));
+    let mut f = 300.0;
+    while f < 900.0 {
+        let (x, y) = (s.lcx - s.fy * s.shift + s.fx * (s.front_b + f), s.lcy + s.fx * s.shift + s.fy * (s.front_b + f));
+        let on = ctx.opieces.iter().any(|p| {
+            let (dx, dy) = (p.x2 - p.x1, p.y2 - p.y1);
+            let t = (((x - p.x1) * dx + (y - p.y1) * dy) / (dx * dx + dy * dy).max(1.0)).max(0.0).min(1.0);
+            let (ex, ey) = (x - p.x1 - dx * t, y - p.y1 - dy * t);
+            ex * ex + ey * ey < 400.0
+        });
+        if on {
+            break;
+        }
+        f += 10.0;
+    }
+    f
+}
+
+fn check_station(rep: &mut Report, organic: bool, rich: bool) {
+    let name = if organic { "organic" } else { "grid" };
+    let mut g = new_game(organic, rich);
+    g.world.seed.civic = true;
+    g.enable_houses();
+    let s = match find_station(&g) {
+        Some(s) => s,
+        None => {
+            rep.check("s.found", false, "a petrol station is found", name);
+            return;
+        }
+    };
+    let (lx, ly) = (-s.fy, s.fx);
+    // places of the forecourt: `a` across from its middle, `f` forward from the kiosk's front
+    let at = |a: f64, f: f64| (s.lcx + lx * (s.shift + a) + s.fx * (s.front_b + f), s.lcy + ly * (s.shift + a) + s.fy * (s.front_b + f));
+    let local = |x: f64, y: f64| (lx * (x - s.lcx) + ly * (y - s.lcy) - s.shift, s.fx * (x - s.lcx) + s.fy * (y - s.lcy) - s.front_b);
+    let street = street_of(&g, &s);
+    let mid = at(0.0, 250.0);
+    g.put_camera(mid.0, mid.1, 900.0, 0.0, -10.0);
+    g.char_mode = true;
+    settle(&mut g);
+    // in from the street on one side, along the pumps, and out on the other
+    let half = premises::canopy_half(&s);
+    let e = half - 50.0; // where it comes in, and how far to the other side it goes out
+    let way = [(e, 380.0), (e - 30.0, 305.0), (e - 100.0, 266.0), (100.0 - e, 266.0), (30.0 - e, 305.0), (-e, 380.0), (-e, street)];
+    let from = at(half - 50.0, street);
+    let heading = atan2(-s.fy as f32, -s.fx as f32) as f64;
+    {
+        let world = &g.world;
+        if let Some(c) = g.cars.as_mut() {
+            c.put_driven(world, from.0, from.1, heading, SEDAN, 1);
+        }
+    }
+    let mut next = 0;
+    let (mut frames, mut slow, mut under, mut close) = (0, 0, 0, 0);
+    while next < way.len() && frames < 1500 {
+        let c = driven(&g);
+        let t = at(way[next].0, way[next].1);
+        let d = ((t.0 - c.x) * (t.0 - c.x) + (t.1 - c.y) * (t.1 - c.y)).sqrt();
+        if d < 40.0 {
+            next += 1;
+            continue;
+        }
+        let mut keys = steer_to(&c, t.0, t.1);
+        if c.speed < 90.0 {
+            keys |= KEY_UP;
+        }
+        step(&mut g, keys);
+        frames += 1;
+        let after = driven(&g);
+        // (once under way, a car that stands has run into something)
+        slow += (frames > 60 && after.speed.abs() < 5.0) as u32;
+        let (a, f) = local(after.x, after.y);
+        under += (f > premises::CANOPY_BACK && f < premises::CANOPY_FRONT && a.abs() < half) as u32;
+        close += (a.abs() < premises::PUMP_A && f < 300.0) as u32;
+    }
+    let (a, f) = local(driven(&g).x, driven(&g).y);
+    rep.check("s.through", next == way.len() && slow == 0 && under > 20 && close > 5, &format!("a car drives from the street past the pumps and out ({})", name), &format!("{} frames, {} under the canopy, {} beside the pumps, stood {}, at {} {}", frames, under, close, slow, fx(a, 0), fx(f, 0)));
+    // and straight at a pump
+    let from = at(premises::PUMP_A, street.min(520.0));
+    {
+        let world = &g.world;
+        if let Some(c) = g.cars.as_mut() {
+            c.put_driven(world, from.0, from.1, heading, SEDAN, 1);
+        }
+    }
+    let mut before = 0.0;
+    for _k in 0..200 {
+        step(&mut g, KEY_UP);
+        let v = driven(&g).speed;
+        if v == 0.0 && before > 0.0 {
+            break;
+        }
+        before = v;
+    }
+    let (_a, f) = local(driven(&g).x, driven(&g).y);
+    let gap = f - HALF_LENGTH - (premises::ISLAND_F + 10.0);
+    rep.check("s.pump", before > 50.0 && gap >= -0.5 && gap < 12.0, &format!("a pump stops the car ({})", name), &format!("hit at {}, its front {} from the pump", fx(before, 0), fx(gap, 1)));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
@@ -936,6 +1074,8 @@ fn main() {
     check_crashes(&mut rep, rich);
     check_freelook(&mut rep, rich);
     check_vehicles(&mut rep);
+    check_station(&mut rep, false, rich);
+    check_station(&mut rep, true, rich);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {

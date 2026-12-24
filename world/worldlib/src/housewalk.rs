@@ -8,12 +8,15 @@ use worldgen::furnish::{self, furnish_room, stands_on, Piece, Trouble, OF_SEED, 
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::Ctx;
 
 use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
+use crate::barn;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
+use crate::flats;
 use crate::furniture::piece_box;
+use crate::premises;
 use crate::sites;
 use crate::town::{self, HouseSpec};
 
@@ -259,7 +262,7 @@ pub fn modules_for(s: &HouseSpec) -> i32 {
 
 // May the house be walked into at all? Every house of the towns may; one too small for its plan's cells would stay closed.
 pub fn may_open(s: &HouseSpec) -> bool {
-    s.civic != 0 || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+    !worldgen::civic::planned(s.civic) || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
 }
 
 // The seed of a house's plan: the lot's.
@@ -273,10 +276,10 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
-    if s.civic >= sites::CONTROL {
+    if sites::of_sites(s.civic) {
         return sites::plan(s);
     }
-    if s.civic != 0 {
+    if !worldgen::civic::planned(s.civic) {
         return crate::civic::plan(s);
     }
     let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
@@ -336,9 +339,11 @@ pub fn quarter(s: &HouseSpec, degrees: f64) -> u8 {
 
 // The furniture of one room of an open house, added to `out`; `seed` is the house's.
 fn furnish_one(plan: &HousePlan, s: &HouseSpec, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
-    if s.civic >= sites::CONTROL {
+    if sites::of_sites(s.civic) {
         sites::furnish(s, seed, k, r, out);
-    } else if s.civic != 0 {
+    } else if flats::is(s.civic) {
+        flats::furnish(plan, s, seed, k, r, out);
+    } else if !worldgen::civic::planned(s.civic) {
         crate::civic::furnish(s, seed, k, r, out);
     } else {
         furnish_room(plan, s.w, s.d, seed, k, r, out);
@@ -454,7 +459,7 @@ impl PlanSlot {
         let (x, y) = (a - s.shift + s.w * 0.5, f - s.front_b + s.d);
         let turn = quarter(&s, line.turn);
         let (hx, hy) = if turn % 2 == 0 { (line.wide * 0.5, line.deep * 0.5) } else { (line.deep * 0.5, line.wide * 0.5) };
-        let planned = s.civic == 0;
+        let planned = worldgen::civic::homes(s.civic);
         let room = furnish::room_of(&self.plan, s.w, s.d, self.over(k), planned, self.well(k), k, x, y);
         let tint = match line.look {
             Some(t) => t,
@@ -497,7 +502,7 @@ impl PlanSlot {
 
     // What is wrong with `p` where it stands in this house (furnish::trouble); `me` is its place in the list, or past the end.
     pub fn trouble(&self, me: usize, p: Piece) -> Vec<Trouble> {
-        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), self.spec.civic == 0, self.well(p.floor), &self.pieces, me, p)
+        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), worldgen::civic::homes(self.spec.civic), self.well(p.floor), &self.pieces, me, p)
     }
 
     // Furnishes one more room.
@@ -582,7 +587,7 @@ fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
 
 // The box of a piece in its house's frame, heights as the world has them: what stops a walker, and what a look meets.
 pub fn piece_block(s: &HouseSpec, p: &Piece) -> Block {
-    let b = piece_box(p);
+    let b = piece_box(p, sites::storey(s.civic));
     let (a0, f0, z) = (s.shift - s.w * 0.5, s.front_b - s.d, s.base + GROUND_UP);
     Block::new(a0 + b.x0, a0 + b.x1, f0 + b.y0, f0 + b.y1, z + b.z0, z + b.z1)
 }
@@ -627,7 +632,7 @@ pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
 impl HouseWalk {
     // The height of storey k's floor.
     pub fn floor_z(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     pub fn top(&self) -> f64 {
@@ -693,6 +698,8 @@ impl HouseWalk {
         h.add_walls(plan);
         h.add_cuts(plan, doors.worked);
         sites::reshape(&mut h);
+        premises::reshape(&mut h);
+        barn::reshape(&mut h);
         h.add_stairs(plan);
         h.add_solid();
         h.add_leaves(doors);
@@ -878,7 +885,7 @@ impl HouseWalk {
                     z1 = (z0 + DOOR_H).min(self.ceil_z(k) - 3.0);
                 } else {
                     // the closed house's window heights in the same look
-                    z0 = self.spec.base + (k as f64) * STOREY + if self.rich { 44.0 } else { 40.0 };
+                    z0 = self.spec.level(k as i32) + if self.rich { 44.0 } else { 40.0 };
                     z1 = (z0 + if self.rich { 38.0 } else { 34.0 }).min(self.ceil_z(k) - 3.0);
                 }
                 self.cuts.push(Cut { floor: k, door: door, front: door && o.kind == OPEN_FRONT, along_i: o.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: z0, z1: z1, side: side });
@@ -1106,7 +1113,7 @@ impl HouseWalk {
             if !c.door {
                 continue;
             }
-            if self.spec.civic == sites::HANGAR {
+            if self.spec.civic == sites::HANGAR || barn::is(self.spec.civic) && c.front {
                 // its leaves slide along the outside of the wall
                 if doors.worked {
                     self.hang(doors, n, -1.0, 1.0, true, hole(&c), false);
@@ -1305,7 +1312,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich && self.spec.civic < sites::CONTROL {
+            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL && !barn::is(self.spec.civic) {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }

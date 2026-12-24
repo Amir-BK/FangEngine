@@ -247,8 +247,10 @@ void main() {
         float across = float((sb & 7u) * 2u + ((pz >> 3) & 1u));
         float hw = (big ? 500.0 + 100.0 * along : 320.0 + 32.0 * along) * 0.005;
         float hd = (big ? 500.0 + 100.0 * across : 320.0 + 32.0 * across) * 0.005;
-        float wall = big ? 2.1 : (float(sb >> 6) + 1.0) * 0.9 + 0.1;
-        float rise = float(paint & 63u) * 0.06;
+        // walls from 10 below the base: a storey of a house is 100 and its floors stand 18 up; a section of a tower (no rise) has 90 and none
+        bool section = (paint & 63u) == 0u;
+        float wall = big ? 2.1 : (section ? (float(sb >> 6) + 1.0) * 0.9 + 0.1 : (float(sb >> 6) + 1.0) + 0.28);
+        float rise = section ? 0.06 : float(paint & 63u) * 0.06;
 #ifdef LOOK
         v_mat = roof ? 4.0 : (door ? 11.0 : 3.0); // shingles, the wood of a hangar's door, plaster
         if (!roof && !door && in_tint.r < 0.25) {

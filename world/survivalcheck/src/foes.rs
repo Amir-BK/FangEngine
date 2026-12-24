@@ -14,10 +14,14 @@ use survival::foe;
 use survival::needs::Needs;
 use survival::night;
 use survival::senses::{self, Brain, Mind};
+use worldgen::houseplan::HousePlan;
 use worldgen::island;
+use worldgen::terrain::Ctx;
 use worldlib::character::SWIM_IN;
+use worldlib::flats;
 use worldlib::game::Game;
-use worldlib::housewalk::{to_local, to_world, HouseWalk};
+use worldlib::housewalk::{make_plan, to_local, to_world, HouseWalk};
+use worldlib::town::{openable_lots, HouseSpec};
 use worldlib::obstacle::KIND_BOX;
 use worldlib::survive::EventKind;
 use worldlib::survive_foes::{Body, Move, Zombie, INDOORS, INDOORS_WAITING};
@@ -178,6 +182,7 @@ fn check_senses(c: &mut Check) {
     let (px, py) = (g.ch.x, g.ch.y);
     // its back to the player
     let id = spawn(&mut g, px + ux * 200.0, py + uy * 200.0, yaw_to(ux, uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 100.0; // or it may turn round on its own while we wait, by its number
     let mut noticed = 0;
     for _f in 0..150 {
         frame(&mut g, &input(0, 0));
@@ -1784,6 +1789,135 @@ fn check_look(c: &mut Check) {
     c.line(at_fall < 3.0 && easing < 17.0, &said);
 }
 
+// The blocks of flats round the spawn, at most `most` of them.
+fn blocks_near(g: &mut Game, most: usize) -> Vec<HouseSpec> {
+    let seed = g.world.seed;
+    let mut found: Vec<HouseSpec> = Vec::new();
+    let mut lots = Vec::new();
+    for ring in 0..80 {
+        for cy in -ring..ring + 1 {
+            for cx in -ring..ring + 1 {
+                let (icx, icy): (i32, i32) = (cx, cy);
+                if found.len() >= most || icx.abs().max(icy.abs()) != ring {
+                    continue;
+                }
+                let ctx = Ctx::new(&seed, &mut g.world.cache, icx, icy);
+                lots.clear();
+                openable_lots(&ctx, icx, icy, &mut lots);
+                for s in lots.iter() {
+                    if flats::is(s.civic) && found.len() < most && !found.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
+                        found.push(*s);
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+// A free place in room `room` of storey k of a block.
+fn in_room(h: &HouseWalk, plan: &HousePlan, k: usize, room: usize) -> Option<(f64, f64, f64)> {
+    let r = plan.floors[k].rooms[room].rects[0];
+    let (cx, cy) = (h.spec.w / plan.cw as f64, h.spec.d / plan.ch as f64);
+    let z = h.floor_z(k);
+    let mut rng = Rng::new(11);
+    for _n in 0..400 {
+        let a = h.a0 + (r[0] + rng.next_f32() as f64 * (r[2] - r[0])) * cx;
+        let f = h.f0 + (r[1] + rng.next_f32() as f64 * (r[3] - r[1])) * cy;
+        let (mut x, mut y) = to_world(&h.spec, a, f);
+        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) {
+            return Some((x, y, z));
+        }
+    }
+    None
+}
+
+// A hunter over the four storeys of a block of flats (worldlib::flats), from the bathroom of one flat on the ground floor to that of
+// the other on the top storey, or down: every door and flight on the way.
+fn check_block(c: &mut Check, down: bool) {
+    let mut g = quiet();
+    let spec = match blocks_near(&mut g, 1).first() {
+        Some(s) => *s,
+        None => return c.line(false, "there is a block of flats near the spawn"),
+    };
+    let street = to_world(&spec, spec.shift, spec.front_b + 200.0);
+    g.teleport(street.0, street.1, 0.0);
+    idle(&mut g, 900);
+    let plan = make_plan(&g.world.seed, &spec);
+    let mut pair = None;
+    for i in 0..g.world.slots.len() {
+        let chunk = &g.world.slots[i];
+        for k in 0..chunk.open.len() {
+            let h = &chunk.open[k];
+            if chunk.live && h.spec.lcx == spec.lcx && h.spec.lcy == spec.lcy {
+                pair = in_room(h, &plan, 0, flats::FLAT_ROOMS).zip(in_room(h, &plan, 3, 2 * flats::FLAT_ROOMS));
+            }
+        }
+    }
+    let got = match pair {
+        Some(floors) => {
+            let (from, to) = if down { (floors.1, floors.0) } else { floors };
+            survival_mut(&mut g).foes.list.clear();
+            g.ch.x = to.0;
+            g.ch.y = to.1;
+            g.ch.z = to.2;
+            let id = spawn(&mut g, from.0, from.1, 0.0, Mind::Hunt, true);
+            survival_mut(&mut g).foes.list[0].z = from.2;
+            let mut got = false;
+            let mut frames = 0;
+            // three flights, and the doors of two flats and their rooms to break down
+            while !got && frames < 18000 {
+                frame(&mut g, &input(0, 0));
+                survival_mut(&mut g).needs = Needs::new();
+                survival_mut(&mut g).dead = false;
+                let z = get(&g, id);
+                got = (z.z - g.ch.z).abs() < 30.0 && flat(z.x, z.y, g.ch.x, g.ch.y) < 80.0;
+                frames += 1;
+            }
+            let z = get(&g, id);
+            println!("      a block of flats, {} from {:.0} to {:.0}: {} after {} frames, at {:.0} {:.0} {:.0}", if down { "down" } else { "up" }, from.2, to.2, if got { "there" } else { "not there" }, frames, z.x, z.y, z.z);
+            got
+        }
+        None => false,
+    };
+    c.line(got, if down { "a hunter on the top storey of a block of flats comes down to somebody on the ground floor" } else { "a hunter climbs a block of flats to somebody on its top storey" });
+}
+
+// Those who live in blocks of flats: by the lot as in a house, on any storey, each on a floor and clear of the walls.
+fn check_residents(c: &mut Check) {
+    let mut g = new_game(); // (not quiet(): that takes away those who live round the spawn)
+    let blocks = blocks_near(&mut g, 24);
+    let mut lived = 0;
+    let mut most = 0;
+    let (mut total, mut out, mut wrong) = (0, 0, 0);
+    let mut on = [0u32; 4];
+    for s in blocks.iter() {
+        let street = to_world(s, s.shift, s.front_b + 200.0);
+        g.teleport(street.0, street.1, 0.0);
+        for _t in 0..120 {
+            frame(&mut g, &input(0, 0));
+            survival_mut(&mut g).needs = Needs::new();
+            survival_mut(&mut g).dead = false;
+        }
+        let floors: Vec<f64> = g.world.slots.iter().filter(|chunk| chunk.live).flat_map(|chunk| chunk.open.iter()).filter(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy).map(|h| h.floor_z(0)).collect();
+        let list: Vec<Zombie> = survival(&g).foes.list.iter().filter(|z| z.resident && z.lot_x == s.lcx && z.lot_y == s.lcy).copied().collect();
+        lived += (list.len() > 0) as u32;
+        most = most.max(list.len());
+        for z in list.iter() {
+            total += 1;
+            if z.inside != INDOORS || floors.len() == 0 {
+                out += 1;
+                continue;
+            }
+            let k = ((z.z - floors[0]) / 100.0).round().max(0.0).min(3.0) as usize;
+            on[k] += 1;
+            wrong += ((z.z - floors[0] - k as f64 * 100.0).abs() > 1.0 || in_a_wall(&g, z.x, z.y, z.z)) as u32;
+        }
+    }
+    println!("      {} blocks of flats, {} lived in, {} residents ({} at most in one), {} not indoors, {} off a floor or in a wall; by storey {:?}", blocks.len(), lived, total, most, out, wrong, on);
+    let storeys = on.iter().filter(|n| **n > 0).count();
+    c.line(total > 0 && out == 0 && wrong == 0 && storeys > 1 && most <= foe::PER_HOUSE, "the residents of blocks of flats are indoors, on floors of more storeys than one, two a block at most");
+}
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1797,6 +1931,9 @@ pub fn run(c: &mut Check) {
     check_stairs(c, 1, true);
     check_stairs(c, 2, false);
     check_stairs(c, 2, true);
+    check_block(c, false);
+    check_block(c, true);
+    check_residents(c);
     check_indoors(c);
     check_walls(c);
     check_population(c);

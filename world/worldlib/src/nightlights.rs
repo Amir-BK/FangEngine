@@ -6,7 +6,6 @@
 use fang::batch::{Batch, MAT_INDOOR, MAT_LIT};
 use worldgen::hash::hash2;
 use worldgen::houseplan::HousePlan;
-use worldgen::terrain::STOREY;
 
 use crate::housewalk::HouseWalk;
 use crate::town::HouseSpec;
@@ -22,10 +21,19 @@ pub type Lamp = [f64; 4];
 // Is somebody at home in this part of the house? A house has four parts a storey (left or right, front or back), so that a closed house,
 // which has no rooms, and the same house open, which has, light the same windows: (a, f) is a place in the house's own frame.
 pub fn at_home(s: &HouseSpec, storey: usize, a: f64, f: f64) -> bool {
-    if s.civic >= crate::sites::CONTROL {
+    if crate::sites::of_sites(s.civic) {
         return s.civic == crate::sites::CONTROL; // the tower's cab is lit by night, also seen from afar
     }
-    let part = (if a > s.shift { 1 } else { 0 }) + (if f > s.front_b - s.d * 0.5 { 2 } else { 0 });
+    if crate::barn::is(s.civic) {
+        return false; // nobody lives there
+    }
+    // (a shop's and a diner's front room has windows on both halves: there the front and the back are the only parts)
+    let part = if crate::flats::is(s.civic) {
+        // a block's by flat: a flat to each side of the stairwell, and the stairwell
+        if (a - s.shift).abs() < crate::flats::hall_half(s) { 2 } else if a > s.shift { 1 } else { 0 }
+    } else {
+        (if a > s.shift && !crate::premises::is(s.civic) { 1 } else { 0 }) + (if f > s.front_b - s.d * 0.5 { 2 } else { 0 })
+    };
     hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 700 + (storey as i32) * 4 + part) < LIT_SHARE
 }
 
@@ -64,7 +72,7 @@ pub fn mark_rooms(b: &mut Batch, first: usize, h: &HouseWalk, plan: &HousePlan, 
         let z = (m.y as f64) * 100.0 + (n.y as f64) * 8.0;
         let a = -s.fy * x + s.fx * y;
         let f = s.fx * x + s.fy * y;
-        let k = (((z - low + 2.0) / STOREY).floor().max(0.0) as usize).min(lit.len() - 1);
+        let k = s.storey_at(z - low + s.base + 2.0).min(lit.len() - 1);
         if lit_at(&lit, h, plan, k, a, f) {
             b.mats[t] |= MAT_LIT;
         }

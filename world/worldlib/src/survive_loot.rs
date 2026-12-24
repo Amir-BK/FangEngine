@@ -364,6 +364,14 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
     }
 }
 
+// The same for a room of the building `civic`: nothing in a flat that has been cleared out (flats.rs).
+pub fn things_in(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
+    room_things(house, pieces, floor, room, kind, out);
+    if crate::flats::is(civic) && crate::flats::cleared(house, floor, room) {
+        out.clear();
+    }
+}
+
 // What a piece a file placed holds, as `at` 0: by its house, storey, kind and place alone, so that no other line changes it. `kind`
 // is the houseplan kind of its room, as if it were the only piece there.
 pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
@@ -373,7 +381,7 @@ pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
 // The houseplan kind a piece a file placed is rolled as: a public building's by the building, wherever in it it stands; a house's by
 // its room's kind, a hall's if it is in none.
 pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
-    if spec.civic != 0 {
+    if !worldgen::civic::homes(spec.civic) {
         crate::civic::SERVICE + spec.civic
     } else if p.room == NO_ROOM {
         ROOM_HALL
@@ -407,12 +415,52 @@ fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
     None
 }
 
+// A shop's, a diner's and a station's rooms hold several things, each on a piece of its own: 3 to 6 in a shop, most of them on its
+// floor, and 2 to 4 in a diner or a station's kiosk. False for a room of no such building.
+fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
+    use crate::barn::HALL;
+    use crate::premises::{BACKROOM, DINING, KIOSK, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
+    let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
+        SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
+        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE]),
+        OFFICE => (0, 2, &[item::BATTERIES, item::TAPE, item::CHOCOLATE]),
+        DINING => (1, 1, &[item::WATER, item::SODA, item::BREAD, item::APPLE]),
+        KITCHEN => (1, 2, &[item::BREAD, item::SOUP, item::BEANS, item::CHEESE, item::JAM, item::WATER, item::KNIFE]),
+        LAVATORY => (0, 2, &[item::SOAP]),
+        KIOSK => (1, 2, &[item::TAPE, item::BATTERIES, item::CHOCOLATE, item::CHIPS, item::CRACKERS, item::WATER, item::SODA]),
+        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER]),
+        // a barn's: what a farm mends things with, and a hatchet now and then
+        HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::HATCHET]),
+        _ => return false,
+    };
+    let mut on: Vec<usize> = Vec::new();
+    for i in 0..kinds.len() {
+        if loot::searchable(kinds[i]) {
+            on.push(i);
+        }
+    }
+    if on.is_empty() {
+        return true;
+    }
+    let count = ((least + mix(seed, 713) % more) as usize).min(on.len());
+    let first = mix(seed, 714) as usize % on.len();
+    for n in 0..count {
+        let pick = list[mix(seed, 720 + n as u32) as usize % list.len()];
+        let at = on[(first + n * (on.len() / count)) % on.len()];
+        out.push(Rolled { stack: Stack { item: pick, count: item::def(pick).pickup }, at: at });
+    }
+    true
+}
+
 // The roll of one seed over a list of pieces of the kinds `kinds` in a room of houseplan kind `kind`: `at` indexes `kinds`.
 fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
         use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
         use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
         out.clear();
+        if premises_loot(seed, kind, kinds, out) {
+            return;
+        }
         let roll = mix(seed, 713) % 100;
         if roll >= 68 {
             return;
@@ -717,7 +765,7 @@ fn draw_thing(out: &mut Batch, mesh: &Batch, q: &Bounds, t: &Thing, ox: f64, oy:
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
-    let home = Home { plan: plan, w: s.w, d: s.d, planned: s.civic == 0, pieces: pieces };
+    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::homes(s.civic), pieces: pieces };
     let lit = nightlights::lit_rooms(h, plan);
     let mut rolled: Vec<Rolled> = Vec::new();
     let mut things: Vec<(item::ItemId, usize)> = Vec::new();
@@ -754,7 +802,7 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
     };
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
-            room_things(house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
+            things_in(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
@@ -803,7 +851,7 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
     let s = &h.spec;
     let lit = nightlights::lit_rooms(h, plan);
     let (px, py) = housewalk::to_world(s, h.a0, h.f0);
-    let at = Place { x: px - s.lcx, y: py - s.lcy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0) };
+    let at = Place { x: px - s.lcx, y: py - s.lcy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0), storey: crate::sites::storey(s.civic) };
     for n in 0..pieces.len() {
         let p = pieces[n];
         if p.state == REMOVED || !furniture::opens(p.kind) || p.floor >= h.storeys {
@@ -813,7 +861,7 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
         let (cx, cy) = housewalk::to_world(s, a, f);
         let (fx, fy) = front_of(p.turn);
         let light = if nightlights::lit_at(&lit, h, plan, p.floor, a, f) { MAT_INDOOR | MAT_LIT } else { MAT_INDOOR };
-        let z = h.floor_z(0) + furniture::piece_box(&p).z0;
+        let z = h.floor_z(0) + furniture::piece_box(&p, at.storey).z0;
         out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new(), board: Batch::new() });
     }
     out

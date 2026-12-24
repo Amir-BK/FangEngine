@@ -253,7 +253,7 @@ impl Editor {
             let z = game.ch.z;
             let list = indoors::houses(&mut game.world, x, y, 0.0);
             for s in list.iter() {
-                if z > s.base && z < s.base + GROUND_UP + (s.storeys as f64) * worldgen::terrain::STOREY {
+                if z > s.base && z < s.level(s.storeys) + GROUND_UP {
                     return Ok(*s);
                 }
             }

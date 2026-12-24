@@ -52,7 +52,7 @@ answers what walkers and the camera ask. `interior.rs` draws the same lists. `to
 plinth, roof, chimney, porch), `chunk.rs` and `world.rs` hold the third chunk variant, the plans and the queries. The plans are `worldgen::houseplanner::house_plan`'s,
 asked for in one place (`housewalk::make_plan`): 0.4 ms each on average, 2.4 ms at worst (rustc). `world/walkcheck` and `tools/check-walk.sh` check it.
 
-**As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base and 90 apart, stairs, steps
+**As the design says:** which houses open, the footprint, wall thicknesses, door widening, floors 18 above the base, stairs, steps
 outside, plans by the lot's seed, interiors only near (3 chunks, kept to 5), at most one plan a frame, mesh and walls made together.
 
 **Furniture** (`furnish.rs`, slice 5 of `look2.md`): the plan's slot in `World::plans` is furnished one room a frame after the plan is made (0.5 ms
@@ -64,14 +64,20 @@ before the walls do, so that a crowd is not pushed off a table into a wall. The 
 the middle (three). `HouseSpec::door` draws the side for the lot, `make_plan` mirrors the plan to it, and in the richer look the closed house and
 the garden (`townprops.rs`: path, gate, mailbox) use the same place, so nothing moves when a house opens. The windows still do.
 
+**How high a storey is.** `sites::storey(civic)` alone says it (`HouseSpec::level`, `top` and `storey_at` go by it): 100 units, 3.0 m, from floor to
+floor, so 94 clear (2.82 m) and 99 under the roof. The towers (control tower, lookout) have 90. Until 2026-12-24 all had 90 and the walls ended at
+`storeys * 90` above the base although the floors stand 18 up: 84 clear, and only 71 (2.13 m) on every top storey, so in every bungalow. The figure is
+60 and the camera rests at 58 and keeps 8 from the ceiling. `tree.vert` and `farhouses.rs` repeat the numbers for the distant houses; a record without
+a rise is a section of a tower, in the old 90s.
+
 **Where it differs:**
 - The walls are not in the chunk's obstacle list. They are lists of their own in the chunk, asked through `World`; walkers skip the box of an open
   house and cars, the aeroplane and the free-fly camera keep it. `cars.rs` rewrites the end of the obstacle list, and every obstacle query would
   have had to pass the walls of a whole neighbourhood.
 - A door is widened between the crossing walls on either side of it, so a widened door may move off its middle.
 - A stair comes in from any wall it runs along, by that wall's half thickness.
-- A flight that stands over another (`Flight::hung`) is 14 thick with an open underside, so that one walks up under it: 90 from flight to flight less
-  the 14 leaves 76 for a head at 40. All flights of a house come in from the walls by as much as the one that has to most. A landing has no rail
+- A flight that stands over another (`Flight::hung`) is 14 thick with an open underside, so that one walks up under it: 100 from flight to flight less
+  the 14 leaves 86 for a head at 40. All flights of a house come in from the walls by as much as the one that has to most. A landing has no rail
   where the next flight starts. In a fire lookout the flights take turns from side to side: none is hung.
 - Without doors that work, an outer door's open leaf never stands before another doorway or so that nobody gets past its end (the double front door
   across a shallow hall): it takes another place, and if there is none it is left out.

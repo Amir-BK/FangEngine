@@ -25,7 +25,7 @@ use crate::chunk::{surf, WATER_Y};
 use crate::foliage;
 use crate::gfx::Pal;
 use crate::grove::{self, Grove};
-use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
 use crate::shapes::{blob, boulder, cone, jit, prism};
 
 fn scaled_blob(i: usize, k: f64) -> [f64; 5] {
@@ -165,7 +165,7 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     }
     for i in 0..obs.len() {
         let o = &obs[i];
-        if o.kind == KIND_BOX || o.kind == KIND_FENCE || o.kind == KIND_POLE {
+        if o.kind == KIND_BOX || o.kind == KIND_FENCE || o.kind == KIND_POLE || o.kind == KIND_STAND {
             let gap = if o.kind == KIND_BOX { 45.0 } else { 24.0 };
             let dx = x - o.x;
             let dy = y - o.y;
