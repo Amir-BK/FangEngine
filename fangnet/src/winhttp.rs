@@ -8,8 +8,10 @@
 // - While it opens, only the opening thread touches the handles. A socket dropped then lets the pending call end by itself (within
 //   WinHTTP's own time limits), after which that thread closes everything.
 // - Once open, both threads hold the handles through one Arc, and the last to let go closes them.
-// - One exception: where the server does not answer our close within LAST_WORD, the sending thread closes the WebSocket handle, which
-//   is the only way to end the other's receive. By then that receive has long been pending; `closed` keeps another from being made.
+// - A server that does not answer our close: the receiving thread makes no receive after LAST_WORD, and ends.
+// - One exception: where a receive is still pending PARKED after that, the sending thread closes the WebSocket handle, which is the
+//   only way to end it. It has been pending that long, as no other was made; a receiver held up for all of PARKED between its look at
+//   the clock and the call would be the case that this does not cover.
 // - A thread that is still at work when the program ends is ended with it.
 
 use super::{State, Url, LEAST_COST, MOST_MESSAGE, MOST_UNSENT, MOST_WAITING};
@@ -37,7 +39,8 @@ const UNWANTED: u16 = 1003;
 const TOO_BIG: u16 = 1009;
 
 const DROP_WAITS: Duration = Duration::from_millis(10); // for the close frame to leave, in case the program ends right after
-const LAST_WORD: Duration = Duration::from_secs(3);
+const LAST_WORD: Duration = Duration::from_secs(3); // for the server's close, after ours
+const PARKED: Duration = Duration::from_secs(2);
 
 type HINTERNET = usize;
 
@@ -178,6 +181,7 @@ struct Inner {
     dropped: bool,
     farewell: Option<Farewell>,
     said: bool,          // it has been sent, or will not be
+    last: Option<Instant>, // after this no receive is made
     receiver_done: bool, // no receive is pending or will be made
 }
 
@@ -223,8 +227,8 @@ pub struct Socket {
 fn connect(api: &Api, url: &Url, shared: &Shared) -> Result<Connection, String> {
     let failed = || "could not connect".to_string();
     let agent = wide("fangnet");
-    // SAFETY: a string that ends in 0, and no proxy named
-    let none = std::ptr::null();
+    let none = std::ptr::null(); // no proxy named: the access type says where it comes from
+    // SAFETY: a string that ends in 0, and null where nothing is meant
     let session = Handle::new(api, unsafe { (api.open)(agent.as_ptr(), ACCESS_TYPE_AUTOMATIC_PROXY, none, none, 0) }).ok_or_else(failed)?;
     let host = wide(&url.host);
     // SAFETY: a session and a string that ends in 0
@@ -232,8 +236,8 @@ fn connect(api: &Api, url: &Url, shared: &Shared) -> Result<Connection, String> 
     let get = wide("GET");
     let path = wide(&url.path);
     let flags = if url.secure { FLAG_SECURE } else { 0 };
-    // SAFETY: a connection, strings that end in 0, and null where the defaults are meant
     let types = std::ptr::null();
+    // SAFETY: a connection, strings that end in 0, and null where the defaults are meant
     let opened = unsafe { (api.open_request)(server.h, get.as_ptr(), path.as_ptr(), none, none, types, flags) };
     let request = Handle::new(api, opened).ok_or_else(failed)?;
     let never = REDIRECT_POLICY_NEVER.to_ne_bytes();
@@ -274,8 +278,9 @@ fn receive(api: &Api, connection: &Connection, shared: &Shared) {
     let mut part: Vec<u8> = Vec::new();
     let mut given_up = false;
     loop {
-        if connection.socket.closed.load(Ordering::SeqCst) {
-            return;
+        let last = shared.lock().last;
+        if connection.socket.closed.load(Ordering::SeqCst) || last.is_some_and(|t| Instant::now() >= t) {
+            return shared.end("the connection was lost", None);
         }
         let mut n = 0u32;
         let mut kind = 0u32;
@@ -377,7 +382,9 @@ fn send(api: Api, connection: Arc<Connection>, shared: Arc<Shared>) {
     if farewell.is_none() && !broken {
         return;
     }
-    let until = Instant::now() + LAST_WORD;
+    let last = Instant::now() + LAST_WORD;
+    inner.last = Some(last);
+    let until = last + PARKED;
     while !inner.receiver_done {
         let now = Instant::now();
         if now >= until {
@@ -431,6 +438,7 @@ impl Socket {
             dropped: false,
             farewell: None,
             said: false,
+            last: None,
             receiver_done: false,
         };
         let shared = Arc::new(Shared { inner: Mutex::new(inner), changed: Condvar::new() });
@@ -492,13 +500,12 @@ impl Drop for Socket {
         }
         inner.state = State::Closed;
         self.shared.changed.notify_all();
+        // (by sleeping: a condition variable's time limit ends with the system's next tick, up to 16 ms later)
         let until = Instant::now() + DROP_WAITS;
-        while open && !inner.said {
-            let now = Instant::now();
-            if now >= until {
-                break;
-            }
-            inner = self.shared.changed.wait_timeout(inner, until - now).unwrap_or_else(|e| e.into_inner()).0;
+        while open && !inner.said && Instant::now() < until {
+            drop(inner);
+            std::thread::sleep(Duration::from_millis(1));
+            inner = self.shared.lock();
         }
     }
 }
