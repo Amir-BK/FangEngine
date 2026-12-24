@@ -5,7 +5,7 @@
 
 use fang::batch::Batch;
 use worldgen::edits::{self, Place};
-use worldgen::outposts::{self, NUCLEAR};
+use worldgen::outposts;
 use worldgen::roads::floor_div;
 use worldgen::terrain::Ctx;
 
@@ -305,7 +305,7 @@ pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)>
         let (s, cx, cy) = list[k];
         let (hx, hy) = town::house_centre(&s);
         let d = (hx - x) * (hx - x) + (hy - y) * (hy - y);
-        if s.civic >= NUCLEAR || d > r * r {
+        if worldgen::civic::fixed(s.civic) || d > r * r {
             continue;
         }
         out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.top() }));

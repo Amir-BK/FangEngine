@@ -259,7 +259,7 @@ pub fn modules_for(s: &HouseSpec) -> i32 {
 
 // May the house be walked into at all? Every house of the towns may; one too small for its plan's cells would stay closed.
 pub fn may_open(s: &HouseSpec) -> bool {
-    s.civic != 0 || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
+    !worldgen::civic::planned(s.civic) || s.storeys >= 1 && s.storeys <= 3 && s.w / ((12 * modules_for(s)) as f64) >= CELL_MIN && s.d / 24.0 >= CELL_MIN
 }
 
 // The seed of a house's plan: the lot's.
@@ -273,10 +273,10 @@ pub fn house_seed(seed: &Seed, s: &HouseSpec) -> u32 {
 
 // The one place the planner is asked for a plan.
 pub fn make_plan(seed: &Seed, s: &HouseSpec) -> HousePlan {
-    if s.civic >= sites::CONTROL {
+    if sites::of_sites(s.civic) {
         return sites::plan(s);
     }
-    if s.civic != 0 {
+    if !worldgen::civic::planned(s.civic) {
         return crate::civic::plan(s);
     }
     let plan = house_plan(house_seed(seed, s), modules_for(s), s.storeys);
@@ -336,9 +336,9 @@ pub fn quarter(s: &HouseSpec, degrees: f64) -> u8 {
 
 // The furniture of one room of an open house, added to `out`; `seed` is the house's.
 fn furnish_one(plan: &HousePlan, s: &HouseSpec, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
-    if s.civic >= sites::CONTROL {
+    if sites::of_sites(s.civic) {
         sites::furnish(s, seed, k, r, out);
-    } else if s.civic != 0 {
+    } else if !worldgen::civic::planned(s.civic) {
         crate::civic::furnish(s, seed, k, r, out);
     } else {
         furnish_room(plan, s.w, s.d, seed, k, r, out);
@@ -454,7 +454,7 @@ impl PlanSlot {
         let (x, y) = (a - s.shift + s.w * 0.5, f - s.front_b + s.d);
         let turn = quarter(&s, line.turn);
         let (hx, hy) = if turn % 2 == 0 { (line.wide * 0.5, line.deep * 0.5) } else { (line.deep * 0.5, line.wide * 0.5) };
-        let planned = s.civic == 0;
+        let planned = worldgen::civic::planned(s.civic);
         let room = furnish::room_of(&self.plan, s.w, s.d, self.over(k), planned, self.well(k), k, x, y);
         let tint = match line.look {
             Some(t) => t,
@@ -497,7 +497,7 @@ impl PlanSlot {
 
     // What is wrong with `p` where it stands in this house (furnish::trouble); `me` is its place in the list, or past the end.
     pub fn trouble(&self, me: usize, p: Piece) -> Vec<Trouble> {
-        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), self.spec.civic == 0, self.well(p.floor), &self.pieces, me, p)
+        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), worldgen::civic::planned(self.spec.civic), self.well(p.floor), &self.pieces, me, p)
     }
 
     // Furnishes one more room.
@@ -1305,7 +1305,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich && self.spec.civic < sites::CONTROL {
+            if c.front && self.rich && !sites::of_sites(self.spec.civic) {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }

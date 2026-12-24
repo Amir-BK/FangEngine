@@ -373,7 +373,7 @@ pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
 // The houseplan kind a piece a file placed is rolled as: a public building's by the building, wherever in it it stands; a house's by
 // its room's kind, a hall's if it is in none.
 pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
-    if spec.civic != 0 {
+    if !worldgen::civic::planned(spec.civic) {
         crate::civic::SERVICE + spec.civic
     } else if p.room == NO_ROOM {
         ROOM_HALL
@@ -717,7 +717,7 @@ fn draw_thing(out: &mut Batch, mesh: &Batch, q: &Bounds, t: &Thing, ox: f64, oy:
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
-    let home = Home { plan: plan, w: s.w, d: s.d, planned: s.civic == 0, pieces: pieces };
+    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::planned(s.civic), pieces: pieces };
     let lit = nightlights::lit_rooms(h, plan);
     let mut rolled: Vec<Rolled> = Vec::new();
     let mut things: Vec<(item::ItemId, usize)> = Vec::new();

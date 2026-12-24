@@ -5,7 +5,6 @@
 
 use worldgen::edits::{self, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::outposts::NUCLEAR;
 
 use crate::cardrive::{HALF_LENGTH, HALF_WIDTH};
 use crate::character::BODY_RADIUS;
@@ -290,7 +289,7 @@ fn standing(chunks: &Chunks, along: &[usize], x: f64, y: f64, skip: Option<(f64,
 
 // A building that no line removes: an outpost's, an airfield's hangar or tower, a wall.
 fn stays(o: &Obstacle) -> bool {
-    !o.house || o.civic >= NUCLEAR
+    !o.house || worldgen::civic::fixed(o.civic)
 }
 
 // A house as a thing to aim at: its middle, and how far its box reaches; `n` is 1 for one that stays.

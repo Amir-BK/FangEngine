@@ -482,7 +482,7 @@ fn walls_round(slot: &PlanSlot, k: usize) -> Vec<Rect> {
     let over = slot.over(k);
     let (lo, x1, y1) = (-over, s.w + over, s.d + over);
     let mut out = vec![rect(lo, lo, x1, OUTER_T - over), rect(lo, s.d + over - OUTER_T, x1, y1), rect(lo, lo, OUTER_T - over, y1), rect(s.w + over - OUTER_T, lo, x1, y1)];
-    if s.civic == 0 {
+    if worldgen::civic::planned(s.civic) {
         // (floor_geo's first four are the outer walls, without the tower's overhang)
         let geo = floor_geo(&slot.plan, s.w, s.d, k);
         for n in 4..geo.walls.len() {

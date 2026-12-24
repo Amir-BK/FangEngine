@@ -2,6 +2,7 @@
 // chunk boundaries nor the order in which a player visits them decide the sites.
 use crate::hash::Seed;
 use crate::organic::OLot;
+use crate::outposts::NUCLEAR;
 use crate::roads::{dir_x, dir_y, lattice_of, lot_at, organic_radius, region_of, Lot, Town, TownCache, HAMLET, OMT_F, TOWN, WN};
 use crate::rng::MixRng;
 
@@ -16,6 +17,20 @@ pub const PLAYGROUND: u8 = 15;
 
 pub fn park(kind: u8) -> bool {
     kind == SQUARE || kind == PLAYGROUND
+}
+
+// A lot's kind is a code: 0 a house, 1..4 the towns' services, 5..18 outposts, sites and public spaces. The codes from here on are
+// town lots again, so that what holds of the outposts' and the sites' codes does not hold of them.
+pub const LOT_KINDS: u8 = 20;
+
+// Did the house planner make it? Every other code has a plan of its own.
+pub fn planned(kind: u8) -> bool {
+    kind == 0
+}
+
+// Part of an outpost, of an airfield's compound or of a public space: no line of an edit file takes it away.
+pub fn fixed(kind: u8) -> bool {
+    kind >= NUCLEAR && kind < LOT_KINDS
 }
 
 // The first two draws of town::grid_spec_of.

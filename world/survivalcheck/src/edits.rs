@@ -486,7 +486,7 @@ fn candidates(g: &mut Game, public: bool) -> Vec<HouseSpec> {
                 let mut list = Vec::new();
                 town::houses(&ctx, ccx + dx, ccy + dy, 0.0, &mut list);
                 for i in 0..list.len() {
-                    if list[i].0.civic != 0 && list[i].0.civic < sites::CONTROL {
+                    if !worldgen::civic::planned(list[i].0.civic) && !sites::of_sites(list[i].0.civic) {
                         out.push(list[i].0);
                     }
                 }

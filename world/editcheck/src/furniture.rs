@@ -9,7 +9,6 @@ use survival::loot::{self, Rolled};
 use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits, ALL_FURNITURE, FURNITURE};
 use worldgen::furnish::{self, floor_geo, stands_on, Piece, NIGHTSTAND, OF_SEED, PLACED, REMOVED, RUG, TABLE_LAMP};
-use worldgen::outposts::NUCLEAR;
 use worldgen::terrain::Ctx;
 use worldlib::airfield;
 use worldlib::chunk;
@@ -313,8 +312,8 @@ fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
             };
             houses += 1;
             codes[(s.civic as usize).min(15)] = true;
-            public += (s.civic != 0 && s.civic < NUCLEAR) as u32;
-            posts += (s.civic >= NUCLEAR && s.civic < sites::CONTROL) as u32;
+            public += (!worldgen::civic::planned(s.civic) && !worldgen::civic::fixed(s.civic)) as u32;
+            posts += (worldgen::civic::fixed(s.civic) && !sites::of_sites(s.civic)) as u32;
             towers += (s.civic == sites::CONTROL) as u32;
             hangars += (s.civic == sites::HANGAR) as u32;
             let all = slot.pieces.clone();
@@ -879,7 +878,7 @@ fn find(organic: bool, public: bool) -> Option<(HouseSpec, i32, i32)> {
                 town::houses(&ctx, 1 + dx, -2 + dy, 0.0, &mut list);
                 for i in 0..list.len() {
                     let s = list[i].0;
-                    if s.storeys < 2 || (s.civic != 0) != public || s.civic >= sites::CONTROL {
+                    if s.storeys < 2 || worldgen::civic::planned(s.civic) == public || sites::of_sites(s.civic) {
                         continue;
                     }
                     if let Some(slot) = indoor::furnished(&w, &s) {

@@ -32,6 +32,11 @@ pub const SHED: u8 = 13;
 pub const GATEHOUSE: u8 = 17; // (14 to 16 are worldgen's)
 pub const STORE: u8 = 18;
 
+// Is it one of the codes drawn here (or a public space between them, which is no building)? The codes of town lots are not.
+pub fn of_sites(civic: u8) -> bool {
+    civic >= CONTROL && civic < worldgen::civic::LOT_KINDS
+}
+
 const ROOF_UP: f64 = GROUND_UP; // the floors stand this much above the base, so the walls go up by as much: the top storey is as high as the others
 const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
 const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft

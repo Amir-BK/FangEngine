@@ -448,7 +448,7 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
         }
     }
-    if !h.rich || h.spec.civic >= crate::sites::CONTROL {
+    if !h.rich || crate::sites::of_sites(h.spec.civic) {
         return;
     }
     for n in 0..h.cuts.len() {

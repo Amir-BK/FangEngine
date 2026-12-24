@@ -550,7 +550,7 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
     let first = sc.plots.len();
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
-        if (!ctx.seed.civic || lot.civic < worldgen::outposts::NUCLEAR || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
+        if (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, PLOT_REACH) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }

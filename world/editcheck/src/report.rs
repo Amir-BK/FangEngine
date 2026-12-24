@@ -2,7 +2,6 @@
 
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::outposts::NUCLEAR;
 use worldgen::terrain::Ctx;
 use worldlib::airfield;
 use worldlib::cardrive::{HALF_LENGTH, HALF_WIDTH};
@@ -206,7 +205,7 @@ pub fn house_trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -
     let k = chunks.get(w, chunk_of(p.x), chunk_of(p.y));
     let (mut house, mut name) = (false, false);
     for o in chunks.list[k].houses.iter() {
-        if o.rooftop || !o.house || (o.civic < NUCLEAR && e.gone(edits::HOUSE, o.x, o.y)) {
+        if o.rooftop || !o.house || (!worldgen::civic::fixed(o.civic) && e.gone(edits::HOUSE, o.x, o.y)) {
             continue;
         }
         house = house || cross(&here, &Rect { x: o.x, y: o.y, ux: o.ux, uy: o.uy, hu: o.hu, hv: o.hv });
@@ -262,7 +261,7 @@ fn trouble(w: &mut World, chunks: &mut Chunks, e: &Edits, p: &Place) -> Vec<Stri
     }
     for o in c.houses.iter() {
         // (not in a house the file takes away, nor in what stood on its roof)
-        if o.rooftop || (o.house && o.civic < NUCLEAR && e.gone(edits::HOUSE, o.x, o.y)) {
+        if o.rooftop || (o.house && !worldgen::civic::fixed(o.civic) && e.gone(edits::HOUSE, o.x, o.y)) {
             continue;
         }
         let dx = p.x - o.x;

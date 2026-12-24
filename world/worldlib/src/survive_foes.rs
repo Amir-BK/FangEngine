@@ -684,7 +684,7 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
         let obs = &world.slots[i].obs;
         for k in 0..obs.len() {
             let o = &obs[k];
-            if o.kind == KIND_BOX && o.house && o.civic < crate::sites::CONTROL && o.own_cx == cx && o.own_cy == cy {
+            if o.kind == KIND_BOX && o.house && !crate::sites::of_sites(o.civic) && o.own_cx == cx && o.own_cy == cy {
                 out.push(spec_of(o));
             }
         }

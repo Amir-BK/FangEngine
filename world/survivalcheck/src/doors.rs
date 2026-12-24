@@ -14,7 +14,6 @@ use worldlib::chunk::build_with;
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
-use worldlib::sites::CONTROL;
 use worldlib::survive::EventKind;
 use worldlib::town::HouseSpec;
 
@@ -116,7 +115,7 @@ fn compare(g: &mut Game, tally: &mut (u32, u32, u32), open: bool) {
         for k in 0..g.world.slots[i].open.len() {
             let h = &g.world.slots[i].open[k];
             let spec = h.spec;
-            if spec.civic >= CONTROL {
+            if worldlib::sites::of_sites(spec.civic) {
                 continue; // sites.rs here
             }
             tally.0 += 1;

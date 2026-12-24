@@ -9,7 +9,6 @@ use worldgen::furnish::{Piece, REMOVED};
 use worldgen::hash::{hash2, Seed};
 use worldgen::houseplan::HousePlan;
 use worldgen::organic::{band_of, OLot, PAVED, STREET};
-use worldgen::outposts::NUCLEAR;
 use worldgen::rng::MixRng;
 use worldgen::roads::{dir_x, dir_y, Lot, KERB_W, OMT, ROAD_HALF, ROAD_HW, SETBACK, WN};
 use worldgen::terrain::Ctx;
@@ -297,7 +296,7 @@ impl HouseSpec {
     // width from one end of a small house and a twelfth beside the middle of a wide one; which side is the lot's own draw, and the plan is
     // mirrored to it (housewalk::make_plan). So the closed house, its path and its gate know the door without a plan.
     pub fn door(&self) -> f64 {
-        if self.civic != 0 {
+        if !worldgen::civic::planned(self.civic) {
             if self.civic == sites::SHED {
                 return sites::SHED_MID;
             }
@@ -464,7 +463,7 @@ pub fn house_gone(edits: &Edits, s: &HouseSpec) -> bool {
     if worldgen::civic::park(s.civic) {
         return true;
     }
-    if edits.removals.len() == 0 || s.civic >= NUCLEAR {
+    if edits.removals.len() == 0 || worldgen::civic::fixed(s.civic) {
         return false;
     }
     let (x, y) = house_centre(s);
