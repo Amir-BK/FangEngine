@@ -137,7 +137,9 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
 const vec3 BELOW = vec3(0.10, 0.10, 0.09);
 
 void main() {
+#ifdef SAMPLE_MASK
     gl_SampleMask[0] = -1;
+#endif
     vec3 n = normalize(v_normal);
     vec3 l = pc.light_ambient.xyz;
     vec3 pos = v_rel + pc.cam_fog_end.xyz;
@@ -280,7 +282,9 @@ void main() {
         float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
         float tone;
         float stray = sk_stones(w.xz + 0.91, 16.0, 191, 0.30 * (1.0 - t), foot, tone);
+#ifdef SAMPLE_MASK
         gl_SampleMask[0] = sk_mask(max(cover, stray));
+#endif
     } else if (mat == GROUND || mat == VERGE) {
         if (mat == VERGE) {
             // (nearly as flat ground: the two slopes that meet at a corner would otherwise light as a pit)
@@ -320,7 +324,9 @@ void main() {
         } else {
             float cover;
             col = sk_loose(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, v_normal.z, kind, foot, spec, gloss, cover);
+#ifdef SAMPLE_MASK
             gl_SampleMask[0] = sk_mask(cover);
+#endif
             // (lit nearly as flat ground, and as soft as it in the rain)
             n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
             mat = VERGE;
@@ -374,7 +380,9 @@ void main() {
         mirror = 0.24 + 0.66 * pow(1.0 - max(dot(-view, n), 0.0), 3.0);
         spec = 1.4;
         gloss = 260.0;
+#ifdef SAMPLE_MASK
         gl_SampleMask[0] = 0x77; // three in four at 4 and at 8 samples
+#endif
     } else if (mat == FOLIAGE) {
         vec2 q = vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y);
         float a = lk_noise(q, 4.0);
@@ -483,11 +491,13 @@ void main() {
 #endif
     float nl = dot(n, l);
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
+    float cshade = -1.0;
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * lk_cloud_shade(w, l);
+        cshade = lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * cshade;
 #ifdef LK_TIME
-        sun = nt_sun(sun, w, l, indoor);
+        sun = nt_sun(sun, cshade, indoor);
 #endif
     }
     vec3 light = lk_sun(l);
@@ -508,7 +518,10 @@ void main() {
     }
     if (through > 0.0) {
         float back = max(dot(view, l), 0.0);
-        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * lk_cloud_shade(w, l));
+        if (cshade < 0.0) {
+            cshade = lk_cloud_shade(w, l);
+        }
+        lit += light * col * vec3(1.1, 1.15, 0.45) * (through * back * back * back * cshade);
     }
     if (spec > 0.0 && sun > 0.0) {
         vec3 h = normalize(l - view);
@@ -519,10 +532,7 @@ void main() {
     float shine = mat >= CARPAINT && mat <= TAILLAMP ? 0.0 : smoothstep(0.35, 1.2, glint);
 #ifdef LK_TIME
     float glow;
-    lit = nt_surface(lit, col, v_color, n, pos, w, mat, indoor, shines, glow);
-    if (wet > 0.0 && day.horizon.w > 0.0) {
-        lit += wet * wx_lamps(pos, n, view, mix(36.0, 120.0, wet));
-    }
+    lit = nt_surface(lit, col, v_color, n, pos, w, view, wet, mix(36.0, 120.0, wet), mat, indoor, shines, glow);
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
     // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
@@ -532,7 +542,10 @@ void main() {
         if (pc.cam_fog_end.y > LK_SEA_Y) {
             hazed *= (LK_SEA_Y - pc.cam_fog_end.y) / min(v_rel.y, -1.0e-4);
         }
-        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * lk_cloud_shade(w, l)) + lk_ambient(vec3(0.0, 1.0, 0.0));
+        if (cshade < 0.0) {
+            cshade = lk_cloud_shade(w, l);
+        }
+        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * cshade) + lk_ambient(vec3(0.0, 1.0, 0.0));
         lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
     }
     out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);

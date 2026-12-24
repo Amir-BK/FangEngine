@@ -10,7 +10,7 @@ use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::Input;
 use fang::math::{cos, exp2, log2, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_LAMPS};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_STARS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
 use worldlib::survive_fire;
@@ -18,6 +18,7 @@ use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::shapes::quad_pts;
 
+use crate::heavens;
 use crate::weather::Air;
 
 const RISE: f32 = 5.75; // the sun comes up and goes down, hours
@@ -48,6 +49,7 @@ const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
 const DARK_MOON: f32 = 0.62;
 const DARK_SKY: f32 = 0.66;
 const DARK_AIR: f32 = 0.78;
+const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: with less there is nothing to see beyond the torch
 const GREY_SUN: f32 = 0.34; // of the sun's light, of the sky and of the light in the air, by day in survival
 const GREY_SKY: f32 = 0.62;
 const GREY_AIR: f32 = 0.86;
@@ -130,21 +132,15 @@ fn sun_at(hours: f32) -> (f32, f32) {
     }
 }
 
-// The moon: up from six in the evening to half past six in the morning, highest after midnight.
-fn moon_at(hours: f32) -> (f32, f32) {
-    let q = ((hours - 18.0 + 24.0) % 24.0) / 12.5;
-    if q <= 1.0 {
-        (100.0 + 160.0 * q, 44.0 * sin(PI * q))
-    } else {
-        let p = (q - 1.0) / (24.0 / 12.5 - 1.0);
-        (260.0 + 200.0 * p, -30.0 * sin(PI * p))
-    }
+// The moon goes the sun's way, `behind` hours after it (heavens.rs): a full one is highest at midnight.
+fn moon_at(hours: f32, behind: f32) -> (f32, f32) {
+    sun_at((hours - behind + 48.0) % 24.0)
 }
 
 // Where the light that casts the shadows comes from, at an hour taken in steps.
-fn light_direction(hours: f32) -> Vec3 {
+fn light_direction(hours: f32, behind: f32) -> Vec3 {
     let h = ((hours * DIR_STEPS).floor() + 0.5) / DIR_STEPS;
-    let (az, el) = if h >= MOON_FROM && h < MOON_TO { sun_at(h) } else { moon_at(h) };
+    let (az, el) = if h >= MOON_FROM && h < MOON_TO { sun_at(h) } else { moon_at(h, (behind * DIR_STEPS).floor() / DIR_STEPS) };
     direction(az, el.max(LOW_LIGHT))
 }
 
@@ -217,6 +213,8 @@ pub struct Daylight {
     pub on: bool, // a time is set
     pub air: Option<Air>, // what the weather does to the light (weather.rs)
     hours: f32,
+    days: f32,   // midnights gone by
+    first: f32,  // the moon's phase at the start
     rate: f32, // hours a second of game time (FANG_DAY)
     prev_key: bool,
     label: f32, // seconds the time is still shown
@@ -265,6 +263,8 @@ impl Daylight {
             on: false,
             air: None,
             hours: 12.0,
+            days: 0.0,
+            first: heavens::first_phase(),
             rate: 0.0,
             prev_key: false,
             label: 0.0,
@@ -324,8 +324,9 @@ impl Daylight {
     }
 
     // The hour is kept elsewhere (survival's clock): the light takes it, every frame.
-    pub fn follow(&mut self, hour: f32) {
+    pub fn follow(&mut self, hour: f32, day: u32) {
         self.hours = hour;
+        self.days = day.max(1) as f32 - 1.0;
         self.on = true;
     }
 
@@ -337,28 +338,55 @@ impl Daylight {
         if input.period() && !self.prev_key {
             self.on = true;
             let step = if input.thrust() { 23.0 } else { 1.0 };
-            self.hours = (self.hours + step) % 24.0;
+            self.hours += step;
+            if input.thrust() {
+                self.days = (self.days - 1.0).max(0.0); // back by an hour is on by 23 and a day less
+            }
             self.label = LABEL_SECONDS + input.dt;
         }
         self.prev_key = input.period();
         if self.on {
-            self.hours = (self.hours + self.rate * input.dt) % 24.0;
+            self.hours += self.rate * input.dt;
+        }
+        while self.hours >= 24.0 {
+            self.hours -= 24.0;
+            self.days += 1.0;
         }
         self.label = (self.label - input.dt).max(0.0);
     }
 
+    fn moon(&self, h: f32) -> heavens::Moon {
+        heavens::moon(self.first, self.days + h / 24.0)
+    }
+
     // The light of an hour in the weather of now.
-    fn light(&self, h: f32) -> Row {
+    // `least`: at night at least so much of a full moon's light is there, whatever its phase.
+    fn light(&self, h: f32, least: f32) -> Row {
         let mut k = row(h);
+        let moon = self.moon(h);
+        if h < MOON_FROM || h >= MOON_TO {
+            // KEYS has the light of a full moon, high up: a thin or a low one gives less, and without one the stars' light is left
+            let up = (moon.light * smooth(1.0, 14.0, moon_at(h, moon.behind).1)).max(least);
+            for c in 0..3 {
+                k[1 + c] *= up;
+                let less = 1.0 - 0.34 * (1.0 - up) * k[24];
+                k[5 + c] *= less;
+                k[8 + c] *= less;
+                k[14 + c] *= less;
+                k[17 + c] *= less;
+                k[20 + c] *= less;
+            }
+            k[4] *= smooth(0.0, 0.25, up);
+        }
         if let Some(a) = &self.air {
-            a.tint(&mut k, light_direction(h).y);
+            a.tint(&mut k, light_direction(h, moon.behind).y);
         }
         k
     }
 
     // How far the lamps are on, 0 to 1 (a driven car's head lamps with them): 0 while no time of day is set. For the dashboard.
     pub fn lamps_on(&self) -> f32 {
-        if self.on { self.light(self.hours)[26] } else { 0.0 }
+        if self.on { self.light(self.hours, 0.0)[26] } else { 0.0 }
     }
 
     // The time on the screen for a few seconds after a step (only with the look).
@@ -382,7 +410,7 @@ impl Daylight {
             return gpu.look_day(None);
         }
         let h = self.hours;
-        let mut k = self.light(h);
+        let mut k = self.light(h, if game.survival.is_some() { DARK_LEAST } else { 0.0 });
         let clear = match &self.air {
             Some(a) => a.disc(),
             None => 1.0,
@@ -413,7 +441,8 @@ impl Daylight {
             k[4] *= 1.0 - 0.45 * day;
         }
         let (saz, sel) = sun_at(h);
-        let (maz, mel) = moon_at(h);
+        let phase = self.moon(h);
+        let (maz, mel) = moon_at(h, phase.behind);
         let sun = direction(saz, sel);
         let moon = direction(maz, mel);
         if let Some(s) = &game.survival {
@@ -435,7 +464,7 @@ impl Daylight {
             k[8], k[9], k[10], street,
             k[11], k[12], k[13], windows,
             k[14], k[15], k[16], smooth(-2.0, 1.0, sel) * clear,
-            k[17], k[18], k[19], smooth(2.0, 9.0, mel) * night * clear,
+            k[17], k[18], k[19], smooth(-1.0, 4.0, mel) * clear,
             k[20], k[21], k[22], 0.0,
         ];
         for i in 0..head.len() {
@@ -456,6 +485,21 @@ impl Daylight {
             let w = a.block(camera_at.y);
             for i in 0..8 {
                 self.block[44 + i] = w[i];
+            }
+        }
+        self.block[46] = camera_at.y; // the air thins with the height, weather or not
+        let turned = heavens::turn(h, self.days);
+        let o = DAY_HEAVEN * 4;
+        self.block[o] = phase.toward;
+        self.block[o + 1] = phase.light;
+        self.block[o + 2] = cos(turned);
+        self.block[o + 3] = sin(turned);
+        if stars > 0.0 {
+            for i in 0..DAY_STARS {
+                let s = heavens::star(i, turned);
+                for c in 0..4 {
+                    self.block[o + 4 + i * 4 + c] = s[c];
+                }
             }
         }
         if let Some(s) = &game.survival {
@@ -505,7 +549,7 @@ impl Daylight {
             self.flash(game, camera_at, night, count);
         }
 
-        env.light_dir = light_direction(h);
+        env.light_dir = light_direction(h, phase.behind);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
         if game.survival.is_some() {
             // mist: thick at night and in the first hours of the morning, thinner by day
@@ -547,7 +591,7 @@ impl Daylight {
         point(&mut self.extra, foot, to * (1.0 / far), 0.075f32.max(far * 0.0105) * lick, Color::rgb(255, 44, 24));
         point(&mut self.extra, foot - to * (0.02 / far), to * (1.0 / far), 0.035f32.max(far * 0.005) * lick, Color::rgb(255, 114, 70));
         let o = (DAY_HEAD + n) * 4;
-        if night < 0.1 || o + 3 >= self.block.len() {
+        if night < 0.1 || n >= DAY_LAMPS {
             return n;
         }
         self.block[o] = foot.x;
@@ -640,7 +684,7 @@ impl Daylight {
     // The light of a fire as lamp `n` (6 and its strength: night_scene.glsl). Returns the next free lamp.
     fn glow(&mut self, n: usize, at: Vec3, much: f32) -> usize {
         let o = (DAY_HEAD + n) * 4;
-        if o + 3 >= self.block.len() || much <= 0.0 {
+        if n >= DAY_LAMPS || much <= 0.0 {
             return n;
         }
         self.block[o] = at.x;
@@ -666,7 +710,7 @@ impl Daylight {
         let col = if red { Color::rgb(255, 40, 30) } else { Color::rgb(50, 90, 255) };
         point(&mut self.extra, at - to * (0.4 / far), to * (1.0 / far), 0.055, col);
         let o = (DAY_HEAD + n) * 4;
-        if night > 0.1 && o + 3 < self.block.len() {
+        if night > 0.1 && n < DAY_LAMPS {
             // it sweeps the street round the car at night
             self.block[o] = at.x;
             self.block[o + 1] = at.y + 0.3;

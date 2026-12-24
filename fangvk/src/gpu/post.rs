@@ -68,6 +68,8 @@ pub struct Post {
     ao: bool,
     bloom: bool,
     grade: bool,
+    ao_ready: bool,
+    bloom_ready: bool,
     image: [u64; IMAGES],
     mem: [u64; IMAGES],
     view: [u64; IMAGES],
@@ -100,6 +102,8 @@ impl Post {
             ao: false,
             bloom: false,
             grade: false,
+            ao_ready: false,
+            bloom_ready: false,
             image: [0u64; IMAGES],
             mem: [0u64; IMAGES],
             view: [0u64; IMAGES],
@@ -515,7 +519,7 @@ impl Gpu {
         infos[P_TEXT].p_color_blend_state = &blend_over;
         let mut pipes: [u64; PIPES] = [0u64; PIPES];
         // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for all of them
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, PIPES as u32, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made some of them, so keep whatever handles there are
         self.post.pipes = pipes;
         vk("vkCreateGraphicsPipelines", r)
@@ -586,6 +590,8 @@ impl Gpu {
         self.post_bind(S_COMPOSE, 1, near, v[AO_A], read);
         self.post_bind(S_COMPOSE, 2, near, v[DIST], read);
         self.post_bind(S_COMPOSE, 3, linear, v[GLOW_A], read);
+        self.post.ao_ready = false;
+        self.post.bloom_ready = false;
         Ok(())
     }
 
@@ -739,19 +745,25 @@ impl Gpu {
         unsafe { vkCmdEndRenderPass(self.cmd) };
         self.post_barriers();
         let ao = self.post.ao;
-        self.post_step(DIST, ao, P_DIST, S_DEPTH, [0.0; 4]);
-        self.post_step(AO_A, ao, P_AO, S_AO, [0.0; 4]);
-        self.post_step(AO_B, ao, P_BLUR, S_BLUR_X, [1.0, 0.0, 0.0, 0.0]);
-        self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
+        if ao || !self.post.ao_ready {
+            self.post_step(DIST, ao, P_DIST, S_DEPTH, [0.0; 4]);
+            self.post_step(AO_A, ao, P_AO, S_AO, [0.0; 4]);
+            self.post_step(AO_B, ao, P_BLUR, S_BLUR_X, [1.0, 0.0, 0.0, 0.0]);
+            self.post_step(AO_A, ao, P_BLUR, S_BLUR_Y, [0.0, 1.0, 0.0, 0.0]);
+            self.post.ao_ready = true;
+        }
         let bloom = self.post.bloom;
-        let (qw, qh) = self.post.size[GLOW_A];
-        let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
-        let spread = ((self.height as f32) / 720.0).max(1.0);
-        self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [0.0, 0.0, tx, ty]);
-        for k in 0..2 {
-            let step = if k == 0 { spread } else { spread * 2.2 };
-            self.post_step(GLOW_B, bloom, P_BLOOM, S_BLOOM_X, [tx * step, 0.0, tx, ty]);
-            self.post_step(GLOW_A, bloom, P_BLOOM, S_BLOOM_Y, [0.0, ty * step, tx, ty]);
+        if bloom || !self.post.bloom_ready {
+            let (qw, qh) = self.post.size[GLOW_A];
+            let (tx, ty) = (1.0 / (qw as f32), 1.0 / (qh as f32));
+            let spread = ((self.height as f32) / 720.0).max(1.0);
+            self.post_step(GLOW_A, bloom, P_BRIGHT, S_BRIGHT, [0.0, 0.0, tx, ty]);
+            for k in 0..2 {
+                let step = if k == 0 { spread } else { spread * 2.2 };
+                self.post_step(GLOW_B, bloom, P_BLOOM, S_BLOOM_X, [tx * step, 0.0, tx, ty]);
+                self.post_step(GLOW_A, bloom, P_BLOOM, S_BLOOM_Y, [0.0, ty * step, tx, ty]);
+            }
+            self.post.bloom_ready = true;
         }
         let flags = [if ao { 1.0 } else { 0.0 }, if bloom { 1.0 } else { 0.0 }, if self.post.grade { 1.0 } else { 0.0 }, 0.0];
         let (pass, fb, w, h) = (self.post.pass_final, self.post.final_fb, self.width, self.height);
