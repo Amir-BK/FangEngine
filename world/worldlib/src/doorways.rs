@@ -97,7 +97,7 @@ impl Seeker {
                         let m = to_world(&h.spec, ma, mf);
                         let to_near = if gap < 1.0 { 1.0 } else { self.facing(q.0 - px, q.1 - py, gap) }; // in the doorway: whichever way
                         let to_mid = self.facing(m.0 - px, m.1 - py, whole.max(1.0));
-                        let s = match crate::survive_loot::score_of(gap, to_near.max(to_mid)) {
+                        let s = match crate::shelves::score_of(gap, to_near.max(to_mid)) {
                             Some(s) => s,
                             None => continue,
                         };

@@ -13,8 +13,9 @@ use worldlib::fingerprint::Mix;
 use worldlib::game::SEEDS;
 use worldlib::housewalk::{self, to_world};
 use worldlib::obstacle::Obstacle;
+use worldlib::shelves::Thing;
 use worldlib::spots::Bounds;
-use worldlib::survive_loot::{self, Thing};
+use worldlib::survive_loot;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 

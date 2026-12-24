@@ -7,7 +7,7 @@ use survival::senses::Mind;
 
 use crate::character::Character;
 use crate::doors::{hole, DoorAt};
-use crate::doorways::{self, stands_in, DoorUse, Seeker, BODY};
+use crate::doorways::{self, stands_in, DoorUse, BODY};
 use crate::housewalk::{to_local, to_world};
 use crate::survive::{EventKind, Survival};
 use crate::survive_foes::wall_radius;
@@ -42,8 +42,7 @@ impl Survival {
     // The door E would work, if none of its score is better than `best` (less is better, as in survive_loot.rs).
     pub fn find_door(&mut self, world: &World, best: f64) -> Option<DoorUse> {
         let struck = if self.door_told > 0.0 { Some(self.door_at) } else { None };
-        let who = Seeker { x: self.player.x, y: self.player.y, z: self.player.z, gaze: self.gaze, yaw: self.player.yaw, struck: struck };
-        let mut found = who.find(world, best, &mut self.scratch);
+        let mut found = self.seeker(struck).find(world, best, &mut self.scratch);
         if let Some(u) = found.as_mut() {
             u.own = u.open && self.in_door(world, u.at);
             u.occupied = u.own || (u.open && self.occupied(world, u.at));

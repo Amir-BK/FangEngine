@@ -338,7 +338,7 @@ impl Survival {
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
-            loot: Loot::new(),
+            loot: Loot::new(seed),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             barring: None,
