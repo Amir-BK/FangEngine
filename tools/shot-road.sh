@@ -8,4 +8,4 @@ cd "$(dirname "$0")/.."
 n=$1; h=$5; p=$8
 at=$(awk -v x="$2" -v y="$3" -v g="$4" -v h="$5" -v b="$6" -v u="$7" 'BEGIN { r = h * 3.14159265 / 180; printf "%.0f %.0f %.0f", x - sin(r) * b, y + cos(r) * b, g + u }')
 shift 8
-exec bash tools/shot.sh "$n" $at "$h" "$p" FANG_ISLAND=1 FANG_ROADS=1 FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 "$@"
+exec bash tools/shot.sh "$n" $at "$h" "$p" FANG_ISLAND=1 "$@"

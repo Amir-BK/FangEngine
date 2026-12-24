@@ -163,10 +163,23 @@ fn env_is_one(name: &str) -> bool {
     }
 }
 
-fn env_is_zero(name: &str) -> bool {
-    match std::env::var(name) {
-        Ok(v) => v.trim() == "0",
-        Err(_) => false,
+// What the full game has, on unless its switch is 0. No way to play sets these: they are for checks, which look at one thing at a time, and
+// FANG_PLAIN=1 turns off all that are not set to 1: the small plain world the first pictures were made of. A tape has all of them (tape.rs).
+pub const FULL: [&str; 9] = ["FANG_CARS", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
+
+// Is this one of FULL on? `before`: what it was without its switch when they were off by default. A tape of that time does not have it.
+pub fn full(name: &str, before: bool) -> bool {
+    if let Ok(v) = std::env::var(name) {
+        if let Some(on) = parse_bool(&v) {
+            return on;
+        }
+    }
+    if env_is_one("FANG_PLAIN") {
+        false
+    } else if std::env::var("FANG_TAPE_PLAY").is_ok() {
+        before
+    } else {
+        true
     }
 }
 
@@ -266,6 +279,8 @@ impl Settings {
         }
         s.file = s.lines();
         s.from_launcher = true;
+        s.look = full("FANG_VK_LOOK", true);
+        s.far_terrain = full("FANG_VK_FAR", true);
         s.apply_env_overrides(false);
         s.start = s.lines();
         s
@@ -283,7 +298,7 @@ impl Settings {
     }
 
     pub fn for_window(width: i32, height: i32, explicit_size: bool, interactive: bool) -> Settings {
-        let far = env_is_one("FANG_VK_FAR");
+        let far = full("FANG_VK_FAR", false);
         let mut s = Settings {
             mode: GameMode::Sandbox,
             width: if explicit_size { width } else { 0 },
@@ -295,14 +310,14 @@ impl Settings {
             volume: 100,
             sensitivity: 100,
             view_distance: if far { 24 } else { 8 },
-            look: env_is_one("FANG_VK_LOOK"),
-            clouds: env_is_one("FANG_VK_CLOUDS"),
-            ao: !env_is_zero("FANG_VK_AO"),
-            bloom: !env_is_zero("FANG_VK_BLOOM"),
-            grade: !env_is_zero("FANG_VK_GRADE"),
+            look: full("FANG_VK_LOOK", false),
+            clouds: full("FANG_VK_CLOUDS", false),
+            ao: true,
+            bloom: true,
+            grade: true,
             far_terrain: far,
             old_organic: false,
-            dash: !env_is_zero("FANG_VK_DASH"),
+            dash: true,
             debug_hud: false,
             time_preset: 0,
             from_launcher: false,
@@ -350,11 +365,6 @@ impl Settings {
                 }
             }
         }
-        if let Ok(v) = std::env::var("FANG_VK_FULLSCREEN") {
-            if let Some(b) = parse_bool(&v) {
-                self.fullscreen = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_VSYNC") {
             if let Some(b) = parse_bool(&v) {
                 self.vsync = b;
@@ -387,39 +397,9 @@ impl Settings {
                 self.view_distance = n.max(world::R_MIN).min(world::R_LIMIT);
             }
         }
-        if let Ok(v) = std::env::var("FANG_VK_LOOK") {
-            if let Some(b) = parse_bool(&v) {
-                self.look = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_CLOUDS") {
             if let Some(b) = parse_bool(&v) {
                 self.clouds = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_AO") {
-            if let Some(b) = parse_bool(&v) {
-                self.ao = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_BLOOM") {
-            if let Some(b) = parse_bool(&v) {
-                self.bloom = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_GRADE") {
-            if let Some(b) = parse_bool(&v) {
-                self.grade = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_FAR") {
-            if let Some(b) = parse_bool(&v) {
-                self.far_terrain = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_DASH") {
-            if let Some(b) = parse_bool(&v) {
-                self.dash = b;
             }
         }
     }
@@ -433,13 +413,18 @@ impl Settings {
             }
         };
         self.online.load(path);
+        // rows of the menu once: a file may still turn them off, which nobody could undo now
+        let (look, far) = (self.look, self.far_terrain);
         self.read(&text);
+        self.look = look;
+        self.far_terrain = far;
         true
     }
 
     // All of them in one line, for a tape (tape.rs); read() takes it.
     pub fn line(&self) -> String {
-        format!("launcher={};{}", if self.from_launcher { 1 } else { 0 }, self.text().replace("\n", ";"))
+        let one = |on: bool| if on { 1 } else { 0 };
+        format!("launcher={};look={};far_terrain={};{}", one(self.from_launcher), one(self.look), one(self.far_terrain), self.text().replace("\n", ";"))
     }
 
     // Lines, or a line with semicolons between them.
@@ -592,12 +577,10 @@ impl Settings {
             format!("volume={}", self.volume),
             format!("sensitivity={}", self.sensitivity),
             format!("view_distance={}", self.view_distance),
-            format!("look={}", if self.look { 1 } else { 0 }),
             format!("clouds={}", if self.clouds { 1 } else { 0 }),
             format!("ao={}", if self.ao { 1 } else { 0 }),
             format!("bloom={}", if self.bloom { 1 } else { 0 }),
             format!("grade={}", if self.grade { 1 } else { 0 }),
-            format!("far_terrain={}", if self.far_terrain { 1 } else { 0 }),
             format!("dash={}", if self.dash { 1 } else { 0 }),
             format!("debug_hud={}", if self.debug_hud { 1 } else { 0 }),
             format!("time_preset={}", self.time_preset),

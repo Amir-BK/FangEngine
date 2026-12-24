@@ -55,7 +55,7 @@ run() {
   local n=$1 script=$2 camera=$3; shift 3
   node bridge/snapshot.mjs --script $D/$script.json --every $AT --out $D/$n.png -- wsl -d rattle -u root -e env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-    FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_ORGANIC=0 FANG_VK_SIZE=1280x720 FANG_VK_START=$camera \
+    FANG_PLAIN=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES_KM=6 FANG_VK_PREFILL=$FILL FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_ORGANIC=0 FANG_VK_SIZE=1280x720 FANG_VK_START=$camera \
     "$@" "$W/build/worldvk-rustc" > $D/$n.log 2>&1
 }
 echo "[[$FRAMES,0]]" > $D/script.json

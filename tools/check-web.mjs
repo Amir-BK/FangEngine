@@ -14,7 +14,7 @@ if (process.argv.includes('--help')) {
   console.log(readFileSync('tools/check-web.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
   process.exit(0);
 }
-const FAR = 'FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1';
+const FAR = 'FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1';
 const VIEWS = {
   plain: 'FANG_VK_HUD=0',
   look: 'FANG_VK_LOOK=1',
@@ -33,7 +33,7 @@ const VIEWS = {
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
 };
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
-const COMMON = `FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
+const COMMON = `FANG_PLAIN=1 FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
 const MAX_MEAN = 0.3; // of 255, the largest of the three channels, over the picture
 const MAX_FAR_OFF = 0.1; // percent of the pixels that are more than 40 off
 

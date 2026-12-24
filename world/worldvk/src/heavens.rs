@@ -1,10 +1,10 @@
 // heavens - what stands in the night sky (docs/design/sky.md): the brightest stars at their places, how the sky has turned at an hour, and the moon
-// with its phase. All of it is a function of the hour and the days gone by; no rule of the world reads it. FANG_MOON=0..1 is the phase at the start.
+// with its phase. All of it is a function of the hour and the days gone by; no rule of the world reads it.
 
 use fang::math::{cos, sin, PI};
 
 pub const MONTH: f32 = 8.0; // days of the game from one new moon to the next, so that every night differs from the last
-const FIRST: f32 = 0.40; // the phase at midnight before the first day: a moon short of full on the first night
+pub const FIRST: f32 = 0.40; // the phase at midnight before the first day: a moon short of full on the first night
 const NIGHTFALL: f32 = 19.0; // the stars' hour angle at midnight, hours: summer, with the Milky Way overhead
 
 const RED: f32 = 2.0; // added to a star's brightness (night.glsl)
@@ -60,20 +60,6 @@ pub struct Moon {
     pub toward: f32, // how much its lit side faces us: -1 new, 1 full
     pub light: f32,  // how bright it is, 0 to 1
     pub behind: f32, // hours that it comes after the sun
-}
-
-// The phase at the start: FANG_MOON, else the usual.
-pub fn first_phase() -> f32 {
-    match std::env::var("FANG_MOON") {
-        Ok(v) => match v.trim().parse::<f32>() {
-            Ok(p) if p >= 0.0 && p <= 1.0 => p,
-            _ => {
-                eprintln!("worldvk: ignoring FANG_MOON={} (want 0 to 1: 0 new, 0.5 full)", v);
-                FIRST
-            }
-        },
-        Err(_) => FIRST,
-    }
 }
 
 // The moon `days` after the start (with the hour as a part of a day).

@@ -17,7 +17,7 @@ cp build/worldvk.exe $D/worldvk.exe || exit 1
 rc=0
 # NAME PROGRAM FANG_PAD: runs 120 frames and leaves the summary's input line in $line
 run() {
-    out=$(FANG_PAD=$3 FANG_VK_HEADLESS=1 FANG_VK_FRAMES=120 FANG_VK_SOUND=0 timeout 60 $2 --window 2>&1); code=$?
+    out=$(FANG_PLAIN=1 FANG_PAD=$3 FANG_VK_HEADLESS=1 FANG_VK_FRAMES=120 FANG_VK_SOUND=0 timeout 60 $2 --window 2>&1); code=$?
     line=$(echo "$out" | grep -aoE 'input:.*' | tail -1)
     [ $code = 0 ] || { echo "FAIL win-pad $1: exit $code"; echo "$out" | tail -5; rc=1; }
 }
@@ -30,7 +30,7 @@ dx=$(echo "$line" | sed -nE 's/.*travel dx ([-0-9]+) .*/\1/p')
 run hidden $D/worldvk.exe ""
 echo "$line" | grep -q 'keys seen 0x0 .* dx 0 dy 0 '; say $? "a hidden run leaves the pad alone"
 # up from the launcher's first row is its last, Quit
-out=$(FANG_PAD=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS=$D/settings.txt FANG_VK_FRAMES=600 timeout 60 $D/worldvk.exe --launcher 2>&1)
+out=$(FANG_PLAIN=1 FANG_PAD=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS=$D/settings.txt FANG_VK_FRAMES=600 timeout 60 $D/worldvk.exe --launcher 2>&1)
 line=$(echo "$out" | grep -a 'worldvk: menu:' | tr '\n' ';')
 echo "$line" | grep -qi 'quit'; say $? "the pad works the launcher"
 run system ./build/worldvk.exe 1

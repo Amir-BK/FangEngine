@@ -13,9 +13,9 @@ if (process.argv.includes('--help')) {
 }
 const [WIDTH, HEIGHT] = [1280, 720];
 const CENTRE = [640, 300]; // away from every button
-const BUTTON = [640, 496]; // where "launch game" of the launcher (y 471 to 503) and "return to launcher" of the menu (489 to 521) lie one over the other
-const QUIT = [640, 533]; // of both (508 to 540, 526 to 558)
-const NEXT_MODE = [947, 265], NEXT_TIME = [885, 450]; // the arrows to the right in the launcher
+const LAUNCH = [640, 468], QUIT = [640, 505]; // in the launcher (y 452 to 484, 489 to 521)
+const BACK = [640, 505], QUIT_GAME = [640, 542]; // "return to launcher" and "quit" of the menu in the game (y 489 to 521, 526 to 558)
+const NEXT_MODE = [947, 283], NEXT_TIME = [885, 431]; // the arrows to the right in the launcher
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +76,7 @@ try {
 
   await click(NEXT_TIME);
   await click(NEXT_TIME);
-  await click(BUTTON);
+  await click(LAUNCH);
   await ready();
   const first = await state();
   check('launch: a survival session, no errors', since('session open mode=survival') && first.errors.length === 0, first);
@@ -116,11 +116,11 @@ try {
       await key('Tab');
     }
     await sleep(300);
-    await click(BUTTON);
+    await click(BACK);
     await ready();
     const launcher = (await state()).objects;
     const back = since('return to launcher') && since('launcher open') && !since('launched');
-    await click(BUTTON);
+    await click(LAUNCH);
     await ready();
     s = await state();
     counts.push([back, since('session open'), launcher, s.objects, s.errors.length]);
@@ -130,19 +130,19 @@ try {
 
   mark = page.log.length;
   await key('Escape');
-  await click(QUIT);
+  await click(QUIT_GAME);
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
   for (const [clicks, mode] of [[1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
     mark = page.log.length;
     for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
-    await click(BUTTON);
+    await click(LAUNCH);
     await ready();
     s = await state();
     check(`mode ${mode}`, since(`session open mode=${mode}`) && s.errors.length === 0 && !s.over, s);
     await key('Escape');
-    await click(BUTTON);
+    await click(BACK);
     await ready();
   }
 

@@ -1,6 +1,6 @@
 // tourscript - prints the ground tour's input script (tour.json), steering worldlib's Game as worldvk runs it: car, drive, house, out.
 // usage: tourscript [WIDTH] > tour.json   (replay at frame width WIDTH, default 1920: mouse turns depend on it; --dt 60 --warm 900)
-// env: FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_VIEW=24 FANG_VK_START=1616175,-279557,300,268,-5
+// env: FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1 FANG_VK_VIEW=24 FANG_VK_START=1616175,-279557,300,268,-5
 
 use fang::host::{Input, KEY_C, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, Vec3};

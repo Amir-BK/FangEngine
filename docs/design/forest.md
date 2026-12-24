@@ -23,7 +23,7 @@ drawn narrower, since they stand for needles.
 **The chunks' trees and the stand-ins give way to each other.** Each tree does so at its own distance from the camera, over the last 22% of the view (at
 most 140 m): the stand-in grows inside the crown first, then the leaves, the bark and the shadow go. Where the ring lies follows the nearest
 chunk that is missing (`trees.rs`: `Edge`), at once when it comes nearer and slowly when it moves out.
-**The first stand-in is the tree itself.** From the chunks out to 1.5 km (`FANG_VK_LEAF_KM`, at most 2.3; 0 for none) `farforest::build_woods` lists the
+**The first stand-in is the tree itself.** From the chunks out to 1.5 km `farforest::build_woods` lists the
 very trees the chunks will have there, and `groves.rs` (`draw_beyond`) draws them with the same leaves, so the chunks' edge, which comes as near
 as 440 m in fast flight, shows as little as it can. They throw shadows into the two widest maps (`cast_beyond`, to 990 m), on each other and on the far ground
 (`far.frag`: `near_shadow`); leaves beyond the maps get the share of the sun that a crown gets on average. The smooth shape takes over between
@@ -90,7 +90,7 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
   the map moves meanwhile.
 - **Light** (`look.frag`, material `CROWN`, which `grove.vert` gives the leaves): light falls through leaves and from one to the next, so
   the shaded side and the underside of a crown are deep green, not black.
-- `FANG_VK_FOREST_LEAVES=k` keeps k times as many blades at every distance. `FANG_VK_TIMING=1` prints what the lists cost and hold.
+- `FANG_VK_TIMING=1` prints what the lists cost and hold.
 
 **Cost** (the native Windows program, RTX 5080, 1920x1080, 4x MSAA, 24 chunks, hidden, three 4 s runs each, other programs using the GPU at the
 same time): in a forest 6.3 ms a frame without it and 10.5 with it, above one 7.2 and 10.6, on a wooded hillside 6.5 and 10.2. The lists

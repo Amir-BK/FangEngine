@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 step=$(python -c "print(float('${1:-1.5}') / 3.0)")
 one() { # NAME SHIFT X Y ALT PITCH [NAME=value ...]
   local n=$1 s=$2 x=$3 y=$4 a=$5 p=$6; shift 6
-  FRAMES=20 bash tools/shot.sh fpop-$n $x $y $a 0 $p FANG_VK_LOOK=1 FANG_VK_CLOUDS=0 FANG_VK_FILL=1 FANG_VK_FOREST_SHIFT=$s "$@" > /dev/null
+  FRAMES=20 bash tools/shot.sh fpop-$n $x $y $a 0 $p FANG_PLAIN=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_LOOK=1 FANG_VK_FILL=1 FANG_VK_FOREST_SHIFT=$s "$@" > /dev/null
 }
 view() { one $1-0 0 "${@:2}" & one $1-a $step "${@:2}" & one $1-b 10 "${@:2}" & wait; }
 view high 1862500 28500 9000 -12
