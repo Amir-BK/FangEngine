@@ -38,6 +38,7 @@ pub mod isleroads;
 pub mod rivers_query;
 pub mod rng;
 pub mod signs;
+pub mod skilift;
 pub mod roads;
 pub mod terrain;
 pub mod townname;
