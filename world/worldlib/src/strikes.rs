@@ -85,16 +85,19 @@ pub fn length(w: u8, n: u32) -> f32 {
 }
 
 // A blow that met something stops in it for a moment, and what is left of its way takes that much less time to begin with.
+// It stops a step before the weapon is ahead: there it is still seen beside the body, across what it meets.
+pub const MEET: f32 = -0.018;
 const STOP: f32 = 0.075;
 const STOPPED: f32 = 0.12; // the share of its speed it keeps meanwhile
 
 // The blow's own time `since` seconds after the click.
 pub fn clock(since: f32, met: bool) -> f32 {
     let t = since - LAND;
-    if !met || t <= 0.0 {
+    if !met || t <= MEET {
         return t;
     }
-    if t < STOP { t * STOPPED } else { t - STOP * (1.0 - STOPPED) }
+    let since = t - MEET;
+    if since < STOP { MEET + since * STOPPED } else { t - STOP * (1.0 - STOPPED) }
 }
 
 pub fn blow(w: u8, n: u32, since: f32, met: bool) -> Key {

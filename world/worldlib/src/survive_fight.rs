@@ -84,7 +84,7 @@ pub struct Fight {
 impl Fight {
     // The picture's knock when a blow meets something, (up, clockwise) in radians: for the drawn camera only, nothing aims by it.
     pub fn jolt(&self) -> (f32, f32) {
-        let t = self.swung as f32 - strikes::LAND;
+        let t = self.swung as f32 - strikes::LAND - strikes::MEET;
         if !self.met || t < 0.0 || t > JOLT {
             return (0.0, 0.0);
         }

@@ -63,7 +63,7 @@ The owner's complaint (24 December 2026): with the bat in hand the arms wrap rou
   palm rolls at most a radian a step; the head is never more than 69 degrees round on the chest. The weapon is drawn where the fists have it. The bat's left hand is now the lower one.
 - `strikes.rs` has the poses: a blow is 4 to 9 keys of the weapon **and** the hips, chest, lean and step, with a cubic through them that does not stop at impact. Codex made the keys from drafts, by looking at
   `tools/pose-sheet.sh`'s pictures and passing `posecheck` (the reach of the hatchet and the stab was then adjusted, so that the hand is farthest out as the blow lands); the key format is in that file's header.
-- A blow that meets something stops in it for 75 ms and knocks the drawn camera (`Fight::jolt`; no aim or rule reads it). A miss goes straight through.
+- A blow that meets something stops in it for 75 ms, a step before the weapon is straight ahead (there the body does not hide it from the camera), and knocks the drawn camera (`Fight::jolt`; no aim or rule reads it). A miss goes straight through.
 - The guns' held and aimed poses go by the same rules (chest, elbows, roll): aiming a long gun used to roll the left hand half a turn on its forearm.
 - **Unchanged:** when a blow lands (the step of the click), its damage and reach. So there is no wind-up; the power is in the coiled ready pose, the arc and what follows.
 - Check: `tools/check-poses.sh` (`world/posecheck`) sweeps every weapon over ways of looking, paces, crouch, aim, loading and blows: arms in the trunk, hands off the haft, wrists, rolls, reach across the chest,
