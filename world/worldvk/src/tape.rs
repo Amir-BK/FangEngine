@@ -5,7 +5,8 @@
 // A tape is text. First what the session was made with, up to `go`:
 //   tape 1                       the version of this format
 //   build WORDS                  what the file PROGRAM.build beside the program says (the build scripts write the commit there)
-//   set FANG_NAME=value          every switch of SWITCHES that was set; and FANG_ORGANIC=full, always: the towns every world has. A tape without
+//   set FANG_NAME=value          every switch of SWITCHES that was set; what the full game has (settings.rs, FULL), always, 1 or 0: a tape without one of
+//                                them is of the time when they were off by default; and FANG_ORGANIC=full, always: the towns every world has. A tape without
 //                                that is of the time when they were a choice, and plays in those that it began with (old_towns)
 //   settings KEY=VALUE;...       the menu's settings (settings.rs), with launcher=1 for a session the launcher started; the size is not taken from it
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
@@ -29,24 +30,22 @@ use fang::host::Input;
 use worldlib::fingerprint::{NAMES, PARTS};
 use worldlib::game::Game;
 
+use crate::settings;
+
 const DRAWN: u64 = 240; // frames drawn at the end of a fast replay: the distant trees and houses take a while to be there
 const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: another number, to find the very frame of a difference)
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 57] = [
-    "FANG_AIRFIELD",
+pub const SWITCHES: [&str; 38] = [
     "FANG_AUTOPILOT",
     "FANG_CARS",
     "FANG_CIVIC",
     "FANG_CMD",
     "FANG_CMD_AT",
-    "FANG_COLLIDE",
     "FANG_DAY",
     "FANG_FLIGHT_CAM",
     "FANG_HORDE",
-    "FANG_HORDE_LOD",
-    "FANG_HORDE_NAIVE",
     "FANG_HOUSES",
     "FANG_ISLAND",
     "FANG_ISLAND_KM",
@@ -60,34 +59,19 @@ pub const SWITCHES: [&str; 57] = [
     "FANG_SURVIVAL",
     "FANG_TIME",
     "FANG_TRAFFIC",
-    "FANG_VK_AO",
     "FANG_VK_AT_PLANE",
     "FANG_VK_BIRDS",
-    "FANG_VK_BLOOM",
     "FANG_VK_CLOUDS",
-    "FANG_VK_CLOUD_COVER",
-    "FANG_VK_CLOUD_HALF",
-    "FANG_VK_DASH",
     "FANG_VK_DETAIL",
     "FANG_VK_FAR",
-    "FANG_VK_FAR_REBAKE",
-    "FANG_VK_FOREST",
-    "FANG_VK_FOREST_LEAVES",
-    "FANG_VK_GRADE",
     "FANG_VK_HEIGHTFMT",
     "FANG_VK_HLSL",
-    "FANG_VK_HOUSES",
     "FANG_VK_HUD",
-    "FANG_VK_LEAF_KM",
     "FANG_VK_LOOK",
     "FANG_VK_MAXVIEW",
     "FANG_VK_MSAA",
-    "FANG_VK_ROADS",
-    "FANG_VK_ROADS_KM",
     "FANG_VK_STAGING",
     "FANG_VK_START",
-    "FANG_VK_SUN",
-    "FANG_VK_TREES",
     "FANG_VK_TREES_KM",
     "FANG_VK_TREES_RATE",
     "FANG_VK_VIEW",
@@ -99,7 +83,7 @@ const GRID: &str = "0"; // ... but for this, which the checks use
 
 // The towns of the session being played, if it was recorded while they were a choice: organic ones, smaller than today's, or a grid. And a grid
 // with FANG_ORGANIC=0, for the checks whose clicks and places are those of the original's towns (check-edit-play.sh, check-tape.sh).
-pub fn old_towns(settings: Option<&crate::settings::Settings>) -> Option<bool> {
+pub fn old_towns(settings: Option<&settings::Settings>) -> Option<bool> {
     let v = std::env::var("FANG_ORGANIC").unwrap_or(String::new());
     if v == GRID {
         return Some(false);
@@ -197,7 +181,16 @@ impl Recorder {
         let given = std::env::var("FANG_TAPE_PLAY").is_ok() || std::env::var("FANG_ORGANIC").map_or(false, |v| v == GRID);
         for i in 0..SWITCHES.len() {
             let towns = SWITCHES[i] == "FANG_ORGANIC" && !given;
-            if let Ok(v) = if towns { Ok(String::from(TOWNS)) } else { std::env::var(SWITCHES[i]) } {
+            // what the full game has, always: a build in which it was off by default plays the tape too
+            let full = settings::FULL.contains(&SWITCHES[i]) && std::env::var("FANG_TAPE_PLAY").is_err();
+            let value = if towns {
+                Ok(String::from(TOWNS))
+            } else if full {
+                Ok(String::from(if settings::full(SWITCHES[i], false) { "1" } else { "0" }))
+            } else {
+                std::env::var(SWITCHES[i])
+            };
+            if let Ok(v) = value {
                 if !v.contains('\n') {
                     head.push_str(&format!("set {}={}\n", SWITCHES[i], v));
                 }

@@ -17,9 +17,6 @@ if not exist build\worldvk.exe (
 set FANG_VK_WINDOW=1
 set FANG_REPORT=1
 set FANG_VK_SOUND=1
-set FANG_RELIEF=1
-set FANG_VK_FAR=1
-set FANG_VK_TREES=1
 set FANG_VK_START=1595953,-212432,280,272,3
 set FANG_VK_AT_PLANE=1
 :args

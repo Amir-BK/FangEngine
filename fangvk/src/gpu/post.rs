@@ -9,7 +9,7 @@
 //   4. the finished picture in the usual colour image (post_compose.frag: the shade, the glow, the colour grade), and over it the
 //      overlay (text.vert, text.frag), so that readback and the blit to a window are what they were.
 // Edges are smoothed by the scene's multisampling (4x unless FANG_VK_MSAA says otherwise), before any of this.
-// FANG_VK_AO=0, FANG_VK_BLOOM=0 and FANG_VK_GRADE=0 switch a part off.
+// GpuOptions switches a part off.
 //
 // The overlay is flat rectangles: its letters are fang's 5 x 7 font, as without the look. hud_label gives them a rim.
 
@@ -135,13 +135,6 @@ impl Post {
     }
 }
 
-fn switched_off(name: &str) -> bool {
-    match std::env::var(name) {
-        Ok(v) => v == "0",
-        Err(_) => false,
-    }
-}
-
 fn shader_stage(kind: u32, module: u64) -> VkPipelineShaderStageCreateInfo {
     VkPipelineShaderStageCreateInfo { s_type: STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, p_next: null(), flags: 0, stage: kind, module: module, p_name: b"main\0".as_ptr(), p_specialization_info: null() }
 }
@@ -172,9 +165,9 @@ impl Gpu {
 
     // Everything of the post passes that lives as long as the renderer, then what has the frame's size.
     pub(super) fn create_post(&mut self) -> Result<(), String> {
-        self.post.ao = self.post.depth_usage != 0 && match self.opts.ao { Some(v) => v, None => !switched_off("FANG_VK_AO") };
-        self.post.bloom = match self.opts.bloom { Some(v) => v, None => !switched_off("FANG_VK_BLOOM") };
-        self.post.grade = match self.opts.grade { Some(v) => v, None => !switched_off("FANG_VK_GRADE") };
+        self.post.ao = self.post.depth_usage != 0 && match self.opts.ao { Some(v) => v, None => true };
+        self.post.bloom = match self.opts.bloom { Some(v) => v, None => true };
+        self.post.grade = match self.opts.grade { Some(v) => v, None => true };
 
         self.post.nearest = self.post_sampler(FILTER_NEAREST)?;
         self.post.linear = self.post_sampler(FILTER_LINEAR)?;

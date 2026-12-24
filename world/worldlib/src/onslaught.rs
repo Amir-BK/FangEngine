@@ -226,7 +226,6 @@ pub struct Onslaught {
     // set by the host binary
     pub horde_cap: usize, // most zombies alive at once
     pub stress: usize,    // FANG_HORDE: a run starts with this many alive and holds the count (0 = the director's curve)
-    pub naive: bool,      // FANG_HORDE_NAIVE: skin every figure on its own instead of sharing poses (for comparison)
     pub lod_dist: f32,    // renderer units: figures nearer than this use the detailed mesh
     // the run
     pub on: bool,
@@ -495,7 +494,6 @@ impl Onslaught {
         Onslaught {
             horde_cap: 400,
             stress: 0,
-            naive: false,
             lod_dist: 3.0,
             on: false,
             state: STATE_RUNNING,
@@ -1525,8 +1523,7 @@ impl Onslaught {
     // ---- drawing with the software renderer ----------------------------------------------------------------------------
 
     // Draws the figures prepare() listed and the shots' tracers. Each bucket in use is skinned once into its PosedMesh and
-    // drawn once per instance. With `naive` set every figure is skinned on its own instead (the way a single character is
-    // drawn), which is what sharing poses saves.
+    // drawn once per instance.
     pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
         if !self.on && self.instances.is_empty() && self.tracers.is_empty() {
             return;
@@ -1549,15 +1546,9 @@ impl Onslaught {
                     self.bones.push(self.doll_bones[b - shared][i]);
                 }
             }
-            if self.naive {
-                for i in a..e {
-                    r.draw_skinned(&self.meshes[lod], &self.bones, &self.instances[i].model);
-                }
-            } else {
-                self.meshes[lod].pose_into(&self.bones, &mut self.posed[b]);
-                for i in a..e {
-                    r.draw_posed(&self.meshes[lod], &self.posed[b], &self.instances[i].model, self.instances[i].tint);
-                }
+            self.meshes[lod].pose_into(&self.bones, &mut self.posed[b]);
+            for i in a..e {
+                r.draw_posed(&self.meshes[lod], &self.posed[b], &self.instances[i].model, self.instances[i].tint);
             }
         }
         for k in 0..self.tracers.len() {

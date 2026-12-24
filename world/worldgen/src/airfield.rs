@@ -283,7 +283,7 @@ struct Entry {
 }
 
 // The airfields of the towns seen lately (an entry with ok false remembers that the town has none), the placement being made in steps,
-// and the switch that turns airfields off altogether (FANG_AIRFIELD=0).
+// and the switch that turns airfields off altogether.
 pub struct AirCache {
     pub on: bool,
     slots: Vec<Entry>,

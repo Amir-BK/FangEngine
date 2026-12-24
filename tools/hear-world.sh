@@ -22,7 +22,7 @@ record() { # NAME SCRIPT NAME=value...
   local n=$1 log; case $1 in walk|siege|hands|thunder) log=build/hear/world-$1.log ;; esac; echo "$2" > build/hear/world-$n.json; shift 2
   node bridge/snapshot.mjs --script build/hear/world-$n.json --out build/hear/world-$n-end.png -- wsl -d rattle -u root --cd "$W" -- env \
     VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib FANG_VK_SIZE=640x360 FANG_VK_VIEW=4 \
-    FANG_VK_SOUND=1 FANG_VK_SOUND_LOG=1 FANG_VK_SOUND_WAV=build/hear/world-$n.wav "$@" build/worldvk-rustc > build/hear/world-$n.log 2>&1
+    FANG_PLAIN=1 FANG_VK_SOUND=1 FANG_VK_SOUND_LOG=1 FANG_VK_SOUND_WAV=build/hear/world-$n.wav "$@" build/worldvk-rustc > build/hear/world-$n.log 2>&1
   wsl -d rattle -u root --cd "$W" -- build/hear-rustc look build/hear/world-$n.wav $log > build/hear/world-$n.txt 2>&1
   echo $? > build/hear/world-$n.exit
 }

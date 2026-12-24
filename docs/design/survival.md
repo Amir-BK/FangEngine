@@ -77,7 +77,7 @@ Then the lead joins them, balances one night, and writes the scripted run.
 ## Beside it, independent of survival
 
 - **Dashboards** (`worldvk/src/dash.rs`): instruments on the screen in the car (speed with a needle, revs, gear, handbrake, lamps; room for fuel and damage) and the plane (airspeed with its coloured arcs, artificial horizon, altimeter, climb, heading, revs and throttle, flaps, stall, parking brake), drawn from what `cars.rs` and
-  `flightlib` already know. Only with the look on. The numbers of today stay when `FANG_VK_DASH=0`.
+  `flightlib` already know. Only with the look on. The numbers of today stay when the menu turns the instruments off.
 - **Rivers, on paper** (`worldgen/src/rivers.rs`): ZombieGame's river network (`public/rivers.js`) is a pure function of the seed, but its water sits in a height field (`terrain-field.js`) that we never ported, so it cannot simply be switched on. First the network alone, exact against the JavaScript, with nothing in the world changed;
   then a design for carving valleys into our own ground (chunks, far map, roads with bridges or causeways, lots, tree rules, zombies and cars at the water). Built only after that design is read.
 - **Sound of the world** (after wave 1): steps, shots, groans, engine, wind and birds from our own patches (`fangsynth`, [audio.md](audio.md), whose step 3 brought engine, tyres and wind and step 4 the rest, but for birds), driven by the events. Nothing from ZombieGame's `sfx/` or `music/`.
@@ -345,7 +345,7 @@ Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `bu
 ## As built: dashboards
 
 `world/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
-cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
+cameras. The menu brings the numbers back; that, or the look off, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
 
 - **Car:** speedometer to 70 km/h (a sedan reaches it, a pickup 58; to 90 in a police car) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 15, 27 and 39 km/h in a sedan) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
   so only with a time of day set). `Dash::gauges { fuel, damage }` are `Option<f32>` (0 to 1); each small gauge is drawn only when it has a value.

@@ -16,13 +16,6 @@ set FANG_VK_WINDOW=1
 set FANG_REPORT=1
 set FANG_VK_SOUND=1
 set FANG_WEATHER=auto
-set FANG_VK_LOOK=1
-set FANG_VK_CLOUDS=1
-set FANG_CARS=1
-set FANG_HOUSES=1
-set FANG_RELIEF=1
-set FANG_VK_FAR=1
-set FANG_VK_TREES=1
 set FANG_CMD=onslaught
 :args
 if "%~1"=="" goto run

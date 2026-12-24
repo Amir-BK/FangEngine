@@ -13,9 +13,9 @@
 //   runs where the camera looks, as before) and dy tilts it up and down; free-fly, dx and dy look around (yaw, pitch) and the wheel changes
 //   the speed of flight. Sensitivity is `mouse_sens` radians per pixel of the frame; moving the mouse up looks up.
 //   O starts the onslaught mode (onslaught.rs: zombie hordes, an automatic weapon, many instanced figures); O again ends it.
-//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield; FANG_AIRFIELD=0 in the binaries turns airfields off).
+//   G puts the figure and the camera on the apron of the nearest airfield (worldgen::airfield).
 //   FANG_RELIEF=1 in the binaries puts mountains in the world (worldgen::relief; off by default, and then nothing changes).
-//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs; FANG_COLLIDE=0 turns it off).
+//   Buildings, trunks and rocks stop the figure and the zombies, which slide along them (collide.rs).
 //   The An-2 (flight.rs): one stands on the apron of the airfield nearest the spawn; G arrives beside it. F within 6 m boards it, F again
 //   leaves it (on the ground, below 5 km/h); after a crash F or G puts a fresh plane back. Aboard (the figure is hidden, C does nothing):
 //   up / down or W / S elevator (down pulls)   left / right or A / D aileron   Q / E  rudder (on the ground the whole pedal, with the inside wheel braked)

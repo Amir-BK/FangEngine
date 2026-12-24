@@ -105,7 +105,7 @@ impl Screen {
         let u = (h / 720.0).max(0.7);
         let left = (36.0 * u) as i32;
         let foot = (h - 58.0 * u) as i32;
-        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (FANG_VK_DASH=0: the numbers)
+        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (turned off in the menu: the numbers)
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();

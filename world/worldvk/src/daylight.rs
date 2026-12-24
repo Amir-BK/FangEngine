@@ -264,7 +264,7 @@ impl Daylight {
             air: None,
             hours: 12.0,
             days: 0.0,
-            first: heavens::first_phase(),
+            first: heavens::FIRST,
             rate: 0.0,
             prev_key: false,
             label: 0.0,
