@@ -18,7 +18,7 @@ simulation in real `.rt` Rattle.**
 |---|---|
 | Who is right | The server. A client sends what its player presses, never where they are, what they hit or what they have |
 | Language | All that only the server decides is plain `.rt` with contracts. The Rust dialect (`#![dialect(Rust)]`) does not count as that |
-| **What stays `.rs`** (the owner has not confirmed this line) | The world generator and its geometry (`worldgen`, chunks, walls, the figure's walking, what stops it, what blocks a view). Client and server must have the same wall in the same place, and the clients are built by `rustc` |
+| **What stays `.rs`** (the owner agreed, 24 December 2026) | The world generator and its geometry (`worldgen`, chunks, walls, the figure's walking, what stops it, what blocks a view). Client and server must have the same wall in the same place, and the clients are built by `rustc` |
 | How clients share `.rt` rules | A tool strips the contracts and writes a `.rs` file, as `shaders.sh` writes `spv.rs`. Never edited by hand |
 | What ships | Only the binary of the proved Bazel build. Never `rattle build --unproved` (why: "Plain Rattle") |
 | Transport | WebSocket. A browser has nothing else that is simple, and the Caddy on the server already does its TLS |
