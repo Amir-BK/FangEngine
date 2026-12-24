@@ -6,11 +6,12 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_TILE, MAT_WOOD};
+use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
 
+use crate::barn;
 use crate::flats;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREADS, TREAD_RUN};
@@ -242,8 +243,13 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
                 b.mat = MAT_PLAIN | MAT_INDOOR;
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.trim);
             } else {
-                b.mat = MAT_PLASTER | MAT_INDOOR;
-                face(b, fr, axis, p, u0, u1, lo, hi, dir, room_colour(pal, other.room));
+                if barn::is(h.spec.civic) {
+                    b.mat = MAT_SIDING | MAT_INDOOR;
+                    face(b, fr, axis, p, u0, u1, lo, hi, dir, barn::room_colour(pal, &h.spec));
+                } else {
+                    b.mat = MAT_PLASTER | MAT_INDOOR;
+                    face(b, fr, axis, p, u0, u1, lo, hi, dir, room_colour(pal, other.room));
+                }
             }
         }
     }
@@ -282,7 +288,8 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.wood);
                 }
             }
-            if !c.wall && !c.up_hole {
+            if !c.wall && !c.up_hole && !barn::is(h.spec.civic) {
+                // (a barn's hall is open to its roof: barn.rs draws that)
                 b.mat = MAT_PLASTER | MAT_INDOOR;
                 face(b, fr, FACE_H, cz, u0, u1, v0, v1, -1.0, paint.ceiling);
             }
@@ -454,7 +461,7 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
         }
     }
-    if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) {
+    if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) || barn::is(h.spec.civic) {
         return;
     }
     for n in 0..h.cuts.len() {

@@ -504,7 +504,7 @@ pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
 // What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
 pub fn wall_material(s: &HouseSpec) -> u8 {
     if s.civic != 0 {
-        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH { MAT_SIDING } else { MAT_PLASTER };
+        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH || s.civic == worldgen::civic::BARN { MAT_SIDING } else { MAT_PLASTER };
     }
     let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
     if k < 3 {
@@ -606,7 +606,11 @@ pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, s
 // The roof, the chimney and the corner boards of a house in the richer look: a roof with thickness that overhangs the walls. The walls,
 // their height and the ridge are the plain house's, so the collision and the distant stand-ins still fit.
 fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat: u8) {
-    let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
+    roof_on(b, &Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy }, pal, s, wall_mat);
+}
+
+// The same, in a frame the caller has.
+pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
     let roof = pal.roofs[s.ri];
     let trim = pal.marker;
@@ -650,7 +654,7 @@ fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
-        if (s.wi + s.storeys as usize) % 3 != 0 {
+        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) {
             // a chimney near one end of the ridge, a little down the slope
             let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
             let cv = span * 0.22;
@@ -794,6 +798,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let top = s.top();
     let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
+    crate::barn::fit(&mut walk);
     if pal.rich {
         light_doors(&mut walk, &slot.plan);
     }
@@ -802,6 +807,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let fr = Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy };
     interior::draw(b, pal, &fr, &walk, &slot.plan, wall_mat);
     draw_pieces(b, pal, &walk, &slot.pieces, ox, oy);
+    if crate::barn::is(s.civic) {
+        crate::barn::inside(b, &fr, pal, &walk, doors.worked);
+    }
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
     }
@@ -1011,7 +1019,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
     }
     if s.civic != 0 {
         let fr = Frame { x: lcx - ox, y: lcy - oy, fx: fx, fy: fy };
-        crate::civic::closed(b, &fr, pal, s, near, front.open);
+        // (a barn's big door stands open where doors do not work, as the open one's leaves do)
+        let ajar = front.open || !front.working && crate::barn::is(s.civic);
+        crate::civic::closed(b, &fr, pal, s, near, ajar);
         crate::civic::exterior(b, &fr, pal, s, near);
         b.mat = MAT_PLAIN;
         return;

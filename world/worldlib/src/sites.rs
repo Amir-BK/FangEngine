@@ -92,6 +92,8 @@ pub fn name(o: &mut Obstacle, s: &HouseSpec) {
 pub fn storey(civic: u8) -> f64 {
     if civic == CONTROL || civic == HANGAR || civic == SHED || civic == worldgen::outposts::WATCH {
         STOREY
+    } else if civic == worldgen::civic::BARN {
+        200.0
     } else if civic == worldgen::civic::SHOP {
         130.0
     } else if civic == worldgen::civic::DINER || civic == worldgen::civic::FUEL {

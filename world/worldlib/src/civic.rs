@@ -7,6 +7,7 @@ use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
+use crate::barn;
 use crate::doors::FRONT_HALF;
 use crate::flats;
 use crate::gfx::Pal;
@@ -23,6 +24,9 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
     }
     if flats::is(s.civic) {
         return flats::spec(s);
+    }
+    if barn::is(s.civic) {
+        return barn::spec(s);
     }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
@@ -50,6 +54,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         crate::sites::STORE => pal.hex(0x80877c),
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
         FLATS => flats::wall_colour(pal, s),
+        worldgen::civic::BARN => barn::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -64,6 +69,9 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     }
     if flats::is(s.civic) {
         return flats::plan(s);
+    }
+    if barn::is(s.civic) {
+        return barn::plan(s);
     }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
@@ -134,6 +142,10 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
         premises::furnish(s, seed, room, out);
         return;
     }
+    if barn::is(s.civic) {
+        barn::furnish(s, seed, room, out);
+        return;
+    }
     let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
         out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
     };
@@ -183,6 +195,10 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
     }
     if flats::is(s.civic) {
         flats::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
+    if barn::is(s.civic) {
+        barn::closed(b, fr, pal, s, near, ajar);
         return;
     }
     let p = plan(s);
@@ -306,6 +322,10 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     }
     if flats::is(s.civic) {
         flats::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if barn::is(s.civic) {
+        barn::exterior(b, fr, pal, s, near);
         return;
     }
     let paint = match s.civic {

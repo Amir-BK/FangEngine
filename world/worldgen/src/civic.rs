@@ -20,6 +20,7 @@ pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
 pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
 pub const FLATS: u8 = 23; // a block of flats of four storeys (worldlib::flats)
+pub const BARN: u8 = 24; // beside a farmhouse of an island's roads (isleroads.rs, worldlib::barn)
 
 // The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
 // and the blocks of flats after those, so that no kind that stood before moves (civiccheck gives a town out both ways and compares).

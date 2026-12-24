@@ -12,6 +12,7 @@ use worldgen::terrain::Ctx;
 
 use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
+use crate::barn;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
@@ -698,6 +699,7 @@ impl HouseWalk {
         h.add_cuts(plan, doors.worked);
         sites::reshape(&mut h);
         premises::reshape(&mut h);
+        barn::reshape(&mut h);
         h.add_stairs(plan);
         h.add_solid();
         h.add_leaves(doors);
@@ -1111,7 +1113,7 @@ impl HouseWalk {
             if !c.door {
                 continue;
             }
-            if self.spec.civic == sites::HANGAR {
+            if self.spec.civic == sites::HANGAR || barn::is(self.spec.civic) && c.front {
                 // its leaves slide along the outside of the wall
                 if doors.worked {
                     self.hang(doors, n, -1.0, 1.0, true, hole(&c), false);
@@ -1310,7 +1312,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL {
+            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL && !barn::is(self.spec.civic) {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }

@@ -108,6 +108,7 @@ pub struct IsleRoads {
     pub pieces: Vec<OPiece>,
     pub nodes: Vec<ONode>,
     pub lots: Vec<OLot>,
+    pub civic: bool, // Seed::civic: with barns among the lots
     piece_at: Shelf,
     node_at: Shelf,
 }
@@ -833,13 +834,16 @@ impl IsleRoads {
         out.pieces = pieces;
         out.nodes = nodes;
         out.lots = farms(seed, water, towns, fields, sites, &out);
+        if seed.civic {
+            barns(seed, water, towns, fields, sites, &mut out);
+        }
         out
     }
 
     // The roads and the ways into town of one piece of land, and nothing else yet.
     fn net_of(seed: &Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
         let mut net = Net::new(seed, isle);
         // what no road goes through
         let mut p: Vec<Place> = Vec::new();
@@ -1230,6 +1234,141 @@ fn farms(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfie
         }
     }
     lots
+}
+
+// A barn beside about two farmhouses in three (docs/design/buildings.md; more are picked than that, since some have no room): a lot
+// of its own with civic BARN, after all the houses, so that no house's number changes, and only with Seed::civic. It faces the road
+// as its house does, beside it or beside and farther back, far enough to the side for the way from its door to the road to pass the
+// house. Its own place is as level as a farmhouse's and near its house's level, and its pad covers the field beside it, away from
+// the house, where one fits. OLot::ty says whose it is and where the field is: 4 * the house's number, plus 1 for a field towards the
+// barn's +a (-fy, fx), 2 for one towards -a.
+const BARN_CHANCE: f64 = 0.78;
+const BARN_GAP: f64 = 180.0; // between the walls of house and barn
+pub const YARD_GAP: f64 = 40.0; // from the barn's wall to its field's fence
+pub const YARD_W: f64 = 340.0; // the field across; along f it is as deep as the barn and 40 more, behind
+
+fn barns(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>, net: &mut IsleRoads) {
+    let houses = net.lots.len();
+    let mut boxes: Vec<[f64; 6]> = Vec::new();
+    for i in 0..houses {
+        let l = net.lots[i];
+        boxes.push([l.px, l.py, -l.fy, l.fx, l.phw, l.phd]);
+    }
+    let mut near: Vec<OPiece> = Vec::new();
+    for i in 0..houses {
+        let house = net.lots[i];
+        let mut key = seed.key();
+        key.word("barn");
+        key.int(house.x.floor() as i64);
+        key.int(house.y.floor() as i64);
+        let mut rng = MixRng::from_key(&key);
+        let go = rng.next() < BARN_CHANCE;
+        let w = 420.0 + rng.next() * 140.0;
+        let d = 340.0 + rng.next() * 120.0;
+        let first = if rng.next() < 0.5 { 1.0 } else { -1.0 };
+        if !go {
+            continue;
+        }
+        let (fx, fy) = (house.fx, house.fy);
+        let (lx, ly) = (-fy, fx);
+        for t in 0..8 {
+            let side = if t % 2 == 0 { first } else { -first };
+            let back = [0.0, 180.0, 360.0, 540.0][t / 2];
+            let out = house.w * 0.5 + BARN_GAP + w * 0.5 + if t / 2 > 1 { 60.0 } else { 0.0 };
+            // its front in line with the house's, `back` behind it
+            let ahead = house.d * 0.5 - d * 0.5 - back;
+            let x = house.x + lx * side * out + fx * ahead;
+            let y = house.y + ly * side * out + fy * ahead;
+            if !on_land(seed, x, y, BEACH + 600.0) || main_dist(seed.sh, seed.island, x, y) <= 0.0 || water.edge(x, y) < LOT_OFF_RIVER {
+                continue;
+            }
+            // near enough the house's level for one yard, and itself as level as a farmhouse's place
+            let alt = land(seed, x, y);
+            let mut free = (alt - house.alt).abs() < 100.0;
+            for c in 0..8 {
+                let (a, b) = ([1.0, 1.0, 0.0, -1.0, -1.0, -1.0, 0.0, 1.0][c], [0.0, 1.0, 1.0, 1.0, 0.0, -1.0, -1.0, -1.0][c]);
+                let (sa, sb) = (a * (w * 0.5 + 80.0), b * (d * 0.5 + 80.0));
+                free = free && (land(seed, x + lx * sa + fx * sb, y + ly * sa + fy * sb) - alt).abs() < 45.0;
+                free = free && (land(seed, x + 480.0 * a, y + 480.0 * b) - alt).abs() < 480.0 * LOT_SLOPE && water.lake_at(x + 700.0 * a, y + 700.0 * b) == NONE;
+            }
+            for k in 0..towns.len() {
+                let (dx, dy, r) = ((towns[k].cx as f64) * OMT_F - x, (towns[k].cy as f64) * OMT_F - y, organic_radius(&towns[k]) + 1400.0);
+                free = free && dx * dx + dy * dy > r * r;
+            }
+            for k in 0..fields.len() {
+                free = free && fields[k].footprint_distance(x, y) > 1500.0 && fields[k].headroom(x, y) > 900.0;
+            }
+            for k in 0..sites.len() {
+                free = free && (sites[k].x - x).abs().max((sites[k].y - y).abs()) > sites[k].half + 1100.0;
+            }
+            if !free {
+                continue;
+            }
+            near.clear();
+            net.pieces_near(x, y, x, y, 2200.0, &mut near);
+            // the pad clear of the roads and of every other lot, and the barn itself of its house
+            let (hu, hv) = (w * 0.5, d * 0.5);
+            let fits = |phw: f64, phd: f64| -> bool {
+                for k in 0..near.len() {
+                    let o = near[k];
+                    if rect_seg(x, y, lx, ly, phw, phd, o.x1, o.y1, o.x2, o.y2) <= o.hw + band_of(o.road) + 120.0 {
+                        return false;
+                    }
+                }
+                let me = [x, y, lx, ly, phw + 30.0, phd + 30.0];
+                for k in 0..boxes.len() {
+                    let o = boxes[k];
+                    if k != i && (o[0] - x).abs() < 1700.0 && (o[1] - y).abs() < 1700.0 && rects_overlap(&me, &o) {
+                        return false;
+                    }
+                }
+                true
+            };
+            if !fits(hu + 60.0, hv + 60.0) || rects_overlap(&[x, y, lx, ly, hu + 60.0, hv + 60.0], &boxes[i]) {
+                continue;
+            }
+            // the way out: from the door straight ahead to a road, past every lot
+            let mut reach = 0.0;
+            while reach < 1600.0 {
+                let (qx, qy) = (x + fx * (hv + reach), y + fy * (hv + reach));
+                if near.iter().any(|o| rect_seg(qx, qy, lx, ly, 0.0, 0.0, o.x1, o.y1, o.x2, o.y2) < o.hw + band_of(o.road)) {
+                    break;
+                }
+                reach += 25.0;
+            }
+            let way = [x + fx * (hv + reach * 0.5), y + fy * (hv + reach * 0.5), lx, ly, 90.0, reach * 0.5];
+            let mut open = reach < 1600.0;
+            for k in 0..boxes.len() {
+                open = open && !((boxes[k][0] - x).abs() < 2400.0 && (boxes[k][1] - y).abs() < 2400.0 && rects_overlap(&way, &boxes[k]));
+            }
+            // and no steep bank on it
+            let mut last = alt;
+            let mut along = 60.0;
+            while open && along < reach {
+                let z = land(seed, x + fx * (hv + along), y + fy * (hv + along));
+                open = (z - last).abs() < 14.0;
+                last = z;
+                along += 40.0;
+            }
+            if !open {
+                continue;
+            }
+            // the field, on the side away from the house
+            let across = hu + YARD_GAP + YARD_W + 20.0;
+            let mut field = fits(across, hv + 60.0);
+            for c in 0..6 {
+                let a = side * (hu + YARD_GAP + YARD_W * [0.0, 0.5, 1.0, 0.0, 0.5, 1.0][c]);
+                let b = if c < 3 { -hv - 40.0 } else { hv };
+                let (qx, qy) = (x + lx * a + fx * b, y + ly * a + fy * b);
+                field = field && (land(seed, qx, qy) - alt).abs() < 90.0 && water.edge(qx, qy) > 200.0 && water.lake_at(qx, qy) == NONE;
+            }
+            let phw = if field { across } else { hu + 60.0 };
+            let code = if !field { 0 } else if side > 0.0 { 1 } else { 2 };
+            boxes.push([x, y, lx, ly, phw, hv + 60.0]);
+            net.lots.push(OLot { civic: crate::civic::BARN, through: false, x: x, y: y, fx: fx, fy: fy, w: w, d: d, front_b: hv, shift: 0.0, alt: alt, idx: net.lots.len() as i32, tx: FARM, ty: house.idx * 4 + code, px: x, py: y, phw: phw, phd: hv + 60.0 });
+            break;
+        }
+    }
 }
 
 // How much farther than it lies town b is by road, after `travel` from a.

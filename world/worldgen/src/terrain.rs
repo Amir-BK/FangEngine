@@ -189,7 +189,7 @@ impl Cache {
     // The island's roads if they are there and of this world.
     pub fn laid(&self, seed: &Seed) -> Option<&crate::isleroads::IsleRoads> {
         if let Some(r) = &self.roads {
-            if seed.laid() && r.sh == seed.sh && r.island == seed.island {
+            if seed.laid() && r.sh == seed.sh && r.island == seed.island && r.civic == seed.civic {
                 return Some(r);
             }
         }
@@ -224,7 +224,7 @@ impl Cache {
         }
         have = false;
         if let Some(r) = &self.roads {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.civic == seed.civic;
         }
         if let Some(r) = &self.isle {
             if !have {
