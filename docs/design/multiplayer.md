@@ -4,7 +4,8 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a and 1b are built.** A proved server lets clients in and answers them, and a `World` can keep chunks for many players; the two are not joined yet. The game does not connect to anything. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
+stand open, and nothing is remembered once the server ends. It has not been on staging. A spike (`probes/server/`) came first.
 
 ## What the owner asked for
 
@@ -71,6 +72,28 @@ Measured 2026-12-24 on the owner's PC. Staging is slower and still not measured.
   a minute of random bytes on 8 lines at a time (10 MB), and nobody waited half a second for a report.
 - **What the prover did not find,** clients did: reports that stopped while news of others kept coming, and a line that could keep its place with pings alone. Proofs hold what they are asked, so `tools/check-server.sh` stays.
 
+## What slice 2 showed
+
+Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the server's README](../../world/worldserver/README.md).
+
+| | |
+|---|---|
+| 32 players walking for a minute, the server in an empty container with 256 MB and one core | 1.1 ms a step on average, 21 ms at worst, of 33; 91 MB; 10 KB a second to each |
+| The same as staging would have it | not measured: a slower core, shared |
+| Eight scripted players, 100 ms each way and 40 more or less: answers that found a figure elsewhere than its client had it | 0 of 1,837 |
+| Others are drawn | as they were 0.33 s ago, of which 0.1 s is the line's; within 10 cm of their own way in 999 of 1000 looks |
+| Two real browsers in one house | each draws the other within 5 cm of where that one stands |
+| Through a door, up a step, through water, on four builds (Rattle, `rustc`, Windows, browser) | the same bits after every step |
+| Three inputs sent for every step | no farther than an honest player |
+
+- **Walking needs no correction at all** as long as nothing stands in the way that only the server knows. That is because client and server run the same code on the same bits. It will not stay at 0 with zombies and with doors that others shut.
+- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places, and one whose world differs is refused. Nobody has to remember to count a number up.
+- **The game's frames are not the clock.** The game evens its frame times out, and their sum ran some percent ahead of the time. So a page sent its inputs too soon, they queued at the server, and the player's delay grew by up to a third of
+  a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
+- **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
+- **Not tried:** a real line over the internet; `wss://` from the Windows exe (WinHTTP does the TLS, and no check has a certificate); more than two pages at once; any browser but Chrome.
+- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+
 ## Plain Rattle
 
 **An unproved `.rt` program is less safe than a `.rs` one.** In the dialect a bad index or an overflow aborts. In plain Rattle nothing is checked at run time, because the proof is the
@@ -123,7 +146,7 @@ One thread, one loop, no async runtime: at most 32 sockets.
 - **Inputs:** one a step, numbered: keys, the direction of the view, and actions by name ("take 3 from what is open"). The client repeats nothing; the socket is reliable.
 - **Own figure at once.** The client walks its own figure with the same code and the same step, keeps the inputs the server has not answered, and when an answer differs it starts from the server's place and
   walks them again. Small differences are eased away over 0.1 s.
-- **Everybody else a moment ago.** 15 snapshots a second; zombies and other players are drawn 100 ms in the past between two of them.
+- **Everybody else a moment ago.** 15 snapshots a second; zombies and other players are drawn between two of them, 100 ms in the past and as much more as the line is uneven.
 - **Only what is near.** Zombies and things within 3 chunks, players within 1 km. A snapshot holds what changed since the last one sent, which is simple because the socket loses nothing. A zombie is about 12 bytes.
 - **A slow client** gets no new snapshot while the last is still unsent. One that is 256 KB or 10 s behind is let go.
 - **Shots** are decided by the server, along the client's direction from where the server has the player. Zombies are put back to where that player saw them, at most 200 ms.
@@ -210,7 +233,8 @@ The rule is that a client can only ask. What follows from it, and what does not:
 
 ## Running it
 
-- A `FROM scratch` image with the one file. `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`, its volume holds the saves. `worldserver --check` asks a running one for its health.
+- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. With slice 3: a volume that holds the saves, an end by `SIGTERM`, and `worldserver --check`, which asks
+  a running one for its health.
 - Caddy (its live file, which has more in it than the copy in ZombieGame's repository) gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
 - Page and server go up together, since their versions must agree. **Only when the owner asks**, each time, as for the browser build.
 - A line a minute: players, zombies, areas with a record, mean and worst step, bytes out. A step over 33 ms is logged with what took it.
@@ -223,7 +247,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 |---|---|---|
 | 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
-| 2 | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
+| 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
@@ -231,7 +255,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
 
-1a and 1b touch different files and can go side by side. **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
+**Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
 
 Slice 8 is why `sim` asks the world through one narrow trait: until then there are two sets of zombie rules, and a change to one must be made in the other.

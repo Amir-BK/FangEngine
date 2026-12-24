@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the whole check matrix for THIS checkout and prints one PASS or FAIL line per step, with the hashes the steps print.
 # Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick]        --quick skips the proofs and what is for the multiplayer server
-# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server and its chunks for many players, the three-way checks
+# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server, its clients and its chunks for many players, the three-way checks
 # (flight, air, survival, edits, civic, weather), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
@@ -47,7 +47,13 @@ step check-engine ok lin tools/check-engine.sh
 if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP prove (--quick)"; fi
 # (the proofs of the server only if they are asked for; that the clients' copy of its messages is up to date always)
 if [ $QUICK = 0 ]; then step check-server ok bash tools/check-server.sh 10; else step strip ok bash tools/strip.sh --check; fi
-if [ $QUICK = 0 ]; then step check-many ok bash tools/check-many.sh; fi
+if [ $QUICK = 0 ]; then
+  # (the sockets measure milliseconds and the players keep to the clock: one after another)
+  step check-step ok bash tools/check-step.sh
+  step check-net ok bash tools/check-net.sh
+  step check-together ok lin tools/check-together.sh
+  step check-many ok bash tools/check-many.sh
+fi
 step check-flight ok lin tools/check-flight.sh
 step check-air ok lin tools/check-air.sh
 step check-survival ok lin tools/check-survival.sh

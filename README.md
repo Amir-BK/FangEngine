@@ -29,8 +29,8 @@ Both. Rattle has two dialects, and this repository is almost entirely in the one
 
 - **The Rust dialect (`.rs` files): about 320 files, all of the engine and the games.** This is ordinary Rust, kept to
   what both compilers take. Rattle can prove such a file memory-safe, but the file cannot hold a contract.
-- **Plain Rattle (`.rt` files, with proofs in `.antt` files): [`examples/rules/`](#proved-gameplay-rules-examplesrules), and the beginnings of a
-  [multiplayer server](world/worldserver/README.md).** This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The games do not use these crates yet.
+- **Plain Rattle (`.rt` files, with proofs in `.antt` files): [`examples/rules/`](#proved-gameplay-rules-examplesrules), and the
+  [multiplayer server](world/worldserver/README.md).** This is the language with contracts and proofs of behaviour, and `rustc` cannot build it. The server walks its players by the engine's `.rs` code.
 
 What you run depends on the compiler that built it:
 
@@ -58,7 +58,7 @@ What you run depends on the compiler that built it:
 - **Proved, on Linux.** Rattle proves the engine, the world and the game rules memory-safe with no annotations; the Vulkan
   and sound code and the Windows program are not proved.
   Two pieces go further, with contracts: gameplay rules ([below](#proved-gameplay-rules-examplesrules)) and the
-  [multiplayer server](world/worldserver/README.md), which no client connects to yet.
+  [multiplayer server](world/worldserver/README.md).
 - **An endless world from a seed:** terrain, three biomes, lakes, towns on a road network, mountain
   ranges, airfields. Much of the generator is ported from a JavaScript game, and the ported parts are
   checked value by value against it; the mountains and airfields are new.
@@ -83,6 +83,8 @@ What you run depends on the compiler that built it:
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
   boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
+- **Together on one island, a beginning:** in the launcher's mode "Online" players from browsers and from Windows walk about on one server, see each other and meet in houses. There is nothing to fight or to find there yet
+  ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
   each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).

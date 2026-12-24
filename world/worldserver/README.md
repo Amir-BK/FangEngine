@@ -7,6 +7,8 @@ walks every player on it by the step the clients use, and tells each of them who
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
 bash tools/check-server.sh                    # that, and clients, cheats, floods and random bytes against it
 bash tools/wsl.sh tools/check-together.sh     # eight scripted players of the game's own client code, with 100 ms of delay
+node tools/check-online.mjs                   # two hidden browsers and the hidden Windows exe walk on one island, and into one house
+bash tools/check-container.sh                 # the container of Dockerfile, with 32 players in it for a minute
 build/worldserver --listen 127.0.0.1:3020 --word sesame
 ```
 
