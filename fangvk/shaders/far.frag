@@ -22,12 +22,13 @@
 //   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); the phases of its
 //         second and third harmonic as unit vectors (worldgen::island::islet_dist)
 //   v[30] the fine height map of the mountains (worldlib::fardetail): its corner relative to the maps' corner (xy), width (0: off), texel
-//   v[31] where it fades out, from and to (distance from the eye), and what it stores for no difference
+//   v[31] where it fades out, from and to (distance from the eye), what it stores for no difference, and from where on the chunks' ground
+//         gives way to this one (distance from the eye, 0: nowhere)
 // Depth: with the depth switch off (v[12].y = 0) the pass writes 0, the cleared value, so nothing changes (the scenery covers it, as it
 // always did). With it on (distant trees) the pass writes the depth of the ground it found, by the formula the scenery's projection gives
 // (reversed: 1 at the near plane, 0 at the far one, n (f - d) / ((f - n) d) for a point d in front of the eye). Inside the chunk view's
 // square the chunks must win over it wherever it stands higher than they do, so there it writes the depth at which the ray leaves the
-// square, behind every chunk. (Not 0: that is the sky, and the clouds would be drawn over the ground wherever the chunks leave some of it bare.)
+// square, behind every chunk; or, where their ground is thinned out to show this one, a little under this one's. (Not 0: that is the sky, and the clouds would be drawn over the ground wherever the chunks leave some of it bare.)
 layout(set = 0, binding = 0) uniform sampler2D u_color;
 layout(set = 0, binding = 1) uniform sampler2D u_height;
 layout(set = 0, binding = 2) uniform Far {
@@ -46,7 +47,8 @@ layout(set = 1, binding = 0) uniform sampler2DShadow u_shadow;
 // The shadow of the trees that stand on this ground beyond the chunks (and of the chunks' own at their edge): the two widest maps, as look.frag's sun_shadow.
 float near_shadow(vec3 pos, vec3 n, float nl) {
     for (int i = 2; i < 4; i++) {
-        vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
+        // (and a little more than there: the chunks' ground, which this one may lie under, is in the maps too)
+        vec3 p = pos + n * (0.3 + lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
         vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
         vec2 e = abs(s.xy - 0.5);
         float m = max(e.x, e.y);
@@ -76,6 +78,7 @@ const float WRAP = 0.45;        // far from the eye the diffuse term wraps round
 // the join, so that the far ground is lit there as the chunks are, all of it 2.7 km out.
 const float JOIN_NEAR = 80.0;
 const float JOIN_FAR = 900.0;
+const float UNDER = 4.0; // units: the chunks' ground is no farther than this below the far one, but for airfields and beds of water
 const float GAP_NEAR = 30.0; // units: the far surface is lowered fully within this distance of an eye that is under it, and not at all beyond GAP_FAR
 const float GAP_FAR = 300.0;
 const float LAKE_REGION = 80.0; // worldgen::zones::REGION, in units
@@ -556,8 +559,16 @@ void main() {
     t = 0.5 * (a + b);
     vec3 p = o + ray * t;
 
+    float share = fine_share(p.xz);
+    float e = mix(0.6 * g_texel, 1.2 * far.v[30].w, share);
+    float hx = ground(p.xz + vec2(e, 0.0)) - ground(p.xz - vec2(e, 0.0));
+    float hz = ground(p.xz + vec2(0.0, e)) - ground(p.xz - vec2(0.0, e));
+    vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
+
     // depth of the ground found (see the top)
     vec4 v12 = far.v[12];
+    float thin = far.v[31].w; // from this far from the eye on the chunks' ground gives way to this one (look.frag; 0: nowhere)
+    bool shows = thin > 0.0 && length(p.xz - o.xz) > thin;
     if (v12.y > 0.5) {
         vec4 sq = g_square + vec4(-1.0, -1.0, 1.0, 1.0);
         float td = t;
@@ -566,6 +577,10 @@ void main() {
             vec2 side = vec2(ray.x > 0.0 ? sq.z : sq.x, ray.z > 0.0 ? sq.w : sq.y);
             vec2 leave = abs(side - o.xz) / way;
             td = max(t, min(leave.x, leave.y));
+            if (shows) {
+                // the chunks' ground is thin here: what is deeper than UNDER below this one stays hidden, or a ridge would show the valley behind it
+                td = min(td, t + UNDER / max(-dot(ray, n), 0.004));
+            }
         }
         float d = td * dot(ray, v0.xyz);
         if (d > v12.z) {
@@ -573,12 +588,7 @@ void main() {
         }
     }
 
-    // the surface: normal from the height field, colour from the colour map
-    float share = fine_share(p.xz);
-    float e = mix(0.6 * g_texel, 1.2 * far.v[30].w, share);
-    float hx = ground(p.xz + vec2(e, 0.0)) - ground(p.xz - vec2(e, 0.0));
-    float hz = ground(p.xz + vec2(0.0, e)) - ground(p.xz - vec2(0.0, e));
-    vec3 n = normalize(vec3(-hx, 2.0 * e, -hz));
+    // the surface: colour from the colour map
     vec4 tex = textureLod(u_color, p.xz / g_extent, 0.0);
     vec3 col = tex.rgb;
     float steep = clamp(length(n.xz) / max(n.y, 0.05), 0.0, 1.0);
@@ -598,7 +608,7 @@ void main() {
     vec2 corner = far.v[14].zw; // the maps' corner in the world, whole units
     vec3 change = vec3(0.0);
     // (not where the chunks cover the ground: this pass shades those pixels too, before they are drawn over)
-    bool covered = p.x > g_square.x + 1.0 && p.x < g_square.z - 1.0 && p.z > g_square.y + 1.0 && p.z < g_square.w - 1.0;
+    bool covered = p.x > g_square.x + 1.0 && p.x < g_square.z - 1.0 && p.z > g_square.y + 1.0 && p.z < g_square.w - 1.0 && !shows;
     if (grass > 0.0 && grain > 0.0 && !covered) {
 #ifdef LOOK
         vec2 from = p.xz + corner; // the look's chunks blend their colours across the triangles
@@ -696,7 +706,8 @@ void main() {
     vec3 w = at + (p - o);
     float clouds = lk_cloud_shade(w, light);
     if (length(p - o) < 700.0) {
-        sh *= near_shadow(p, n, clamp(dot(n, light), 0.0, 1.0));
+        // (the maps are laid out in the renderer's space, whose origin is lk.origin in the world)
+        sh *= near_shadow(w - vec3(lk.origin.x, 0.0, lk.origin.y), n, clamp(dot(n, light), 0.0, 1.0));
     }
 #ifdef LK_TIME
     vec3 bare = wx_ground(lk_ground(lk_linear(col), w.xz, length(p - o) / 700.0), w.xz, length(p - o) / 700.0, n.y);

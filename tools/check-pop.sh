@@ -16,7 +16,8 @@
 #   from the camera's chunk (a square, 750 m to 1.3 km), found per pixel from its distance (a render in black and in white fog). A pixel
 #   differs when no pixel next to its twin is within 24/255. Causes (water, road, house, tree, terrain) are guessed from the two colours:
 #   rough. "ground tone" is stand-in minus truth (r,g,b) over pixels that are ground in both; "near" is the share of pixels that differ
-#   inside 22 chunks, where both renders draw the same chunks: it must be 0.0.
+#   inside 22 chunks, where both renders draw the same chunks: it must be 0.0 without the richer look, and with it (FANG_VK_LOOK=1) if
+#   FANG_VK_JOIN=0 is given: else the chunks' ground gives way to the far ground from 62% of the view on, which is another place in each.
 #   --detail: view 24 both times, detail radius 16 (FANG_VK_DETAIL) against 24; the ring is the chunks 18 to 24 away (a disc: 540 to
 #   720 m), near is 14 chunks, and the views are lower and nearer. Approaching, a chunk swaps at 16 chunks (480 m), where the difference
 #   is larger than what this ring shows (only a chunk that moves away waits for 18).
@@ -39,6 +40,6 @@
 #   (FANG_VK_STREAM_MS does nothing here); popping at the start of the game is not looked at; a change under 24/255, or thinner than
 #   2 pixels at 640x360, is not seen, so faint swaps and small far things read low; a thing that pops among things of its colour can hide;
 #   beyond 2.4 km all is one distance; the circuit stays within reach of the far maps, so no far-map swap is in it.
-[ "$1" = "--help" ] && { sed -n '2,41p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,42p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 exec node tools/pop/pop.mjs "$@"

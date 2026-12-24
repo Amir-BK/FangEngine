@@ -4,7 +4,7 @@
 // point of the world has the same height and colour in every map that covers it, and re-centring the map moves nothing). Heights and
 // colours are pure functions of the seed and the point (no `Ctx`, which costs a few milliseconds a chunk):
 //   height: the long-wave altitude and the hill layer of the legacy field (the hills' regional factor guessed from the biome and the
-//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them, roads and lots as the chunks have them (airfields excepted);
+//           forest share), plus the mountain layer when it is on; flat in the lakes, and the hills low beside them, roads and lots as the chunks have them (airfields only on the island with its own roads);
 //   colour: the mean of the chunks' ground patches (`Means`, all of them smaller than a texel), the three biome grounds blended by
 //           weight, then relief_colour and mountain_banded by height and slope exactly as chunk.rs does, as 8-bit sRGB (what the
 //           vertices hold); the alpha byte is the share of forest, which the shader tints in beyond the stand-in trees. The variation
@@ -18,6 +18,7 @@
 // the same draws and the radius of the main one is estimated, because fitting it as make_field does takes about a millisecond a lake and
 // a map has tens of thousands. The warp cannot be added back: its wavelengths are multiples of the fitted radius.
 
+use worldgen::airfield::{Airfield, HALF_LEN};
 use worldgen::biome::{field_weights, Weights};
 use worldgen::colour::{cover_colour, far_snow_of, grass_colour, mix3, mountain_banded, pow24, relief_colour, Look, Rgb};
 use worldgen::hash::Seed;
@@ -45,6 +46,8 @@ const LAKE_FIT: f64 = 0.92; // worldgen::water's FIT: the share of the room insi
 const LAKE_RM: f64 = 0.943;
 const LAKE_COVER: f64 = 80.0; // the chunks' water cover (80-unit cells, a ring of them round the water) reaches about this far past the shore
 const LAKE_GATE: f64 = 3200.0; // a lake whose water is surely farther than this from a texel is not looked at (its hills are full there)
+const AIR_LEVEL: f64 = 0.75 * TEXEL; // how far beyond an airfield's pads the map is level (levelled)
+const AIR_EASE: f64 = 1000.0; // and over what it eases into the land
 const SHORE_KEEP: f64 = 330.0; // how far out from the water `ground_at` still calls a point shore (10 m)
 // The lake table: LAKE_REGIONS x LAKE_REGIONS records of LAKE_BYTES, row j (world y) then column i, the first record the region that
 // holds the map's corner. As a texture: RGBA8, 4 * LAKE_REGIONS wide (four texels a record) and LAKE_REGIONS high. A record:
@@ -637,6 +640,7 @@ pub struct FarBaker {
     town_cols: usize,
     town_count: usize,
     town_next: usize,
+    fields: Vec<Airfield>, // the airfields of the island with its own roads (set_water)
     islet_roads: Vec<[f64; 4]>, // the pieces of the island's roads that run where there are hills to hold down, as boxes
 }
 
@@ -669,6 +673,7 @@ impl FarBaker {
             town_cols: 1,
             town_count: 0,
             town_next: 0,
+            fields: Vec::new(),
             islet_roads: Vec::new(),
         }
     }
@@ -681,7 +686,13 @@ impl FarBaker {
     // The lakes and rivers of the rolling land, if the seed has them: to be called before a bake, with the world's cache.
     pub fn set_water(&mut self, seed: &Seed, cache: &Cache) {
         self.islet_roads.clear();
+        self.fields.clear();
         if let Some(net) = cache.laid(seed) {
+            for i in 0..net.fields.len() {
+                if net.fields[i].ok {
+                    self.fields.push(net.fields[i]);
+                }
+            }
             for i in 0..net.pieces.len() {
                 let p = net.pieces[i];
                 if has_hills(seed, p.x1, p.y1) {
@@ -870,7 +881,8 @@ impl FarBaker {
     // metres below the free hills. So does the map: before a row of heights is made, the town regions round it have stamped the room
     // they leave into `room`. The roads are the grid's (every town's streets and the country connectors); the lots are the chunks' own rolls (lot_at) for
     // every cell beside a street and beside a connector inside a town (countryside lots, one cell in twenty beside a road, are left
-    // out). Not flattened: airfields (placing one takes about 12 ms) and the free-angle streets of organic towns (the baker does not
+    // out). The airfields are levelled on the island with its own roads, which has them all placed (`levelled`). Not flattened: those of
+    // other worlds (placing one takes about 12 ms) and the free-angle streets of organic towns (the baker does not
     // know of that switch: the ground is flattened along the grid streets the town would have had).
 
     // Has every town region that reaches row j of the map been stamped? (Its own row of regions and one on each side.)
@@ -1117,6 +1129,23 @@ impl FarBaker {
         [disc, shore]
     }
 
+    // The height h of a texel at (x, y), levelled where it is an airfield's: all the texels a pad's ground is interpolated from have the
+    // pad's height, or the far ground would stand over the runway where the chunks end; from there on it eases into the land.
+    fn levelled(&self, x: f64, y: f64, h: f64) -> f64 {
+        for k in 0..self.fields.len() {
+            let af = &self.fields[k];
+            let near = HALF_LEN + AIR_LEVEL + AIR_EASE + 3000.0; // (the apron is less than 3000 beside the runway)
+            if (x - af.cx).abs() > near || (y - af.cy).abs() > near {
+                continue;
+            }
+            let d = af.pad_distance(x, y) - AIR_LEVEL;
+            if d < AIR_EASE {
+                return af.alt + (h - af.alt) * smooth(clamp01(d / AIR_EASE));
+            }
+        }
+        h
+    }
+
     // The texels i0 to i1 (not included) of row j.
     fn height_row(&mut self, j: usize, i0: usize, i1: usize) {
         let jj = j.min(N - 1);
@@ -1157,6 +1186,7 @@ impl FarBaker {
             let hill_d = hill_d.min(self.room[jj * N + i] as f64);
             self.room[jj * N + i] = ROOM_FULL;
             let mut h = point_height(&seed, x, y, &w, fo, water_d, hill_d);
+            h = self.levelled(x, y, h);
             if self.back.rivers {
                 if let Some(w) = &self.water {
                     h = w.height(x, y, h);

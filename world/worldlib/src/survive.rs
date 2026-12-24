@@ -11,7 +11,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, K
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
-use survival::needs::{Consumed, Exertion, Needs};
+use survival::needs::{Consumed, End, Exertion, Needs};
 use survival::senses;
 use survival::weapon;
 use worldgen::edits::Edits;
@@ -620,7 +620,7 @@ impl Survival {
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
         // what the figure is seen to do about it (motion.rs)
-        ch.notice(&self.events, self.player.x, self.player.y);
+        ch.notice(&self.events, self.player.x, self.player.y, on_foot);
         if self.dead {
             self.dead_for += dt;
         }
@@ -711,13 +711,14 @@ impl Survival {
         }
     }
 
-    // At the wheel the key of the bandage works as on foot.
+    // In a car, a boat or an aircraft 1 to 9 still eat, drink and bandage as on foot, and take a gun in hand.
     fn bind_aboard(&mut self, pressed: u64) {
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
                 if let Some(i) = self.bag.hotbar(n) {
                     let what = self.bag.slot(i).map(|s| s.item).unwrap_or(item::WOOD);
-                    if what == item::BANDAGE || what == item::MEDKIT {
+                    let kind = item::def(what).kind;
+                    if kind == item::Kind::Food || kind == item::Kind::Drink || kind == item::Kind::Heal {
                         if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
                             self.used(what);
                         }
@@ -822,6 +823,20 @@ impl Survival {
                 }
             }
         }
+    }
+
+    // The hotbar key (1 to 9) of the first thing of this kind.
+    pub fn key_of(&self, kind: item::Kind) -> Option<usize> {
+        for n in 0..HOTBAR_KEYS.len() {
+            if let Some(i) = self.bag.hotbar(n) {
+                if let Some(s) = self.bag.slot(i) {
+                    if item::def(s.item).kind == kind {
+                        return Some(n + 1);
+                    }
+                }
+            }
+        }
+        None
     }
 
     // Is pocket `i` cloth or clothes, and the player bleeding? Then a strip of it will do for a bandage. Ours: the rules' table of items
@@ -1015,6 +1030,9 @@ impl Survival {
             self.foes.bite_wait = GASP;
         }
         self.needs.hurt(damage);
+        if self.needs.dead() {
+            self.needs.end = End::Killed;
+        }
         if bleed {
             self.needs.bleed();
         }

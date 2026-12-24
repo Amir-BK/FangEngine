@@ -6,4 +6,5 @@ layout(set = LK_SET, binding = 1) uniform Look {
     vec4 vol;        // the volumetric clouds (clouds.rs): xy from places of this frame to theirs, z their base, w 1 with them on (else 0)
     vec4 wake_about; // the wake of a boat or a swimmer (Game::wake_line), places in the renderer's space: xy its middle (x, z), z how far it reaches (0: none), w half the beam
     vec4 wake[26];   // its line, the oldest first: xy the place, z the age, 0 to 1, w how strong, 0 to 1 (below 0: the line has ended)
+    vec4 join;       // the chunks' ground thins out from x to y units from the eye, and the far pass's shows there (0: none does)
 } lk;
