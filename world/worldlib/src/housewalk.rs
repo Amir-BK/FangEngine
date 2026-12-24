@@ -234,6 +234,7 @@ pub struct HouseWalk {
     pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
     pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
+    pub hollow: bool,        // furniture that opens is meshed without its fronts (where doors work; survive_loot.rs draws them)
 }
 
 // A house's frame and the world's.
@@ -698,6 +699,7 @@ impl HouseWalk {
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
+        h.hollow = doors.worked;
         h
     }
 
@@ -734,6 +736,7 @@ impl HouseWalk {
             doors: Vec::new(),
             pieces: Vec::new(),
             tris: 0,
+            hollow: false,
         }
     }
 

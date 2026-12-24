@@ -105,7 +105,8 @@ pub struct Doll {
     pub x: f64, // the middle of its hips (game units, z the height); while rising the place where it will stand
     pub y: f64,
     pub z: f64,
-    pub bones: Vec<Mat4>, // the drawn body: the rig's bones about (x, y, z)
+    pub bones: Vec<Mat4>, // the body: the rig's bones about (x, y, z)
+    pub drawn: Vec<Mat4>, // what is drawn in their place for a moment, when not empty (the richer look's easing; no rule reads it)
     ox: f64, // what the points are relative to
     oy: f64,
     oz: f64,
@@ -215,7 +216,7 @@ impl Doll {
             p[i] = at(&first[POINT_BONE[i]]);
         }
         p[HEAD] = first[POINT_BONE[HEAD]].transform_point(Vec3::new(0.0, SKULL, 0.0));
-        let mut doll = Doll { id: id, slot: slot, awake: true, rising: false, x: x, y: y, z: z, bones: Vec::new(), ox: x, oy: y, oz: z, p: p, was: p, v: [Vec3::ZERO; POINTS], start: p, first: first, turn: [Quat::IDENTITY; BONES], sticks: Vec::new(), size: size, age: 0.0, calm: 0.0 };
+        let mut doll = Doll { id: id, slot: slot, awake: true, rising: false, x: x, y: y, z: z, bones: Vec::new(), drawn: Vec::new(), ox: x, oy: y, oz: z, p: p, was: p, v: [Vec3::ZERO; POINTS], start: p, first: first, turn: [Quat::IDENTITY; BONES], sticks: Vec::new(), size: size, age: 0.0, calm: 0.0 };
         doll.tie();
         doll.follow();
         doll
@@ -674,31 +675,38 @@ impl Doll {
         self.rising = true;
     }
 
-    // `u` (0..1) of the way from how it lay to `goal`, the bones of the figure it will be (about its feet). Bone by bone from the hips,
-    // each turning on its parent's end, so that nothing shrinks on the way.
+    // `u` (0..1) of the way from how it lay to `goal`, the bones of the figure it will be (about its feet).
     pub fn rise(&mut self, u: f32, goal: &[Mat4]) {
         if !self.rising || goal.len() < BONES || self.first.len() < BONES {
             return;
         }
-        let w = smooth(u);
-        self.bones.clear();
-        for b in 0..BONES {
-            let (qa, ka) = split(&self.first[b]);
-            let (qb, kb) = split(&goal[b]);
-            let q = qa.slerp(qb, w);
-            let mut c = [Vec3::ZERO; 3];
-            for k in 0..3 {
-                c[k] = q.rotate(ka[k].lerp(kb[k], w));
-            }
-            let mut t = at(&self.first[b]).lerp(at(&goal[b]), w);
-            if b > 0 {
-                let up = PARENTS[b].max(0) as usize;
-                let rest = Vec3::new(REST_POS[b * 3], REST_POS[b * 3 + 1], REST_POS[b * 3 + 2]);
-                let ea = at(&self.first[b]) - self.first[up].transform_point(rest);
-                let eb = at(&goal[b]) - goal[up].transform_point(rest);
-                t = self.bones[up].transform_point(rest) + ea.lerp(eb, w);
-            }
-            self.bones.push(from_columns(c[0], c[1], c[2], t));
+        blend(&self.first, goal, smooth(u), &mut self.bones);
+    }
+}
+
+// The bones `w` (0..1) of the way from `from` to `to` (both about one point), in `out`. Bone by bone from the hips, each turning on
+// its parent's end, so that nothing shrinks on the way.
+pub fn blend(from: &[Mat4], to: &[Mat4], w: f32, out: &mut Vec<Mat4>) {
+    out.clear();
+    if from.len() < BONES || to.len() < BONES {
+        return;
+    }
+    for b in 0..BONES {
+        let (qa, ka) = split(&from[b]);
+        let (qb, kb) = split(&to[b]);
+        let q = qa.slerp(qb, w);
+        let mut c = [Vec3::ZERO; 3];
+        for k in 0..3 {
+            c[k] = q.rotate(ka[k].lerp(kb[k], w));
         }
+        let mut t = at(&from[b]).lerp(at(&to[b]), w);
+        if b > 0 {
+            let up = PARENTS[b].max(0) as usize;
+            let rest = Vec3::new(REST_POS[b * 3], REST_POS[b * 3 + 1], REST_POS[b * 3 + 2]);
+            let ea = at(&from[b]) - from[up].transform_point(rest);
+            let eb = at(&to[b]) - to[up].transform_point(rest);
+            t = out[up].transform_point(rest) + ea.lerp(eb, w);
+        }
+        out.push(from_columns(c[0], c[1], c[2], t));
     }
 }

@@ -17,6 +17,8 @@
 // The clips the rig has are idle, walk, jog and sprint: there is no attack and no death clip. Walkers and brutes walk, runners
 // jog; a zombie in reach of the character plays four phases of the idle clip while its instance matrix leans it in and out
 // (a lunge); a dying one is a phase of the sprint clip (limbs flung out) and tips over backwards through its matrix.
+// The richer look has its own poses instead (zombie_pose.rs: limping gaits, reaching, blows, standing about), more of them, and in
+// the survival game the zombies near the player have bones of their own, in buckets like the ragdolls'.
 
 use fang::anim::{Clip, Pose, Skeleton};
 use fang::color::Color;
@@ -33,6 +35,7 @@ use crate::people;
 use crate::ragdoll::Doll;
 use crate::rigdata;
 use crate::world::World;
+use crate::zombie_pose::{self, Anim, Rig, Slot};
 
 pub const WALKER: usize = 0;
 pub const RUNNER: usize = 1;
@@ -96,11 +99,13 @@ pub const POSE_ATTACK: usize = 24;
 pub const POSE_DEATH: usize = 28;
 pub const POSE_IDLE: usize = 31; // standing about, one breath and sway of it (the survival game's)
 pub const IDLE_POSES: usize = 40;
-pub const POSES: usize = 71;
+pub const CLAY_POSES: usize = 71; // the ones above; the richer look's are zombie_pose.rs's, numbered from 0 as well
+pub const POSES: usize = zombie_pose::SHARED_POSES; // the more of the two (buckets() is what the look that is on uses)
 pub const LODS: usize = 2;
 pub const DOLLS: usize = 72; // bodies with bones of their own at once: all that may lie, and a few that will get up again
-pub const SHARED: usize = POSES * LODS; // bucket = lod * POSES + pose; from here on SHARED + a doll's slot
-pub const BUCKETS: usize = SHARED + DOLLS;
+pub const SLOTS: usize = DOLLS + zombie_pose::OWN_MAX;
+// Buckets: lod * poses() + pose, from shared() on a doll's slot, then the near zombies'. This is the most there are.
+pub const BUCKETS: usize = POSES * LODS + SLOTS;
 
 pub const STATE_RUNNING: u8 = 0;
 pub const STATE_OVERRUN: u8 = 1;
@@ -120,6 +125,7 @@ struct Zombie {
     lane: f32,
     phase: f32,        // walk or jog cycle, 0..1
     attack_phase: f32, // attack cycle, 0..1
+    gait: f32,         // the richer look's walk: the distance walked, in strides (0..1)
     engaged: bool,     // in reach of the character
     windup: f32,       // seconds to the next blow
     stagger: f32,
@@ -138,7 +144,7 @@ struct Ghost {
     yaw: f32,
     kind: u8,
     variant: u8,
-    pose: u8,
+    pose: u16,
     t: f32,
     life: f32,
     id: u32, // whose it was: a dying zombie keeps its looks
@@ -168,27 +174,28 @@ pub struct Figure {
     pub lean: f32,   // radians, + forwards; -HALF_PI lies on its back
     pub kind: u8,    // WALKER, RUNNER or BRUTE: the build and the size
     pub variant: u8, // 0..4: the tint
-    pub pose: u8,    // one of the POSES (walk_pose, attack_pose, death_pose, idle_pose)
+    pub pose: u16,   // one of the POSES (walk_pose, attack_pose, death_pose, idle_pose; the richer look's: zombie_pose.rs)
     pub id: u32,     // whose it is: the dressed look keeps to it
+    pub own: u8,     // 0, or 1 + the slot of the near zombie whose own bones it is (set_own); else it is drawn as `pose`
     pub doll: u8,    // 0, or 1 + the slot of the ragdoll it is: then (x, y, z) is that one's place, and yaw, lean and pose say nothing
 }
 
 // The pose of a walking (or, `jog`, running) figure `phase` (0..1) through its cycle.
-pub fn walk_pose(jog: bool, phase: f32) -> u8 {
+pub fn walk_pose(jog: bool, phase: f32) -> u16 {
     if jog {
-        (POSE_JOG + ((phase * (JOG_POSES as f32)) as usize) % JOG_POSES) as u8
+        (POSE_JOG + ((phase * (JOG_POSES as f32)) as usize) % JOG_POSES) as u16
     } else {
-        (POSE_WALK + ((phase * (WALK_POSES as f32)) as usize) % WALK_POSES) as u8
+        (POSE_WALK + ((phase * (WALK_POSES as f32)) as usize) % WALK_POSES) as u16
     }
 }
 
-pub fn idle_pose(phase: f32) -> u8 {
-    (POSE_IDLE + ((phase * (IDLE_POSES as f32)) as usize) % IDLE_POSES) as u8
+pub fn idle_pose(phase: f32) -> u16 {
+    (POSE_IDLE + ((phase * (IDLE_POSES as f32)) as usize) % IDLE_POSES) as u16
 }
 
 // The pose and the lean of an attack `phase` (0..1) through its swing.
-pub fn attack_pose(phase: f32) -> u8 {
-    (POSE_ATTACK + ((phase * (ATTACK_POSES as f32)) as usize) % ATTACK_POSES) as u8
+pub fn attack_pose(phase: f32) -> u16 {
+    (POSE_ATTACK + ((phase * (ATTACK_POSES as f32)) as usize) % ATTACK_POSES) as u16
 }
 
 pub fn attack_lean(phase: f32) -> f32 {
@@ -196,8 +203,8 @@ pub fn attack_lean(phase: f32) -> f32 {
 }
 
 // The pose of one that is falling (`n` any number: there are DEATH_POSES of them) and its lean `u` (0..1) through the fall.
-pub fn death_pose(n: u32) -> u8 {
-    (POSE_DEATH + (n as usize) % DEATH_POSES) as u8
+pub fn death_pose(n: u32) -> u16 {
+    (POSE_DEATH + (n as usize) % DEATH_POSES) as u16
 }
 
 pub fn death_lean(u: f32) -> f32 {
@@ -252,6 +259,8 @@ pub struct Onslaught {
     dressed: Vec<SoftMesh>, // the richer look: the dressed crowd at both levels of detail (people.rs); empty: the clay ones
     posed: Vec<PosedMesh>, // software drawing: one per bucket, skinned when the bucket is used
     scratch: Pose,
+    tmp: Pose,
+    rig: Rig,
     arm_axes: [Vec3; 2],
     bones: Vec<Mat4>,
     doll_bones: Vec<Vec<Mat4>>, // of the ragdolls, by slot,
@@ -379,6 +388,17 @@ fn sample_bones(skel: &Skeleton, clips: &[Clip], scratch: &mut Pose, axes: &[Vec
     skel.world(scratch, out);
 }
 
+// The bones of the richer look's shared pose `n`.
+fn rich_bones(skel: &Skeleton, clips: &[Clip], rig: &Rig, scratch: &mut Pose, tmp: &mut Pose, n: usize, out: &mut Vec<Mat4>) {
+    if n >= zombie_pose::SHARED_DEATH {
+        clips[rigdata::CLIP_SPRINT].sample(0.15 + 0.25 * ((n - zombie_pose::SHARED_DEATH) as f32), scratch);
+    } else {
+        let (a, variant) = zombie_pose::shared_anim(n);
+        zombie_pose::pose(rig, skel, clips, &a, variant, scratch, tmp);
+    }
+    skel.world(scratch, out);
+}
+
 // The body of figure `f` at `pos`, `scale` units to the model's metre: turned, leant and of its own build (`build`: how wide, how tall).
 // The model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw): the model turned by yaw + pi.
 fn body_matrix(pos: Vec3, yaw: f32, lean: f32, scale: f32, build: (f32, f32)) -> Mat4 {
@@ -460,11 +480,13 @@ impl Onslaught {
         for _b in 0..(BUCKETS + 1) {
             bucket_start.push(0);
         }
+        let rig = Rig::new(&skel, &clips);
         let mut doll_bones: Vec<Vec<Mat4>> = Vec::new();
-        for _d in 0..DOLLS {
+        for _d in 0..SLOTS {
             doll_bones.push(Vec::new());
         }
         let scratch = skel.rest_pose();
+        let tmp = skel.rest_pose();
         let x_axis = Vec3::new(1.0, 0.0, 0.0);
         let arm_axes = [skel.bind_world[6].inverse_rigid().transform_dir(x_axis).normalized(), skel.bind_world[10].inverse_rigid().transform_dir(x_axis).normalized()];
         Onslaught {
@@ -502,11 +524,13 @@ impl Onslaught {
             dressed: Vec::new(),
             posed: posed,
             scratch: scratch,
+            tmp: tmp,
+            rig: rig,
             arm_axes: arm_axes,
             bones: Vec::new(),
             doll_bones: doll_bones,
-            doll_lod: vec![0; DOLLS],
-            doll_stamp: vec![0; DOLLS],
+            doll_lod: vec![0; SLOTS],
+            doll_stamp: vec![0; SLOTS],
             upm: upm,
             height: height,
             nat_walk: rigdata::CLIP_SPEED[rigdata::CLIP_WALK] * upm,
@@ -575,19 +599,81 @@ impl Onslaught {
         &self.meshes[lod]
     }
 
-    // The bones of pose number `pose` (0..POSES), in `out`.
+    // Is the richer look on (its own poses, and in survival bones of their own for the near ones)?
+    pub fn rich(&self) -> bool {
+        !self.dressed.is_empty()
+    }
+
+    // What zombie_pose.rs makes a near zombie's pose from.
+    pub(crate) fn posing(&self) -> (&Rig, &Skeleton, &[Clip]) {
+        (&self.rig, &self.skel, &self.clips)
+    }
+
+    // Game units to a metre along the ground of zombie `id`'s model, its build in it: what a stride covers.
+    pub(crate) fn stride_units(&self, id: u32, kind: u8) -> f32 {
+        let (_bytes, wide, _tall) = people::zombie_look(id, kind as usize == BRUTE, kind as usize == RUNNER);
+        self.upm * KIND_SCALE[kind as usize] * wide
+    }
+
+    // The pose the richer look would give a zombie that does `a`, bones local (for the checks of how it follows).
+    pub fn wanted_pose(&self, a: &Anim, variant: usize) -> Pose {
+        let mut out = self.skel.rest_pose();
+        let mut tmp = self.skel.rest_pose();
+        zombie_pose::pose(&self.rig, &self.skel, &self.clips, a, variant, &mut out, &mut tmp);
+        out
+    }
+
+    // The bones of pose number `pose` (0..POSES) of the look that is on, in `out`.
     pub fn pose_bones(&mut self, pose: usize, out: &mut Vec<Mat4>) {
-        sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, pose, out);
+        if self.rich() {
+            rich_bones(&self.skel, &self.clips, &self.rig, &mut self.scratch, &mut self.tmp, pose, out);
+        } else if pose < CLAY_POSES {
+            sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, pose, out);
+        } else {
+            out.clear();
+        }
+    }
+
+    // The near zombies' own bones, for this frame's figures that say `own` (survive_foes.rs; before prepare_figures).
+    pub fn set_own(&mut self, slots: &[Slot]) {
+        for k in 0..slots.len().min(zombie_pose::OWN_MAX) {
+            let at = DOLLS + k;
+            if slots[k].used && !same_bones(&self.doll_bones[at], &slots[k].bones) {
+                self.doll_bones[at].clear();
+                for b in 0..slots[k].bones.len() {
+                    self.doll_bones[at].push(slots[k].bones[b]);
+                }
+                self.doll_stamp[at] = self.doll_stamp[at].wrapping_add(1).max(1);
+            }
+        }
+    }
+
+    // The shared poses of the look that is on, and the buckets: the shared ones by level of detail, then those with bones of their
+    // own (without the richer look only ragdolls have them). What a renderer reserves room for.
+    fn poses(&self) -> usize {
+        if self.rich() {
+            POSES
+        } else {
+            CLAY_POSES
+        }
+    }
+
+    fn shared(&self) -> usize {
+        self.poses() * LODS
+    }
+
+    pub fn buckets(&self) -> usize {
+        self.shared() + if self.rich() { SLOTS } else { DOLLS }
     }
 
     // The bones of what bucket `b` holds: a shared pose, or one ragdoll.
     pub fn bucket_bones(&mut self, b: usize, out: &mut Vec<Mat4>) {
-        if b < SHARED {
-            self.pose_bones(b % POSES, out);
+        if b < self.shared() {
+            self.pose_bones(b % self.poses(), out);
             return;
         }
         out.clear();
-        let own = &self.doll_bones[b - SHARED];
+        let own = &self.doll_bones[b - self.shared()];
         for i in 0..own.len() {
             out.push(own[i]);
         }
@@ -595,28 +681,41 @@ impl Onslaught {
 
     // The level of detail of a bucket.
     pub fn bucket_lod(&self, b: usize) -> usize {
-        if b < SHARED {
-            b / POSES
+        if b < self.shared() {
+            b / self.poses()
         } else {
-            self.doll_lod[b - SHARED]
+            self.doll_lod[b - self.shared()]
         }
     }
 
     // A number that is another one whenever what the bucket holds has changed (never 0): a renderer that keeps the skinned mesh of a
     // bucket keeps it until then.
     pub fn bucket_stamp(&self, b: usize) -> u32 {
-        if b < SHARED {
+        if b < self.shared() {
             1
         } else {
-            self.doll_stamp[b - SHARED]
+            self.doll_stamp[b - self.shared()]
         }
     }
 
-    // The bones of a figure as it is drawn (its turn, lean, size and build in them), in game units about its feet: what a ragdoll
-    // starts from, and what it gets up to.
+    // The bones of a figure without the richer look (its turn, lean, size and build in them), in game units about its feet: what a
+    // ragdoll starts from, and what it gets up to, with either look.
     pub fn figure_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
         let mut pose = self.skel.rest_pose();
         sample_bones(&self.skel, &self.clips, &mut pose, &self.arm_axes, f.pose as usize, out);
+        self.body_bones(f, out);
+    }
+
+    // The same of a figure of the richer look that is drawn as one of its shared poses.
+    pub fn shared_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
+        let mut pose = self.skel.rest_pose();
+        let mut tmp = self.skel.rest_pose();
+        rich_bones(&self.skel, &self.clips, &self.rig, &mut pose, &mut tmp, f.pose as usize, out);
+        self.body_bones(f, out);
+    }
+
+    // The same for bones that are already posed (model space, in `out`): a near zombie's own.
+    pub fn body_bones(&self, f: &Figure, out: &mut Vec<Mat4>) {
         let kind = f.kind as usize;
         let (_bytes, wide, tall) = people::zombie_look(f.id, kind == BRUTE, kind == RUNNER);
         let body = body_matrix(Vec3::ZERO, f.yaw, f.lean, self.upm * KIND_SCALE[kind], (wide, tall));
@@ -717,6 +816,7 @@ impl Onslaught {
             lane: self.rng.range(-0.3, 0.3),
             phase: self.rng.next_f32(),
             attack_phase: self.rng.next_f32(),
+            gait: ((self.next_id % 64) as f32) / 64.0,
             engaged: false,
             windup: 0.0,
             stagger: 0.0,
@@ -1011,6 +1111,10 @@ impl Onslaught {
                 z.phase += dt * rate / self.clips[rigdata::CLIP_WALK].duration();
             }
             z.phase -= z.phase.floor();
+            let walk = self.crowd_anim(&z, 0.0);
+            let stepped = (((z.x - ox) * (z.x - ox) + (z.y - oy) * (z.y - oy)).sqrt()) as f32;
+            z.gait += stepped / (zombie_pose::gait(&walk).stride * self.upm * scale);
+            z.gait -= z.gait.floor();
             if z.engaged {
                 z.attack_phase += dt * (KIND_RATE[kind] * 1.0);
                 z.attack_phase -= z.attack_phase.floor();
@@ -1149,7 +1253,7 @@ impl Onslaught {
         let z = self.zs[i];
         if self.ghosts.len() < GHOST_CAP {
             let life = self.rng.range(0.4, 0.8);
-            self.ghosts.push(Ghost { x: z.x, y: z.y, z: z.z, yaw: z.yaw, kind: z.kind, variant: z.variant, pose: (POSE_DEATH + ((z.id as usize) % DEATH_POSES)) as u8, t: 0.0, life: life, id: z.id });
+            self.ghosts.push(Ghost { x: z.x, y: z.y, z: z.z, yaw: z.yaw, kind: z.kind, variant: z.variant, pose: (POSE_DEATH + ((z.id as usize) % DEATH_POSES)) as u16, t: 0.0, life: life, id: z.id });
         }
         self.remove(i);
         self.kills += 1;
@@ -1206,19 +1310,51 @@ impl Onslaught {
             let z = self.zs[i];
             let mut pose = walk_pose(z.kind as usize == RUNNER, z.phase);
             let mut lean = 0.0f32;
-            if z.engaged {
+            if self.rich() {
+                let attack = if z.engaged { z.attack_phase } else { -1.0 };
+                pose = zombie_pose::shared_index(&self.crowd_anim(&z, attack), z.id) as u16;
+            } else if z.engaged {
                 pose = attack_pose(z.attack_phase);
                 lean = attack_lean(z.attack_phase);
             } else if z.stagger > 0.0 {
                 lean = -0.4 * z.stagger / STAGGER;
             }
-            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0 });
+            self.figures.push(Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: z.kind, variant: z.variant, pose: pose, id: z.id, doll: 0, own: 0 });
         }
         for g in 0..self.ghosts.len() {
             let h = self.ghosts[g];
-            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: h.pose, id: h.id, doll: 0 });
+            let pose = if self.rich() { h.pose - (POSE_DEATH as u16) + (zombie_pose::SHARED_DEATH as u16) } else { h.pose };
+            self.figures.push(Figure { x: h.x, y: h.y, z: h.z, yaw: h.yaw, lean: death_lean(h.t / h.life), kind: h.kind, variant: h.variant, pose: pose, id: h.id, doll: 0, own: 0 });
         }
         self.lay_out(ox, oy, cull, fog_end);
+    }
+
+    // One of the onslaught's as zombie_pose.rs sees it; `attack` 0..1 through a swing, below 0 none.
+    fn crowd_anim(&self, z: &Zombie, attack: f32) -> Anim {
+        let mut a = Anim::none();
+        let speed = (z.vx * z.vx + z.vy * z.vy).sqrt();
+        a.phase = z.gait;
+        a.moving = if speed > 8.0 { 1.0 } else { 0.0 };
+        a.urge = 1.0;
+        a.alert = 1.0;
+        a.run = z.kind as usize == RUNNER;
+        a.clock = self.time + (z.id % 977) as f32 * 0.1;
+        if attack >= 0.0 {
+            a.moving = 0.0;
+            if attack < 0.4 {
+                a.cock = attack / 0.4;
+            } else if attack < 0.55 {
+                a.strike = (attack - 0.4) / 0.15;
+                a.cock = 1.0 - a.strike;
+                a.act = zombie_pose::ACT_LUNGE;
+            } else {
+                a.strike = (1.0 - attack) / 0.45;
+                a.act = zombie_pose::ACT_RECOVER;
+            }
+        } else if z.stagger > 0.0 {
+            a.hit(0.0, -1.0);
+        }
+        a
     }
 
     // The draw list of another game's figures, in place of prepare(): the same poses, buckets and instances. `dolls` are the ragdolls
@@ -1234,10 +1370,11 @@ impl Onslaught {
         }
         for i in 0..dolls.len() {
             let slot = dolls[i].slot;
-            if slot < DOLLS && !same_bones(&self.doll_bones[slot], &dolls[i].bones) {
+            let bones = if dolls[i].drawn.is_empty() { &dolls[i].bones } else { &dolls[i].drawn };
+            if slot < DOLLS && !same_bones(&self.doll_bones[slot], bones) {
                 self.doll_bones[slot].clear();
-                for b in 0..dolls[i].bones.len() {
-                    self.doll_bones[slot].push(dolls[i].bones[b]);
+                for b in 0..bones.len() {
+                    self.doll_bones[slot].push(bones[b]);
                 }
                 self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
             }
@@ -1306,11 +1443,19 @@ impl Onslaught {
             build = (wide, tall);
         }
         let mut model = body_matrix(pos, f.yaw, f.lean, scale, build);
-        let mut bucket = lod * POSES + f.pose as usize;
+        let mut bucket = lod * self.poses() + f.pose as usize;
+        if f.own > 0 && (f.own as usize) <= zombie_pose::OWN_MAX && !self.doll_bones[DOLLS + f.own as usize - 1].is_empty() {
+            let slot = DOLLS + f.own as usize - 1;
+            bucket = self.shared() + slot;
+            if self.doll_lod[slot] != lod {
+                self.doll_lod[slot] = lod;
+                self.doll_stamp[slot] = self.doll_stamp[slot].wrapping_add(1).max(1);
+            }
+        }
         if f.doll > 0 && (f.doll as usize) <= DOLLS {
             // a ragdoll's bones have its turn, size and build in them, in game units
             let slot = f.doll as usize - 1;
-            bucket = SHARED + slot;
+            bucket = self.shared() + slot;
             model = Mat4::trs(pos, Quat::IDENTITY, 0.01);
             if self.doll_lod[slot] != lod {
                 self.doll_lod[slot] = lod;
@@ -1338,12 +1483,16 @@ impl Onslaught {
                 continue;
             }
             let lod = self.bucket_lod(b);
-            if b < SHARED {
-                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % POSES, &mut self.bones);
+            let shared = self.shared();
+            let poses = self.poses();
+            if b < shared && self.dressed.is_empty() {
+                sample_bones(&self.skel, &self.clips, &mut self.scratch, &self.arm_axes, b % poses, &mut self.bones);
+            } else if b < shared {
+                rich_bones(&self.skel, &self.clips, &self.rig, &mut self.scratch, &mut self.tmp, b % poses, &mut self.bones);
             } else {
                 self.bones.clear();
-                for i in 0..self.doll_bones[b - SHARED].len() {
-                    self.bones.push(self.doll_bones[b - SHARED][i]);
+                for i in 0..self.doll_bones[b - shared].len() {
+                    self.bones.push(self.doll_bones[b - shared][i]);
                 }
             }
             if self.naive {

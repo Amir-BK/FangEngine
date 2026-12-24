@@ -16,7 +16,7 @@ use worldgen::terrain::{Ctx, STOREY};
 
 use crate::chunk::LIFT_N;
 use crate::doors::{Doors, BRASS, FRONT_HALF};
-use crate::furniture::{add_piece, Place};
+use crate::furniture::{self, add_piece, Place};
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk, PlanSlot, DOOR_H, GROUND_UP};
 use crate::interior;
@@ -813,7 +813,11 @@ pub fn draw_pieces(b: &mut Batch, pal: &Pal, h: &HouseWalk, pieces: &Vec<Piece>,
     let first = b.mats.len();
     for n in 0..pieces.len() {
         if pieces[n].state != REMOVED {
-            add_piece(b, &pieces[n], &at, pal);
+            if h.hollow && furniture::opens(pieces[n].kind) {
+                furniture::add_hollow(b, &pieces[n], &at, pal);
+            } else {
+                add_piece(b, &pieces[n], &at, pal);
+            }
         }
     }
     for n in first..b.mats.len() {

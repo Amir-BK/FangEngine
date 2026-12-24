@@ -56,6 +56,7 @@ pub mod scatter;
 pub mod shapes;
 pub mod skies;
 pub mod sounding;
+pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;
 pub mod provisions;
 pub mod wildlife;
@@ -83,3 +84,4 @@ pub mod waves;
 pub mod weather_sounds;
 pub mod world;
 pub mod worldmap;
+pub mod zombie_pose; // how the richer look's zombies hold themselves

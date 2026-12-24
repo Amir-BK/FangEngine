@@ -1,7 +1,7 @@
 // life - one whole life, played by balance.rs's simple player with the keys and buttons of a person: it picks up what lies near the
-// start, searches a cupboard, gets hungry and thirsty through the day and eats and drinks, fires a shot that draws a zombie, lives
+// start, takes food and drink off the furniture, gets hungry and thirsty through the day and eats and drinks, fires a shot that draws a zombie, lives
 // through the first night's pack, then stands still until it is dead, and starts again. The report lines are the same text from
-// every compiler (tools/check-survival.sh compares them). Only the way to the cupboard is not walked: loot.rs does that.
+// every compiler (tools/check-survival.sh compares them). Only the ways into the houses are not walked: loot.rs does that.
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_E, KEY_RESTART, KEY_UP};
 use fang::math::{atan2, sin, cos, PI};
@@ -9,11 +9,11 @@ use survival::foe;
 use survival::item::{self, Kind};
 use survival::senses::Mind;
 use worldlib::game::Game;
-use worldlib::survive::{Action, EventKind};
+use worldlib::survive::EventKind;
 
 use crate::balance::{play, Player};
 use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check};
-use crate::loot::stand_before_stock;
+use crate::loot::{open_specs, take, things_of};
 
 // How many things of a kind are in the bag.
 fn stores(g: &Game, kind: Kind) -> u32 {
@@ -90,35 +90,25 @@ pub fn run(c: &mut Check) {
     report(&g);
     c.line(got, "the food, the water and the bat of the start are walked to and picked up");
 
-    // cupboards, until there is enough for a day and a night
-    let mut searched = 0;
-    for _k in 0..14 {
-        if stores(&g, Kind::Drink) >= 6 && stores(&g, Kind::Food) >= 3 {
+    // food and drink off the furniture of the houses about, until there is enough for a day and a night
+    let mut taken = 0;
+    let specs = open_specs(&g);
+    let enough = |g: &Game| stores(g, Kind::Drink) >= 6 && stores(g, Kind::Food) >= 3;
+    for h in 0..specs.len().min(24) {
+        if enough(&g) {
             break;
         }
-        if !stand_before_stock(&mut g) {
-            break;
-        }
-        tap(&mut g, KEY_E);
-        for _i in 0..200 {
-            frame(&mut g, &input(0, 0));
-        }
-        let open = survival(&g).loot.container.is_some();
-        tap(&mut g, KEY_E); // takes all
-        if survival(&g).loot.container.is_some() {
-            tap(&mut g, KEY_E); // closes it
-        }
-        if survival(&g).loot.container.is_some() {
-            survival_mut(&mut g).act(Action::Close); // the bag was full
-            frame(&mut g, &input(0, 0));
-        }
-        if open {
-            searched += 1;
+        let list = things_of(&mut g, &specs[h]);
+        for t in list.iter() {
+            let kind = item::def(t.stack.item).kind;
+            if !enough(&g) && (kind == Kind::Food || kind == Kind::Drink) && take(&mut g, &specs[h], t) {
+                taken += 1;
+            }
         }
     }
-    println!("      {} cupboards searched: {} to eat, {} to drink", searched, stores(&g, Kind::Food), stores(&g, Kind::Drink));
+    println!("      {} things taken: {} to eat, {} to drink", taken, stores(&g, Kind::Food), stores(&g, Kind::Drink));
     report(&g);
-    c.line(searched > 0 && stores(&g, Kind::Drink) >= 2, "cupboards are searched and emptied into the bag");
+    c.line(taken > 0 && stores(&g, Kind::Drink) >= 2, "food and drink are picked up where they lie in houses");
 
     // the day makes hungry and thirsty
     play_until(&mut g, &mut p, 17.0);
@@ -130,6 +120,8 @@ pub fn run(c: &mut Check) {
     c.line(!survival(&g).dead && food < 60.0 && water < 60.0 && ate && drank && survival(&g).needs.food > food && survival(&g).needs.water > water, "by evening it is hungry and thirsty, eats and drinks");
 
     // a shot is heard: a walker that looks the other way, first left alone, then with a real shot
+    let last = survival(&g).bag.slots.len() - 1;
+    survival_mut(&mut g).bag.take(last); // (the houses may have filled it: the rounds need a slot)
     survival_mut(&mut g).command("give", "pistol");
     survival_mut(&mut g).command("give", "ammo9 30");
     let hand = (0..survival(&g).bag.slots.len()).find(|i| survival(&g).bag.slot(*i).map(|s| s.item) == Some(item::PISTOL));

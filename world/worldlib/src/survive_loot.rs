@@ -1,29 +1,36 @@
-// survive_loot - the searching of cupboards and bodies, the container window's state, and the things lying on the ground. Rules:
-// survival::loot. Owner: the loot slice.
+// survive_loot - the things that lie about in houses and are picked up one by one, the searching of bodies, the container window's
+// state, and the things lying on the ground. Rules: survival::loot; where a thing lies: spots.rs. Owner: the loot slice.
 //
-// A container is a piece of furnish.rs in an open house; what it holds is rolled from its room's seed (the world's, the house's,
-// the storey and the room), so it does not depend on what was visited first. What has been searched is kept here with what is
-// left in it (`stored`), and the things on the floor of a house are put into `ground` once (`seeded`): both outlive the house.
+// What a room holds is rolled from its seed (the world's, the house's, the storey and the room), so it does not depend on what was
+// visited first, and so is where each thing lies. The things of the open houses round the player are laid out in `houses`; that is
+// worked out again from the plan whenever the house is back or its furniture changes, so only what was taken is kept (`taken`).
+// A thing goes with the piece it lies on: a piece that an edit file removes takes the untaken things on it with it (and the undoing of
+// that brings them back); what was taken stays taken. The things on the open ground (and what was dropped) are in `ground`.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
-use fang::math::{cos, sin, Vec3};
+use fang::math::{atan2, cos, sin, Vec3};
 use fang::rng::Rng;
 use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
+use worldgen::furnish::front_of;
 use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
+use crate::furniture::{self, Place};
+use crate::doors;
+use crate::gfx::Pal;
 use crate::character::Boom;
 use crate::character::Character;
 use crate::fingerprint::Mix;
-use crate::furniture::piece_box;
 use crate::housechange::{self, HouseChange};
-use crate::housewalk::{self, piece_block, HouseWalk};
+use crate::housewalk::{self, HouseWalk};
+use crate::nightlights;
 use crate::shapes::{prism, pt, quad_pts};
-use crate::survive::{EventKind, Step, Survival};
+use crate::spots::{self, Bounds, Home, Laid, LEAN, NO_PIECE};
+use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
 use crate::town::HouseSpec;
 use crate::world::World;
@@ -32,14 +39,23 @@ const EYE: f64 = 40.0; // what one sees from, above the feet
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
 const AT_FEET: f64 = 30.0; // a thing on the ground this near comes before the cupboard beside it
-const SAME_FLOOR: f64 = 30.0;
+const HAND_LOW: f64 = -14.0; // how far below and above the feet a hand reaches
+const HAND_HIGH: f64 = 70.0;
+const OPEN_ENOUGH: f64 = 0.6; // of a front's swing: what is behind it can be taken
+const BODY_LEVEL: f64 = 30.0; // a body is on the player's own floor
+const AIM_SPREAD: f64 = 7.0; // so near the middle of the view a thing is what one looks at, and so much more per unit of distance
+const AIM_WIDEN: f64 = 0.015;
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
-const DRAW_RANGE: f64 = 1500.0;
-const HOUSES_A_STEP: u32 = 2; // so many houses get their floor things in one step
+const DRAW_RANGE: f64 = 1500.0; // things on the ground
+const INDOOR_RANGE: f64 = 800.0; // and in a house, from its middle beyond its reach
+const NEAR_FRONTS: f64 = 500.0; // a shut piece farther off than this (beyond the house's reach) is one board
+const HOUSES_A_STEP: u32 = 2; // so many houses have their things laid out in one step
 
 const ON_GROUND: u8 = 0;
-const IN_PIECE: u8 = 1;
+const IN_HOUSE: u8 = 1;
 const ON_BODY: u8 = 2;
+const ON_FRONT: u8 = 3; // a piece that opens (Key::n is its piece_key)
+pub const NO_KEY: u32 = u32::MAX; // Thing::piece of one on the floor
 
 #[derive(Clone, Copy)]
 pub struct Ground {
@@ -69,29 +85,26 @@ pub struct BodyRef {
     pub z: f64,
 }
 
-// What names a container or a body for good: a piece by its house's lot and its place in the house's list of furniture.
+// What names a source or a target for good.
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
     what: u8,
     hx: i64,
     hy: i64,
-    n: u32,
+    n: u64,
 }
 
-// What E would act on. A thing on the ground or a body is the point (x, y); a piece is a box in its house's frame.
+// What E would act on, at (x, y, z).
 #[derive(Clone, Copy)]
 struct Target {
     key: Key,
-    thing: u8, // the item on the ground, the piece's kind or the body's
+    thing: u8, // the item, or the body's kind
     index: usize, // into ground, for a thing there
     x: f64,
     y: f64,
-    z: f64, // the floor it stands on
-    house: Option<HouseSpec>,
-    a0: f64,
-    a1: f64,
-    f0: f64,
-    f1: f64,
+    z: f64,
+    rx: f64, // where a line from the eye must get to: the thing, or the front it lies behind
+    ry: f64,
 }
 
 struct Stored {
@@ -99,13 +112,138 @@ struct Stored {
     items: Vec<Stack>,
 }
 
+// One thing lying in an open house.
+#[derive(Clone, Copy)]
+pub struct Thing {
+    pub x: f64, // the middle of what it covers, or where a leaning one stands
+    pub y: f64,
+    pub z: f64, // its bottom
+    pub turn: f32,
+    pub scale: f64,
+    pub lean: bool,
+    pub tall: f64,
+    pub lit: bool,
+    pub piece: u32, // piece_key of what it lies on, or NO_KEY
+    pub id: u64,    // which thing of the house it is, for good
+    pub stack: Stack,
+    pub inside: bool, // behind the fronts of its piece: seen and taken while they are open
+    pub slide: (f64, f64), // how far its drawer takes it, fully out
+    pub front: (f64, f64), // the point before the front one reaches to
+}
+
+impl Thing {
+    // Where it is with its piece `open` (0 shut to 1).
+    pub fn out(&self, open: f64) -> (f64, f64) {
+        let e = open * open * (3.0 - 2.0 * open);
+        (self.x + self.slide.0 * e, self.y + self.slide.1 * e)
+    }
+}
+
+// A piece of a house that opens, as its fronts stand.
+pub struct Opening {
+    pub key: u32, // piece_key
+    pub piece: Piece,
+    pub cx: f64, // its middle in the world, its bottom and the way its front looks
+    pub cy: f64,
+    pub z: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub swing: f64, // 0 shut, 1 open
+    at: Place,      // the house, about its lot's place
+    light: u8,
+    mesh: Batch,    // the fronts as they stand
+    board: Batch,   // and shut, as seen from far off
+}
+
+impl Opening {
+    fn size(&self) -> (f64, f64) {
+        let p = &self.piece;
+        if p.turn % 2 == 0 {
+            (p.hx * 2.0, p.hy * 2.0)
+        } else {
+            (p.hy * 2.0, p.hx * 2.0)
+        }
+    }
+
+    fn remesh(&mut self, pal: &Pal) {
+        let mut b = Batch::new();
+        furniture::add_fronts(&mut b, &self.piece, &self.at, pal, self.swing, self.light);
+        self.mesh = b;
+        let mut b = Batch::new();
+        furniture::add_board(&mut b, &self.piece, &self.at, pal, self.light);
+        self.board = b;
+    }
+
+    // The middle of its front, a little before it, as high as a hand goes for it.
+    fn handle(&self) -> (f64, f64, f64) {
+        let out = self.size().1 * 0.5 + 1.0;
+        (self.cx + self.fx * out, self.cy + self.fy * out, self.z + (self.piece.height * 0.5).min(45.0))
+    }
+
+    // How far along the line from `eye` towards `look` (a unit vector) it meets the piece, if it does.
+    pub fn hit(&self, eye: [f64; 3], look: [f64; 3]) -> Option<f64> {
+        let (w, d) = self.size();
+        // in its own measures: across the front, out of it, up
+        let (dx, dy) = (eye[0] - self.cx, eye[1] - self.cy);
+        let from = [dx * self.fy - dy * self.fx, dx * self.fx + dy * self.fy, eye[2] - self.z];
+        let way = [look[0] * self.fy - look[1] * self.fx, look[0] * self.fx + look[1] * self.fy, look[2]];
+        let lo = [-w * 0.5, -d * 0.5, 0.0];
+        let hi = [w * 0.5, d * 0.5 + 1.0, self.piece.height];
+        let (mut t0, mut t1) = (0.0f64, 1.0e9f64);
+        for k in 0..3 {
+            if way[k].abs() < 1.0e-9 {
+                if from[k] < lo[k] || from[k] > hi[k] {
+                    return None;
+                }
+                continue;
+            }
+            let a = (lo[k] - from[k]) / way[k];
+            let b = (hi[k] - from[k]) / way[k];
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+        }
+        if t0 <= t1 {
+            Some(t0)
+        } else {
+            None
+        }
+    }
+}
+
+// The things of one open house, as they lie now.
+pub struct HouseThings {
+    hx: i64,
+    hy: i64,
+    mid_x: f64,
+    mid_y: f64,
+    reach: f64,
+    stamp: u32, // of the furniture they were laid on
+    pub things: Vec<Thing>,
+    pub openings: Vec<Opening>,
+    ox: f64, // the lot's place, which the openings' meshes are about
+    oy: f64,
+}
+
+// How many of a thing of a house have been taken.
+#[derive(Clone, Copy)]
+struct Gone {
+    hx: i64,
+    hy: i64,
+    id: u64,
+    count: u16,
+}
+
 pub struct Loot {
     pub ground: Vec<Ground>,
     pub search: Option<Search>,       // under way
     pub container: Option<Container>, // open in its window
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
-    stored: Vec<Stored>,              // every searched source, with what is left in it
-    seeded: Vec<(i64, i64)>,          // the houses whose floor things are in `ground` (or gone from it)
+    stored: Vec<Stored>,              // every searched body, with what is left in it
+    pub houses: Vec<HouseThings>,     // the things of the open houses round the player
+    gone: Vec<Gone>,                  // what was taken out of them
+    opened: Vec<(i64, i64, u32)>,     // the pieces that stand open, by house and piece_key
+    meshes: Vec<Batch>,               // of every item, as shape() makes it at the origin
+    pub bounds: Vec<Bounds>,          // and what each takes up
     started: bool,                    // the things near the start are there
     target: Option<Target>,           // what E would do
     source: Option<Target>,           // of the search or the window
@@ -134,19 +272,51 @@ impl Loot {
                 m.stack(i);
             }
         }
-        m.int(self.seeded.len() as i64);
         for s in self.stored.iter() {
-            m.int(s.key.hx);
-            m.int(s.key.hy);
             m.int(s.key.n as i64);
             for i in s.items.iter() {
                 m.stack(i);
             }
         }
+        for h in self.houses.iter() {
+            m.int(h.hx);
+            m.int(h.hy);
+            for t in h.things.iter() {
+                m.long(t.x);
+                m.long(t.y);
+                m.long(t.z);
+                m.stack(&t.stack);
+            }
+        }
+        for g in self.gone.iter() {
+            m.int(g.hx);
+            m.int(g.hy);
+            m.int(g.id as i64);
+            m.int(g.count as i64);
+        }
+        for o in self.opened.iter() {
+            m.int(o.0);
+            m.int(o.1);
+            m.int(o.2 as i64);
+        }
     }
 
     pub fn new() -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), seeded: Vec::new(), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+        let (meshes, bounds) = item_meshes();
+        Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), meshes: meshes, bounds: bounds, started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+    }
+
+    fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
+        for g in self.gone.iter() {
+            if g.hx == hx && g.hy == hy && g.id == id {
+                return g.count;
+            }
+        }
+        0
+    }
+
+    fn is_open(&self, hx: i64, hy: i64, key: u32) -> bool {
+        self.opened.iter().any(|o| o.0 == hx && o.1 == hy && o.2 == key)
     }
 
     fn stored_at(&self, key: Key) -> Option<usize> {
@@ -334,8 +504,21 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     }
 }
 
+// The word for a piece that opens, in a prompt.
+fn piece_word(kind: u8) -> &'static str {
+    match kind {
+        loot::WARDROBE => "wardrobe",
+        loot::FRIDGE => "fridge",
+        loot::DRESSER => "dresser",
+        loot::NIGHTSTAND => "nightstand",
+        loot::TV => "TV stand",
+        loot::COUNTER | loot::SINK => "cupboard",
+        _ => "shoe cabinet",
+    }
+}
+
 // The word for an item in a prompt.
-fn word(id: item::ItemId) -> &'static str {
+pub fn word(id: item::ItemId) -> &'static str {
     const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
@@ -348,26 +531,16 @@ fn house_key(s: &HouseSpec) -> (i64, i64) {
     (s.lcx.floor() as i64, s.lcy.floor() as i64)
 }
 
-// How far the player at (px, py) is from a target, and the point of it that is nearest.
-fn nearest_point(t: &Target, px: f64, py: f64) -> (f64, f64, f64) {
-    let (mut x, mut y) = (t.x, t.y);
-    if let Some(h) = &t.house {
-        let (a, f) = housewalk::to_local(h, px, py);
-        let w = housewalk::to_world(h, a.max(t.a0).min(t.a1), f.max(t.f0).min(t.f1));
-        x = w.0;
-        y = w.1;
-    }
-    let dx = x - px;
-    let dy = y - py;
-    ((dx * dx + dy * dy).sqrt(), x, y)
-}
-
-fn reach_of(t: &Target) -> f64 {
-    if t.key.what == ON_BODY {
+fn reach_of(what: u8) -> f64 {
+    if what == ON_BODY {
         loot::BODY_REACH
     } else {
         loot::REACH
     }
+}
+
+fn distance_to(x: f64, y: f64, px: f64, py: f64) -> f64 {
+    ((x - px) * (x - px) + (y - py) * (y - py)).sqrt()
 }
 
 // The score of something `d` away, `facing` the cosine of how far to the side it is (less is better); None if it is not in front.
@@ -487,6 +660,174 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     }
 }
 
+// The meshes of all items at the origin, along x, and what each takes up.
+pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
+    let mut meshes: Vec<Batch> = Vec::new();
+    let mut bounds: Vec<Bounds> = Vec::new();
+    let unit = pt(1.0, 0.0, 0.0).x as f64;
+    for id in 0..item::COUNT {
+        let mut b = Batch::new();
+        shape(&mut b, 0.0, 0.0, 0.0, 0.0, id as u8);
+        let mut q = Bounds { x0: 1.0e9, x1: -1.0e9, y0: 1.0e9, y1: -1.0e9, z0: 1.0e9, z1: -1.0e9 };
+        for v in b.positions.iter() {
+            let (x, y, z) = (v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit);
+            q = Bounds { x0: q.x0.min(x), x1: q.x1.max(x), y0: q.y0.min(y), y1: q.y1.max(y), z0: q.z0.min(z), z1: q.z1.max(z) };
+        }
+        meshes.push(b);
+        bounds.push(q);
+    }
+    (meshes, bounds)
+}
+
+// Where a vertex (x, y, z) of an item's mesh (in its own measures) is of a thing lying there, about (ox, oy).
+pub fn place_vertex(t: &Thing, q: &Bounds, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let (c, s) = (cos(t.turn) as f64, sin(t.turn) as f64);
+    let across = y - (q.y0 + q.y1) * 0.5;
+    if t.lean {
+        // its length goes up and into the wall, its height out from it
+        let (lc, ls) = (cos(LEAN) as f64, sin(LEAN) as f64);
+        let along = (x - q.x0) * t.scale;
+        let up = (z - q.z0) * t.scale;
+        let into = along * lc - up * ls;
+        return (t.x + c * into - s * across * t.scale, t.y + s * into + c * across * t.scale, t.z + along * ls + up * lc);
+    }
+    let along = (x - (q.x0 + q.x1) * 0.5) * t.scale;
+    let across = across * t.scale;
+    (t.x + c * along - s * across, t.y + s * along + c * across, t.z + (z - q.z0) * t.scale)
+}
+
+// A thing's triangles about (ox, oy); `marked`: it is what E would take, and is brighter.
+fn draw_thing(out: &mut Batch, mesh: &Batch, q: &Bounds, t: &Thing, ox: f64, oy: f64, mats: u8, marked: bool) {
+    let unit = pt(1.0, 0.0, 0.0).x as f64;
+    let base = out.positions.len() as u32;
+    for v in mesh.positions.iter() {
+        let (x, y, z) = place_vertex(t, q, v.x as f64 / unit, v.z as f64 / unit, v.y as f64 / unit);
+        out.add_vertex(pt(x - ox, z, y - oy));
+    }
+    let white = Color::rgb(255, 250, 225);
+    for i in 0..mesh.colors.len() {
+        out.mat = mesh.mats[i] | mats;
+        let col = if marked { mesh.colors[i].mix(white, 0.32) } else { mesh.colors[i] };
+        out.add_tri(base + mesh.indices[3 * i], base + mesh.indices[3 * i + 1], base + mesh.indices[3 * i + 2], col);
+    }
+    out.mat = MAT_PLAIN;
+}
+
+// Where the things of one open house lie: what its rooms and the pieces a file placed hold, each on its place.
+pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
+    out.clear();
+    let s = &h.spec;
+    let home = Home { plan: plan, w: s.w, d: s.d, planned: s.civic == 0, pieces: pieces };
+    let lit = nightlights::lit_rooms(h, plan);
+    let mut rolled: Vec<Rolled> = Vec::new();
+    let mut things: Vec<(item::ItemId, usize)> = Vec::new();
+    let mut laid: Vec<Option<Laid>> = Vec::new();
+    let mut own: Vec<usize> = Vec::new();
+    let mut add = |l: &Laid, stack: Stack, id: u64| {
+        // (a piece a file placed where the thing would be hides it)
+        for n in 0..pieces.len() {
+            let p = &pieces[n];
+            if p.state == PLACED && n != l.piece && p.floor == l.floor && p.blocks && p.rect().has(l.x, l.y) && l.h < p.base + p.height {
+                return;
+            }
+        }
+        if l.piece != NO_PIECE && pieces[l.piece].state == REMOVED {
+            return;
+        }
+        let (a, f) = (h.a0 + l.x, h.f0 + l.y);
+        let (x, y) = housewalk::to_world(s, a, f);
+        let (dx, dy) = (cos(l.turn) as f64, sin(l.turn) as f64);
+        let turn = atan2((s.fx * dx + s.fy * dy) as f32, (-s.fy * dx + s.fx * dy) as f32);
+        let piece = if l.piece == NO_PIECE { NO_KEY } else { piece_key(l.piece, &pieces[l.piece]) };
+        let z = h.floor_z(l.floor) + l.h + 0.05;
+        let (mut slide, mut front) = ((0.0, 0.0), (x, y));
+        if l.inside {
+            let p = &pieces[l.piece];
+            let (fx, fy) = front_of(p.turn);
+            let (wx, wy) = (-s.fy * fx + s.fx * fy, s.fx * fx + s.fy * fy);
+            let d = if p.turn % 2 == 0 { p.hy * 2.0 } else { p.hx * 2.0 };
+            let out = d * 0.5 + 1.0 - ((l.x - p.x) * fx + (l.y - p.y) * fy);
+            slide = (wx * l.slide, wy * l.slide);
+            front = (x + wx * out, y + wy * out);
+        }
+        out.push(Thing { x: x, y: y, z: z, turn: turn, scale: l.scale, lean: l.lean, tall: l.tall, lit: nightlights::lit_at(&lit, h, plan, l.floor, a, f), piece: piece, id: id, stack: stack, inside: l.inside, slide: slide, front: front });
+    };
+    for floor in 0..h.storeys.min(plan.floors.len()) {
+        for room in 0..plan.floors[floor].rooms.len() {
+            room_things(house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
+            things.clear();
+            for i in 0..rolled.len() {
+                things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
+            }
+            own.clear();
+            for n in 0..pieces.len() {
+                if pieces[n].floor == floor && pieces[n].room == room && pieces[n].state != PLACED {
+                    own.push(n);
+                }
+            }
+            spots::lay(&home, floor, room, &own, &things, bounds, mix(room_seed(house, floor, room), 0x5b07), h.hollow, &mut laid);
+            for i in 0..laid.len() {
+                if let Some(l) = laid[i] {
+                    add(&l, rolled[i].stack, ((floor as u64) << 40) | ((room as u64) << 24) | i as u64);
+                }
+            }
+        }
+    }
+    for n in 0..pieces.len() {
+        let p = pieces[n];
+        if p.state != PLACED || p.floor >= h.storeys.min(plan.floors.len()) {
+            continue;
+        }
+        placed_things(house, &p, placed_room_kind(s, plan, &p), &mut rolled);
+        things.clear();
+        for i in 0..rolled.len() {
+            things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { n }));
+        }
+        own.clear();
+        own.push(n);
+        spots::lay(&home, p.floor, p.room, &own, &things, bounds, mix(mix(house, place_hash(&p)), 0x5b07), h.hollow, &mut laid);
+        for i in 0..laid.len() {
+            if let Some(l) = laid[i] {
+                add(&l, rolled[i].stack, (1u64 << 63) | ((piece_key(n, &p) as u64) << 8) | i as u64);
+            }
+        }
+    }
+}
+
+// The pieces of an open house that open, all shut.
+fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening> {
+    let mut out: Vec<Opening> = Vec::new();
+    if !h.hollow {
+        return out;
+    }
+    let s = &h.spec;
+    let lit = nightlights::lit_rooms(h, plan);
+    let (px, py) = housewalk::to_world(s, h.a0, h.f0);
+    let at = Place { x: px - s.lcx, y: py - s.lcy, ux: -s.fy, uy: s.fx, vx: s.fx, vy: s.fy, z: h.floor_z(0) };
+    for n in 0..pieces.len() {
+        let p = pieces[n];
+        if p.state == REMOVED || !furniture::opens(p.kind) || p.floor >= h.storeys {
+            continue;
+        }
+        let (a, f) = (h.a0 + p.x, h.f0 + p.y);
+        let (cx, cy) = housewalk::to_world(s, a, f);
+        let (fx, fy) = front_of(p.turn);
+        let light = if nightlights::lit_at(&lit, h, plan, p.floor, a, f) { MAT_INDOOR | MAT_LIT } else { MAT_INDOOR };
+        let z = h.floor_z(0) + furniture::piece_box(&p).z0;
+        out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new(), board: Batch::new() });
+    }
+    out
+}
+
+// Changes when the furniture of a house does.
+fn furniture_stamp(pieces: &Vec<Piece>) -> u32 {
+    let mut h = pieces.len() as u32;
+    for p in pieces.iter() {
+        h = mix(h, mix(place_hash(p), p.state as u32));
+    }
+    h
+}
+
 impl Survival {
     // The dead that can be searched: the zombies lying about, and what a check has put into loot.bodies.
     fn bodies(&self) -> Vec<BodyRef> {
@@ -524,35 +865,13 @@ impl Survival {
         }
     }
 
-    // A free spot on the floor of a room for a thing to lie.
-    fn floor_spot(&self, world: &World, h: &HouseWalk, plan_at: usize, floor: usize, room: usize, rng: &mut Rng) -> Option<(f64, f64, f64)> {
-        let plan = &world.plans[plan_at].plan;
-        let rects = &plan.floors[floor].rooms[room].rects;
-        if rects.is_empty() {
-            return None;
-        }
-        let cell_a = h.spec.w / (plan.cw as f64);
-        let cell_f = h.spec.d / (plan.ch as f64);
-        let z = h.floor_z(floor);
-        for n in 0..24 {
-            let r = rects[n % rects.len()];
-            let a = h.a0 + (r[0] + (r[2] - r[0]) * (rng.next_f32() as f64)) * cell_a;
-            let f = h.f0 + (r[1] + (r[3] - r[1]) * (rng.next_f32() as f64)) * cell_f;
-            let (mut x, mut y) = housewalk::to_world(&h.spec, a, f);
-            let (wx, wy) = (x, y);
-            if !world.push_houses(&mut x, &mut y, 10.0, z) && h.indoors(wx, wy, z + 5.0) && (world.stand(wx, wy, z) - z).abs() < 1.0 {
-                return Some((wx, wy, z));
-            }
-        }
-        None
-    }
-
-    // Puts the floor things of the open houses round the player into `ground`, each house once.
-    fn seed_floors(&mut self, world: &World) {
+    // Lays out the things of the open houses round the player, those that are new or whose furniture has changed, and forgets those of
+    // houses that are gone.
+    fn keep_houses(&mut self, world: &World) {
         let ccx = (self.player.x / 1000.0).floor() as i32;
         let ccy = (self.player.y / 1000.0).floor() as i32;
         let mut left = HOUSES_A_STEP;
-        let mut rolled: Vec<Rolled> = Vec::new();
+        let mut seen: Vec<(i64, i64)> = Vec::new();
         for dy in -1..2 {
             for dx in -1..2 {
                 let slot = match world.get(ccx + dx, ccy + dy) {
@@ -561,94 +880,305 @@ impl Survival {
                 };
                 let open = &world.slots[slot].open;
                 for k in 0..open.len() {
-                    if left == 0 {
-                        return;
-                    }
                     let h = &open[k];
-                    let key = house_key(&h.spec);
-                    if self.loot.seeded.iter().any(|s| *s == key) {
-                        continue;
-                    }
+                    let (hx, hy) = house_key(&h.spec);
                     let at = match housewalk::find_plan(&world.plans, &h.spec) {
                         Some(p) if world.plans[p].ready() => p,
                         _ => continue,
                     };
-                    left -= 1;
-                    self.loot.seeded.push(key);
-                    let house = self.house_loot_seed(world, &h.spec);
-                    for floor in 0..h.storeys.min(world.plans[at].plan.floors.len()) {
-                        for room in 0..world.plans[at].plan.floors[floor].rooms.len() {
-                            let kind = world.plans[at].plan.floors[floor].rooms[room].kind;
-                            room_things(house, &world.plans[at].pieces, floor, room, kind, &mut rolled);
-                            let mut rng = Rng::new(mix(room_seed(house, floor, room), 0x5b07));
-                            for i in 0..rolled.len() {
-                                if rolled[i].at != loot::NOWHERE {
-                                    continue;
-                                }
-                                if let Some((x, y, z)) = self.floor_spot(world, h, at, floor, room, &mut rng) {
-                                    self.loot.ground.push(Ground { x: x, y: y, z: z, stack: rolled[i].stack });
-                                }
-                            }
+                    seen.push((hx, hy));
+                    let stamp = furniture_stamp(&world.plans[at].pieces);
+                    let had = self.loot.houses.iter().position(|t| t.hx == hx && t.hy == hy);
+                    if let Some(i) = had {
+                        if self.loot.houses[i].stamp == stamp {
+                            continue;
+                        }
+                    } else if left == 0 {
+                        continue;
+                    } else {
+                        left -= 1;
+                    }
+                    let mut things: Vec<Thing> = Vec::new();
+                    lay_house(self.house_loot_seed(world, &h.spec), h, &world.plans[at].plan, &world.plans[at].pieces, &self.loot.bounds, &mut things);
+                    let mut i = 0;
+                    while i < things.len() {
+                        let taken = self.loot.gone_of(hx, hy, things[i].id);
+                        if taken >= things[i].stack.count {
+                            things.remove(i);
+                        } else {
+                            things[i].stack.count -= taken;
+                            i += 1;
                         }
                     }
+                    let mut list = openings(h, &world.plans[at].plan, &world.plans[at].pieces);
+                    for o in list.iter_mut() {
+                        o.swing = if self.loot.is_open(hx, hy, o.key) { 1.0 } else { 0.0 };
+                        o.remesh(&world.pal);
+                    }
+                    let house = HouseThings { hx: hx, hy: hy, mid_x: h.cx, mid_y: h.cy, reach: h.reach, stamp: stamp, things: things, openings: list, ox: h.spec.lcx, oy: h.spec.lcy };
+                    match had {
+                        Some(i) => self.loot.houses[i] = house,
+                        None => self.loot.houses.push(house),
+                    }
+                }
+            }
+        }
+        let mut i = 0;
+        while i < self.loot.houses.len() {
+            let h = &self.loot.houses[i];
+            if seen.iter().any(|s| s.0 == h.hx && s.1 == h.hy) {
+                i += 1;
+            } else {
+                self.loot.houses.remove(i);
+            }
+        }
+    }
+
+    // The things and fronts of the houses round the player, every step: a hollow cupboard shows its fronts from a car or the air too.
+    pub fn loot_keep(&mut self, world: &World, dt: f64) {
+        self.keep_houses(world);
+        self.swing_fronts(world, dt);
+    }
+
+    // Fronts on their way open or shut.
+    fn swing_fronts(&mut self, world: &World, dt: f64) {
+        let loot = &mut self.loot;
+        for h in loot.houses.iter_mut() {
+            for o in h.openings.iter_mut() {
+                let open = loot.opened.iter().any(|q| q.0 == h.hx && q.1 == h.hy && q.2 == o.key);
+                let part = dt / doors::SWING_TIME;
+                let swing = if open { (o.swing + part).min(1.0) } else { (o.swing - part).max(0.0) };
+                if swing != o.swing {
+                    o.swing = swing;
+                    o.remesh(&world.pal);
                 }
             }
         }
     }
 
-    // May a target be acted on from where the player stands? Its score (less is better), or None.
-    fn score(&mut self, world: &World, t: &Target, best: f64) -> Option<f64> {
-        if (t.z - self.player.z).abs() > SAME_FLOOR {
+    // The pieces of the house at `spec` that open, as they stand.
+    pub fn openings_in(&self, spec: &HouseSpec) -> Option<&Vec<Opening>> {
+        let (hx, hy) = house_key(spec);
+        self.loot.houses.iter().find(|h| h.hx == hx && h.hy == hy).map(|h| &h.openings)
+    }
+
+    // The piece that opens that E would work, by its piece_key.
+    pub fn marked_front(&self) -> Option<u32> {
+        match self.loot.target {
+            Some(t) if t.key.what == ON_FRONT => Some(t.key.n as u32),
+            _ => None,
+        }
+    }
+
+    // The thing of a house that E would take, by its id.
+    pub fn marked_thing(&self) -> Option<u64> {
+        match self.loot.target {
+            Some(t) if t.key.what == IN_HOUSE => Some(t.key.n),
+            _ => None,
+        }
+    }
+
+    // The things lying in the house at `spec`, as laid out; None if it has none laid out yet.
+    pub fn things_in(&self, spec: &HouseSpec) -> Option<&Vec<Thing>> {
+        let (hx, hy) = house_key(spec);
+        self.loot.houses.iter().find(|h| h.hx == hx && h.hy == hy).map(|h| &h.things)
+    }
+
+    // May the player reach (x, y, z), `level` above or below the feet at most? A clear line from its eyes, to a point a little on this
+    // side of it.
+    fn reaches(&mut self, world: &World, what: u8, x: f64, y: f64, z: f64, up: f64) -> bool {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let d = distance_to(x, y, px, py);
+        if d > reach_of(what) {
+            return false;
+        }
+        let back = if d > 6.0 { 3.0 / d } else { 0.0 };
+        let to = [x + (px - x) * back, y + (py - y) * back, z + up];
+        world.sight_blocked([px, py, pz + EYE], to, &mut self.scratch).is_none()
+    }
+
+    // May a target be acted on from where the player stands? Its score (less is better), or None. `tall`: of the thing.
+    fn score(&mut self, world: &World, t: &Target, tall: f64, best: f64) -> Option<f64> {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let rise = t.z - pz;
+        if (t.key.what == ON_BODY && rise.abs() > BODY_LEVEL) || rise < HAND_LOW || rise > HAND_HIGH {
             return None;
         }
-        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-        let (d, qx, qy) = nearest_point(t, px, py);
-        if d > reach_of(t) {
+        let d = distance_to(t.x, t.y, px, py);
+        if d > reach_of(t.key.what) {
             return None;
         }
         let ahead_x = -(sin(self.player.yaw) as f64);
         let ahead_y = -(cos(self.player.yaw) as f64);
-        let toward = |x: f64, y: f64| -> f64 {
-            let dx = x - px;
-            let dy = y - py;
-            let l = (dx * dx + dy * dy).sqrt();
-            if l < 12.0 {
-                1.0
-            } else {
-                (dx * ahead_x + dy * ahead_y) / l
-            }
-        };
-        let facing = toward(qx, qy).max(toward(t.x, t.y));
+        let facing = if d < 12.0 { 1.0 } else { ((t.x - px) * ahead_x + (t.y - py) * ahead_y) / d };
         let mut s = score_of(d, facing)?;
-        if t.key.what == ON_GROUND && d <= AT_FEET {
+        if t.key.what != ON_BODY && d <= AT_FEET && rise < 8.0 {
             s -= AT_FEET;
         }
-        if s >= best {
-            return None;
-        }
-        // a clear line, to a point a little on this side of the thing's face
-        let back = if d > 6.0 { 3.0 / d } else { 0.0 };
-        let up = if t.key.what == IN_PIECE { 24.0 } else { 8.0 };
-        let to = [qx + (px - qx) * back, qy + (py - qy) * back, t.z + up];
-        if world.sight_blocked([px, py, pz + EYE], to, &mut self.scratch).is_some() {
+        if s >= best || !self.reaches(world, t.key.what, t.rx, t.ry, t.z, (tall * 0.6).max(4.0)) {
             return None;
         }
         Some(s)
     }
 
-    // The thing, piece or body E would act on, the nearest and most in front, and its score.
-    fn find_target(&mut self, world: &World) -> (Option<Target>, f64) {
-        let mut best: Option<Target> = None;
-        let mut near = 1.0e12;
-        let (px, py) = (self.player.x, self.player.y);
+    // What the middle of the view is on: how far off the line through it (x, y, z) is, if near enough to count.
+    fn aimed(aim: &Aim, x: f64, y: f64, z: f64) -> Option<f64> {
+        let d = [x - aim.eye[0], y - aim.eye[1], z - aim.eye[2]];
+        let along = d[0] * aim.look[0] + d[1] * aim.look[1] + d[2] * aim.look[2];
+        if along <= 0.0 {
+            return None;
+        }
+        let off = [d[0] - aim.look[0] * along, d[1] - aim.look[1] * along, d[2] - aim.look[2] * along];
+        let off = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
+        if off <= AIM_SPREAD + along * AIM_WIDEN {
+            Some(off)
+        } else {
+            None
+        }
+    }
+
+    // Every thing within an arm of the player: on the ground, and in the houses.
+    fn near_things(&self, out: &mut Vec<(Target, f64)>) {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
             if (g.x - px).abs() > loot::REACH || (g.y - py).abs() > loot::REACH {
                 continue;
             }
-            let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u32 };
-            let t = Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, house: None, a0: 0.0, a1: 0.0, f0: 0.0, f1: 0.0 };
-            if let Some(s) = self.score(world, &t, near) {
+            let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u64 };
+            out.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
+        }
+        for h in self.loot.houses.iter() {
+            if (h.mid_x - px).abs() > h.reach + loot::REACH || (h.mid_y - py).abs() > h.reach + loot::REACH {
+                continue;
+            }
+            for t in h.things.iter() {
+                if (t.x - px).abs() > loot::REACH || (t.y - py).abs() > loot::REACH || t.z - pz < HAND_LOW || t.z - pz > HAND_HIGH {
+                    continue;
+                }
+                let (mut x, mut y, mut tall) = (t.x, t.y, t.tall);
+                let (mut rx, mut ry) = t.front;
+                if t.inside {
+                    let open = h.openings.iter().find(|o| o.key == t.piece).map_or(0.0, |o| o.swing);
+                    if open < OPEN_ENOUGH {
+                        continue;
+                    }
+                    let at = t.out(open);
+                    x = at.0;
+                    y = at.1;
+                } else if t.lean {
+                    // (a leaning one is taken by its middle)
+                    let out = 0.5 * t.tall / (sin(LEAN) as f64) * (cos(LEAN) as f64);
+                    x += (cos(t.turn) as f64) * out;
+                    y += (sin(t.turn) as f64) * out;
+                    tall = t.tall;
+                    rx = x;
+                    ry = y;
+                }
+                let key = Key { what: IN_HOUSE, hx: h.hx, hy: h.hy, n: t.id };
+                out.push((Target { key: key, thing: t.stack.item, index: 0, x: x, y: y, z: t.z, rx: rx, ry: ry }, tall));
+            }
+        }
+    }
+
+    // The piece that opens whose front one looks at, or else (`aim` None) the one before the player with the best score under `best`.
+    fn find_front(&mut self, world: &World, aim: Option<&Aim>, best: f64) -> Option<(Target, f64)> {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let mut near: Vec<(Target, f64, f64)> = Vec::new(); // with its place along the view, and its height
+        for h in self.loot.houses.iter() {
+            if (h.mid_x - px).abs() > h.reach + loot::REACH || (h.mid_y - py).abs() > h.reach + loot::REACH {
+                continue;
+            }
+            for o in h.openings.iter() {
+                let (x, y, z) = o.handle();
+                if (x - px).abs() > loot::REACH || (y - py).abs() > loot::REACH || o.z - pz < HAND_LOW || o.z - pz > HAND_HIGH {
+                    continue;
+                }
+                // one stands before it, not behind
+                if (px - o.cx) * o.fx + (py - o.cy) * o.fy < o.size().1 * 0.5 {
+                    continue;
+                }
+                let along = match aim {
+                    Some(a) => match o.hit(a.eye, a.look) {
+                        Some(t) => t,
+                        None => continue,
+                    },
+                    None => 0.0,
+                };
+                let key = Key { what: ON_FRONT, hx: h.hx, hy: h.hy, n: o.key as u64 };
+                near.push((Target { key: key, thing: o.piece.kind, index: 0, x: x, y: y, z: z, rx: x, ry: y }, along, o.piece.height));
+            }
+        }
+        near.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut score = best;
+        let mut found = None;
+        for i in 0..near.len() {
+            let (t, _along, _tall) = near[i];
+            if aim.is_some() {
+                if distance_to(t.x, t.y, px, py) <= loot::REACH && self.reaches(world, t.key.what, t.x, t.y, t.z, 0.0) {
+                    return Some((t, -1.0));
+                }
+            } else if let Some(s) = self.score(world, &t, 0.0, score) {
+                score = s;
+                found = Some((t, s));
+            }
+        }
+        found
+    }
+
+    // The best of `things` that is in the piece whose front `front` is and can be taken; None while it is shut.
+    fn find_inside(&mut self, world: &World, front: &Target, things: &Vec<(Target, f64)>) -> Option<Target> {
+        let mut best = 1.0e12;
+        let mut found = None;
+        for i in 0..things.len() {
+            let (t, tall) = things[i];
+            if t.key.what != IN_HOUSE || t.key.hx != front.key.hx || t.key.hy != front.key.hy {
+                continue;
+            }
+            let mut inside = false;
+            for h in self.loot.houses.iter() {
+                if h.hx == t.key.hx && h.hy == t.key.hy {
+                    inside = h.things.iter().any(|q| q.id == t.key.n && q.inside && q.piece as u64 == front.key.n);
+                }
+            }
+            if !inside {
+                continue;
+            }
+            if let Some(s) = self.score(world, &t, tall, best) {
+                best = s;
+                found = Some(t);
+            }
+        }
+        found
+    }
+
+    // The thing or body E would act on, and its score: what the camera looks at, else the nearest and most in front.
+    fn find_target(&mut self, world: &World, aim: &Aim) -> (Option<Target>, f64) {
+        let mut things: Vec<(Target, f64)> = Vec::new();
+        self.near_things(&mut things);
+        let mut best: Option<Target> = None;
+        let mut near = 1.0e12;
+        for i in 0..things.len() {
+            let (t, tall) = things[i];
+            if let Some(off) = Survival::aimed(aim, t.x, t.y, t.z + tall * 0.5) {
+                if off < near && t.z - self.player.z >= HAND_LOW && t.z - self.player.z <= HAND_HIGH && self.reaches(world, t.key.what, t.rx, t.ry, t.z, (tall * 0.6).max(4.0)) {
+                    near = off;
+                    best = Some(t);
+                }
+            }
+        }
+        if best.is_some() {
+            // nothing else is nearer than what one looks at
+            return (best, -1.0);
+        }
+        if let Some((t, s)) = self.find_front(world, Some(aim), 1.0e12) {
+            // one that stands open is emptied before it is shut
+            let inside = self.find_inside(world, &t, &things);
+            return (Some(inside.unwrap_or(t)), s);
+        }
+        for i in 0..things.len() {
+            let (t, tall) = things[i];
+            if let Some(s) = self.score(world, &t, tall, near) {
                 near = s;
                 best = Some(t);
             }
@@ -656,56 +1186,29 @@ impl Survival {
         let bodies = self.bodies();
         for i in 0..bodies.len() {
             let b = bodies[i];
-            let key = Key { what: ON_BODY, hx: 0, hy: 0, n: b.id };
+            let key = Key { what: ON_BODY, hx: 0, hy: 0, n: b.id as u64 };
             if self.emptied(key) {
                 continue;
             }
-            let t = Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, house: None, a0: 0.0, a1: 0.0, f0: 0.0, f1: 0.0 };
-            if let Some(s) = self.score(world, &t, near) {
+            let t = Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, rx: b.x, ry: b.y };
+            if let Some(s) = self.score(world, &t, 10.0, near) {
                 near = s;
                 best = Some(t);
             }
         }
-        let ccx = (px / 1000.0).floor() as i32;
-        let ccy = (py / 1000.0).floor() as i32;
-        for dy in -1..2 {
-            for dx in -1..2 {
-                let slot = match world.get(ccx + dx, ccy + dy) {
-                    Some(i) => i,
-                    None => continue,
-                };
-                let open = &world.slots[slot].open;
-                for k in 0..open.len() {
-                    let h = &open[k];
-                    if (h.cx - px).abs() > h.reach + loot::REACH || (h.cy - py).abs() > h.reach + loot::REACH {
-                        continue;
-                    }
-                    let at = match housewalk::find_plan(&world.plans, &h.spec) {
-                        Some(p) if world.plans[p].ready() => p,
-                        _ => continue,
-                    };
-                    let (hx, hy) = house_key(&h.spec);
-                    for n in 0..world.plans[at].pieces.len() {
-                        let p = world.plans[at].pieces[n];
-                        if p.state == REMOVED || !loot::searchable(p.kind) || p.floor >= h.storeys {
-                            continue;
-                        }
-                        let key = Key { what: IN_PIECE, hx: hx, hy: hy, n: piece_key(n, &p) };
-                        if self.emptied(key) {
-                            continue;
-                        }
-                        let b = piece_box(&p);
-                        let (x, y) = housewalk::to_world(&h.spec, h.a0 + p.x, h.f0 + p.y);
-                        let t = Target { key: key, thing: p.kind, index: n, x: x, y: y, z: h.floor_z(p.floor), house: Some(h.spec), a0: h.a0 + b.x0, a1: h.a0 + b.x1, f0: h.f0 + b.y0, f1: h.f0 + b.y1 };
-                        if let Some(s) = self.score(world, &t, near) {
-                            near = s;
-                            best = Some(t);
-                        }
-                    }
-                }
+        if best.is_none() {
+            if let Some((t, s)) = self.find_front(world, None, near) {
+                let inside = self.find_inside(world, &t, &things);
+                return (Some(inside.unwrap_or(t)), s);
             }
         }
         (best, near)
+    }
+
+    // For the check's timing of what E would act on.
+    #[doc(hidden)]
+    pub fn find_probe(&mut self, world: &World, aim: &Aim) -> bool {
+        self.find_target(world, aim).0.is_some()
     }
 
     // Searched and nothing left in it.
@@ -716,57 +1219,21 @@ impl Survival {
         }
     }
 
-    // What a search of a target will find.
-    fn roll_source(&self, world: &World, t: &Target) -> Vec<Stack> {
+    // What a search of a body will find.
+    fn roll_source(&self, t: &Target) -> Vec<Stack> {
         let mut out: Vec<Stack> = Vec::new();
-        if t.key.what == ON_BODY {
-            loot::body_contents(mix(mix(self.seed, 0xb0d7), t.key.n), t.thing, &mut out);
-            return out;
-        }
-        let spec = match &t.house {
-            Some(h) => *h,
-            None => return out,
-        };
-        let at = match housewalk::find_plan(&world.plans, &spec) {
-            Some(p) => p,
-            None => return out,
-        };
-        // (by the key: a change of the file may have moved it in the list since)
-        let n = match piece_of(&world.plans[at].pieces, t.key.n) {
-            Some(n) => n,
-            None => return out,
-        };
-        let p = world.plans[at].pieces[n];
-        if p.state == REMOVED {
-            return out;
-        }
-        let house = self.house_loot_seed(world, &spec);
-        let mut rolled: Vec<Rolled> = Vec::new();
-        let mut at_piece = n;
-        if p.state == PLACED {
-            placed_things(house, &p, placed_room_kind(&spec, &world.plans[at].plan, &p), &mut rolled);
-            at_piece = 0;
-        } else {
-            let kind = world.plans[at].plan.floors[p.floor].rooms[p.room].kind;
-            room_things(house, &world.plans[at].pieces, p.floor, p.room, kind, &mut rolled);
-        }
-        for i in 0..rolled.len() {
-            if rolled[i].at == at_piece {
-                loot::put_in(&mut out, rolled[i].stack);
-            }
-        }
+        loot::body_contents(mix(mix(self.seed, 0xb0d7), t.key.n as u32), t.thing, &mut out);
         out
     }
 
     // The window of a searched source.
     fn open_window(&mut self, t: Target) {
         if let Some(i) = self.loot.stored_at(t.key) {
-            let title = if t.key.what == ON_BODY { "body" } else { loot::container_name(t.thing) };
             let mut items: Vec<Stack> = Vec::new();
             for k in 0..self.loot.stored[i].items.len() {
                 items.push(self.loot.stored[i].items[k]);
             }
-            self.loot.container = Some(Container { title: title, items: items });
+            self.loot.container = Some(Container { title: "body", items: items });
             self.loot.source = Some(t);
         }
     }
@@ -793,8 +1260,8 @@ impl Survival {
         let dy = py - self.loot.from_y;
         // a blow comes from somewhere else than where the player stands; hunger and bleeding do not
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != px || e.y != py));
-        let (d, _qx, _qy) = nearest_point(&t, px, py);
-        if struck || s.keys.attack || (dx * dx + dy * dy).sqrt() > loot::MOVE_TOLERANCE || d > reach_of(&t) {
+        let d = distance_to(t.x, t.y, px, py);
+        if struck || s.keys.attack || (dx * dx + dy * dy).sqrt() > loot::MOVE_TOLERANCE || d > reach_of(t.key.what) {
             self.loot.search = None;
             self.loot.source = None;
             return;
@@ -802,7 +1269,7 @@ impl Survival {
         let whole = done.min(need).floor() as u32;
         while self.loot.noises < whole {
             self.loot.noises += 1;
-            let quiet = if need > self.search_time(&t) { loot::SNEAK_NOISE } else { 1.0 };
+            let quiet = if need > loot::BODY_SECONDS { loot::SNEAK_NOISE } else { 1.0 };
             let z = self.player.z;
             self.foes.noise(px, py, z, loot::NOISE_RADIUS * quiet);
         }
@@ -821,16 +1288,8 @@ impl Survival {
         self.open_window(t);
     }
 
-    fn search_time(&self, t: &Target) -> f64 {
-        if t.key.what == ON_BODY {
-            loot::BODY_SECONDS
-        } else {
-            loot::SEARCH_SECONDS
-        }
-    }
-
-    // E on what is in front: pick it up, open it again, or begin to search it.
-    fn use_target(&mut self, world: &World, t: Target) {
+    // E on what is in front: pick it up, open a searched body again, or begin to search one.
+    fn use_target(&mut self, t: Target) {
         if t.key.what == ON_GROUND {
             let mut g = self.loot.ground[t.index];
             let got = self.bag.add(g.stack.item, g.stack.count);
@@ -845,12 +1304,20 @@ impl Survival {
             }
             return;
         }
+        if t.key.what == ON_FRONT {
+            self.work_front(t);
+            return;
+        }
+        if t.key.what == IN_HOUSE {
+            self.take_thing(t.key.hx, t.key.hy, t.key.n);
+            return;
+        }
         if self.loot.stored_at(t.key).is_some() {
             self.open_window(t);
             return;
         }
-        let need = self.search_time(&t) * if self.sneaking { loot::SNEAK_TIME } else { 1.0 };
-        self.loot.pending = self.roll_source(world, &t);
+        let need = loot::BODY_SECONDS * if self.sneaking { loot::SNEAK_TIME } else { 1.0 };
+        self.loot.pending = self.roll_source(&t);
         self.loot.search = Some(Search { done: 0.0, need: need });
         self.loot.source = Some(t);
         self.loot.from_x = self.player.x;
@@ -859,12 +1326,61 @@ impl Survival {
         self.event(EventKind::SearchStarted, t.x, t.y, t.z, 0.0);
     }
 
+    // E on a piece that opens. Opening it makes one noise; shutting it none.
+    fn work_front(&mut self, t: Target) {
+        let at = (t.key.hx, t.key.hy, t.key.n as u32);
+        let open = match self.loot.opened.iter().position(|o| *o == at) {
+            Some(i) => {
+                self.loot.opened.remove(i);
+                false
+            }
+            None => {
+                self.loot.opened.push(at);
+                true
+            }
+        };
+        if open {
+            let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+            let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
+            self.foes.noise(px, py, pz, loot::NOISE_RADIUS * quiet);
+        }
+        self.event(EventKind::Opened, t.x, t.y, t.z, if open { 1.0 } else { 0.0 });
+    }
+
+    // One thing of a house into the bag (as much as goes).
+    fn take_thing(&mut self, hx: i64, hy: i64, id: u64) {
+        let h = match self.loot.houses.iter().position(|h| h.hx == hx && h.hy == hy) {
+            Some(h) => h,
+            None => return,
+        };
+        let i = match self.loot.houses[h].things.iter().position(|t| t.id == id) {
+            Some(i) => i,
+            None => return,
+        };
+        let t = self.loot.houses[h].things[i];
+        let got = self.bag.add(t.stack.item, t.stack.count);
+        if got == 0 {
+            return;
+        }
+        match self.loot.gone.iter().position(|g| g.hx == hx && g.hy == hy && g.id == id) {
+            Some(k) => self.loot.gone[k].count += got,
+            None => self.loot.gone.push(Gone { hx: hx, hy: hy, id: id, count: got }),
+        }
+        if got == t.stack.count {
+            self.loot.houses[h].things.remove(i);
+        } else {
+            self.loot.houses[h].things[i].stack.count -= got;
+        }
+        let open = self.loot.houses[h].openings.iter().find(|o| o.key == t.piece).map_or(0.0, |o| o.swing);
+        let (x, y) = if t.inside { t.out(open) } else { (t.x, t.y) };
+        self.event(EventKind::PickedUp, x, y, t.z, t.stack.item as f64);
+    }
+
     pub fn loot_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
         if !self.loot.started {
             self.loot.started = true;
             self.start_things(world);
         }
-        self.seed_floors(world);
         self.loot.target = None;
         if self.loot.container.is_some() {
             // the window shuts when its source is out of reach; E takes all, or shuts an empty one
@@ -873,7 +1389,7 @@ impl Survival {
                 None => true,
             };
             let far = match &self.loot.source {
-                Some(t) => nearest_point(t, self.player.x, self.player.y).0 > reach_of(t),
+                Some(t) => distance_to(t.x, t.y, self.player.x, self.player.y) > reach_of(t.key.what),
                 None => false,
             };
             if far || s.keys.attack || (s.keys.interact && empty) {
@@ -884,7 +1400,7 @@ impl Survival {
         } else if self.loot.search.is_some() {
             self.search_step(s);
         } else if !self.bag_open {
-            let (target, score) = self.find_target(world);
+            let (target, score) = self.find_target(world, &s.aim);
             self.loot.target = target;
             self.door = self.find_door(world, score); // a door that is nearer than that
             if s.keys.interact && !self.loot.closed {
@@ -892,8 +1408,8 @@ impl Survival {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
                 } else if let Some(t) = self.loot.target {
-                    self.use_target(world, t);
-                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world).0 } else { None };
+                    self.use_target(t);
+                    self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
                 }
             }
         }
@@ -916,12 +1432,14 @@ impl Survival {
         }
         let t = self.loot.target?;
         let mut words = String::new();
-        if t.key.what == ON_GROUND {
+        if t.key.what == ON_FRONT {
+            words.push_str(if self.loot.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close " } else { "Open " });
+            words.push_str(piece_word(t.thing));
+        } else if t.key.what != ON_BODY {
             words.push_str("Take ");
             words.push_str(word(t.thing));
         } else {
-            words.push_str(if self.loot.stored_at(t.key).is_some() { "Open " } else { "Search " });
-            words.push_str(if t.key.what == ON_BODY { "body" } else { loot::container_name(t.thing) });
+            words.push_str(if self.loot.stored_at(t.key).is_some() { "Open body" } else { "Search body" });
         }
         Some(words)
     }
@@ -982,7 +1500,10 @@ impl Survival {
             }
         }
         self.keep_window();
-        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        let (x, y, z) = match &self.loot.source {
+            Some(t) => (t.x, t.y, t.z),
+            None => (self.player.x, self.player.y, self.player.z),
+        };
         self.event(EventKind::PickedUp, x, y, z, s.item as f64);
     }
 
@@ -998,23 +1519,31 @@ impl Survival {
         }
     }
 
-    // Houses changed, at once: the pieces of a changed house's furniture are numbered anew, so a search or a window on one ends, and
-    // what its cupboards held is forgotten.
+    // Houses changed, at once: what was taken out of a changed house is forgotten with its name.
     pub(crate) fn loot_forget_houses(&mut self, world: &mut World, change: &mut HouseChange) {
-        let on = match &self.loot.source {
-            Some(t) => t.house,
-            None => None,
-        };
-        if let Some(h) = on {
-            if change.renamed(world, h.lcx, h.lcy) {
-                self.close_container();
+        let mut k = 0;
+        while k < self.loot.gone.len() {
+            let g = self.loot.gone[k];
+            if change.renamed(world, g.hx as f64, g.hy as f64) {
+                self.loot.gone.remove(k);
+            } else {
+                k += 1;
             }
         }
         let mut k = 0;
-        while k < self.loot.stored.len() {
-            let key = self.loot.stored[k].key;
-            if key.what == IN_PIECE && change.renamed(world, key.hx as f64, key.hy as f64) {
-                self.loot.stored.remove(k);
+        while k < self.loot.opened.len() {
+            let o = self.loot.opened[k];
+            if change.renamed(world, o.0 as f64, o.1 as f64) {
+                self.loot.opened.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
+        while k < self.loot.houses.len() {
+            let (hx, hy) = (self.loot.houses[k].hx, self.loot.houses[k].hy);
+            if change.renamed(world, hx as f64, hy as f64) {
+                self.loot.houses.remove(k);
             } else {
                 k += 1;
             }
@@ -1045,35 +1574,6 @@ impl Survival {
         }
     }
 
-    // A search or a window on a piece that the edits took away, or put another in the place of, ends. (Its place in the list may
-    // have moved: the key says which it is.)
-    pub(crate) fn loot_follow_furniture(&mut self, world: &World) {
-        let t = match self.loot.source {
-            Some(t) => t,
-            None => return,
-        };
-        let spec = match t.house {
-            Some(h) => h,
-            None => return,
-        };
-        let at = match housewalk::find_plan(&world.plans, &spec) {
-            Some(p) if world.plans[p].ready() => p,
-            _ => return,
-        };
-        let pieces = &world.plans[at].pieces;
-        let there = match piece_of(pieces, t.key.n) {
-            Some(n) => {
-                let p = pieces[n];
-                let b = piece_block(&spec, &p);
-                p.state != REMOVED && p.kind == t.thing && b.a0 == t.a0 && b.a1 == t.a1 && b.f0 == t.f0 && b.f1 == t.f1
-            }
-            None => false,
-        };
-        if !there {
-            self.close_container();
-        }
-    }
-
     // Shuts the window and ends a search.
     pub fn close_container(&mut self) {
         self.loot.closed = self.loot.container.is_some();
@@ -1083,6 +1583,7 @@ impl Survival {
     }
 
     pub fn loot_props(&self, ox: f64, oy: f64, out: &mut Batch) {
+        let marked = self.loot.target;
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
             if (g.x - self.player.x).abs() > DRAW_RANGE || (g.y - self.player.y).abs() > DRAW_RANGE {
@@ -1090,15 +1591,54 @@ impl Survival {
             }
             // each lies its own way, from where it is
             let turn = ((mix((g.x.floor() as i64) as u32, (g.y.floor() as i64) as u32) % 628) as f32) * 0.01;
-            shape(out, g.x - ox, g.y - oy, g.z + 0.3, turn, g.stack.item);
+            let q = &self.loot.bounds[g.stack.item as usize];
+            let t = Thing { x: g.x, y: g.y, z: g.z + 0.3, turn: turn, scale: 1.0, lean: false, tall: q.z1 - q.z0, lit: false, piece: NO_KEY, id: 0, stack: g.stack, inside: false, slide: (0.0, 0.0), front: (g.x, g.y) };
+            let aimed = marked.map_or(false, |m| m.key.what == ON_GROUND && m.index == i);
+            draw_thing(out, &self.loot.meshes[g.stack.item as usize], q, &t, ox, oy, 0, aimed);
+        }
+        for h in self.loot.houses.iter() {
+            let far = INDOOR_RANGE + h.reach;
+            let off = (h.mid_x - self.player.x).abs().max((h.mid_y - self.player.y).abs());
+            if off > DRAW_RANGE {
+                continue;
+            }
+            // the fronts, farther off than the things: no window shows a piece without them
+            let shift = pt(h.ox - ox, 0.0, h.oy - oy);
+            for o in h.openings.iter() {
+                let plain = o.swing == 0.0 && off > NEAR_FRONTS + h.reach;
+                append(out, if plain { &o.board } else { &o.mesh }, shift);
+            }
+            if off > far {
+                continue;
+            }
+            for t in h.things.iter() {
+                let aimed = marked.map_or(false, |m| m.key.what == IN_HOUSE && m.key.n == t.id && m.key.hx == h.hx && m.key.hy == h.hy);
+                let item = t.stack.item as usize;
+                let mut there = *t;
+                if t.inside {
+                    let open = h.openings.iter().find(|o| o.key == t.piece).map_or(0.0, |o| o.swing);
+                    if open <= 0.0 {
+                        continue;
+                    }
+                    let at = t.out(open);
+                    there.x = at.0;
+                    there.y = at.1;
+                }
+                draw_thing(out, &self.loot.meshes[item], &self.loot.bounds[item], &there, ox, oy, if t.lit { MAT_INDOOR | MAT_LIT } else { MAT_INDOOR }, aimed);
+            }
         }
     }
+}
 
-    // How many stacks are left in the piece kept under `n` (piece_key: its place in the list for one of the seed's) of the house at
-    // `spec`; None if not searched.
-    pub fn left_in_piece(&self, spec: &HouseSpec, n: usize) -> Option<usize> {
-        let (hx, hy) = house_key(spec);
-        let i = self.loot.stored_at(Key { what: IN_PIECE, hx: hx, hy: hy, n: n as u32 })?;
-        Some(self.loot.stored[i].items.len())
+// The triangles of `from`, moved by `by`.
+fn append(out: &mut Batch, from: &Batch, by: Vec3) {
+    let base = out.positions.len() as u32;
+    for v in from.positions.iter() {
+        out.add_vertex(*v + by);
     }
+    for i in 0..from.colors.len() {
+        out.mat = from.mats[i];
+        out.add_tri(base + from.indices[3 * i], base + from.indices[3 * i + 1], base + from.indices[3 * i + 2], from.colors[i]);
+    }
+    out.mat = MAT_PLAIN;
 }
