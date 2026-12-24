@@ -881,10 +881,12 @@ impl HouseWalk {
 
     // Hangs a door that works in hole `cut`, as it was left.
     fn hang(&mut self, doors: &Doors, cut: usize, side: f64, dir: f64, flat: bool, rest: Block, in_way: bool) {
-        let mut d = Door { cut: cut, side: side, dir: dir, flat: flat, rest: rest, in_way: in_way, open: false, hp: doors.full, swing: 0.0, jolt: 0.0, lit: [false, false] };
+        let mut d = Door { cut: cut, side: side, dir: dir, flat: flat, rest: rest, in_way: in_way, open: false, hp: doors.full, barred: false, mends: 0, swing: 0.0, jolt: 0.0, lit: [false, false] };
         if let Some(i) = doors.find(&self.spec, self.doors.len()) {
             d.open = doors.list[i].open;
             d.hp = doors.list[i].hp;
+            d.barred = doors.list[i].barred;
+            d.mends = doors.list[i].mends;
             d.swing = if d.open { 1.0 } else { 0.0 };
         }
         self.doors.push(d);

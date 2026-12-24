@@ -9,7 +9,7 @@
 // stands where it was left for as long as the program runs (in the world of its seed and town layout).
 
 use fang::batch::Batch;
-use fang::host::Input;
+use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
@@ -114,6 +114,7 @@ pub struct Driven {
     pub pitch: f64,
     pub roll: f64,
     pub spin: f64,    // how far the wheels have turned, radians
+    pub bump: f64,     // the speed it ran into something at this frame, else 0
     pub braking: bool, // the brake lamps are lit
     pub train: Drivetrain, // the engine it would have, for the dials and the sound: nothing drives by it
 }
@@ -126,7 +127,27 @@ pub struct CarView {
     pub braking: bool,
 }
 
+const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
+const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
+const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
+
+// Something the driven car went through: its middle, its direction and length.
+#[derive(Clone, Copy)]
+pub struct Smashed {
+    pub x: f64,
+    pub y: f64,
+    pub ux: f64,
+    pub uy: f64,
+    pub long: f64,
+    pub green: bool, // a hedge or a shrub
+    pub metal: bool, // a street lamp
+}
+
 pub struct Cars {
+    pub smash: bool,           // fences give way (survival)
+    pub smashed: Vec<Smashed>, // in this frame
+    pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
     meshes: Vec<SkinMesh>, // every style in every paint
     rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
     shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
@@ -218,6 +239,9 @@ impl Cars {
             driven: None,
             tag: 0,
             edits_seen: 0,
+            smash: false,
+            smashed: Vec::new(),
+            stuck: 0.0,
             stamps: 0,
             next_left: 0,
             off: [0.0, 0.0, 0.0],
@@ -244,6 +268,15 @@ impl Cars {
             return Some(i);
         }
         None
+    }
+
+    // Every car stands where it is parked again, as nobody had ever driven one.
+    pub fn start_over(&mut self) {
+        self.taken.clear();
+        self.left.clear();
+        for i in 0..self.groups.len() {
+            self.groups[i].live = false;
+        }
     }
 
     // Another seed or town layout is another world: its chunks and their cars start over.
@@ -538,6 +571,25 @@ impl Cars {
         best
     }
 
+    // Where the standing car nearest to (x, y) is, of those round here.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let mut best = 1.0e30;
+        let mut found = None;
+        for g in self.groups.iter() {
+            if !g.live {
+                continue;
+            }
+            for c in g.cars.iter() {
+                let d = (c.state.x - x) * (c.state.x - x) + (c.state.y - y) * (c.state.y - y);
+                if d < best {
+                    best = d;
+                    found = Some((c.state.x, c.state.y));
+                }
+            }
+        }
+        found
+    }
+
     // Gets into car k of group i. `yaw`, (cx, cy, alt) are the camera as it is, so that the chase camera eases from there.
     pub fn board(&mut self, world: &mut World, i: usize, k: usize, yaw: f32, camera: (f64, f64, f64)) {
         if i >= self.groups.len() || k >= self.groups[i].cars.len() {
@@ -557,7 +609,7 @@ impl Cars {
                 }
             }
         }
-        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
         self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
@@ -611,6 +663,18 @@ impl Cars {
                 return Some(p);
             }
         }
+        // wedged in: anywhere round it under the open sky
+        for ring in 0..4 {
+            for k in 0..12 {
+                let a = (k as f32) * TWO_PI / 12.0;
+                let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
+                let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
+                let z = world.footing(p.0, p.1);
+                if self.free_spot(world, plane, p.0, p.1) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, &mut self.scratch) {
+                    return Some(p);
+                }
+            }
+        }
         None
     }
 
@@ -658,12 +722,82 @@ impl Cars {
             self.ensure(look, paint);
         }
         let c = car_at(world, state, style, paint, look, -1, 0);
-        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
         self.look_yaw = 0.0;
         self.look_pitch = 0.0;
         self.idle = LOOK_HOLD;
+    }
+
+    // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
+    fn go_through(&mut self, world: &mut World, car: &mut CarState, throttle: f64, dt: f32) {
+        self.smashed.clear();
+        let push = self.stuck > PUSHES;
+        if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
+            return;
+        }
+        // at speed what is right ahead; a car that only leans on something, what is at that end
+        let far = if push {
+            if throttle > 0.0 { 10.0 } else { -10.0 }
+        } else {
+            car.speed * (dt as f64) * 1.5 + if car.speed > 0.0 { 4.0 } else { -4.0 }
+        };
+        let ahead = world_point(car, far, 0.0);
+        let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
+        world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
+        let mut at: Vec<(f64, f64, u8)> = Vec::new();
+        for i in 0..self.scratch.len() {
+            let o = self.scratch[i];
+            let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
+            let heavy = cardrive::is_heavy(&o) && fast;
+            let lamp = cardrive::is_lamp(&o) && fast;
+            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
+                at.push((o.x, o.y, o.kind));
+                let round = !o.is_box();
+                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
+            }
+        }
+        if at.is_empty() {
+            return;
+        }
+        if world.break_things(&at) {
+            for _k in 0..at.len() {
+                car.speed *= cardrive::SMASH_KEEPS;
+            }
+        } else {
+            self.smashed.clear();
+        }
+    }
+
+    // A car in survival is never lost for good: when the pedals have done nothing for a while it is put on the nearest free ground.
+    fn work_free(&mut self, world: &World, plane: Option<&Flight>, car: &mut CarState, before: &CarState, throttle: f64, dt: f32) {
+        let gone = (car.x - before.x).abs() + (car.y - before.y).abs();
+        if !self.smash || throttle == 0.0 || gone > STILL * (dt as f64) {
+            self.stuck = 0.0;
+            return;
+        }
+        self.stuck += dt;
+        if self.stuck < WORKS_FREE {
+            return;
+        }
+        self.stuck = PUSHES;
+        let way = if throttle > 0.0 { 1.0 } else { -1.0 };
+        for ring in 1..41 {
+            for k in 0..16 {
+                let a = (k as f32) * (TWO_PI / 16.0);
+                let r = 6.0 * (ring as f64);
+                let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
+                // far off either way will do, and at last any place: fences can be pushed over from there
+                let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
+                let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
+                if !cardrive::blocked(&at, world, plane, &mut self.scratch) && (ring > 24 || !cardrive::blocked(&next, world, plane, &mut self.scratch)) {
+                    *car = at;
+                    self.stuck = 0.0;
+                    return;
+                }
+            }
+        }
     }
 
     // One frame behind the wheel: up and down are the throttle and the brake (then reverse), left and right steer, fire is the
@@ -689,10 +823,13 @@ impl Cars {
             steer -= 1.0;
         }
         world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
+        self.go_through(world, &mut d.state, throttle, dt);
         let before = d.state;
         let tune = tune_of(d.style);
         d.state = cardrive::drive(&before, tune, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
         d.state.angle = wrap64(d.state.angle);
+        self.work_free(world, plane, &mut d.state, &before, throttle, dt);
+        d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
@@ -720,6 +857,9 @@ impl Cars {
         self.follow_yaw = wrap(self.follow_yaw + wrap(behind - self.follow_yaw) * (4.0 * dt).min(1.0));
         let dx = input.mouse_dx();
         let dy = input.mouse_dy();
+        if input.buttons & BUTTON_LEFT != 0 {
+            self.idle = 0.0; // somebody shoots where the view is turned to
+        }
         if dx != 0 || dy != 0 {
             self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
             self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);

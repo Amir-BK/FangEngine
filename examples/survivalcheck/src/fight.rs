@@ -199,6 +199,11 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
         put(g, kind, yaw, far);
         g.boom.yaw = yaw;
         let n = shots_to_kill(g, w, high);
+        let told = seen(g, EventKind::Headshot) > 0;
+        let head = weapon::def(w).gun && high == 56.0;
+        if told != head {
+            c.line(false, "a kill by a shot in the head is told, and no other");
+        }
         if n != want {
             println!("      {}: took {}, the zombie has {} left", what, n, zombie_hp(g));
         }

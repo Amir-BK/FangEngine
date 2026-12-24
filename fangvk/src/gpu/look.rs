@@ -22,9 +22,9 @@ const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square someth
 const BLOCK_BYTES: usize = CASCADES * 64 + 48;
 const LOOK_MODULES: usize = 12;
 const LOOK_PIPES: usize = 12;
-// the block of the time of day (shaders/night.glsl): 11 vectors and the lamps
+// the block of the time of day (shaders/night.glsl): 12 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
-pub const DAY_HEAD: usize = 11;
+pub const DAY_HEAD: usize = 12;
 pub const DAY_FLOATS: usize = (DAY_HEAD + DAY_LAMPS) * 4;
 
 const P_SKY: usize = 0;

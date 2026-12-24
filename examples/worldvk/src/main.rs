@@ -82,9 +82,11 @@ mod trees;
 mod settings;
 mod menu;
 
+const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const LENS: f64 = 40.0; // game units: a zombie nearer to the camera is not drawn
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
@@ -809,6 +811,18 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
+            // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
+            // there it would be whoever bites him
+            let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
+            let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
+            let far = (wx * wx + wy * wy).sqrt().max(1.0);
+            let lens = LENS.min(far * 0.42).max(24.0);
+            self.figs.retain(|f| {
+                let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
+                let along = (dx * wx + dy * wy) / far;
+                let aside = (dx * wy - dy * wx).abs() / far;
+                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+            });
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
@@ -1055,6 +1069,14 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
+                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
+                let near = (a - self.camera.position).length();
+                let long = (b - a).length();
+                let skip = (BEAM_FROM - near).max(0.0);
+                if long <= skip {
+                    continue;
+                }
+                let a = a + (b - a) * (skip / long.max(0.001));
                 push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
@@ -1279,6 +1301,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         env_on("FANG_SURVIVAL")
     };
     if want_survival {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();

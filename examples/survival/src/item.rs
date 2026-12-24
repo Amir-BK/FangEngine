@@ -52,7 +52,8 @@ pub const TAPE: ItemId = 38;
 pub const BATTERIES: ItemId = 39;
 pub const SOAP: ItemId = 40;
 pub const SMG: ItemId = 41;
-pub const COUNT: usize = 42;
+pub const FIRE_BOTTLE: ItemId = 42; // ours: worldlib survive_fire.rs
+pub const COUNT: usize = 43;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -108,6 +109,7 @@ pub fn def(id: ItemId) -> ItemDef {
         GARAND => row("M1 Garand", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::GARAND),
         WINCHESTER => row("Winchester", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::WINCHESTER),
         SMG => row("Submachine gun", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::SMG),
+        FIRE_BOTTLE => row("Fire bottle", Kind::Material, 6, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         AMMO_9 => row("9mm rounds", Kind::Ammo, 60, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SHELLS => row("Shotgun shells", Kind::Ammo, 24, 8, 0.0, 0.0, 0.0, false, weapon::FISTS),
         AMMO_308 => row(".308 rounds", Kind::Ammo, 20, 5, 0.0, 0.0, 0.0, false, weapon::FISTS),
@@ -139,7 +141,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "smg"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "smg", "fire_bottle"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

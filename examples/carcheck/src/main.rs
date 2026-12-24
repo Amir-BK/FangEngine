@@ -933,19 +933,40 @@ fn check_crashes(rep: &mut Report, rich: bool) {
         for _k in 0..150 {
             step(&mut g, KEY_UP);
             let v = driven(&g).speed;
-            if before > 100.0 && v == 0.0 {
+            if before > 100.0 && v <= 0.0 {
                 break;
             }
             before = v;
         }
         let s = driven(&g);
         let gap = ((s.x - t.x) * (s.x - t.x) + (s.y - t.y) * (s.y - t.y)).sqrt();
-        rep.check("x.car", before > 100.0 && gap >= 2.0 * HALF_LENGTH && gap < 2.0 * HALF_LENGTH + 25.0, "a parked car stops it dead", &format!("hit at {}, {} units between the middles", fx(before, 0), fx(gap, 1)));
+        rep.check("x.car", before > 100.0 && gap >= 2.0 * HALF_LENGTH && gap < 2.0 * HALF_LENGTH + 25.0, "a parked car stops it", &format!("hit at {}, {} units between the middles", fx(before, 0), fx(gap, 1)));
+        // it is thrown back, and a corner that only just touches scrapes past
+        let mut far = gap;
+        for _k in 0..12 {
+            step(&mut g, 0);
+            let s = driven(&g);
+            far = far.max(((s.x - t.x) * (s.x - t.x) + (s.y - t.y) * (s.y - t.y)).sqrt());
+        }
+        rep.check("x.thrown", far > gap + 4.0, "and it is thrown back from it", &format!("{} units", fx(far - gap, 1)));
+        let aside = world_point(&t, -300.0, 2.0 * HALF_WIDTH - 8.0);
+        let world = &g.world;
+        if let Some(c) = g.cars.as_mut() {
+            c.put_driven(world, aside.0, aside.1, t.angle, SEDAN, 1);
+        }
+        let mut slowest = 1.0e9f64;
+        for k in 0..75 {
+            step(&mut g, KEY_UP);
+            if k > 20 {
+                slowest = slowest.min(driven(&g).speed);
+            }
+        }
+        rep.check("x.scrape", slowest > 60.0, "a corner that just touches a parked car scrapes past it", &format!("never slower than {}", fx(slowest, 0)));
         tried = true;
         break;
     }
     if !tried {
-        rep.check("x.car", false, "a parked car stops it dead", "no parked car with a clear run up to it");
+        rep.check("x.car", false, "a parked car stops it", "no parked car with a clear run up to it");
     }
     // a lake: walk outwards chunk by chunk until one has deep water at its middle, then drive at it from each side until one run ends at it
     let seed = g.world.seed;

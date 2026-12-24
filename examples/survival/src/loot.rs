@@ -17,6 +17,9 @@ pub const SEARCH_SECONDS: f64 = 2.5;
 pub const BODY_SECONDS: f64 = 1.5;
 pub const REACH: f64 = 50.0; // to a cupboard or a thing on the ground
 pub const BODY_REACH: f64 = 70.0;
+pub const GROUND_REACH: f64 = 72.0; // ours: a thing lying about need not be stood upon
+pub const CRATE_REACH: f64 = 75.0;
+pub const CRATE_SECONDS: f64 = 2.5;
 pub const NOISE_RADIUS: f64 = 220.0; // of rummaging, once a second of a search
 pub const SNEAK_TIME: f64 = 2.0; // a search while sneaking takes this much longer
 pub const SNEAK_NOISE: f64 = 0.5; // and is heard this much less far
@@ -285,6 +288,33 @@ fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
     out.push(Stack { item: what, count: count });
 }
 
+// Ours: what a search of something that holds nothing by the tables turns up after all, and what a body has beside its rags.
+// `roll` 0 to 99. The original leaves most cupboards empty; two in ten are here, and none in a police station.
+pub fn left_over(police: bool, roll: u32) -> Option<item::ItemId> {
+    const HOUSE: [(u32, item::ItemId); 8] = [(18, item::AMMO_9), (32, item::BANDAGE), (42, item::SODA), (50, item::CRACKERS), (60, item::WATER), (66, item::SHELLS), (70, item::KNIFE), (80, item::FIRE_BOTTLE)];
+    const STATION: [(u32, item::ItemId); 8] = [(35, item::AMMO_9), (50, item::BANDAGE), (62, item::SHELLS), (74, item::SHOTGUN), (84, item::PISTOL), (90, item::SMG), (95, item::MEDKIT), (100, item::FIRE_BOTTLE)];
+    let table = if police { STATION } else { HOUSE };
+    for i in 0..table.len() {
+        if roll < table[i].0 {
+            return Some(table[i].1);
+        }
+    }
+    None
+}
+
+// The same for a body: four in ten have one of these on them.
+pub fn in_pocket(roll: u32) -> Option<item::ItemId> {
+    if roll < 18 {
+        Some(item::AMMO_9)
+    } else if roll < 30 {
+        Some(item::BANDAGE)
+    } else if roll < 40 {
+        Some(item::CHOCOLATE)
+    } else {
+        None
+    }
+}
+
 // Adds a thing to what a container holds, onto a stack of the same if there is one.
 pub fn put_in(out: &mut Vec<Stack>, thing: Stack) {
     push(out, thing.item, thing.count);
@@ -373,4 +403,18 @@ pub fn body_contents(seed: u32, kind: u8, out: &mut Vec<Stack>) {
             push(out, what, body_amount(kind, what));
         }
     }
+}
+
+// What supply crate `n` of a life holds (0 is the first): a gun, its rounds, and something for the body. Ours.
+pub fn crate_contents(n: u32, out: &mut Vec<Stack>) {
+    let (gun, ammo, count) = match n % 3 {
+        0 => (item::SMG, item::AMMO_9, 45),
+        1 => (item::SHOTGUN, item::SHELLS, 14),
+        _ => (item::RIFLE, item::AMMO_308, 20),
+    };
+    out.push(Stack { item: gun, count: 1 });
+    out.push(Stack { item: ammo, count: count });
+    out.push(Stack { item: if n % 2 == 0 { item::BANDAGE } else { item::MEDKIT }, count: if n % 2 == 0 { 2 } else { 1 } });
+    out.push(Stack { item: item::MRE, count: 1 });
+    out.push(Stack { item: item::FIRE_BOTTLE, count: 2 });
 }
