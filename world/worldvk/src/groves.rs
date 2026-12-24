@@ -37,8 +37,10 @@ const WHOLE: f32 = 4.0 / 3.0; // the share kept at which no blade is shrinking (
 const FINE: f32 = 1.2;
 const COARSE: f32 = 1.8;
 const SPRAY: usize = 5; // leaflets of a blade
-const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80, 0.16]; // to their length: needles, oak, needles, birch, alder, aspen, needles
+const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80, 0.16, 0.80]; // to their length: needles, oak, needles, birch, alder, aspen, needles, hazel
 const TALLEST: f32 = 10.2; // no tree is widened to be taller than this (tree_forest.glsl)
+const UNDER: [f32; 2] = [50.0, 70.0]; // the undergrowth is whole up to 150 m from the eye and gone at 210 m (renderer units)
+const UNDER_CHUNKS: i32 = 8;
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
 const BARK_MIDDLE: f32 = 22.0;
@@ -243,13 +245,17 @@ impl Groves {
         let shape = (t.species as usize) * VARIANTS + (t.variant as usize);
         let mut r = GroveInstance {
             foot: [foot.x, foot.y, foot.z, t.height * 0.01],
-            form: [cos(a), sin(a), t.spread, keep],
+            form: [cos(a), sin(a), t.spread, keep * t.thin],
             leaf: [t.leaf.r, t.leaf.g, t.leaf.b, (whole * 255.0) as u8],
             bark: [t.bark.r, t.bark.g, t.bark.b, (twigs * 255.0) as u8],
         };
         if bark < BARKS {
             self.lists[shape * PARTS + STEPS + bark].trees.push(r);
         }
+        if t.thin <= 0.0 {
+            return; // a dead tree
+        }
+        let keep = keep * t.thin;
         if fine > 0.0 {
             r.leaf[3] = (fine * whole * 255.0) as u8;
             self.lists[shape * PARTS + LEAFLETS].trees.push(r);
@@ -291,7 +297,7 @@ impl Groves {
                         continue;
                     }
                     let shape = t.shape as usize;
-                    let keep = (MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0);
+                    let keep = (MAP_BLADES[map] / self.shapes[shape].blades as f32).min(1.0) * t.rec.form[3]; // (a dead tree has no leaves: 0)
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, height];
                     rec.form[3] = keep;
@@ -471,7 +477,8 @@ impl Groves {
                         None => continue,
                     };
                     let wood = &game.world.slots[i].grove;
-                    if wood.trees.is_empty() {
+                    let low = if dx.abs() <= UNDER_CHUNKS && dy.abs() <= UNDER_CHUNKS && pass < 3 { wood.under.len() } else { 0 };
+                    if wood.trees.is_empty() && low == 0 {
                         continue;
                     }
                     let half = (wood.high - wood.low) * 0.005;
@@ -481,14 +488,23 @@ impl Groves {
                     if !seen {
                         continue;
                     }
-                    for n in 0..wood.trees.len() {
-                        let t = wood.trees[n];
+                    for n in 0..(wood.trees.len() + low) {
+                        let under = n >= wood.trees.len();
+                        let t = if under { wood.under[n - wood.trees.len()] } else { wood.trees[n] };
                         let foot = Vec3::new((dx * 10) as f32 + t.x * 0.01, t.h * 0.01, (dy * 10) as f32 + t.y * 0.01);
                         let height = t.height * 0.01;
                         let c = Vec3::new(foot.x, foot.y + 0.5 * height, foot.z);
                         // the stand-in has nearly grown before the crown begins to go (tree_forest.glsl)
                         let mut whole = 1.0f32;
-                        if let Some(e) = edge {
+                        if under {
+                            let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
+                            let t = ((ax * ax + az * az).sqrt() - UNDER[0]) / (UNDER[1] - UNDER[0]);
+                            if t >= 1.0 {
+                                continue;
+                            }
+                            let t = t.max(0.0);
+                            whole = 1.0 - t * t * (3.0 - 2.0 * t);
+                        } else if let Some(e) = edge {
                             let (ax, az) = (foot.x - eye.x, foot.z - eye.z);
                             let t = (((ax * ax + az * az).sqrt() - e.end + e.wide) / e.wide - 0.4) / 0.6;
                             if t >= 1.0 {

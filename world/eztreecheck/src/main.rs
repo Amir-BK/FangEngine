@@ -10,9 +10,9 @@ use fang::math::{atan2, Vec3, PI};
 use worldlib::eztree::{self, TreeMesh, Vert, BARKS, BARK_REACH, BIRCH, CROWN_BASE, CROWN_R, FAR, FAR_SHADE, LEAF_REACH, PINE, RINGS};
 use worldlib::eztree::{SPECIES, SPRUCE, TIMBER, TRUNK_R, VARIANTS};
 
-const NAMES: [&str; SPECIES] = ["pine", "oak", "spruce", "birch", "alder", "aspen", "timber"];
+const NAMES: [&str; SPECIES] = ["pine", "oak", "spruce", "birch", "alder", "aspen", "timber", "hazel"];
 const BARK_MAX: [usize; BARKS] = [6000, 1200, 60];
-const BLADES: [(usize, usize); SPECIES] = [(5000, 7000), (6000, 9000), (7000, 9000), (5000, 7000), (6000, 9000), (5000, 7000), (3500, 5000)];
+const BLADES: [(usize, usize); SPECIES] = [(5000, 7000), (6000, 9000), (7000, 9000), (5000, 7000), (6000, 9000), (5000, 7000), (3500, 5000), (3000, 4000)];
 
 struct Checks {
     names: Vec<String>,
@@ -291,7 +291,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     let blades = l.len() / 6;
     c.check("leaves are six vertices a blade", l.len() % 6 == 0, who);
     let (fewest, most) = BLADES[species];
-    c.check("blades: pine, birch, aspen 5000-7000, oak, alder 6000-9000, spruce 7000-9000, timber 3500-5000", blades >= fewest && blades <= most, who);
+    c.check("blades: pine, birch, aspen 5000-7000, oak, alder 6000-9000, spruce 7000-9000, timber 3500-5000, hazel 3000-4000", blades >= fewest && blades <= most, who);
     let mut fin = true;
     let mut unit = true;
     let mut mat = true;
@@ -511,11 +511,11 @@ fn lit(col: [f32; 3], light: f32) -> [u8; 3] {
 // The colours the game will give the trunks and the crowns.
 const BARK_RGB: [[f32; 3]; SPECIES] = [
     [176.0, 112.0, 70.0], [104.0, 90.0, 74.0], [98.0, 78.0, 62.0],
-    [214.0, 210.0, 200.0], [84.0, 76.0, 66.0], [150.0, 152.0, 132.0], [106.0, 88.0, 72.0],
+    [214.0, 210.0, 200.0], [84.0, 76.0, 66.0], [150.0, 152.0, 132.0], [106.0, 88.0, 72.0], [110.0, 98.0, 82.0],
 ];
 const LEAF_RGB: [[f32; 3]; SPECIES] = [
     [84.0, 112.0, 78.0], [98.0, 122.0, 62.0], [58.0, 86.0, 62.0],
-    [124.0, 146.0, 82.0], [70.0, 98.0, 58.0], [122.0, 140.0, 96.0], [66.0, 92.0, 68.0],
+    [124.0, 146.0, 82.0], [70.0, 98.0, 58.0], [122.0, 140.0, 96.0], [66.0, 92.0, 68.0], [104.0, 126.0, 74.0],
 ];
 
 // The width of a species' picture, in tree heights.

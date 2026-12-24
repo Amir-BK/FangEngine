@@ -15,11 +15,12 @@ pub const BIRCH: usize = 3; // silver birch: a slender white trunk nearly to the
 pub const ALDER: usize = 4; // black alder: one straight trunk, a narrow dense dark crown of short level limbs
 pub const ASPEN: usize = 5; // aspen: a tall clean pale trunk with a small rounded open crown high up
 pub const TIMBER: usize = 6; // Norway spruce grown up among others: a tall bare trunk with dead branches, a thin crown on its upper half
-pub const SPECIES: usize = 7; // (7 is the saguaro in a stand-in's record: farforest.rs)
+pub const HAZEL: usize = 7; // a bush of many stems, of the undergrowth only: it has no stand-in (7 is the saguaro in a record, farforest.rs)
+pub const SPECIES: usize = 8;
 pub const VARIANTS: usize = 3; // of each species
-pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18, 0.115]; // the crown's radius as a share of the height
-pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.38, 0.25, 0.58, 0.50]; // where the crown begins, likewise
-pub const TRUNK_R: [f64; SPECIES] = [0.013, 0.022, 0.014, 0.011, 0.013, 0.012, 0.012]; // the trunk's radius at breast height, likewise
+pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18, 0.115, 0.46]; // the crown's radius as a share of the height
+pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.38, 0.25, 0.58, 0.50, 0.12]; // where the crown begins, likewise
+pub const TRUNK_R: [f64; SPECIES] = [0.013, 0.022, 0.014, 0.011, 0.013, 0.012, 0.012, 0.014]; // the trunk's radius at breast height, likewise
 pub const LEAF_REACH: f32 = 0.06; // the farthest a corner of a blade is from the blade's root
 pub const BARKS: usize = 3; // levels of detail of the bark
 pub const BARK_REACH: f32 = 0.05; // the largest radius a bark vertex can tell (color[3]), in tree heights
@@ -34,6 +35,7 @@ pub const FAR: [[[f32; 2]; RINGS]; SPECIES] = [
     [[0.31, 0.160], [0.48, 0.167], [0.66, 0.125], [0.84, 0.082]],
     [[0.64, 0.127], [0.73, 0.145], [0.83, 0.157], [0.92, 0.126]],
     [[0.55, 0.091], [0.66, 0.096], [0.78, 0.082], [0.89, 0.057]],
+    [[0.25, 0.231], [0.45, 0.321], [0.65, 0.424], [0.85, 0.320]],
 ];
 // The mean shade of the blades round each of those rings (color[3] / 200), of the outer half of the crown.
 pub const FAR_SHADE: [[f32; RINGS]; SPECIES] = [
@@ -44,6 +46,7 @@ pub const FAR_SHADE: [[f32; RINGS]; SPECIES] = [
     [0.77, 0.76, 0.79, 0.89],
     [0.80, 0.78, 0.84, 0.93],
     [0.68, 0.76, 0.84, 0.85],
+    [0.63, 0.67, 0.89, 0.96],
 ];
 
 const BREAST: f32 = 0.075; // breast height as a share of the height: 1.3 m of 17 m
@@ -385,6 +388,54 @@ fn child_dir(at: Sec, turn: f32, angle: f32) -> Vec3 {
     let v = at.d.cross(at.u);
     let side = at.u * cos(turn) + v * sin(turn);
     (at.d * cos(angle) + side * sin(angle)).normalized()
+}
+
+// A hazel: stems that part just above the ground and bow outwards, leaves on their upper halves.
+fn hazel_skeleton(rng: &mut Rng, stems: usize) -> Skeleton {
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let mut sk = Skeleton { branches: Vec::new(), places: Vec::new(), masses: Vec::new() };
+    let g = Growth { sections: 8, taper: 0.80, gnarl: 0.05, twist: 0.0, force: 0.010 };
+    let trunk = grow(rng, Vec3::new(0.0, 0.02, 0.0), up, 0.88, TRUNK_R[HAZEL] as f32, g);
+    let mut turn = rng.unit() * TWO_PI;
+    for i in 0..(stems + 1) {
+        let stem = if i == stems {
+            let mut own = Vec::new();
+            for k in 0..trunk.len() {
+                own.push(trunk[k]);
+            }
+            own
+        } else {
+            let at = along(&trunk, rng.range(0.08, 0.20));
+            turn += 2.39996 + 0.5 * rng.sym();
+            let a = 0.30 + 0.62 * ((i as f32) + rng.unit()) / (stems as f32);
+            let d = up * cos(a) + Vec3::new(cos(turn), 0.0, sin(turn)) * sin(a);
+            let g = Growth { sections: 7, taper: 0.80, gnarl: 0.06, twist: 0.0, force: -0.003 };
+            let len = rng.range(0.62, 0.92);
+            grow(rng, at.p, d, len, 0.0105, g)
+        };
+        let mass = sk.masses.len();
+        sk.masses.push(along(&stem, 0.65).p);
+        let mut round = rng.unit() * TWO_PI;
+        for j in 0..9 {
+            let t = 0.24 + ((j as f32) + rng.unit()) * 0.74 / 9.0;
+            let from = along(&stem, t);
+            round += 2.39996 + 0.6 * rng.sym();
+            let d = child_dir(from, round, 0.95 + 0.25 * rng.sym());
+            let g = Growth { sections: 2, taper: 0.7, gnarl: 0.06, twist: 0.0, force: 0.002 };
+            let l = rng.range(0.10, 0.20);
+            let twig = grow(rng, from.p, d, l, 0.0032, g);
+            for m in 0..5 {
+                let at = along(&twig, 0.2 + 0.8 * ((m as f32) + rng.unit()) / 5.0);
+                sk.places.push(Place { p: at.p, d: at.d, mass: mass });
+            }
+            sk.branches.push(Branch { level: 2, secs: twig });
+        }
+        if i < stems {
+            sk.branches.push(Branch { level: 1, secs: stem });
+        }
+    }
+    sk.branches.push(Branch { level: 0, secs: trunk });
+    sk
 }
 
 // The outline of a broadleaf crown, in the finished tree's units.
@@ -1319,6 +1370,11 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh {
         let sk = spruce_skeleton(&mut rng, &v, species);
         let blades = spruce_blades(&mut rng, &sk, &v);
         (sk, blades, 0.2)
+    } else if species == HAZEL {
+        let sk = hazel_skeleton(&mut rng, 8 + variant);
+        let v = Foliage { blades: 3400, size: 0.040, ratio: 0.80, clump: 0.022, hang: 0.25 };
+        let blades = broad_blades(&mut rng, &sk, v, Vec3::new(0.0, 0.45, 0.0));
+        (sk, blades, 0.4)
     } else {
         let v = leader(species, variant);
         let sk = leader_skeleton(&mut rng, &v, species);

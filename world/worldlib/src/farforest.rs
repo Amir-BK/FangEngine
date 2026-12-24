@@ -446,7 +446,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
             // a tree, or in the desert a saguaro (one of the two is 0)
-            let p = grove::chance(pal, in_forest, bi) + cactus_chance(bi, x, y);
+            let p = grove::chance(pal, in_forest, bi, x, y) + cactus_chance(bi, x, y);
             if rt >= p * keep_b {
                 continue;
             }

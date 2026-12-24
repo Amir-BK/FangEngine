@@ -7,6 +7,7 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::airfield::Airfield;
 use worldgen::biome::{DESERT, SWAMP};
+use worldgen::colour::{mix3, Look, Rgb};
 use worldgen::edits;
 use worldgen::hash::{roll, unit, Seed};
 use worldgen::noise::{smooth, vnoise2};
@@ -25,11 +26,14 @@ const TALLER_WOOD: f64 = 3.0; // than the plain tree of the same spot, in a fore
 const TALLER_OPEN: f64 = 2.7;
 const HIGH_WOOD: f64 = 1.48; // how much taller still the trees are in the middle of a high wood, 23 to 30 m
 const GHOST_BLADES: usize = 1200;
-// By species, in eztree.rs's order (Scots pine, oak, spruce, birch, alder, aspen, timber spruce): the height against the plain tree's, the two colours a
+// By species, in eztree.rs's order (Scots pine, oak, spruce, birch, alder, aspen, timber spruce, hazel): the height against the plain tree's, the two colours a
 // crown is between (sRGB) and the bark's. Muted on purpose: a wood of the Polish or Belarusian plain in late summer, not a jungle.
-const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02, 1.12];
-const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c], [0x3b5440, 0x55704e]];
-const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884, 0x6a5848];
+const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02, 1.12, 1.0];
+const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c], [0x3b5440, 0x55704e], [0x5a6e40, 0x7f8f56]];
+const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884, 0x6a5848, 0x6e6252];
+// and the same crown dried out: rust-red needles, yellow birches, brown oaks
+const DRIED: [[u32; 2]; SPECIES] = [[0x8a6038, 0xa87c4a], [0x7c5c34, 0x9c7a44], [0x74462c, 0x96643c], [0xa88c40, 0xc4a854], [0x7a6438, 0x968048], [0xa89448, 0xc0ac64], [0x74462c, 0x96643c], [0x8c7a40, 0xac9654]];
+const BONE: u32 = 0x8d857a; // the wood of a dead tree
 const DAMP: f64 = 1500.0; // alders are found this far (45 m) from a lake's shore, most of them close to the water
 const AIR_ROOM: f64 = 1300.0; // nothing this tall stands nearer than 39 m to a runway, an apron or a track
 
@@ -47,39 +51,51 @@ pub struct GroveTree {
     pub turn: u8,
     pub leaf: Color,
     pub bark: Color,
+    pub thin: f32, // the share of its leaves it still has: 0 is a dead tree
 }
 
 pub struct Grove {
     pub trees: Vec<GroveTree>,
+    pub under: Vec<GroveTree>, // the undergrowth: bushes and young trees, drawn only near the camera and without stand-ins
     pub low: f32, // the lowest foot and the highest top, game units
     pub high: f32,
 }
 
 impl Grove {
     pub fn empty() -> Grove {
-        Grove { trees: Vec::new(), low: 0.0, high: 0.0 }
+        Grove { trees: Vec::new(), under: Vec::new(), low: 0.0, high: 0.0 }
     }
 
     pub fn add(&mut self, t: GroveTree) {
-        if self.trees.is_empty() {
+        self.reach(&t);
+        self.trees.push(t);
+    }
+
+    pub fn add_under(&mut self, t: GroveTree) {
+        self.reach(&t);
+        self.under.push(t);
+    }
+
+    fn reach(&mut self, t: &GroveTree) {
+        if self.trees.is_empty() && self.under.is_empty() {
             self.low = t.h;
             self.high = t.h + t.height;
         }
         self.low = self.low.min(t.h);
         self.high = self.high.max(t.h + t.height);
-        self.trees.push(t);
     }
 }
 
 // The share of the spots that hold a tree (scatter.rs: tree_chance).
-pub fn chance(pal: &Pal, forest: bool, bi: i32) -> f64 {
+pub fn chance(pal: &Pal, forest: bool, bi: i32, x: f64, y: f64) -> f64 {
     if !pal.forest || !forest || bi == DESERT {
         return tree_chance(forest, bi);
     }
     if bi == SWAMP {
         return 0.6;
     }
-    DENSEST
+    // tall trees stand farther apart, and the sky shows between their crowns
+    DENSEST * (1.0 - 0.24 * high_wood(x, y))
 }
 
 // How far a tree keeps from an airfield's surfaces.
@@ -113,7 +129,7 @@ pub fn species(seed: &Seed, forest: bool, bi: i32, depth: f64, x: f64, y: f64) -
     if q < conifers(x, y) {
         // the odd spruce among the pines, and stands where spruce leads. In a high wood they have grown up side by side and are bare below
         let high = high_wood(x, y);
-        let dark = ((vnoise2(x / 2600.0, y / 2600.0, 92) - 0.52) * 2.5).max(0.04).min(0.55 + 0.30 * high);
+        let dark = ((vnoise2(x / 2600.0, y / 2600.0, 92) - 0.52 + 0.14 * high) * (2.5 + 1.5 * high)).max(0.04 + 0.08 * high).min(0.55 + 0.33 * high);
         if unit(x, y, 11) >= dark {
             return eztree::PINE;
         }
@@ -225,6 +241,46 @@ pub fn spread_of(ts: &TreeStyle) -> f64 {
     0.86 + 0.32 * k
 }
 
+// How far a tree has dried out: 0 green, up to 1, and 2 for a dead one without leaves. A few anywhere, more of them in patches some 80 m
+// across, where the bark beetle has been at the spruces or the ground is dry. By the numbers its looks are hashed from, so that a tree and
+// its stand-in agree.
+fn dried(pal: &Pal, kind: usize, gx: i32, gy: i32) -> f64 {
+    if !pal.forest {
+        return 0.0;
+    }
+    let patch = smooth(((vnoise2((gx as f64) / 13.0, (gy as f64) / 13.0, 96) - 0.60) / 0.20).max(0.0).min(1.0));
+    let (some, more) = if kind == SPRUCE || kind == TIMBER { (0.05, 0.55) } else if kind == eztree::PINE { (0.03, 0.16) } else { (0.09, 0.30) };
+    let share = some + more * patch;
+    let r = roll(gx, gy, 115) / share;
+    if r >= 1.0 {
+        return 0.0;
+    }
+    let dead = if kind == SPRUCE || kind == TIMBER || kind == eztree::PINE { 0.22 } else { 0.10 };
+    if r < dead && kind != eztree::HAZEL {
+        return 2.0;
+    }
+    0.45 + 0.55 * roll(gx, gy, 116)
+}
+
+// The colour of the ground in a wood (linear), `c0` without it: brown needles under the conifers, old leaves and moss under the others.
+// `wood` is the share of forest there; the far map (`fine` off) takes the mean of the patches.
+pub fn floor(look: &Look, x: f64, y: f64, c0: Rgb, wood: f64, fine: bool) -> Rgb {
+    let w = smooth(((wood - 0.12) / 0.38).max(0.0).min(1.0));
+    if w <= 0.0 {
+        return c0;
+    }
+    let high = high_wood(x, y);
+    let bare = if fine { smooth(((vnoise2(x / 430.0, y / 430.0, 94) - 0.24) / 0.34).max(0.0).min(1.0)) } else { 0.75 };
+    // the needles are redder and darker than the leaves
+    let tone = mix3(look.litter[1], look.litter[0], if fine { 0.6 * vnoise2(x / 170.0, y / 170.0, 97) } else { 0.3 });
+    let dim = 0.34 - 0.08 * high;
+    let tone = [tone[0] * dim, tone[1] * dim * (0.80 - 0.08 * high), tone[2] * dim];
+    // (what still grows there is in the shade: moss, not a meadow)
+    let k = 1.0 - 0.60 * w;
+    let moss = [c0[0] * k, c0[1] * k, c0[2] * k];
+    mix3(moss, tone, w * (0.58 + 0.12 * high + 0.30 * bare).min(0.96))
+}
+
 // The colour of a crown: the same for a tree and its stand-in.
 pub fn crown_colour(pal: &Pal, ts: &TreeStyle, kind: usize, gx: i32, gy: i32) -> Color {
     let r = roll(gx, gy, 111);
@@ -233,12 +289,19 @@ pub fn crown_colour(pal: &Pal, ts: &TreeStyle, kind: usize, gx: i32, gy: i32) ->
     } else {
         foliage::mixed(pal.hex(CROWNS[kind][0]), pal.hex(CROWNS[kind][1]), 0.15 + 0.7 * r)
     };
+    let dry = dried(pal, kind, gx, gy);
+    if dry > 1.0 {
+        return pal.hex(BONE).scaled((0.7 + 0.2 * r) as f32);
+    }
+    let base = foliage::mixed(base, foliage::mixed(pal.hex(DRIED[kind][0]), pal.hex(DRIED[kind][1]), r), dry);
     foliage::hued(base.scaled((0.90 + 0.10 * ts.tint) as f32), gx, gy)
 }
 
 // The tree with its foot at (lx, ly) in its chunk on ground of height h; (gx, gy) are the numbers its looks are hashed from, `th` its
 // height as drawn.
 pub fn tree(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
+    let dry = dried(pal, kind, gx, gy);
+    let wood = if dry > 1.0 { foliage::mixed(pal.hex(BARKS[kind]), pal.hex(BONE), 0.6) } else { pal.hex(BARKS[kind]) };
     GroveTree {
         x: lx as f32,
         y: ly as f32,
@@ -249,8 +312,42 @@ pub fn tree(pal: &Pal, ts: &TreeStyle, kind: usize, th: f64, lx: f64, ly: f64, h
         variant: ((roll(gx, gy, 113) * (eztree::VARIANTS as f64)) as usize).min(eztree::VARIANTS - 1) as u8,
         turn: (roll(gx, gy, 114) * 255.0) as u8,
         leaf: crown_colour(pal, ts, kind, gx, gy),
-        bark: pal.hex(BARKS[kind]).scaled((0.86 + 0.28 * roll(gx, gy, 112)) as f32),
+        bark: wood.scaled((0.86 + 0.28 * roll(gx, gy, 112)) as f32),
+        thin: if dry > 1.0 { 0.0 } else { (1.0 - 0.60 * dry) as f32 },
     }
+}
+
+// A bush of the open country or a swamp.
+pub fn lone_bush(pal: &Pal, x: f64, y: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
+    let size = 50.0 + 70.0 * roll(gx, gy, 55);
+    let mut ts = tree_style_of(x, y, 1.0, LEAFY);
+    ts.canopy_r *= size / ts.height;
+    ts.height = size;
+    tree(pal, &ts, eztree::HAZEL, size, lx, ly, h - 0.13 * size, gx, gy)
+}
+
+// A plant of the undergrowth, `size` high, in a wood at (x, y) whose numbers are (gx, gy): hazel and young birches under the leafy trees, young
+// spruces in the conifer stands.
+pub fn undergrowth(pal: &Pal, swamp: bool, x: f64, y: f64, lx: f64, ly: f64, h: f64, gx: i32, gy: i32) -> GroveTree {
+    let r = roll(gx, gy, 118);
+    let high = high_wood(x, y);
+    let needles = 0.18 + 0.50 * high;
+    let s = roll(gx, gy, 119);
+    let (kind, size) = if swamp {
+        (if r < 0.5 { ALDER } else { eztree::HAZEL }, 60.0 + 90.0 * s)
+    } else if r < needles {
+        (SPRUCE, 34.0 + 130.0 * s * s)
+    } else if r < needles + (1.0 - needles) * 0.70 {
+        (eztree::HAZEL, 55.0 + 80.0 * s)
+    } else {
+        (BIRCH, 70.0 + 130.0 * s)
+    };
+    // (a hazel's stems part a little above its foot, which is why that is in the ground)
+    let h = if kind == eztree::HAZEL { h - 0.13 * size } else { h };
+    let mut ts = tree_style_of(x, y, 1.0, if kind == SPRUCE { PINE } else { LEAFY });
+    ts.canopy_r *= size / ts.height;
+    ts.height = size;
+    tree(pal, &ts, kind, size, lx, ly, h, gx, gy)
 }
 
 // What stops a walker (the trunk) and an aeroplane (the crown too) at that tree, whose foot is at (x, y) in the world.
@@ -308,7 +405,10 @@ pub fn ghost(b: &mut Batch, shapes: &mut Shapes, t: &GroveTree) {
         b.add_tri_pts(place(v[0].pos), place(v[1].pos), place(v[2].pos), toned(t.bark, v[0].color));
     }
     let blades = shape.leaves.len() / 6;
-    let n = blades.min(GHOST_BLADES);
+    let n = (((blades.min(GHOST_BLADES)) as f32) * t.thin) as usize;
+    if n == 0 {
+        return;
+    }
     let larger = 1.0 + 0.5 * (((blades as f32) / (n as f32)).sqrt() - 1.0);
     let reach = LEAF_REACH * larger * size;
     for k in 0..(n * 2) {

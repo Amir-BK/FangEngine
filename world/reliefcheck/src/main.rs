@@ -1488,7 +1488,7 @@ fn far_check(name: &str, x: f64, y: f64, ring: i32, rows: usize) {
                     wet = true;
                 }
                 let w = worldgen::biome::biome_weights(&seed, px, py);
-                let c = chunk::ground_colour(&ctx, &look, &pal, px, py, h, ctx.slope(px, py), w);
+                let c = chunk::ground_colour(&ctx, &look, &pal, px, py, h, ctx.slope(px, py), w, 0.0);
                 mean[0] += c.r as f64;
                 mean[1] += c.g as f64;
                 mean[2] += c.b as f64;

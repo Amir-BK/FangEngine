@@ -761,7 +761,7 @@ impl TreeField {
                     let a = (t.turn as f32) * (6.2831853 / 256.0);
                     let rec = GroveInstance {
                         foot: [t.x * 0.01, t.h * 0.01, t.y * 0.01, t.height * 0.01],
-                        form: [cos(a), sin(a), t.spread, 0.0],
+                        form: [cos(a), sin(a), t.spread, t.thin],
                         leaf: [t.leaf.r, t.leaf.g, t.leaf.b, 255],
                         bark: [t.bark.r, t.bark.g, t.bark.b, 255],
                     };
