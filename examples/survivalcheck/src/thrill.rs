@@ -8,6 +8,7 @@ use survival::loot;
 use survival::needs;
 use survival::night;
 use survival::senses::Mind;
+use worldlib::doors::DoorAt;
 use worldlib::character::Boom;
 use worldlib::survive::EventKind;
 
@@ -384,6 +385,70 @@ fn gasping(c: &mut Check) {
     }
     println!("      three walkers: dead after {:.1} s and {} bites, the longest pause {:.1} s", died, bites, longest);
     c.line(longest > 2.0 && died > 0.0 && died < 20.0 && bites >= 5, "nearly dead, one gets a moment to run, once");
+}
+
+// A blow on a door at the far end of the house one is in is told, however long the house; on one of a house as far off it is not.
+fn far_door(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    g.world.set_rich(true);
+    for _n in 0..240 {
+        frame(&mut g, &input(0, 0));
+    }
+    let mut tries = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let h = &g.world.slots[i].open[k];
+            for a in 0..h.doors.len() {
+                for b in 0..h.doors.len() {
+                    let p = g.world.door_place(DoorAt { slot: i, house: k, n: a });
+                    let q = g.world.door_place(DoorAt { slot: i, house: k, n: b });
+                    if (p.0 - q.0).abs().max((p.1 - q.1).abs()) > 560.0 && (p.2 - q.2).abs() < 20.0 && tries.len() < 40 {
+                        let (dx, dy) = (h.cx - p.0, h.cy - p.1);
+                        let d = (dx * dx + dy * dy).sqrt().max(1.0);
+                        tries.push((p.0 + dx / d * 45.0, p.1 + dy / d * 45.0, p.2, DoorAt { slot: i, house: k, n: b }));
+                    }
+                }
+            }
+        }
+    }
+    let mut inside = 0;
+    let mut told = 0;
+    let mut outside = 0;
+    for n in 0..tries.len() {
+        let (x, y, z, at) = tries[n];
+        for turn in 0..2 {
+            // inside, and as far off again in the open
+            let q = g.world.door_place(at);
+            let far = if turn == 0 { (x, y) } else { (x, q.1 + 1400.0) };
+            survival_mut(&mut g).needs = needs::Needs::new();
+            survival_mut(&mut g).foes.list.clear();
+            g.ch.place(far.0, far.1, 0.0);
+            if turn == 0 {
+                g.ch.z = z;
+            }
+            for _k in 0..3 {
+                survival_mut(&mut g).foes.list.clear();
+                frame(&mut g, &input(0, 0));
+            }
+            survival_mut(&mut g).door_told = 0.0;
+            survival_mut(&mut g).foes.knocks.push((at, 0.01));
+            let within = survival(&g).player.indoors;
+            frame(&mut g, &input(0, 0));
+            let says = survival(&g).door_told > 0.0;
+            if turn == 0 && within {
+                inside += 1;
+                if says {
+                    told += 1;
+                }
+            }
+            if turn == 1 && says {
+                outside += 1;
+            }
+        }
+    }
+    println!("      {} far doors: from inside {} of {} told, from far off outside {}", tries.len(), told, inside, outside);
+    c.line(inside >= 2 && told == inside && outside == 0, "a blow on the far door of one's own house is told");
 }
 
 // Out of every window near the start that one can stand before: one lands outside, on the ground, and from upstairs it hurts.
@@ -775,6 +840,7 @@ pub fn run(c: &mut Check) {
     stalked(c);
     leaping(c);
     gasping(c);
+    far_door(c);
     burning(c);
     haunted(c, false);
     haunted(c, true);

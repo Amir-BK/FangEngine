@@ -370,7 +370,10 @@ impl Survival {
             let (at, damage) = self.foes.knocks[i];
             let broken = world.hit_door(at, damage);
             let (x, y, z) = world.door_place(at);
-            let near = (x - self.player.x).abs().max((y - self.player.y).abs()) < TOLD;
+            // any door of the house the player is in, and what is near
+            let h = &world.slots[at.slot].open[at.house];
+            let own = self.player.indoors && (h.cx - self.player.x).abs() < h.reach && (h.cy - self.player.y).abs() < h.reach;
+            let near = own || (x - self.player.x).abs().max((y - self.player.y).abs()) < TOLD;
             if near {
                 // the screen tells how long the one just struck will hold
                 let whole = world.doors.full + if world.door_barred(at) { door::BARS } else { 0.0 };
