@@ -11,6 +11,7 @@ use crate::barn;
 use crate::doors::FRONT_HALF;
 use crate::flats;
 use crate::gfx::Pal;
+use crate::lodge;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
 use crate::premises;
 use crate::shapes::{disc, link, quad_pts};
@@ -27,6 +28,9 @@ pub fn spec(mut s: HouseSpec) -> HouseSpec {
     }
     if barn::is(s.civic) {
         return barn::spec(s);
+    }
+    if lodge::is(s.civic) {
+        return lodge::spec(s);
     }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
@@ -55,6 +59,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
         FLATS => flats::wall_colour(pal, s),
         worldgen::civic::BARN => barn::wall_colour(pal, s),
+        worldgen::civic::LODGE => lodge::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -72,6 +77,9 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
     }
     if barn::is(s.civic) {
         return barn::plan(s);
+    }
+    if lodge::is(s.civic) {
+        return lodge::plan(s);
     }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
@@ -201,6 +209,10 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
         barn::closed(b, fr, pal, s, near, ajar);
         return;
     }
+    if lodge::is(s.civic) {
+        lodge::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
     let p = plan(s);
     for k in 0..p.floors.len() {
         let holes = &p.floors[k].openings;
@@ -326,6 +338,10 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     }
     if barn::is(s.civic) {
         barn::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if lodge::is(s.civic) {
+        lodge::exterior(b, fr, pal, s, near);
         return;
     }
     let paint = match s.civic {

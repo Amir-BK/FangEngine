@@ -419,6 +419,7 @@ fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
 // floor, and 2 to 4 in a diner or a station's kiosk. False for a room of no such building.
 fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
     use crate::barn::HALL;
+    use crate::lodge;
     use crate::premises::{BACKROOM, DINING, KIOSK, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
     let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
         SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
@@ -431,6 +432,9 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
         BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER]),
         // a barn's: what a farm mends things with, and a hatchet now and then
         HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::HATCHET]),
+        // the ski lodge's: what a kiosk sold and guests left behind, and what is needed on a mountain
+        lodge::HALL => (2, 3, &[item::CHOCOLATE, item::CHOCOLATE, item::SOUP, item::CRACKERS, item::PEANUT_BUTTER, item::WATER, item::SODA, item::CLOTH]),
+        lodge::SKIS => (2, 2, &[item::BANDAGE, item::BANDAGE, item::MEDKIT, item::TWINE, item::TAPE, item::CLOTH, item::CLOTH, item::SCRAP]),
         _ => return false,
     };
     let mut on: Vec<usize> = Vec::new();

@@ -142,6 +142,8 @@ fn room_colour(pal: &Pal, room: u8) -> Color {
         c
     } else if let Some(c) = flats::room_colour(pal, room) {
         c
+    } else if let Some(c) = crate::lodge::room_colour(pal, room) {
+        c
     } else if room == ROOM_LIVING {
         pal.hex(0xd9c3a0)
     } else if room == ROOM_KITCHEN {
@@ -461,7 +463,7 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
         }
     }
-    if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) || barn::is(h.spec.civic) {
+    if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) || barn::is(h.spec.civic) || crate::lodge::is(h.spec.civic) {
         return;
     }
     for n in 0..h.cuts.len() {

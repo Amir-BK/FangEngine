@@ -11,6 +11,8 @@
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
+mod skilift;
+
 use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
 use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
@@ -968,6 +970,11 @@ fn farms() -> bool {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "lodge" {
+        println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
+        return;
+    }
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
@@ -977,6 +984,9 @@ fn main() {
     ok = loot(&seed) && ok;
     ok = kinds() && ok;
     ok = farms() && ok;
+    for name in SEEDS.iter() {
+        ok = skilift::run(name) && ok;
+    }
     for organic in [false, true] {
         seed.grown = organic; // as the game has them
         let mut cache = Cache::new();

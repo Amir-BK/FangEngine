@@ -407,6 +407,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
     }
+    if let Some(net) = cache.laid(seed) {
+        if let Some(lift) = &net.lift {
+            crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
+        }
+    }
     if seed.civic {
         crate::parks::add(&mut b, &ctx, pal, &mut obs, &mut ch.keep, cx, cy, detail);
     }
