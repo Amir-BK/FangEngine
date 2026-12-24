@@ -55,16 +55,16 @@ abbrev pub welcome_bytes : ℕ → ℕ → List ℕ → List ℕ → ℕ → ℕ
 welcome_bytes who step key seed island options =
   little_endian 2 who ++ little_endian 4 step ++ text_bytes key ++ text_bytes seed ++ little_endian 4 island ++ little_endian 2 options
 
-abbrev pub now_bytes : ℕ → ℕ → Own → List Other → List ℕ
-now_bytes step answered own others =
-  little_endian 4 step ++ little_endian 4 answered ++ own_bytes own ++ length others ∷ others_bytes others
+abbrev pub now_bytes : ℕ → ℕ → ℕ → Own → List Other → List ℕ
+now_bytes step answered waiting own others =
+  little_endian 4 step ++ little_endian 4 answered ++ waiting ∷ own_bytes own ++ length others ∷ others_bytes others
 
 abbrev pub tell_bytes : Tell → List ℕ
 tell_bytes (Welcome who step key seed island options) = 1 ∷ welcome_bytes who step key seed island options
 tell_bytes (No why) = 2 ∷ why ∷ []
 tell_bytes (Came who name) = 3 ∷ little_endian 2 who ++ text_bytes name
 tell_bytes (Left who) = 4 ∷ little_endian 2 who
-tell_bytes (Now step answered own others) = 5 ∷ now_bytes step answered own others
+tell_bytes (Now step answered waiting own others) = 5 ∷ now_bytes step answered waiting own others
 
 abbrev pub tell_fits : Tell → Type 0
 tell_fits (Welcome who step key seed island options) =
@@ -72,7 +72,7 @@ tell_fits (Welcome who step key seed island options) =
 tell_fits (No _) = ⊤
 tell_fits (Came who name) = (who < 2 ^ 16) × (length name ≤ 24)
 tell_fits (Left who) = who < 2 ^ 16
-tell_fits (Now step answered own others) =
+tell_fits (Now step answered _ own others) =
   (step < 2 ^ 32) × (answered < 2 ^ 32) × own_fits own × (length others ≤ 63) × others_fit others
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
@@ -85,4 +85,4 @@ tell_short (Welcome _ _ key seed _ _) = (length key ≤ 16) × (length seed ≤ 
 tell_short (No _) = ⊤
 tell_short (Came _ name) = length name ≤ 24
 tell_short (Left _) = ⊤
-tell_short (Now _ _ _ others) = length others ≤ 63
+tell_short (Now _ _ _ _ others) = length others ≤ 63

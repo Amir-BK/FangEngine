@@ -10,13 +10,14 @@ pub const SEED_MOST: u8 = 32;
 /// How many others one message has at most.
 pub const OTHERS_MOST: usize = 63;
 
-/// A client's own figure, to the bit: the client walks on from exactly here. The f64 and f32 of worldlib's Character as their bits.
+/// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
 #[derive(Clone, Copy)]
 pub struct Own {
     pub x: u64,
     pub y: u64,
     pub z: u64,
     pub road: u64,
+    pub depth: u64,
     pub yaw: u32,
     pub speed: u32,
     pub aside: u32,
@@ -44,8 +45,8 @@ pub enum Tell {
     No { why: u8 },
     Came { who: u16, name: Vec<u8> },
     Left { who: u16 },
-    /// How things stand after `step`; `answered` is the last input that is in it.
-    Now { step: u32, answered: u32, own: Own, others: Vec<Other> },
+    /// How things stand after `step`; `answered` is the last input that is in it, and `waiting` how many have come but wait for their step.
+    Now { step: u32, answered: u32, waiting: u8, own: Own, others: Vec<Other> },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -53,6 +54,7 @@ fn put_own(out: &mut Vec<u8>, o: &Own) {
     put_u64(out, o.y);
     put_u64(out, o.z);
     put_u64(out, o.road);
+    put_u64(out, o.depth);
     put_u32(out, o.yaw);
     put_u32(out, o.speed);
     put_u32(out, o.aside);
@@ -65,12 +67,13 @@ fn own(r: &mut Rest) -> Option<Own> {
     let y = r.u64()?;
     let z = r.u64()?;
     let road = r.u64()?;
+    let depth = r.u64()?;
     let yaw = r.u32()?;
     let speed = r.u32()?;
     let aside = r.u32()?;
     let legs = r.u32()?;
     let state = r.u16()?;
-    Some(Own { x, y, z, road, yaw, speed, aside, legs, state })
+    Some(Own { x, y, z, road, depth, yaw, speed, aside, legs, state })
 }
 
 fn put_other(out: &mut Vec<u8>, o: &Other) {
@@ -121,10 +124,11 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(4);
             put_u16(&mut out, *who);
         }
-        Tell::Now { step, answered, own, others } => {
+        Tell::Now { step, answered, waiting, own, others } => {
             out.push(5);
             put_u32(&mut out, *step);
             put_u32(&mut out, *answered);
+            out.push(*waiting);
             put_own(&mut out, own);
             out.push(others.len() as u8);
             put_others(&mut out, others);
@@ -173,13 +177,14 @@ fn came(mut r: Rest) -> Option<Tell> {
 fn now(mut r: Rest) -> Option<Tell> {
     let step = r.u32()?;
     let answered = r.u32()?;
+    let waiting = r.u8()?;
     let mine = own(&mut r)?;
     let n = r.u8()?;
     if n as usize > OTHERS_MOST {
         return None;
     }
     let them = others(r, n)?;
-    Some(Tell::Now { step, answered, own: mine, others: them })
+    Some(Tell::Now { step, answered, waiting, own: mine, others: them })
 }
 
 /// The message these bytes are, if they are one, to the last byte.

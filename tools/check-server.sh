@@ -56,7 +56,7 @@ PORT=$((20000 + RANDOM % 20000))
 lin tools/server-parts.sh "$O" $PORT sesame $(((SECONDS_OF_NOISE + 60) * 30)) > "$O/server.txt" 2>&1 &
 server=$!
 for _ in $(seq 100); do grep -q '^worldserver:' "$O/server.txt" && break; sleep 0.1; done
-node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" | tee "$O/clients.txt"
+node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" "$(sed -n 's/^worldserver:.* world \([0-9a-f]*\) .*/\1/p' "$O/server.txt")" | tee "$O/clients.txt"
 grep -q '^ALL PASS' "$O/clients.txt" || status=1
 kill -0 $server 2>/dev/null; verdict $? "the server still runs"
 lin tools/server-parts.sh "$O" stop $PORT; wait $server 2>/dev/null

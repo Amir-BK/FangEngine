@@ -18,7 +18,9 @@ const ROOMS_A_STEP: i32 = 3;
 const WAITING_MOST: usize = 12;
 /// How many steps a figure stands on after its line has gone (15 s), before it is taken off the island.
 const STANDS_ON: u32 = 450;
-/// How many players are remembered after they have left.
+/// How many figures there are on the island at the most, those that only stand on included: the longest alone makes room.
+const FIGURES_MOST: usize = 48;
+/// How many players are remembered. Then one is forgotten who is not here: who has been the shortest time.
 const KNOWN_MOST: usize = 512;
 
 /// How far from another player one arrives, in game units (3 cm): 60 to 150 m. Alone, up to 45 m from the landing.
@@ -51,6 +53,8 @@ pub struct Player {
     pub answered: u32,
     /// Steps since its line went, 0 while it has one.
     pub alone: u32,
+    /// Steps that it has been here with a line.
+    spent: u32,
     waiting: Vec<Asked>,
     pace: Pace,
     tries: u32,
@@ -59,7 +63,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>) -> Player {
-        Player { who, hash, name, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
@@ -68,6 +72,11 @@ impl Player {
         self.alone = 0;
         self.answered = 0;
         self.waiting.clear();
+    }
+
+    /// How many inputs wait for their step: a client that sees some all the time lets its own clock go slower.
+    pub fn waits(&self) -> u8 {
+        if self.waiting.len() < 255 { self.waiting.len() as u8 } else { 255 }
     }
 
     /// An input has come.
@@ -124,11 +133,11 @@ impl Island {
         Island { world, body: Character::new(), near: Vec::new(), home, stamp, players: Vec::new() }
     }
 
-    /// How many are on it.
+    /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
     pub fn count(&self) -> usize {
         let mut n: usize = 0;
         for p in self.players.iter() {
-            if p.here {
+            if p.here && p.alone == 0 {
                 n = n.saturating_add(1);
             }
         }
@@ -155,16 +164,51 @@ impl Island {
     /// Somebody who has not been here before.
     pub fn add(&mut self, p: Player) {
         if self.players.len() >= KNOWN_MOST {
+            let mut least = None;
             let mut i = 0;
             while i < self.players.len() {
                 if !self.players[i].here {
-                    let _ = self.players.remove(i);
-                    break;
+                    let fewer = match least {
+                        Some(k) => k < self.players.len() && self.players[i].spent < self.players[k].spent,
+                        None => true,
+                    };
+                    if fewer {
+                        least = Some(i);
+                    }
                 }
                 i += 1;
             }
+            if let Some(k) = least {
+                if k < self.players.len() {
+                    let _ = self.players.remove(k);
+                }
+            }
         }
         self.players.push(p);
+        self.make_room();
+    }
+
+    /// Too many figures: the one that has stood alone for the longest goes with the next step.
+    fn make_room(&mut self) {
+        let mut figures: usize = 0;
+        let mut longest: u32 = 0;
+        for p in self.players.iter() {
+            if p.here {
+                figures = figures.saturating_add(1);
+                if p.alone <= STANDS_ON && p.alone > longest {
+                    longest = p.alone;
+                }
+            }
+        }
+        if figures <= FIGURES_MOST || longest == 0 {
+            return;
+        }
+        for p in self.players.iter_mut() {
+            if p.here && p.alone == longest {
+                p.alone = STANDS_ON + 1;
+                return;
+            }
+        }
     }
 
     /// A place to look for a spot at: near one of the others, or round the landing.
@@ -252,6 +296,9 @@ impl Island {
     pub fn step(&mut self, dice: &mut Dice) -> Vec<u16> {
         let mut gone: Vec<u16> = Vec::new();
         for p in self.players.iter_mut() {
+            if p.here && p.alone == 0 {
+                p.spent = p.spent.saturating_add(1);
+            }
             if p.here && p.alone > 0 {
                 p.alone = p.alone.saturating_add(1);
                 if p.alone > STANDS_ON || !p.placed {

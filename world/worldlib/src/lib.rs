@@ -16,6 +16,7 @@ pub mod character;
 pub mod chunk;
 pub mod clock;
 pub mod collide;
+pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod doors;
 pub mod drivetrain;
@@ -41,6 +42,7 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod led; // the own figure when a server decides where it is
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;

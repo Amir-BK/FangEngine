@@ -1,11 +1,11 @@
-// Plays clients against a running worldserver: good ones, strangers, floods and noise. Usage: node check.mjs PORT WORD [SECONDS]
-// Prints PASS and FAIL lines and "ALL PASS" last. SECONDS (default 20) is how long the random bytes go on. Used by tools/check-server.sh.
+// Plays clients against a running worldserver: good ones, strangers, floods and noise. Usage: node check.mjs PORT WORD SECONDS WORLD
+// Prints PASS and FAIL lines and "ALL PASS" last. SECONDS is how long the random bytes go on, WORLD the world's stamp as the server prints it. Used by tools/check-server.sh.
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
-const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +(process.argv[4] || 20);
-const PROTOCOL = 1, WORLD = 1;
+const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
+const PROTOCOL = 2, WORLD = parseInt(process.argv[5], 16);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;
 const check = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) failed++; };
@@ -31,7 +31,7 @@ function read(b) {
   else if (b[0] === 2) m = { is: 'no', why: u8() };
   else if (b[0] === 3) m = { is: 'came', who: u16(), name: str().toString() };
   else if (b[0] === 4) m = { is: 'left', who: u16() };
-  else if (b[0] === 5) { m = { is: 'now', step: u32(), answered: u32() }; i += 50; m.others = u8(); i += 20 * m.others; }
+  else if (b[0] === 5) { m = { is: 'now', step: u32(), answered: u32(), waiting: u8() }; i += 58; m.others = u8(); i += 20 * m.others; }
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
@@ -72,7 +72,7 @@ function frame(opcode, body, { masked = true, fin = true, long = false } = {}) {
 }
 
 // ---- the noise, in a process of its own (below)
-if (process.argv[5] === 'noise') {
+if (process.argv[6] === 'noise') {
   const from = Date.now();
   let lines = 0, bytes = 0;
   const noisy = async i => {
@@ -105,11 +105,11 @@ for (let i = 0; i < 100; i++) {
 const a = client(hello({ name: 'Ann' }));
 const wa = await a.until(c => c.last('welcome'));
 check(wa && wa.key.length === 16 && wa.seed.length > 0 && wa.who > 0, `a new player is welcome and gets a key (${wa?.key.length} bytes)`);
-const b = client(hello({ name: 'Bö ✓', key: wa.key }));
+const b = client(hello({ name: 'Bö ✓', key: randomBytes(16) }));
 const wb = await b.until(c => c.last('welcome'));
 check(wb && wb.key.length === 0 && wb.who !== wa.who, 'one that has a key gets none, and another number');
 check(await a.until(c => c.last('came')?.name === 'Bö ✓') && await b.until(c => c.last('came')?.name === 'Ann'), 'both hear of each other by name');
-for (const [why, what, h] of [[1, 'another protocol', { protocol: 2 }], [1, 'another world', { world: 99 }], [2, 'a wrong word', { word: 'x' }], [2, 'no word', { word: '' }],
+for (const [why, what, h] of [[1, 'another protocol', { protocol: 1 }], [1, 'another world', { world: 99 }], [2, 'a wrong word', { word: 'x' }], [2, 'no word', { word: '' }],
   [3, 'a name of spaces', { name: '  ' }], [3, 'a name with a control character', { name: 'a\u0007b' }], [3, 'a name that is no text', { name: Buffer.from([0xff, 0xfe]) }]]) {
   const c = client(hello(h));
   await c.until(x => x.closed);
@@ -123,6 +123,7 @@ for (const [what, first] of [['a step before the hello', step(1)], ['a name of 2
 
 // ---- time and answers
 let seq = 0;
+await a.until(c => c.last('now'), 10000);
 const f0 = a.last('now'), t0 = Date.now();
 const walking = setInterval(() => { a.ws.send(step(++seq)); if (seq % 30 === 0) b.ws.send(step(seq)); }, 33);
 await wait(3000);
@@ -167,9 +168,11 @@ for (const [what, greeting] of [['another version of WebSocket', GREETING.replac
   const n1 = a.last('now'), done = c.last('now')?.answered ?? 0;
   check(done > 0 && done <= 240 + 4 * 30 * 3, 'of 20000 inputs at once only the allowance is used');
   check(Math.abs((n1.step - n0.step) / ((n1.at - n0.at) / 1000) - 30) < 1, 'and the steps go on as before');
-  check(await c.until(x => x.closed, 5000) && await a.until(x => x.last('left')?.who === c.last('welcome').who), 'one that goes on sending too much is let go');
+  check(await c.until(x => x.closed, 5000), 'one that goes on sending too much is let go');
 }
 
+let crowdWent = 0;
+const crowdWho = [];
 // ---- no room: 32 players, and no more than 8 lines that a proxy says are of one address
 {
   const crowd = Array.from({ length: 30 }, (_, i) => client(hello({ name: 'P' + i })));
@@ -180,8 +183,12 @@ for (const [what, greeting] of [['another version of WebSocket', GREETING.replac
   check(inside === 32 && late.last('no')?.why === 4, `32 players fit, and the next is told that there is no room`);
   check(new Set(crowd.map(c => c.last('welcome')?.who)).size === 30, 'every one with a number of its own');
   crowd.forEach(c => c.ws.close());
+  crowdWent = Date.now();
+  crowd.forEach(c => crowdWho.push(c.last('welcome')?.who));
   await wait(300);
-  check(a.all('left').length >= 30, 'and it is told when they go');
+  const next = client(hello({ name: 'Next' }));
+  check(await next.until(x => x.last('now'), 5000), 'when they go there is room again at once, though their figures still stand there');
+  next.ws.close();
   const from = n => GREETING.replace('Host: a', `Host: a\r\nX-Forwarded-For: 6.6.6.6, 1.2.3.${n}`) + randomBytes(16).toString('base64') + '\r\n\r\n';
   const same = Array.from({ length: 12 }, () => raw(from(4)));
   const other = raw(from(5));
@@ -198,7 +205,7 @@ const mute = client(hello({ name: 'Mute' })), muteFrom = Date.now();
 {
   const quiet = raw(''), pinging = raw(), from = Date.now(), n0 = a.last('now');
   const pings = setInterval(() => { if (!pinging.closed) pinging.s.write(frame(9, Buffer.from('still here'))); }, 500);
-  const noise = spawn(process.execPath, [process.argv[1], PORT, WORD, SECONDS, 'noise'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  const noise = spawn(process.execPath, [process.argv[1], PORT, WORD, SECONDS, WORLD.toString(16), 'noise'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
   let said = '';
   noise.stdout.on('data', d => { said += d; });
   await new Promise(r => noise.on('close', r));
@@ -212,6 +219,11 @@ const mute = client(hello({ name: 'Mute' })), muteFrom = Date.now();
   clearInterval(pings);
   check(quiet.closed, 'a line that says nothing is let go after ten seconds');
   check(pinging.closed && pinging.got.includes('still here'), 'and so is one that only sends pings');
+}
+{
+  await wait(Math.max(0, 16500 - (Date.now() - crowdWent)));
+  const gone = new Set(a.all('left').map(m => m.who));
+  check(crowdWho.every(who => gone.has(who)), 'and after 15 seconds they are gone, and it is told');
 }
 if (SECONDS >= 60) {
   await mute.until(c => c.closed, 65000 - (Date.now() - muteFrom));
