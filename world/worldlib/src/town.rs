@@ -331,7 +331,7 @@ impl HouseSpec {
 
     // How high its doorway is: a house of one storey has its ceiling in the way (housewalk.rs, add_cuts).
     pub fn door_h(&self) -> f64 {
-        if self.storeys > 1 { DOOR_H } else { DOOR_H.min(sites::storey(self.civic) - GROUND_UP - 4.0) }
+        if self.storeys > 1 { DOOR_H } else { DOOR_H.min(sites::height(self) - GROUND_UP - 4.0) }
     }
 }
 

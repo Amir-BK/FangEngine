@@ -28,7 +28,8 @@
 //    the upper three bits of the along code and of the across code (the sizes along and across the ridge). A hangar's turn is the one of the
 //    two along its ridge that puts its door on the shape's +z wall (tree.vert), at (-dy, dx) of the ridge's direction (dx, dy).
 //  * r, g, b: the walls' colour.
-//  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits).
+//  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits); 0: a section of a
+//    tower, with storeys of its own height (SECTION) and a flat roof.
 // Beside the records build_tile gives, for each, the chunk that draws the real building (row * 8 + column within the tile): the one of
 // the lot's middle for a grid lot, of the house's middle for an organic town's lot, a hangar and a tower, as add_buildings and add_airfields own
 // them. worldvk leaves a stand-in out exactly while that chunk is drawn.
@@ -62,6 +63,7 @@ pub const BIG_STEP: f64 = 100.0;
 pub const RISE_STEP: f64 = 6.0;
 pub const GAP_STEP: f64 = 8.0;
 pub const PLAN_MARGIN: f64 = 800.0; // an organic town's plan is read by the tiles its circle, widened by this, reaches
+const SECTION: f64 = 90.0; // a record of no rise is a section of a tower: storeys of this, 10 below them and a flat roof (tree.vert)
 const HANGAR_WALL: f64 = 200.0; // airfield.rs's numbers (private there; world/farhousecheck compares them with the chunk's hangar)
 const HANGAR_RISE: f64 = 120.0;
 const HANGAR_PAINT: usize = 1; // its walls' and its roof's place in the palette
@@ -75,6 +77,7 @@ struct Block {
     along: u32, // the size codes, 0 to 15, along the ridge and across it
     across: u32,
     storeys: u32, // 0 to 2: that many storeys and one; 3: a hangar
+    section: bool, // of a tower: lower storeys, no GROUND_UP, and always a flat roof
     rise: f64,
     floor: f64,
     ground: f64, // the far map's height there
@@ -104,7 +107,7 @@ fn record(b: &Block, ox: f64, oy: f64) -> TreeInst {
     let lz = (b.y - (oy - MARGIN_GU)) / POS_STEP + 0.5;
     let floor = (b.floor + 0.5).floor().max(0.0).min(65535.0);
     let gap = ((b.ground - floor) / GAP_STEP).ceil().max(0.0).min(63.0) as u32;
-    let rise = (b.rise / RISE_STEP + 0.5).floor().max(1.0).min(63.0) as u32;
+    let rise = if b.section { 0 } else { (b.rise / RISE_STEP + 0.5).floor().max(1.0).min(63.0) as u32 };
     TreeInst {
         x: (lx.max(0.0).min(4095.0) as u32 * 16 + (gap & 15)) as u16,
         z: (lz.max(0.0).min(4095.0) as u32 * 16 + (gap >> 4) + (b.along & 1) * 4 + (b.across & 1) * 8) as u16,
@@ -127,7 +130,7 @@ fn house(s: &HouseSpec, ground: f64, pal: &Pal) -> Block {
     if pal.rich && wall_material(s) == MAT_BRICK {
         c = Color::rgb(c.scaled(0.963).r, c.scaled(0.828).g, c.scaled(0.768).b); // look.frag's bricks seen from afar (far_brick)
     }
-    Block { x: cx, y: cy, dx: dx, dy: dy, along: code(along, DIM_MIN, DIM_STEP), across: code(across, DIM_MIN, DIM_STEP), storeys: (s.storeys - 1).max(0).min(2) as u32, rise: far_rise(s), floor: s.base - 10.0, ground: ground, wall: [c.r, c.g, c.b], roof: s.ri }
+    Block { x: cx, y: cy, dx: dx, dy: dy, along: code(along, DIM_MIN, DIM_STEP), across: code(across, DIM_MIN, DIM_STEP), storeys: (s.storeys - 1).max(0).min(2) as u32, section: s.civic == worldgen::outposts::WATCH, rise: far_rise(s), floor: s.base - 10.0, ground: ground, wall: [c.r, c.g, c.b], roof: s.ri }
 }
 
 // The hangar of an airfield, its ridge along the runway.
@@ -142,7 +145,7 @@ fn hangar(af: &Airfield, layer: &Layer, pal: &Pal) -> Block {
     let c = pal.walls[HANGAR_PAINT];
     // the door is in the wall that faces the runway, at -side of the hangar (airfield.rs): the ridge is taken in the direction for which
     // that is the shape's +z
-    Block { x: x, y: y, dx: -af.side * af.dx, dy: -af.side * af.dy, along: code(2.0 * h[2], BIG_MIN, BIG_STEP), across: code(2.0 * h[3], BIG_MIN, BIG_STEP), storeys: 3, rise: HANGAR_RISE, floor: floor, ground: ground, wall: [c.r, c.g, c.b], roof: HANGAR_PAINT }
+    Block { x: x, y: y, dx: -af.side * af.dx, dy: -af.side * af.dy, along: code(2.0 * h[2], BIG_MIN, BIG_STEP), across: code(2.0 * h[3], BIG_MIN, BIG_STEP), storeys: 3, section: false, rise: HANGAR_RISE, floor: floor, ground: ground, wall: [c.r, c.g, c.b], roof: HANGAR_PAINT }
 }
 
 // The boxes of an airfield's control tower. All of them say the far ground is as far above their floor as it is above the lowest one's:
@@ -162,8 +165,8 @@ fn tower(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut
         let q = TOWER[k];
         let c = tower_paint(pal, k);
         let size = code(2.0 * q[2], DIM_MIN, DIM_STEP);
-        let storeys = ((q[1] - 10.0) / 90.0 + 0.5) as u32 - 1;
-        out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });
+        let storeys = ((q[1] - 10.0) / SECTION + 0.5) as u32 - 1;
+        out.push(Block { x: x, y: y, dx: af.dx, dy: af.dy, along: size, across: size, storeys: storeys, section: true, rise: TOWER_RISE, floor: floor + q[0], ground: floor + q[0] + gap, wall: [c.r, c.g, c.b], roof: TOWER_ROOF });
     }
 }
 
@@ -335,9 +338,9 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             owners.push(chunk_in_tile(l.px, l.py, ox, oy));
             if s.storeys > 3 {
                 // a lookout's upper storeys, in a second box
-                block.floor += 280.0;
-                block.ground += 280.0;
-                block.storeys = 1;
+                block.floor += 198.0; // three storeys whose top is the walls' (sites::height)
+                block.ground += 198.0;
+                block.storeys = 2;
                 out.push(record(&block, ox, oy));
                 owners.push(chunk_in_tile(l.px, l.py, ox, oy));
             }

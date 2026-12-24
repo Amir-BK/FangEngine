@@ -18,7 +18,7 @@ use crate::zones::{dune_at_chunk, lakes_depth, lakes_near, regional_at_chunk, La
 
 pub const NODE: f64 = 100.0;
 pub const STOREY: f64 = 90.0; // of the towers, from floor to floor
-pub const HOME_STOREY: f64 = 90.0; // of every other building (worldlib's sites.rs, `storey`, says which)
+pub const HOME_STOREY: f64 = 100.0; // of every other building (worldlib's sites.rs, `storey`, says which)
 pub const MAX_HEIGHT: f64 = 270.0; // 3 storeys
 pub const ALTITUDE_MAX_HEIGHT: f64 = 360.0; // 4 storeys
 pub const BANK: f64 = 80.0;

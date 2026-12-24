@@ -16,7 +16,7 @@
 use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::colour::Look;
 use worldgen::roads::{floor_div, region_of, town_at, OMT};
-use worldgen::terrain::Ctx;
+use worldgen::terrain::{Ctx, HOME_STOREY};
 use worldlib::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use worldlib::chunk;
 use worldlib::farforest::{TreeInst, TILE_GU};
@@ -64,8 +64,8 @@ fn unpack(t: &TreeInst, ox: f64, oy: f64, roofs: &[[u8; 3]; 4]) -> Block {
         along: dim(((sb >> 3) & 7) * 2 + ((pz >> 2) & 1)),
         across: dim((sb & 7) * 2 + ((pz >> 3) & 1)),
         floor: floor,
-        top: floor + if big { 210.0 } else { ((sb >> 6) as f64 + 1.0) * 90.0 + 10.0 },
-        rise: (t.size & 63) as f64 * RISE_STEP,
+        top: floor + if big { 210.0 } else { ((sb >> 6) as f64 + 1.0) * if t.size & 63 == 0 { 90.0 } else { HOME_STOREY } + if t.size & 63 == 0 { 10.0 } else { 28.0 } },
+        rise: ((t.size & 63) as f64).max(1.0) * RISE_STEP,
         wall: [t.r, t.g, t.b],
         roof: roofs[(t.size >> 6) as usize],
         gap: ((px & 15) | ((pz & 3) << 4)) as f64 * GAP_STEP,

@@ -32,7 +32,7 @@ pub const SHED: u8 = 13;
 pub const GATEHOUSE: u8 = 17; // (14 to 16 are worldgen's)
 pub const STORE: u8 = 18;
 
-const ROOF_UP: f64 = 0.0; // the walls end this high above the last storey counted from the base
+const ROOF_UP: f64 = GROUND_UP; // the floors stand this much above the base, so the walls go up by as much: the top storey is as high as the others
 const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
 const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft
 const CAB_SILL: f64 = 38.0; // its windows begin this high above its floor

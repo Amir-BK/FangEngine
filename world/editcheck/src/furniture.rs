@@ -98,8 +98,8 @@ fn placing_parser(t: &mut Tally) {
     refused(t, "place sofa 1 2 wide 68.1", "expected a width from 42 to 68 for the sofa, found '68.1'");
     refused(t, "place sofa 1 2 deep 5", "expected a depth from 26 to 30 for the sofa, found '5'");
     refused(t, "place sofa 1 2 high 50", "expected a height from 25 to 28 for the sofa, found '50'");
-    refused(t, "place picture 1 2 up -1", "expected up from 0 to 84, found '-1'");
-    refused(t, "place picture 1 2 up 90", "expected up from 0 to 84, found '90'");
+    refused(t, "place picture 1 2 up -1", "expected up from 0 to 94, found '-1'");
+    refused(t, "place picture 1 2 up 100", "expected up from 0 to 94, found '100'");
     refused(t, "place sofa 1 2 look -1", "expected a look from 0 to 4294967295, found '-1'");
     refused(t, "place sofa 1 2 look 4294967296", "expected a look from 0 to 4294967295");
     refused(t, "place sofa 1 2 turn 0 turn 0", "expected 'turn' once, found it again");
@@ -625,7 +625,7 @@ fn warnings(t: &mut Tally, h: &mut Home) {
         None => t.check(false, "a nightstand without a lamp"),
     }
     told(t, says(w, &line_at(&s, "picture", fx, fy, 0, 0, "")), "no wall behind it", "a picture in the middle of a room");
-    told(t, says(w, &line_at(&s, "mirror", fx, fy, 0, 0, " up 70")), "through the ceiling: up and high together are at most 84", "a mirror hung too high");
+    told(t, says(w, &line_at(&s, "mirror", fx, fy, 0, 0, " up 85")), "through the ceiling: up and high together are at most 94", "a mirror hung too high");
     // the turn
     let (wx, wy) = point(&s, fx, fy);
     let (vx, vy) = looks(&s, 0);

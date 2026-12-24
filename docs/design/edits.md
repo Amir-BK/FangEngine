@@ -539,7 +539,7 @@ Slice A. What differs from the design above, or was not said there:
 Slice B. What differs from the design above, or was not said there:
 
 - **Sizes.** `furnish::SIZES` is one list of (kind, wide, deep, high), the generator's choices, a kind's first choice first; the limits are the smallest and largest of each number over a kind's rows. Slice D's comma can go through the same rows. A width of a
-  picture is drawn between 22 and 34, so only its ends are in the list. `up` is from 0 to 84, the ceiling above a storey's floor.
+  picture is drawn between 22 and 34, so only its ends are in the list. `up` is from 0 to 94, the ceiling above a storey's floor.
 - **The check's test** is `furnish::trouble` (the plan, the house's size, the list after the edits, the piece), which returns codes and, for another piece, its place in the list; `PlanSlot::trouble` calls it for a house. A call takes about 0.2 ms
   (rustc) or 0.35 ms (Rattle) on average over the pieces of the seed, under 1 ms when the slow ones are timed again. It lets pass what the generator does: things that only touch (0.2), a lamp on a stand, a rug under anything but a rug, a chair up
   to 7.5 under a table's or a desk's top. It walks with a body of 14 where the placer tries 14.5.

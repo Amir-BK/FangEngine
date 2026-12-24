@@ -1,0 +1,46 @@
+# More kinds of buildings
+
+Shops, places to eat, petrol stations, blocks of flats and farms with barns, all of them walked into like the houses (`houses.md`), with
+supplies that fit. Ceilings came first and are done: `houses.md`, "How high a storey is".
+
+## What a kind is
+
+A kind is a `civic` code on an ordinary lot, as the police station is. There is no second system: `Seed::civic` turns the kinds on (survival does), and
+without it nothing changes. Each has a plan (`HousePlan`), furniture, a shell (near, closed and from afar), a sign and a row of supplies.
+
+| Code (`worldgen::civic`) | Where | Storeys x height | Inside | Supplies |
+|---|---|---|---|---|
+| 20 `SHOP` | towns, by the centre; villages one | 1 x 130 | sales floor with rows of shelves and a till, store room and office behind | food, drink, soap, batteries, tape |
+| 21 `DINER` | towns, by the centre, on a street of its own if there is one | 1 x 120 | dining room with tables, a counter, kitchen, lavatory | food, drink, a knife |
+| 22 `FUEL` | towns and larger villages, a `through` lot away from the centre | 1 x 120 | kiosk with a till and shelves, store room; outside a canopy over two pumps | tape, scrap, batteries, snacks |
+| 23 `FLATS` | towns only, one to three by size | 4 x 100 | a stair in the middle, two flats a landing: living room with kitchen, bedroom, bathroom | what a house's rooms have |
+| 24 `BARN` | beside some farmhouses along the island's roads | 1 x 200, pitched | one hall, a hay loft's edge as scenery, workbench, shelves | twine, scrap, tools |
+
+Signs are in Cyrillic like the rest: ПРОДУКТЫ, КАФЕ, АЗС. `civic.rs` `sign` lacks Г, Д, Е, У, Ф, Ы for them.
+
+## Rules
+
+- **Nothing that stands moves.** `civic::assign` gives out its kinds in order, so the new ones come after `PLAYGROUND`. A town's station and school keep
+  their lots, and a lot that gets no kind keeps its house as it was.
+- **Predicates, not comparisons.** The code asks `civic >= NUCLEAR` (part of an outpost), `civic >= sites::CONTROL` (drawn by `sites.rs`) and
+  `civic == 0` (the house planner made it). Codes from 20 up answer all three wrongly. Each becomes one named function, in a commit that changes nothing,
+  before the first kind. `sites::STORE` is the airfield's store hut and has nothing to do with `SHOP`.
+- **Height** comes from `sites::storey(civic)`. No other place may name one.
+- **From afar** a record holds walls of 128, 228 or 328 (a house) or 100, 190 or 280 (a section, always flat). A building of another height is two records
+  that overlap, the upper one ending at the real top, the lower one flat. No new bits in the record.
+- **Every building can be entered, on every storey.** No dummy doors.
+- **Furniture** uses the kinds there are (`BOOKSHELF` as a shop's shelf, `COUNTER` as the till). A new kind of piece is a slice of its own.
+- **Cost.** The largest house of three storeys has 35 000 triangles inside, and the frame that makes it takes 4.7 ms. A block of flats may have 50 000 and 6 ms
+  (`walkcheck time`). If it is over, the landings and bathrooms lose furniture first.
+- **Zombies** live in shops, diners and flats as in houses, and the number for a block of flats goes by its footprint, not its storeys, until balance is looked at
+  (`tools/survival-balance.sh`).
+
+## Slices
+
+One after another: they meet in `civic.rs`, `town.rs`, `farhouses.rs` and `survive_loot.rs`. Each ends with its row in `civiccheck` (found on the first seed, front door,
+all rooms reached, supplies), `walkcheck` and `farhousecheck` passing, pictures of the outside, the inside and from afar, and this file saying what was built.
+
+1. **Ground work, shop and diner.** The predicates; two-record buildings from afar; a new module `worldlib/src/premises.rs` for plans, furniture and shells.
+2. **Petrol station.** The canopy and pumps are props of the forecourt with collision; cars can drive under (clear height 130).
+3. **Flats.** The stair hall of `civic::plan`, flights one above the other as in a house of three storeys (`Flight::hung`), balconies as scenery.
+4. **Farms.** A barn as a second lot of a `FARM` house (`isleroads.rs`, `farms`), a yard between them, a fenced field. Farms exist on islands with roads only.
