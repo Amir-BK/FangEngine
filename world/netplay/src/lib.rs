@@ -16,7 +16,7 @@ use worldlib::led::{Led, Wish};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]

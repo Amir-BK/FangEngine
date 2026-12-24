@@ -96,6 +96,15 @@ impl<'a> Rest<'a> {
         Some(v)
     }
 
+    /// A u32 with nothing after it.
+    pub fn last_u32(mut self) -> Option<u32> {
+        let v = self.u32()?;
+        if !self.done() {
+            return None;
+        }
+        Some(v)
+    }
+
     /// A text with nothing after it.
     pub fn last_text(mut self, most: u8) -> Option<Vec<u8>> {
         let v = self.text(most)?;

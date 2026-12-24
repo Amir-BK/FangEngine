@@ -82,6 +82,8 @@ pub enum Tell {
     Mark { lot_x: u64, lot_y: u64, id: u64, count: u16 },
     /// What is in one's own bag now.
     Bag { pockets: Vec<Pocket> },
+    /// So a thing lies on the ground from now on, at a place as Other has it. A count of 0: it is gone.
+    Lies { id: u32, item: u8, count: u16, x: u32, y: u32, z: u32 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -237,6 +239,15 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(pockets.len() as u8);
             put_pockets(&mut out, pockets);
         }
+        Tell::Lies { id, item, count, x, y, z } => {
+            out.push(13);
+            put_u32(&mut out, *id);
+            out.push(*item);
+            put_u16(&mut out, *count);
+            put_u32(&mut out, *x);
+            put_u32(&mut out, *y);
+            put_u32(&mut out, *z);
+        }
     }
     out
 }
@@ -383,6 +394,19 @@ fn bag(mut r: Rest) -> Option<Tell> {
     Some(Tell::Bag { pockets: them })
 }
 
+fn lies(mut r: Rest) -> Option<Tell> {
+    let id = r.u32()?;
+    let item = r.u8()?;
+    let count = r.u16()?;
+    let x = r.u32()?;
+    let y = r.u32()?;
+    let z = r.u32()?;
+    if !r.done() {
+        return None;
+    }
+    Some(Tell::Lies { id, item, count, x, y, z })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -399,6 +423,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         10 => return house(r),
         11 => return one_mark(r),
         12 => return bag(r),
+        13 => return lies(r),
         _ => return None,
     }
 }

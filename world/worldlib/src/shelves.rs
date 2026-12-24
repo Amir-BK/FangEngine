@@ -859,6 +859,17 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
     out
 }
 
+// May somebody with the feet at `who` pick up what lies on the ground at `at`?
+pub fn reaches_ground(world: &World, who: (f64, f64, f64), at: (f64, f64, f64), near_by: &mut Vec<Obstacle>) -> bool {
+    let ((x, y, z), (tx, ty, tz)) = (who, at);
+    let d = distance_to(tx, ty, x, y);
+    if d > loot::GROUND_REACH + SLACK || tz - z < HAND_LOW - SLACK || tz - z > HAND_HIGH + SLACK {
+        return false;
+    }
+    let back = if d > 6.0 { 3.0 / d } else { 0.0 };
+    world.sight_blocked([x, y, z + EYE], [tx + (x - tx) * back, ty + (y - ty) * back, tz + 4.0], near_by).is_none()
+}
+
 // ---- the server's side: one house as its seed has it, for a wish of somebody in it
 
 pub struct Stock {

@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use
-    Bool, List, Some, [], cond, eqb, leb, length, max, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+    Bool, List, Some, [], cond, drop, eqb, false, leb, length, max, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, resets-Eye as Eye, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
 from Rattle.wire.specs use text_bytes
 from Rattle.wire.types use tell-Mark as Mark, tell-Own as Own, tell-Pocket as Pocket
 
@@ -211,3 +211,48 @@ kept_fits k =
 -- A file of format 1 says what was saved then, and there were no secret, bags or houses.
 abbrev pub OfFirst : List ℕ → Kept → Type 0
 OfFirst bytes k = (bytes ≡ file_bytes k.save) × (k.secret ≡ []) × (k.rules ≡ 0) × (k.bags ≡ []) × (k.houses ≡ [])
+
+-- A list without the one at place `i`.
+abbrev pub but : {A : Type 0} → List A → ℕ → List A
+but list i = take i list ++ drop (i + 1) list
+
+-- What lies on the ground. How many of an item lie there together.
+abbrev pub lies : ℕ → Thing → ℕ
+lies item t = cond (eqb t.item item) t.count 0
+
+abbrev pub lying : ℕ → List Thing → ℕ
+lying _ [] = 0
+lying item (t ∷ rest) = lies item t + lying item rest
+
+abbrev pub in_chunk : ℕ → ℕ → Thing → ℕ
+in_chunk x y t = cond (eqb t.area_x x && eqb t.area_y y) 1 0
+
+abbrev pub crowd : ℕ → ℕ → List Thing → ℕ
+crowd _ _ [] = 0
+crowd x y (t ∷ rest) = in_chunk x y t + crowd x y rest
+
+abbrev pub NoThing : List Thing → ℕ → Type 0
+NoThing things id = (j : ℕ) (t : Thing) → get_elem? things j ≡ Some t → t.id ≡ id → ⊥
+
+-- The thing at `i` is the first of that id.
+abbrev pub FirstThing : List Thing → ℕ → ℕ → Type 0
+FirstThing things i id =
+  ((t : Thing) × (get_elem? things i ≡ Some t) × (t.id ≡ id)) × ((j : ℕ) (t : Thing) → j < i → get_elem? things j ≡ Some t → t.id ≡ id → ⊥)
+
+-- An eye within 5 chunks of a chunk, both ways.
+abbrev pub sees : ℕ → ℕ → Eye → Bool
+sees x y e = leb x (e.area_x + 5) && leb e.area_x (x + 5) && leb y (e.area_y + 5) && leb e.area_y (y + 5)
+
+abbrev pub Quiet : List Eye → ℕ → ℕ → Type 0
+Quiet eyes x y = (j : ℕ) (e : Eye) → get_elem? eyes j ≡ Some e → sees x y e ≡ false
+
+-- When something may become as it was: its time is up, and there is no eye near it.
+abbrev pub Due : List Eye → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Due eyes x y touched after now = (touched + after ≤ now) × Quiet eyes x y
+
+-- A house with other things in it, none of them taken and nothing open.
+abbrev pub refilled : House → House
+refilled h =
+  record {
+    lot_x = h.lot_x; lot_y = h.lot_y; area_x = h.area_x; area_y = h.area_y; round = (h.round + 1) % 2 ^ 32; touched = h.touched; marks = [];
+  }

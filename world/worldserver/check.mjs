@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
-const PROTOCOL = 5, WORLD = parseInt(process.argv[5], 16);
+const PROTOCOL = 6, WORLD = parseInt(process.argv[5], 16);
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;

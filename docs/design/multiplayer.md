@@ -325,6 +325,25 @@ Written on 24 December 2026, before any of it. The aim is small: E opens a cupbo
   must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
 - **Bags of the window.** I opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
 
+### Slice 3c: on the ground, and again
+
+Written on 25 December 2026, before any of it. X in the bag's window drops a stack, everybody sees it lie there, E picks it up; and houses, doors and dropped things become as they were when nobody has been near for long enough. Of the table under
+"Resets" the rows of zombies, cars, buildings, barricades and bodies wait for their slices. Protocol 6, save format 3. The world's stamp and `rules` stay as they are, or the doors and houses of staging would be lost.
+
+- **The rule for a reset: it touches only what no client can still hold.** A client lets go of a house 2 chunks from it, and a reset keeps 5 chunks from everybody, so a house needs no news: whoever comes back asks again and is told another seed.
+  A door is different: a client holds what it was told of a door until its next Welcome. So all who are on are told of a door that is as it was made again, wherever they are, and then the server forgets its record. The book of doors shrinks that way.
+- **One gate for all three** (`areas`, `resets.rt`): `is_due` is true exactly if `touched + after <= now` and no eye is within 5 chunks both ways. Eyes are the chunks of all figures on the island, also of those that only stand on. The times are arguments, their values constants beside it.
+- **A house that is full again** keeps its record: no marks, `round` one more. One without marks is not filled again. What was only left open is shut by it, too.
+- **Little at a time.** Each step looks at 64 records of each kind, from where the last one stopped, and changes 8 of each at most. After a night without the server everything is due at once.
+- **A thing on the ground** is a record: id, item, count, place (256ths of a unit from the corner, as other figures), chunk, when. It lies beside the feet, each a little way round from the one before, where a figure could stand and with nothing between; else at the feet.
+  Not while swimming: then nothing happens. At most 4096 in all and 64 in a chunk; what does not go there stays in the bag. The next id is one more than the highest in the save.
+- **What a client has is what lies within 8 chunks of the middle that its news go by** (`Guest::knows`, which moves on after 4), no more and no less: when the middle moves it is told of what is new in there, and that what is out of it is gone. So it needs no rule of its own and
+  keeps no ghosts.
+- **The messages.** `Ask::Drop { from }` (10) and `Ask::Pick { id }` (11) are wishes like Take. `Tell::Lies { id, item, count, x, y, z }` (13) says how a thing lies from now on; with a count of 0 it is gone.
+- **Proved in `areas`** (`ground.rt`): with `put` and `pick`, what is in the bag and on the ground together is of every item as much as before; if they say that nothing was done, nothing was. `resets.rt`: nothing changes near an eye or before its time; what goes is that one record.
+- **The save** is format 3: the body of format 2, then the things on the ground. Files of formats 2 and 1 are still read (staging has one of format 2).
+- **`--sooner N`** makes everything come back N times sooner, for the checks and for trying it out.
+
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
 
