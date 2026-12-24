@@ -513,7 +513,7 @@ impl Shelves {
         t.key.what == IN_HOUSE
     }
 
-    // In words, for a prompt; None for what is not of a house.
+    // In words, for a prompt; None for what is neither of a house nor on the ground.
     pub fn words(&self, t: &Target) -> Option<String> {
         if t.key.what == ON_FRONT {
             Some(format!("{} {}", if self.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close" } else { "Open" }, piece_word(t.thing)))
