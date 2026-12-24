@@ -405,8 +405,8 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
   11 s and several are faster. Others leave doors alone. Each blow is heard 300 units away, and a hunt does not run out while the player is within 600.
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
-  (the plan has double ones), and the player cannot break a door.
-- **Not there:** boarding up windows, the player breaking a door, zombies that open one. Barring and nailing up again: see below.
+  (the plan has double ones), and the player can beat a door down (see "Breaking things").
+- **Not there:** boarding up windows, zombies that open one. Barring and nailing up again: see below.
 
 ## As built: the map
 
@@ -447,18 +447,22 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
   (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
 - **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
 
-**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; check: `survivalcheck breaking`)
+**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; furniture and doors: `wreck.rs`; checks: `survivalcheck breaking` and `wreck`)
 
 - A blow that meets no zombie goes into what is under the crosshair, else into what is straight ahead, else into a post or a trunk a little to the side. Blows of the hatchet: fence and hedge 2, post 4, shed 6,
-  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
+  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1; concrete 20, a car 26, a rock 16 times its size (0.5 to 2.5); a door 5, barred 13; wooden furniture
+  2 to 7, a sofa 6, a bath 8, a fridge or stove 12. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
   inner walls; a knife is no better. The screen names what is struck, with what is left of it, or says that it is too hard. Bullets chip walls and trees and break nothing else.
 - **A wall breaks in pieces** about 40 wide and 33 high, or the whole of it under or over a window, and the window goes with the wall round it. Corners, the sides of doorways and the ends of other walls stay as
   posts. A broken piece is a hole like a doorway's (`WallHole` in `Doors::holes`, by the house's lot): sight, shots, the camera and walkers go through it, and two pieces over each other are a way for zombies too. The house's chunk
   is made again, about 5 ms in the check. From afar a closed house has a dark patch there.
+- **Public buildings** break in the same way, and what hangs on the outside (bands, signs, gates) is cut with the wall behind it (`breakwall::cut_out`). Buildings of the airfields (`sites.rs`) do not.
+- **Furniture** goes as a whole, with what stands on it (`Doors::wrecks`, by the house's lot and the piece's place); what lay on or in it falls to the floor. A level blow that would meet nothing goes down to low furniture. **Doors** take the
+  player's blows as they take the zombies', and the bars hold as they do then; the gates of hangars and barns do not break. Bullets do neither any harm. **Cars** are taken apart for scrap and cloth; **rocks** leave nothing.
 - **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
-- **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- **How long:** a new life has whole walls, doors, furniture and cars. Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
 - With nothing broken every picture, fingerprint and tape is as before.
-- **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+- **Not there:** the buildings of the airfields, boats and aircraft, the barn's bales and posts; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
 **Building** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)

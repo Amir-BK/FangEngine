@@ -1740,6 +1740,11 @@ impl Game {
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
                 }
+                for k in 0..s.breaking.scrapped.len() {
+                    let (x, y) = s.breaking.scrapped[k];
+                    c.scrap(&mut self.world, x, y);
+                }
+                s.breaking.scrapped.clear();
             }
             return;
         }

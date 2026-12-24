@@ -638,16 +638,7 @@ impl Cars {
         if self.rich {
             self.ensure(c.look, c.paint);
         }
-        if c.parked >= 0 {
-            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
-        } else {
-            for n in 0..self.left.len() {
-                if self.left[n].id == c.left {
-                    self.left.swap_remove(n);
-                    break;
-                }
-            }
-        }
+        self.leave_place(i, &c);
         self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
@@ -715,6 +706,39 @@ impl Cars {
             }
         }
         None
+    }
+
+    // The car that stands at (x, y) has been taken apart (survive_break.rs): it is gone from there. False if there is none.
+    pub fn scrap(&mut self, world: &mut World, x: f64, y: f64) -> bool {
+        let i = match self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            Some(i) => i,
+            None => return false,
+        };
+        for k in 0..self.groups[i].cars.len() {
+            let c = self.groups[i].cars[k];
+            if (c.state.x - x).abs() > 0.01 || (c.state.y - y).abs() > 0.01 {
+                continue;
+            }
+            self.leave_place(i, &c);
+            self.rebuild(i, world);
+            self.sync(i, world);
+            return true;
+        }
+        false
+    }
+
+    // A standing car of group i stands there no more.
+    fn leave_place(&mut self, i: usize, c: &Car) {
+        if c.parked >= 0 {
+            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
+            return;
+        }
+        for n in 0..self.left.len() {
+            if self.left[n].id == c.left {
+                self.left.swap_remove(n);
+                break;
+            }
+        }
     }
 
     // The car stays where it is from now on.

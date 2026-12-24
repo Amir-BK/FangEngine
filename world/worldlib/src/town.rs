@@ -823,7 +823,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     }
     walk.tris = (b.colors.len() - before) as u32;
     if s.civic != 0 {
+        let first = b.colors.len();
         crate::civic::exterior(b, &fr, pal, s, true);
+        crate::breakwall::cut_out(b, first, &fr, &walk.holes);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
     } else {
@@ -966,9 +968,20 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
         }
     }
     let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
+    let first = b.colors.len();
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
     // what is broken out of its walls is dark from there
     let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
+    if spec.civic != 0 {
+        let mut holes: Vec<housewalk::Cut> = Vec::new();
+        for n in 0..doors.holes.len() {
+            let h = &doors.holes[n];
+            if h.left <= 0.0 && h.lot_x == spec.lcx && h.lot_y == spec.lcy {
+                holes.push(h.cut);
+            }
+        }
+        crate::breakwall::cut_out(b, first, &fr, &holes);
+    }
     for n in 0..doors.holes.len() {
         let h = &doors.holes[n];
         let c = h.cut;

@@ -5,6 +5,8 @@
 // into rows, or under and over a window. A broken piece is a hole like a doorway's (housewalk.rs, Cut), kept by the house's lot in
 // Doors::holes; HouseWalk::new cuts the holes into what stops walkers, sight and the camera, and interior.rs draws them.
 
+use fang::batch::Batch;
+use fang::math::Vec3;
 use survival::breaking;
 use worldgen::edits;
 use worldgen::terrain::Ctx;
@@ -12,9 +14,9 @@ use worldgen::terrain::Ctx;
 use crate::doors::Doors;
 use crate::grove::GroveTree;
 use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, OUTER_T, STEP_UP};
-use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
 use crate::sites;
-use crate::town;
+use crate::town::{self, Frame};
 use crate::world::World;
 
 pub const COLUMN: f64 = 40.0; // about as wide as a doorway
@@ -24,6 +26,7 @@ const POST: f64 = 14.0; // a blow on a post this near a piece is one on the piec
 const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
 const WAY_HIGH: f64 = 56.0; // and this high
 const SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
+const HANGS: f64 = 17.0; // what hangs on a wall stands out less than this
 const MOST: usize = 4000; // broken pieces kept in a world
 
 // A piece of a house's wall that was struck. `left`: of its strength, 1 at first; 0 and below: it is a hole.
@@ -96,8 +99,8 @@ impl HouseWalk {
         c.floor == w.floor && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5
     }
 
-    // What wall i is made of; None: it cannot be broken. (The outside of a public building is hung with bands, signs and gates that
-    // hold on to its walls.)
+    // What wall i is made of; None: it cannot be broken. (The airfields' buildings are made by rules
+    // of their own, sites.rs.)
     pub fn wall_stuff(&self, i: usize) -> Option<u8> {
         if sites::of_sites(self.spec.civic) {
             return None;
@@ -105,10 +108,10 @@ impl HouseWalk {
         if self.side_of(i) < 0 {
             return Some(breaking::PARTITION);
         }
-        if self.spec.civic != 0 {
-            return None;
-        }
         let mat = town::wall_material(&self.spec);
+        if self.spec.civic != 0 && !crate::premises::is(self.spec.civic) && mat == fang::batch::MAT_PLASTER {
+            return Some(breaking::CONCRETE);
+        }
         Some(if mat == fang::batch::MAT_SIDING { breaking::SIDING } else if mat == fang::batch::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
     }
 
@@ -386,6 +389,137 @@ impl HouseWalk {
     }
 }
 
+// What hangs on the outside of a public building (civic.rs, exterior: bands, signs, gates) has the broken pieces' holes too: they are cut
+// out of the triangles of `b` from number `first` on that lie along a wall.
+pub(crate) fn cut_out(b: &mut Batch, first: usize, fr: &Frame, holes: &Vec<Cut>) {
+    if holes.is_empty() {
+        return;
+    }
+    let o = fr.at(0.0, 0.0, 0.0);
+    // (a triangle's corners are in the renderer's units)
+    let unit = fr.at(0.0, 0.0, 1.0).y - o.y;
+    let ea = (fr.at(1.0, 0.0, 0.0) - o) * (1.0 / (unit * unit));
+    let ef = (fr.at(0.0, 1.0, 0.0) - o) * (1.0 / (unit * unit));
+    let up = |p: Vec3| (p.y - o.y) / unit;
+    let mut faces: [Option<(f64, f64)>; 4] = [None; 4];
+    for n in 0..holes.len() {
+        if holes[n].side >= 0 {
+            faces[holes[n].side as usize % 4] = Some((holes[n].t0, holes[n].t1));
+        }
+    }
+    let count = b.colors.len();
+    let indices: Vec<u32> = b.indices[first * 3..].to_vec();
+    let colors = b.colors[first..].to_vec();
+    let mats = b.mats[first..].to_vec();
+    let grains = b.grains[first..].to_vec();
+    b.indices.truncate(first * 3);
+    b.colors.truncate(first);
+    b.mats.truncate(first);
+    b.grains.truncate(first);
+    b.normals.truncate(first);
+    let (mat, grain) = (b.mat, b.grain);
+    for t in 0..(count - first) {
+        b.mat = mats[t];
+        b.grain = grains[t];
+        let (i0, i1, i2) = (indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]);
+        let corners = [b.positions[i0 as usize], b.positions[i1 as usize], b.positions[i2 as usize]];
+        let mut parts: Vec<Vec<Vec3>> = Vec::new();
+        parts.push(corners.to_vec());
+        let mut cut = false;
+        // which of the four faces it is at: most are at none
+        let mut beside = [false; 4];
+        for side in 0..4 {
+            if let Some((v0, v1)) = faces[side] {
+                let out = if side < 2 { ef } else { ea };
+                let near = side == 0 || side == 2;
+                beside[side] = true;
+                for k in 0..3 {
+                    let v = (corners[k] - o).dot(out) as f64;
+                    let d = if near { v0 - v } else { v - v1 };
+                    beside[side] = beside[side] && d > -OUTER_T - 2.0 && d < HANGS;
+                }
+            }
+        }
+        for n in 0..holes.len() {
+            let c = &holes[n];
+            if c.side < 0 || !beside[c.side as usize % 4] {
+                continue;
+            }
+            let along = if c.along_i { ea } else { ef };
+            let u = |p: Vec3| (p - o).dot(along);
+            let (lo, hi, z0, z1) = (c.lo as f32, c.hi as f32, c.z0 as f32, c.z1 as f32);
+            let clear = |a: f32, b: f32, c: f32, lo: f32, hi: f32| a.max(b).max(c) <= lo + 0.02 || a.min(b).min(c) >= hi - 0.02;
+            if clear(u(corners[0]), u(corners[1]), u(corners[2]), lo, hi) || clear(up(corners[0]), up(corners[1]), up(corners[2]), z0, z1) {
+                continue;
+            }
+            cut = true;
+            let mut rest: Vec<Vec<Vec3>> = Vec::new();
+            for k in 0..parts.len() {
+                if apart(&parts[k], lo, hi, &u) || apart(&parts[k], z0, z1, &up) {
+                    rest.push(parts[k].clone());
+                    continue;
+                }
+                // what is to the one side of the hole, to the other, under it and over it
+                let (left, p) = halves(&parts[k], &|q| lo - u(q));
+                let (right, p) = halves(&p, &|q| u(q) - hi);
+                let (under, p) = halves(&p, &|q| z0 - up(q));
+                let (over, _p) = halves(&p, &|q| up(q) - z1);
+                for part in [left, right, under, over] {
+                    if part.len() >= 3 {
+                        rest.push(part);
+                    }
+                }
+            }
+            parts = rest;
+        }
+        if !cut {
+            b.add_tri(i0, i1, i2, colors[t]);
+            continue;
+        }
+        for k in 0..parts.len() {
+            for n in 2..parts[k].len() {
+                b.add_tri_pts(parts[k][0], parts[k][n - 1], parts[k][n], colors[t]);
+            }
+        }
+    }
+    b.mat = mat;
+    b.grain = grain;
+}
+
+// Is all of a piece at one side of lo..hi, measured by `of`?
+fn apart(p: &Vec<Vec3>, lo: f32, hi: f32, of: &dyn Fn(Vec3) -> f32) -> bool {
+    let mut least = f32::MAX;
+    let mut most = f32::MIN;
+    for k in 0..p.len() {
+        let v = of(p[k]);
+        least = least.min(v);
+        most = most.max(v);
+    }
+    most <= lo + 0.02 || least >= hi - 0.02
+}
+
+// A flat piece with straight edges cut in two: where `of` is above nothing, and where it is below.
+fn halves(p: &Vec<Vec3>, of: &dyn Fn(Vec3) -> f32) -> (Vec<Vec3>, Vec<Vec3>) {
+    let mut yes: Vec<Vec3> = Vec::new();
+    let mut no: Vec<Vec3> = Vec::new();
+    for k in 0..p.len() {
+        let (a, b) = (p[k], p[(k + 1) % p.len()]);
+        let (da, db) = (of(a), of(b));
+        if da >= 0.0 {
+            yes.push(a);
+        }
+        if da <= 0.0 {
+            no.push(a);
+        }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+            let m = a + (b - a) * (da / (da - db));
+            yes.push(m);
+            no.push(m);
+        }
+    }
+    (yes, no)
+}
+
 // The stretch from lo to hi in columns.
 fn split(lo: f64, hi: f64, window: Option<usize>, out: &mut Vec<(f64, f64, Option<usize>)>) {
     if hi - lo < SLIVER {
@@ -428,6 +562,12 @@ pub(crate) fn join(open: &mut Vec<(f64, f64)>, z0: f64, z1: f64) {
 // village's pump and well, a power pole, whatever no edit takes away).
 pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     let high = o.top - o.z0;
+    if o.kind == KIND_ROCK {
+        return Some((breaking::STONE, breaking::rock_size(o.hu)));
+    }
+    if o.kind == KIND_CAR {
+        return Some((breaking::CAR, 1.0));
+    }
     if o.kind == KIND_TRUNK {
         return Some((breaking::TREE, breaking::tree_size(o.hu)));
     }
@@ -454,6 +594,8 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
 pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
     if o.kind == KIND_TRUNK {
         &[edits::TREE]
+    } else if o.kind == KIND_ROCK {
+        &[edits::ROCK]
     } else if crate::cardrive::is_lamp(o) {
         &[edits::LAMP]
     } else if crate::cardrive::is_heavy(o) {

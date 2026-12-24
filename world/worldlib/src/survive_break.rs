@@ -12,13 +12,14 @@ use survival::weapon;
 use crate::breakwall::WallHit;
 use crate::doors::DoorAt;
 use crate::housewalk::to_world;
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::survive::{Aim, EventKind, Survival, CHEST};
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
 const ARM: f64 = 0.8; // of a weapon's reach at a zombie, which has a body to be reached at
 const STEEP: f64 = 1.4; // no blow goes up or down more than this for each unit ahead
+const LOW: f64 = -0.8; // how steeply a blow that would meet nothing goes down after all
 const ASIDE: f64 = 0.17; // the cosine of how far from straight ahead (80 degrees) a blow goes for what is under the crosshair
 // the cosine and sine of the ways a blow looks for a post beside straight ahead: 25 and 50 degrees, right and left
 const SIDES: [(f64, f64); 4] = [(0.9063, -0.4226), (0.9063, 0.4226), (0.6428, -0.766), (0.6428, 0.766)];
@@ -42,11 +43,12 @@ pub struct Breaking {
     pub named: &'static str, // what it is called,
     pub hard: bool, // and whether this weapon does it no harm
     pub broken: u32, // things and pieces of wall broken in this life
+    pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, broken: 0 }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, broken: 0, scrapped: Vec::new() }
     }
 }
 
@@ -80,7 +82,8 @@ impl Survival {
                 return true;
             }
         }
-        false
+        // low furniture before the feet
+        self.hack_at(world, (fx, fy), reach, slope.min(LOW), w, false)
     }
 
     // The same along one way. `posts`: only what stands on one foot.
@@ -306,7 +309,9 @@ impl Survival {
         let grown = if stuff == breaking::TREE { world.grown_at(o.x, o.y) } else { None };
         let mut one: Vec<(f64, f64, u8)> = Vec::new();
         one.push((o.x, o.y, o.kind));
-        if !world.break_things(&one) {
+        if o.kind == KIND_CAR {
+            self.breaking.scrapped.push((o.x, o.y));
+        } else if !world.break_things(&one) {
             return; // (as many edits as a world takes: it stays)
         }
         let ground = world.footing(o.x, o.y);
