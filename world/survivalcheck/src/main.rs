@@ -49,6 +49,7 @@ fn main() {
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
+    if part("lodge") { sites::run_lodge(&mut c); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }

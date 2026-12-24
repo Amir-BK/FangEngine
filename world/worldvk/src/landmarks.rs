@@ -7,10 +7,12 @@
 use fang::math::Vec3;
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, TreeInstance, Vertex};
+use worldgen::civic::LODGE;
 use worldgen::outposts::Site;
 use worldlib::farmap::Layer;
 use worldlib::game::Game;
 use worldlib::outposts;
+use worldlib::skilift;
 
 use crate::fail;
 use crate::trees::{chunk_drawn, TreeField};
@@ -55,6 +57,29 @@ fn rise(s: &Site, layer: &Layer) -> f64 {
     most
 }
 
+// The dead cable car (worldlib's skilift.rs) goes up a mountain, so one floor would not do for it: each of its stations and towers is a
+// landmark of its own, a "site" of the lodge's kind at its foot, and has the pieces of the chunks that are nearest to it.
+fn stand_pieces(game: &Game, s: &Site) -> Vec<outposts::Piece> {
+    let world = &game.world;
+    let lift = match world.cache.laid(&world.seed) {
+        Some(net) => match &net.lift {
+            Some(l) => l,
+            None => return Vec::new(),
+        },
+        None => return Vec::new(),
+    };
+    let mut all = skilift::pieces(&world.seed, lift, &world.pal);
+    all.retain(|p| {
+        let away = |x: f64, y: f64| {
+            let (dx, dy) = (((p.cx as f64) + 0.5) * 1000.0 - x, ((p.cy as f64) + 0.5) * 1000.0 - y);
+            dx * dx + dy * dy
+        };
+        let mine = away(s.x, s.y);
+        lift.stands.iter().all(|t| (t.x == s.x && t.y == s.y) || away(t.x, t.y) > mine)
+    });
+    all
+}
+
 impl Landmarks {
     pub fn new() -> Landmarks {
         Landmarks { made: Vec::new(), verts: Vec::new() }
@@ -69,7 +94,8 @@ impl Landmarks {
             Err(e) => fail("cannot upload a landmark", e),
         };
         let mut l = Landmark { site: s, record: record, pieces: Vec::new() };
-        for p in outposts::pieces(s, &game.world.pal).iter() {
+        let made = if s.kind == LODGE { stand_pieces(game, &s) } else { outposts::pieces(s, &game.world.pal) };
+        for p in made.iter() {
             self.verts.clear();
             push_batch(&p.batch, &mut self.verts);
             match gpu.upload_mesh(&self.verts) {
@@ -93,6 +119,13 @@ impl Landmarks {
                     let s = net.sites[i].2;
                     if layer.ground_at(s.x, s.y).is_some() {
                         sites.push(s);
+                    }
+                }
+                if let Some(lift) = &net.lift {
+                    for s in lift.stands.iter() {
+                        if layer.ground_at(s.x, s.y).is_some() {
+                            sites.push(Site { kind: LODGE, x: s.x, y: s.y, z: s.z, half: 300.0 });
+                        }
                     }
                 }
             }

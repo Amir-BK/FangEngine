@@ -108,7 +108,8 @@ pub struct IsleRoads {
     pub pieces: Vec<OPiece>,
     pub nodes: Vec<ONode>,
     pub lots: Vec<OLot>,
-    pub civic: bool, // Seed::civic: with barns among the lots
+    pub civic: bool, // Seed::civic: with barns among the lots, and the ski lodge
+    pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge, which is the last lot
     piece_at: Shelf,
     node_at: Shelf,
 }
@@ -836,6 +837,10 @@ impl IsleRoads {
         out.lots = farms(seed, water, towns, fields, sites, &out);
         if seed.civic {
             barns(seed, water, towns, fields, sites, &mut out);
+            if let Some((lodge, lift)) = crate::skilift::build(seed, water, towns, fields, sites, &out) {
+                out.lots.push(lodge);
+                out.lift = Some(lift);
+            }
         }
         out
     }
@@ -843,7 +848,7 @@ impl IsleRoads {
     // The roads and the ways into town of one piece of land, and nothing else yet.
     fn net_of(seed: &Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
         let mut net = Net::new(seed, isle);
         // what no road goes through
         let mut p: Vec<Place> = Vec::new();

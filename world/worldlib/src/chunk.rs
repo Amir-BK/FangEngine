@@ -6,7 +6,7 @@ use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_weights, Weights};
-use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, wet_shore, Look, LAKE_SAND, WET_BAND};
+use worldgen::colour::{land_colour, mix3, mountain_colour, relief_colour, snow_of, wet_shore, Look, LAKE_SAND, WET_BAND};
 use worldgen::hash::Seed;
 use worldgen::relief;
 use worldgen::noise::{smooth, vnoise2};
@@ -136,7 +136,7 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
     }
     let mut c1 = relief_colour(c0, h, sl, look, height_scale(&ctx.seed));
     if mount >= 0.0 {
-        c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look);
+        c1 = mountain_colour(c1, h, mount, vnoise2(x / 800.0, y / 800.0, 41), vnoise2(x / 130.0, y / 130.0, 42), look, &snow_of(&ctx.seed));
     }
     // coastal sandy beach and wet surf edge (island mode)
     if ctx.seed.island > 0 {
@@ -413,6 +413,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     crate::airbase::add(&mut b, &ctx, pal, &ch.hn, &mut lift, &mut obs, &mut ch.lamps, cx, cy, detail, &ask, &mut ch.open);
     if let Some(site) = ctx.site {
         crate::outposts::add(&mut b, &mut obs, &mut lift, site, pal, cx, cy);
+    }
+    if let Some(net) = cache.laid(seed) {
+        if let Some(lift) = &net.lift {
+            crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
+        }
     }
     if seed.civic {
         crate::parks::add(&mut b, &ctx, pal, &mut obs, &mut ch.keep, cx, cy, detail);
