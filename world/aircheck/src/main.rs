@@ -736,6 +736,54 @@ fn check_tower(r: &mut Report) {
     r.check("c1", reason == Crash::Obstacle.name() && far < 20.0 && up > 10.0, "flying into the control tower is a crash by an obstacle", &format!("{} {} m from its middle, {} m above the apron", reason, fx(far, 1), fx(up, 1)));
 }
 
+// `aircheck roads`: the ski lodge and the dead cable car behind it (worldlib's lodge.rs, skilift.rs). A level flight from the side at the
+// lodge's upper storey, at a tower and at the cabin that hangs is a crash by an obstacle there; one over the lodge's roof is none.
+fn check_mountain(r: &mut Report) {
+    let mut g = new_game(0);
+    g.world.seed.civic = true;
+    let seed = g.world.seed;
+    g.world.cache.ready_isle(&seed);
+    let (lot, lift) = match g.world.cache.laid(&seed).map(|net| (net.lots[net.lots.len() - 1], net.lift.clone())) {
+        Some((l, Some(k))) => (l, k),
+        _ => return r.check("m0", false, "the island has a ski lodge with a cable car", ""),
+    };
+    let hung = worldlib::skilift::hung(&lift);
+    let tower = lift.stands[lift.span];
+    let marks = [("m1", "the ski lodge", [lot.x, lot.y, lot.alt + 160.0], true), ("m2", "a tower of the cable car", [tower.x, tower.y, tower.z + 420.0], true), ("m3", "the hanging cabin", [hung[0], hung[1], hung[2] + 40.0], true), ("m4", "the air over the lodge", [lot.x, lot.y, lot.alt + 900.0], false)];
+    for (id, what, c, hit) in marks {
+        // across the line, from the first track's side
+        let (tx, tz) = (lift.uy as f32, -(lift.ux as f32));
+        g.put_camera(c[0], c[1], c[2] + 300.0, 0.0, -5.0);
+        for _i in 0..240 {
+            g.update(&input(0));
+        }
+        {
+            let f = fl_mut(&mut g);
+            let (px, pz) = f.rebase_at(c[0] - (tx as f64) * 45.0 * GU, c[1] - (tz as f64) * 45.0 * GU);
+            f.plane = flightlib::model::Plane::airborne(Vec3::new(px, (c[2] / GU) as f32, pz), fang::math::atan2(tx, -tz), 40.0);
+            f.board();
+            f.placed = true;
+        }
+        let mut reason = "";
+        let mut far = 0.0f32;
+        for _i in 0..120 {
+            g.update(&input(0));
+            let f = fl(&g);
+            if f.plane.crashed() {
+                let (x, y, _z) = f.pos_game();
+                let (dx, dy) = ((x - c[0]) as f32, (y - c[1]) as f32);
+                reason = f.plane.crash_reason().name();
+                far = (dx * dx + dy * dy).sqrt() / (GU as f32);
+                break;
+            }
+        }
+        r.check(id, if hit { reason == Crash::Obstacle.name() && far < 22.0 } else { reason == "" }, &format!("flying into {} is {}", what, if hit { "a crash by an obstacle" } else { "none" }), &format!("{} {} m from its middle", reason, fx(far, 1)));
+        // out of the wreck
+        g.update(&input(KEY_F));
+        g.update(&input(0));
+    }
+}
+
 // ---------------------------------------------------------------- the mountain layer: the borders between chunks
 // `aircheck relief`: for 150 chunks inside the ranges, and 100 more on the steepest ground the layer has (a slope over 100% over 100 units
 // somewhere in the chunk), with their east and south neighbours, the ground along the shared edge, every 10 units, computed from each of the two
@@ -1226,6 +1274,7 @@ fn main() {
             check_back(&mut r, k);
             check_circuit(&mut r, k);
         }
+        check_mountain(&mut r);
         if r.fails == 0 {
             println!("ALL PASS");
         } else {

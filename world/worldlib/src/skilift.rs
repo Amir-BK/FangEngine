@@ -215,7 +215,7 @@ impl Site<'_> {
             fr.cuboid(b, a0, a1, -l, l, s.z + 46.0, roof, boards);
             b.mat = MAT_WOOD;
             for f in [-l, l - 12.0] {
-                fr.cuboid(b, a0 - 4.0, a1 + 4.0, f, f + 12.0, s.z, roof + 2.0, timber);
+                fr.cuboid(b, a0 - 4.0, a1 + 4.0, f, f + 12.0, s.z, roof - 7.0, timber);
             }
         }
         // a low roof of rusty sheet, two slopes with the ridge along the line
@@ -364,6 +364,12 @@ impl Site<'_> {
         self.cabins(b, obs, pal);
         b.mat = MAT_PLAIN;
     }
+}
+
+// Where the cabin that hangs is, x and y, and the height of its floor.
+pub fn hung(l: &Skilift) -> [f64; 3] {
+    let (p, q) = (&l.stands[l.span], &l.stands[l.span + 1]);
+    [p.x + (q.x - p.x) * HUNG - l.uy * TRACK, p.y + (q.y - p.y) * HUNG + l.ux * TRACK, l.rope(l.span, HUNG) - HANG]
 }
 
 const HUNG: f64 = 0.42; // where on their span the cabins stopped: one on its way up, the other as far from the other end

@@ -232,6 +232,11 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     for (f, z, half) in [(mid - 7.0, 1.0, 13.0), (mid + 7.0, 1.0, 13.0), (mid, 7.0, 11.0)] {
         fr.cuboid(b, fire.a0 + 17.0 - half, fire.a0 + 17.0 + half, f - 3.0, f + 3.0, floor + z, floor + z + 6.0, pal.hex(0x3a2a1e));
     }
+    // beams under the hall's ceiling
+    for y in [330.0, 450.0, 570.0] {
+        let q = block(s, if y == 450.0 { HEARTH[1] } else { OUTER_T }, s.w - OUTER_T, y - 5.0, y + 5.0, fire.z1 - 9.0, fire.z1);
+        fr.cuboid(b, q.a0, q.a1, q.f0, q.f1, q.z0, q.z1, pal.hex(TIMBER));
+    }
     // the skis, in pairs against two rails; some hooks are empty
     for z in [22.0, 48.0] {
         fr.cuboid(b, rack.a0, rack.a0 + 3.0, rack.f0, rack.f1, floor + z, floor + z + 4.0, pal.hex(RAIL));
@@ -287,7 +292,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     // the chimney, over the fireplace
     let (cx, cf) = (start + 30.0, f - s.d + (HEARTH[2] + HEARTH[3]) * 0.5);
     b.mat = MAT_ROCK;
-    fr.cuboid(b, cx - 20.0, cx + 20.0, cf - 28.0, cf + 28.0, top - 6.0, top + high - 24.0, pal.hex(STONE));
+    fr.cuboid(b, cx - 20.0, cx + 20.0, cf - 28.0, cf + 28.0, top, top + high - 24.0, pal.hex(STONE));
     b.mat = MAT_CONCRETE;
     fr.cuboid(b, cx - 24.0, cx + 24.0, cf - 32.0, cf + 32.0, top + high - 24.0, top + high - 17.0, pal.kerb);
     // the balcony: its floor, posts to the ground and the rail

@@ -11,9 +11,10 @@
 // The barns (worldlib::barn) are laid out on lots of their sizes, and on every seed's island each one beside a farmhouse is held against
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
+// The ski lodge and the cable car of every island: skilift.rs.
 mod skilift;
 
-use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
+use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, LODGE, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
 use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
@@ -776,6 +777,11 @@ fn farms() -> bool {
                 wrong.push(format!("the road signs are not what they were: {} and {}", was.len(), now.len()));
             }
         }
+        // (the last lot is the ski lodge's: skilift.rs)
+        let ends = lots.iter().position(|l| l.civic == LODGE).unwrap_or(lots.len());
+        if ends + 1 != lots.len() {
+            wrong.push("the lodge is not the last lot".to_string());
+        }
         let mut fields = 0;
         let mut levels: Vec<f64> = Vec::new();
         let mut steep = 0;
@@ -783,7 +789,7 @@ fn farms() -> bool {
         let mut cut: Vec<f64> = Vec::new(); // the pad over or under the ground it was laid on
         let mut banked = [0; 3]; // behind, and to either side
         let mut farthest: f64 = 0.0;
-        for k in houses..lots.len() {
+        for k in houses..ends {
             let l = lots[k];
             let say = |text: &str| format!("barn at {:.0} {:.0}: {}", l.x, l.y, text);
             if l.civic != BARN || l.tx != worldgen::isleroads::FARM || l.idx != k as i32 {
@@ -927,7 +933,7 @@ fn farms() -> bool {
         }
         // a barn as the game builds it, with its door and its supplies
         let mut built = 0;
-        for k in houses..lots.len() {
+        for k in houses..ends {
             if built >= 2 {
                 break;
             }
@@ -946,7 +952,7 @@ fn farms() -> bool {
                 None => wrong.push(format!("barn at {:.0} {:.0}: not among the openable lots", l.x, l.y)),
             }
         }
-        let barns = lots.len() - houses;
+        let barns = ends - houses;
         all_houses += houses;
         all_barns += barns;
         levels.sort_by(|a, b| a.total_cmp(b));

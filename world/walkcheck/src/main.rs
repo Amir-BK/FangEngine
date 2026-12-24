@@ -5,6 +5,7 @@
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
+//   walkcheck lodge      only the ski lodge and the dead cable car behind it (skilift.rs)
 //   walkcheck list       the houses taken
 //   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
@@ -13,11 +14,12 @@
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
 mod sites;
+mod skilift;
 
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
-use worldgen::civic::{DINER, FLATS, FUEL, SHOP};
+use worldgen::civic::{DINER, FLATS, FUEL, LODGE, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
@@ -855,6 +857,9 @@ fn check_balconies(rep: &mut Report, p: &Pick) {
 
 // The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
 fn game_for(p: &Pick) -> Game {
+    if p.spec.civic == LODGE {
+        return skilift::game(rich_for(p));
+    }
     let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
     if rich_for(p) {
         g.world.set_rich(true);
@@ -1485,6 +1490,7 @@ fn run_checks() -> bool {
     let (cars_on, all_on) = car_boxes(true);
     rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
     sites::run(&mut rep);
+    skilift::run(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {
@@ -1928,6 +1934,14 @@ fn main() {
         }
         let mut rep = Report { fails: 0 };
         sites::run(&mut rep);
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "lodge" {
+        let mut rep = Report { fails: 0 };
+        skilift::run(&mut rep);
         if rep.fails > 0 {
             std::process::exit(1);
         }

@@ -46,7 +46,7 @@ pub struct Skilift {
     pub span: usize, // the cabins hang between stands[span] and the next
 }
 
-const BEHIND: f64 = 800.0; // from the middle of the lodge to that of the valley station
+const BEHIND: f64 = 960.0; // from the middle of the lodge to that of the valley station
 const LOW: f64 = 6600.0; // the lodge stands above the last trees and bushes (scatter.rs) and below most of the snow
 const HIGH: f64 = 10800.0;
 const WHITE: f64 = 10200.0; // the summit station is at least this high
@@ -200,7 +200,7 @@ pub fn places(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<A
                 if z < LOW || z > HIGH {
                     continue;
                 }
-                let t = tilt(seed, px, py, z, 420.0);
+                let t = tilt(seed, px, py, z, 520.0);
                 if t < best[0] {
                     best = [t, px, py, z, 0.0];
                 }
@@ -223,7 +223,7 @@ pub fn places(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<A
             let (sx, sy) = (x + ux * BEHIND, y + uy * BEHIND);
             let sz = land(seed, sx, sy);
             // (a walker goes from the lodge's back door to the station)
-            if (sz - z).abs() > 200.0 || tilt(seed, sx, sy, sz, 260.0) > 110.0 {
+            if (sz - z).abs() > 90.0 || tilt(seed, sx, sy, sz, 260.0) > 110.0 {
                 continue;
             }
             for l in 0..15 {
@@ -267,7 +267,8 @@ pub fn places(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<A
     out
 }
 
-// The lodge's lot, its front away from the line, and the lift.
+// The lodge's lot, its front away from the line, and the lift. Its pad goes 230 out before the front: a terrace, where no boulder stands
+// before the door.
 pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>, net: &IsleRoads) -> Option<(OLot, Skilift)> {
     let mut all = places(seed, water, towns, fields, sites, net);
     if all.is_empty() {
@@ -275,6 +276,6 @@ pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Ai
     }
     let f = all.swap_remove(0);
     let (w, d) = (LODGE_W, LODGE_D);
-    let lot = OLot { civic: crate::civic::LODGE, through: false, x: f.x, y: f.y, fx: -f.lift.ux, fy: -f.lift.uy, w: w, d: d, front_b: d * 0.5, shift: 0.0, alt: f.z, idx: net.lots.len() as i32, tx: 0, ty: 0, px: f.x, py: f.y, phw: w * 0.5 + 70.0, phd: d * 0.5 + 110.0 };
+    let lot = OLot { civic: crate::civic::LODGE, through: false, x: f.x, y: f.y, fx: -f.lift.ux, fy: -f.lift.uy, w: w, d: d, front_b: d * 0.5, shift: 0.0, alt: f.z, idx: net.lots.len() as i32, tx: 0, ty: 0, px: f.x - f.lift.ux * 70.0, py: f.y - f.lift.uy * 70.0, phw: w * 0.5 + 70.0, phd: d * 0.5 + 160.0 };
     Some((lot, f.lift))
 }
