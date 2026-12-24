@@ -1,0 +1,361 @@
+// walker - one step of a figure on foot as the multiplayer server and its clients both take it (docs/design/multiplayer.md): always the
+// same length of time, from what a player presses (Press) and from where the figure stands (Feet), both in whole numbers, so that
+// the two ends agree to the last bit. The step itself is Character's, as in the game for one. World::settle has to have been asked
+// for NEAR chunks round the figure before each step, or the two ends might meet different walls.
+
+use fang::math::{cos, sin, TWO_PI};
+use worldgen::island;
+use worldgen::isleroads::towns_of;
+use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
+
+use crate::character::{wrap_angle, Character, BODY_RADIUS};
+use crate::fingerprint::Mix;
+use crate::obstacle::Obstacle;
+use crate::world::World;
+
+pub const STEPS: u32 = 30; // a second
+pub const STEP: f32 = 1.0 / 30.0; // seconds
+pub const NEAR: i32 = 2; // chunks: a step can end in the next one, and a house reaches one farther
+
+// The world that server and clients share, until the server names another.
+pub const SEED: usize = 0; // of game::SEEDS
+
+// Press::held
+pub const SPRINT: u16 = 1;
+pub const SNEAK: u16 = 2;
+pub const FACE: u16 = 4; // the figure faces where the player looks, also when it stands
+
+// Feet::state
+pub const SWIMS: u16 = 1;
+pub const WADES: u16 = 2;
+pub const BACK: u16 = 4; // it steps back
+pub const SNEAKS: u16 = 8;
+
+// What a player presses in one step: `ahead` and `aside` are 128 for nothing, more to go ahead and to the right, less for back and left;
+// `yaw` is where the player looks, in 65536ths of a turn, and `pitch` how far up, in 65536ths of a turn from straight down.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Press {
+    pub ahead: u8,
+    pub aside: u8,
+    pub held: u16,
+    pub yaw: u16,
+    pub pitch: u16,
+}
+
+// All of a figure that its next step depends on: the bits of Character's numbers.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Feet {
+    pub x: u64,
+    pub y: u64,
+    pub z: u64,
+    pub road: u64,
+    pub depth: u64,
+    pub yaw: u32,
+    pub speed: u32,
+    pub aside: u32,
+    pub legs: u32,
+    pub state: u16,
+}
+
+// A figure as others see it: x, y and z in 256ths of a game unit from -2^31, yaw in 65536ths of a turn, speed in 256ths of a game
+// unit a second, aside in 256ths of a turn.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Seen {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub yaw: u16,
+    pub speed: u16,
+    pub aside: u8,
+    pub state: u8,
+}
+
+pub fn turn_of(angle: f32) -> u16 {
+    let t = (angle / TWO_PI) * 65536.0;
+    ((t + 0.5).floor() as i32 & 0xffff) as u16
+}
+
+pub fn angle_of(turn: u16) -> f32 {
+    wrap_angle((turn as f32) * (TWO_PI / 65536.0))
+}
+
+fn grid(v: f64) -> u32 {
+    let g = (v * 256.0 + 2147483648.0).floor();
+    g.max(0.0).min(4294967295.0) as u32
+}
+
+fn off_grid(v: u32) -> f64 {
+    ((v as f64) - 2147483648.0) / 256.0
+}
+
+impl Seen {
+    pub fn place(&self) -> [f64; 3] {
+        [off_grid(self.x), off_grid(self.y), off_grid(self.z)]
+    }
+
+    pub fn heading(&self) -> f32 {
+        angle_of(self.yaw)
+    }
+
+    pub fn pace(&self) -> f32 {
+        (self.speed as f32) / 256.0
+    }
+
+    pub fn side(&self) -> f32 {
+        wrap_angle((self.aside as f32) * (TWO_PI / 256.0))
+    }
+}
+
+impl Feet {
+    pub fn nowhere() -> Feet {
+        Feet { x: 0, y: 0, z: 0, road: 0, depth: 0, yaw: 0, speed: 0, aside: 0, legs: 0, state: 0 }
+    }
+
+    pub fn place(&self) -> [f64; 3] {
+        [f64::from_bits(self.x), f64::from_bits(self.y), f64::from_bits(self.z)]
+    }
+
+    pub fn heading(&self) -> f32 {
+        f32::from_bits(self.yaw)
+    }
+
+    pub fn chunk(&self) -> [i32; 2] {
+        let p = self.place();
+        [(p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32]
+    }
+
+    // Nearer than `reach` game units, in plan?
+    pub fn within(&self, other: &Feet, reach: u32) -> bool {
+        let (a, b) = (self.place(), other.place());
+        let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
+        dx * dx + dy * dy < (reach as f64) * (reach as f64)
+    }
+
+    pub fn seen(&self) -> Seen {
+        let p = self.place();
+        let aside = f32::from_bits(self.aside) / TWO_PI * 256.0;
+        let speed = (f32::from_bits(self.speed) * 256.0).max(0.0).min(65535.0);
+        Seen { x: grid(p[0]), y: grid(p[1]), z: grid(p[2]), yaw: turn_of(self.heading()), speed: speed as u16, aside: ((aside + 0.5).floor() as i32 & 255) as u8, state: (self.state & 255) as u8 }
+    }
+
+    // Every number is one, and the place is on the map (the sea ends a good way inside of it).
+    pub fn sound(&self) -> bool {
+        let p = self.place();
+        let far = 4000000.0;
+        p[0].abs() < far
+            && p[1].abs() < far
+            && p[2].abs() < far
+            && f64::from_bits(self.road).is_finite()
+            && f64::from_bits(self.depth).is_finite()
+            && f32::from_bits(self.yaw).is_finite()
+            && f32::from_bits(self.speed).is_finite()
+            && f32::from_bits(self.aside).is_finite()
+            && f32::from_bits(self.legs).is_finite()
+    }
+}
+
+impl Character {
+    // As Feet has it, so that the next step is the one it would have been. What only the picture needs stays as it is.
+    pub fn stand_as(&mut self, f: &Feet, world: &World) {
+        let p = f.place();
+        self.x = p[0];
+        self.y = p[1];
+        self.z = p[2];
+        self.road = f64::from_bits(f.road);
+        self.depth = f64::from_bits(f.depth);
+        self.yaw = f32::from_bits(f.yaw);
+        self.speed = f32::from_bits(f.speed);
+        self.aside = f32::from_bits(f.aside);
+        self.legs = f32::from_bits(f.legs);
+        self.swimming = f.state & SWIMS != 0;
+        self.wading = f.state & WADES != 0;
+        self.back = f.state & BACK != 0;
+        self.sneaking = f.state & SNEAKS != 0;
+        self.sea = world.sea;
+        self.fresh = false;
+        self.limp = false;
+    }
+
+    pub fn feet(&self) -> Feet {
+        let mut state = 0;
+        if self.swimming {
+            state |= SWIMS;
+        }
+        if self.wading {
+            state |= WADES;
+        }
+        if self.back {
+            state |= BACK;
+        }
+        if self.sneaking {
+            state |= SNEAKS;
+        }
+        Feet { x: self.x.to_bits(), y: self.y.to_bits(), z: self.z.to_bits(), road: self.road.to_bits(), depth: self.depth.to_bits(), yaw: self.yaw.to_bits(), speed: self.speed.to_bits(), aside: self.aside.to_bits(), legs: self.legs.to_bits(), state: state }
+    }
+}
+
+// One step. `body` is only worked in (one serves for everybody): what counts goes in and comes out in `feet`. A step that does not end in a
+// sound place has not been taken, and the answer is false.
+pub fn walk(world: &World, body: &mut Character, feet: &mut Feet, press: &Press, near: &mut Vec<Obstacle>) -> bool {
+    body.stand_as(feet, world);
+    go(world, body, press, near);
+    let next = body.feet();
+    if !next.sound() {
+        return false;
+    }
+    *feet = next;
+    true
+}
+
+// The step itself, from where the figure is.
+pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obstacle>) {
+    let view = angle_of(press.yaw);
+    let ahead = (press.ahead as f32) - 128.0;
+    let aside = (press.aside as f32) - 128.0;
+    let sneaks = press.held & SNEAK != 0 && !body.swimming;
+    let dx = -sin(view) * ahead + cos(view) * aside;
+    let dy = -cos(view) * ahead - sin(view) * aside;
+    let len = (dx * dx + dy * dy).sqrt();
+    let dir = if len > 1.0 { Some((dx / len, dy / len)) } else { None };
+    // (as in Game::update: going aside or back it keeps facing where the player looks)
+    let faces = press.held & FACE != 0 && !body.swimming;
+    let face = if aside != 0.0 || ahead < 0.0 || faces { Some(view) } else { None };
+    let (ox, oy) = (body.x, body.y);
+    body.sneaking = sneaks;
+    body.step(STEP, dir, face, sneaks, press.held & SPRINT != 0 && !sneaks);
+    if faces && dir.is_none() {
+        body.turn_to(view, STEP);
+    }
+    body.collide(ox, oy, world, near);
+    body.keep_swimming(ox, oy, world, STEP);
+    body.ground(world);
+}
+
+// The settings of the shared world, in the order that makes the caches only once more than needed: the game's island with everything on it that
+// stops a walker, and every door open (doors that work come with the world that remembers).
+pub fn dress(world: &mut World) {
+    world.collide = true;
+    world.set_airfield(true);
+    world.seed.civic = true;
+    world.doors.worked = false;
+    world.set_rich(true);
+    world.set_forest(true);
+    world.set_relief(true);
+    world.set_island(island::DEFAULT_RADIUS);
+    world.set_sea(true);
+    world.set_roads(true);
+    world.set_houses(true);
+}
+
+// Can a figure be put at (x, y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.
+// The chunks round it have to be settled.
+pub fn arrive(world: &World, body: &mut Character, x: f64, y: f64, yaw: u16, near: &mut Vec<Obstacle>) -> Option<Feet> {
+    if !world.settled((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1) {
+        return None;
+    }
+    let z = world.footing(x, y);
+    if world.water_over(x, y) > 0.0 || world.indoors(x, y, z + 1.0) {
+        return None;
+    }
+    for k in 0..8 {
+        let a = TWO_PI * (k as f32) / 8.0;
+        let h = world.footing(x + 60.0 * (cos(a) as f64), y + 60.0 * (sin(a) as f64));
+        if (h - z).abs() > 25.0 {
+            return None;
+        }
+    }
+    let (mut px, mut py) = (x, y);
+    if world.collide_circle(&mut px, &mut py, BODY_RADIUS + 20.0, z, near) {
+        return None;
+    }
+    body.place(x, y, angle_of(yaw));
+    body.ground(world);
+    body.ground(world); // (the second time from the height of the first)
+    let f = body.feet();
+    if f.sound() && f.state & SWIMS == 0 {
+        Some(f)
+    } else {
+        None
+    }
+}
+
+// Where the first player comes to: the edge, towards the sea, of the village or hamlet that is nearest to the coast.
+pub fn landing(world: &World) -> (f64, f64) {
+    let list = towns_of(&world.seed);
+    let mut best = (1.0e18, 0.0, 0.0);
+    for t in list.iter() {
+        let t: &Town = t;
+        if t.class != HAMLET && t.class != VILLAGE {
+            continue;
+        }
+        let x = (t.cx as f64) * OMT_F;
+        let y = (t.cy as f64) * OMT_F;
+        let coast = island::coast_dist(&world.seed, x, y);
+        // on the main island, and with streets that do not reach the beach
+        if (x * x + y * y).sqrt() > (world.seed.island as f64) || coast < t.r {
+            continue;
+        }
+        if coast < best.0 {
+            let up = island::inland(&world.seed, x, y);
+            best = (coast, x - up.0 * t.r * 0.8, y - up.1 * t.r * 0.8);
+        }
+    }
+    (best.1, best.2)
+}
+
+// The world in one number: the ground, the water and all that stops a walker, walls of rooms included, in a few chunks near the start and
+// one at the landing. A client with another number has another generator. Builds those chunks; with a world for many its eyes are left there.
+pub fn stamp(world: &mut World) -> u32 {
+    let (x, y) = landing(world);
+    let places = [[0, 0], [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]];
+    let mut m = Mix::new();
+    for p in places {
+        if world.many {
+            world.set_eyes(&[p]);
+        }
+        world.settle(p[0], p[1], 1);
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = world.get(p[0] + dx, p[1] + dy) {
+                    mix_chunk(&mut m, world, i);
+                }
+            }
+        }
+    }
+    let h = m.get();
+    (h ^ (h >> 32)) as u32
+}
+
+fn mix_chunk(m: &mut Mix, world: &World, i: usize) {
+    let c = &world.slots[i];
+    for k in 0..121 {
+        m.real(c.hn[k]);
+        m.real(c.wn[k]);
+        m.real(c.rn[k]);
+    }
+    for v in c.lift.iter() {
+        m.word(*v as u64);
+    }
+    m.word(c.obs.len() as u64);
+    for o in c.obs.iter() {
+        m.word(o.kind as u64);
+        for v in [o.x, o.y, o.ux, o.uy, o.hu, o.hv, o.z0, o.top, o.rise] {
+            m.long(v);
+        }
+    }
+    m.word(c.open.len() as u64);
+    for h in c.open.iter() {
+        for w in h.walls.iter() {
+            for v in [w.b.a0, w.b.a1, w.b.f0, w.b.f1, w.b.z0, w.b.z1] {
+                m.long(v);
+            }
+        }
+        for list in [&h.solid, &h.floors] {
+            for b in list.iter() {
+                for v in [b.a0, b.a1, b.f0, b.f1, b.z0, b.z1] {
+                    m.long(v);
+                }
+            }
+        }
+    }
+}

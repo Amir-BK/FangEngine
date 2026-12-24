@@ -84,6 +84,7 @@ pub mod townprops;
 pub mod townsign;
 mod roadsigns;
 pub mod traffic;
+pub mod walker; // a step on foot as the multiplayer server and its clients take it
 pub mod waves;
 pub mod weather_sounds;
 pub mod world;

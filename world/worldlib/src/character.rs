@@ -103,11 +103,11 @@ pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
     pub z: f64, // height of the feet, game units
-    road: f64,  // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
+    pub(crate) road: f64, // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
     pub aside: f32, // the direction of travel from the heading, radians, left positive: 0 but for a step aside or back
-    legs: f32,      // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
+    pub(crate) legs: f32, // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
     pub(crate) back: bool,
     pub wading: bool,
     pub sneaking: bool,
@@ -128,8 +128,8 @@ pub struct Character {
     pub swimming: bool,
     pub limp: bool, // dead in the water: floats, and does not move
     pub depth: f64, // of the still water over what it stands on, at the last ground(); 0 or less: dry
-    sea: bool,
-    fresh: bool,  // placed, and ground() has not been asked since: deep water there is swum in at once
+    pub(crate) sea: bool,
+    pub(crate) fresh: bool, // placed, and ground() has not been asked since: deep water there is swum in at once
     afloat: f32,  // 0 as on land .. 1 as drawn in the water
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)

@@ -897,6 +897,67 @@ impl World {
         None
     }
 
+    // Everything that can stop or carry a walker within `near` chunks (INNER_R - 1 at most) of chunk (cx, cy) is there, as it will stay: built in
+    // detail, with the edits' changes, and with rooms in its houses. Whatever it costs, in time: streaming does the same ahead of a walker,
+    // and then there is nothing left to do here. Returns how many chunks it had to build. (In a world for many, one of its eyes is to be there.)
+    pub fn settle(&mut self, cx: i32, cy: i32, near: i32) -> u32 {
+        if !self.many {
+            self.set_eye(cx, cy);
+        }
+        let mut built = 0;
+        for y in (cy - near)..(cy + near + 1) {
+            for x in (cx - near)..(cx + near + 1) {
+                let there = match self.get(x, y) {
+                    Some(i) => self.slots[i].detail && !self.slots[i].stale,
+                    None => false,
+                };
+                if !there {
+                    self.build_at(x, y, true);
+                    built += 1;
+                }
+                if self.closed(x, y) {
+                    while let Some((slot, lot)) = self.unplanned(x, y) {
+                        self.house_step(slot, lot);
+                    }
+                    self.build_at(x, y, true);
+                    built += 1;
+                }
+            }
+        }
+        built
+    }
+
+    // Has the chunk houses that are to be opened yet?
+    fn closed(&self, cx: i32, cy: i32) -> bool {
+        match self.get(cx, cy) {
+            Some(i) => self.houses && !self.slots[i].inner && (self.slots[i].lots.len() > 0 || self.slots[i].sheds > 0),
+            None => false,
+        }
+    }
+
+    fn unplanned(&self, cx: i32, cy: i32) -> Option<(usize, usize)> {
+        let slot = self.get(cx, cy)?;
+        let lot = self.wanting(slot)?;
+        Some((slot, lot))
+    }
+
+    // Is all of it there (settle)?
+    pub fn settled(&self, cx: i32, cy: i32, near: i32) -> bool {
+        for y in (cy - near)..(cy + near + 1) {
+            for x in (cx - near)..(cx + near + 1) {
+                match self.get(x, y) {
+                    Some(i) => {
+                        if !self.slots[i].detail || self.slots[i].stale || self.closed(x, y) {
+                            return false;
+                        }
+                    }
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
+
     // The plan of house `lot` of the chunk in `slot`, or one more room of it.
     pub(crate) fn house_step(&mut self, slot: usize, lot: usize) {
         let s = self.slots[slot].lots[lot];
