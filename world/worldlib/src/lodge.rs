@@ -252,7 +252,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
         let f = rack.f0 + 10.0 + (k as f64) * 16.0;
         let high = 52.0 + (roll % 7) as f64;
         for g in [f - 2.4, f + 2.4] {
-            fr.cuboid(b, rack.a0 + 3.4, rack.a0 + 4.6, g - 1.5, g + 1.5, floor + 0.3, floor + high, pal.hex(paint[(roll / 8) as usize % 5]));
+            fr.cuboid(b, rack.a0 + 3.4, rack.a0 + 4.6, g - 1.5, g + 1.5, floor + 0.3, floor + high, pal.hex(paint[(k * 2 + seed % 5) as usize % 5]));
         }
     }
 }
