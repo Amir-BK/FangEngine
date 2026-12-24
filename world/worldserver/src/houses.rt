@@ -1,0 +1,156 @@
+//! What lies in the houses. Each is laid out from a seed that nobody can work out (a secret of this world, the lot, and how often it was filled
+//! again); what somebody has taken or left open is a mark in its record. What lies where is asked of worldlib (its shelves.rs), which the clients
+//! lay their houses out with too; that nothing is doubled or lost between a house and a bag is proved in areas (its goods.rt).
+
+use areas::goods::{self, House};
+use gate::digest::sha256;
+use wire::tell::{Mark, Pocket, Tell, MARKS_MOST};
+use worldlib::doorways::DoorName;
+use worldlib::obstacle::Obstacle;
+use worldlib::shelves::{self, Stocks, Thing};
+use worldlib::walker::Feet;
+use worldlib::world::World;
+
+use crate::island::{shifted, up_to_32};
+
+/// The bit of an id that says that it is a front and not a thing.
+const FRONT: u64 = 4611686018427387904;
+const PLACED: u64 = 9223372036854775808;
+
+/// A mark that has changed, for everybody who is near.
+#[derive(Clone, Copy)]
+pub struct News {
+    pub lot_x: u64,
+    pub lot_y: u64,
+    pub area_x: u16,
+    pub area_y: u16,
+    pub id: u64,
+    pub count: u16,
+}
+
+#[derive(Drop)]
+pub struct Houses {
+    /// Sixteen bytes that no client ever hears of.
+    pub secret: Vec<u8>,
+    /// Those in which something is not as the seed has it.
+    pub list: Vec<House>,
+    /// What has changed since somebody last took it out of here.
+    pub news: Vec<News>,
+    stocks: Stocks,
+}
+
+/// No more of them than a message or a save may have.
+pub fn marks_of(marks: &[Mark]) -> Vec<Mark>
+    ensures { length result ≤ 1024 }
+{
+    let mut v: Vec<Mark> = Vec::new();
+    if marks.len() <= MARKS_MOST as usize {
+        v.extend_from_slice(marks);
+    }
+    v
+}
+
+fn is_front(id: u64) -> bool {
+    id < PLACED && id >= FRONT
+}
+
+impl Houses {
+    #[unconfined]
+    pub fn new() -> Houses {
+        Houses { secret: Vec::new(), list: Vec::new(), news: Vec::new(), stocks: Stocks::new() }
+    }
+
+    /// What this house is laid out from now.
+    pub fn seed(&self, lot_x: u64, lot_y: u64) -> u32 {
+        let mut round: u32 = 0;
+        if let Some(i) = goods::find(&self.list, lot_x, lot_y) {
+            round = self.list[i].round;
+        }
+        let mut b: Vec<u8> = Vec::new();
+        b.extend_from_slice(&up_to_32(&self.secret));
+        b.extend_from_slice(&lot_x.to_le_bytes());
+        b.extend_from_slice(&lot_y.to_le_bytes());
+        b.extend_from_slice(&round.to_le_bytes());
+        let h = sha256(&b);
+        if h.len() < 4 {
+            return 0;
+        }
+        u32::from_le_bytes([h[0], h[1], h[2], h[3]])
+    }
+
+    /// The answer to somebody who asks for a house.
+    pub fn told(&self, lot_x: u64, lot_y: u64) -> Tell
+        ensures { specs.tell_short result }
+    {
+        let marks = match goods::find(&self.list, lot_x, lot_y) {
+            Some(i) => marks_of(&self.list[i].marks),
+            None => Vec::new(),
+        };
+        Tell::House { lot_x, lot_y, seed: self.seed(lot_x, lot_y), marks }
+    }
+
+    /// Somebody at `feet` wants the thing `id` of a house, or its front open (`want` 1) or shut (0). True if the bag has changed. `now`: the second
+    /// since 1970.
+    #[unconfined]
+    pub fn take(&mut self, world: &World, feet: &Feet, near: &mut Vec<Obstacle>, bag: &mut Vec<Pocket>, what: (u64, u64, u64, u8), now: u64) -> bool {
+        let (lot_x, lot_y, id, want) = what;
+        let area = match (DoorName { lot_x, lot_y, n: 0 }).area() {
+            Some(a) => a,
+            None => return false,
+        };
+        let seed = self.seed(lot_x, lot_y);
+        let stock = match self.stocks.of(world, lot_x, lot_y, seed) {
+            Some(s) => s,
+            None => return false,
+        };
+        let [x, y, z] = feet.place();
+        if !stock.reaches(world, id, x, y, z, near) {
+            return false;
+        }
+        let thing = stock.thing(id);
+        let (at, new) = match goods::find(&self.list, lot_x, lot_y) {
+            Some(i) => (i, false),
+            None => {
+                if self.list.len() >= goods::HOUSES_MOST {
+                    return false;
+                }
+                self.list.push(House { lot_x, lot_y, area_x: shifted(area[0]), area_y: shifted(area[1]), round: 0, touched: now, marks: Vec::new() });
+                (self.list.len() - 1, true)
+            }
+        };
+        if at >= self.list.len() {
+            return false;
+        }
+        let h = &mut self.list[at];
+        let done = if is_front(id) { front(h, id, want) } else { get(h, bag, id, thing) };
+        if done {
+            h.touched = now;
+            self.news.push(News { lot_x, lot_y, area_x: h.area_x, area_y: h.area_y, id, count: goods::marked(&h.marks, id) });
+        } else if new {
+            // (nothing has come of it: no record of a house in which nothing has changed)
+            let _ = self.list.pop();
+        }
+        done && !is_front(id)
+    }
+}
+
+/// Opens or shuts a front. False: it stands so already.
+fn front(h: &mut House, id: u64, want: u8) -> bool {
+    let to: u16 = if want == 1 { 1 } else { 0 };
+    goods::marked(&h.marks, id) != to && goods::mark(&mut h.marks, id, to)
+}
+
+/// Puts what is left of a thing into the bag, as much as fits. False: nothing.
+#[unconfined]
+fn get(h: &mut House, bag: &mut Vec<Pocket>, id: u64, thing: Option<Thing>) -> bool {
+    let t = match thing {
+        Some(t) => t,
+        None => return false,
+    };
+    if let Some(f) = t.behind() {
+        if goods::marked(&h.marks, f) == 0 {
+            return false;
+        }
+    }
+    goods::take(&mut h.marks, bag, id, t.stack.item, t.stack.count, shelves::stack_of(t.stack.item)) > 0
+}

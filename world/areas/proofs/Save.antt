@@ -1,0 +1,112 @@
+-- The file as a whole: how long a body gets, that its sum is eight bytes, and that the header read back is the one in front of the body.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use List, ℕ, ⊤, [], length, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from native.List use lengths
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.areas.crate.proofs.Lists use each_bytes-short
+from Rattle.areas.specs use
+    all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed_as,
+    house_bytes, house_fits, kept_bytes, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, sum_from, sum_of
+from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
+from Rattle.wire.specs use text_bytes
+
+pub folk-short : (f : Folk) → folk_fits f → length (folk_bytes f) ≤ 140
+folk-short f fits = grind (lengths, fits.1, fits.2, fits.3)
+
+pub door-short : (d : Door) → door_fits d → length (door_bytes d) ≤ 34
+door-short d _ = omega
+
+pub body-short : (s : Save) → length s.word ≤ 32 → length s.given ≤ 32 → length s.folk ≤ 65535 → all_of folk_fits s.folk →
+  length s.doors ≤ 65535 → all_of door_fits s.doors → length (body_bytes s) < 4294967296
+body-short s word given many folk shut doors =
+  let them : length (each_bytes folk_bytes s.folk) ≤ 140 * length s.folk = each_bytes-short folk_bytes folk_fits 140 folk-short s.folk folk in
+  let those : length (each_bytes door_bytes s.doors) ≤ 34 * length s.doors = each_bytes-short door_bytes door_fits 34 door-short s.doors doors in
+  grind (lengths, word, given, many, shut, them, those)
+
+pub sum_from-small : (h : ℕ) (bytes : List ℕ) → h < 18446744073709551616 → sum_from h bytes < 18446744073709551616
+sum_from-small _ [] below = below
+sum_from-small h (b ∷ rest) _ = sum_from-small ((h * 1099511628211 % 18446744073709551616 + (b + 1)) % 18446744073709551616) rest omega
+
+pub sum_of-small : (bytes : List ℕ) → sum_of bytes < 18446744073709551616
+sum_of-small bytes = sum_from-small 14695981039346656037 bytes omega
+
+-- `++` groups to the left, and a reader takes what stands at the front: the same bytes grouped to the right, with what comes after them.
+pub folk-front : (f : Folk) (rest : List ℕ) → folk_bytes f ++ rest
+  ≡ little_endian 2 f.who ++ (text_bytes f.hash ++ (text_bytes f.name ++ (text_bytes f.looks
+    ++ (f.placed ∷ (feet_bytes f.feet ++ (little_endian 4 f.spent ++ rest))))))
+folk-front f rest = grind (append_assoc)
+
+-- What stands behind each part of a body, and then `rest`.
+abbrev pub tail_doors : Save → List ℕ → List ℕ
+tail_doors s rest = little_endian 2 (length s.doors) ++ (each_bytes door_bytes s.doors ++ rest)
+
+abbrev pub tail_folk : Save → List ℕ → List ℕ
+tail_folk s rest = little_endian 2 (length s.folk) ++ (each_bytes folk_bytes s.folk ++ tail_doors s rest)
+
+abbrev pub tail_given : Save → List ℕ → List ℕ
+tail_given s rest = text_bytes s.given ++ tail_folk s rest
+
+abbrev pub tail_word : Save → List ℕ → List ℕ
+tail_word s rest = text_bytes s.word ++ tail_given s rest
+
+abbrev pub tail_at : Save → List ℕ → List ℕ
+tail_at s rest = little_endian 8 s.at ++ tail_word s rest
+
+pub body-front : (s : Save) (rest : List ℕ) → body_bytes s ++ rest ≡ little_endian 4 s.stamp ++ tail_at s rest
+body-front s rest = grind (append_assoc)
+
+-- The same for what format 2 has behind the body of format 1.
+abbrev pub kept_houses : Kept → List ℕ
+kept_houses k = little_endian 2 (length k.houses) ++ each_bytes house_bytes k.houses
+
+abbrev pub kept_bags : Kept → List ℕ
+kept_bags k = little_endian 2 (length k.bags) ++ (each_bytes bagged_bytes k.bags ++ kept_houses k)
+
+abbrev pub kept_rules : Kept → List ℕ
+kept_rules k = little_endian 4 k.rules ++ kept_bags k
+
+abbrev pub kept_secret : Kept → List ℕ
+kept_secret k = text_bytes k.secret ++ kept_rules k
+
+pub kept-front : (k : Kept) → kept_bytes k ≡ body_bytes k.save ++ kept_secret k
+kept-front k = grind (append_assoc)
+
+-- How long a file of format 2 gets at most: far less than the four bytes of its length can say.
+
+pub pocket-short : (p : Pocket) → saved_pocket_fits p → length (saved_pocket_bytes p) ≤ 3
+pocket-short p _ = omega
+
+pub mark-short : (m : Mark) → saved_mark_fits m → length (saved_mark_bytes m) ≤ 10
+mark-short m _ = omega
+
+pub bagged-short : (b : Bagged) → bagged_fits b → length (bagged_bytes b) ≤ 63
+bagged-short b fits =
+  let them : length (each_bytes saved_pocket_bytes b.pockets) ≤ 3 * length b.pockets =
+    each_bytes-short saved_pocket_bytes saved_pocket_fits 3 pocket-short b.pockets fits.2 in
+  grind (lengths, them, fits.1)
+
+pub house-short : (h : House) → house_fits h → length (house_bytes h) ≤ 10274
+house-short h fits =
+  let them : length (each_bytes saved_mark_bytes h.marks) ≤ 10 * length h.marks =
+    each_bytes-short saved_mark_bytes saved_mark_fits 10 mark-short h.marks fits.7 in
+  grind (lengths, them, fits.6)
+
+pub body-size : (s : Save) → length s.word ≤ 32 → length s.given ≤ 32 → length s.folk ≤ 65535 → all_of folk_fits s.folk →
+  length s.doors ≤ 65535 → all_of door_fits s.doors → length (body_bytes s) ≤ 12000000
+body-size s word given many folk shut doors =
+  let them : length (each_bytes folk_bytes s.folk) ≤ 140 * length s.folk = each_bytes-short folk_bytes folk_fits 140 folk-short s.folk folk in
+  let those : length (each_bytes door_bytes s.doors) ≤ 34 * length s.doors = each_bytes-short door_bytes door_fits 34 door-short s.doors doors in
+  grind (lengths, word, given, many, shut, them, those)
+
+pub kept-short : (k : Kept) → length (body_bytes k.save) ≤ 12000000 → length k.secret ≤ 32 → length k.bags ≤ 65535 → all_of bagged_fits k.bags →
+  length k.houses ≤ 65535 → all_of house_fits k.houses → length (kept_bytes k) < 4294967296
+kept-short k save secret many bags touched houses =
+  let them : length (each_bytes bagged_bytes k.bags) ≤ 63 * length k.bags = each_bytes-short bagged_bytes bagged_fits 63 bagged-short k.bags bags in
+  let those : length (each_bytes house_bytes k.houses) ≤ 10274 * length k.houses =
+    each_bytes-short house_bytes house_fits 10274 house-short k.houses houses in
+  grind (lengths, save, secret, many, touched, them, those)

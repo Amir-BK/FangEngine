@@ -150,19 +150,23 @@ try {
   await visit('&FANG_VK_LAUNCHER=0');
   await click(CENTRE);
   await sleep(300);
-  await key('F2');
-  await key('KeyE', 'e');
-  await key('KeyE', 'e');
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 736, y: 348, button: 'none' });
-  await sleep(300);
-  await click([736, 348]);
-  await key('F2');
-  await key('F1');
-  for (const c of 'save mine') await key(c === ' ' ? 'Space' : `Key${c.toUpperCase()}`, c);
-  await key('Enter');
-  await key('F1');
-  await sleep(400);
-  const edits = await kept('mine');
+  // (on a busy machine a frame can take longer than a click, which is then missed)
+  let edits = '';
+  for (let i = 0; i < 3 && !/^place /m.test(edits); i++) {
+    await key('F2');
+    await key('KeyE', 'e');
+    await key('KeyE', 'e');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 736, y: 348, button: 'none' });
+    await sleep(300);
+    await click([736, 348]);
+    await key('F2');
+    await key('F1');
+    for (const c of 'save mine') await key(c === ' ' ? 'Space' : `Key${c.toUpperCase()}`, c);
+    await key('Enter');
+    await key('F1');
+    await sleep(400);
+    edits = await kept('mine');
+  }
   check('an edit is kept', /^place /m.test(edits), edits);
   await takeCapture(); // else the page asks before it goes
   await visit('&FANG_VK_LAUNCHER=0&FANG_EDITS=mine'); // the program ends if it cannot read the file

@@ -7,7 +7,7 @@ use worldgen::civic;
 use crate::character::Character;
 use crate::housewalk;
 use crate::survive::{EventKind, Survival};
-use crate::survive_loot::score_of;
+use crate::shelves::score_of;
 use crate::world::World;
 
 const REACH: f64 = 62.0; // game units from the pane

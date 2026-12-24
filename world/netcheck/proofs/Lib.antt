@@ -1,8 +1,30 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from RattleGenerated.Prelude use List, ⊤, [], ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use subst, sym
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
+from Rattle.netcheck.crate.needs use saves-impl-Dice-save-folk-preserved-goal
+from Rattle.areas.types use goods-House as House, save-Bagged as Bagged
+from Rattle.netcheck.specs use all_of, bagged_short, folk_short, house_short
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)
+
+pub all_of-one-more : {A : Type 0} (fits : A → Type 0) (xs : List A) (x : A) → all_of fits xs → fits x → all_of fits (xs ++ [ x ])
+all_of-one-more _ [] _ _ one = (one, tt)
+all_of-one-more fits (y ∷ ys) x all one = (all.0, all_of-one-more fits ys x all.1 one)
+
+pub bag-one-more : (xs : List Bagged) (b : Bagged) → all_of bagged_short xs → bagged_short b → all_of bagged_short (xs ++ [ b ])
+bag-one-more = all_of-one-more bagged_short
+
+pub house-one-more : (xs : List House) (h : House) → all_of house_short xs → house_short h → all_of house_short (xs ++ [ h ])
+house-one-more = all_of-one-more house_short
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, bag-one-more, house-one-more)
+
+pub saves-impl-Dice-save-folk-preserved {𝓁} : saves-impl-Dice-save-folk-preserved-goal {𝓁}
+saves-impl-Dice-save-folk-preserved known =
+  ( grind (lengths, known.push.ensures.value, known.folk.invariant.0, known.folk-test.is, known.len.ensures.value)
+  , subst (all_of folk_short) (sym known.push.ensures.value)
+      (all_of-one-more folk_short known.folk.folk known.folk-f.result known.folk.invariant.1 known.folk-f.ensures.value) )

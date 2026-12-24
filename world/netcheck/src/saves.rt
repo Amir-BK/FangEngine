@@ -1,0 +1,303 @@
+//! Saves with made-up content, written, read back and compared, then spoilt in three ways. The proof says that `read` gives what `write`
+//! was given; this sees that the program which runs does it, and through a file on the disk.
+
+use areas::goods::House;
+use areas::save::{self, Bagged, Door, Folk, Kept, Save};
+use std::fs;
+use wire::tell::{Mark, Own, Pocket};
+
+/// Made-up numbers, always the same ones (xorshift).
+#[derive(Drop)]
+struct Dice {
+    x: u64,
+}
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.x ^= self.x << 13;
+        self.x ^= self.x >> 7;
+        self.x ^= self.x << 17;
+        self.x
+    }
+
+    fn below(&mut self, n: u64) -> u64
+        requires { 0 < n }
+        ensures { result < n }
+    {
+        self.next() % n
+    }
+
+    fn u8(&mut self) -> u8 {
+        self.below(256) as u8
+    }
+
+    fn u16(&mut self) -> u16 {
+        self.below(65536) as u16
+    }
+
+    fn u32(&mut self) -> u32 {
+        self.below(4294967296) as u32
+    }
+
+    fn bytes(&mut self, most: u8) -> Vec<u8>
+        ensures { length result ≤ most }
+    {
+        let n = self.below(most as u64 + 1) as usize;
+        let mut v: Vec<u8> = Vec::new();
+        'more: while v.len() < n {
+            let b = self.u8();
+            v.push(b);
+        }
+        v
+    }
+
+    fn feet(&mut self) -> Own {
+        let (x, y, z, road, depth) = (self.next(), self.next(), self.next(), self.next(), self.next());
+        let (yaw, speed, aside, legs, state) = (self.u32(), self.u32(), self.u32(), self.u32(), self.u16());
+        Own { x, y, z, road, depth, yaw, speed, aside, legs, state }
+    }
+
+    fn folk(&mut self) -> Folk
+        ensures { specs.folk_short result }
+    {
+        let (who, hash, name) = (self.u16(), self.bytes(32), self.bytes(24));
+        let (looks, placed) = (self.bytes(16), self.u8());
+        let (feet, spent) = (self.feet(), self.u32());
+        Folk { who, hash, name, looks, placed, feet, spent }
+    }
+
+    fn door(&mut self) -> Door {
+        let (lot_x, lot_y, n, area_x, area_y) = (self.next(), self.next(), self.u16(), self.u16(), self.u16());
+        let (state, points, mends, touched) = (self.u8(), self.u16(), self.u8(), self.next());
+        Door { lot_x, lot_y, n, area_x, area_y, state, points, mends, touched }
+    }
+
+    /// Up to 20 players and 60 doors.
+    fn save(&mut self) -> Save
+        ensures { specs.save_short result }
+    {
+        let (stamp, at, word, given) = (self.u32(), self.next(), self.bytes(32), self.bytes(32));
+        let players = self.below(21) as usize;
+        let mut folk: Vec<Folk> = Vec::new();
+        'folk: while folk.len() < players {
+            let f = self.folk();
+            folk.push(f);
+        }
+        let shut = self.below(61) as usize;
+        let mut doors: Vec<Door> = Vec::new();
+        'doors: while doors.len() < shut {
+            let d = self.door();
+            doors.push(d);
+        }
+        Save { stamp, at, word, given, folk, doors }
+    }
+
+    fn pockets(&mut self) -> Vec<Pocket>
+        ensures { length result ≤ 20 }
+    {
+        let n = self.below(21) as usize;
+        let mut v: Vec<Pocket> = Vec::new();
+        'more: while v.len() < n {
+            let (item, count) = (self.u8(), self.u16());
+            v.push(Pocket { item, count });
+        }
+        v
+    }
+
+    /// Few of them mostly, and now and then as many as there may be.
+    fn marks(&mut self) -> Vec<Mark>
+        ensures { length result ≤ 1024 }
+    {
+        let most = if self.below(32) == 0 { 1025 } else { 12 };
+        let n = self.below(most) as usize;
+        let mut v: Vec<Mark> = Vec::new();
+        'more: while v.len() < n {
+            let (id, count) = (self.next(), self.u16());
+            v.push(Mark { id, count });
+        }
+        v
+    }
+
+    fn house(&mut self) -> House
+        ensures { specs.house_short result }
+    {
+        let (lot_x, lot_y, area_x, area_y) = (self.next(), self.next(), self.u16(), self.u16());
+        let (round, touched, marks) = (self.u32(), self.next(), self.marks());
+        House { lot_x, lot_y, area_x, area_y, round, touched, marks }
+    }
+
+    /// The same with up to 20 bags and 30 houses.
+    fn kept(&mut self) -> Kept
+        ensures { specs.kept_short result }
+    {
+        let (save, secret, rules) = (self.save(), self.bytes(32), self.u32());
+        let have = self.below(21) as usize;
+        let mut bags: Vec<Bagged> = Vec::new();
+        'bags: while bags.len() < have {
+            let (who, pockets) = (self.u16(), self.pockets());
+            bags.push(Bagged { who, pockets });
+        }
+        let touched = self.below(31) as usize;
+        let mut houses: Vec<House> = Vec::new();
+        'houses: while houses.len() < touched {
+            let h = self.house();
+            houses.push(h);
+        }
+        Kept { save, secret, rules, bags, houses }
+    }
+}
+
+fn same_feet(a: &Own, b: &Own) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z && a.road == b.road && a.depth == b.depth && a.yaw == b.yaw && a.speed == b.speed
+        && a.aside == b.aside && a.legs == b.legs && a.state == b.state
+}
+
+fn same_folk(a: &Folk, b: &Folk) -> bool {
+    a.who == b.who && a.hash == b.hash && a.name == b.name && a.looks == b.looks && a.placed == b.placed && same_feet(&a.feet, &b.feet)
+        && a.spent == b.spent
+}
+
+fn same_door(a: &Door, b: &Door) -> bool {
+    a.lot_x == b.lot_x && a.lot_y == b.lot_y && a.n == b.n && a.area_x == b.area_x && a.area_y == b.area_y && a.state == b.state
+        && a.points == b.points && a.mends == b.mends && a.touched == b.touched
+}
+
+fn same(a: &Save, b: &Save) -> bool {
+    if a.stamp != b.stamp || a.at != b.at || a.word != b.word || a.given != b.given {
+        return false;
+    }
+    if a.folk.len() != b.folk.len() || a.doors.len() != b.doors.len() {
+        return false;
+    }
+    let mut i = 0;
+    'folk: while i < a.folk.len() {
+        if i >= b.folk.len() || !same_folk(&a.folk[i], &b.folk[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    'doors: while j < a.doors.len() {
+        if j >= b.doors.len() || !same_door(&a.doors[j], &b.doors[j]) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+fn same_pockets(a: &[Pocket], b: &[Pocket]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() || a[i].item != b[i].item || a[i].count != b[i].count {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_marks(a: &[Mark], b: &[Mark]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() || a[i].id != b[i].id || a[i].count != b[i].count {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_all(a: &Kept, b: &Kept) -> bool {
+    if !same(&a.save, &b.save) || a.secret != b.secret || a.rules != b.rules || a.bags.len() != b.bags.len() || a.houses.len() != b.houses.len() {
+        return false;
+    }
+    let mut i = 0;
+    'bags: while i < a.bags.len() {
+        if i >= b.bags.len() || a.bags[i].who != b.bags[i].who || !same_pockets(&a.bags[i].pockets, &b.bags[i].pockets) {
+            return false;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    'houses: while j < a.houses.len() {
+        if j >= b.houses.len() {
+            return false;
+        }
+        let (g, h) = (&a.houses[j], &b.houses[j]);
+        if g.lot_x != h.lot_x || g.lot_y != h.lot_y || g.area_x != h.area_x || g.area_y != h.area_y || g.round != h.round || g.touched != h.touched {
+            return false;
+        }
+        if !same_marks(&g.marks, &h.marks) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// A save of the format before, without bags and houses, in FILE: for a server that has to read it.
+#[unconfined]
+pub fn first(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.save();
+    if fs::write(file, save::write(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(k) => same(&s, &k.save) && k.secret.len() == 0 && k.rules == 0 && k.bags.len() == 0 && k.houses.len() == 0,
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// n saves through the file: how many came back equal, and how many of the three times n spoilt ones were refused. A file that
+/// cannot be written or read counts as not come back.
+#[unconfined]
+pub fn round(n: u32, file: &String) -> (u32, u64) {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let mut back: u32 = 0;
+    let mut refused: u64 = 0;
+    let mut i: u32 = 0;
+    'each: while i < n {
+        let s = d.kept();
+        let mut bytes: Vec<u8> = Vec::new();
+        if fs::write(file, save::write_all(&s)).is_ok() {
+            if let Ok(read) = fs::read(file) {
+                bytes = read;
+            }
+        }
+        if let Some(got) = save::read_all(&bytes) {
+            if same_all(&s, &got) {
+                back = back.wrapping_add(1);
+            }
+        }
+        if bytes.len() > 0 {
+            // a byte changed, the last one cut off, one added
+            let mut other: Vec<u8> = Vec::new();
+            other.extend_from_slice(&bytes);
+            let at = d.below(other.len() as u64) as usize;
+            other[at] ^= 1 + d.below(255) as u8;
+            if save::read_all(&other).is_none() {
+                refused = refused.wrapping_add(1);
+            }
+            if save::read_all(&bytes[..bytes.len() - 1]).is_none() {
+                refused = refused.wrapping_add(1);
+            }
+            bytes.push(d.u8());
+            if save::read_all(&bytes).is_none() {
+                refused = refused.wrapping_add(1);
+            }
+        }
+        i += 1;
+    }
+    (back, refused)
+}
