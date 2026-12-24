@@ -843,18 +843,7 @@ pub fn run(c: &mut Check) {
     }
     c.line(stations > 0 && manned == stations, "somebody is on duty in the police station by the start");
 
-    let mut none = 0;
-    let mut bare = 0;
-    for roll in 0..100 {
-        if loot::left_over(false, roll).is_none() {
-            none += 1;
-        }
-        if loot::left_over(true, roll).is_none() {
-            bare += 1;
-        }
-    }
-    c.line(none == 20 && bare == 0, "two empty cupboards in ten hold nothing after all, none in a police station");
-    c.line(loot::left_over(true, 99) == Some(item::FIRE_BOTTLE) && loot::left_over(false, 79) == Some(item::FIRE_BOTTLE) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
+    c.line(loot::in_pocket(0) == Some(item::AMMO_9) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "four bodies in ten have something in a pocket");
 
     supplies(c);
     hiding(c);

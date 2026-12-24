@@ -427,15 +427,15 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
     use crate::premises::{BACKROOM, DINING, KIOSK, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
     let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
         SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
-        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE]),
+        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE, item::FIRE_BOTTLE]),
         OFFICE => (0, 2, &[item::BATTERIES, item::TAPE, item::CHOCOLATE]),
         DINING => (1, 1, &[item::WATER, item::SODA, item::BREAD, item::APPLE]),
         KITCHEN => (1, 2, &[item::BREAD, item::SOUP, item::BEANS, item::CHEESE, item::JAM, item::WATER, item::KNIFE]),
         LAVATORY => (0, 2, &[item::SOAP]),
         KIOSK => (1, 2, &[item::TAPE, item::BATTERIES, item::CHOCOLATE, item::CHIPS, item::CRACKERS, item::WATER, item::SODA]),
-        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER]),
+        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER, item::FIRE_BOTTLE]),
         // a barn's: what a farm mends things with, and a hatchet now and then
-        HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::HATCHET]),
+        HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::FIRE_BOTTLE, item::HATCHET]),
         _ => return false,
     };
     let mut on: Vec<usize> = Vec::new();

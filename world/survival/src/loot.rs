@@ -294,21 +294,7 @@ fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
     out.push(Stack { item: what, count: count });
 }
 
-// Ours: what a search of something that holds nothing by the tables turns up after all, and what a body has beside its rags.
-// `roll` 0 to 99. The original leaves most cupboards empty; two in ten are here, and none in a police station.
-pub fn left_over(police: bool, roll: u32) -> Option<item::ItemId> {
-    const HOUSE: [(u32, item::ItemId); 8] = [(18, item::AMMO_9), (32, item::BANDAGE), (42, item::SODA), (50, item::CRACKERS), (60, item::WATER), (66, item::SHELLS), (70, item::KNIFE), (80, item::FIRE_BOTTLE)];
-    const STATION: [(u32, item::ItemId); 8] = [(35, item::AMMO_9), (50, item::BANDAGE), (62, item::SHELLS), (74, item::SHOTGUN), (84, item::PISTOL), (90, item::SMG), (95, item::MEDKIT), (100, item::FIRE_BOTTLE)];
-    let table = if police { STATION } else { HOUSE };
-    for i in 0..table.len() {
-        if roll < table[i].0 {
-            return Some(table[i].1);
-        }
-    }
-    None
-}
-
-// The same for a body: four in ten have one of these on them.
+// What a body has beside its rags, by a roll of 0 to 99: four in ten have one of these on them.
 pub fn in_pocket(roll: u32) -> Option<item::ItemId> {
     if roll < 18 {
         Some(item::AMMO_9)

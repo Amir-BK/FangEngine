@@ -448,7 +448,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 **What there is to gain**
 
 - **Supply crates** (`survive_crate.rs`) come down in front of the player with a red flare, by day and between 21:30 and 03:00; ten kills in a row bring one, ten road kills in a row rounds from the bonnet, every third kill in a row a second wind.
-- Few searches end with nothing, and every life finds other things. **Notes** (`survive_notes.rs`) in drawers; every other one goes on with the story of Misha, from life to life.
+- Every life finds other things. **Notes** (`survive_notes.rs`) in furniture that is opened; every other one goes on with the story of Misha, from life to life.
 - The line under the clock points to a crate, the nearest front door, the nearest car and, from a police car, the thickest crowd.
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
