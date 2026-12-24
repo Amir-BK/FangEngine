@@ -36,13 +36,14 @@ the start (0 new, 0.5 full).
 
 ## What it costs
 
-1920x1080, a still camera on an RTX card that other agents shared, the best of the usable runs (wall-clock, so differences under about 15% are noise):
+1920x1080, a still camera on a GPU that other agents shared (wall-clock; differences under about 15% are noise):
 
 | View | No clouds | Clouds before | Clouds now |
 |---|---|---|---|
-| Below the layer, clouds to the horizon | 9.4 ms | 9.9 ms | 10.6 ms |
-| Inside the layer | 6.9 ms | 11.3 ms | 11.2 ms (a build before the last changes to the steps) |
+| Below the layer, clouds to the horizon | 9.4 ms (on a quieter machine) | 11.6 ms | 11.7 ms |
+| Inside the layer | 8.3 ms | 9.9 ms | 10.5 ms |
 
+Of the open sky, 0.003% of the pixels flicker by more than 4 of 255 from frame to frame on the take-off run; before, 0.18%.
 Frames of more than 1280x720 pixels now march at half size (before: more than 2560x1440). The night sky is a few lookups a pixel of open sky.
 
 ## What the march needs
@@ -50,7 +51,7 @@ Frames of more than 1280x720 pixels now march at half size (before: more than 25
 Found by breaking them; each showed as a torn or stepped rim:
 
 - **Short steps at the skin.** The first steps inside a cloud are a quarter, a half and three quarters of a full one. A full one is sampled beyond a thin rim's far side.
-- **No long step over 60 units** (`STEP_LONG`). Far away they jumped over small clouds in every other pixel.
+- **No step over 36 units** (`STEP_LONG`), and the first short one on the fixed places too. Far away longer ones jumped over small clouds in every other pixel.
 - **Steps to the sun that grow slowly** (by 1.35). With 1.75 each step's end was a band on a cloud lit from low down.
 - **The weather map read twice**, half a texel apart, or its texels show as flat faces.
 

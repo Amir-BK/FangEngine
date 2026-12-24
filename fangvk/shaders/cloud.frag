@@ -185,9 +185,9 @@ const float STEP_BASE = 6.0;
 const float STEP_GROW = 0.022;
 #endif
 const float REFINE = 0.5;           // inside and at the edge of a cloud the steps are this much shorter
-const float STEP_LONG = 60.0;       // no step through empty air is longer: far away they jumped over whole small clouds, in one pixel and not the next
-const int MAX_STEPS = 320;          // (only rays along the layer come near it; with 200 they ended inside a bank, and it had holes)
-const int BISECT = 3;
+const float STEP_LONG = 36.0;       // no step is longer: far away they jumped over whole small clouds, in one pixel and not the next
+const int MAX_STEPS = 480;          // (only rays along the layer come near it; with 200 they ended inside a bank, and it had holes)
+const int BISECT = 6;               // (with 3 the skin still lay by the jitter, and a cloud near by had a weave)
 const int LIGHT_STEPS = 7;
 const float OPAQUE = 0.03;          // the march stops when this little still comes through
 
@@ -224,8 +224,12 @@ float light_depth(vec3 p, vec3 light, float time) {
 // The next of the short steps' fixed places after t: every ray has them where steps of REFINE * (STEP_BASE + STEP_GROW * t) from the
 // eye would fall, whatever its jitter, so that neighbouring pixels look for a cloud's surface in the same places.
 float next_place(float t) {
+    const float even = (STEP_LONG - STEP_BASE) / STEP_GROW; // from here on they are all as long
+    if (t >= even) {
+        return even + (floor((t - even) / (STEP_LONG * REFINE) + 0.01) + 1.0) * (STEP_LONG * REFINE);
+    }
     float k = floor(log(1.0 + t * (STEP_GROW / STEP_BASE)) / (STEP_GROW * REFINE) + 0.01) + 1.0;
-    return (exp(k * STEP_GROW * REFINE) - 1.0) * (STEP_BASE / STEP_GROW);
+    return min((exp(k * STEP_GROW * REFINE) - 1.0) * (STEP_BASE / STEP_GROW), even);
 }
 
 // The stretch of the ray, from the eye on, that lies between the base and the top and short of T_MAX (empty unless x < y).
@@ -290,8 +294,8 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
             if (t >= t_end) {
                 break;
             }
-            float dt = STEP_BASE + STEP_GROW * t;
-            float next = !fine ? t + min(dt, STEP_LONG) : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.0) : // (short at the skin: a thin rim is not stepped over)
+            float dt = min(STEP_BASE + STEP_GROW * t, STEP_LONG);
+            float next = !fine ? t + dt : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.0) : // (short at the skin: a thin rim is not stepped over)
                 next_place(t);
             float seg = min(next, t_end) - t;
             float at = t + seg * (fine ? 0.5 : jitter);
@@ -303,7 +307,7 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
             float fold = 0.62 + 0.38 * smoothstep(0.25, 0.75, g_crease);
             if (g_clear) {
                 // nothing for some way round: step over it
-                seg = max(min(dt, STEP_LONG), CLEAR_REACH / horiz);
+                seg = max(dt, CLEAR_REACH / horiz);
                 fine = false;
                 inside = false;
             } else if (d > 0.0 || g_near) {
@@ -311,7 +315,8 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                     fine = true;
                     empty = 0;
                     inside = false;
-                    t = max(at - dt, done);
+                    t = max(at - dt, 0.0);
+                    t = max(next_place(max(t - 1.5 * REFINE * dt, 0.0)), done); // (on one of the fixed places: from a jittered one the first look differs from pixel to pixel)
                     air = t;
                     continue;
                 }
