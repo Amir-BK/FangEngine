@@ -10,8 +10,9 @@ from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.areas.crate.proofs.Lists use each_bytes-short
 from Rattle.areas.specs use
     all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed_as,
-    house_bytes, house_fits, kept_bytes, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, sum_from, sum_of
-from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+    house_bytes, house_fits, kept_bytes, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, second_bytes, sum_from, sum_of,
+    thing_bytes, thing_fits
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
 from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
 from Rattle.wire.specs use text_bytes
 
@@ -61,22 +62,29 @@ pub body-front : (s : Save) (rest : List ℕ) → body_bytes s ++ rest ≡ littl
 body-front s rest = grind (append_assoc)
 
 -- The same for what format 2 has behind the body of format 1.
-abbrev pub kept_houses : Kept → List ℕ
-kept_houses k = little_endian 2 (length k.houses) ++ each_bytes house_bytes k.houses
+abbrev pub second_houses : Kept → List ℕ → List ℕ
+second_houses k rest = little_endian 2 (length k.houses) ++ (each_bytes house_bytes k.houses ++ rest)
 
-abbrev pub kept_bags : Kept → List ℕ
-kept_bags k = little_endian 2 (length k.bags) ++ (each_bytes bagged_bytes k.bags ++ kept_houses k)
+abbrev pub second_bags : Kept → List ℕ → List ℕ
+second_bags k rest = little_endian 2 (length k.bags) ++ (each_bytes bagged_bytes k.bags ++ second_houses k rest)
 
-abbrev pub kept_rules : Kept → List ℕ
-kept_rules k = little_endian 4 k.rules ++ kept_bags k
+abbrev pub second_rules : Kept → List ℕ → List ℕ
+second_rules k rest = little_endian 4 k.rules ++ second_bags k rest
 
-abbrev pub kept_secret : Kept → List ℕ
-kept_secret k = text_bytes k.secret ++ kept_rules k
+abbrev pub second_secret : Kept → List ℕ → List ℕ
+second_secret k rest = text_bytes k.secret ++ second_rules k rest
 
-pub kept-front : (k : Kept) → kept_bytes k ≡ body_bytes k.save ++ kept_secret k
+pub second-front : (k : Kept) (rest : List ℕ) → second_bytes k ++ rest ≡ body_bytes k.save ++ second_secret k rest
+second-front k rest = grind (append_assoc)
+
+-- And for what format 3 has behind that.
+abbrev pub kept_things : Kept → List ℕ
+kept_things k = little_endian 2 (length k.things) ++ each_bytes thing_bytes k.things
+
+pub kept-front : (k : Kept) → kept_bytes k ≡ second_bytes k ++ kept_things k
 kept-front k = grind (append_assoc)
 
--- How long a file of format 2 gets at most: far less than the four bytes of its length can say.
+-- How long a file of format 3 gets at most: far less than the four bytes of its length can say.
 
 pub pocket-short : (p : Pocket) → saved_pocket_fits p → length (saved_pocket_bytes p) ≤ 3
 pocket-short p _ = omega
@@ -103,10 +111,20 @@ body-size s word given many folk shut doors =
   let those : length (each_bytes door_bytes s.doors) ≤ 34 * length s.doors = each_bytes-short door_bytes door_fits 34 door-short s.doors doors in
   grind (lengths, word, given, many, shut, them, those)
 
-pub kept-short : (k : Kept) → length (body_bytes k.save) ≤ 12000000 → length k.secret ≤ 32 → length k.bags ≤ 65535 → all_of bagged_fits k.bags →
-  length k.houses ≤ 65535 → all_of house_fits k.houses → length (kept_bytes k) < 4294967296
-kept-short k save secret many bags touched houses =
+pub thing-short : (t : Thing) → thing_fits t → length (thing_bytes t) ≤ 31
+thing-short t _ = omega
+
+pub second-short : (k : Kept) → length (body_bytes k.save) ≤ 12000000 → length k.secret ≤ 32 → length k.bags ≤ 65535 → all_of bagged_fits k.bags →
+  length k.houses ≤ 65535 → all_of house_fits k.houses → length (second_bytes k) ≤ 700000000
+second-short k save secret many bags touched houses =
   let them : length (each_bytes bagged_bytes k.bags) ≤ 63 * length k.bags = each_bytes-short bagged_bytes bagged_fits 63 bagged-short k.bags bags in
   let those : length (each_bytes house_bytes k.houses) ≤ 10274 * length k.houses =
     each_bytes-short house_bytes house_fits 10274 house-short k.houses houses in
   grind (lengths, save, secret, many, touched, them, those)
+
+pub kept-short : (k : Kept) → length (second_bytes k) ≤ 700000000 → length k.things ≤ 65535 → all_of thing_fits k.things →
+  length (kept_bytes k) < 4294967296
+kept-short k second many things =
+  let them : length (each_bytes thing_bytes k.things) ≤ 31 * length k.things =
+    each_bytes-short thing_bytes thing_fits 31 thing-short k.things things in
+  grind (lengths, second, many, them)

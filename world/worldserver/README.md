@@ -124,14 +124,14 @@ the player of the bag. Two who reach for the same thing get it once: the claim i
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, clothes, place), what each has in the bag, the doors and houses that somebody has touched, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, clothes, place), what each has in the bag, the doors and houses that somebody has touched, the secret of the houses, what lies on the ground, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
 - **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors and houses are left out, and the file is put aside with that world's stamp in its name.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
-- A save of the version before, without bags and houses, is read as one with empty bags.
+- The file is of format 3. One of format 2, without the things on the ground, is read as one with nothing lying there; one of format 1 has no bags or houses either, and is read as one with empty bags.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.
 

@@ -593,7 +593,7 @@ impl Island {
             }
         }
         let save = Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors };
-        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses }
+        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things: Vec::new() }
     }
 
     /// One step of the island. Returns the numbers of those who are gone from it now.
