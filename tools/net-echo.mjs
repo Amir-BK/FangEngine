@@ -171,14 +171,26 @@ if (tunnel) {
   // a few lines wait at the relay; the one that a client is put on is replaced
   const dial = () => {
     const s = net.connect({ port: tunnel, host: '127.0.0.1' });
-    let used = false;
+    let greeted = false, used = false;
+    const silent = setTimeout(() => s.destroy(), 2000);
     s.on('error', () => {});
-    s.on('close', () => used || setTimeout(dial, 100));
-    s.once('data', (first) => {
-      used = true;
-      dial();
-      serve(s, first);
+    s.on('close', () => {
+      clearTimeout(silent);
+      if (!used) setTimeout(dial, 100);
     });
+    const take = (data) => {
+      if (!greeted) {
+        greeted = true;
+        clearTimeout(silent);
+        data = data.subarray(1); // the relay's "+"
+        if (!data.length) return;
+      }
+      used = true;
+      s.off('data', take);
+      dial();
+      serve(s, data);
+    };
+    s.on('data', take);
   };
   for (let i = 0; i < 4; i++) dial();
 } else {

@@ -1,8 +1,9 @@
 # Lets the probes of tools/check-net.sh in WSL reach net-echo.mjs on Windows, whose firewall lets nothing in from the distro: the server
-# dials in (Windows to WSL goes through 127.0.0.1) and waits, and every client is joined to one of those lines.
+# dials in (Windows to WSL goes through 127.0.0.1) and waits, and every client is joined to one of those lines. A line is greeted with a
+# "+" when it gets here, so that the server drops one that was opened and leads nowhere.
 # Usage (in WSL): python3 -B tools/net-relay.py      prints "FRONT n BACK m DEAD k" (clients go to n, the server dials m, k has nobody),
 # and ends when the server's lines are all gone, or after two minutes.
-import selectors, socket, sys, time
+import random, selectors, socket, sys, time
 
 ROOM = 65536  # held for one direction: a side that does not read stops the other
 
@@ -12,9 +13,15 @@ class Line:
         self.s, self.peer, self.out, self.done, self.shut = s, None, bytearray(), False, False
 
 
+# a free port below those that either system hands out by itself: Windows must not have another listener on the number
 def listen():
     s = socket.socket()
-    s.bind(("127.0.0.1", 0))
+    while True:
+        try:
+            s.bind(("127.0.0.1", random.randrange(20000, 32000)))
+            break
+        except OSError:
+            pass
     s.listen(64)
     s.setblocking(False)
     return s
@@ -82,7 +89,9 @@ def main():
                 line = Line(s)
                 lines.add(line)
                 (waiting if key.data == "front" else idle).append(line)
-                served = served or key.data == "back"
+                if key.data == "back":
+                    served = True
+                    s.send(b"+")
                 continue
             line = key.data
             if line not in lines:

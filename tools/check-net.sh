@@ -7,7 +7,8 @@
 #   bash tools/check-net.sh --no-build   check the programs already in build/net/
 # Git Bash on Windows (node; the compilers are in the WSL distro `rattle`). The server runs on Windows, whose firewall lets nothing in
 # from the distro, so the two Linux programs reach it through tools/net-relay.py, which it dials into. Not checked: wss, for there is no
-# certificate here; the browser itself (node's WebSocket stands in).
+# certificate here; the browser itself (node's WebSocket stands in); that a drop on Windows ends a line that is still opening (it ends by
+# WinHTTP's own time limit, or here with the program).
 [ "${1:-}" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -99,12 +100,10 @@ run() {
 verdict() { if [ "$1" = 0 ]; then echo "PASS $2"; else echo "FAIL $2"; status=1; fi; }
 seen() { grep -c "^SEEN $1" "$log" 2> /dev/null; }
 
-pids=""
-for b in $BUILDS; do run $b & pids="$pids $b:$!"; done
+# one after another: side by side they hold each other up, and the probe measures how long its calls take
 status=0
-for p in $pids; do
-  b=${p%:*}
-  wait "${p#*:}"
+for b in $BUILDS; do
+  run $b
   code=$?
   echo "---- $b"
   tr -d '\r' < "$O/$b.txt" | grep -v '^ALL PASS'

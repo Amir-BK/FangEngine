@@ -19,7 +19,7 @@ const HAS_WSS: bool = false;
 const SLOWEST: Duration = Duration::from_millis(20);
 const PATIENCE: Duration = Duration::from_secs(10); // for one case
 const SIZES: [usize; 6] = [0, 1, 125, 126, 65535, 65536];
-const CASES: [&str; 15] = [
+const CASES: [&str; 16] = [
     "urls that are none are refused",
     "messages of 0 to 65536 bytes there and back",
     "a thousand small ones, in order",
@@ -34,6 +34,7 @@ const CASES: [&str; 15] = [
     "a text message",
     "more than 4 MB unread",
     "more than 1 MB unsent",
+    "dropped while a send is stuck",
     "dropped while opening, and while open",
 ];
 
@@ -66,6 +67,7 @@ struct Probe {
     failed: u32,
     worst: Duration,
     worst_call: &'static str,
+    worst_case: usize,
 }
 
 // None: not through yet
@@ -89,6 +91,7 @@ impl Probe {
             failed: 0,
             worst: Duration::from_secs(0),
             worst_call: "none",
+            worst_case: 0,
         }
     }
 
@@ -98,6 +101,7 @@ impl Probe {
         if t > self.worst {
             self.worst = t;
             self.worst_call = call;
+            self.worst_case = self.case.min(CASES.len() - 1);
         }
     }
 
@@ -359,6 +363,23 @@ impl Probe {
                 }
                 Ok(None)
             }
+            14 => {
+                if !self.ready("/deaf")? {
+                    return Ok(None);
+                }
+                // queued until half of what may wait does not leave any more: then dropped, still open
+                if self.unsent() < 512 * 1024 {
+                    if !self.send(&pattern(65536)) {
+                        return Err(format!("not taken: {}", self.why()));
+                    }
+                    self.count += 1;
+                    self.mark = Instant::now();
+                } else if self.mark.elapsed() > Duration::from_millis(200) {
+                    self.close();
+                    return Ok(Some(()));
+                }
+                Ok(None)
+            }
             _ => {
                 match self.phase {
                     // dropped at once, before anything has happened
@@ -437,11 +458,12 @@ impl Probe {
             return None;
         }
         let ms = self.worst.as_micros() as f64 / 1000.0;
+        let during = CASES[self.worst_case];
         if self.worst > SLOWEST {
-            println!("FAIL no call took longer than 20 ms: {} took {:.1} ms", self.worst_call, ms);
+            println!("FAIL no call took longer than 20 ms: {} took {:.1} ms ({})", self.worst_call, ms, during);
             self.failed += 1;
         } else {
-            println!("PASS no call took longer than 20 ms (the longest: {}, {:.1} ms)", self.worst_call, ms);
+            println!("PASS no call took longer than 20 ms (the longest: {}, {:.1} ms, {})", self.worst_call, ms, during);
         }
         println!("{}", if self.failed == 0 { "ALL PASS" } else { "FAILED" });
         Some(if self.failed == 0 { 0 } else { 1 })
