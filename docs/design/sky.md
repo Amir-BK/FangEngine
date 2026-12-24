@@ -36,12 +36,18 @@ the start (0 new, 0.5 full).
 
 ## What it costs
 
-1920x1080, a still camera on a GPU that other agents shared (wall-clock; differences under about 15% are noise):
+A still camera, `FANG_TIME=16`, the best of one to four usable runs each. Other agents' builds and flights shared the machine and single runs went up
+to twice as high, so these are a rough guide: measure again on a quiet machine before relying on a difference under 1 ms.
 
-| View | No clouds | Clouds before | Clouds now |
-|---|---|---|---|
-| Below the layer, clouds to the horizon | 9.4 ms (on a quieter machine) | 11.6 ms | 11.7 ms |
-| Inside the layer | 8.3 ms | 9.9 ms | 10.5 ms |
+| View | Frame | No clouds | Clouds before | Clouds now |
+|---|---|---|---|---|
+| Below the layer | 1280x720, both full size | 10.4 ms | 12.3 ms | 11.6 ms |
+| Inside the layer | 1280x720, both full size | 9.0 ms | 11.2 ms | 12.1 ms |
+| Below the layer | 1920x1080 as it comes: before full size, now half | 9.4 ms | 9.9 ms | 11.7 ms |
+| Inside the layer | 1920x1080 as it comes: before full size, now half | 8.3 ms | 9.9 ms | 10.5 ms |
+
+So a ray through the clouds costs more than it did (more steps to the sun, shorter steps far away), up to about half as much again inside them. If that is
+too much, `STEP_LONG` and `LIGHT_STEPS` in the half-size variant (`LOW`) are the first things to relax; `STEP_LONG` of 60 brings back holes in small far clouds.
 
 Of the open sky, 0.003% of the pixels flicker by more than 4 of 255 from frame to frame on the take-off run; before, 0.18%.
 Frames of more than 1280x720 pixels now march at half size (before: more than 2560x1440). The night sky is a few lookups a pixel of open sky.
@@ -57,6 +63,7 @@ Found by breaking them; each showed as a torn or stepped rim:
 
 ## Limits
 
-- No last frame to average with: at half size a cloud's rim is as soft as at half the resolution.
+- No last frame to average with: at half size a cloud's rim is as soft as at half the resolution, and a
+  low sun's rim shows faint lines when looked at closely.
 - The two sheets are flat: they cast no shadow on the ground or on the heaps, and an aeroplane goes through them in a moment.
 - The stars are a picture, not an almanac: 64 bright ones in their real places, turning about the pole; no planets.
