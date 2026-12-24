@@ -35,6 +35,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
 | `carcheck` `walkcheck` | driving; walking through houses |
+| `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
 | `namecheck` | the names of towns and their signs, the same from both compilers |
