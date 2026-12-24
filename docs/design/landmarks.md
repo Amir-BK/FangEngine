@@ -155,16 +155,19 @@ A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±13
 
 ## The ferry
 
-- **The landings** (`landing.rs`), alike and mirrored in wear: the road from the gate runs straight down the yard onto the ramp (`places::FERRY_DECKS[0]`), 260 to each side. Lanes painted for waiting cars, two of them
-  still waiting, a barrier that is up on one side and down and broken on the other, ПАРОМ over the road, a board with the times, dolphins (bundles of piles) beside the ramp's end.
-- **The terminal** (`terminal.rs`): a low hall with a glass front to the water, a ticket window, rows of seats, luggage that was left, a kiosk, lavatories.
-- **The ferry:** a third kind of boat (`boatmodel.rs`), 18 by 6.5 m, an open deck with a ramp at each end and a wheelhouse to one side over it. She lies at the ramp on the main island. F takes the wheel, as with every boat. She is slower
-  than a motor boat and turns like a barn; a crossing takes six to eight minutes, and one sees the islet grow. Her engine is a low patch of the motor. One steers her into the ramp and walks off.
-  Whoever stands on her deck while she lies there stands on it.
-- **Later:** the car aboard. The deck is made for it (three metres between the rails), no more.
+- **The landings** (`landing.rs`), alike, the wear the other way round across: the road from the gate runs straight down the yard onto the ramp (`places::FERRY_DECKS[0]`), 260 to each side. Lanes painted for
+  waiting cars, two real ones still waiting in the left lane (`parkedcars.rs`; one can take them), a barrier that is up on one side and down and broken on the other, ПАРОМ over the road, a board with the
+  times, benches and left luggage on the walkway, dolphins (bundles of piles) on the ramp's side away from the walkway.
+- **The terminal** (`terminal.rs`): a low hall with windows round its end to the water, rows of seats, luggage that was left, front and back doors; off the hall a ticket office, a lavatory and the kiosk's
+  store, each with its own supplies.
+- **The ferry:** a third kind of boat (`boatmodel.rs`, `FERRY`), 18 by 6.5 m, ПАРОМ-2, an open deck with a short ramp at each end and a wheelhouse to one side over it that one can walk into. She lies with her
+  bow at the end of the main island's ramp, beside the walkway. F takes the wheel from the ramp or the walkway. She is slower than a motor boat and turns like a barn; a crossing takes five to twelve minutes.
+  Her engine is a preset of its own (`sounds/motor.presets`). Whoever stands on her deck while she lies there stands on it (`World::rafts`).
+- **Left out:** the car aboard (the deck is made for it, no more); ferry and boats in online sessions (there are none yet); walking on her while she is under way.
 
 ## Checks
 
 - `tools/check-roads.sh`: on nine seeds all five are there, and a road comes to every gate.
 - `tools/check-civic.sh` has the sixteen houses on every seed: level, dry, clear of roads and lots, a way in, rooms and supplies; alone and fast: `build/civiccheck-rustc places SEED`.
+- `survivalcheck ferry`: one steps aboard, the rails hold, F takes the wheel, and she is steered to the islet and home on two seeds.
 - `survivalcheck places`: nothing grows there, one walks dry to the end of every floor, is not held back by the sea, does not get up from the water, and a boat floats beside.

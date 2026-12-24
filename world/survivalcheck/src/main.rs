@@ -7,6 +7,7 @@ mod director;
 mod boats;
 mod doors;
 mod edits;
+mod ferry;
 mod fight;
 mod foes;
 mod harness;
@@ -75,6 +76,7 @@ fn main() {
     }
     if part("swim") { swim::run(&mut c); }
     if part("places") { places::run(&mut c); }
+    if part("ferry") { ferry::run(&mut c); }
     if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");

@@ -8,7 +8,7 @@ use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
 use survival::weapon;
 
-use crate::boatmodel::MOTOR;
+use crate::boatmodel::ROW;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::sounding::ground;
@@ -691,7 +691,7 @@ impl Once {
             },
             None => return,
         };
-        if d.kind == MOTOR || d.state.strokes == self.strokes {
+        if d.kind != ROW || d.state.strokes == self.strokes {
             return;
         }
         self.strokes = d.state.strokes;
