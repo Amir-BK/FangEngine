@@ -1,5 +1,6 @@
-// Looks at a server from outside, for a list of them: who is there, may one come in, and how far away is it. A line of its own, asked again and again as
-// long as somebody looks at the list; dropping the probe never waits (fangnet), also while the line still opens.
+// Looks at a server from outside, for a list of them: who is there, may one come in, and how far away is it. Asked again and again as long as somebody
+// looks at the list, each time on a line of its own that is dropped at the answer: the server lets go of a line that has said no hello within some
+// seconds, and it need not hold idle ones for lists. Dropping the probe hardly waits (fangnet), also while the line still opens.
 
 use fangnet::{Socket, State};
 use std::time::Instant;
@@ -8,9 +9,15 @@ use wire_rs::tell::{self, Tell};
 
 use crate::PROTOCOL;
 
-const EVERY: f32 = 3.0; // seconds from an answer to the next question
+const EVERY: f32 = 5.0; // seconds from an answer to the next question
 const AGAIN: f32 = 6.0; // ... and from a failure to the next try
 const PATIENCE: f32 = 8.0; // seconds without an answer: nobody is there
+const MISSES: u32 = 2; // failures in a row that it takes to unsay an answer: one lost line says nothing
+
+// Whether this is an address that a line can be opened to.
+pub fn is_address(url: &str) -> bool {
+    fangnet::is_url(url)
+}
 
 // What hangs outside a server
 #[derive(Clone, PartialEq)]
@@ -36,7 +43,7 @@ pub struct Probe {
     pub found: Found,
     socket: Option<Socket>,
     asked: Option<Instant>,
-    heard: bool, // on this line
+    misses: u32, // failures since the last answer
     delays: Vec<f32>,
     pause: f32, // seconds until something is to be done
     waits: f32, // seconds that the line has been waited for, or the answer
@@ -44,18 +51,23 @@ pub struct Probe {
 
 impl Probe {
     pub fn new(url: &str) -> Probe {
-        Probe { url: url.to_string(), found: Found::Looking, socket: None, asked: None, heard: false, delays: Vec::new(), pause: 0.0, waits: 0.0 }
+        Probe { url: url.to_string(), found: Found::Looking, socket: None, asked: None, misses: 0, delays: Vec::new(), pause: 0.0, waits: 0.0 }
     }
 
     fn fail(&mut self, why: String) {
-        // (a line that opened, and closed at the question)
-        self.found = if self.asked.is_some() && !self.heard { Found::Other } else { Found::Nobody(why) };
+        let answered = matches!(self.found, Found::There(_));
+        let asked = self.asked.is_some();
         self.socket = None;
         self.asked = None;
-        self.heard = false;
-        self.delays.clear();
         self.pause = AGAIN;
         self.waits = 0.0;
+        self.misses += 1;
+        if answered && self.misses < MISSES {
+            return;
+        }
+        // (one that never answered, and closes at the question: somebody is there who does not know it)
+        self.found = if asked && !answered { Found::Other } else { Found::Nobody(why) };
+        self.delays.clear();
     }
 
     // Once a frame.
@@ -72,6 +84,7 @@ impl Probe {
             self.waits = 0.0;
         }
         let mut why = None;
+        let mut answered = false;
         if let Some(s) = self.socket.as_mut() {
             let state = s.state();
             while let Some(m) = s.next() {
@@ -81,10 +94,11 @@ impl Probe {
                 };
                 match tell::read(&m) {
                     Some(Tell::Here { protocol, players, most, options, title, .. }) => {
-                        self.heard = true;
+                        answered = true;
                         self.asked = None;
                         self.pause = EVERY;
                         self.waits = 0.0;
+                        self.misses = 0;
                         if self.delays.len() >= 5 {
                             self.delays.remove(0);
                         }
@@ -94,8 +108,13 @@ impl Probe {
                     }
                     _ => why = Some(String::from("it says something else")),
                 }
+                if answered {
+                    break;
+                }
             }
-            if state == State::Closed && why.is_none() {
+            if answered {
+                why = None;
+            } else if state == State::Closed && why.is_none() {
                 why = Some(s.why());
             } else if state == State::Open && self.asked.is_none() && self.pause <= 0.0 {
                 s.send(&ask::write(&Ask::Who));
@@ -107,7 +126,9 @@ impl Probe {
                 }
             }
         }
-        if let Some(w) = why {
+        if answered {
+            self.socket = None;
+        } else if let Some(w) = why {
             self.fail(w);
         }
     }

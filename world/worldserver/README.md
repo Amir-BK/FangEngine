@@ -12,8 +12,8 @@ bash tools/check-container.sh                 # the container of Dockerfile, wit
 build/worldserver --listen 127.0.0.1:3020 --word sesame
 ```
 
-The game joins with the launcher's mode "Online" (your name, the invitation word, `ws://127.0.0.1:3020/`), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
-in a browser asks for the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
+The game joins with the launcher's mode "Online" (your name, then "Choose a server": a list, the server's password, "Join"), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
+in a browser lists the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
 
 | Crate | What it is | What is proved, for every input |
 |---|---|---|
@@ -29,6 +29,26 @@ in a browser asks for the server at `ws` beside itself (`wss://.../FangSurvival/
 **Not proved:** that `gate` follows the WebSocket standard, and that the hashes are right. For those there are checks against Node's client, the standard's own example, and Python's hashes and frames.
 
 **An unproved build of these crates is not safe**, since plain Rattle checks no index at run time. So `tools/build-server.sh` has no such option, and it stops when a crate's Bazel file asks for one.
+
+## The console
+
+`console.html` is one file for the server's owner, on a PC or a phone: how the server is, who is on it and where, a message to everybody, the password, sending a player off, a restart and the log. It
+needs nothing else: open it from the disk, or let any web server hand it out. It speaks to the server over the server's own WebSocket (message 5).
+
+There is a console only if the server was given the hash of a secret. Make a long random secret, keep it, and give the server its SHA-256:
+
+```
+secret=$(openssl rand -base64 30)
+echo "$secret"                                                   # for the console; keep it somewhere safe
+printf %s "$secret" | openssl dgst -sha256 -r | cut -c1-64       # for the server
+build/worldserver --listen 127.0.0.1:3020 --word sesame --keeper HASH
+```
+
+Then open the page, type the server's address and the secret, and press "Open". The address is filled in from `?server=` in the page's own address, else it is `ws` beside the page
+(`/FangSurvival/ws`) or `ws://127.0.0.1:3020/`. A page that came over https can only use `wss://`. "Remember on this device" keeps address and secret in the browser; leave it off on a computer that
+others use. A restart needs something that starts the server again (Docker's restart policy), and the server knows none of its players afterwards.
+
+`node tools/check-console.mjs` checks the page against the server.
 
 ## Messages
 

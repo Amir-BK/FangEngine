@@ -1,5 +1,6 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
-// launcher with real key presses (mode, name, invitation word), the second by its address, and both walk into one house, steered by key and mouse
+// launcher with real key presses (mode, name, the server of the list, its
+// password), the second by its address, and both walk into one house, steered by key and mouse
 // along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. Then a page loaded again and an exe
 // started again are the same players, and when the server is started again the pages find back to it by themselves.
 // Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
@@ -11,7 +12,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 7).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -124,22 +125,26 @@ try {
     await sleep(150);
     return ann.log.some((l) => l.includes('Game Mode -> Online'));
   });
-  for (const word of ['ann', WORD]) {
-    await press('ArrowDown');
-    await press('Enter');
-    await type(word);
-    await press('Enter');
-    await sleep(150);
-  }
-  const launcher = await ann.send('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(`${OUT}/launcher.png`, Buffer.from(launcher.data, 'base64'));
+  // the name; then the page of servers: the one the page knows is found, chosen, and its password typed
+  await press('ArrowDown');
+  await press('Enter');
+  await type('ann');
+  await press('Enter');
+  await sleep(150);
   for (let i = 0; i < 4; i++) await press('ArrowDown');
   await press('Enter');
+  await until('the server in the list', 20, () => ann.log.some((l) => l.includes('menu: server 0 there Check 0/32')));
+  await press('Enter');
+  await type(WORD);
+  await sleep(300);
+  const launcher = await ann.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(`${OUT}/launcher.png`, Buffer.from(launcher.data, 'base64'));
+  await press('Enter'); // and in
   const a0 = await until('the first player', Number(process.env.WAIT || 60), () => {
     const s = last(ann.log);
     return s?.stage === 'here' && s;
   });
-  check('through the launcher, name and word typed, onto the island', true);
+  check('through the launcher, name typed, the server chosen and its password typed, onto the island', true);
 
   // ---- the second by its address, the third in the Windows exe
   await bob.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=Bob&FANG_WORD=${WORD}&${query}`);

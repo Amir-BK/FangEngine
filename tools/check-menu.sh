@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the Vulkan launcher, in-game settings menu, settings persistence, env override precedence and what a save writes headlessly (no visible window).
 # Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-menu.sh [BINARY]     BINARY: build/worldvk-rustc (default) or build/worldvk
-#   first: bash tools/wsl.sh tools/build-vk-rustc.sh (or build-vk.sh)
+#   first: bash tools/wsl.sh tools/build-vk-rustc.sh (or build-vk.sh), and bash tools/wsl.sh tools/build-server.sh for the cases with a server
 [ "$1" = "--help" ] && { sed -n '2,4p' "$0"; exit 0; }
 set -u
 cd "$(dirname "$0")/.."
@@ -23,14 +23,74 @@ fail() { echo "FAIL  $1"; rc=1; }
 # Key mask bits (fang::host)
 RIGHT=2; LEFT=1; UP=4; DOWN=8; TAB=33554432; ENTER=64; ESC=32768
 
-# Case 5: playing with others: the name and the word are typed (one character a frame), kept in a file of their own beside the settings and in no
-# line of the log; without a server the game says so and goes on
-O5="$D/online"; mkdir -p "$O5"; printf 'mode=online\nresolution=320x200\nfar=0\n' > "$O5/settings.txt"
-# rows: 0 Mode, 1 Your Name, 2 Invitation Word, 3 Server, 4 Resolution, 5 Display, 6 Volume, 7 Launch
-SCRIPT5="[[3,0],[2,$DOWN],[2,0],[2,$ENTER],[12,0],[1,$DOWN],[1,0],[1,$ENTER],[9,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
-FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=1 FANG_SETTINGS="$O5/settings.txt" FANG_VK_SCRIPT="$SCRIPT5" FANG_MENU_TYPE="        bob miller|     sesame|" FANG_VK_FRAMES=60 \
-  timeout 60 "$BIN" --launcher > "$D/case5.log" 2>&1 &
-online=$!
+# Cases 5: playing with others. The launcher's script and what is typed (one character a frame, from the first) are put together here: k KEY is
+# a key pressed, idle N lets frames go by, typed TEXT types into the row that the key just before has opened.
+begin() { S="[[3,0]"; T=""; at=3; before=0; }
+k() { before=$at; S="$S,[2,$1],[4,0]"; at=$((at + 6)); }
+idle() { S="$S,[$1,0]"; at=$((at + $1)); }
+typed() {
+  while [ ${#T} -le $before ]; do T="$T "; done
+  T="$T$1"
+  [ ${#T} -lt $at ] || idle $((${#T} - at + 2))
+}
+# online NAME DIR [VAR=value ...]: the launcher with the script and the text so far
+online() {
+  local name=$1 dir=$2
+  shift 2
+  env FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=2 FANG_SETTINGS="$dir/settings.txt" FANG_VK_SCRIPT="$S]" FANG_MENU_TYPE="$T" "$@" \
+    timeout ${LIMIT:-90} "$BIN" --launcher > "$D/$name.log" 2>&1
+}
+online_dir() {
+  mkdir -p "$1"
+  printf 'mode=online\nresolution=320x200\nfar=0\n' > "$1/settings.txt"
+}
+# rows of the launcher: 0 Mode, 1 Your Name, 2 Resolution, 3 Display, 4 Volume, 5 Choose a server, 6 Quit
+# rows of the page of servers: the servers, Password, Join, Add a Server, Back
+to_servers() { k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; }
+
+# a server of this checkout, for the cases that need one
+PORT=$((20000 + RANDOM % 20000))
+server=""
+if [ -x "$P/build/worldserver" ]; then
+  "$P/build/worldserver" --listen "127.0.0.1:$PORT" --word sesame --title Check --steps 3600 > "$D/server.log" 2>&1 &
+  server=$!
+  trap 'kill $server 2>/dev/null' EXIT
+  for i in $(seq 100); do grep -q "worldserver: protocol" "$D/server.log" && break; sleep 0.1; done
+else
+  fail "online: build/worldserver not found; build it with bash tools/wsl.sh tools/build-server.sh"
+fi
+
+# Case 5a: the name is typed, the server of fang-servers.txt is found, chosen and its password typed, and the game gets in. Both are kept in a file
+# of their own beside the settings, and are in no line of the log. The second server of the list is nobody.
+O5="$D/online"; online_dir "$O5"
+printf '# servers\nws://127.0.0.1:%s/   # this one\nnot an address\nws://127.0.0.1:1/\n' "$PORT" > "$O5/fang-servers.txt"
+begin; k $DOWN; k $ENTER; typed "bob miller|"; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; idle 2000; k $ENTER; typed "sesame|"
+LIMIT=90 online case5 "$O5" FANG_VK_FRAMES=1000000 FANG_VK_SECONDS=20 &
+joins=$!
+
+# Case 5b: the page stays open for 25 s, longer than the server keeps a line without a hello: the server is found once and stays found
+O5b="$D/stays"; online_dir "$O5b"; cp "$O5/fang-servers.txt" "$O5b/"
+begin; to_servers
+LIMIT=27 online case5b "$O5b" &
+stays=$!
+
+# Case 5c: nobody there: JOIN says so and starts nothing. An address that is none is not added; one that is, is, and is kept
+O5c="$D/nobody"; online_dir "$O5c"; printf 'ws://127.0.0.1:1/\n' > "$O5c/fang-servers.txt"
+begin; to_servers; idle 1000; k $DOWN; k $DOWN; k $ENTER; k $DOWN; k $ENTER; typed "nonsense|"; k $ENTER
+# (the row still holds what was not added: eight backspaces)
+typed $'\b\b\b\b\b\b\b\bws://127.0.0.1:2/|'; idle 5; k $ESC; k $ESC
+online case5c "$O5c" FANG_VK_FRAMES=1000000
+c5c=$?
+cp "$O5c/fang-online.txt" "$O5c/added.txt" 2>/dev/null
+# 5d: in the next run the added one is the chosen row, and Backspace takes it off the list
+begin; to_servers; idle 20; before=$at; typed $'\b'; idle 5; k $ESC; k $ESC
+online case5d "$O5c" FANG_VK_FRAMES=1000000
+c5d=$?
+
+# Case 5e: without a server, a game that goes straight online runs and tries again
+O5e="$D/away"; online_dir "$O5e"
+env FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.1:1/ FANG_SETTINGS="$O5e/settings.txt" FANG_VK_FRAMES=60 \
+  timeout 60 "$BIN" --window > "$D/case5e.log" 2>&1
 
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
 # Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 TimePreset, 6 Launch, 7 Quit
@@ -221,19 +281,42 @@ else
   grep "worldvk: menu:" "$D/case4.log" || tail -n 10 "$D/case4.log"
 fi
 
-# Case 5, begun first
-wait $online
+# Cases 5a and 5b, begun first
+wait $joins
 c5=$?
 if [ $c5 -eq 0 ] && grep -q '^name=Bob Miller$' "$O5/fang-online.txt" && grep -q '^word=sesame$' "$O5/fang-online.txt" && ! grep -q "sesame\|Miller" "$O5/settings.txt" "$D/case5.log"; then
-  pass "online: name and word typed, kept apart from the settings"
+  pass "online: name and password typed, kept apart from the settings"
 else
   fail "online: typed rows (exit $c5); see $D/case5.log and $O5"
   grep "worldvk:" "$D/case5.log" | cut -c1-200 | tail -n 10
 fi
-if grep -q "worldvk: online: away who 0 .*could not connect" "$D/case5.log"; then
-  pass "online: without a server the game runs and tries again"
+logged case5 "menu: server 0 there Check 0/32" "online: the list has the server of fang-servers.txt, found"
+logged case5 "menu: server 1 nobody" "online: ... and the other one, where nobody is"
+logged case5 "worldvk: online: here " "online: chosen, password typed, in the game"
+wait $stays
+c5b=$?
+if [ $c5b -eq 124 ] && [ "$(grep -c 'menu: server 0 ' "$D/case5b.log")" = 1 ] && grep -q "menu: server 0 there Check " "$D/case5b.log"; then
+  pass "online: 25 s on the page of servers, and the server is found once and stays so"
 else
-  fail "online: without a server; see $D/case5.log"
+  fail "online: the found server did not stay found (exit $c5b); see $D/case5b.log"
+  grep "worldvk: menu:" "$D/case5b.log" | tail -n 10
 fi
+if [ $c5c -eq 0 ] && grep -q "not joined: Nobody answers" "$D/case5c.log" && ! grep -q "launched" "$D/case5c.log"; then
+  pass "online: nobody there: JOIN says so and starts nothing"
+else
+  fail "online: JOIN without a server (exit $c5c); see $D/case5c.log"
+fi
+logged case5c "not added: Not an address" "online: what is no address is not added"
+if grep -q '^added=ws://127.0.0.1:2/$' "$O5c/added.txt" && ! grep -q '^added=ws://127.0.0.1:1/$' "$O5c/added.txt"; then
+  pass "online: an added server is kept, the file's are not"
+else
+  fail "online: added server; see $D/case5c.log and $O5c"
+fi
+if [ $c5d -eq 0 ] && grep -q "removed server 1" "$D/case5d.log" && ! grep -q '^added=' "$O5c/fang-online.txt"; then
+  pass "online: Backspace takes an added server off the list"
+else
+  fail "online: removing (exit $c5d); see $D/case5d.log and $O5c"
+fi
+logged case5e "worldvk: online: away who 0 .*could not connect" "online: without a server the game runs and tries again"
 
 exit $rc
