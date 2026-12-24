@@ -65,7 +65,7 @@ fn table(c: &mut Check) {
         for i in 0..at.len() {
             match there(shot(w, ballistics::zeros(w)[0]), at[i], STILL) {
                 Some(p) => {
-                    // 0.0 - height, and a little added, so that none prints as -0.0
+                    // next to nothing is printed as 0.0, so that none shows as -0.0
                     let under = if p.height.abs() < 0.05 { 0.0 } else { 0.0 - p.height };
                     row.push_str(&format!("  {:.0} m {:.3} s {:.1} {:.2};", at[i], p.time, under, p.damage));
                     // past its zero it is under the line of sight
