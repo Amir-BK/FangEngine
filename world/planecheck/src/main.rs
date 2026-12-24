@@ -1,0 +1,390 @@
+// planecheck - no two faces that look different may lie in one plane: the depth test then picks one of them by rounding, and which one changes
+// with where the eye is (they flicker, or one spot of a road shows another surface from every side).
+//   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn: no such pair within GAP_PIECE
+//   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
+//              houses with their rooms. No such pair within GAP_ROAD, however the roads meet, but for sides that
+//              cross (BAND)
+// Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
+// Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
+// names (furniture, lattice, ...) check only those parts.
+use fang::batch::{Batch, MAT_INDOOR, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
+use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
+use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
+use worldlib::game::SEEDS;
+use worldlib::gfx::Pal;
+use worldlib::world::World;
+
+const GAP_PIECE: f64 = 0.04; // game units
+const GAP_ROAD: f64 = 0.10;
+// Faces that pass through each other (the falling sides of two loose roads) meet in a line that stays where it is. They may, where the band
+// along it in which they are within TIE is no wider than BAND; flatter than that they count like any others.
+const TIE: f64 = 0.045;
+const BAND: f64 = 8.0;
+const AREA_PIECE: f64 = 0.05; // square units that must overlap
+const AREA_ROAD: f64 = 4.0;
+const AREA_ROOM: f64 = 3.0; // (the knob of an open door may touch the leaf of another)
+
+struct Tri {
+    p: [[f64; 3]; 3], // x, height, y in game units
+    n: [f64; 3],
+    d: f64,
+    t: usize, // its number in the batch
+}
+
+// Two faces that share a plane over some area.
+struct Clash {
+    a: usize,
+    b: usize,
+    area: f64,
+    gap: f64,
+    at: [f64; 3],
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn tri_of(b: &Batch, t: usize) -> Option<Tri> {
+    let mut p = [[0.0f64; 3]; 3];
+    for k in 0..3 {
+        let v = b.positions[b.indices[t * 3 + k] as usize];
+        p[k] = [v.x as f64 * 100.0, v.y as f64 * 100.0, v.z as f64 * 100.0];
+    }
+    let u = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+    let v = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+    let c = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    let l = dot(c, c).sqrt();
+    if l < 1.0e-3 {
+        return None;
+    }
+    let n = [c[0] / l, c[1] / l, c[2] / l];
+    Some(Tri { p: p, n: n, d: dot(n, p[0]), t: t })
+}
+
+// Where two triangles lie over each other: the area, its middle, and how far apart they are there. They must face the same way.
+fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
+    // (roads bend with the ground: faces a little apart in slope still count, by their distance where they overlap)
+    if dot(a.n, b.n) < 0.9995 {
+        return None;
+    }
+    let m = if a.n[1].abs() > 0.6 { 1 } else if a.n[0].abs() > 0.6 { 0 } else { 2 };
+    let (i, j) = ((m + 1) % 3, (m + 2) % 3);
+    let mut poly: Vec<[f64; 2]> = a.p.iter().map(|q| [q[i], q[j]]).collect();
+    let q: Vec<[f64; 2]> = b.p.iter().map(|q| [q[i], q[j]]).collect();
+    let turn = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0]);
+    let s = if turn > 0.0 { 1.0 } else { -1.0 };
+    for e in 0..3 {
+        let (c, d) = (q[e], q[(e + 1) % 3]);
+        let side = |p: [f64; 2]| s * ((d[0] - c[0]) * (p[1] - c[1]) - (d[1] - c[1]) * (p[0] - c[0]));
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for k in 0..poly.len() {
+            let (v, w) = (poly[k], poly[(k + 1) % poly.len()]);
+            let (sv, sw) = (side(v), side(w));
+            if sv >= 0.0 {
+                out.push(v);
+            }
+            if (sv > 0.0 && sw < 0.0) || (sv < 0.0 && sw > 0.0) {
+                let t = sv / (sv - sw);
+                out.push([v[0] + (w[0] - v[0]) * t, v[1] + (w[1] - v[1]) * t]);
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return None;
+        }
+    }
+    // only where they are within the gap
+    let apart = |q: [f64; 2]| {
+        let mut at = [0.0; 3];
+        at[i] = q[0];
+        at[j] = q[1];
+        at[m] = (a.d - a.n[i] * q[0] - a.n[j] * q[1]) / a.n[m];
+        dot(b.n, at) - b.d
+    };
+    let across = (1.0 - dot(a.n, b.n) * dot(a.n, b.n)).max(0.0).sqrt();
+    if 2.0 * TIE <= across * BAND && poly.iter().any(|q| apart(*q) > 0.0) && poly.iter().any(|q| apart(*q) < 0.0) {
+        return None;
+    }
+    for s in [1.0, -1.0] {
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for k in 0..poly.len() {
+            let (v, w) = (poly[k], poly[(k + 1) % poly.len()]);
+            let (sv, sw) = (gap - s * apart(v), gap - s * apart(w));
+            if sv >= 0.0 {
+                out.push(v);
+            }
+            if (sv > 0.0 && sw < 0.0) || (sv < 0.0 && sw > 0.0) {
+                let t = sv / (sv - sw);
+                out.push([v[0] + (w[0] - v[0]) * t, v[1] + (w[1] - v[1]) * t]);
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return None;
+        }
+    }
+    let (mut area, mut cx, mut cy) = (0.0, 0.0, 0.0);
+    for k in 1..poly.len() - 1 {
+        let t = 0.5 * ((poly[k][0] - poly[0][0]) * (poly[k + 1][1] - poly[0][1]) - (poly[k][1] - poly[0][1]) * (poly[k + 1][0] - poly[0][0])).abs();
+        area += t;
+        cx += t * (poly[0][0] + poly[k][0] + poly[k + 1][0]) / 3.0;
+        cy += t * (poly[0][1] + poly[k][1] + poly[k + 1][1]) / 3.0;
+    }
+    if area < 1.0e-6 {
+        return None;
+    }
+    let mut at = [0.0; 3];
+    at[i] = cx / area;
+    at[j] = cy / area;
+    at[m] = (a.d - a.n[i] * at[i] - a.n[j] * at[j]) / a.n[m];
+    let gap = (dot(b.n, at) - b.d).abs();
+    Some((area / a.n[m].abs(), gap, at))
+}
+
+// The road data (or colour) of triangle t at a point: what the shader sees there.
+fn seen_at(b: &Batch, t: usize, at: [f64; 3]) -> [f64; 6] {
+    let i = [b.indices[t * 3] as usize, b.indices[t * 3 + 1] as usize, b.indices[t * 3 + 2] as usize];
+    let c = b.colors[t];
+    if i.iter().any(|&k| k >= b.smooth_colors.len() || k >= b.smooth_normals.len()) {
+        return [c.r as f64, c.g as f64, c.b as f64, 0.0, 0.0, 0.0];
+    }
+    // seen along the axis the triangle faces most (the face under a kerb is upright)
+    let n = b.normals[t];
+    let m = if n.y.abs() > 0.6 { 1 } else if n.x.abs() > 0.6 { 0 } else { 2 };
+    let (u, v) = ((m + 1) % 3, (m + 2) % 3);
+    let p: Vec<(f64, f64)> = i.iter().map(|&k| [b.positions[k].x as f64 * 100.0, b.positions[k].y as f64 * 100.0, b.positions[k].z as f64 * 100.0]).map(|q| (q[u], q[v])).collect();
+    let q = (at[u], at[v]);
+    let det = (p[1].0 - p[0].0) * (p[2].1 - p[0].1) - (p[1].1 - p[0].1) * (p[2].0 - p[0].0);
+    let w1 = ((q.0 - p[0].0) * (p[2].1 - p[0].1) - (q.1 - p[0].1) * (p[2].0 - p[0].0)) / det;
+    let w2 = ((p[1].0 - p[0].0) * (q.1 - p[0].1) - (p[1].1 - p[0].1) * (q.0 - p[0].0)) / det;
+    let w = [1.0 - w1 - w2, w1, w2];
+    let mut out = [0.0; 6];
+    for k in 0..3 {
+        let (c, n) = (b.smooth_colors[i[k]], b.smooth_normals[i[k]]);
+        let v = [c.r as f64, c.g as f64, c.b as f64, n.x as f64 * 127.0, n.y as f64 * 127.0, n.z as f64 * 127.0];
+        for q in 0..6 {
+            out[q] += v[q] * w[k];
+        }
+    }
+    out
+}
+
+fn alike(b: &Batch, s: usize, t: usize, at: [f64; 3]) -> bool {
+    if b.mats[s] != b.mats[t] {
+        return false;
+    }
+    let (p, q) = (seen_at(b, s, at), seen_at(b, t, at));
+    // steps of 255 (127 for the last three) that nobody sees; gravel is drawn from the place alone and only fades with its data
+    let step = if b.mats[s] == MAT_VERGE || b.mats[s] == MAT_KERB && b.normals[s].y.abs() < 0.5 { 8.0 } else { 3.0 };
+    (0..6).all(|k| (p[k] - q[k]).abs() < step)
+}
+
+// All pairs among the triangles that `take` lets in.
+fn clashes(b: &Batch, first: usize, gap: f64, least: f64, take: &dyn Fn(u8) -> bool) -> Vec<Clash> {
+    const CELL: f64 = 50.0;
+    let mut tris: Vec<Tri> = Vec::new();
+    for t in first..b.colors.len() {
+        if take(b.mats[t]) {
+            if let Some(v) = tri_of(b, t) {
+                tris.push(v);
+            }
+        }
+    }
+    let mut cells: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+    let span = |t: &Tri, k: usize| {
+        let lo = t.p[0][k].min(t.p[1][k]).min(t.p[2][k]);
+        let hi = t.p[0][k].max(t.p[1][k]).max(t.p[2][k]);
+        (((lo - 0.1) / CELL).floor() as i32, ((hi + 0.1) / CELL).floor() as i32)
+    };
+    for k in 0..tris.len() {
+        let (x0, x1) = span(&tris[k], 0);
+        let (y0, y1) = span(&tris[k], 2);
+        for y in y0..y1 + 1 {
+            for x in x0..x1 + 1 {
+                cells.entry((x, y)).or_default().push(k);
+            }
+        }
+    }
+    let mut out: Vec<Clash> = Vec::new();
+    for (cell, list) in cells.iter() {
+        for i in 0..list.len() {
+            for j in i + 1..list.len() {
+                let (s, t) = (&tris[list[i]], &tris[list[j]]);
+                // a pair is looked at in the first cell both are in
+                if (span(s, 0).0.max(span(t, 0).0), span(s, 2).0.max(span(t, 2).0)) != *cell {
+                    continue;
+                }
+                if let Some((area, apart, at)) = over(s, t, gap) {
+                    if area >= least && !alike(b, s.t, t.t, at) {
+                        out.push(Clash { a: s.t, b: t.t, area: area, gap: apart, at: at });
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| (a.a, a.b).cmp(&(b.a, b.b)));
+    out
+}
+
+fn piece(kind: u8, w: f64, d: f64, h: f64, house: u32) -> Piece {
+    Piece { kind: kind, floor: 0, room: 0, x: 0.0, y: 0.0, hx: w * 0.5, hy: d * 0.5, base: 40.0, height: h, turn: 0, blocks: true, house: house, tint: house * 7 + 1, state: OF_SEED }
+}
+
+fn furniture(pal: &Pal) -> usize {
+    let mut bad = 0;
+    let mut kinds = [(0usize, 0usize); KINDS];
+    for n in 0..SIZES.len() {
+        let (kind, w, d, h) = SIZES[n];
+        for house in 0..6u32 {
+            for form in 0..4 {
+                if form > 0 && !opens(kind) {
+                    continue;
+                }
+                let p = piece(kind, w, d, h, house);
+                let mut b = Batch::new();
+                if form == 0 {
+                    add_piece(&mut b, &p, &Place::flat(), pal);
+                } else {
+                    add_hollow(&mut b, &p, &Place::flat(), pal);
+                    add_fronts(&mut b, &p, &Place::flat(), pal, (form - 1) as f64 * 0.5, 0);
+                }
+                let list = clashes(&b, 0, GAP_PIECE, AREA_PIECE, &|_| true);
+                kinds[kind as usize].0 += 1;
+                if !list.is_empty() {
+                    kinds[kind as usize].1 += 1;
+                }
+                if house == 0 {
+                    for c in list.iter() {
+                        let (p, q) = (b.colors[c.a], b.colors[c.b]);
+                        println!("  {} {}x{}x{} form {}: {:.2} square units at u {:.1} h {:.1} v {:.1}, {:.3} apart, #{:02x}{:02x}{:02x} and #{:02x}{:02x}{:02x}", worldgen::furnish::kind_name(kind), w, d, h, form, c.area, c.at[0], c.at[1] - 40.0, c.at[2], c.gap, p.r, p.g, p.b, q.r, q.g, q.b);
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..KINDS {
+        let ok = kinds[k].1 == 0;
+        bad += if ok { 0 } else { 1 };
+        println!("{} furniture.{} no two different faces in one plane: {} of {} meshes have some", if ok { "PASS" } else { "FAIL" }, worldgen::furnish::kind_name(k as u8), kinds[k].1, kinds[k].0);
+    }
+    bad
+}
+
+fn name(m: u8) -> String {
+    match m {
+        MAT_STREET => "street".to_string(),
+        MAT_KERB => "kerb".to_string(),
+        MAT_VERGE => "verge".to_string(),
+        MAT_PAINT => "paint".to_string(),
+        _ => format!("mat{}", m),
+    }
+}
+
+fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool) -> usize {
+    let mut w = World::with_max(SEEDS[0], reach + 3);
+    if island {
+        w.set_relief(true);
+        w.set_island(worldgen::island::DEFAULT_RADIUS);
+        w.set_roads(true);
+    }
+    w.set_organic(organic);
+    w.set_rich(true);
+    w.set_houses(true);
+    w.radius = reach;
+    let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+    w.stream(cx, cy, reach, 0);
+    // the rooms of the houses round the middle
+    let (mut idle, mut rounds) = (0, 0);
+    while idle < 3 && rounds < 20000 {
+        rounds += 1;
+        let made = w.plans_made;
+        w.prefetch_house(cx, cy);
+        let built = w.build_next(cx, cy);
+        idle = if built || w.plans_made != made || w.plans.iter().any(|p| !p.ready()) { 0 } else { idle + 1 };
+    }
+    let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
+    let mut bad = 0;
+    for part in 0..2 {
+        let mut kinds: Vec<(String, usize, f64, f64, String)> = Vec::new();
+        let mut faces = 0usize;
+        for dy in -reach..reach + 1 {
+            for dx in -reach..reach + 1 {
+                let c = match w.get(cx + dx, cy + dy) {
+                    Some(i) => &w.slots[i],
+                    None => continue,
+                };
+                let b = &c.land;
+                let take = |m: u8| if part == 0 { road(m) } else { m & MAT_INDOOR != 0 };
+                faces += b.mats.iter().filter(|m| take(**m)).count();
+                let found = if part == 0 { clashes(b, 0, GAP_ROAD, AREA_ROAD, &take) } else { clashes(b, 0, GAP_PIECE, AREA_ROOM, &take) };
+                for f in found.iter() {
+                    let (m, n) = (b.mats[f.a].min(b.mats[f.b]), b.mats[f.a].max(b.mats[f.b]));
+                    let key = format!("{}-{}", name(m), name(n));
+                    let place = format!("{:.0},{:.0} height {:.0}", c.cx as f64 * 1000.0 + f.at[0], c.cy as f64 * 1000.0 + f.at[2], f.at[1]);
+                    if list_all {
+                        println!("  {} {} {:.1} square units, {:.3} apart, at {}: {:?} {:?}", what, key, f.area, f.gap, place, seen_at(b, f.a, f.at).map(|v| v.round()), seen_at(b, f.b, f.at).map(|v| v.round()));
+                    }
+                    match kinds.iter_mut().find(|k| k.0 == key) {
+                        Some(k) => {
+                            k.1 += 1;
+                            k.2 += f.area;
+                            if f.area > k.3 {
+                                k.3 = f.area;
+                                k.4 = place;
+                            }
+                        }
+                        None => kinds.push((key, 1, f.area, f.area, place)),
+                    }
+                }
+            }
+        }
+        for k in kinds.iter() {
+            println!("  {}: {} pairs of {}, {:.0} square units, the largest at {}", what, k.1, k.0, k.2, k.4);
+        }
+        let ok = kinds.is_empty() && (faces > 0 || part == 1);
+        bad += if ok { 0 } else { 1 };
+        println!("{} {}.{} no two different faces in one plane, of {}", if ok { "PASS" } else { "FAIL" }, what, if part == 0 { "roads" } else { "rooms" }, faces);
+    }
+    bad
+}
+
+// name, x, y, organic streets, on the island, how many chunks round it. The junctions are roadcheck's `spots`: where roads outside the
+// towns meet (highways, country roads, gravel, tracks).
+const SITES: [(&str, f64, f64, bool, bool, i32); 7] = [
+    ("lattice", 0.0, 0.0, false, false, 4),
+    ("organic", 0.0, 0.0, true, false, 4),
+    ("island-gate", -125704.0, -197844.0, true, true, 5),
+    ("highway-junction", 73702.0, -44744.0, true, true, 1),
+    ("country-junction", -176677.0, -146259.0, true, true, 1),
+    ("gravel-junction", 140239.0, -181816.0, true, true, 1),
+    ("track-junction", 275343.0, -51000.0, true, true, 1),
+];
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let list_all = args.iter().any(|a| a == "list");
+    let only: Vec<&String> = args.iter().filter(|a| *a != "list").collect();
+    let wanted = |n: &str| only.is_empty() || only.iter().any(|a| *a == n);
+    let mut bad = 0;
+    let mut done = 0;
+    if wanted("furniture") {
+        bad += furniture(&Pal::new());
+        done += 1;
+    }
+    for s in SITES.iter() {
+        if wanted(s.0) {
+            bad += chunks(s.0, s.1, s.2, s.3, s.4, s.5, list_all);
+            done += 1;
+        }
+    }
+    if done == 0 {
+        println!("FAIL no such part: {:?}", only);
+        bad = 1;
+    }
+    if bad == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", bad);
+        std::process::exit(1);
+    }
+}

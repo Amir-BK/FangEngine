@@ -225,11 +225,12 @@ vec3 sk_asphalt(vec2 p, float across, vec2 dir, float half_width, float wear, in
         gloss = mix(gloss, 40.0, tar);
     }
 
-    // the gutter: darker, with a line of grit against the kerb
+    // the gutter: darker, with a line of grit against the kerb; none at a junction, where the edge runs on across the other road
     float edge = half_width - a_across;
     if (edge < 16.0 && kind == 0) {
-        col *= 1.0 - 0.22 * smoothstep(14.0, 4.0, edge);
-        float grit = smoothstep(9.0, 1.0, edge) * smoothstep(0.35, 0.75, lk_noise(p + 13.0, 2.0));
+        float on = smoothstep(0.10, 0.45, wear);
+        col *= 1.0 - 0.22 * on * smoothstep(14.0, 4.0, edge);
+        float grit = on * smoothstep(9.0, 1.0, edge) * smoothstep(0.35, 0.75, lk_noise(p + 13.0, 2.0));
         s = sk_stones(p + 0.71, 32.0, 67, 0.9, f, tone);
         // (the dust between the stones has one colour: a cell's own tone outside its stone would show the cells)
         col = mix(col, SK_GRAVEL * 0.9, 0.25 * grit);
