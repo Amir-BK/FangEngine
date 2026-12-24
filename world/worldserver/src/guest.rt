@@ -48,6 +48,8 @@ pub struct Guest {
     /// It has shown the keeper's secret (keeper.rt).
     pub keeps: bool,
     pub leaves: bool,
+    /// Houses it has asked for in this step.
+    pub asks: u8,
 }
 
 #[derive(Drop)]
@@ -59,7 +61,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), waited: 0, keeps: false, leaves: false }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), waited: 0, keeps: false, leaves: false, asks: 0 }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.
@@ -68,6 +70,7 @@ impl Guest {
         if !self.line.step() {
             return false;
         }
+        self.asks = 0;
         let mut buffer = [0u8; 4096];
         let room = self.line.room();
         let most = if room < 4096 { room } else { 4096 };

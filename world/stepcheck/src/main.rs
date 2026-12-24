@@ -246,6 +246,12 @@ fn main() {
     walker::dress(&mut ring);
     let (s1, s2) = (walker::stamp(&mut many), walker::stamp(&mut ring));
     check.line(s1 == s2, &format!("the world's stamp: {:08x} for many, {:08x} for one", s1, s2));
+    // (a page and a server that differed only in the ski lodge had the same number once)
+    let mut bare = World::for_many(SEEDS[walker::SEED], VIEW);
+    bare.pictures = false;
+    walker::dress(&mut bare);
+    bare.seed.civic = false;
+    check.line(walker::stamp(&mut bare) != s1, "an island without its public buildings and lodge has another");
     let mut t = Three { many: many, ring: ring, server: Character::new(), client: Character::new(), straight: Character::new(), near: Vec::new(), micros: 0, steps: 0 };
     let mut dice = Dice { s: 20261224 };
 

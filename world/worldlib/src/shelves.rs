@@ -342,6 +342,17 @@ impl Shelves {
                 }
             }
         }
+        // ... also of one that was not laid out again before it was left behind (told takes it out of the list)
+        let mut i = 0;
+        while i < self.told.len() {
+            let lot = (self.told[i].lot_x, self.told[i].lot_y);
+            let (hx, hy) = (f64::from_bits(lot.0).floor() as i64, f64::from_bits(lot.1).floor() as i64);
+            if seen.iter().any(|s| *s == (hx, hy)) {
+                i += 1;
+            } else {
+                self.forget(hx, hy, lot); // (its entry in `told` goes with it)
+            }
+        }
     }
 
     // Fronts on their way open or shut.

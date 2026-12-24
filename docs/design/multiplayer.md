@@ -91,7 +91,7 @@ Measured 2026-12-24, on the owner's PC where nothing else is said. How to join a
 | Three inputs sent for every step | no farther than an honest player |
 
 - **Walking needs no correction at all** as long as nothing stands in the way that only the server knows. That is because client and server run the same code on the same bits. It will not stay at 0 with zombies and with doors that others shut.
-- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places, and one whose world differs is refused. Nobody has to remember to count a number up.
+- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places and of the island's whole plan, and one whose world differs is refused. Nobody has to remember to count a number up.
 - **The game's frames are not the clock.** The game evens its frame times out, and their sum ran some percent ahead of the time. So a page sent its inputs too soon, they queued at the server, and the player's delay grew by up to a third of
   a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
 - **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.

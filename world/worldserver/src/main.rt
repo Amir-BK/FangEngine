@@ -59,6 +59,8 @@ const LINES_AN_ADDRESS: usize = 8;
 
 /// How many steps a line may be there without having been let in: pings alone keep no place.
 const HELLO_WITHIN: u32 = 300;
+/// Houses that one line may ask for in a step.
+const ASKS_MOST: u8 = 16;
 
 /// A step in microseconds.
 const STEP: u64 = 33333;
@@ -348,6 +350,11 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                 }
             }
             Ask::House { lot_x, lot_y } => {
+                // (a game asks for two a frame and asks again for one that it has heard nothing of)
+                if guests[at].behind || guests[at].asks >= ASKS_MOST {
+                    continue;
+                }
+                guests[at].asks += 1;
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if isle.is_by(i, lot_x, lot_y) && at < guests.len() {
                         guests[at].tell(&isle.houses.told(lot_x, lot_y));
@@ -614,6 +621,10 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
             }
             if stamp == isle.stamp && k.houses.len() > 0 && k.rules != isle.rules {
                 println!("worldserver: other things are rolled for the houses now: they are all full again");
+                // (somebody may go back to the server before)
+                if store::aside(&from, &format!("{}.{:08x}", path, k.rules)).is_err() {
+                    return false;
+                }
             }
             desk.recall(&k.save.word, &k.save.given);
             isle.recall(k);

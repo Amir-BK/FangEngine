@@ -184,6 +184,16 @@ pub fn empty() -> Vec<Pocket> {
     v
 }
 
+/// Is there anything in it?
+fn carries(bag: &[Pocket]) -> bool {
+    for p in bag {
+        if p.count > 0 {
+            return true;
+        }
+    }
+    false
+}
+
 /// No more pockets than a message or a save may have.
 pub fn pockets_of(bag: &[Pocket]) -> Vec<Pocket>
     ensures { length result ≤ 20 }
@@ -289,7 +299,8 @@ impl Island {
         0
     }
 
-    /// Somebody who has not been here before.
+    /// Somebody who has not been here before. If too many are known, one of those not here is forgotten, and what it carried is gone with it: so
+    /// the first to go are those with nothing in their bags, and of them the one that has played the least.
     pub fn add(&mut self, p: Player) {
         if self.players.len() >= KNOWN_MOST {
             let mut least = None;
@@ -297,7 +308,14 @@ impl Island {
             while i < self.players.len() {
                 if !self.players[i].here {
                     let fewer = match least {
-                        Some(k) => k < self.players.len() && self.players[i].spent < self.players[k].spent,
+                        Some(k) => {
+                            if k < self.players.len() {
+                                let (one, other) = (carries(&self.players[i].bag), carries(&self.players[k].bag));
+                                if one == other { self.players[i].spent < self.players[k].spent } else { other }
+                            } else {
+                                false
+                            }
+                        }
                         None => true,
                     };
                     if fewer {
@@ -449,6 +467,10 @@ impl Island {
         match self.players[at].works.remove(0) {
             Work::Door { name, opens } => self.work_door(at, name, opens, now),
             Work::Take { lot_x, lot_y, id, want } => {
+                // (first of all: a house far away is not laid out for a wish that cannot be)
+                if !self.is_by(at, lot_x, lot_y) || at >= self.players.len() {
+                    return;
+                }
                 let p = &mut self.players[at];
                 if self.houses.take(&self.world, &p.feet, &mut self.near, &mut p.bag, (lot_x, lot_y, id, want), now) {
                     p.rebagged = true;

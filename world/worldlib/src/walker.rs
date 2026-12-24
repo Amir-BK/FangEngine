@@ -5,7 +5,7 @@
 
 use fang::math::{cos, sin, TWO_PI};
 use worldgen::island;
-use worldgen::isleroads::towns_of;
+use worldgen::isleroads::{towns_of, IsleRoads};
 use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
 
 use crate::character::{wrap_angle, Character, BODY_RADIUS};
@@ -364,25 +364,29 @@ pub fn landing(world: &World) -> (f64, f64) {
     (best.1, best.2)
 }
 
-// The world in one number: the ground, the water and all that stops a walker, walls of rooms included, in a few chunks near the start and
-// one at the landing. A client with another number has another generator. Builds those chunks; with a world for many its eyes are left there.
+// The world in one number: the ground, the water and all that stops a walker, walls of rooms included, in a few chunks near the start, at the ski
+// lodge and at the landing; and the plan of the whole island, for what stands or lies elsewhere. A client with another number has another
+// generator. Builds those chunks; with a world for many its eyes are left there.
 pub fn stamp(world: &mut World) -> u32 {
     let (x, y) = landing(world);
-    let places = [[0, 0], [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]];
     let mut m = Mix::new();
-    for p in places {
-        if world.many {
-            world.set_eyes(&[p]);
-        }
-        world.settle(p[0], p[1], 1);
-        for dy in -1..2 {
-            for dx in -1..2 {
-                if let Some(i) = world.get(p[0] + dx, p[1] + dy) {
-                    mix_chunk(&mut m, world, i);
-                }
+    mix_place(&mut m, world, 0.0, 0.0);
+    // (the plan is there once the first chunk is)
+    let mut lodge = None;
+    match world.cache.laid(&world.seed) {
+        Some(net) => {
+            mix_plan(&mut m, net);
+            if net.lift.is_some() {
+                lodge = net.lots.last().map(|l| (l.x, l.y)); // (it is the last lot, if there is one)
             }
         }
+        None => m.word(0),
     }
+    if let Some((x, y)) = lodge {
+        mix_place(&mut m, world, x, y);
+    }
+    // (the landing last: `rules` finds its chunks here)
+    mix_place(&mut m, world, x, y);
     let h = m.get();
     (h ^ (h >> 32)) as u32
 }
@@ -397,6 +401,63 @@ pub fn rules(world: &World) -> u32 {
 // Both in one number, for the handshake.
 pub fn sign(stamp: u32, rules: u32) -> u32 {
     stamp ^ rules.rotate_left(16)
+}
+
+// Every road, crossing, airfield and lone building of the island, and the cable car. (The houses in the towns are not in it: their plans are made
+// when somebody comes near.)
+fn mix_plan(m: &mut Mix, net: &IsleRoads) {
+    m.word(net.pieces.len() as u64);
+    for p in net.pieces.iter() {
+        for v in [p.x1, p.y1, p.x2, p.y2, p.hw, p.d0, p.d1] {
+            m.long(v);
+        }
+    }
+    m.word(net.nodes.len() as u64);
+    m.word(net.fields.len() as u64);
+    for f in net.fields.iter() {
+        m.flag(f.ok);
+        for v in [f.cx, f.cy, f.dx, f.dy, f.alt, f.side, f.end] {
+            m.long(v);
+        }
+    }
+    m.word(net.sites.len() as u64);
+    for s in net.sites.iter() {
+        m.word(s.2.kind as u64);
+        for v in [s.2.x, s.2.y, s.2.z, s.2.half] {
+            m.long(v);
+        }
+    }
+    m.word(net.lots.len() as u64);
+    for l in net.lots.iter() {
+        m.word(l.civic as u64);
+        m.flag(l.through);
+        for v in [l.x, l.y, l.fx, l.fy, l.w, l.d, l.front_b, l.shift, l.alt, l.px, l.py, l.phw, l.phd] {
+            m.long(v);
+        }
+    }
+    if let Some(lift) = &net.lift {
+        m.word(lift.stands.len() as u64);
+        for s in lift.stands.iter() {
+            for v in [s.x, s.y, s.z, s.rope] {
+                m.long(v);
+            }
+        }
+    }
+}
+
+fn mix_place(m: &mut Mix, world: &mut World, x: f64, y: f64) {
+    let p = [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32];
+    if world.many {
+        world.set_eyes(&[p]);
+    }
+    world.settle(p[0], p[1], 1);
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if let Some(i) = world.get(p[0] + dx, p[1] + dy) {
+                mix_chunk(m, world, i);
+            }
+        }
+    }
 }
 
 fn mix_chunk(m: &mut Mix, world: &World, i: usize) {

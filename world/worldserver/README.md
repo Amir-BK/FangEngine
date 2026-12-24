@@ -94,9 +94,9 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 ## Who and where
 
-- **The world's stamp** is a hash of what stops a walker at chosen places (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
+- **The world's stamp** is a hash of what stops a walker at chosen places, and of the plan of the whole island: roads, airfields, lone buildings, the cable car (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
   What both compare is that stamp together with a sum over the tables that loot is rolled from (`walker::sign`), so that nobody sees a can where the server has an apple.
-- **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of the last 512 players, until it ends. The newest line with a key has the figure:
+- **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of 512 players. When one more comes, somebody who is not there is forgotten, with what was in the bag: first those with nothing in it, and of them the one that has played the least. The newest line with a key has the figure:
   two tabs of one browser are the same player, so a second player on the same computer needs another browser profile, a private window, or the Windows exe.
 - **When the server is started again** the games that are running find back by themselves within some seconds. With `--save` it knows everybody and they stand where they stood; without it, those who come with a key that it
   has never seen are new players who keep that key.
@@ -130,7 +130,7 @@ the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells e
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
 - **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors and houses are left out, and the file is put aside with that world's stamp in its name.
-- **Other loot tables** in the same world: doors and bags stay, and the houses are full again.
+- **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
 - A save of the version before, without bags and houses, is read as one with empty bags.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.
