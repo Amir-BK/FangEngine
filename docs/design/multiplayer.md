@@ -5,7 +5,7 @@ cupboard. It keeps running, and what players did to the world is still there tom
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
 **State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
-stand open, and nothing is remembered once the server ends. It has not been on staging. A spike (`probes/server/`) came first.
+stand open, and nothing is remembered once the server ends. On staging since 24 December 2026. A spike (`probes/server/`) came first.
 
 ## What the owner asked for
 
@@ -74,12 +74,13 @@ Measured 2026-12-24 on the owner's PC. Staging is slower and still not measured.
 
 ## What slice 2 showed
 
-Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the server's README](../../world/worldserver/README.md).
+Measured 2026-12-24, on the owner's PC where nothing else is said. How to join and how it behaves is in [the server's README](../../world/worldserver/README.md).
 
 | | |
 |---|---|
 | 32 players walking for a minute, the server in an empty container with 256 MB and one core | 1.1 ms a step on average, 21 ms at worst, of 33; 91 MB; 10 KB a second to each |
-| The same as staging would have it | not measured: a slower core, shared |
+| The same on the staging machine, one core shared with three other containers | 1.4 ms on average; 82 ms at worst, a step that was caught up; 88 MB; nobody waited longer than 88 ms for a report |
+| Two browsers and the Windows exe on staging, over the internet, through Caddy and `wss` | no correction; 1 input unanswered in the middle, 4 at most |
 | Eight scripted players, 100 ms each way and 40 more or less: answers that found a figure elsewhere than its client had it | 0 of 1,837 |
 | Others are drawn | as they were 0.33 s ago; with no line between, 0.09 s; within 10 cm of their own way in 999 of 1000 looks |
 | Two real browsers in one house | each draws the other within 5 cm of where that one stands |
@@ -92,8 +93,9 @@ Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the
   a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
 - **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
-- **Not tried:** a real line over the internet; Caddy in between, and so `wss://` from a page or from the Windows exe (WinHTTP does the TLS, and no check has a certificate); more than two pages at once; any browser but Chrome.
-- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+- **Not tried:** players far from the server or on a poor line, other than scripted ones; more than two pages at once; any browser but Chrome. No check of the repository has a certificate, so `wss` is tried only on staging, by hand.
+- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it;
+  spaces before or after an invitation word count, and should not.
 
 ## Plain Rattle
 
