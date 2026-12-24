@@ -56,7 +56,7 @@ impl Dice {
     fn ask(&mut self) -> Ask
         ensures { specs.ask_short result }
     {
-        let kind = self.below(8);
+        let kind = self.below(9);
         if kind == 0 {
             return Ask::Looks { looks: self.bytes(16) };
         }
@@ -66,6 +66,10 @@ impl Dice {
         if kind == 2 {
             let (secret, line) = (self.bytes(64), self.bytes(250));
             return Ask::Keep { secret, line };
+        }
+        if kind == 8 {
+            let (lot_x, lot_y, n, opens) = (self.next(), self.next(), self.u16(), self.u8());
+            return Ask::Door { lot_x, lot_y, n, opens };
         }
         if kind < 5 {
             let (protocol, world, key) = (self.u16(), self.u32(), self.bytes(16));
@@ -98,7 +102,7 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(9) {
+        match self.below(10) {
             0 => {
                 let (who, step, key, seed) = (self.u16(), self.u32(), self.bytes(16), self.bytes(32));
                 let (island, options) = (self.u32(), self.u16());
@@ -117,6 +121,11 @@ impl Dice {
             }
             5 => return Tell::Notice { text: self.bytes(250) },
             6 => return Tell::Kept { line: self.bytes(250) },
+            7 => {
+                let (lot_x, lot_y, n) = (self.next(), self.next(), self.u16());
+                let (state, points, mends) = (self.u8(), self.u16(), self.u8());
+                return Tell::Door { lot_x, lot_y, n, state, points, mends };
+            }
             _ => {
                 let (step, answered, waiting) = (self.u32(), self.u32(), self.u8());
                 let (x, y, z, road, depth) = (self.next(), self.next(), self.next(), self.next(), self.next());
@@ -212,7 +221,7 @@ pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
         let mut junk = d.bytes(40);
         // (half of them begin as a message would)
         if junk.len() > 0 && i % 2 == 0 {
-            junk[0] = 1 + junk[0] % 8;
+            junk[0] = 1 + junk[0] % 9;
         }
         spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
         i += 1;

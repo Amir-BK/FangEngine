@@ -1,9 +1,10 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
-// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no doors to shut, no editing.
+// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front: the server is asked, and does it.
 
-use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL};
+use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
 
+use crate::doorways::Seeker;
 use crate::game::Game;
 use crate::led::Led;
 use crate::survive::Gait;
@@ -107,6 +108,21 @@ impl Game {
             }
             self.ch.show_as(&s, &self.world);
         }
+        led.door = None;
+        if led.placed && !self.ch.swimming {
+            let who = Seeker { x: self.ch.x, y: self.ch.y, z: self.ch.z, gaze: self.boom.yaw, yaw: self.ch.yaw, struck: None };
+            if let Some(u) = who.find(&self.world, 1.0e12, &mut self.obs_scratch) {
+                led.door = Some((self.world.door_name(u.at), u.open));
+            }
+        }
+        let e = input.has(KEY_E);
+        if e && !led.pressed {
+            if let Some((name, open)) = led.door {
+                led.works.push((name, !open));
+            }
+        }
+        led.pressed = e;
+        self.world.step_doors(dt as f64);
         self.ch.animate(dt);
         self.ch.float(&self.world, self.seconds, dt);
         self.ch.settle(&self.world, dt);

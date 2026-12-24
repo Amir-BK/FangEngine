@@ -17,12 +17,12 @@ impl Held {
     }
 
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game) {
-        let s = match &game.survival {
-            Some(s) => s,
-            None => return,
-        };
         let mut batch = Batch::new();
-        s.props(game.ox, game.oy, &mut batch);
+        match &game.survival {
+            Some(s) => s.props(game.ox, game.oy, &mut batch),
+            None if game.led.is_some() => {} // (a shared world has doors, but nothing in anybody's hands yet)
+            None => return,
+        }
         game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if batch.triangle_count() == 0 {
             return;

@@ -6,6 +6,7 @@
 use fang::math::exp2;
 
 use crate::character::{wrap_angle, Character};
+use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
@@ -52,6 +53,9 @@ pub struct Led {
     pub sneaks: bool, // the key that turns sneaking on and off
     pub slow: bool, // the clock goes slower now
     pub rate: f32, // what a second of the game's frames counts for here: near 1, so that the steps keep to the server's clock (netplay's clock.rs)
+    pub door: Option<(DoorName, bool)>, // the door in front, and whether it stands open (shared.rs)
+    pub works: Vec<(DoorName, bool)>, // doors to be opened or shut, for the server to do; whoever sends them empties it
+    pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
 }
@@ -63,7 +67,7 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
 impl Led {
     pub fn new() -> Led {
         let n = Feet::nowhere();
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, works: Vec::new(), pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -72,6 +76,8 @@ impl Led {
         self.seq = 0;
         self.kept.clear();
         self.out.clear();
+        self.works.clear();
+        self.door = None;
         self.slow = false;
         self.queue = 0;
     }
@@ -158,6 +164,32 @@ impl Led {
         let wrong = ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])).sqrt();
         self.corrected += 1;
         self.worst = self.worst.max(wrong);
+        self.ease_from(was);
+    }
+
+    // A door is another way now: what has been walked since the last answer is walked again, as the server will have it.
+    pub fn rewalk(&mut self, world: &mut World, body: &mut Character) {
+        if !self.placed {
+            return;
+        }
+        let was = self.shown().at;
+        let (feet, before) = (self.feet, self.before);
+        self.feet = self.settled.1;
+        self.before = self.feet;
+        for i in 0..self.kept.len() {
+            let press = self.kept[i].press;
+            self.step(world, body, &press);
+            self.kept[i].after = self.feet;
+        }
+        if self.feet == feet {
+            self.before = before;
+            return;
+        }
+        self.ease_from(was);
+    }
+
+    // What is seen of a figure that was at `was` goes over to where it is now.
+    fn ease_from(&mut self, was: [f64; 3]) {
         self.off = [0.0; 3];
         let now = self.shown().at;
         for i in 0..3 {

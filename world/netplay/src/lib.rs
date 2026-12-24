@@ -10,11 +10,12 @@ use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
+use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::led::Led;
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 3;
+pub const PROTOCOL: u16 = 4;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -43,6 +44,7 @@ pub struct Session {
     pub notices: Vec<String>, // what the server's keeper said, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
+    pub doors: u32, // news of doors
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -63,7 +65,7 @@ pub fn reason(why: u8) -> &'static str {
 impl Session {
     // `stamp` is walker::stamp of the world here: with another one than the server's one would walk through its walls.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -112,6 +114,7 @@ impl Session {
                     self.new_key = true;
                 }
                 self.company = Company::new();
+                world.reset_doors(); // (the server says which are not as they were made)
                 self.stage = Stage::Welcome;
                 led.restart();
             }
@@ -120,6 +123,11 @@ impl Session {
             Tell::Notice { text } => self.notices.push(String::from_utf8_lossy(&text).into_owned()),
             Tell::Here { .. } | Tell::Kept { .. } => {} // (nobody asked)
             Tell::Left { who } => self.company.left(who),
+            Tell::Door { lot_x, lot_y, n, state, points, mends } => {
+                world.leave_door(&DoorName { lot_x: lot_x, lot_y: lot_y, n: n }, &DoorLeft { state: state, points: points, mends: mends });
+                self.doors += 1;
+                led.rewalk(world, body);
+            }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -147,6 +155,9 @@ impl Session {
         self.company.advance(dt);
         for (seq, press) in led.out.drain(..) {
             self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
+        }
+        for (name, open) in led.works.drain(..) {
+            self.out.push(ask::write(&Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 }));
         }
     }
 

@@ -2,7 +2,7 @@
 
 // Made from world/wire/src/ask.rt by tools/strip.sh: change that file, not this one.
 
-use crate::bytes::{put_text, put_u16, put_u32, Rest};
+use crate::bytes::{put_text, put_u16, put_u32, put_u64, Rest};
 
 /// The length of a player's secret, in bytes.
 pub const KEY: u8 = 16;
@@ -28,6 +28,8 @@ pub enum Ask {
     Who,
     /// The server's keeper says something: a line of words, with the secret in every one.
     Keep { secret: Vec<u8>, line: Vec<u8> },
+    /// Opens (1) or shuts (0) a door. It is named by its house's lot, the bits of two f64, and its number in the house.
+    Door { lot_x: u64, lot_y: u64, n: u16, opens: u8 },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
@@ -61,6 +63,13 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_text(&mut out, secret);
             put_text(&mut out, line);
         }
+        Ask::Door { lot_x, lot_y, n, opens } => {
+            out.push(6);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u16(&mut out, *n);
+            out.push(*opens);
+        }
     }
     out
 }
@@ -91,6 +100,14 @@ fn keep(mut r: Rest) -> Option<Ask> {
     Some(Ask::Keep { secret, line })
 }
 
+fn door(mut r: Rest) -> Option<Ask> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let n = r.u16()?;
+    let opens = r.last_u8()?;
+    Some(Ask::Door { lot_x, lot_y, n, opens })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Ask> {
     let mut r = Rest::of(bytes);
@@ -100,6 +117,7 @@ pub fn read(bytes: &[u8]) -> Option<Ask> {
         3 => return Some(Ask::Looks { looks: r.last_text(LOOKS_MOST)? }),
         4 => return if r.done() { Some(Ask::Who) } else { None },
         5 => return keep(r),
+        6 => return door(r),
         _ => return None,
     }
 }

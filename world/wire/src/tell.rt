@@ -57,6 +57,8 @@ pub enum Tell {
     Notice { text: Vec<u8> },
     /// A line of the answer to Keep. The last one is empty.
     Kept { line: Vec<u8> },
+    /// How a door is that is not as it was made: `state` has 1 open, 2 a front door, 4 barred; `points` is what it still bears.
+    Door { lot_x: u64, lot_y: u64, n: u16, state: u8, points: u16, mends: u8 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own)
@@ -175,6 +177,15 @@ pub fn write(tell: &Tell) -> Vec<u8>
             out.push(8);
             put_text(&mut out, line);
         }
+        Tell::Door { lot_x, lot_y, n, state, points, mends } => {
+            out.push(9);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u16(&mut out, *n);
+            out.push(*state);
+            put_u16(&mut out, *points);
+            out.push(*mends);
+        }
     }
     out
 }
@@ -274,6 +285,23 @@ fn now(mut r: Rest) -> Option<Tell>
     Some(Tell::Now { step, answered, waiting, own: mine, others: them })
 }
 
+fn door(mut r: Rest) -> Option<Tell>
+    ensures whole {
+        (lot_x lot_y n state points mends : ℕ) → specs.tell_fits (types.tell-Tell.Door lot_x lot_y n state points mends) →
+        r ≡ specs.left_bytes lot_x lot_y n state points mends → result ≡ Some (types.tell-Tell.Door lot_x lot_y n state points mends)
+    }
+    ensures only { (t : types.tell-Tell) → result ≡ Some t → 9 ∷ r ≡ specs.tell_bytes t }
+    ensures short { (t : types.tell-Tell) → result ≡ Some t → specs.tell_short t }
+{
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let n = r.u16()?;
+    let state = r.u8()?;
+    let points = r.u16()?;
+    let mends = r.last_u8()?;
+    Some(Tell::Door { lot_x, lot_y, n, state, points, mends })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell>
     ensures whole { (a : types.tell-Tell) → specs.tell_fits a → bytes.now ≡ specs.tell_bytes a → result ≡ Some a }
@@ -290,6 +318,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell>
         6 => return here(r),
         7 => return Some(Tell::Notice { text: r.last_text(LINE_MOST)? }),
         8 => return Some(Tell::Kept { line: r.last_text(LINE_MOST)? }),
+        9 => return door(r),
         _ => return None,
     }
 }
