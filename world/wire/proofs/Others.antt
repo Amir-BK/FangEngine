@@ -1,0 +1,36 @@
+-- Reading a list of figures: what is still to be read is the rest of what was written.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use refl, ◌∙◌
+from RattleGenerated.Prelude use List, Option, Some, ℕ, [], length, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+from Rattle.wire.specs use other_bytes, other_fits, others_bytes, others_fit
+from Rattle.wire.types use tell-Other as Other
+
+-- `all` was written; `out` is read, `r` is left, with `left` figures in it.
+abbrev pub Going : List Other → List ℕ → ℕ → List Other → Type 0
+Going out r left all = (v : List Other) × (all ≡ out ++ v) × (r ≡ others_bytes v) × others_fit v × (length v ≡ left)
+
+pub others_bytes-append : (xs ys : List Other) → others_bytes (xs ++ ys) ≡ others_bytes xs ++ others_bytes ys
+others_bytes-append [] ys = refl
+others_bytes-append (x ∷ xs) ys = grind (append_assoc, others_bytes-append xs ys)
+
+pub on : (out : List Other) (r new : List ℕ) (left : ℕ) (all : List Other) (o : Other) →
+  ((a : Other) (rest : List ℕ) → other_fits a → r ≡ other_bytes a ++ rest → (Some o ≡ Some a) × (new ≡ rest)) →
+  0 < left → Going out r left all → Going (out ++ [ o ]) new (left - 1) all
+on out r new left all o reads more ([], is, bytes, fit, long) = absurd omega
+on out r new left all o reads more (a ∷ v, is, bytes, fit, long) =
+  let got : (Some o ≡ Some a) × (new ≡ others_bytes v) = reads a (others_bytes v) fit.0 bytes in
+  (v, grind (append_assoc, got.0), got.1, fit.1, omega)
+
+-- There is one more, so reading it did not fail.
+pub more-there : (out : List Other) (r : List ℕ) (left : ℕ) (all : List Other) (result : Option Other) →
+  ((a : Other) (rest : List ℕ) → other_fits a → r ≡ other_bytes a ++ rest → result ≡ Some a) →
+  0 < left → Going out r left all → (a : Other) × (result ≡ Some a)
+more-there out r left all result reads more ([], is, bytes, fit, long) = absurd omega
+more-there out r left all result reads more (a ∷ v, is, bytes, fit, long) = (a, reads a (others_bytes v) fit.0 bytes)
+
+pub ended : (out : List Other) (r : List ℕ) (left : ℕ) (all : List Other) → left ≤ 0 → Going out r left all → (all ≡ out) × (r ≡ [])
+ended out r left all none ([], is, bytes, fit, long) = (is ∙ append-nil out, bytes)
+ended out r left all none (a ∷ v, is, bytes, fit, long) = absurd omega

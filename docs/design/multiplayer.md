@@ -1,0 +1,264 @@
+# Multiplayer: one island, a server, a world that remembers
+
+Several players on the same island, on a server that owns the truth: who stands where, which zombie is alive, which door is broken, what is left in a
+cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
+(`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
+
+**State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
+stand open, and nothing is remembered once the server ends. It has not been on staging. A spike (`probes/server/`) came first.
+
+## What the owner asked for
+
+A server and multiplayer; the world keeps what players do to it, with barricades and destroyed buildings to come; loot and zombies that come back, by simple timed resets for now;
+a thought for where players appear and for basic measures against cheating; existing Rust solutions may be adapted; a Linux container on the staging server. And (2026-12-24): **the server and the server-side
+simulation in real `.rt` Rattle.**
+
+## What this design proposes
+
+| Question | Answer |
+|---|---|
+| Who is right | The server. A client sends what its player presses, never where they are, what they hit or what they have |
+| Language | All that only the server decides is plain `.rt` with contracts. The Rust dialect (`#![dialect(Rust)]`) does not count as that |
+| **What stays `.rs`** (the owner agreed, 24 December 2026) | The world generator and its geometry (`worldgen`, chunks, walls, the figure's walking, what stops it, what blocks a view). Client and server must have the same wall in the same place, and the clients are built by `rustc` |
+| How clients share `.rt` rules | A tool strips the contracts and writes a `.rs` file, as `shaders.sh` writes `spv.rs`. Never edited by hand |
+| What ships | Only the binary of the proved Bazel build. Never `rattle build --unproved` (why: "Plain Rattle") |
+| Transport | WebSocket. A browser has nothing else that is simple, and the Caddy on the server already does its TLS |
+| What is saved | The seed, and what differs from it. One whole file, replaced in one go |
+
+**Defaults, until the owner says otherwise:** co-op without player damage; up to 16 players, 32 at most; no accounts; an invite word on staging; foot only at
+first; single player stays as it is until the last slice.
+
+## What the spike showed
+
+`probes/server`: a WebSocket server in plain Rattle, 400 lines with its handshake (SHA-1, base64), and 54 lines of invariants and proofs. Measured 2026-12-24.
+
+- **The door is total.** For every string of bytes a client can send, the frame reader answers and never crashes: proved, no axioms. Proof and optimised build: 83 s from a workspace
+  that had `std` built, 1 to 3 s for a check after an edit. That is a server with no world behind it.
+- **It runs.** 248 KB, static, in an empty container (`FROM scratch`): 2.75 MB of memory, 0.1% of a core at 20 ticks a second. Two Node clients saw each other; one that asked for 128 times the
+  speed walked like the other; 300 connections of random bytes changed nothing.
+- **Plain Rattle can stand on our world.** `walk`, a `.rt` program that calls `worldlib`, walks a figure for ten seconds with the walls and trunks of the start town. Proof of it all, the world included, and the
+  optimised build: 66 s, 2.7 MB. It ends on the same bits as the same steps built by `rustc`, which is what a client's own walking needs.
+- **Floats are the price of proofs.** One ten-line function (a walker pushed out of a trunk), three ways:
+
+  | Numbers | Open goals | |
+  |---|---|---|
+  | `f64` | 14, one for every operation | each asks for a proof that the result is no NaN; some are false as they stand (infinity less infinity) |
+  | `MaybeNan<f64>` | 0 | nothing to prove, and nothing is said about the answer |
+  | whole numbers | 2, both signed divisions; 0 after dividing without the sign | needs bounds on what goes in |
+
+- **Stripping works.** `examples/rules` without its contracts builds with `rustc` and prints the same text as the proved binary; the spike's own files and the `MaybeNan` version build too. The tool that did it is 90 lines
+  and has seen about 700 lines of Rattle: it must refuse what it does not know.
+- **Today's chunk store holds one player.** `World::slot_of` is a ring. Two players a ring apart (390 m) take each other's slots: 98 chunks built again each tick, 84 ms. That comes first.
+- **A player is cheap otherwise.** 7 x 7 chunks: 25 to 40 ms to build from nothing on the owner's PC, about 0.3 MB of what stops a walker, about 10 MB of meshes that a server
+  throws away. The world itself takes 3.9 s to start and about 56 MB. Staging has one slower core and 1 GB, shared with other services: measure there before trusting these.
+
+## What slices 1a and 1b showed
+
+Measured 2026-12-24 on the owner's PC. Staging is slower and still not measured.
+
+| Chunks for many (`World::for_many`, `worldlib/src/manyeyes.rs`), 9 x 9 chunks a player, no pictures | |
+|---|---|
+| Memory of the process: nobody, 1, 2, 16, 32 players apart | 31, 32, 34, 50, 72 MiB |
+| A tick with 32 players standing still, 2592 chunks | 0.06 ms |
+| A chunk, two players walking 256 chunks apart, houses opened | about 0.7 ms (one of them alone 0.5 to 0.9) |
+| Of that, meshes that a server throws away | at least a fifth. Not worth a second way of building yet |
+| Two players at the island's ends | no chunk built twice, and round each the same walls, doors, heights and water as in the game's own store |
+
+- **The game itself is as it was:** the same pictures and check texts to the byte, the same frame times. One camera still has its ring.
+- **A server calls** `set_eyes`, `stream_many` and `prefetch_house_many` every step. The last one also forgets the plans of houses that nobody is near.
+- **Grows without end:** `World::log` and `house_log`, by an entry or more for each change of the edits. Slice 3 has to trim them, since every barricade is such a change. The generator's `levels` gets an entry for each
+  house that an edit places. (Read in the code, not measured. So is that an island of 24 km, the largest, may be too much for the 256 places of the organic towns' cache; ours has 10 km and 84 towns.)
+- **The network layer** is 1,110 lines of plain Rattle in `gate` and `wire`, with 300 of specs and proofs; proof and build of the whole server take 15 s to 3 min. The prover refused thirteen of thirteen planted bugs. A step costs 0.2 to 0.4 ms with
+  a minute of random bytes on 8 lines at a time (10 MB), and nobody waited half a second for a report.
+- **What the prover did not find,** clients did: reports that stopped while news of others kept coming, and a line that could keep its place with pings alone. Proofs hold what they are asked, so `tools/check-server.sh` stays.
+
+## What slice 2 showed
+
+Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the server's README](../../world/worldserver/README.md).
+
+| | |
+|---|---|
+| 32 players walking for a minute, the server in an empty container with 256 MB and one core | 1.1 ms a step on average, 21 ms at worst, of 33; 91 MB; 10 KB a second to each |
+| The same as staging would have it | not measured: a slower core, shared |
+| Eight scripted players, 100 ms each way and 40 more or less: answers that found a figure elsewhere than its client had it | 0 of 1,837 |
+| Others are drawn | as they were 0.33 s ago; with no line between, 0.09 s; within 10 cm of their own way in 999 of 1000 looks |
+| Two real browsers in one house | each draws the other within 5 cm of where that one stands |
+| Through a door, up a step, through water, on four builds (Rattle, `rustc`, Windows, browser) | the same bits after every step |
+| Three inputs sent for every step | no farther than an honest player |
+
+- **Walking needs no correction at all** as long as nothing stands in the way that only the server knows. That is because client and server run the same code on the same bits. It will not stay at 0 with zombies and with doors that others shut.
+- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places, and one whose world differs is refused. Nobody has to remember to count a number up.
+- **The game's frames are not the clock.** The game evens its frame times out, and their sum ran some percent ahead of the time. So a page sent its inputs too soon, they queued at the server, and the player's delay grew by up to a third of
+  a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
+- **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
+- **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
+- **Not tried:** a real line over the internet; Caddy in between, and so `wss://` from a page or from the Windows exe (WinHTTP does the TLS, and no check has a certificate); more than two pages at once; any browser but Chrome.
+- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+
+## Plain Rattle
+
+**An unproved `.rt` program is less safe than a `.rs` one.** In the dialect a bad index or an overflow aborts. In plain Rattle nothing is checked at run time, because the proof is the
+check. So a server built with `--unproved` could be made to read and write out of bounds from the network. The build script of the server has no such option.
+
+How each kind of number is written:
+
+- **What is counted is a whole number with a contract:** health, stacks, rounds, a door's points, planks, ids, ticks, timers in milliseconds.
+- **What only steers is `MaybeNan<f64>`:** which way a zombie turns, how far a bullet's ray goes. Code ported from `worldlib` keeps its arithmetic. A NaN must never get further than one step: what is stored goes
+  through a function that puts a NaN or a place off the map back to the last good one.
+
+What we ask the prover for, beyond memory safety:
+
+| Crate | Promise |
+|---|---|
+| `gate` | Any bytes: an answer, never a crash |
+| `wire` | `read (write m)` is `m`; anything else is refused |
+| `areas` | `read (write save)` is the save; a damaged file is an error, not a crash and not half a world |
+| `rules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
+| `rules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
+| `areas` | A reset never touches an area with a player near, nor what a player built |
+| `rules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
+
+What a proof does not say: that the rules are fun, that a port is faithful (the golden comparisons do that), or that the server never stops. `sim` asks the generator, so it cannot be total; its functions can still have
+an `ensures`, which holds whenever they return (checked: `probes/server/promise`). **A panic ends the process**, for everybody, with no destructors. The
+crates above are total and cannot panic. The generator is dialect code and may. Hence the restart policy and the save every 30 s below.
+
+### Crates
+
+All in `world/`, since they use the world. About a thousand lines each at most: a build proves a changed crate as a whole.
+
+| Crate | Total | For clients too | What |
+|---|---|---|---|
+| `gate` | yes | no | WebSocket, handshake, limits of one connection |
+| `wire` | yes | stripped | every message, both ways |
+| `rules` | yes | stripped | needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
+| `areas` | yes | no | what differs from the seed, resets, the save's format |
+| `sim` | no: it asks the generator | in the last slice | players, zombies, fights, loot, night: one step for many players |
+| `worldserver` | no: it does IO | no | the program: sockets, clock, files |
+
+`gate`, `wire` and a first `worldserver` are there, with their messages and limits in [their README](../../world/worldserver/README.md).
+
+Tools: `tools/strip.sh` (writes the `.rs` files, to `world/NAME_rs`; `check-all.sh` fails when one is out of date or when the compilers' answers differ) and `tools/build-server.sh` (the proved build, to `build/worldserver`).
+
+## Netcode
+
+One thread, one loop, no async runtime: at most 32 sockets.
+
+- **30 steps a second**, always the same length. ZombieGame's fixed loop: a late step is caught up, at most five.
+- **Inputs:** one a step, numbered: keys, the direction of the view, and actions by name ("take 3 from what is open"). The client repeats nothing; the socket is reliable.
+- **Own figure at once.** The client walks its own figure with the same code and the same step, keeps the inputs the server has not answered, and when an answer differs it starts from the server's place and
+  walks them again. Small differences are eased away over 0.1 s.
+- **Everybody else a moment ago.** 15 snapshots a second; zombies and other players are drawn between two of them, 100 ms in the past and as much more as the line is uneven.
+- **Only what is near.** Zombies and things within 3 chunks, players within 1 km. A snapshot holds what changed since the last one sent, which is simple because the socket loses nothing. A zombie is about 12 bytes.
+- **A slow client** gets no new snapshot while the last is still unsent. One that is 256 KB or 10 s behind is let go.
+- **Shots** are decided by the server, along the client's direction from where the server has the player. Zombies are put back to where that player saw them, at most 200 ms.
+- **The same world, or none.** The first message has the protocol's and the generator's version. A client of another version is told to reload.
+
+The seams in the client exist: `Onslaught::prepare_figures` draws a list of `Figure`, whoever fills it, and screen and sound read `Survival::events`. Online, both come from the socket.
+
+**Ways in.** Browser: `web/net.mjs` and a wasm import beside `gpu`. Windows: the WebSocket of WinHTTP, part of Windows, TLS included, bound like XInput. Linux: plain, to the same machine, for the checks.
+
+**What we adapt.** Less than hoped: `renet` and `netcode` are about UDP, encryption and reliability, which TCP and Caddy give us here. `tungstenite` (MIT or Apache-2.0) is the reference for the corners of
+WebSocket: control frames, close codes. From ZombieGame: `input-queue.js` (inputs, credits), `fixed-loop.js`, `save-store.js`, `roster.js`, the population's `killed, killedAt`. SHA-256 from RustCrypto's `sha2`, if its licence allows.
+UDP for the native clients is a later choice, behind `gate`.
+
+## What the world remembers
+
+**An area is one chunk** (30 m), and it is the unit of three things: what is saved, what a client is sent when it comes near, and what is reset. A house belongs to the area of its lot's middle. An area nobody has
+touched has no record.
+
+| In an area's record | Named by | Today |
+|---|---|---|
+| Doors: open, points left, planks | lot and number | `World::doors` |
+| Windows and walls: points left, planks | lot and number | new, the same record as a door |
+| A building gone | lot | `remove house` in an edit file: only touched chunks are built again |
+| What players built | id, kind, place, points, who, when | new |
+| Taken from cupboards | lot, piece, how many | `Loot::gone` |
+| Lying on the ground, and bodies with what they hold | id, place | `Loot::ground`, `stored` |
+| Residents killed, and when | count | new; ZombieGame's `chunkPop` |
+| `round`: how often its loot was filled again | number | new |
+
+Beside them: players, vehicles, the clock, the weather's dice, the next id.
+
+**Barricades and broken walls are one mechanism:** a part of a building has points and planks, and everything that hurts a part goes through one function. A door is the first part; windows and walls follow. A building whose
+walls are mostly gone becomes "gone" and leaves rubble. The last step needs geometry for a hole in a wall and for rubble, which is the generator's and the client's work, not the server's.
+
+### Saving
+
+- The whole state every 30 s and at the end (`SIGTERM`, by `std::signal::Signals`, which must be made before any thread is started): written to a new file, `fsync`, renamed over the old one, which is kept as `.prev`; a copy each hour, 24 of them. Writing is on a second thread, putting the bytes together is not.
+- **No journal.** A crash loses at most 30 s, for everything alike: a thing cannot be both in the bag and back in the cupboard.
+- The file has a format, the generator's version, a length and a checksum. If it cannot be read the server takes `.prev`, and says so. If neither can, it stops. It never starts an empty world over a save.
+- **The generator becomes a promise.** Records name houses by their lots. A change that moves lots makes them meaningless. `worldgen` gets a `WORLD_VERSION`; when it goes up, areas start over and players keep their bags. On staging that is fine. On a
+  production server it is a new season, announced.
+
+### Resets (for now)
+
+By real time, a table in `areas`, only where no player is within 5 chunks (150 m) and never where a player has built:
+
+| What | Comes back after |
+|---|---|
+| Loot | 45 min since something was last taken there; `round` goes up, so it is other loot |
+| Zombies | 20 min after the last was killed, a third of them each 10 min |
+| Doors, windows | 2 h |
+| Dropped things | gone after 30 min; a dead player's body after 60 |
+| Cars | 2 h after they were last used, back where they stood |
+| Buildings that are gone | 24 h |
+| Barricades | wear off if nobody has been near for 3 days |
+
+With nobody on, the simulation and the island's clock stand still. These times go on.
+
+## Players
+
+- **Who one is.** The server gives a new player a random 128-bit key, which the client keeps (`localStorage`, the settings file). The server keeps its SHA-256. No password, no e-mail. Another device is another player.
+- **First arrival.** With others on: 60 to 150 m from a living player of your choice, since on 245 km² nobody would ever meet. Alone: at the edge of a village by the coast. The spot is dry, open, not in a building, not in sight of a zombie within 40 m; the
+  chunks are built before the player is let in. Nothing bites for 10 s, or until they attack.
+- **Death** is a new life with a tin, a bottle and a bat, 300 to 800 m from the body and out of its sight. The bag stays with the body for 60 min.
+- **Leaving.** The figure stands there for 15 s, then is saved. Coming back within that takes it over again, from the newest connection only.
+- Beds and a claimed house to wake up in: later, with building.
+
+## Cheating
+
+The rule is that a client can only ask. What follows from it, and what does not:
+
+| Attempt | Answer |
+|---|---|
+| Speed, flying, walking through walls | The server walks the figure. One input a step, at most 3 saved up |
+| Taking from afar, through a wall, too fast | Reach, a clear line and the time a search takes are checked again on the server |
+| Endless ammunition, faster shots, no spread | Rounds, cooldown and spread are the server's |
+| Duplicating | One function moves things, and it is proved to keep the count |
+| **Knowing all loot from the seed** | A client has the seed and the generator, and today loot is a function of both. The server mixes in a secret of its own and `round`, and says what is in a cupboard when it is opened. The same for residents |
+| Seeing through walls | Only within 3 chunks: more is never sent |
+| Aiming by machine | Not stopped. Shots and hits are logged |
+| Console words (`give`, `tp`, `heal`, `night`) | Not there online, but for keys on the server's list |
+| Flooding | Limits on message size and number, on half-open connections (10 s), on connections of one address (Caddy tells which; the port is open to this machine only) |
+| Hash flooding | Maps with keys from outside use `RandomState`: Rattle's `HashMap::new()` has a fixed seed. Or a `BTreeMap` |
+
+## Running it
+
+- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. With slice 3: a volume that holds the saves, an end by `SIGTERM`, and `worldserver --check`, which asks
+  a running one for its health.
+- Caddy (its live file, which has more in it than the copy in ZombieGame's repository) gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
+- Page and server go up together, since their versions must agree. **Only when the owner asks**, each time, as for the browser build.
+- A line a minute: players, zombies, areas with a record, mean and worst step, bytes out. A step over 33 ms is logged with what took it.
+
+## Slices
+
+Each ends with a check that runs without a window. From slice 2 on a check has scripted clients, with 100 ms of delay and jitter as well.
+
+| | Slice | Done when |
+|---|---|---|
+| 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
+| 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
+| 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
+| 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
+| 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
+| 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
+| 7 | **Cars and boats**, the driver's own at once | |
+| 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
+
+**Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
+ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
+
+Slice 8 is why `sim` asks the world through one narrow trait: until then there are two sets of zombie rules, and a change to one must be made in the other.
+
+In slice 2 the walking is `Character::step` as it is, called from `.rt`. It is the one part of the simulation that is not plain Rattle at first. It moves into `sim` with slice 8.

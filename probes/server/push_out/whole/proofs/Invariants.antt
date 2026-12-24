@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ◌<◌, ◌*◌
+from Rattle.whole.crate.given use root-given
+
+abbrev pub root {𝓁} : root-given {𝓁, _}
+root = record {
+  loop-high = λ now. (now.low < now.high) × (now.high ≤ 1048577) × (now.low * now.low ≤ now.n);
+  loop-high-measure = λ now. now.high - now.low;
+}

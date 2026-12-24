@@ -156,6 +156,7 @@ const EDIT_REACH: f64 = 1500.0;
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
     pub sites: Vec<crate::outposts::Entry>,
+    pub sites_kept: usize, // how many of `sites` are held
     pub given: Vec<crate::outposts::Given>, // the sites an island has for certain
     pub districts: Vec<crate::civic::District>,
     pub towns: TownCache,
@@ -173,7 +174,7 @@ pub struct Cache {
 
 impl Cache {
     pub fn new() -> Cache {
-        Cache { sites: Vec::new(), given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
+        Cache { sites: Vec::new(), sites_kept: 256, given: Vec::new(), districts: Vec::new(), towns: TownCache::new(), lakes: LakeCache::new(), org: OrganicCache::new(), air: AirCache::new(), edits: Edits::none(), levels: Vec::new(), isle: None, roads: None, signs: None }
     }
 
     // The island's network if it is there and of this world.

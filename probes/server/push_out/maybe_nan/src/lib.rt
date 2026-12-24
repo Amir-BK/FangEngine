@@ -1,0 +1,22 @@
+//! The same with floats that may be NaN: nothing to prove, and nothing said about the answer.
+#![targets("x86_64-linux")]
+#![total]
+
+use std::num::MaybeNan;
+
+type F = MaybeNan<f64>;
+
+#[derive(Clone, Copy)]
+pub struct Disc { pub x: F, pub y: F, pub r: F }
+
+pub fn push_out(x: F, y: F, r: F, d: Disc) -> (F, F) {
+    let dx = x - d.x;
+    let dy = y - d.y;
+    let reach = r + d.r;
+    let q = dx * dx + dy * dy;
+    if q >= reach * reach || q == 0.0 {
+        return (x, y);
+    }
+    let far = q.sqrt();
+    (d.x + dx / far * reach, d.y + dy / far * reach)
+}

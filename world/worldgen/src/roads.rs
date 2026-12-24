@@ -388,6 +388,7 @@ pub struct TownCache {
     regions: Vec<Region>,
     nx: i32,
     ny: i32,
+    pub made: u32, // regions and street grids worked out so far (for who watches what the cache misses)
     pub organic: bool, // organic towns instead of lattice ones (organic.rs): the lattice leaves their streets and the connector cells inside their radius out
 }
 
@@ -399,7 +400,7 @@ impl TownCache {
     pub fn of(nx: i32, ny: i32) -> TownCache {
         let n = (nx * ny) as usize;
         let none = Region { live: false, sh: 0, relief: false, island: 0, town: Town::none(0, 0), runs: [Runs { n: 0, r: [[0i32; 4]; 3] }; 2], ok: [0u8; 2] };
-        TownCache { grids: vec![TownGrid::empty(); n], regions: vec![none; n], nx: nx, ny: ny, organic: false }
+        TownCache { grids: vec![TownGrid::empty(); n], regions: vec![none; n], nx: nx, ny: ny, made: 0, organic: false }
     }
     fn index(&self, tx: i32, ty: i32) -> usize {
         let a = ((tx % self.nx) + self.nx) % self.nx;
@@ -413,6 +414,7 @@ impl TownCache {
         if r.live && r.sh == seed.sh && r.relief == seed.relief && r.island == seed.island && r.town.tx == tx && r.town.ty == ty {
             return i;
         }
+        self.made = self.made.wrapping_add(1);
         let town = town_at(seed, tx, ty);
         let a = hub(seed, tx, ty);
         let e = hub(seed, tx + 1, ty);
@@ -450,6 +452,7 @@ impl TownCache {
         if self.grids[i].live {
             return i;
         }
+        self.made = self.made.wrapping_add(1);
         let t = self.regions[i].town;
         if t.ok {
             self.grids[i] = build_town(seed, &t);

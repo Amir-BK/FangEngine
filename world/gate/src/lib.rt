@@ -1,0 +1,11 @@
+//! What stands between the network and the game: WebSocket (RFC 6455) for one connection, its limits, and hashes.
+//! The whole crate is total: whatever bytes a client sends, there is an answer and never a crash.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod digest;
+pub mod frames;
+pub mod greeting;
+pub mod line;
+pub mod pace;

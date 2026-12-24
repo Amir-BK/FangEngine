@@ -23,6 +23,15 @@ fail() { echo "FAIL  $1"; rc=1; }
 # Key mask bits (fang::host)
 RIGHT=2; LEFT=1; UP=4; DOWN=8; TAB=33554432; ENTER=64; ESC=32768
 
+# Case 5: playing with others: the name and the word are typed (one character a frame), kept in a file of their own beside the settings and in no
+# line of the log; without a server the game says so and goes on
+O5="$D/online"; mkdir -p "$O5"; printf 'mode=online\nresolution=320x200\nfar=0\n' > "$O5/settings.txt"
+# rows: 0 Mode, 1 Your Name, 2 Invitation Word, 3 Server, 4 Resolution, 5 Display, 6 Volume, 7 Launch
+SCRIPT5="[[3,0],[2,$DOWN],[2,0],[2,$ENTER],[12,0],[1,$DOWN],[1,0],[1,$ENTER],[9,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=1 FANG_SETTINGS="$O5/settings.txt" FANG_VK_SCRIPT="$SCRIPT5" FANG_MENU_TYPE="        bob miller|     sesame|" FANG_VK_FRAMES=60 \
+  timeout 60 "$BIN" --launcher > "$D/case5.log" 2>&1 &
+online=$!
+
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
 # Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 TimePreset, 6 Launch, 7 Quit
 # Mode starts Survival -> 3x RIGHT -> Sandbox
@@ -210,6 +219,21 @@ if [ $c4 -eq 0 ] && grep -q "return to launcher" "$D/case4.log" && grep -q "laun
 else
   fail "return: failed (exit $c4); see $D/case4.log"
   grep "worldvk: menu:" "$D/case4.log" || tail -n 10 "$D/case4.log"
+fi
+
+# Case 5, begun first
+wait $online
+c5=$?
+if [ $c5 -eq 0 ] && grep -q '^name=Bob Miller$' "$O5/fang-online.txt" && grep -q '^word=sesame$' "$O5/fang-online.txt" && ! grep -q "sesame\|Miller" "$O5/settings.txt" "$D/case5.log"; then
+  pass "online: name and word typed, kept apart from the settings"
+else
+  fail "online: typed rows (exit $c5); see $D/case5.log and $O5"
+  grep "worldvk:" "$D/case5.log" | cut -c1-200 | tail -n 10
+fi
+if grep -q "worldvk: online: away who 0 .*could not connect" "$D/case5.log"; then
+  pass "online: without a server the game runs and tries again"
+else
+  fail "online: without a server; see $D/case5.log"
 fi
 
 exit $rc

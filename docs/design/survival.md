@@ -9,7 +9,7 @@ ZombieGame's survival is about 14,000 lines of server rules and more on the clie
    houses to search; a bag; night with a horde that comes for you; death and a new start.
 2. **Second round.** Doors that open and close (done, see "Doors"), boarding up, the beacon and nights survived, crafting, skills, saving, fuel and car damage, zombies that find their way
    through houses, more zombie kinds, weather and warmth.
-3. **Later or never.** Co-op, chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
+3. **Later or never.** Co-op (designed since: [multiplayer.md](multiplayer.md)), chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
 
 **Done, for the first playable:** one scripted headless run with the same text from `rustc`, Rattle and Rattle `-O3`: search a house, eat and drink, arm yourself, fire a shot that draws
 zombies, kill them, live through one night's pack, then die and start again. And a person who starts `build\worldvk.exe` understands what to do without a manual.

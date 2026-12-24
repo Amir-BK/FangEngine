@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from std.List use append-nil, append_assoc
+from native.List use elements, lengths
+
+from Rattle.gate.specs use begun
+from RattleGenerated.Prelude use Bool, List, [], length, refl, false, true, ℕ, ◌+◌, ◌∷◌, ◌≤◌
+
+pub begun-most : (asks : List Bool) → begun asks ≤ length asks
+begun-most [] = omega
+begun-most (true ∷ rest) = let less : begun rest ≤ length rest = begun-most rest in grind only (less, lengths)
+begun-most (false ∷ rest) = let less : begun rest ≤ length rest = begun-most rest in grind only (less, lengths)
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, begun-most)
