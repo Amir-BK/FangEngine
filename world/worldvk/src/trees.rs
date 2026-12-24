@@ -589,7 +589,7 @@ impl TreeField {
         if self.kind != 0 {
             for s in 0..self.tiles.len() {
                 let t = self.tiles[s];
-                if !t.live {
+                if !t.live || t.count == 0 {
                     continue;
                 }
                 let drawn = drawn_chunks(game, &self.meshed, t.tx, t.ty);
