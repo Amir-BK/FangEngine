@@ -125,6 +125,12 @@ pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
     room.min(reserve) as u16
 }
 
+// Ours, not the original's, whose blows all land with the click: seconds from the click until a heavy weapon has come round. The
+// cooldown counts from the click, so the rate is the original's.
+pub fn wind_up(w: u8) -> f64 {
+    if w == BAT || w == HATCHET { 0.1 } else { 0.0 }
+}
+
 // Does a blow of weapon `w` reach a zombie (dx, dy) away, the player facing the unit vector (fx, fy)? Walls are the caller's.
 pub fn blow_reaches(w: u8, dx: f64, dy: f64, fx: f64, fy: f64) -> bool {
     let d = def(w);

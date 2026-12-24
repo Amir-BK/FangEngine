@@ -1574,6 +1574,13 @@ impl Game {
                 self.cam_orient = f.look;
             }
         }
+        if let Some(s) = &self.survival {
+            let (up, round) = s.fight.jolt();
+            if up != 0.0 || round != 0.0 {
+                let knock = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), up).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), round));
+                self.cam_orient = self.cam_orient.mul(knock).normalized();
+            }
+        }
         self.ccx = ccx;
         self.ccy = ccy;
         self.ox = ox;

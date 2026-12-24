@@ -41,6 +41,7 @@ things up in its docs instead of guessing.
 | Default pictures unchanged | `bash tools/wsl.sh EXAMPLES=world tools/build-rustc.sh` once, then `bash tools/check-frames.sh` | 20 s |
 | A still picture | `bash tools/shot.sh NAME X Y ALT HEADING PITCH` | 20 s |
 | Popping: stand-ins, the 480 m detail ring, in flight | `bash tools/check-pop.sh` (`--detail`; `--motion`: the circuit; `--quick`: three views), after the build | 80 s, 80 s, 4 min |
+| How the player holds and swings things | `bash tools/wsl.sh tools/check-poses.sh`; `bash tools/pose-sheet.sh bat` (a picture; `--help`) | 20 s; 3 s |
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
 | A session in the window, exactly again (`FANG_TAPE=FILE` records it) | `bash tools/tape.sh play FILE --frame N --picture OUT.png`; `bash tools/check-tape.sh`, after the Windows build | 10 s; 90 s |

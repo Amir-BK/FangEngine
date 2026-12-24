@@ -21,6 +21,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightview` | the An-2 alone over a flat field |
 | `furnishview` | pictures of furnished floors and of single pieces |
 | `boatview` | pictures of the two boats from several sides |
+| `posecheck` | the poses of the hands: checks every weapon at every pace and way of looking, and draws sheets of them (`tools/pose-sheet.sh`) |
 | `hear` | plays the patches of `sounds/` without a sound device, and measures them |
 | `tourscript` | writes the input script of the ground tour |
 | `worldbench` | the height-field benchmark |

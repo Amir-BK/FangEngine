@@ -51,6 +51,7 @@ step check-survival ok lin tools/check-survival.sh
 step check-edits ok lin tools/check-edits.sh
 step check-weather ok lin tools/check-weather.sh
 step check-civic ok lin tools/check-civic.sh
+step check-poses ok lin tools/check-poses.sh
 built=1
 step build-vk-rustc ok lin tools/build-vk-rustc.sh || built=0
 step build-world-rustc ok lin EXAMPLES=world tools/build-rustc.sh || built=0

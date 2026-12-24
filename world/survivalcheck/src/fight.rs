@@ -59,6 +59,16 @@ fn wait(g: &mut Game, frames: u32, keys: u64, buttons: u8) {
     }
 }
 
+// The steps from the click until a blow of `w` lands, and whether one of them told of a hit.
+fn come_round(g: &mut Game, w: u8) -> bool {
+    let mut hit = seen(g, EventKind::Hit) > 0;
+    for _f in 0..(weapon::wind_up(w) * 60.0).round() as u32 {
+        wait(g, 1, 0, 0);
+        hit = hit || seen(g, EventKind::Hit) > 0;
+    }
+    hit
+}
+
 // The zombies stand where they were put (a stagger, which damage does not ask about).
 fn hold_still(g: &mut Game) {
     let s = survival_mut(g);
@@ -160,6 +170,9 @@ fn shots_to_kill(g: &mut Game, w: u8, high: f64) -> u32 {
         }
         hold_still(g);
         frame(g, &input(0, hold | BUTTON_LEFT));
+        if !gun {
+            come_round(g, w);
+        }
         if dead(g) {
             return n;
         }
@@ -215,7 +228,61 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
     g.boom.yaw = yaw;
     wait(g, 2, 0, 0);
     frame(g, &input(0, BUTTON_LEFT));
-    c.line(seen(g, EventKind::Swing) == 1 && seen(g, EventKind::Hit) == 0, "nor behind the back");
+    let swung = seen(g, EventKind::Swing) == 1;
+    c.line(swung && !come_round(g, weapon::BAT), "nor behind the back");
+}
+
+// A bat and a hatchet land a tenth of a second after the click, where one looks by then; what ends the blow before that ends it.
+fn check_wind_up(c: &mut Check, g: &mut Game, yaw: f32) {
+    for (w, want, what) in [(weapon::FISTS, 0, "fists land with the click"), (weapon::KNIFE, 0, "so does a knife"), (weapon::BAT, 6, "a bat lands 6 steps after it"), (weapon::HATCHET, 6, "and a hatchet")] {
+        arm(g, w);
+        put(g, foe::WALKER, yaw, 45.0);
+        g.boom.yaw = yaw;
+        wait(g, 2, 0, 0);
+        let mut at = -1;
+        let mut hits = 0;
+        for f in 0..30 {
+            hold_still(g);
+            frame(g, &input(0, if f == 0 { BUTTON_LEFT } else { 0 }));
+            if seen(g, EventKind::Hit) > 0 {
+                hits += 1;
+                at = f;
+            }
+        }
+        if at != want || hits != 1 {
+            println!("      landed at step {}, {} hits", at, hits);
+        }
+        c.line(at == want && hits == 1, what);
+    }
+    arm(g, weapon::BAT);
+    let mut swings = 0;
+    for _f in 0..240 {
+        frame(g, &input(0, BUTTON_LEFT));
+        survival_mut(g).needs.stamina = 100.0;
+        swings += seen(g, EventKind::Swing);
+    }
+    c.line(swings == 5, "held for 4 s, the bat swings 5 times (every 0.8 s, as before)");
+    for away in 0..2 {
+        // clicked at it and turned away, and the other way about
+        arm(g, weapon::BAT);
+        put(g, foe::WALKER, yaw, 60.0);
+        g.boom.yaw = if away == 1 { yaw } else { yaw + PI };
+        wait(g, 2, 0, 0);
+        frame(g, &input(0, BUTTON_LEFT));
+        g.boom.yaw = if away == 1 { yaw + PI } else { yaw };
+        let hit = come_round(g, weapon::BAT);
+        c.line(hit == (away == 0), if away == 1 { "a bat's blow misses what one has turned away from" } else { "and hits what one has turned to" });
+    }
+    arm(g, weapon::BAT);
+    put(g, foe::WALKER, yaw, 60.0);
+    g.boom.yaw = yaw;
+    wait(g, 2, 0, 0);
+    frame(g, &input(0, BUTTON_LEFT));
+    let mut i = input(0, 0);
+    i.wheel = 1;
+    hold_still(g);
+    frame(g, &i);
+    c.line(survival(g).weapon() != weapon::BAT && !come_round(g, weapon::BAT), "changing the weapon ends a blow that has not landed");
 }
 
 fn check_loading(c: &mut Check, g: &mut Game) {
@@ -329,6 +396,7 @@ fn check_noise(c: &mut Check, g: &mut Game, yaw: f32) {
     }
     arm(g, weapon::BAT);
     frame(g, &input(0, BUTTON_LEFT));
+    come_round(g, weapon::BAT);
     let s = survival(g);
     let mut found = false;
     for i in 0..s.foes.noises.len() {
@@ -510,7 +578,8 @@ fn check_walls(c: &mut Check, g: &mut Game) {
         hold_still(g);
         frame(g, &input(0, hold | BUTTON_LEFT));
         let acted = seen(g, EventKind::Shot) + seen(g, EventKind::Swing) == 1;
-        let unharmed = seen(g, EventKind::Hit) == 0 && zombie_hp(g) == before;
+        let hit = if gun { seen(g, EventKind::Hit) > 0 } else { come_round(g, w) };
+        let unharmed = !hit && zombie_hp(g) == before;
         let dust = !gun || (survival(g).fight.marks.len() == 1 && !survival(g).fight.marks[0].flesh);
         // the same on this side of it
         arm(g, w);
@@ -524,7 +593,7 @@ fn check_walls(c: &mut Check, g: &mut Game) {
         }
         hold_still(g);
         frame(g, &input(0, hold | BUTTON_LEFT));
-        let hit = seen(g, EventKind::Hit) > 0;
+        let hit = if gun { seen(g, EventKind::Hit) > 0 } else { come_round(g, w) };
         let mut what = weapon::def(w).name.to_string();
         what.push_str(": the wall stops it, and the same without a wall hits");
         if !(acted && unharmed && dust && hit) {
@@ -606,11 +675,15 @@ fn check_cover(c: &mut Check, g: &mut Game, yaw: f32) {
             let before = zombie_hp(g);
             hold_still(g);
             frame(g, &input(0, hold | BUTTON_LEFT));
+            let mut hit = seen(g, EventKind::Hit) > 0;
+            if !weapon::def(w).gun {
+                hit = come_round(g, w) || hit;
+            }
             if covered == 0 {
-                unharmed = seen(g, EventKind::Hit) == 0 && zombie_hp(g) == before;
+                unharmed = !hit && zombie_hp(g) == before;
                 g.world.slots[at].obs.truncate(had);
             } else {
-                lands = seen(g, EventKind::Hit) > 0;
+                lands = hit;
             }
             wait(g, 60, 0, 0);
         }
@@ -644,6 +717,7 @@ pub fn run(c: &mut Check) {
     wait(&mut g, 600, 0, 0);
     let yaw = clear_way(&mut g, 560.0);
     check_kills(c, &mut g, yaw);
+    check_wind_up(c, &mut g, yaw);
     check_loading(c, &mut g);
     check_cover(c, &mut g, yaw);
     check_noise(c, &mut g, yaw);

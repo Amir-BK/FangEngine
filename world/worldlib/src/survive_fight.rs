@@ -16,11 +16,13 @@ use survival::weapon;
 
 use crate::character::{LEVEL_TILT, wrap_angle, Boom, Character};
 use crate::onslaught::Tracer;
+use crate::strikes;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
 use crate::world::World;
 
 const TRACER_LIFE: f32 = 0.08;
+const JOLT: f32 = 0.24; // seconds the picture is shaken by a blow that met something
 const FLASH_LIFE: f64 = 0.05;
 const PUFF_LIFE: f64 = 0.3;
 const MARK_LIFE: f64 = 0.22;
@@ -72,6 +74,8 @@ pub struct Fight {
     pub spread: f64,   // see spread_now
     pub ready: f64,    // seconds the figure stays turned to where it struck or shot
     pub swings: u32,
+    met: bool, // the last blow met something (drawing only)
+    pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
     last: u8, // the weapon of the step before
@@ -79,8 +83,25 @@ pub struct Fight {
 }
 
 impl Fight {
+    // The picture's knock when a blow meets something, (up, clockwise) in radians: for the drawn camera only, nothing aims by it.
+    pub fn jolt(&self) -> (f32, f32) {
+        let t = self.swung as f32 - strikes::land(self.last) - strikes::MEET;
+        if !self.met || t < 0.0 || t > JOLT {
+            return (0.0, 0.0);
+        }
+        let size = match self.last {
+            weapon::BAT => 1.0,
+            weapon::HATCHET => 0.8,
+            weapon::KNIFE => 0.35,
+            _ => 0.5,
+        };
+        let left = 1.0 - t / JOLT;
+        let e = left * left * cos(t * 48.0) * size;
+        (-0.011 * e, -0.016 * e)
+    }
+
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, marks: Vec::new(), held: None, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -190,6 +211,7 @@ impl Survival {
         self.fight.held = None;
         self.fight.reload_left = 0.0;
         self.fight.ready = 0.0;
+        self.fight.coming = 0.0;
         self.fight.spread = 0.0;
         self.fight.tracers.clear();
         self.fight.marks.clear();
@@ -220,7 +242,16 @@ impl Survival {
             self.fight.swung = 10.0;
             self.fight.shot = 10.0;
             self.fight.ready = 0.0;
+            self.fight.coming = 0.0;
             self.fight.bloom = weapon::BLOOM_BASE;
+        }
+        let mut lands = false;
+        if self.fight.coming > 0.0 {
+            self.fight.coming -= dt;
+            if self.fight.coming <= 1.0e-9 {
+                self.fight.coming = 0.0;
+                lands = true;
+            }
         }
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         if self.fight.reload_left > 0.0 {
@@ -269,7 +300,10 @@ impl Survival {
             self.fight.cooldown += def.cooldown;
             self.fight.swung = 0.0;
             self.fight.swings += 1;
-            self.fight.ready = BLOW_READY;
+            self.fight.met = false;
+            self.fight.coming = weapon::wind_up(w);
+            lands = self.fight.coming <= 0.0;
+            self.fight.ready = BLOW_READY + self.fight.coming;
             self.needs.spend(SWING_COST * def.stamina);
             self.event(EventKind::Swing, px, py, pz, w as f64);
         }
@@ -291,7 +325,8 @@ impl Survival {
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
         }
-        if blow {
+        if lands {
+            // where the camera looks now, not where it did at the click
             self.strike(world, boom.yaw, w);
         }
     }
@@ -310,20 +345,20 @@ impl Survival {
         let local = turned.conjugate().rotate(at.normalized());
         let swung_at = turned.conjugate().rotate(Vec3::new(-sin(boom.yaw), 0.0, -cos(boom.yaw)));
         let want = if def.gun { local } else { swung_at };
-        let side = atan2(want.x, want.z).max(-1.3).min(1.3);
+        let aside = atan2(want.x, want.z);
         let rise = atan2(want.y, (want.x * want.x + want.z * want.z).sqrt()).max(-1.0).min(1.0);
-        let aim = Vec3::new(sin(side) * cos(rise), sin(rise), cos(side) * cos(rise));
         let phase = match ch.stride() {
             Some(p) => p,
             None => 0.0,
         };
         let holding = Holding {
             weapon: w,
-            aim: aim,
+            aim: Vec3::new(0.0, 0.0, 1.0),
             raised: def.gun && (self.player.aiming || self.fight.ready > 0.0),
             reload: if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / def.reload) as f32 } else { -1.0 },
             swung: self.fight.swung as f32,
             swings: self.fight.swings,
+            met: self.fight.met,
             shot: self.fight.shot as f32,
             upm: ch.units_per_metre(),
             speed: ch.speed,
@@ -332,10 +367,7 @@ impl Survival {
             phase: phase,
             time: self.seconds as f32,
         };
-        let raw = survive_held::stance(holding);
-        // a blow is not eased: it is out by the third step
-        let quick = if !def.gun && holding.swung < survive_held::swing_time(w) { (0.65 + holding.swung * 12.0).min(1.0) } else { 0.0 };
-        let stance = self.fight.blend.step(raw, s.dt as f32, snap, quick);
+        let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
         self.fight.held = None;
@@ -350,10 +382,9 @@ impl Survival {
         let wrist = bones[HAND_R].transform_point(Vec3::ZERO);
         let along = bones[HAND_R].transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
         let grip = model.transform_point(wrist + along * PALM);
-        let (forward, up) = if stance.follow {
-            survive_held::carried(w, model.transform_dir(along).normalized(), turned.rotate(Vec3::new(0.0, 0.0, 1.0)))
-        } else {
-            (turned.rotate(stance.forward), turned.rotate(stance.up))
+        let (forward, up) = match ch.held {
+            Some(h) if !def.gun => (model.transform_dir(h.haft).normalized(), model.transform_dir(h.top).normalized()),
+            _ => (turned.rotate(stance.forward), turned.rotate(stance.up)),
         };
         // While the right hand cycles a rifle the left hand still holds the fore-end steady.
         let grip = grip - model.transform_dir(survive_held::hand_motion(holding, stance.forward, stance.up));
@@ -485,6 +516,7 @@ impl Survival {
             let at = [z.x - (z.x - px) / d * kind.radius * 0.6, z.y - (z.y - py) / d * kind.radius * 0.6, z.z + 38.0 * kind.scale];
             self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
             self.fight.mark(at, true);
+            self.fight.met = true;
         }
     }
 

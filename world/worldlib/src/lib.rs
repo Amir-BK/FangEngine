@@ -54,6 +54,7 @@ pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
+pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
@@ -64,6 +65,7 @@ pub mod street;
 pub mod provisions;
 pub mod wildlife;
 mod animal;
+pub mod strikes; // the poses of blows
 pub mod survive;
 pub mod survive_doors;
 pub mod survive_fight;
