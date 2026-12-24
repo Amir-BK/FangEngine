@@ -56,7 +56,7 @@ what a common room and lockers hold), a hunter follows somebody in, and from afa
 - `civiccheck` on six seeds: the lodge the only and the last lot, level, planned, furnished and stocked; the ways to both its doors no steeper than
   16 in 20; every stand on the ground and solid; the tracks and the hanging cabin clear of the slope; the far view's vertices the chunks' own; snow at
   the summit, none low down, none on a cliff.
-- `walkcheck lodge`: through every room and both storeys, out at the back, through the station, against its walls, its pillar and every tower,
+- `walkcheck lodge`: a horde in it stays out of its walls; through every room and both storeys, out at the back, through the station, against its walls, its pillar and every tower,
   under one cabin and against the other. `survivalcheck lodge`: the doors, and a hunter in by the open and the shut door and out again.
 - `aircheck roads`: a flight into the lodge, a tower and the hanging cabin is a crash, one over the lodge is none.
 - `check-pop.sh` has the views `snow-lodge`, `snow-ridge` and `snow-line`.
