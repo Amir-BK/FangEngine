@@ -169,6 +169,7 @@ pub fn play(g: &mut Game, p: &mut Player, inside: bool) -> (u64, u8) {
 
 fn night(place: usize, way: usize, n: u32) {
     let mut g = new_game();
+    survival_mut(&mut g).director.on = true;
     let (sx, sy) = g.start_place();
     g.teleport(sx + PLACES[place].0, sy + PLACES[place].1, 0.0);
     for _f in 0..200 {

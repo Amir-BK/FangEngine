@@ -109,6 +109,7 @@ fn main() {
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     if env_on("FANG_SURVIVAL") {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());

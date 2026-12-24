@@ -19,6 +19,7 @@ use crate::world::World;
 
 pub const FRONT_HALF: f64 = 21.0; // half the width of a front door that works; the planner's double one is wider than any door drawn from afar
 pub const BRASS: u32 = 0xb59a5c; // of the knobs
+const PLANK: u32 = 0xc49a5a; // of the boards a door is barred with
 pub const SWING_TIME: f64 = 0.3; // seconds from shut to open
 const JOLT_TIME: f64 = 0.25; // it shakes this long under a blow
 const INNER_FAR: f64 = 1500.0; // doors between rooms are drawn this near only: farther off nobody sees them through a window
@@ -33,6 +34,8 @@ pub struct DoorRecord {
     pub front: bool,
     pub open: bool,
     pub hp: f64, // 0 and below: broken down
+    pub barred: bool,
+    pub mends: u8,
 }
 
 pub struct Doors {
@@ -79,7 +82,9 @@ pub struct Door {
     pub rest: Block,
     pub in_way: bool, // open it stands in the room, and walkers go round it
     pub open: bool,
-    pub hp: f64,
+    pub hp: f64,       // above Doors::full: the bars still hold
+    pub barred: bool,  // it has been barred once
+    pub mends: u8,     // and nailed up again this often
     pub swing: f64,       // 0 shut, 1 open
     pub jolt: f64,        // seconds it still shakes
     pub lit: [bool; 2],   // is there light in the room on the low side of its wall, on the high side?
@@ -158,7 +163,7 @@ impl Turned<'_> {
 }
 
 // Door `n` of a house as it stands now. `fr` is the house's frame relative to the origin of the batch.
-fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, pal: &Pal, wood: Color, brass: Color) {
+fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal: &Pal, wood: Color, brass: Color, plank: Color) {
     let d = &h.doors[n];
     let slides = h.spec.civic == sites::HANGAR || barn::is(h.spec.civic) && h.cuts[d.cut].front;
     if slides {
@@ -223,6 +228,12 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, pal: &Pal, wood
     // a knob on each side, near the free end
     let knob = [MAT_PLAIN | faces[0], MAT_PLAIN | faces[1], MAT_PLAIN | into];
     leaf.cuboid(b, (len - 7.5, len - 4.5), (-half - 2.5, half + 2.5), (z.0 + 32.0, z.0 + 35.0), knob, brass);
+    // three boards across it, on both sides; the last to go is the lowest
+    let bars = ((d.hp - full) / survival::door::BARS * 3.0).ceil().max(0.0) as usize;
+    for k in 0..bars.min(3) {
+        let low = z.0 + 12.0 + 17.0 * (k as f64);
+        leaf.cuboid(b, (-3.0, len + 3.0), (-half - 2.0, half + 2.0), (low, low + 7.0), mats, plank);
+    }
 }
 
 impl World {
@@ -232,6 +243,7 @@ impl World {
             return;
         }
         let brass = self.pal.hex(BRASS);
+        let plank = self.pal.hex(PLANK);
         for i in 0..self.slots.len() {
             if !self.slots[i].live {
                 continue;
@@ -242,7 +254,7 @@ impl World {
                 let near = (h.cx - x).abs().max((h.cy - y).abs()) < INNER_FAR;
                 for n in 0..h.doors.len() {
                     if near || h.cuts[h.doors[n].cut].side >= 0 {
-                        draw_door(b, &fr, h, n, &self.pal, sites::wood(&self.pal, &h.spec), brass);
+                        draw_door(b, &fr, h, n, self.doors.full, &self.pal, sites::wood(&self.pal, &h.spec), brass, plank);
                     }
                 }
             }
@@ -268,7 +280,7 @@ impl World {
     fn note_door(&mut self, at: DoorAt) {
         let h = &self.slots[at.slot].open[at.house];
         let d = &h.doors[at.n];
-        let r = DoorRecord { lot_x: h.spec.lcx, lot_y: h.spec.lcy, n: at.n, front: h.cuts[d.cut].front, open: d.open, hp: d.hp };
+        let r = DoorRecord { lot_x: h.spec.lcx, lot_y: h.spec.lcy, n: at.n, front: h.cuts[d.cut].front, open: d.open, hp: d.hp, barred: d.barred, mends: d.mends };
         match self.doors.find(&h.spec, at.n) {
             Some(i) => self.doors.list[i] = r,
             None => self.doors.list.push(r),
@@ -282,6 +294,44 @@ impl World {
             return;
         }
         d.open = open;
+        self.note_door(at);
+    }
+
+    // Bars a shut door, if that has not been done before.
+    pub fn bar_door(&mut self, at: DoorAt, more: f64) {
+        let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+        if d.hp <= 0.0 || d.open || d.barred {
+            return;
+        }
+        d.hp += more;
+        d.barred = true;
+        self.note_door(at);
+    }
+
+    // Nails a barred door that was struck up again, no better than it was. After `most` times there are no boards left.
+    pub fn mend_door(&mut self, at: DoorAt, more: f64, bars: f64, most: u8) {
+        let whole = self.doors.full + bars;
+        let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+        if d.hp <= 0.0 || d.open || !d.barred || d.mends >= most {
+            return;
+        }
+        d.hp = (d.hp + more).min(whole);
+        d.mends += 1;
+        self.note_door(at);
+    }
+
+    // Takes the bars off. Bars nobody has struck can be used again.
+    pub fn unbar_door(&mut self, at: DoorAt, more: f64) {
+        let full = self.doors.full;
+        let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+        if d.hp <= full {
+            return;
+        }
+        d.barred = d.hp < full + more || d.mends > 0;
+        if d.barred {
+            d.mends = 255; // the boards are spent
+        }
+        d.hp = full;
         self.note_door(at);
     }
 
@@ -312,12 +362,34 @@ impl World {
                     doors[n].swing = 0.0;
                     doors[n].jolt = 0.0;
                     doors[n].hp = self.doors.full;
+                    doors[n].barred = false;
+                    doors[n].mends = 0;
                 }
             }
         }
     }
 
+    pub fn door_hp(&self, at: DoorAt) -> f64 {
+        self.slots[at.slot].open[at.house].doors[at.n].hp
+    }
+
+    pub fn door_barred(&self, at: DoorAt) -> bool {
+        self.slots[at.slot].open[at.house].doors[at.n].barred
+    }
+
     // The middle of a door, at the height of its sill.
+    // The hole a door is in: its eight corners (x, y, height). None if there is no such door now.
+    pub fn door_corners(&self, at: DoorAt) -> Option<[[f64; 3]; 8]> {
+        let h = self.slots.get(at.slot)?.open.get(at.house)?;
+        let b = hole(&h.cuts[h.doors.get(at.n)?.cut]);
+        let mut out = [[0.0f64; 3]; 8];
+        for k in 0..8 {
+            let (x, y) = to_world(&h.spec, if k & 1 == 0 { b.a0 } else { b.a1 }, if k & 2 == 0 { b.f0 } else { b.f1 });
+            out[k] = [x, y, if k & 4 == 0 { b.z0 } else { b.z1 }];
+        }
+        Some(out)
+    }
+
     pub fn door_place(&self, at: DoorAt) -> (f64, f64, f64) {
         let h = &self.slots[at.slot].open[at.house];
         let b = hole(&h.cuts[h.doors[at.n].cut]);

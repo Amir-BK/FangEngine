@@ -2,7 +2,7 @@
 // one does not shut on anybody; zombies that hunt somebody behind one beat it down; and all of it is kept when the house is unloaded.
 
 use fang::batch::Batch;
-use fang::host::{KEY_E, KEY_UP};
+use fang::host::{KEY_B, KEY_DOWN, KEY_E, KEY_UP};
 use fang::math::atan2;
 use survival::door;
 use survival::foe;
@@ -54,6 +54,16 @@ pub fn front(g: &Game, spec: &HouseSpec) -> Option<DoorAt> {
 pub fn stand(g: &mut Game, spec: &HouseSpec, out: f64) {
     let (x, y) = housewalk::to_world(spec, spec.door(), spec.front_b + out);
     let yaw = atan2(spec.fx as f32, spec.fy as f32);
+    g.ch.place(x, y, yaw);
+    g.ch.z = spec.base + housewalk::GROUND_UP;
+    g.boom = Boom::new(yaw);
+    quiet(g, 0, 2);
+}
+
+// Inside, before the door.
+fn stand_in(g: &mut Game, spec: &HouseSpec) {
+    let (x, y) = housewalk::to_world(spec, spec.door(), spec.front_b - 40.0);
+    let yaw = atan2(-spec.fx as f32, -spec.fy as f32);
     g.ch.place(x, y, yaw);
     g.ch.z = spec.base + housewalk::GROUND_UP;
     g.boom = Boom::new(yaw);
@@ -236,7 +246,115 @@ fn check_use(c: &mut Check) {
     quiet(&mut g, 0, 25);
     let d = house(&g, at).doors[at.n];
     c.line(!d.open && d.swing == 0.0 && !seen_through(&g, &spec), "E shuts it");
+    check_gaze(c, &mut g, &spec);
+    check_bars(c, &mut g, &spec);
     check_bash(c, &mut g, &spec);
+}
+
+// The camera turned about while the figure stands: E works what is looked at.
+fn check_gaze(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
+    stand(g, spec, 40.0);
+    let yaw = g.ch.yaw;
+    g.ch.yaw = yaw + 3.1;
+    g.boom = Boom::new(yaw);
+    quiet(g, 0, 1);
+    let looked = prompt(g) == "Open door" && (g.ch.yaw - yaw - 3.1).abs() < 0.01;
+    g.boom = Boom::new(yaw + 3.1);
+    quiet(g, 0, 1);
+    c.line(looked && prompt(g) == "", "E works the door the camera looks at, whichever way the figure stands");
+}
+
+// B bars a shut door: it takes two seconds of standing still, E takes the bars off, and struck they give out before the door.
+fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
+    let at = match front(g, spec) {
+        Some(a) => a,
+        None => return,
+    };
+    stand(g, spec, 40.0);
+    let outside = survival(g).bar_prompt();
+    stand_in(g, spec);
+    let offered = !outside && survival(g).bar_prompt();
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 60);
+    let begun = survival(g).bar_progress().is_some() && house(g, at).doors[at.n].hp == door::HP;
+    quiet(g, KEY_DOWN, 30);
+    c.line(offered && begun && survival(g).bar_progress().is_none() && house(g, at).doors[at.n].hp == door::HP, "walking off ends barring a door");
+    g.world.set_door(at, true);
+    stand_in(g, spec);
+    let open = house(g, at).doors[at.n].open && survival(g).bar_prompt();
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    let d = house(g, at).doors[at.n];
+    c.line(open && !d.open && d.barred, "B at an open door shuts it and bars it");
+    c.line(d.barred && d.hp == door::HP + door::BARS && !survival(g).bar_prompt() && prompt(g) == "Take the bars off", "B bars a shut door in two seconds");
+    quiet(g, KEY_E, 1);
+    quiet(g, 0, 1);
+    let d = house(g, at).doors[at.n];
+    c.line(!d.open && d.hp == door::HP && !d.barred && prompt(g) == "Open door", "E takes the bars off and leaves it shut");
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    g.world.hit_door(at, 1.0);
+    quiet(g, 0, 1);
+    quiet(g, KEY_E, 1);
+    quiet(g, 0, 1);
+    let d = house(g, at).doors[at.n];
+    c.line(d.hp == door::HP && d.barred && !survival(g).bar_prompt(), "bars that have been struck cannot be used again");
+    g.world.reset_doors();
+    stand_in(g, spec);
+    let at = match front(g, spec) {
+        Some(a) => a,
+        None => return,
+    };
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 130);
+    let mut worn = true;
+    let mut held = Vec::new();
+    for _n in 0..4 {
+        g.world.hit_door(at, 5.0);
+        quiet(g, 0, 1);
+        worn = worn && (survival(g).bar_prompt() || held.len() == 3);
+        quiet(g, KEY_B, 1);
+        quiet(g, 0, 130);
+        held.push(house(g, at).doors[at.n].hp);
+    }
+    println!("      a barred door struck for 5 and nailed up again, four times: {:?}", held);
+    let whole = door::HP + door::BARS;
+    c.line(worn && held == [whole - 1.0, whole - 2.0, whole - 3.0, whole - 8.0], "B nails a struck door up again, three times");
+    // from the doorway itself, looking out and looking in
+    let mut good = 0;
+    for (n, key) in [(0, KEY_B), (1, KEY_B), (0, KEY_E), (1, KEY_E)] {
+        g.world.reset_doors();
+        g.world.set_door(at, true);
+        stand(g, spec, -5.0);
+        if n == 1 {
+            let yaw = g.ch.yaw + 3.14159;
+            g.boom = Boom::new(yaw);
+            g.ch.yaw = yaw;
+        }
+        quiet(g, 0, 30);
+        quiet(g, key, 1);
+        quiet(g, 0, 150);
+        let d = house(g, at).doors[at.n];
+        let inside = before(g, spec) < -20.0;
+        if !d.open && (key == KEY_E || (d.barred && inside)) {
+            good += 1;
+        } else {
+            println!("      from the doorway, way {} key {}: open {} barred {} at {:.0}", n, key == KEY_B, d.open, d.barred, before(g, spec));
+        }
+    }
+    c.line(good == 4, "E and B in the doorway step out of it first");
+    // from the step before the door: in, shut and barred
+    g.world.reset_doors();
+    g.world.set_door(at, true);
+    stand(g, spec, 32.0);
+    quiet(g, 0, 30);
+    let offered = survival(g).bar_prompt() && !survival(g).player.indoors;
+    quiet(g, KEY_B, 1);
+    quiet(g, 0, 170);
+    let d = house(g, at).doors[at.n];
+    println!("      from the step: offered {}, open {}, barred {}, at {:.0}", offered, d.open, d.barred, before(g, spec));
+    c.line(offered && !d.open && d.barred && before(g, spec) < -20.0, "B on the step gets in and bars the door");
+    g.world.reset_doors();
 }
 
 // A walker outside, the player in the hall behind the shut front door.
@@ -373,7 +491,61 @@ fn check_window(c: &mut Check) {
     c.line(tried >= 5 && struck * 4 >= tried * 3, "a hunter at the door beats on it though somebody is at the window");
 }
 
+// Walking at a front door from outside, a little beside its middle, one gets in; without the guide many are held by the frame or a post.
+fn led_in(c: &mut Check) {
+    let mut g = new_game();
+    g.world.set_rich(true);
+    for _n in 0..60 {
+        frame(&mut g, &input(0, 0));
+    }
+    let mut tried = 0;
+    let mut inside = 0;
+    let mut starts = Vec::new();
+    for i in 0..g.world.slots.len() {
+        for k in 0..g.world.slots[i].open.len() {
+            let h = &g.world.slots[i].open[k];
+            for n in 0..h.doors.len() {
+                let cut = h.cuts[h.doors[n].cut];
+                if !cut.front || starts.len() >= 40 {
+                    continue;
+                }
+                let b = worldlib::doors::hole(&cut);
+                let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+                let way = if cut.side == 0 || cut.side == 2 { -1.0 } else { 1.0 };
+                for beside in [-22.0, 0.0, 22.0] {
+                    let from = if cut.along_i { (ma + beside, mf + way * 170.0) } else { (ma + way * 170.0, mf + beside) };
+                    let to = if cut.along_i { (ma + beside, mf) } else { (ma, mf + beside) };
+                    let p = worldlib::housewalk::to_world(&h.spec, from.0, from.1);
+                    let q = worldlib::housewalk::to_world(&h.spec, to.0, to.1);
+                    starts.push((worldlib::doors::DoorAt { slot: i, house: k, n: n }, p, q));
+                }
+            }
+        }
+    }
+    for i in 0..starts.len() {
+        let (at, p, q) = starts[i];
+        g.world.set_door(at, true);
+        let yaw = fang::math::atan2(-(q.0 - p.0) as f32, -(q.1 - p.1) as f32);
+        g.ch.place(p.0, p.1, yaw);
+        g.boom.yaw = yaw;
+        survival_mut(&mut g).foes.list.clear();
+        survival_mut(&mut g).needs.health = 100.0;
+        tried += 1;
+        for _n in 0..150 {
+            frame(&mut g, &input(fang::host::KEY_UP, 0));
+            survival_mut(&mut g).foes.list.clear();
+            if g.world.indoors(g.ch.x, g.ch.y, g.ch.z + 30.0) {
+                inside += 1;
+                break;
+            }
+        }
+    }
+    println!("      {} walks at front doors, up to 22 units beside the middle: {} got in", tried, inside);
+    c.line(tried >= 15 && inside * 10 >= tried * 9, "one who walks at a door gets in");
+}
+
 pub fn run(c: &mut Check) {
+    led_in(c);
     check_same(c);
     check_use(c);
     check_window(c);

@@ -1,6 +1,7 @@
 // civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
+use survival::item;
 // The shop, the diner and the petrol station's kiosk (worldlib::premises) are also laid out on lots of every size: no piece in a wall, a
 // doorway or before a window, every room and every piece that holds things can be got to from the front door, and there is an aisle of
 // 60 to each inner door. The open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
@@ -59,30 +60,41 @@ fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
     lost == 0 && (all > 0 || s.kind == WATCH)
 }
 
-// Of 200 houses with this plan, how many hold anything, and how many things there are in all.
+// Of 200 houses with this plan, how many hold anything, and how many things there are in all; and of a police station or a base, how
+// many hold a submachine gun: some, and not most.
 fn supplies(slot: &PlanSlot, civic: u8) -> bool {
     let mut some = 0;
     let mut all = 0;
+    let mut armed = 0;
     let (mut least, mut most) = (1000, 0);
     let mut out = Vec::new();
     for house in 0..200u32 {
         let mut n = 0;
+        let mut smg = false;
         for floor in 0..slot.plan.floors.len() {
             for room in 0..slot.plan.floors[floor].rooms.len() {
                 things_in(civic, house * 7919 + 1, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
                 n += out.len();
+                for i in 0..out.len() {
+                    smg = smg || out[i].stack.item == item::SMG;
+                }
             }
         }
         all += n;
+        if smg {
+            armed += 1;
+        }
         least = least.min(n);
         most = most.max(n);
         if n > 0 {
             some += 1;
         }
     }
-    println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one", civic, some, all, least, most);
+    println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one, {} hold a submachine gun", civic, some, all, least, most, armed);
+    let may = civic == POLICE || civic == worldgen::outposts::BASE;
+    let guns = if may { armed > 0 && armed < 120 } else { armed == 0 };
     let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER || civic == FUEL || civic == BARN { least >= 2 && most <= 4 } else { true };
-    some > 100 && fits
+    some > 100 && fits && guns
 }
 
 // The walls of a storey less their doorways.

@@ -1112,6 +1112,16 @@ fn by_pad(c: &mut Check) {
     let put = g.pointer.answer().map_or(String::new(), String::from);
     c.line(put.starts_with("place bed ") && put.contains("adds 1"), &format!("pad in a room: RT puts it down: {}", put));
     pad_press(&mut g, &mut h, 0, 0.0, 1.0);
+    // it may have been set back from a wall that is looked at: down to it
+    for _n in 0..12 {
+        if g.pointer.label().starts_with("bed") {
+            break;
+        }
+        let mut down = input(0, 0);
+        down.dy = 20;
+        edit_frame(&mut g, &down);
+        edit_frame(&mut g, &input(0, 0));
+    }
     pad_press(&mut g, &mut h, 0, 1.0, 0.0);
     let lifted = g.pointer.held();
     pad_press(&mut g, &mut h, 0, 0.0, 1.0);

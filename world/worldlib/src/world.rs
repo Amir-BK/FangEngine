@@ -25,7 +25,7 @@ use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, PlanSlot};
 use crate::manyeyes::Places;
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_TRUNK};
 use crate::sites;
 use crate::town;
 use fang::batch::Batch;
@@ -150,6 +150,10 @@ fn of_houses(list: &Vec<Mark>) -> Vec<Mark> {
     }
     out
 }
+
+// What a car can knock down, as removals.
+const BREAKS: [u8; 11] = [edits::SHED, edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
+const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
 pub struct World {
     pub seed: Seed,
@@ -399,6 +403,40 @@ impl World {
             }
         }
         false
+    }
+
+    // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
+    // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
+    // another world's, or too many.
+    pub fn break_things(&mut self, at: &Vec<(f64, f64, u8)>) -> bool {
+        let mut e = self.edits.clone();
+        let mut name = String::new();
+        for i in 0..self.seed.len {
+            name.push(self.seed.name[i] as char);
+        }
+        if e.is_empty() {
+            e.world = name.clone();
+            e.organic = self.organic;
+        }
+        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + at.len() * BREAKS.len() > edits::MAX_EDITS {
+            return false;
+        }
+        for i in 0..at.len() {
+            if at[i].2 == KIND_TRUNK {
+                e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+                continue;
+            }
+            for k in 0..BREAKS.len() {
+                e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: if BREAKS[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
+            }
+        }
+        for i in 0..self.slots.len() {
+            if self.slots[i].live {
+                self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
+            }
+        }
+        self.change_edits(e);
+        true
     }
 
     // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of
@@ -1047,6 +1085,24 @@ impl World {
             Some(h) => h,
             None => self.footing(x, y),
         }
+    }
+
+    // Where the camera looks from, for somebody whose head is at p: off the walls and what stands out of them (HouseWalk::stand_off).
+    pub fn stand_off(&self, p: [f64; 3], room: f64) -> [f64; 3] {
+        let mut out = p;
+        let cx = (p[0] / 1000.0).floor() as i32;
+        let cy = (p[1] / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        open[k].stand_off(&mut out, room);
+                    }
+                }
+            }
+        }
+        out
     }
 
     // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling of an open

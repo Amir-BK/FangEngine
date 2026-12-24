@@ -575,6 +575,8 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
   around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
+- **Police cars** also stand at the kerb before the police stations, one or two to each, wherever there are public
+  buildings (survival, or `FANG_CIVIC=1`).
 - **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
@@ -583,6 +585,9 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
+
+The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
+army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.

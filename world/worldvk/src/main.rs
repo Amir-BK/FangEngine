@@ -97,9 +97,11 @@ mod settings;
 mod online; // a world shared with others
 mod menu;
 
+const BEAM_FROM: f32 = 2.2; // a hundred game units each: a shot's beam is not drawn nearer to the camera than this
 const DEFAULT_WIDTH: i32 = 1280;
 const DEFAULT_HEIGHT: i32 = 720;
 const FAR_VIEW: i32 = 24; // the starting view with FANG_VK_FAR=1 (and no FANG_VK_VIEW)
+const LENS: f64 = 40.0; // game units: a zombie nearer to the camera is not drawn
 const RANGE_END: f32 = 800.0; // FANG_VK_RANGE: the distance (renderer units) at which the fog is complete
 const TRAFFIC_RANGE: f64 = 6500.0 / 0.03; // FANG_TRAFFIC with the far pass: other aeroplanes are drawn this far, game units
 const DEFAULT_VIEW: i32 = 8; // chunks each way; the software world starts at 6, and a frame this size is still fast enough
@@ -889,6 +891,18 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
+            // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
+            // there it would be whoever bites him
+            let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
+            let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
+            let far = (wx * wx + wy * wy).sqrt().max(1.0);
+            let lens = LENS.min(far * 0.42).max(24.0);
+            self.figs.retain(|f| {
+                let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
+                let along = (dx * wx + dy * wy) / far;
+                let aside = (dx * wy - dy * wx).abs() / far;
+                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+            });
             game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
@@ -1178,6 +1192,14 @@ impl Scene {
                 let tr = on.tracers[k];
                 let a = Vec3::new(((tr.ax - ox) * 0.01) as f32, tr.az * 0.01, ((tr.ay - oy) * 0.01) as f32);
                 let b = Vec3::new(((tr.bx - ox) * 0.01) as f32, tr.bz * 0.01, ((tr.by - oy) * 0.01) as f32);
+                // from the hip in a narrow room the camera is right behind the gun: the beam begins a little way off, or it is a wall across the view
+                let near = (a - self.camera.position).length();
+                let long = (b - a).length();
+                let skip = (BEAM_FROM - near).max(0.0);
+                if long <= skip {
+                    continue;
+                }
+                let a = a + (b - a) * (skip / long.max(0.001));
                 push_ribbon(a, b, if game.survival.is_some() { 0.0035 } else { 0.012 }, self.camera.position, light, Color::rgb(255, 236, 140), &mut self.ribbon);
             }
             gpu.draw_dynamic(&self.ribbon);
@@ -1257,6 +1279,14 @@ fn trace_traffic(game: &Game, frame: u64, every: u64) {
     }
 }
 
+// In a session started from the launcher the mode decides, unless the variable says on or off.
+fn env_or(name: &str, by_mode: bool) -> bool {
+    match std::env::var(name) {
+        Ok(v) => settings::parse_bool(&v).unwrap_or(by_mode),
+        Err(_) => by_mode,
+    }
+}
+
 // The island as the multiplayer server has it (Game::enable_shared): nothing of it is a matter of taste.
 fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     let max_view = match env_number("FANG_VK_MAXVIEW") {
@@ -1293,7 +1323,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = if from_launcher { true } else { env_on("FANG_RELIEF") };
+    let relief = if from_launcher { env_or("FANG_RELIEF", true) } else { env_on("FANG_RELIEF") };
     // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
     let old_towns = tape::old_towns(settings); // (a session of the time when towns were a choice)
@@ -1380,11 +1410,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.world.seed.civic = true;
     }
     // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    let want_houses = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_HOUSES") };
+    let want_houses = if from_launcher { env_or("FANG_HOUSES", mode != settings::GameMode::Flight) } else { env_on("FANG_HOUSES") };
     if want_houses || game.world.seed.civic {
         game.enable_houses();
     }
-    let want_cars = if from_launcher { mode != settings::GameMode::Flight } else { env_on("FANG_CARS") };
+    let want_cars = if from_launcher { env_or("FANG_CARS", mode != settings::GameMode::Flight) } else { env_on("FANG_CARS") };
     if want_cars {
         game.enable_cars();
     }
@@ -1429,6 +1459,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         env_on("FANG_SURVIVAL")
     };
     if want_survival {
+        game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();
@@ -2300,6 +2331,11 @@ impl Shell {
         } else {
             // back to the launcher: the window stays open and shows the menu again
             self.window.set_capture(false);
+            // A --window session's sandbox defaults are not the launcher's: take the file's, which the menu has just saved.
+            // With saving off there is no file, and the values in memory stay.
+            if !self.settings.from_launcher && self.save_path.is_some() {
+                self.settings = settings::Settings::for_launcher(self.interactive);
+            }
             self.settings.from_launcher = true;
             self.open_launcher();
         }
@@ -2536,7 +2572,13 @@ fn open_session(
         console.run_preset("heli;give mosin;give garand;give winchester;give ammo308 40", &mut game, &mut scene.day, gpu.look_on());
     }
     if env_on("FANG_MENU_LOG") {
-        eprintln!("worldvk: menu: session open {}", settings.summary());
+        eprintln!(
+            "worldvk: menu: session open {} cars={} houses={} relief={}",
+            settings.summary(),
+            if game.cars.is_some() { 1 } else { 0 },
+            if game.world.houses { 1 } else { 0 },
+            if game.world.relief { 1 } else { 0 }
+        );
     }
     let mut outcome = SessionOutcome::Quit;
     let mut muted: u64 = 0; // keys that were down while the console was open: the game sees them again after they are let go
@@ -2692,7 +2734,7 @@ fn open_session(
             } else {
                 pause_menu.open = true;
                 window.set_capture(false);
-                settings.view_distance = game.world.radius;
+                settings.sync_view(game.world.radius, game.world.rmax);
                 settings.debug_hud = screen.debug;
                 pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
                 if env_on("FANG_MENU_LOG") {
@@ -2703,7 +2745,7 @@ fn open_session(
         if !pause_menu.open && menu_enabled && raw_escape && !swallow_esc && !window_esc {
             pause_menu.open = true;
             window.set_capture(false);
-            settings.view_distance = game.world.radius;
+            settings.sync_view(game.world.radius, game.world.rmax);
             settings.debug_hud = screen.debug;
             pause_menu.sync_keys(win_keys | held | seg.keys, win_buttons | seg.buttons);
             swallow_esc = true;

@@ -160,6 +160,43 @@ void main() {
         return;
     }
 #endif
+#if defined(LK_TIME) && !defined(ROAD)
+    // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
+    if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float gone = 1.05 * (1.0 - smoothstep(0.08, 0.11, length(v_rel)));
+        if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
+            gone = 0.6;
+        }
+        if (length(v_rel.xz - q.xz) < 0.2) {
+            // the camera is squeezed against one's own back: it is gone, as if one looked with one's own eyes
+            gone = max(gone, far < 0.52 ? 1.05 : 0.0);
+        }
+        ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+        int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+        if (gone * 16.0 > float(b) + 0.5) {
+            discard;
+        }
+    }
+    // a post, a cupboard or a roof between the camera and the player is a sieve there; people and the ground are not
+    if (day.who.w > 0.2 && !(mat >= SKIN && mat <= SHEEN) && mat != GROUND && mat != ASPHALT && mat < STREET) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float t = dot(v_rel, q) / max(far, 1.0e-3);
+        if (t > 0.0 && t < far - (day.who.w < 0.5 ? 0.14 : 1.4)) {
+            float off = length(v_rel - q * (t / max(far, 1.0e-3)));
+            // a wall that runs along the view beside the player hides nobody: only what faces the camera goes
+            float faces = abs(dot(normalize(cross(dy, dx)), view));
+            float gone = 0.9 * (1.0 - smoothstep(0.7, 1.0, off * far / (t * day.who.w))) * smoothstep(0.4, 0.6, faces);
+            ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+            int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+            if (gone * 16.0 > float(b) + 0.5) {
+                discard;
+            }
+        }
+    }
+#endif
     // the streets' own normal is that of the triangle, as theirs carries data
     bool road = mat >= STREET && mat <= VERGE;
     Foot foot = sk_foot(dx, dy);

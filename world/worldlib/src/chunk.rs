@@ -234,7 +234,7 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
                 } else {
                     let px = ox + (ii as f64) * 100.0;
                     let py = oy + (jj as f64) * 100.0;
-                    h[k] = ctx.ground(px, py) + ctx.bed(px, py);
+                    h[k] = ((ctx.ground(px, py) + ctx.bed(px, py)) as f32) as f64;
                 }
             }
             let gx = (h[1] - h[0]) / 200.0;
