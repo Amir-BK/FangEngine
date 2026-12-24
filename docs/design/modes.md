@@ -21,7 +21,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
-- **A server:** `--mode arcade` or `--mode hardcore` when it is started. It says its number to whoever asks and the list of servers shows it. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
+- **A server** comes with the branch `mp-modes`, which waits for loot for many (`mp-loot`): `--mode arcade` or `--mode hardcore` when it is started. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
   [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.
 - **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
 
@@ -32,10 +32,10 @@ says "another mode" and can still join, so a mode whose rules an old game would 
 
 ## Battle royale: a plan, nothing built
 
-Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
+Written on 24 December 2026, from what the server could do that day (with the branch `mp-loot`). It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
 
-**What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins in the same place with
-other loot.
+**What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
+round another town and with other loot.
 
 **What is there already**
 
@@ -57,7 +57,7 @@ other loot.
 
 | | Slice | Done when |
 |---|---|---|
-| R1 | **Players hurt players.** A property of the mode, off in the other two | scripted duels with 100 ms of delay: both sides agree on who fell |
+| R1 | **Players hurt players.** A property of the mode, off in arcade. In hardcore the owner decides: DayZ has it, the plan for multiplayer so far does not | scripted duels with 100 ms of delay: both sides agree on who fell |
 | R2 | **Rounds.** Gather, drop, play, end, again; a world of its own for each that is never saved; whoever comes late watches | a hundred rounds by script, without a restart and without memory growing |
 | R3 | **The zone.** A circle that waits and shrinks, each inside the last; on the map, as a wall one sees, and as harm outside it | the rule is proved: the next circle lies in the last, and ends on land one can stand on |
 | R4 | **The way in, and watching.** First a spot of one's own at the edge, later the An-2 and a parachute; after death the eyes of another | two browsers and a Windows exe play a round to its end, hidden |
@@ -81,4 +81,4 @@ other loot.
 | Hunger and thirst | off: a round is too short |
 | Cars | later: slice 7 of multiplayer |
 
-**When.** After slice 5 of multiplayer. R1 is small once shots are the server's; R2 and R3 are the bulk of it. Earlier it would mean writing fights twice.
+**When.** After slice 5 of multiplayer, and once hardcore and arcade work on a server: the same parts, tried by friends before strangers. R1 is small once shots are the server's; R2 and R3 are the bulk of it. Earlier it would mean writing fights twice.
