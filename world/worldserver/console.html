@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws: wss:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fang server console</title>
+<!-- The keeper's page for a running world server (src/keeper.rt has the words, README.md the messages). One file, nothing from elsewhere.
+     Texts from players go into the page with textContent only. -->
+<style>
+:root { color-scheme: light dark; --bg: #f3f4f2; --card: #fff; --ink: #1d2320; --dim: #5b655f; --line: #d5dad6; --accent: #1f6f52; --on-accent: #fff; --bad: #a5291f; --sea: #dbe7ec; --land: #e4e9d8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #141816; --card: #1d2320; --ink: #e6ebe7; --dim: #9aa59e; --line: #333c37; --accent: #6fcaa5; --on-accent: #08150f; --bad: #ff8d80; --sea: #16252b; --land: #2a3426; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
+header, main { max-width: 1200px; margin: 0 auto; padding: 12px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 8px; }
+p { margin: 8px 0; }
+section, form.open { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+form.open { max-width: 480px; margin: 0 auto; }
+.grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.column { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } }
+label { display: block; font-weight: 600; margin: 10px 0 4px; }
+label.tick { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+input[type=text], input[type=password] { width: 100%; min-width: 0; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+button { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; min-height: 40px; cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { color: var(--bad); border-color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row > input { flex: 1 1 180px; width: auto !important; }
+.dim { color: var(--dim); font-size: .9rem; }
+.bad { color: var(--bad); font-weight: 600; }
+.say:empty { margin: 0; }
+dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin: 0; }
+dt { color: var(--dim); font-size: .85rem; }
+dd { margin: 0; font-weight: 600; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { border-top: 1px solid var(--line); padding: 8px 0; }
+#here li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+#here .who { flex: 1 1 220px; min-width: 0; }
+.name { font-weight: 600; unicode-bidi: isolate; }
+.confirm { flex-basis: 100%; }
+summary { cursor: pointer; padding: 6px 0; }
+svg { display: block; width: 100%; height: auto; }
+#map { max-height: 480px; background: var(--sea); border-radius: 6px; margin-top: 8px; }
+#map .land { fill: var(--land); stroke: var(--dim); vector-effect: non-scaling-stroke; }
+#map .dot { fill: var(--accent); }
+#map .dot.away { fill: var(--dim); }
+#map text { fill: var(--ink); stroke: var(--card); paint-order: stroke; stroke-linejoin: round; }
+.graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
+.graphs svg { height: 48px; border-bottom: 1px solid var(--line); }
+polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#log { max-height: 320px; overflow: auto; }
+#log li { display: flex; gap: 10px; }
+#log time { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="heading">Fang server console</h1>
+  <div class="row" id="bar" hidden>
+    <span id="link" role="status"></span>
+    <button type="button" id="close">Close</button>
+  </div>
+</header>
+<main>
+<form class="open" id="open">
+  <h2>Open a server</h2>
+  <label for="address">Server address</label>
+  <input type="text" id="address" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <label for="secret">Keeper's secret</label>
+  <input type="password" id="secret" autocomplete="off">
+  <label class="tick"><input type="checkbox" id="remember"> Remember on this device</label>
+  <p class="row"><button type="submit" class="main" id="go">Open</button><button type="button" id="forget" hidden>Forget</button></p>
+  <p class="say" id="openSay" role="alert"></p>
+</form>
+
+<div id="console" class="grid" hidden>
+  <div class="column">
+    <section aria-labelledby="hStatus">
+      <h2 id="hStatus">How it is</h2>
+      <dl id="status"></dl>
+      <div class="graphs">
+        <div><span class="dim" id="gPlayersText">Players</span><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><polyline id="gPlayers"/></svg></div>
+        <div><span class="dim" id="gMeanText">Mean step time</span><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><polyline id="gMean"/></svg></div>
+      </div>
+    </section>
+    <section aria-labelledby="hPlayers">
+      <h2 id="hPlayers">Players</h2>
+      <p class="dim" id="nobody">Nobody is here.</p>
+      <ul id="here"></ul>
+      <p class="say" id="offSay" role="status"></p>
+      <details id="goneBox" hidden><summary id="goneText"></summary><ul id="gone"></ul></details>
+    </section>
+    <section aria-labelledby="hMap">
+      <h2 id="hMap">Map</h2>
+      <div class="row">
+        <button type="button" id="zoom" aria-pressed="false">Zoom to players</button>
+        <span class="dim" id="mapText"></span>
+      </div>
+      <svg id="map" role="img" aria-label="The island and where the players are; north is up"></svg>
+    </section>
+  </div>
+  <div class="column">
+    <section aria-labelledby="hSay">
+      <h2 id="hSay">Say something to everybody</h2>
+      <form id="sayForm">
+        <label for="message">Message</label>
+        <div class="row"><input type="text" id="message" autocomplete="off"><button type="submit" class="main act">Send</button></div>
+        <p class="dim" id="count"></p>
+        <p class="say" id="saySay" role="status"></p>
+      </form>
+    </section>
+    <section aria-labelledby="hWord">
+      <h2 id="hWord">Password</h2>
+      <p class="row">Present: <strong id="word"></strong><button type="button" id="show" aria-pressed="false">Show</button></p>
+      <form id="wordForm">
+        <label for="newWord">New password</label>
+        <div class="row"><input type="text" id="newWord" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="submit" class="act">Change</button></div>
+        <p class="dim">Until the server ends: a restart takes the old one again. Large and small letters count as the same.</p>
+        <p class="say" id="wordSay" role="status"></p>
+      </form>
+    </section>
+    <section aria-labelledby="hRestart">
+      <h2 id="hRestart">Restart</h2>
+      <p><button type="button" class="danger act" id="restart">Restart the server</button></p>
+      <div id="restartAsk" hidden>
+        <p>Restart now? Everybody is cut off for some seconds and then comes back. At present all players are forgotten and come back as new ones. A changed password is lost.</p>
+        <p class="row"><button type="button" class="danger act" id="restartYes">Yes, restart</button><button type="button" id="restartNo">Cancel</button></p>
+      </div>
+      <p class="say" id="restartSay" role="status"></p>
+    </section>
+    <section aria-labelledby="hLog">
+      <h2 id="hLog">Log</h2>
+      <ul id="log"></ul>
+    </section>
+  </div>
+</div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const KEPT = 'fang-console';
+const SECRET_MOST = 64, SAY_MOST = 240, WORD_MOST = 32;
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+const bytes = text => encoder.encode(text).length;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+// ---- the line to the server: one question at a time, answered by lines of which the last is empty
+let session = null; // { address, secret, over }
+let line = null;    // the WebSocket that has answered, or null
+let wishes = [];    // what the keeper has pressed, to be asked before the next poll
+
+function connect(address) {
+  const c = { opened: false, waiting: null };
+  const ws = c.ws = new WebSocket(address);
+  ws.binaryType = 'arraybuffer';
+  // (a line that is dead may take a minute to say that it is closed: `drop` does not wait for that)
+  c.closed = new Promise(r => {
+    const end = () => { c.over = true; c.waiting?.reject(new Error('closed')); r(); };
+    ws.onclose = end;
+    c.drop = () => { ws.close(); end(); };
+  });
+  c.open = new Promise(r => { ws.onopen = () => { c.opened = true; r(); }; });
+  ws.onmessage = e => {
+    const b = new Uint8Array(e.data);
+    if (b[0] !== 8 || !c.waiting) return;
+    const text = decoder.decode(b.subarray(2, 2 + b[1]));
+    if (text) c.waiting.lines.push(text);
+    else c.waiting.resolve(c.waiting.lines);
+  };
+  return c;
+}
+function ask(c, secret, words) {
+  if (c.over) return Promise.reject(new Error('closed'));
+  const s = encoder.encode(secret), w = encoder.encode(words);
+  const b = new Uint8Array(3 + s.length + w.length);
+  b.set([5, s.length]);
+  b.set(s, 2);
+  b[2 + s.length] = w.length;
+  b.set(w, 3 + s.length);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(c.drop, 8000);
+    const done = f => v => { clearTimeout(timer); c.waiting = null; f(v); };
+    c.waiting = { lines: [], resolve: done(resolve), reject: done(reject) };
+    c.ws.send(b);
+  });
+}
+
+async function run(s) {
+  let ever = false, pause = 1000, silent = 0;
+  while (!s.over) {
+    let c, answered = false;
+    try {
+      c = connect(s.address);
+    } catch {
+      return refuse(s, 'That is not an address this page can use. It looks like ws://127.0.0.1:3020/');
+    }
+    s.line = c;
+    const late = setTimeout(c.drop, 8000);
+    await Promise.race([c.open, c.closed]);
+    clearTimeout(late);
+    try {
+      let lastStatus = 0, lastLog = 0;
+      while (c.opened && !s.over) {
+        const now = Date.now();
+        if (wishes.length) {
+          const wish = wishes.shift();
+          wish.then(await ask(c, s.secret, wish.words));
+          lastStatus = lastLog = 0;
+        } else if (now - lastStatus >= 2000) {
+          lastStatus = now;
+          const status = await ask(c, s.secret, 'status');
+          if (s.over) break;
+          const first = !answered;
+          answered = ever = true;
+          if (first) connected(s, c);
+          showStatus(status);
+          showPlayers(await ask(c, s.secret, 'players'));
+        } else if (now - lastLog >= 5000) {
+          lastLog = now;
+          showLog(await ask(c, s.secret, 'log'));
+        } else {
+          await Promise.race([sleep(100), c.closed]);
+          if (c.over) break;
+        }
+      }
+    } catch (e) {
+      // (a line that broke is what this is for; anything else is a fault of this page)
+      if (e.message !== 'closed') console.error(e);
+    }
+    c.ws.close();
+    line = null;
+    if (s.over) return;
+    if (!ever) {
+      return refuse(s, c.opened ? 'The secret is wrong: the server hung up without answering.' : 'Nobody answers at this address. Is the server running, and is the address right?');
+    }
+    // (a server that is just ending may hang up without an answer; three times in a row is something else)
+    silent = c.opened && !answered ? silent + 1 : 0;
+    if (silent >= 3) return refuse(s, 'The server hangs up without answering: the secret is wrong now.');
+    if (answered) pause = 1000;
+    disconnected(pause);
+    await sleep(pause);
+    pause = Math.min(pause * 2, 10000);
+  }
+}
+
+// ---- opening and closing
+const local = host => ['', 'localhost', '127.0.0.1', '[::1]'].includes(host) || host.endsWith('.localhost');
+function kept() {
+  try {
+    const k = JSON.parse(localStorage.getItem(KEPT));
+    return k && typeof k.address === 'string' && typeof k.secret === 'string' ? k : null;
+  } catch { return null; }
+}
+function forget() {
+  try { localStorage.removeItem(KEPT); } catch { /* no storage here */ }
+  $('forget').hidden = true;
+}
+function prefill() {
+  const given = new URLSearchParams(location.search).get('server'), k = kept();
+  const web = (location.protocol === 'http:' || location.protocol === 'https:') && !local(location.hostname);
+  const usual = web ? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/FangSurvival/ws` : 'ws://127.0.0.1:3020/';
+  $('address').value = given || k?.address || usual;
+  // a remembered secret goes to the address it was remembered with, and to no other
+  const mine = k && k.address === $('address').value;
+  $('secret').value = mine ? k.secret : '';
+  $('remember').checked = !!mine;
+  $('forget').hidden = !k;
+  secureHint();
+}
+function secureHint() {
+  const bad = location.protocol === 'https:' && /^\s*ws:/i.test($('address').value);
+  $('openSay').textContent = bad ? 'This page came over https, so a ws:// address cannot work. Use a wss:// address.' : '';
+  return bad;
+}
+$('address').addEventListener('input', () => {
+  const k = kept();
+  if (k && k.secret === $('secret').value && k.address !== $('address').value) $('secret').value = '';
+  secureHint();
+});
+$('forget').addEventListener('click', () => {
+  forget();
+  $('secret').value = '';
+  $('remember').checked = false;
+  $('openSay').textContent = 'Forgotten.';
+});
+$('open').addEventListener('submit', e => {
+  e.preventDefault();
+  const address = $('address').value.trim(), secret = $('secret').value;
+  if (secureHint()) return;
+  if (!secret) { $('openSay').textContent = 'Type the secret.'; return; }
+  if (bytes(secret) > SECRET_MOST) { $('openSay').textContent = `The secret is too long (at most ${SECRET_MOST} bytes).`; return; }
+  if (!$('remember').checked) forget();
+  $('openSay').textContent = 'Opening...';
+  $('go').disabled = true;
+  if (session) session.over = true;
+  session = { address, secret, remember: $('remember').checked };
+  wishes = [];
+  run(session);
+});
+function refuse(s, why) {
+  if (s.over) return;
+  leave();
+  $('openSay').textContent = why;
+}
+function leave() {
+  if (session) { session.over = true; session.line?.ws.close(); }
+  session = line = null;
+  wishes = [];
+  $('console').hidden = $('bar').hidden = true;
+  $('open').hidden = false;
+  $('go').disabled = false;
+  $('heading').textContent = 'Fang server console';
+  $('openSay').textContent = '';
+}
+$('close').addEventListener('click', () => { leave(); prefill(); $('address').focus(); });
+
+function connected(s, c) {
+  line = c;
+  if (s.remember) {
+    try { localStorage.setItem(KEPT, JSON.stringify({ address: s.address, secret: s.secret })); } catch { /* no storage here */ }
+  }
+  if (!$('open').hidden) {
+    // a new console: nothing of another server's in it
+    $('open').hidden = true;
+    $('console').hidden = $('bar').hidden = false;
+    $('secret').value = '';
+    for (const id of ['here', 'gone', 'log', 'status']) $(id).replaceChildren();
+    for (const id of ['saySay', 'wordSay', 'offSay', 'restartSay']) $(id).textContent = '';
+    rows.clear();
+    seen.length = 0;
+    players = [];
+    hideWord();
+  }
+  $('link').textContent = 'Connected';
+  $('link').className = '';
+  $('restartSay').textContent = '';
+  enable(true);
+}
+function disconnected(pause) {
+  $('link').textContent = `The line is broken. Reconnecting in ${Math.round(pause / 1000)} s...`;
+  $('link').className = 'bad';
+  // nothing that was pressed is said again to the server that comes next
+  wishes = [];
+  for (const id of ['saySay', 'wordSay', 'offSay', 'restartSay']) {
+    if ($(id).textContent === 'Asking...') $(id).textContent = 'The line broke: see whether it was done.';
+  }
+  $('restartAsk').hidden = true;
+  for (const r of rows.values()) r.confirm.hidden = true;
+  enable(false);
+}
+function enable(on) {
+  for (const b of document.querySelectorAll('.act')) b.disabled = !on;
+}
+// Something that the keeper wants; `good` is the server's answer when it has done it.
+function wish(words, good, where, done) {
+  if (!line) return;
+  $(where).textContent = 'Asking...';
+  $(where).className = 'say';
+  wishes.push({ words, then(lines) {
+    const ok = lines[0] === good;
+    $(where).textContent = ok ? done : `The server did not do it: ${lines[0] ?? 'no answer'}`;
+    $(where).className = ok ? 'say' : 'say bad';
+  } });
+}
+
+// ---- how it is
+const seen = []; // players and mean step time, since the page was opened
+function duration(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${s} s`;
+}
+const clock = at => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function showStatus(lines) {
+  const v = Object.fromEntries(lines.map(l => { const i = l.indexOf('\t'); return [l.slice(0, i), l.slice(i + 1)]; }));
+  const up = +v.up, mean = v.mean / 1000, worst = v.worst / 1000, mb = v.memory / 1024;
+  const items = [
+    ['Name', v.title],
+    ['Up since', `${new Date(Date.now() - up * 1000).toLocaleString([], up > 43200 ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })} (${duration(up)})`],
+    ['Players', `${v.players} of ${v.most}`],
+    // (the server measures a minute at a time: there is nothing before the first is over)
+    ['Step time, mean', up < 60 ? 'after a minute' : `${mean.toFixed(1)} ms of 33`],
+    ['Step time, worst in a minute', up < 60 ? 'after a minute' : `${worst.toFixed(1)} ms of 33${worst > 33 ? ' - too slow' : ''}`, worst > 33],
+    ['Memory', mb ? `${mb.toFixed(0)} MB of 256` : 'unknown', mb > 256],
+    ['Chunks of the world', v.chunks],
+    ['Connections', v.lines],
+    ['Protocol', v.protocol],
+    ['World', v.world],
+  ];
+  $('status').replaceChildren(...items.map(([k, value, bad]) => {
+    const d = el('div');
+    d.append(el('dt', k), el('dd', value, bad ? 'bad' : ''));
+    return d;
+  }));
+  $('heading').textContent = v.title;
+  word = v.word ?? '';
+  showWord();
+  seen.push([+v.players, up < 60 ? null : mean]);
+  if (seen.length > 900) seen.shift(); // half an hour
+  draw('gPlayers', 0, +v.most || 1);
+  const slowest = Math.max(...seen.map(p => p[1] ?? 0));
+  draw('gMean', 1, Math.max(1, slowest));
+  $('gPlayersText').textContent = `Players, most ${Math.max(...seen.map(p => p[0]))}`;
+  $('gMeanText').textContent = up < 60 ? 'Mean step time, after a minute' : `Mean step time, up to ${slowest.toFixed(1)} ms`;
+}
+function draw(id, k, top) {
+  const step = 300 / Math.max(30, seen.length - 1);
+  $(id).setAttribute('points', seen.flatMap((p, i) => p[k] === null ? [] : [`${(i * step).toFixed(1)},${(46 - 44 * p[k] / top).toFixed(1)}`]).join(' '));
+}
+
+// ---- players
+const rows = new Map(); // number -> the elements of a player who is not gone
+let players = [], zoomed = false;
+const STATES = { here: 'playing', comes: 'arriving', away: 'connection lost, figure still standing', gone: 'gone' };
+function place(p) {
+  return `${Math.abs(p.south)} m ${p.south > 0 ? 'south' : 'north'}, ${Math.abs(p.east)} m ${p.east < 0 ? 'west' : 'east'}`;
+}
+function row(number) {
+  const r = { li: el('li'), name: el('div', '', 'name'), more: el('div', '', 'dim'), off: el('button', 'Send off', 'act'), confirm: el('div', '', 'row confirm'), question: el('span') };
+  const who = el('div', undefined, 'who'), yes = el('button', 'Yes, send off', 'danger act'), no = el('button', 'Cancel');
+  r.off.type = yes.type = no.type = 'button';
+  r.confirm.hidden = true;
+  who.append(r.name, r.more);
+  r.confirm.append(r.question, yes, no);
+  r.li.append(who, r.off, r.confirm);
+  r.off.addEventListener('click', () => { r.confirm.hidden = false; no.focus(); });
+  no.addEventListener('click', () => { r.confirm.hidden = true; r.off.focus(); });
+  yes.addEventListener('click', () => {
+    r.confirm.hidden = true;
+    wish(`off ${number}`, 'sent off', 'offSay', `${r.name.textContent} was sent off.`);
+  });
+  rows.set(number, r);
+  return r;
+}
+function showPlayers(lines) {
+  players = lines.map(l => {
+    const [number, name, state, east, south, minutes, , from] = l.split('\t');
+    return { number, name, state, east: +east, south: +south, minutes, from };
+  });
+  const here = players.filter(p => p.state !== 'gone'), gone = players.filter(p => p.state === 'gone');
+  for (const [number, r] of rows) {
+    if (!here.some(p => p.number === number)) { r.li.remove(); rows.delete(number); }
+  }
+  here.forEach((p, i) => {
+    const r = rows.get(p.number) ?? row(p.number);
+    r.name.textContent = p.name;
+    r.more.textContent = [STATES[p.state] ?? p.state, p.state === 'comes' ? 'no place yet' : place(p), `${p.minutes} min played`, p.from === '-' ? '' : `from ${p.from}`].filter(Boolean).join(' · ');
+    r.question.textContent = `Send ${p.name} off? They may join again.`;
+    r.off.hidden = p.state === 'away';
+    r.off.setAttribute('aria-label', `Send off ${p.name}`);
+    r.off.disabled = !line;
+    if ($('here').children[i] !== r.li) $('here').insertBefore(r.li, $('here').children[i] ?? null);
+  });
+  $('nobody').hidden = here.length > 0;
+  $('goneBox').hidden = gone.length === 0;
+  $('goneText').textContent = `Gone (${gone.length})`;
+  $('gone').replaceChildren(...gone.map(p => {
+    const li = el('li');
+    li.append(el('span', p.name, 'name'), el('span', ` · ${p.minutes} min played · last at ${place(p)}`, 'dim'));
+    return li;
+  }));
+  showMap();
+}
+
+// ---- the map: the island is a circle of 10 km round the middle, in metres, north up
+const ISLAND = 10000;
+function svg(tag, attributes, cls) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  if (cls) e.setAttribute('class', cls);
+  return e;
+}
+function showMap() {
+  const map = $('map'), there = players.filter(p => p.state === 'here' || p.state === 'away');
+  let x = 0, y = 0, side = ISLAND * 2.1;
+  if (zoomed && there.length) {
+    const xs = there.map(p => p.east), ys = there.map(p => p.south);
+    x = (Math.min(...xs) + Math.max(...xs)) / 2;
+    y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    side = Math.max(300, 1.6 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)));
+  }
+  map.setAttribute('viewBox', `${x - side / 2} ${y - side / 2} ${side} ${side}`);
+  // (the box may be wider than high: the view's side is the height then)
+  const shown = Math.min(map.clientWidth, map.clientHeight) || 300, px = side / shown;
+  const parts = [svg('circle', { cx: 0, cy: 0, r: ISLAND }, 'land')];
+  const placed = []; // the labels set so far, so that the next one goes below those it would cover
+  for (const p of [...there].sort((a, b) => a.south - b.south)) {
+    parts.push(svg('circle', { cx: p.east, cy: p.south, r: 5 * px }, p.state === 'away' ? 'dot away' : 'dot'));
+    const left = p.east > x, wide = 8 * px * p.name.length;
+    const from = left ? p.east - 8 * px - wide : p.east + 8 * px;
+    let at = p.south + 5 * px;
+    for (const q of placed) {
+      if (from < q.to && from + wide > q.from && Math.abs(at - q.at) < 15 * px) at = q.at + 15 * px;
+    }
+    placed.push({ from, to: from + wide, at });
+    const label = svg('text', { x: left ? p.east - 8 * px : p.east + 8 * px, y: at, 'font-size': 13 * px, 'stroke-width': 3 * px, 'text-anchor': left ? 'end' : 'start' });
+    label.textContent = p.name;
+    parts.push(label);
+  }
+  map.replaceChildren(...parts);
+  $('mapText').textContent = !there.length ? 'Nobody to show.' : side < ISLAND ? `The view is ${Math.round(side)} m across.` : 'The island is 20 km across.';
+}
+$('zoom').addEventListener('click', () => {
+  zoomed = !zoomed;
+  $('zoom').textContent = zoomed ? 'Show the whole island' : 'Zoom to players';
+  $('zoom').setAttribute('aria-pressed', zoomed);
+  showMap();
+});
+addEventListener('resize', () => { if (!$('console').hidden) showMap(); });
+
+// ---- saying, the password, the restart, the log
+function count() {
+  const n = bytes($('message').value.trim());
+  $('count').textContent = `${n} of ${SAY_MOST} bytes (a letter with an accent counts as more than one)`;
+  $('count').className = n > SAY_MOST ? 'bad' : 'dim';
+}
+$('message').addEventListener('input', count);
+count();
+$('sayForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('message').value.trim();
+  if (!text) return;
+  if (bytes(text) > SAY_MOST) { $('saySay').textContent = 'Too long: make it shorter.'; return; }
+  wish(`say ${text}`, 'said', 'saySay', 'Everybody has been told.');
+  $('message').value = '';
+  count();
+});
+let word = '';
+function showWord() {
+  const open = $('show').getAttribute('aria-pressed') === 'true';
+  $('word').textContent = !word ? 'none asked for' : open ? word : '••••••';
+  $('show').hidden = !word;
+}
+function hideWord() {
+  $('show').setAttribute('aria-pressed', 'false');
+  $('show').textContent = 'Show';
+}
+$('show').addEventListener('click', () => {
+  const open = $('show').getAttribute('aria-pressed') !== 'true';
+  $('show').setAttribute('aria-pressed', open);
+  $('show').textContent = open ? 'Hide' : 'Show';
+  showWord();
+});
+$('wordForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const next = $('newWord').value.trim();
+  if (!next) { $('wordSay').textContent = 'Type the new password.'; return; }
+  if (bytes(next) > WORD_MOST) { $('wordSay').textContent = `Too long (at most ${WORD_MOST} bytes).`; return; }
+  wish(`word ${next}`, 'changed', 'wordSay', 'The password is changed.');
+  $('newWord').value = '';
+});
+$('restart').addEventListener('click', () => { $('restartAsk').hidden = false; $('restartNo').focus(); });
+$('restartNo').addEventListener('click', () => { $('restartAsk').hidden = true; $('restart').focus(); });
+$('restartYes').addEventListener('click', () => {
+  $('restartAsk').hidden = true;
+  wish('restart', 'starts again', 'restartSay', 'The server starts again. This page will find it by itself.');
+});
+function showLog(lines) {
+  $('log').replaceChildren(...lines.reverse().map(l => {
+    const i = l.indexOf('\t'), li = el('li');
+    const at = new Date(Date.now() - l.slice(0, i) * 1000);
+    li.append(el('time', clock(at)), el('span', l.slice(i + 1)));
+    return li;
+  }));
+}
+
+prefill();
+</script>
+</body>
+</html>
