@@ -3,6 +3,7 @@
 import { createWasi, Exit } from './wasi.mjs';
 import { createInput } from './input.mjs';
 import { createSound } from './sound.mjs';
+import { createNet } from './net.mjs';
 
 // as tools/play.cmd: the launcher, where a game is chosen. ?FANG_VK_LAUNCHER=0 goes straight into survival, as tools/survive.cmd
 const ALWAYS = { FANG_VK_WINDOW: '1', FANG_VK_SOUND: '1', FANG_RIVERS: '1', FANG_ROADS: '1', FANG_SEA: '1' }; // (rivers, roads and the sea: Survival's island only)
@@ -95,6 +96,7 @@ async function start() {
 
   const input = createInput();
   const sound = createSound({ createContext: () => new AudioContext({ sampleRate: 44100 }) });
+  const net = createNet();
   const wasi = createWasi({
     env: environment(),
     files,
@@ -115,11 +117,13 @@ async function start() {
       fullscreen: (on) => input.fullscreen(on !== 0),
       sound: (ptr, frames, channels) => sound.push(new Int16Array(memory.buffer, ptr >>> 0, frames * channels).slice(), frames, channels),
       sound_queued: () => sound.queued(),
+      ...net.imports,
     },
     gpu: gpu.imports,
   });
   memory = instance.exports.memory;
   wasi.attach(memory);
+  net.attach(memory);
   gpu.attach(instance);
   window.fang = { gpu, input, sound }; // for the checks and the console
   input.attach(canvas, () => sound.start());

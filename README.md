@@ -44,16 +44,16 @@ What you run depends on the compiler that built it:
 
 - **Why Windows is `rustc`.** The official Rattle compiler only targets x86-64 Linux. A proof is about the program that Rattle
   builds, so it does not carry over to the Windows program, though most of the source is the same.
-- **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), `rattlib-vk/`, the programs that open a
+- **Never proved:** the Vulkan backend (`fangvk/`), the sound output (`fangsound/`), the network client (`fangnet/`), `rattlib-vk/`, the programs that open a
   window with them (`worldvk`, `rollervk`, `picturesvk`, `starlanevk`), and a few development tools (`civiccheck`, `reliefcheck`, `farhousecheck`,
   `furnishview`, `tourscript`). The Rattle compiler does build all of these for Linux.
-- **Not accepted by Rattle as they are:** the three Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs` and
-  `fangsound/src/winmm.rs`, about 1,600 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
+- **Not accepted by Rattle as they are:** the four Windows-only files (`fangvk/src/window_win.rs`, `fangvk/src/win32.rs`,
+  `fangsound/src/winmm.rs` and `fangnet/src/winhttp.rs`, about 2,200 lines). They use `extern "system"`, `#[link]` and `read_volatile`, which the compiler
   refuses at the commit we use. On Linux `#[cfg(windows)]` leaves them out, so Rattle never sees them.
 
 ## What it does now
 
-- **One source, two compilers.** Apart from those three Windows files and the plain Rattle, the Rattle compiler and `rustc`
+- **One source, two compilers.** Apart from those four Windows files and the plain Rattle, the Rattle compiler and `rustc`
   build the same code unchanged and give byte-identical frames on scripted runs.
 - **Proved, on Linux.** Rattle proves the engine, the world and the game rules memory-safe with no annotations; the Vulkan
   and sound code and the Windows program are not proved.
@@ -126,7 +126,7 @@ Earlier pictures, from the software renderer:
 
 ## Status: no mistakes (so far)
 
-**Everything here except the three Windows-only files compiles with the Rattle compiler, for Linux, and the engine, the
+**Everything here except the four Windows-only files compiles with the Rattle compiler, for Linux, and the engine, the
 libraries and most of the examples are proved memory-safe by it.** [Is it Rattle or Rust?](#is-it-rattle-or-rust) lists what
 is not.
 
