@@ -25,7 +25,7 @@ pub struct Rank {
 }
 
 impl Rank {
-    fn over(&self, o: &Rank) -> bool {
+    pub fn over(&self, o: &Rank) -> bool {
         if self.class != o.class {
             return self.class > o.class;
         }

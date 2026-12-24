@@ -60,6 +60,8 @@ const LIFT_GRAVEL: f64 = 4.4; // the loose roads lie just under the asphalt they
 const LIFT_EARTH: f64 = 4.0;
 const LOW_GRAVEL: f64 = 1.7; // and elsewhere nearly on the ground, which shows between their stones and ruts
 const LOW_EARTH: f64 = 1.2;
+const PATCH_DROP: f64 = 0.2; // the patch under a loose junction lies this far below the roads on it
+const ARM_STEP: f64 = 0.12; // where loose roads meet, each lies this far above the next
 const RAMP: f64 = 80.0; // they come up to it over this far
 const LOOSE_EDGE: f64 = 22.0; // a loose road starts to fall to the ground this far inside its half width
 const TAPER: f64 = 220.0; // a road comes to the street's width over this far before a town's gate
@@ -812,6 +814,26 @@ fn sunk(asphalt: &Vec<[f64; 3]>, x: f64, y: f64, road: u8) -> f64 {
     away * if road == GRAVEL { LIFT_GRAVEL - LOW_GRAVEL } else { LIFT_EARTH - LOW_EARTH }
 }
 
+// Loose roads that meet lie over each other, as what the shader leaves out of one shows the other. So that no two share a plane, each
+// arm of a junction lies a step above the one before it. How far piece p is raised at its end (x, y): by where the arms lie in the
+// world, so that every chunk says the same. Where a road only carries on it is 0.
+fn arm_step(ctx: &Ctx, p: &OPiece, x: f64, y: f64) -> f64 {
+    let mut arms = 0;
+    let mut under = 0;
+    for k in 0..ctx.opieces.len() {
+        let o = ctx.opieces[k];
+        let here = (o.x1 - x).abs() < 1.5 && (o.y1 - y).abs() < 1.5 || (o.x2 - x).abs() < 1.5 && (o.y2 - y).abs() < 1.5;
+        if !here {
+            continue;
+        }
+        arms += 1;
+        if o.road == p.road && rank_of(p).over(&rank_of(&o)) {
+            under += 1;
+        }
+    }
+    if arms < 3 { 0.0 } else { (under as f64) * ARM_STEP }
+}
+
 // A gravel road or a dirt track: flat in the middle, its sides falling to the ground at the outer edge of its band. The shader leaves
 // out what is grass. Where it meets asphalt, some of it lies on that.
 fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>) {
@@ -832,7 +854,9 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
         m1 = gate_mitre(ctx, p.x2, p.y2, -ux, -uy);
     }
     let lim = len * 0.5;
-    let lift = ((k % 4) as f64) * 0.015 + if p.road == GRAVEL { LIFT_GRAVEL } else { LIFT_EARTH };
+    let lift = if p.road == GRAVEL { LIFT_GRAVEL } else { LIFT_EARTH };
+    let step0 = arm_step(ctx, &p, p.x1, p.y1);
+    let step1 = arm_step(ctx, &p, p.x2, p.y2);
     let band = band_of(p.road);
     let run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     let mut none: Vec<u8> = Vec::new();
@@ -890,7 +914,10 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
                     let along = (((x - p.x1) * ux + (y - p.y1) * uy - t0) / run_t).max(0.0).min(1.0);
                     let across = ((x - p.x1) * nx + (y - p.y1) * ny).abs() - (h0 + lean * along - LOOSE_EDGE);
                     let level = 1.0 - (across / (LOOSE_EDGE + band)).max(0.0).min(1.0);
-                    b.positions[i].y -= (sunk(&asphalt, x, y, p.road) * level * 0.01) as f32;
+                    // (each end keeps its step over a third of the piece, and between them the one goes over into the other)
+                    let far = ((((x - p.x1) * ux + (y - p.y1) * uy) / len - 0.33) * 3.0).max(0.0).min(1.0);
+                    let step = step0 + (step1 - step0) * far;
+                    b.positions[i].y += ((step - sunk(&asphalt, x, y, p.road) * level) * 0.01) as f32;
                     let q = b.positions[i];
                     let deck = on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0);
                     b.smooth_normals[i] = Vec3::new(part(h0 + lean * along), code_part(p.road), deck as f32);
@@ -1197,7 +1224,8 @@ pub fn organic_piece(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &
 }
 
 // A disc or a wedge of a node outside the towns, one layer of it. Its asphalt is laid only where no road that reaches it goes on
-// (paving.rs); round a disc a gravel shoulder. A loose one is a patch wider than the road, ragged at its rim.
+// (paving.rs); round a disc a gravel shoulder. A loose one is a patch wider than the road, ragged at its rim. It falls to the ground there
+// as the sides of the roads do: no spot is farther across a road than from the node, so it is under them everywhere.
 fn outer_node(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, n: &ONode, poly: &Vec<(f64, f64)>, layer: i32) {
     let loose = n.road > PAVED;
     let band = band_of(n.road);
@@ -1238,10 +1266,35 @@ fn outer_node(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 1
     for q in 0..poly.len() {
         shape.push((n.x - ox + (poly[q].0 - (n.x - ox)) * grow, n.y - oy + (poly[q].1 - (n.y - oy)) * grow));
     }
-    let lift = if n.road > GRAVEL { LIFT_EARTH - 0.2 } else if loose { LIFT_GRAVEL - 0.2 } else { LIFT_O_ASPHALT };
+    let lift = if n.road > GRAVEL { LIFT_EARTH - PATCH_DROP } else if loose { LIFT_GRAVEL - PATCH_DROP } else { LIFT_O_ASPHALT };
     let at = start(b);
     b.mat = MAT_STREET;
-    if loose {
+    let asphalt = if loose { asphalt_near(ctx, n.x, n.y, 500.0) } else { Vec::new() };
+    let mut rims: Vec<(usize, f64, f64, f64, f64)> = Vec::new(); // of a side: its first vertex, the way out, where it starts and how wide it is
+    let falls = loose && n.kind == 2 && n.hw > LOOSE_EDGE;
+    if falls {
+        let (cx, cy) = (n.x - ox, n.y - oy);
+        let sides = shape.len();
+        let share = (n.hw - LOOSE_EDGE) / (n.hw + band);
+        let mut deck: Vec<(f64, f64)> = Vec::new();
+        for q in 0..sides {
+            deck.push((cx + (shape[q].0 - cx) * share, cy + (shape[q].1 - cy) * share));
+        }
+        road_slope(b, hn, &mut none, &deck, lift, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, n.road), false);
+        for q in 0..sides {
+            let r = (q + 1) % sides;
+            let mx = (deck[q].0 + deck[r].0) * 0.5 - cx;
+            let my = (deck[q].1 + deck[r].1) * 0.5 - cy;
+            let l = (mx * mx + my * my).sqrt();
+            if l < 1.0 {
+                continue;
+            }
+            let fall = (lift - (VERGE_FOOT - PATCH_DROP)) / (l / share - l);
+            rims.push((b.positions.len(), mx / l, my / l, l, l / share - l));
+            let side = vec![deck[q], shape[q], shape[r], deck[r]];
+            road_slope(b, hn, &mut none, &side, lift, -mx / l * fall, -my / l * fall, deck[q].0, deck[q].1, surface_colour(pal, n.road), false);
+        }
+    } else if loose {
         road_slope(b, hn, &mut none, &shape, lift, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, n.road), false);
     } else {
         pv.lay(b, hn, 1, node_rank(n), &shape, lift, surface_colour(pal, n.road));
@@ -1250,13 +1303,20 @@ fn outer_node(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 1
         return;
     }
     let code = if n.road == GRAVEL { CODE_DISC_GRAVEL } else if loose { CODE_DISC_TRACK } else { n.road };
-    let asphalt = if loose { asphalt_near(ctx, n.x, n.y, 500.0) } else { Vec::new() };
     for i in at.0..b.positions.len() {
         let (x, y) = at_of(b, i, ox, oy);
-        if loose {
-            b.positions[i].y -= (sunk(&asphalt, x, y, n.road) * 0.01) as f32;
-        }
         let d = ((x - n.x) * (x - n.x) + (y - n.y) * (y - n.y)).sqrt();
+        if loose {
+            // (by the same measure as its faces fall)
+            let mut level = 1.0;
+            for q in 0..rims.len() {
+                if i >= rims[q].0 {
+                    let out = (x - n.x) * rims[q].1 + (y - n.y) * rims[q].2 - rims[q].3;
+                    level = 1.0 - (out / rims[q].4).max(0.0).min(1.0);
+                }
+            }
+            b.positions[i].y -= (sunk(&asphalt, x, y, n.road) * level * 0.01) as f32;
+        }
         let q = b.positions[i];
         // (normal z: the whole ragged edge for asphalt, the deck for the loose ones)
         let third = if loose { on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0) } else { 1.0 };

@@ -1,10 +1,11 @@
 // planecheck - no two faces that look different may lie in one plane: the depth test then picks one of them by rounding, and which one changes
 // with where the eye is (they flicker, or one spot of a road shows another surface from every side).
 //   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn: no such pair within GAP_PIECE
-//   chunks     lattice and organic towns and an island town with its roads: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
+//   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
 //              houses with their rooms. No such pair within GAP_ROAD, however the roads meet
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
-// Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind.
+// Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
+// names (furniture, lattice, ...) check only those parts.
 use fang::batch::{Batch, MAT_INDOOR, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
 use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
@@ -14,6 +15,7 @@ use worldlib::world::World;
 
 const GAP_PIECE: f64 = 0.04; // game units
 const GAP_ROAD: f64 = 0.10;
+const CROSSING: f64 = 0.01; // faces that pass through each other at this slope or more meet in a line that stays where it is, less than 2 units wide
 const AREA_PIECE: f64 = 0.05; // square units that must overlap
 const AREA_ROAD: f64 = 4.0;
 const AREA_ROOM: f64 = 3.0; // (the knob of an open door may touch the leaf of another)
@@ -87,6 +89,36 @@ fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
             return None;
         }
     }
+    // only where they are within the gap
+    let apart = |q: [f64; 2]| {
+        let mut at = [0.0; 3];
+        at[i] = q[0];
+        at[j] = q[1];
+        at[m] = (a.d - a.n[i] * q[0] - a.n[j] * q[1]) / a.n[m];
+        dot(b.n, at) - b.d
+    };
+    let across = (1.0 - dot(a.n, b.n) * dot(a.n, b.n)).max(0.0).sqrt();
+    if across >= CROSSING && poly.iter().any(|q| apart(*q) > 0.0) && poly.iter().any(|q| apart(*q) < 0.0) {
+        return None;
+    }
+    for s in [1.0, -1.0] {
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for k in 0..poly.len() {
+            let (v, w) = (poly[k], poly[(k + 1) % poly.len()]);
+            let (sv, sw) = (gap - s * apart(v), gap - s * apart(w));
+            if sv >= 0.0 {
+                out.push(v);
+            }
+            if (sv > 0.0 && sw < 0.0) || (sv < 0.0 && sw > 0.0) {
+                let t = sv / (sv - sw);
+                out.push([v[0] + (w[0] - v[0]) * t, v[1] + (w[1] - v[1]) * t]);
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return None;
+        }
+    }
     let (mut area, mut cx, mut cy) = (0.0, 0.0, 0.0);
     for k in 1..poly.len() - 1 {
         let t = 0.5 * ((poly[k][0] - poly[0][0]) * (poly[k + 1][1] - poly[0][1]) - (poly[k][1] - poly[0][1]) * (poly[k + 1][0] - poly[0][0])).abs();
@@ -101,11 +133,8 @@ fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
     at[i] = cx / area;
     at[j] = cy / area;
     at[m] = (a.d - a.n[i] * at[i] - a.n[j] * at[j]) / a.n[m];
-    let apart = (dot(b.n, at) - b.d).abs();
-    if apart > gap {
-        return None;
-    }
-    Some((area / a.n[m].abs(), apart, at))
+    let gap = (dot(b.n, at) - b.d).abs();
+    Some((area / a.n[m].abs(), gap, at))
 }
 
 // The road data (or colour) of triangle t at a point: what the shader sees there.
@@ -315,12 +344,39 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     bad
 }
 
+// name, x, y, organic streets, on the island, how many chunks round it. The junctions are roadcheck's `spots`: where roads outside the
+// towns meet (highways, country roads, gravel, tracks).
+const SITES: [(&str, f64, f64, bool, bool, i32); 7] = [
+    ("lattice", 0.0, 0.0, false, false, 4),
+    ("organic", 0.0, 0.0, true, false, 4),
+    ("island-gate", -125704.0, -197844.0, true, true, 5),
+    ("highway-junction", 73702.0, -44744.0, true, true, 1),
+    ("country-junction", -176677.0, -146259.0, true, true, 1),
+    ("gravel-junction", 140239.0, -181816.0, true, true, 1),
+    ("track-junction", 275343.0, -51000.0, true, true, 1),
+];
+
 fn main() {
-    let list_all = std::env::args().any(|a| a == "list");
-    let mut bad = furniture(&Pal::new());
-    bad += chunks("lattice", 0.0, 0.0, false, false, 4, list_all);
-    bad += chunks("organic", 0.0, 0.0, true, false, 4, list_all);
-    bad += chunks("island-gate", -125704.0, -197844.0, true, true, 5, list_all);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let list_all = args.iter().any(|a| a == "list");
+    let only: Vec<&String> = args.iter().filter(|a| *a != "list").collect();
+    let wanted = |n: &str| only.is_empty() || only.iter().any(|a| *a == n);
+    let mut bad = 0;
+    let mut done = 0;
+    if wanted("furniture") {
+        bad += furniture(&Pal::new());
+        done += 1;
+    }
+    for s in SITES.iter() {
+        if wanted(s.0) {
+            bad += chunks(s.0, s.1, s.2, s.3, s.4, s.5, list_all);
+            done += 1;
+        }
+    }
+    if done == 0 {
+        println!("FAIL no such part: {:?}", only);
+        bad = 1;
+    }
     if bad == 0 {
         println!("ALL PASS");
     } else {
