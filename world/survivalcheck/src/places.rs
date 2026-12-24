@@ -11,7 +11,7 @@ use worldlib::game::Game;
 use worldlib::obstacle::{KIND_ROCK, KIND_TRUNK};
 
 use crate::harness::{frame, survival_mut, Check};
-use crate::{place_park, place_port, place_tower};
+use crate::{place_park, place_port, place_tower, place_wreck};
 
 const STEP: f32 = 0.05;
 
@@ -145,6 +145,9 @@ pub fn run(c: &mut Check) {
                 }
             }
         }
+    }
+    if let (Some(port), Some(village)) = (places.quay(PORT), places.quay(FISHERS)) {
+        place_wreck::built(c, &mut g, port, village);
     }
     if let Some(t) = &places.tower {
         place_tower::lattice(c, &mut g, t);
