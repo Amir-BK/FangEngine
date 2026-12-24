@@ -149,7 +149,9 @@ void main() {
     vec3 dy = dFdy(v_rel);
     float pixel = max(length(dx), length(dy)); // the size of a pixel on the surface, units
     vec3 col = lk_linear(v_color);
-    int mat = int(v_mat + 0.5);
+    int packed_mat = int(v_mat + 0.5);
+    int mat = packed_mat & 127;
+    int grain = packed_mat >> 7; // 0: none, else 255 less the heading a level pattern runs along (fang::batch, grain_along)
     bool indoor = mat >= INDOOR;
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
@@ -218,6 +220,10 @@ void main() {
     float outside = 1.0; // the share of the sun beyond their reach
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
+    if (grain > 0 && abs(n.y) > 0.98) {
+        float turn = float(255 - grain) * (3.14159265 / 255.0);
+        flat_n = vec2(cos(turn), sin(turn));
+    }
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
     float up = abs(n.y) > 0.98 ? dot(w.xz, flat_n) : w.y / sqrt(max(1.0 - n.y * n.y, 0.02));
 
@@ -450,7 +456,7 @@ void main() {
         n = normalize(n + 0.5 * vec3(a - 0.5, 0.0, b - 0.5));
     } else if (mat == CONCRETE && indoor) {
         // floor tiles of 33 cm in two shades, with their joints
-        vec2 q = w.xz / 0.11;
+        vec2 q = (abs(n.y) > 0.98 ? vec2(up, along) : w.xz) / 0.11; // (with the house)
         ivec2 c = ivec2(floor(q));
         vec2 f = abs(fract(q) - 0.5);
         float s = seen(0.11, pixel);
