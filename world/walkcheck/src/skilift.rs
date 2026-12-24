@@ -114,5 +114,6 @@ pub fn run(rep: &mut Report) {
     let p = Pick { organic: true, spec: s };
     check_house(rep, &p);
     check_door(rep, &p);
+    check_zombies(rep, &p);
     check_lift(rep, &s, &lift);
 }

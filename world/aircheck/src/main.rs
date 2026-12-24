@@ -736,6 +736,10 @@ fn check_tower(r: &mut Report) {
     r.check("c1", reason == Crash::Obstacle.name() && far < 20.0 && up > 10.0, "flying into the control tower is a crash by an obstacle", &format!("{} {} m from its middle, {} m above the apron", reason, fx(far, 1), fx(up, 1)));
 }
 
+fn ground_at(seed: &Seed, cache: &mut Cache, x: f64, y: f64) -> f64 {
+    Ctx::new(seed, cache, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32).ground(x, y)
+}
+
 // `aircheck roads`: the ski lodge and the dead cable car behind it (worldlib's lodge.rs, skilift.rs). A level flight from the side at the
 // lodge's upper storey, at a tower and at the cabin that hangs is a crash by an obstacle there; one over the lodge's roof is none.
 fn check_mountain(r: &mut Report) {
@@ -751,8 +755,13 @@ fn check_mountain(r: &mut Report) {
     let tower = lift.stands[lift.span];
     let marks = [("m1", "the ski lodge", [lot.x, lot.y, lot.alt + 160.0], true), ("m2", "a tower of the cable car", [tower.x, tower.y, tower.z + 420.0], true), ("m3", "the hanging cabin", [hung[0], hung[1], hung[2] + 40.0], true), ("m4", "the air over the lodge", [lot.x, lot.y, lot.alt + 900.0], false)];
     for (id, what, c, hit) in marks {
-        // across the line, from the first track's side
-        let (tx, tz) = (lift.uy as f32, -(lift.ux as f32));
+        // across the line, from the side where the ground is lower: the other one may be higher than the cabin
+        let mut side = 1.0;
+        let (ax, ay) = (lift.uy * 45.0 * GU, -lift.ux * 45.0 * GU);
+        if ground_at(&seed, &mut g.world.cache, c[0] - ax, c[1] - ay) > ground_at(&seed, &mut g.world.cache, c[0] + ax, c[1] + ay) {
+            side = -1.0;
+        }
+        let (tx, tz) = ((lift.uy * side) as f32, -((lift.ux * side) as f32));
         g.put_camera(c[0], c[1], c[2] + 300.0, 0.0, -5.0);
         for _i in 0..240 {
             g.update(&input(0));
