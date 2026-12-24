@@ -2,14 +2,86 @@
 // (`survivalcheck golden-needs`: main prints only the "G" lines and the rest of the checks do not run). The printer and the script
 // draw the same random numbers (xorshift32, see Rng) and run the same sequences of steps, bag operations and eating.
 
-use fang::host::{KEY_1, KEY_THRUST, KEY_UP};
+use fang::host::{KEY_1, KEY_2, KEY_F, KEY_THRUST, KEY_UP};
+use fang::math::Vec3;
 use survival::bag::{Bag, HOTBAR, POCKETS};
 use survival::item::{self, ItemId, Kind};
-use survival::needs::{self, Consumed, Exertion, Needs, SWING_COST};
+use survival::needs::{self, Consumed, End, Exertion, Needs, SWING_COST};
+
+use worldlib::game::Game;
+use worldlib::survive::EventKind;
 
 use crate::harness::{frame, input, new_game, report, survival, survival_mut, Check};
 
+// In the An-2, 1000 m up at 19:00 of the first day, as hungry and thirsty as a life begun at 08:00 is by then.
+fn evening_flight(c: &mut Check) -> Game {
+    let mut g = new_game();
+    let there = g.select_aircraft(false);
+    frame(&mut g, &input(0, 0));
+    frame(&mut g, &input(KEY_F, 0));
+    c.line(there && g.aboard(), "aboard the An-2 in survival");
+    let s = survival_mut(&mut g);
+    s.clock.set("19:00");
+    s.bag.clear();
+    s.needs.water = needs::MAX - 825.0 / needs::WATER_SECONDS;
+    s.needs.food = needs::MAX - 825.0 / needs::FOOD_SECONDS;
+    g
+}
+
+// So many seconds in the air (the plane is held up there), or until death. Answers the seconds flown and the bites.
+fn fly(g: &mut Game, seconds: usize) -> (f64, u32) {
+    let mut bites = 0;
+    for n in 0..seconds * 60 {
+        if let Some(f) = g.flight.as_mut() {
+            f.plane.pos.y = 1000.0;
+            f.plane.vel = Vec3::new(0.0, 0.0, -50.0);
+            f.plane.omega = Vec3::ZERO;
+            f.plane.set_attitude(0.0, 0.0, 0.0);
+        }
+        frame(g, &input(0, 0));
+        let s = survival(g);
+        for i in 0..s.events.len() {
+            let e = s.events[i];
+            if e.kind == EventKind::Hurt && (e.x != s.player.x || e.y != s.player.y) {
+                bites += 1;
+            }
+        }
+        if s.dead {
+            return ((n as f64) / 60.0, bites);
+        }
+    }
+    (seconds as f64, bites)
+}
+
+// Flying into the first night: thirst is said and can be quenched on board, and if it kills, it is named.
+fn aboard(c: &mut Check) {
+    let mut g = evening_flight(c);
+    c.line(survival(&g).objective() == "Find something to drink", "thirst goes before the coming night");
+    let (t, bites) = fly(&mut g, 150);
+    let s = survival(&g);
+    println!("      {:.0} s, {}, {}", t, s.clock.label(), s.objective());
+    c.line(s.dead && s.needs.end == End::Thirst && bites == 0 && t > 100.0 && t < 115.0, "nothing drunk by nightfall: dead of thirst in the air, not bitten");
+
+    let mut g = evening_flight(c);
+    survival_mut(&mut g).command("give", "water 1");
+    survival_mut(&mut g).command("give", "bat");
+    let held = survival(&g).hand;
+    c.line(survival(&g).key_of(Kind::Drink) == Some(1) && survival(&g).key_of(Kind::Food).is_none(), "the key for a drink is known");
+    c.line(survival(&g).objective() == "Thirsty: drink something", "thirsty, with water");
+    frame(&mut g, &input(KEY_1, 0));
+    let drunk = survival(&g).needs.water;
+    c.line(drunk > 20.0 && survival(&g).bag.count(item::WATER) == 0, "key 1 drinks aboard");
+    frame(&mut g, &input(0, 0));
+    frame(&mut g, &input(KEY_2, 0));
+    c.line(survival(&g).hand == held && g.aboard(), "a bat's key takes nothing in hand aboard");
+    let (_t, bites) = fly(&mut g, 150);
+    let s = survival(&g);
+    c.line(!s.dead && s.needs.health >= needs::MAX && bites == 0 && s.clock.is_night(), "and the flight goes on into the night unhurt");
+    report(&g);
+}
+
 pub fn run(c: &mut Check) {
+    aboard(c);
     let mut g = new_game();
     // nobody to disturb the meal
     survival_mut(&mut g).foes.list.clear();

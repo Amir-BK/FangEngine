@@ -625,7 +625,7 @@ walking and steering a car are on or off, as with keys.
 | X | reload | take all | | flaps | |
 | Y | get in | pick up, put down | get out | get out | |
 | B | sneak | close | | assist | back |
-| Cross | hotbar 1 to 4 | choose | | | choose |
+| Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |
 | Back | bag | close | | | |
 
 Start opens the settings menu. After death A begins again. Outside survival A (or the left stick pressed) runs and Back switches to
