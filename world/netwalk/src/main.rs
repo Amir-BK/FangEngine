@@ -15,6 +15,7 @@ use netplay::clock::Clock;
 use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
 use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
+use worldlib::doors::DoorAt;
 use worldlib::doorways::{in_door, DoorLeft, DoorName, Seeker, OPEN};
 use worldlib::game::SEEDS;
 use worldlib::housewalk::to_world;
@@ -116,7 +117,9 @@ struct Client {
     shuts: bool,            // and it shuts them behind itself:
     mine: Option<(DoorName, u32)>, // the one in front of it, and 0: not there yet, 1: it was in it, and asked for it to be shut on itself, 2: through, and asked again
     shut: u32,              // how many have shut behind it
-    shut_on: u32,           // ... and how many on it, or on somebody else
+    shut_on: u32,           // ... and how many on it
+    stands: u32,            // frames that it still stands in the doorway, having asked for that,
+    stood: u32,             // and how often it has done so to the end
 }
 
 impl Client {
@@ -151,6 +154,8 @@ impl Client {
             mine: None,
             shut: 0,
             shut_on: 0,
+            stands: 0,
+            stood: 0,
         }
     }
 
@@ -195,12 +200,20 @@ impl Client {
         if let Some(at) = world.door_named(&name) {
             let open = world.door_left(at).state & OPEN != 0;
             let inside = in_door(world, at, x, y, z, BODY_RADIUS - 1.0);
-            if stage == 0 && open && inside {
+            if self.stands > 0 {
+                // (long enough for the answer to come back)
+                self.stands -= 1;
+                if !open {
+                    self.shut_on += 1;
+                    self.stands = 0;
+                    self.mine = None;
+                } else if self.stands == 0 && inside {
+                    self.stood += 1;
+                }
+            } else if stage == 0 && open && inside {
                 self.led.works.push((name, false));
                 self.mine = Some((name, 1));
-            } else if stage == 1 && !open && inside {
-                self.shut_on += 1;
-                self.mine = None;
+                self.stands = 90;
             } else if stage == 1 && !in_door(world, at, x, y, z, BODY_RADIUS + 14.0) {
                 self.led.works.push((name, false));
                 self.mine = Some((name, 2));
@@ -238,6 +251,9 @@ impl Client {
                         self.press = Press { ahead: if far { 255 } else { 178 }, aside: 128, held: if far { walker::SPRINT } else { 0 }, yaw: walker::turn_of(yaw), pitch: 16384 };
                     }
                     _ => self.press = netplay::still(self.press.yaw, 16384),
+                }
+                if self.stands > 0 {
+                    self.press = netplay::still(self.press.yaw, 16384);
                 }
             }
             Task::Hurry => {
@@ -558,7 +574,7 @@ fn open_all(world: &mut World) {
     for i in 0..world.slots.len() {
         for k in 0..world.slots[i].open.len() {
             for n in 0..world.slots[i].open[k].doors.len() {
-                names.push(world.door_name(worldlib::doors::DoorAt { slot: i, house: k, n: n }));
+                names.push(world.door_name(DoorAt { slot: i, house: k, n: n }));
             }
         }
     }
@@ -764,9 +780,46 @@ fn main() {
     let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - before;
     check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
 
-    let (opened, shut, shut_on) = s.clients.iter().fold((0, 0, 0), |t, c| (t.0 + c.opened, t.1 + c.shut, t.2 + c.shut_on));
+    let (opened, shut, shut_on, stood) = s.clients.iter().fold((0, 0, 0, 0), |t, c| (t.0 + c.opened, t.1 + c.shut, t.2 + c.shut_on, t.3 + c.stood));
     check.line(opened > 0 && shut > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times); {} shut behind the first", opened, shut));
-    check.line(shut_on == 0, "and none on somebody who stands in it");
+    check.line(stood > 0 && shut_on == 0, &format!("and none on somebody who stands in it and asks for that ({} times)", stood));
+    // doors that are none of their business: behind a wall, or too far away. Each asks for the nearest of those it cannot reach, and for one far off
+    let mut asked: Vec<(DoorName, u8)> = Vec::new();
+    let mut close = 0;
+    for k in 0..PLAYERS {
+        let p = s.clients[k].place();
+        let mut far: Vec<(f64, DoorName, u8)> = Vec::new();
+        for i in 0..s.world.slots.len() {
+            for h in 0..s.world.slots[i].open.len() {
+                for n in 0..s.world.slots[i].open[h].doors.len() {
+                    let at = DoorAt { slot: i, house: h, n: n };
+                    if s.world.reaches_door(at, p[0], p[1], p[2], &mut s.clients[k].near) {
+                        continue;
+                    }
+                    let b = s.world.door_middle(at);
+                    far.push(((b.0 - p[0]).hypot(b.1 - p[1]), s.world.door_name(at), s.world.door_left(at).state));
+                }
+            }
+        }
+        far.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let n = far.len();
+        for (j, (d, name, state)) in far.into_iter().enumerate() {
+            // (four wait at most)
+            if j < 3 || j + 1 == n {
+                close += (d < 200.0) as u32;
+                s.clients[k].led.works.push((name, state & OPEN == 0));
+                if !asked.iter().any(|a| a.0 == name) {
+                    asked.push((name, state));
+                }
+            }
+        }
+    }
+    for c in s.clients.iter_mut() {
+        c.task = Task::Stand;
+    }
+    s.run(2.5, false);
+    let same = asked.iter().filter(|a| match s.world.door_named(&a.0) { Some(at) => s.world.door_left(at).state == a.1, None => false }).count();
+    check.line(close > 0 && same == asked.len(), &format!("{} doors behind a wall or too far away, {} of the wishes for one within 6 m: {} stay as they are", asked.len(), close, same));
     let told: Vec<u32> = s.clients.iter().map(|c| c.session.doors).collect();
     check.line(told.iter().all(|&n| n > 0 && n == told[0]), &format!("everybody hears of every door ({:?})", told));
 

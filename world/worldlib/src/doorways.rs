@@ -301,6 +301,13 @@ impl World {
         }
     }
 
+    // The middle of its hole, on the ground plan.
+    pub fn door_middle(&self, at: DoorAt) -> (f64, f64) {
+        let h = &self.slots[at.slot].open[at.house];
+        let b = hole(&h.cuts[h.doors[at.n].cut]);
+        to_world(&h.spec, (b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5)
+    }
+
     // May somebody with the feet at (x, y, z) work the door at `at`? It is whole, within reach, and nothing is between.
     pub fn reaches_door(&self, at: DoorAt, x: f64, y: f64, z: f64, near_by: &mut Vec<Obstacle>) -> bool {
         let h = &self.slots[at.slot].open[at.house];

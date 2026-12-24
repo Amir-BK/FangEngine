@@ -75,14 +75,22 @@ function standing(line) {
 }
 const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 
-// How often a player was put right without a reason. There is one: when this computer pauses for half a second, a page sends more inputs at once than the
-// twelve that the server lets wait, and it drops the oldest.
+// How often a player was put right without a reason. There is one: when the page stands still for a moment, it then sends more inputs at once than the
+// twelve that the server lets wait, and that one drops the oldest. Only a pause that the page has measured itself just before counts.
 function unexplained(lines) {
-  const all = lines.map(standing).filter((s) => s?.stage === 'here');
-  return all.filter((s, i) => i > 0 && s.corrected > all[i - 1].corrected && !all.slice(Math.max(0, i - 4), i + 1).some((q) => q.waiting >= 12)).length;
+  let was = null, pause = -1e9, n = 0;
+  lines.forEach((l, i) => {
+    if (l.includes('check: pause ')) pause = i;
+    const s = standing(l);
+    if (s?.stage !== 'here') return;
+    if (was !== null && s.corrected > was && i - pause > 40) n++;
+    was = s.corrected;
+  });
+  return n;
 }
-// Runs in the page from its start: its pauses, in ms
-const PAUSES = `window.pauses = []; { let was = performance.now(); const look = () => { const now = performance.now(); if (now - was > 300) window.pauses.push(Math.round(now - was)); was = now; requestAnimationFrame(look); }; requestAnimationFrame(look); }`;
+// Runs in the page from its start: it says when it has stood still
+const PAUSES = `{ let was = performance.now(); const look = () => { const now = performance.now(); if (now - was > 250) console.warn('check: pause ' + Math.round(now - was) + ' ms'); was = now; requestAnimationFrame(look); }; requestAnimationFrame(look); }`;
+const pausesOf = (lines) => lines.slice(lines.findIndex((l) => standing(l)?.stage === 'here')).filter((l) => l.includes('check: pause ')).map((l) => / pause (\d+)/.exec(l)[1]);
 
 // Runs in the page: walks along `way`, looking at every line of the log; window.arrived when it is there.
 function steer(way) {
@@ -121,10 +129,14 @@ function steer(way) {
 
 const site = await serve('build/web', Number(process.env.PORT || 8796));
 let pages = [];
+const servers = [];
 const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
-  const serve = () => wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`);
+  const serve = () => {
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`));
+    return servers.at(-1);
+  };
   let server = serve();
   pages = await Promise.all(['build/web-profile', 'build/web-profile-2'].map((keep) => openBrowser(960, 540, { keep })));
   for (const p of pages) await p.send('Page.addScriptToEvaluateOnNewDocument', { source: PAUSES });
@@ -223,13 +235,12 @@ try {
   check('each draws the other where that one stands', off.every((d) => d < 0.05), off);
   const opened = await Promise.all(pages.map((p) => p.evaluate('window.opened')));
   check('the doors on the way were shut, and E opened them', opened[0] + opened[1] > 0 && opened[0] + opened[1] < 12, opened);
-  const pauses = await Promise.all(pages.map((p) => p.evaluate('window.pauses')));
-  console.log(`     pauses of more than 0.3 s: ${pauses.map((p) => p.join(', ') || 'none').join(' and ')} (ms); corrected after one ${a1.corrected} and ${b1.corrected} times`);
+  console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);
   check('no step was corrected without such a pause', pages.every((p) => unexplained(p.log) === 0), [a1.corrected, b1.corrected]);
   // (the server is on this computer: an input is answered within some frames, and a queue of them is a player's own delay)
   const waits = pages.map((p) => p.log.map(standing).filter((q) => q?.stage === 'here').map((q) => q.waiting).sort((x, y) => x - y));
-  const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.75)]);
-  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 3 of 4 times at most`);
+  const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.95)]);
+  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${waits.map((w) => w.at(-1)).join(' and ')} ever`);
   check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
   // they look at each other
   for (const [p, me, you] of [[ann, a1, b1], [bob, b1, a1]]) {
@@ -304,6 +315,8 @@ try {
   }
 } finally {
   pages.forEach((p, i) => writeFileSync(`${OUT}/page-${i + 1}.txt`, p.log.join('\n')));
+  writeFileSync(`${OUT}/server.txt`, servers.map((c) => c.text).join('\n'));
+  for (const l of servers.flatMap((c) => c.text.split('\n')).filter((l) => l.startsWith('step '))) console.log(`     ${l}`);
   await Promise.all(pages.map((p) => p.close()));
   site.close();
   await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
