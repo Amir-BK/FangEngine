@@ -30,6 +30,12 @@ pub enum Ask {
     Keep { secret: Vec<u8>, line: Vec<u8> },
     /// Opens (1) or shuts (0) a door. It is named by its house's lot, the bits of two f64, and its number in the house.
     Door { lot_x: u64, lot_y: u64, n: u16, opens: u8 },
+    /// What is in this house?
+    House { lot_x: u64, lot_y: u64 },
+    /// Takes a thing (`want` 1), or opens (1) or shuts (0) a front, by its number in the house.
+    Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
+    /// Moves a stack from a pocket to another.
+    Move { from: u8, to: u8 },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
@@ -70,6 +76,23 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_u16(&mut out, *n);
             out.push(*opens);
         }
+        Ask::House { lot_x, lot_y } => {
+            out.push(7);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+        }
+        Ask::Take { lot_x, lot_y, id, want } => {
+            out.push(8);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u64(&mut out, *id);
+            out.push(*want);
+        }
+        Ask::Move { from, to } => {
+            out.push(9);
+            out.push(*from);
+            out.push(*to);
+        }
     }
     out
 }
@@ -108,6 +131,29 @@ fn door(mut r: Rest) -> Option<Ask> {
     Some(Ask::Door { lot_x, lot_y, n, opens })
 }
 
+fn house(mut r: Rest) -> Option<Ask> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    if !r.done() {
+        return None;
+    }
+    Some(Ask::House { lot_x, lot_y })
+}
+
+fn take(mut r: Rest) -> Option<Ask> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let id = r.u64()?;
+    let want = r.last_u8()?;
+    Some(Ask::Take { lot_x, lot_y, id, want })
+}
+
+fn shift(mut r: Rest) -> Option<Ask> {
+    let from = r.u8()?;
+    let to = r.last_u8()?;
+    Some(Ask::Move { from, to })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Ask> {
     let mut r = Rest::of(bytes);
@@ -118,6 +164,9 @@ pub fn read(bytes: &[u8]) -> Option<Ask> {
         4 => return if r.done() { Some(Ask::Who) } else { None },
         5 => return keep(r),
         6 => return door(r),
+        7 => return house(r),
+        8 => return take(r),
+        9 => return shift(r),
         _ => return None,
     }
 }
