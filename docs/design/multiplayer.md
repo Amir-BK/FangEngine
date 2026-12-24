@@ -6,13 +6,19 @@ cupboard. It keeps running, and what players did to the world is still there tom
 
 **State: designed, with a working spike** (`probes/server/`). Nothing of the game uses it yet.
 
-## Decided
+## What the owner asked for
+
+A server and multiplayer; the world keeps what players do to it, with barricades and destroyed buildings to come; loot and zombies that come back, by simple timed resets for now;
+a thought for where players appear and for basic measures against cheating; existing Rust solutions may be adapted; a Linux container on the staging server. And (2026-12-24): **the server and the server-side
+simulation in real `.rt` Rattle.**
+
+## What this design proposes
 
 | Question | Answer |
 |---|---|
 | Who is right | The server. A client sends what its player presses, never where they are, what they hit or what they have |
 | Language | All that only the server decides is plain `.rt` with contracts. The Rust dialect (`#![dialect(Rust)]`) does not count as that |
-| What stays `.rs` | The world generator and its geometry (`worldgen`, chunks, walls, the figure's walking). Client and server must have the same wall in the same place, and the clients are built by `rustc` |
+| **What stays `.rs`** (the owner has not confirmed this line) | The world generator and its geometry (`worldgen`, chunks, walls, the figure's walking, what stops it, what blocks a view). Client and server must have the same wall in the same place, and the clients are built by `rustc` |
 | How clients share `.rt` rules | A tool strips the contracts and writes a `.rs` file, as `shaders.sh` writes `spv.rs`. Never edited by hand |
 | What ships | Only the binary of the proved Bazel build. Never `rattle build --unproved` (why: "Plain Rattle") |
 | Transport | WebSocket. A browser has nothing else that is simple, and the Caddy on the server already does its TLS |
@@ -26,9 +32,11 @@ first; single player stays as it is until the last slice.
 `probes/server`: a WebSocket server in plain Rattle, 400 lines with its handshake (SHA-1, base64), and 54 lines of invariants and proofs. Measured 2026-12-24.
 
 - **The door is total.** For every string of bytes a client can send, the frame reader answers and never crashes: proved, no axioms. Proof and optimised build: 83 s from a workspace
-  that had `std` built, 1 to 3 s for a check after an edit.
+  that had `std` built, 1 to 3 s for a check after an edit. That is a server with no world behind it.
 - **It runs.** 248 KB, static, in an empty container (`FROM scratch`): 2.75 MB of memory, 0.1% of a core at 20 ticks a second. Two Node clients saw each other; one that asked for 128 times the
   speed walked like the other; 300 connections of random bytes changed nothing.
+- **Plain Rattle can stand on our world.** `walk`, a `.rt` program that calls `worldlib`, walks a figure for ten seconds with the walls and trunks of the start town. Proof of it all, the world included, and the
+  optimised build: 66 s, 2.7 MB. It ends on the same bits as the same steps built by `rustc`, which is what a client's own walking needs.
 - **Floats are the price of proofs.** One ten-line function (a walker pushed out of a trunk), three ways:
 
   | Numbers | Open goals | |
@@ -64,9 +72,10 @@ What we ask the prover for, beyond memory safety:
 | `rules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
 | `rules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
 | `areas` | A reset never touches an area with a player near, nor what a player built |
-| `sim` | In n ticks a client gets at most n + 3 steps, whatever it sends |
+| `rules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
 
-What a proof does not say: that the rules are fun, that a port is faithful (the golden comparisons do that), or that the server never stops. **A panic ends the process**, for everybody, with no destructors. The
+What a proof does not say: that the rules are fun, that a port is faithful (the golden comparisons do that), or that the server never stops. `sim` asks the generator, so it cannot be total; its functions can still have
+an `ensures`, which holds whenever they return (checked: `probes/server/promise`). **A panic ends the process**, for everybody, with no destructors. The
 crates above are total and cannot panic. The generator is dialect code and may. Hence the restart policy and the save every 30 s below.
 
 ### Crates
@@ -103,7 +112,7 @@ The seams in the client exist: `Onslaught::prepare_figures` draws a list of `Fig
 **Ways in.** Browser: `web/net.mjs` and a wasm import beside `gpu`. Windows: the WebSocket of WinHTTP, part of Windows, TLS included, bound like XInput. Linux: plain, to the same machine, for the checks.
 
 **What we adapt.** Less than hoped: `renet` and `netcode` are about UDP, encryption and reliability, which TCP and Caddy give us here. `tungstenite` (MIT or Apache-2.0) is the reference for the corners of
-WebSocket: control frames, close codes. From ZombieGame: `input-queue.js` (inputs, credits), `fixed-loop.js`, `save-store.js`, `roster.js`, the population's `killed, killedAt`. SHA-256 from RustCrypto's `sha2` (MIT or Apache-2.0).
+WebSocket: control frames, close codes. From ZombieGame: `input-queue.js` (inputs, credits), `fixed-loop.js`, `save-store.js`, `roster.js`, the population's `killed, killedAt`. SHA-256 from RustCrypto's `sha2`, if its licence allows.
 UDP for the native clients is a later choice, behind `gate`.
 
 ## What the world remembers
@@ -129,7 +138,7 @@ walls are mostly gone becomes "gone" and leaves rubble. The last step needs geom
 
 ### Saving
 
-- The whole state every 30 s and at the end (`SIGTERM`): written to a new file, `fsync`, renamed over the old one, which is kept as `.prev`; a copy each hour, 24 of them. Writing is on a second thread, putting the bytes together is not.
+- The whole state every 30 s and at the end (`SIGTERM`, by `std::signal::Signals`, which must be made before any thread is started): written to a new file, `fsync`, renamed over the old one, which is kept as `.prev`; a copy each hour, 24 of them. Writing is on a second thread, putting the bytes together is not.
 - **No journal.** A crash loses at most 30 s, for everything alike: a thing cannot be both in the bag and back in the cupboard.
 - The file has a format, the generator's version, a length and a checksum. If it cannot be read the server takes `.prev`, and says so. If neither can, it stops. It never starts an empty world over a save.
 - **The generator becomes a promise.** Records name houses by their lots. A change that moves lots makes them meaningless. `worldgen` gets a `WORLD_VERSION`; when it goes up, areas start over and players keep their bags. On staging that is fine. On a
@@ -180,7 +189,7 @@ The rule is that a client can only ask. What follows from it, and what does not:
 ## Running it
 
 - A `FROM scratch` image with the one file. `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`, its volume holds the saves. `worldserver --check` asks a running one for its health.
-- Caddy gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
+- Caddy (its live file, which has more in it than the copy in ZombieGame's repository) gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
 - Page and server go up together, since their versions must agree. **Only when the owner asks**, each time, as for the browser build.
 - A line a minute: players, zombies, areas with a record, mean and worst step, bytes out. A step over 33 ms is logged with what took it.
 
@@ -200,6 +209,9 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
 
-1a and 1b touch different files and can go side by side. Slice 8 is why `sim` asks the world through one narrow trait: until then there are two sets of zombie rules, and a change to one must be made in the other.
+1a and 1b touch different files and can go side by side. **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
+ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
+
+Slice 8 is why `sim` asks the world through one narrow trait: until then there are two sets of zombie rules, and a change to one must be made in the other.
 
 In slice 2 the walking is `Character::step` as it is, called from `.rt`. It is the one part of the simulation that is not plain Rattle at first. It moves into `sim` with slice 8.

@@ -8,5 +8,8 @@ Throwaway code behind [docs/design/multiplayer.md](../../docs/design/multiplayer
 | `server/` | 20 ticks a second; owns where everybody is |
 | `clients.mjs` | two players, one of them cheating, and 300 connections of random bytes |
 | `strip.py` | plain Rattle to Rust, by leaving out what only the prover reads |
-| `push_out/` | one function in `f64`, `MaybeNan<f64>` and whole numbers, to compare what each leaves to prove |
+| `push_out/` | one function (a crate each) in `f64`, `MaybeNan<f64>` and whole numbers, to compare what each leaves to prove |
+| `walk/` | a figure walks in the real world, from plain Rattle |
+| `promise/` | a function that does IO and still has an `ensures` |
+| `world.sh` | builds or checks `walk`, `promise` and `push_out` |
 | `prove.sh`, `Dockerfile` | the proved build; an image with nothing but the binary |
