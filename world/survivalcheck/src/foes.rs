@@ -1572,6 +1572,12 @@ fn check_shore(c: &mut Check) {
     let mut windows = 0;
     for _f in 0..1800 {
         survival_mut(&mut g).needs.health = 100.0;
+        // (it keeps after the player all the while: a slow one would give up before the deep water)
+        for z in survival_mut(&mut g).foes.list.iter_mut() {
+            if z.id == id {
+                z.hunt = 10.0;
+            }
+        }
         frame(&mut g, &input(0, 0));
         let zed = get(&g, id);
         deep = deep.max(g.world.water_over(zed.x, zed.y));
@@ -1791,6 +1797,11 @@ fn check_look(c: &mut Check) {
 
 // The blocks of flats round the spawn, at most `most` of them.
 fn blocks_near(g: &mut Game, most: usize) -> Vec<HouseSpec> {
+    lots_near(g, most, false)
+}
+
+// The same, or if `split` the houses whose lot's origin is in another chunk than their middle, which is the chunk that draws them.
+fn lots_near(g: &mut Game, most: usize, split: bool) -> Vec<HouseSpec> {
     let seed = g.world.seed;
     let mut found: Vec<HouseSpec> = Vec::new();
     let mut lots = Vec::new();
@@ -1805,7 +1816,9 @@ fn blocks_near(g: &mut Game, most: usize) -> Vec<HouseSpec> {
                 lots.clear();
                 openable_lots(&ctx, icx, icy, &mut lots);
                 for s in lots.iter() {
-                    if flats::is(s.civic) && found.len() < most && !found.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
+                    let apart = (s.lcx / 1000.0).floor() as i32 != icx || (s.lcy / 1000.0).floor() as i32 != icy;
+                    let wanted = if split { s.civic == 0 && apart } else { flats::is(s.civic) };
+                    if wanted && found.len() < most && !found.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
                         found.push(*s);
                     }
                 }
@@ -1918,6 +1931,34 @@ fn check_residents(c: &mut Check) {
     let storeys = on.iter().filter(|n| **n > 0).count();
     c.line(total > 0 && out == 0 && wrong == 0 && storeys > 1 && most <= foe::PER_HOUSE, "the residents of blocks of flats are indoors, on floors of more storeys than one, two a block at most");
 }
+
+// Those who live in houses that the chunk next to their lot's own draws: at home as in any other house, on the ground floor.
+fn check_split(c: &mut Check) {
+    let mut g = new_game();
+    let houses = lots_near(&mut g, 40, true);
+    let (mut total, mut out, mut wrong) = (0, 0, 0);
+    for s in houses.iter() {
+        let street = to_world(s, s.shift, s.front_b + 200.0);
+        g.teleport(street.0, street.1, 0.0);
+        for _t in 0..120 {
+            frame(&mut g, &input(0, 0));
+            survival_mut(&mut g).needs = Needs::new();
+            survival_mut(&mut g).dead = false;
+        }
+        let list: Vec<Zombie> = survival(&g).foes.list.iter().filter(|z| z.resident && z.lot_x == s.lcx && z.lot_y == s.lcy).copied().collect();
+        for z in list.iter() {
+            total += 1;
+            if z.inside != INDOORS {
+                out += 1;
+            } else {
+                wrong += in_a_wall(&g, z.x, z.y, z.z) as u32;
+            }
+        }
+    }
+    println!("      {} houses drawn by the chunk next to their lot's, {} residents, {} not indoors, {} in a wall", houses.len(), total, out, wrong);
+    c.line(total > 0 && out == 0 && wrong == 0, "the residents of a house that the next chunk draws are indoors");
+}
+
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1934,6 +1975,7 @@ pub fn run(c: &mut Check) {
     check_block(c, false);
     check_block(c, true);
     check_residents(c);
+    check_split(c);
     check_indoors(c);
     check_walls(c);
     check_population(c);

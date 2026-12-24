@@ -692,21 +692,16 @@ fn own_houses(world: &World, cx: i32, cy: i32, out: &mut Vec<HouseSpec>) {
     }
 }
 
-// The chunk that has a lot's house: the lot's own. An organic lot is drawn by the chunk of its middle, though, and a block of flats is
-// deep enough for that to be the next one; it is looked for there. (A house's residents stay outside in that case.)
+// The chunk that draws a lot's house, which has its rooms. For an organic lot that is the chunk of the house's middle, often not the
+// lot's own; the house's box, which every chunk near it has, says which. Without such a box (the house is gone) it is the lot's own.
 fn drawn_in(world: &World, lot_x: f64, lot_y: f64) -> Option<usize> {
-    let (cx, cy) = (chunk_of(lot_x), chunk_of(lot_y));
-    let here = |s: &HouseSpec| s.lcx == lot_x && s.lcy == lot_y;
-    let own = world.get(cx, cy);
-    if own.map_or(false, |i| world.slots[i].lots.iter().any(|s| here(s))) {
-        return own;
-    }
-    for dy in -1..2 {
-        for dx in -1..2 {
-            if let Some(i) = world.get(cx + dx, cy + dy) {
-                if world.slots[i].lots.iter().any(|s| crate::flats::is(s.civic) && here(s)) {
-                    return Some(i);
-                }
+    let own = world.get(chunk_of(lot_x), chunk_of(lot_y));
+    if let Some(i) = own {
+        let obs = &world.slots[i].obs;
+        for k in 0..obs.len() {
+            let o = &obs[k];
+            if o.kind == KIND_BOX && o.house && o.lot_x == lot_x && o.lot_y == lot_y {
+                return world.get(o.own_cx, o.own_cy);
             }
         }
     }
