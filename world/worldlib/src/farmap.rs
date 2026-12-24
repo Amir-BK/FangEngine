@@ -19,7 +19,7 @@
 // a map has tens of thousands. The warp cannot be added back: its wavelengths are multiples of the fitted radius.
 
 use worldgen::biome::{field_weights, Weights};
-use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_banded, pow24, relief_colour, Look, Rgb};
+use worldgen::colour::{cover_colour, grass_colour, mix3, mountain_banded, pow24, relief_colour, snow_of, Look, Rgb};
 use worldgen::hash::Seed;
 use worldgen::basins::Pool;
 use worldgen::islerivers::{self, IsleRivers, Seg};
@@ -1207,7 +1207,7 @@ impl FarBaker {
             let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {
-                c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look);
+                c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look, &snow_of(&seed));
             }
             if seed.island > 0 {
                 if cd < worldgen::island::BEACH {

@@ -13,12 +13,13 @@ use std::time::Instant;
 
 use worldgen::airfield::Airfield;
 use worldlib::flight::Flight;
-use worldgen::colour::Look;
+use worldgen::colour::{snow_cover, snow_of, Look};
 use worldlib::chunk;
 use worldlib::fardetail;
 use worldlib::farmap;
 use worldlib::gfx::Pal;
 use worldgen::hash::Seed;
+use worldgen::noise::vnoise2;
 use worldgen::relief;
 use worldgen::roads::{connector, connector_raw, hub, town_at, OMT_F, TOWN_REGION};
 use worldgen::terrain::{altitude_raw, spawn_mask, Cache, Ctx};
@@ -1622,6 +1623,69 @@ fn far_lakes(name: &str, x: f64, y: f64, half_km: f64) {
     }
 }
 
+// reliefcheck snow SEED: how high the island's mountains stand, and how much of them is over a height
+fn snow(name: &str) {
+    let mut seed = seed_of(name, true);
+    seed.island = worldgen::island::DEFAULT_RADIUS;
+    seed.rivers = true;
+    let n = 340i32;
+    let step = 1000.0;
+    let mut over = [0u32; 14];
+    let mut all = 0u32;
+    let mut white = 0u32;
+    let mut tilt = [0u32; 8]; // of the ground above the line, its steepness in steps of 0.15
+    let lies = snow_of(&seed);
+    let mut peaks: Vec<[f64; 3]> = Vec::new();
+    for j in -n..(n + 1) {
+        for i in -n..(n + 1) {
+            let (x, y) = ((i as f64) * step, (j as f64) * step);
+            let m = relief::height(&seed, x, y);
+            if m <= 0.0 {
+                continue;
+            }
+            all += 1;
+            let h = coarse(&seed, x, y);
+            for k in 0..14 {
+                if h > 4000.0 + (k as f64) * 1500.0 {
+                    over[k] += 1;
+                }
+            }
+            let sl = relief::slope(&seed, x, y);
+            if snow_cover(&lies, h, sl, vnoise2(x / 800.0, y / 800.0, 41), 0.5) > 0.5 {
+                white += 1;
+            }
+            if h > lies.line {
+                tilt[((sl / 0.15) as usize).min(7)] += 1;
+            }
+            if h > 8000.0 {
+                let mut near = false;
+                for p in peaks.iter_mut() {
+                    if (p[0] - x).abs().max((p[1] - y).abs()) < 20000.0 {
+                        near = true;
+                        if h > p[2] {
+                            *p = [x, y, h];
+                        }
+                        break;
+                    }
+                }
+                if !near {
+                    peaks.push([x, y, h]);
+                }
+            }
+        }
+    }
+    peaks.sort_by(|a, b| b[2].partial_cmp(&a[2]).unwrap());
+    let mut line = format!("{}: {} km2 of mountain; over", name, fx((all as f64) * 0.0009, 1));
+    for k in 0..14 {
+        line.push_str(&format!(" {}:{}", 4000 + k * 1500, fx((over[k] as f64) * 0.0009, 2)));
+    }
+    println!("{}", line);
+    println!("  white: {} km2; steepness above the line, by 0.15: {:?}", fx((white as f64) * 0.0009, 2), tilt);
+    for p in peaks.iter().take(6) {
+        println!("  peak {} m at ({}, {})", fx(p[2] / GU, 0), fx(p[0], 0), fx(p[1], 0));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
@@ -1688,6 +1752,8 @@ fn main() {
         for k in 0..found.len().min(14) {
             println!("peak {} units ({} m) at ({}, {})", fx(found[k][2], 0), fx(found[k][2] / GU, 0), fx(found[k][0], 0), fx(found[k][1], 0));
         }
+    } else if args[1] == "snow" {
+        snow(&name);
     } else if args[1] == "spots" {
         let cx = args[3].parse::<f64>().unwrap_or(0.0);
         let cy = args[4].parse::<f64>().unwrap_or(0.0);

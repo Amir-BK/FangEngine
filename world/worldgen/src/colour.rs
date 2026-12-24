@@ -167,19 +167,47 @@ pub fn relief_colour(c: Rgb, height: f64, slope: f64, look: &Look, height_scale:
     mix3(c2, look.slope, (slope * 2.1).min(0.42) * exposure)
 }
 
+// Where snow settles: from `line` on, moved up and down by the slow noise (`ragged`) and the quick one (`grit`), white `fade` higher; on
+// ground steeper than `steep` it thins out, and STEEP_FADE steeper a tenth of it is left. far.frag has the same numbers.
+#[derive(Clone, Copy)]
+pub struct Snow {
+    pub line: f64,
+    pub ragged: f64,
+    pub grit: f64,
+    pub fade: f64,
+    pub steep: f64,
+}
+
+const STEEP_FADE: f64 = 0.4;
+
+// The endless land's mountains go up to 1300 m and are white from about 500 m. An island's highest summits stand 430 to 650 m above the
+// sea and are steep to the top: there the snow begins at about 250 m and lies on steeper ground, so that every island has white tops.
+pub fn snow_of(seed: &Seed) -> Snow {
+    if seed.island > 0 {
+        return Snow { line: 8500.0, ragged: 2600.0, grit: 700.0, fade: 2200.0, steep: 0.75 };
+    }
+    Snow { line: 17000.0, ragged: 5200.0, grit: 900.0, fade: 3200.0, steep: 0.46 }
+}
+
+// How much of the ground is under it, 0 to 1; the arguments are mountain_colour's.
+pub fn snow_cover(s: &Snow, height: f64, slope: f64, jitter: f64, fine: f64) -> f64 {
+    let line = s.line + (jitter - 0.5) * s.ragged + (fine - 0.5) * s.grit;
+    smooth(clamp01((height - line) / s.fade)) * (1.0 - smooth(clamp01((slope - s.steep) / STEEP_FADE)) * 0.9)
+}
+
 // The mountain layer's tint over relief_colour: one rule for the chunks and for the far map. Heights in game units (100 / 3 a metre),
 // `slope` a ratio over a fixed baseline (relief::slope_at), `jitter` slow noise in [0, 1) (a few hundred units), `fine` quicker noise in
 // [0, 1) (the far map, whose texels are too big for it, passes 0.5). From the bottom: the green gives way to rock at a ragged tree line
 // (about 125 m; scatter.rs has no trees above 190 m), rock shows on steep ground whatever the height and over most of the ground high up,
-// in bands (strata) of two tones that get paler with height, and snow settles above a noisy line (about 500 m) except where it is steep.
-pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, look: &Look) -> Rgb {
+// in bands (strata) of two tones that get paler with height, and snow settles above a noisy line except where it is steep (snow_of).
+pub fn mountain_colour(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, look: &Look, snow: &Snow) -> Rgb {
     let u = height / 380.0 + jitter * 5.0 + fine * 0.6;
-    mountain_banded(c, height, slope, jitter, fine, smooth(((u - u.floor()) * 2.0 - 1.0).abs()), look)
+    mountain_banded(c, height, slope, jitter, fine, smooth(((u - u.floor()) * 2.0 - 1.0).abs()), look, snow)
 }
 
 // The same with the place in the strata given, 0 dark to 1 pale. The far map passes the mean, 0.5: a band is 11 m of height, less than a texel of
 // it, so what a texel's middle happens to hit is noise; far.frag draws the bands.
-pub fn mountain_banded(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, band: f64, look: &Look) -> Rgb {
+pub fn mountain_banded(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, band: f64, look: &Look, snow: &Snow) -> Rgb {
     let tree = 4200.0 + (jitter - 0.5) * 2400.0;
     let alpine = smooth(clamp01((height - tree) / 5000.0));
     let steep = smooth(clamp01((slope - 0.26) / 0.36));
@@ -189,10 +217,9 @@ pub fn mountain_banded(c: Rgb, height: f64, slope: f64, jitter: f64, fine: f64, 
     let rock = mix3(mix3(dark, look.mrock, high * 0.5), pale, band * 0.8 + 0.1);
     let w = (alpine * 0.6).max(steep * 0.95);
     let mut out = mix3(c, rock, w);
-    let line = 17000.0 + (jitter - 0.5) * 5200.0 + (fine - 0.5) * 900.0;
-    let snow = smooth(clamp01((height - line) / 3200.0)) * (1.0 - smooth(clamp01((slope - 0.46) / 0.4)) * 0.9);
-    if snow > 0.0 {
-        out = mix3(out, look.msnow, snow);
+    let cover = snow_cover(snow, height, slope, jitter, fine);
+    if cover > 0.0 {
+        out = mix3(out, look.msnow, cover);
     }
     out
 }

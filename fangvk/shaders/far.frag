@@ -629,7 +629,9 @@ void main() {
         float grit = world_noise(w / 130.0, 42);
         float rock = max(0.6 * step01((high - 4200.0 - (jitter - 0.5) * 2400.0) / 5000.0), 0.95 * step01((steep - 0.26) / 0.36));
         float up = step01((high - 6000.0) / 14000.0);
-        float snow = step01((high - 17000.0 - (jitter - 0.5) * 5200.0) / 3200.0) * (1.0 - 0.9 * step01((steep - 0.46) / 0.4));
+        // (colour.rs, snow_of: an island's snow lies lower, and on steeper ground)
+        vec4 lies = far.v[16].x > 0.0 ? vec4(8500.0, 2600.0, 2200.0, 0.75) : vec4(17000.0, 5200.0, 3200.0, 0.46);
+        float snow = step01((high - lies.x - (jitter - 0.5) * lies.y) / lies.z) * (1.0 - 0.9 * step01((steep - lies.w) / 0.4));
         float band = step01(abs(fract(high / 380.0 + jitter * 5.0 + grit * 0.6) * 2.0 - 1.0));
         vec3 dark = mix(ROCK * vec3(0.776, 0.760, 0.744), ROCK, 0.5 * up);
         vec3 pale = mix(ROCK, ROCK_HIGH, up);
