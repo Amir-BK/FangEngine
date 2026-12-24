@@ -9,7 +9,7 @@ use fang::batch::{Batch, MAT_CONCRETE, MAT_WOOD};
 use worldgen::places::{Places, Quay, FERRY, FERRY_ISLE};
 
 use crate::chunk::surf;
-use crate::landmarks::{Patch, SEA_BED};
+use crate::landmarks::{Patch, FAR_FOOT};
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_STAND};
 use crate::shapes::{pt, quad_pts, tri_pts};
 use crate::town::{clip_chunk, mark_poly};
@@ -52,7 +52,7 @@ fn joined(q: &Quay, but: usize, a: f64, o: f64) -> bool {
     false
 }
 
-// The floors of a quay, as far as they are in the chunk. From afar the ground is not known: walls and piles go deep enough for any bed.
+// The floors of a quay, as far as they are in the chunk. From afar walls and piles end at the water.
 pub fn lay(patch: &mut Patch, q: &Quay) {
     let (ox, oy) = (patch.ox(), patch.oy());
     let (hn, pal, detail) = (patch.hn, patch.pal, patch.detail);
@@ -73,7 +73,7 @@ pub fn lay(patch: &mut Patch, q: &Quay) {
         let inside = |p: (f64, f64)| p.0 >= 0.0 && p.1 >= 0.0 && p.0 < 1000.0 && p.1 < 1000.0;
         let foot = |p: (f64, f64)| match hn {
             Some(h) => (surf(h, p.0, p.1) - 12.0).min(z - 20.0),
-            None => SEA_BED,
+            None => FAR_FOOT,
         };
         let top = pal.hex(if d.solid { 0xa09d94 } else { 0x8a6f52 });
         let side = pal.hex(if d.solid { 0x77746c } else { 0x5b4836 });

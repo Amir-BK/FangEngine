@@ -11,7 +11,9 @@ use crate::gfx::Pal;
 use crate::obstacle::Obstacle;
 use crate::outposts::Piece;
 
-pub const SEA_BED: f64 = -420.0; // as deep as the sea gets round the land, for what goes down to a bed that is not known
+// Where the walls and piles of a far piece end: just under the still water. The far sea (far.frag) is drawn behind everything and has no bed, so
+// what went deeper would show on top of the water, and on the beach.
+pub const FAR_FOOT: f64 = -4.0;
 
 // One chunk's share of a place: where its geometry goes, and what stops and carries there. A maker adds only what belongs to this chunk: a thing to the
 // chunk its middle is in (`holds`), a surface cut to the chunk (town::clip_chunk).
@@ -45,7 +47,7 @@ impl Patch<'_> {
     pub fn ground(&self, x: f64, y: f64) -> f64 {
         match self.hn {
             Some(h) => surf(h, x - self.ox(), y - self.oy()),
-            None => SEA_BED,
+            None => FAR_FOOT,
         }
     }
 

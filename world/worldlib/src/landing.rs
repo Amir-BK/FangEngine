@@ -12,7 +12,7 @@ use worldgen::places::{Quay, FERRY_ISLE};
 
 use crate::cyrillic;
 use crate::deck::LIFT;
-use crate::landmarks::{Patch, SEA_BED};
+use crate::landmarks::{Patch, FAR_FOOT};
 use crate::obstacle::{Obstacle, KIND_POLE, KIND_STAND};
 use crate::shapes::{link, prism, pt, quad_pts};
 use crate::town::{clip_chunk, Frame};
@@ -209,7 +209,7 @@ fn dolphin(y: &mut Yard, a: f64, o: f64, z: f64) {
         return;
     }
     let (timber, rust) = (y.p.pal.hex(TIMBER), y.p.pal.hex(RUST));
-    let low = if y.p.far { SEA_BED } else { y.p.ground(y.q.at.at(a, o).0, y.q.at.at(a, o).1) - 12.0 };
+    let low = if y.p.far { FAR_FOOT } else { y.p.ground(y.q.at.at(a, o).0, y.q.at.at(a, o).1) - 12.0 };
     let w = y.q.at.at(a, o);
     let (x, yy) = (w.0 - y.p.ox(), w.1 - y.p.oy());
     y.p.b.mat = MAT_WOOD;
