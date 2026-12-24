@@ -19,6 +19,7 @@ pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod doors;
+pub mod doorways; // the door in front, and the way through it
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;

@@ -40,13 +40,14 @@ pub struct DoorRecord {
 
 pub struct Doors {
     pub worked: bool, // doors are shut at first and can be worked; off: they all stand open for good
+    pub whole: bool,  // the furniture keeps its fronts, though doors are worked: nobody opens it (a shared world, until there is loot in it)
     pub full: f64,    // what a door bears
     pub list: Vec<DoorRecord>,
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new() }
+        Doors { worked: false, whole: false, full: 1.0, list: Vec::new() }
     }
 
     pub fn find(&self, s: &HouseSpec, n: usize) -> Option<usize> {
