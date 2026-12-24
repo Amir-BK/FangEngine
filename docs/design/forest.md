@@ -96,8 +96,8 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh;
 same time): in a forest 6.3 ms a frame without it and 10.5 with it, above one 7.2 and 10.6, on a wooded hillside 6.5 and 10.2. The lists
 take 0.2 to 0.6 ms of the CPU; the rest is the GPU's, most of it leaves in the picture near the camera and little of it shadows. The autopilot's circuit, a minute
 of flight on a busy machine, twice: 13.7 and 7.7 ms on average without, 17.2 and 13.5 with. (All of this with the first two species. The six cost the
-same within the noise: 22 s of the circuit, by turns, 14.8 and 10.4 ms before and 10.9 and 12.0 after.) The high woods, the dried trees and the undergrowth together draw no more than
-the woods before them, since the tall trees stand farther apart: standing in a wood 5.8 million triangles a frame instead of 6.5, 99,000 records instead of 104,000.
+same within the noise: 22 s of the circuit, by turns, 14.8 and 10.4 ms before and 10.9 and 12.0 after.) The high woods, the dried trees and the undergrowth together
+draw about as much as the woods before them, since the tall trees stand farther apart: in two high woods 5.9 and 5.4 million triangles a frame, before 5.6 and 5.6.
 
 **Edit mode.** The see-through tree in the hand is no part of a chunk, so `grove::ghost` builds it as plain triangles: the middle bark and
 1200 blades. `world/editcheck` compares its foot and height with the tree that the click adds.
