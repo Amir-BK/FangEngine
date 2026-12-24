@@ -178,8 +178,14 @@ impl Survival {
             let gone = hours_from(self.night.fell_at, self.clock.hour);
             let share = if gone < whole { gone / whole } else { 0.0 };
             if share >= night::PULSE_AT[self.night.pulses] {
-                // near the radio tower at full power all of it comes
-                self.night.waiting = if self.signal_pulse() { night::full_pulse(self.night.nights, self.night.pulses) } else { night::pulse_size(self.night.nights, self.night.pulses) };
+                // near the radio tower at full power all of it comes, in every mode: the player has called them
+                self.night.waiting = if self.signal_pulse() {
+                    night::full_pulse(self.night.nights, self.night.pulses)
+                } else if self.mode.hunts {
+                    night::pulse_size(self.night.nights, self.night.pulses)
+                } else {
+                    0
+                };
                 self.night.pulses += 1;
                 self.night.came = 0;
                 self.night.since = 0.0;
@@ -322,14 +328,16 @@ impl Survival {
             return if food { "Hungry: eat something" } else { "Find something to eat" }.to_string();
         }
         if self.clock.is_night() {
-            let mut line = "Hold out until dawn, ".to_string();
+            let mut line = if self.mode.hunts || self.signal.full() { "Hold out until dawn, " } else { "Dark until dawn, " }.to_string();
             line.push_str(&minutes(self.clock.seconds_until(night::NIGHT_UNTIL)));
             return line;
         }
         let dusk = self.clock.hour >= night::WARNING_AT;
         let thirsty = self.needs.water < 40.0;
         let hungry = self.needs.food < 40.0;
-        let task = if dusk {
+        let task = if dusk && !self.mode.hunts {
+            "find shelter"
+        } else if dusk {
             if armed {
                 "get indoors or be ready"
             } else {

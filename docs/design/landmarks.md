@@ -105,6 +105,7 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
   moves it. It holds what three crates do, has no guards of its own, and finds its exact place when one comes near.
 - The hall's note is in the first drawer opened in the hall, outside the other notes' order.
 - Online there is no signal yet; at the switch the screen says that it does nothing.
+- In Hardcore Survival ([modes.md](modes.md)) nobody comes because it is night; at full power they do, for they hear it, and the answer comes too.
 - Console: `tower on|off`.
 
 ## The park

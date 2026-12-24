@@ -36,6 +36,7 @@ use fang::frame::Framebuffer;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use flightlib::model::CameraKind;
+use survival::mode::{self, Mode};
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::edits::Edits;
@@ -145,6 +146,7 @@ pub struct Game {
     pub boom: Boom,
     pub char_mode: bool,
     pub onslaught: Onslaught,
+    pub mode: Mode, // how survival is played: set it before enable_survival; every life has it
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
@@ -212,6 +214,7 @@ impl Game {
             boom: boom,
             char_mode: true,
             onslaught: Onslaught::new(),
+            mode: mode::ARCADE,
             survival: None,
             led: None,
             flight: flight,
@@ -435,12 +438,13 @@ impl Game {
         }
         let mut s = Survival::again(&self.world, self.life);
         s.newcomer = self.life == 0 && self.newcomers;
+        s.set_mode(self.mode);
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
             s.story = old.story;
-            if old.dead {
+            if old.dead && self.mode.mercy {
                 // who has died once knows the start: something to fight with, and the dark is close
                 s.bag.add(survival::item::PISTOL, 1);
                 s.bag.add(survival::item::AMMO_9, 24 - AGAIN_LOADED);

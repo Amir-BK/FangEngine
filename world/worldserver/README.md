@@ -15,11 +15,14 @@ build/worldserver --listen 127.0.0.1:3020 --word sesame --save work/world
 build/worldserver --check work/world          # what is in a save
 ```
 
+**The mode** is chosen when a server is started: `--mode arcade` (Survival Arcade, also without it) or `--mode hardcore` (Hardcore Survival; [docs/design/modes.md](../../docs/design/modes.md)). The list of servers in the launcher and
+the console show it. It is not in the save: started again without it, a server is arcade. Nothing in play differs yet, since nothing that the modes differ in is on a server: zombies, crates, fights.
+
 The game joins with the launcher's mode "Online" (your name, then "Choose a server": a list, the server's password, "Join"), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
 in a browser lists the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
 
 **A server on this machine**, to try things: `tools\server.cmd` (after `tools/build-server.sh`) runs one in its window until Ctrl-C, with an island of its own that only this machine reaches. The Windows game
-finds it by itself: its list has a row "This machine" as long as it runs, beside the servers of `fang-servers.txt`. Without `--word sesame` it asks for no password. It prints the secret for its console, which it
+finds it by itself: its list has a row "This machine" as long as it runs, beside the servers of `fang-servers.txt`. `--mode hardcore` makes it Hardcore Survival. Without `--word sesame` it asks for no password. It prints the secret for its console, which it
 makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the game look elsewhere for it, and an empty `FANG_HOME` nowhere.
 
 | Crate | What it is | What is proved, for every input |
@@ -76,12 +79,12 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the server | |
 |---|---|
-| 1 welcome | your number u16, step u32, a new key (or empty), seed (up to 32), island's radius u32, options u16 |
+| 1 welcome | your number u16, step u32, a new key (or empty), seed (up to 32), island's radius u32, options u16 (as in 6) |
 | 2 no | why u8: 1 version or world (also when the first message is none), 2 password, 3 name, 4 no room, 5 your key has come on another line, 6 the keeper sent you off |
 | 3 came | number u16, name, looks. Again when somebody has changed clothes, once a second at most |
 | 4 left | number u16 |
 | 5 now | step u32, last input used u32, inputs that wait u8, own figure, count u8 (up to 63), that many others |
-| 6 here | protocol u16, world u32, players u8, the most there can be u8, options u16 (1: a password is asked for), the server's name (up to 32) |
+| 6 here | protocol u16, world u32, players u8, the most there can be u8, options u16 (1: a password is asked for; bits 1 to 3: the mode, 0 arcade, 1 hardcore), the server's name (up to 32) |
 | 7 notice | text (up to 250) from the keeper, for everybody to read |
 | 8 kept | a line of the answer to 5; the last one is empty |
 | 9 door | lot and number as above, state u8 (1 open, 2 a front door, 4 barred), points u16, how often it was mended u8 |

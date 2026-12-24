@@ -342,7 +342,7 @@ impl SurvHud {
             } else if e.kind == EventKind::Hit {
                 self.hit = HIT;
             } else if e.kind == EventKind::ZombieDied {
-                self.kill = KILL;
+                self.kill = if s.mode.rewards { KILL } else { 0.0 };
                 self.head = false;
                 self.road = !s.player.on_foot && s.fight.shot > 0.1;
             } else if e.kind == EventKind::Headshot {

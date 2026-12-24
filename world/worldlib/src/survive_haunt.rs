@@ -74,7 +74,7 @@ fn house_of(world: &World, x: f64, y: f64, z: f64) -> Option<(usize, usize)> {
 
 impl Survival {
     pub fn haunt_step(&mut self, s: &Step, world: &World) {
-        if !self.director.on || self.dead {
+        if !self.director.on || !self.mode.hunts || self.dead {
             return;
         }
         self.haunt_stirs(s, world);

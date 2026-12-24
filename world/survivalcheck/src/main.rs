@@ -10,6 +10,7 @@ mod edits;
 mod ferry;
 mod fight;
 mod foes;
+mod hardcore;
 mod harness;
 mod island;
 mod lens;
@@ -67,6 +68,7 @@ fn main() {
     if part("night") { night::run(&mut c); }
     if part("director") { director::run(&mut c); }
     if part("thrill") { thrill::run(&mut c); }
+    if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }

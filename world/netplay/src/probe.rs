@@ -26,6 +26,7 @@ pub struct Sign {
     pub players: u8,
     pub most: u8,
     pub asks: bool,    // for a password
+    pub options: u16,  // with the mode that is played there (survival's mode.rs, from_options)
     pub ours: bool,    // it is of this game's version (its world may still differ; that shows when one joins)
     pub delay: f32,    // milliseconds there and back, the shortest of the last few: what the frames add is mostly gone then
 }
@@ -107,7 +108,7 @@ impl Probe {
                         }
                         self.delays.push(ms);
                         let delay = self.delays.iter().fold(ms, |a, b| a.min(*b));
-                        self.found = Found::There(Sign { title: String::from_utf8_lossy(&title).into_owned(), players: players, most: most, asks: options & 1 != 0, ours: protocol == PROTOCOL, delay: delay });
+                        self.found = Found::There(Sign { title: String::from_utf8_lossy(&title).into_owned(), players: players, most: most, asks: options & 1 != 0, options: options, ours: protocol == PROTOCOL, delay: delay });
                     }
                     _ => why = Some(String::from("it says something else")),
                 }

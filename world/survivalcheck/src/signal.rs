@@ -4,6 +4,7 @@
 use fang::host::{Input, KEY_E, KEY_R, KEY_T, KEY_UP};
 use fang::math::{atan2, PI};
 use survival::item;
+use survival::mode::{Mode, ARCADE, HARDCORE};
 use survival::needs::Needs;
 use survival::night;
 use survival::signal::{self, METRE};
@@ -71,8 +72,9 @@ fn decode(text: &str) -> String {
     out
 }
 
-fn island() -> Game {
+fn island(mode: Mode) -> Game {
     let mut g = Game::with_options(6, true, true, true);
+    g.mode = mode;
     g.set_island(worldgen::island::DEFAULT_RADIUS);
     g.set_sea(true);
     g.set_roads(true);
@@ -113,6 +115,32 @@ fn night_with<F: Fn(&mut Game, usize)>(g: &mut Game, from: (f64, f64), then: F) 
         }
     }
     (came, dawns)
+}
+
+// Hardcore: nobody is sent by night and nothing falls from the sky, unless the player calls them with the tower.
+fn hardcore(c: &mut Check) {
+    let mut g = island(HARDCORE);
+    let at = match survival(&g).signal.station {
+        Some(a) => a,
+        None => return,
+    };
+    survival_mut(&mut g).set_clock(Some("19:00".to_string()), Some("3".to_string()));
+    let near = (at.tower.0 + 1100.0, at.tower.1);
+    let (came, dawns) = night_at(&mut g, near);
+    c.line(dawns == 1 && came == 0 && survival(&g).drops.answer.is_none(), "hardcore, the tower humming: nobody comes and nothing answers");
+    survival_mut(&mut g).command("tower", "on");
+    let (came, dawns) = night_at(&mut g, near);
+    let n = survival(&g).night.nights;
+    c.line(dawns == 1 && came == night::horde_size(n) && survival(&g).drops.answer.is_some(), &format!("hardcore, at full power: they hear it, all {} of them, and somebody answers", came));
+    survival_mut(&mut g).drops.answer = None;
+    survival_mut(&mut g).command("tower", "off");
+    let (came, dawns) = night_with(&mut g, near, |g, k| {
+        if k == 2 {
+            survival_mut(g).command("tower", "on");
+        }
+    });
+    let n = survival(&g).night.nights;
+    c.line(dawns == 1 && came == night::full_pulse(n, 2) && survival(&g).drops.answer.is_none(), "hardcore, called late: only those still to come, and no answer");
 }
 
 fn pure(c: &mut Check) {
@@ -346,11 +374,12 @@ fn radio(c: &mut Check, g: &mut Game) {
 
 pub fn run(c: &mut Check) {
     pure(c);
-    let mut g = island();
+    let mut g = island(ARCADE);
     c.line(survival(&g).signal.station.is_some(), "the island's tower is on the air");
     hall(c, &mut g);
     long_night(c, &mut g);
     radio(c, &mut g);
+    hardcore(c);
 
     let mut g = new_game();
     let (x, y) = (g.ch.x, g.ch.y);

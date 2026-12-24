@@ -75,7 +75,7 @@ impl Drops {
 
 impl Survival {
     pub fn crate_step(&mut self, s: &Step, world: &World) {
-        if !self.director.on || self.dead {
+        if !self.director.on || !self.mode.crates || self.dead {
             return;
         }
         let mut c = match self.drops.lying {

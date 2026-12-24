@@ -665,9 +665,10 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
-// Where the supply crate is, as long as nobody has opened it; the radio tower's answer, which is far off, goes before one that has its flare here.
+// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides. The radio tower's
+// answer, which is far off, goes before a crate that has its flare here.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
-    if s.dead {
+    if s.dead || !s.mode.guides {
         return;
     }
     let mut line = String::new();

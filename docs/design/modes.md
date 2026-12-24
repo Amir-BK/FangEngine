@@ -1,0 +1,89 @@
+# Ways to play survival
+
+One set of rules, one island, and a small table that says what a mode has: `world/survival/src/mode.rs`. Nothing else asks which mode it is; the rules ask for one of its properties.
+
+| | Survival Arcade | Hardcore Survival |
+|---|---|---|
+| Number, key | 0, `arcade` | 1, `hardcore` |
+| `hunts`: somebody is sent after the player (bands, hordes, brutes, the night's pack, the one that follows, the one waiting in an empty house) | yes | no |
+| `crates`: supply crates | yes | no |
+| `rewards`: a kill gives stamina, kills in a row a second wind, rounds or a crate; the screen says "Killed" | yes | no |
+| `mercy`: softer bites in the first minute and when nearly dead; a bandage and a fire bottle at the start; a pistol, a bat and an evening start after a death | yes | no: every life begins at 08:00 with a bat, food and water on the ground ahead |
+| `guides`: the screen points to the nearest door, car, crate and crowd | yes | no |
+| `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
+
+**The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
+torch; the radio tower; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
+
+**The radio tower is the one exception in hardcore**, and the player has to walk there and make it: they come for what they hear, and who throws the tower's switch
+([landmarks.md](landmarks.md), "The signal") calls a whole pack to that place for as long as it is on. Who lives through it gets the answer and its one crate, as in arcade; the screen does not point there, the
+Morse and the map do.
+
+In hardcore a night is dark and nothing more: nobody comes because it is night. What makes it dangerous is that the player sees nothing and the light and noise they make carry as they always did.
+
+## Choosing one
+
+- **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
+- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
+- **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
+  and the console show it. It is not kept in the save. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
+  [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.
+- **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
+
+## Adding a mode
+
+A `Mode` in `mode.rs` with the next number (a number once given stays), an entry in `ALL`, and in `settings.rs` if one can play it alone. A server has three bits for the number, so eight modes; a game that does not know a server's number
+says "another mode" and can still join, so a mode whose rules an old game would get wrong also needs a new protocol number.
+
+## Battle royale: a plan, nothing built
+
+Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
+
+**What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
+round another town and with other loot.
+
+**What is there already**
+
+| Needed | Today |
+|---|---|
+| Many players in one world | 32, walked against for a minute: 1.1 ms a step of 33 |
+| Loot that nobody can know beforehand | a house's seed comes from the server's secret, and only to who is within 3 chunks |
+| Other loot each round | the seed has a `round` in it: one more, and all houses are laid anew |
+| Weapons | single player's pistol, shotgun, submachine gun and three rifles |
+| A way down | the An-2 flies; there are no parachutes |
+
+**What it waits for**
+
+- **3c, on the ground:** what the dead leave behind.
+- **5, fights, needs, death:** shots decided by the server. A player who is shot at is put back to where the shooter saw them, at most 200 ms, as planned for zombies.
+- Not for 4 (zombies for many), if the first version has none.
+
+**What is new, in order**
+
+| | Slice | Done when |
+|---|---|---|
+| R1 | **Players hurt players.** A property of the mode, off in arcade. In hardcore the owner decides: DayZ has it, the plan for multiplayer so far does not | scripted duels with 100 ms of delay: both sides agree on who fell |
+| R2 | **Rounds.** Gather, drop, play, end, again; a world of its own for each that is never saved; whoever comes late watches | a hundred rounds by script, without a restart and without memory growing |
+| R3 | **The zone.** A circle that waits and shrinks, each inside the last; on the map, as a wall one sees, and as harm outside it | the rule is proved: the next circle lies in the last, and ends on land one can stand on |
+| R4 | **The way in, and watching.** First a spot of one's own at the edge, later the An-2 and a parachute; after death the eyes of another | two browsers and a Windows exe play a round to its end, hidden |
+| R5 | **What others may know.** See below | a client's messages hold nobody it could neither see nor hear |
+
+**Three things that are harder than they look**
+
+- **Cheating matters.** A client is told of everybody within 1 km, also behind walls. Among friends that is no harm; here an altered client sees through houses. The server has the walls, so it can hold back whom one could neither see nor hear,
+  but that is a line of sight for each pair, and it must be measured on the staging machine before it is promised.
+- **It is the opposite of a world that remembers.** The server's saves, doors that stay as they were left and loot that comes back by the hour are what the other modes live on. A round needs none of it: a fresh `areas`, thrown away
+  at the end. So one server process plays either rounds or a lasting world, never both.
+- **The island is too large.** Its radius is 10 km and a run is 5.6 m a second: nobody would meet. A round takes a circle about 3 km across round a town, which takes 9 minutes to run through; another town next time.
+
+**For the owner to decide, with what I would take**
+
+| Question | First version |
+|---|---|
+| Alone or in teams | alone; teams need names, colours and a way to be picked up again |
+| How many, and how long | from 8, at most 32; about 15 minutes |
+| Zombies in it | none at first. Later those that live there, as in hardcore: a shot that calls them is what would set this one apart from others of its kind |
+| Hunger and thirst | off: a round is too short |
+| Cars | later: slice 7 of multiplayer |
+
+**When.** After slice 5 of multiplayer, and once hardcore and arcade work on a server: the same parts, tried by friends before strangers. R1 is small once shots are the server's; R2 and R3 are the bulk of it. Earlier it would mean writing fights twice.
