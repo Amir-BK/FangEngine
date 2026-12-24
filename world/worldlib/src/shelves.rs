@@ -10,7 +10,7 @@ use worldgen::furnish::{front_of, Piece, REMOVED};
 use worldgen::houseplan::HousePlan;
 
 use crate::doors;
-use crate::doorways::Seeker;
+use crate::doorways::{DoorName, Seeker};
 use crate::furniture::{self, Place};
 use crate::gfx::Pal;
 use crate::housewalk::{self, HouseWalk};
@@ -19,7 +19,7 @@ use crate::obstacle::Obstacle;
 use crate::shapes::pt;
 use crate::spots::{Bounds, LEAN};
 use crate::survive::Aim;
-use crate::survive_loot::{house_seed, item_meshes, lay_house, mix, piece_key, place_hash};
+use crate::survive_loot::{house_seed, item_meshes, lay_house, mix, piece_key, place_hash, word};
 use crate::town::HouseSpec;
 use crate::world::World;
 
@@ -36,6 +36,8 @@ const AIM_SPREAD: f64 = 7.0; // so near the middle of the view a thing is what o
 const AIM_WIDEN: f64 = 0.015;
 const INDOOR_RANGE: f64 = 800.0; // and in a house, from its middle beyond its reach
 const NEAR_FRONTS: f64 = 500.0; // a shut piece farther off than this (beyond the house's reach) is one board
+const ASK_AGAIN: f32 = 2.0; // seconds without an answer about a house
+const SLACK: f64 = 25.0; // the server grants so much more than a client's own reach: the figure has gone on since
 const HOUSES_A_STEP: u32 = 2; // so many houses have their things laid out in one step
 const DRAW_RANGE: f64 = 1500.0; // things on the ground
 
@@ -44,6 +46,7 @@ pub const IN_HOUSE: u8 = 1;
 pub const ON_BODY: u8 = 2;
 pub const ON_FRONT: u8 = 3; // a piece that opens (Key::n is its piece_key)
 pub const IN_CRATE: u8 = 4; // survive_crate.rs
+pub const FRONT_ID: u64 = 1 << 62; // with a piece_key: a front's id, beside the things'
 pub const NO_KEY: u32 = u32::MAX; // Thing::piece of one on the floor
 
 // What names a source or a target for good.
@@ -92,6 +95,29 @@ impl Thing {
     pub fn out(&self, open: f64) -> (f64, f64) {
         let e = open * open * (3.0 - 2.0 * open);
         (self.x + self.slide.0 * e, self.y + self.slide.1 * e)
+    }
+
+    // Where it is taken, its piece `open`, and the point that a line from the eye has to get to.
+    fn grasp(&self, open: f64) -> ((f64, f64), (f64, f64)) {
+        if self.inside {
+            return (self.out(open), self.front);
+        }
+        if self.lean {
+            // (a leaning one is taken by its middle)
+            let out = 0.5 * self.tall / (sin(LEAN) as f64) * (cos(LEAN) as f64);
+            let at = (self.x + (cos(self.turn) as f64) * out, self.y + (sin(self.turn) as f64) * out);
+            return (at, at);
+        }
+        ((self.x, self.y), self.front)
+    }
+
+    // The id of the front that has to stand open for it, if it is behind one.
+    pub fn behind(&self) -> Option<u64> {
+        if self.inside {
+            Some(FRONT_ID | self.piece as u64)
+        } else {
+            None
+        }
     }
 }
 
@@ -180,6 +206,13 @@ pub struct HouseThings {
     oy: f64,
 }
 
+impl HouseThings {
+    // The bits of its lot's two numbers.
+    pub fn lot(&self) -> (u64, u64) {
+        (self.ox.to_bits(), self.oy.to_bits())
+    }
+}
+
 // How many of a thing of a house have been taken.
 #[derive(Clone, Copy)]
 pub struct Gone {
@@ -189,9 +222,21 @@ pub struct Gone {
     pub count: u16,
 }
 
+// What a server has said of a house: what its things are laid out from.
+#[derive(Clone, Copy)]
+struct Told {
+    lot_x: u64, // the bits of its lot's two numbers
+    lot_y: u64,
+    seed: u32,
+}
+
 // The houses' things as they are now.
 pub struct Shelves {
     pub seed: u32, // the game's: a house's own is made of it (survive_loot.rs, house_seed)
+    pub shared: bool, // a world shared with others: a house's seed and what became of it is for the server to say. Until then nothing lies in it, and it is shut
+    told: Vec<Told>,
+    asked: Vec<(u64, u64, f32)>, // houses that the server has been asked about, and seconds until it is asked again
+    pub ask: Vec<(u64, u64)>, // those to ask it about now; whoever sends that empties it
     pub houses: Vec<HouseThings>, // the things of the open houses round the player
     pub gone: Vec<Gone>, // what was taken out of them
     pub opened: Vec<(i64, i64, u32)>, // the pieces that stand open, by house and piece_key
@@ -202,7 +247,7 @@ pub struct Shelves {
 impl Shelves {
     pub fn new(seed: u32) -> Shelves {
         let (meshes, bounds) = item_meshes();
-        Shelves { seed: seed, houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), meshes: meshes, bounds: bounds }
+        Shelves { seed: seed, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), meshes: meshes, bounds: bounds }
     }
 
     fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
@@ -252,7 +297,14 @@ impl Shelves {
                         left -= 1;
                     }
                     let mut things: Vec<Thing> = Vec::new();
-                    lay_house(house_seed(self.seed, world, &h.spec), h, &world.plans[at].plan, &world.plans[at].pieces, &self.bounds, &mut things);
+                    let lot = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
+                    let seed = if self.shared { self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1).map(|t| t.seed) } else { Some(house_seed(self.seed, world, &h.spec)) };
+                    if let Some(seed) = seed {
+                        lay_house(seed, h, &world.plans[at].plan, &world.plans[at].pieces, &self.bounds, &mut things);
+                    } else if !self.asked.iter().any(|a| a.0 == lot.0 && a.1 == lot.1) {
+                        self.asked.push((lot.0, lot.1, ASK_AGAIN));
+                        self.ask.push(lot);
+                    }
                     let mut i = 0;
                     while i < things.len() {
                         let taken = self.gone_of(hx, hy, things[i].id);
@@ -282,7 +334,12 @@ impl Shelves {
             if seen.iter().any(|s| s.0 == h.hx && s.1 == h.hy) {
                 i += 1;
             } else {
+                // (what the server said of it goes, too: by the time one is back there it may be otherwise)
+                let (hx, hy, lot) = (h.hx, h.hy, h.lot());
                 self.houses.remove(i);
+                if self.shared {
+                    self.forget(hx, hy, lot);
+                }
             }
         }
     }
@@ -300,6 +357,111 @@ impl Shelves {
                     o.remesh(&world.pal);
                 }
             }
+        }
+    }
+
+    // ---- what a server says (shared)
+
+    // The line is a new one: nothing is known of any house.
+    pub fn forget_all(&mut self) {
+        self.told.clear();
+        self.asked.clear();
+        self.ask.clear();
+        self.houses.clear();
+        self.gone.clear();
+        self.opened.clear();
+    }
+
+    fn forget(&mut self, hx: i64, hy: i64, lot: (u64, u64)) {
+        self.told.retain(|t| t.lot_x != lot.0 || t.lot_y != lot.1);
+        self.asked.retain(|a| a.0 != lot.0 || a.1 != lot.1);
+        self.ask.retain(|a| *a != lot);
+        self.gone.retain(|g| g.hx != hx || g.hy != hy);
+        self.opened.retain(|o| o.0 != hx || o.1 != hy);
+    }
+
+    // Time goes by: a house about which no answer came is asked for again.
+    pub fn wait(&mut self, dt: f32) {
+        for a in self.asked.iter_mut() {
+            a.2 -= dt;
+            if a.2 <= 0.0 {
+                a.2 = ASK_AGAIN;
+                self.ask.push((a.0, a.1));
+            }
+        }
+    }
+
+    // A house's seed and all that is not as the seed has it: (id, how many are taken, or that the front stands open).
+    pub fn told(&mut self, lot_x: u64, lot_y: u64, seed: u32, marks: &[(u64, u16)]) {
+        let at = match self.houses.iter().position(|h| h.lot() == (lot_x, lot_y)) {
+            Some(i) => i,
+            None => return, // (one has gone on since)
+        };
+        let (hx, hy) = (self.houses[at].hx, self.houses[at].hy);
+        self.forget(hx, hy, (lot_x, lot_y));
+        self.told.push(Told { lot_x: lot_x, lot_y: lot_y, seed: seed });
+        for m in marks.iter() {
+            if m.0 & FRONT_ID != 0 && m.0 >> 63 == 0 {
+                self.opened.push((hx, hy, m.0 as u32));
+            } else {
+                self.gone.push(Gone { hx: hx, hy: hy, id: m.0, count: m.1 });
+            }
+        }
+        self.houses.remove(at); // (laid out again with the next `keep`)
+    }
+
+    // One of them is so from now on.
+    pub fn mark(&mut self, lot_x: u64, lot_y: u64, id: u64, count: u16) {
+        if !self.told.iter().any(|t| t.lot_x == lot_x && t.lot_y == lot_y) {
+            return; // (all of it is still to come)
+        }
+        // (its things may not be laid out yet: they will be by what is noted here)
+        let (hx, hy) = (f64::from_bits(lot_x).floor() as i64, f64::from_bits(lot_y).floor() as i64);
+        if id & FRONT_ID != 0 && id >> 63 == 0 {
+            if self.is_open(hx, hy, id as u32) != (count > 0) {
+                self.turn(hx, hy, id as u32);
+            }
+            return;
+        }
+        let had = self.gone_of(hx, hy, id);
+        if count == had {
+            return;
+        }
+        let left = self.thing(hx, hy, id).map_or(0, |t| t.stack.count);
+        if count > had && left >= count - had {
+            self.took(hx, hy, id, count - had);
+            return;
+        }
+        self.gone.retain(|g| g.hx != hx || g.hy != hy || g.id != id);
+        if count > 0 {
+            self.gone.push(Gone { hx: hx, hy: hy, id: id, count: count });
+        }
+        if let Some(h) = self.houses.iter_mut().find(|h| h.lot() == (lot_x, lot_y)) {
+            h.stamp = !h.stamp; // (laid out again)
+        }
+    }
+
+    // What E does to a target of the houses, for the server: the lot, the id, and what is wanted of it (Ask::Take).
+    pub fn wish(&self, t: &Target) -> Option<(u64, u64, u64, u8)> {
+        let h = self.houses.iter().find(|h| h.hx == t.key.hx && h.hy == t.key.hy)?;
+        let (lot_x, lot_y) = h.lot();
+        if t.key.what == ON_FRONT {
+            Some((lot_x, lot_y, FRONT_ID | t.key.n, if self.is_open(h.hx, h.hy, t.key.n as u32) { 0 } else { 1 }))
+        } else if t.key.what == IN_HOUSE {
+            Some((lot_x, lot_y, t.key.n, 1))
+        } else {
+            None
+        }
+    }
+
+    // In words, for a prompt; None for what is not of a house.
+    pub fn words(&self, t: &Target) -> Option<String> {
+        if t.key.what == ON_FRONT {
+            Some(format!("{} {}", if self.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close" } else { "Open" }, piece_word(t.thing)))
+        } else if t.key.what == IN_HOUSE {
+            Some(format!("Take {}", word(t.thing)))
+        } else {
+            None
         }
     }
 
@@ -388,27 +550,13 @@ impl Shelves {
                 if (t.x - px).abs() > loot::REACH || (t.y - py).abs() > loot::REACH || t.z - pz < HAND_LOW || t.z - pz > HAND_HIGH {
                     continue;
                 }
-                let (mut x, mut y, mut tall) = (t.x, t.y, t.tall);
-                let (mut rx, mut ry) = t.front;
-                if t.inside {
-                    let open = h.openings.iter().find(|o| o.key == t.piece).map_or(0.0, |o| o.swing);
-                    if open < OPEN_ENOUGH {
-                        continue;
-                    }
-                    let at = t.out(open);
-                    x = at.0;
-                    y = at.1;
-                } else if t.lean {
-                    // (a leaning one is taken by its middle)
-                    let out = 0.5 * t.tall / (sin(LEAN) as f64) * (cos(LEAN) as f64);
-                    x += (cos(t.turn) as f64) * out;
-                    y += (sin(t.turn) as f64) * out;
-                    tall = t.tall;
-                    rx = x;
-                    ry = y;
+                let open = if t.inside { h.openings.iter().find(|o| o.key == t.piece).map_or(0.0, |o| o.swing) } else { 1.0 };
+                if open < OPEN_ENOUGH {
+                    continue;
                 }
+                let ((x, y), (rx, ry)) = t.grasp(open);
                 let key = Key { what: IN_HOUSE, hx: h.hx, hy: h.hy, n: t.id };
-                out.push((Target { key: key, thing: t.stack.item, index: 0, x: x, y: y, z: t.z, rx: rx, ry: ry }, tall));
+                out.push((Target { key: key, thing: t.stack.item, index: 0, x: x, y: y, z: t.z, rx: rx, ry: ry }, t.tall));
             }
         }
     }
@@ -684,6 +832,114 @@ fn openings(h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>) -> Vec<Opening
         out.push(Opening { key: piece_key(n, &p), piece: p, cx: cx, cy: cy, z: z, fx: -s.fy * fx + s.fx * fy, fy: s.fx * fx + s.fy * fy, swing: 0.0, at: at, light: light, mesh: Batch::new(), board: Batch::new() });
     }
     out
+}
+
+// ---- the server's side: one house as its seed has it, for a wish of somebody in it
+
+pub struct Stock {
+    pub lot_x: u64,
+    pub lot_y: u64,
+    pub seed: u32,
+    stamp: u32, // of its furniture
+    things: Vec<Thing>,
+    fronts: Vec<Opening>,
+}
+
+impl Stock {
+    // None while its house has no rooms.
+    pub fn lay(world: &World, lot_x: u64, lot_y: u64, seed: u32, bounds: &Vec<Bounds>) -> Option<Stock> {
+        let (h, plan) = laid_house(world, lot_x, lot_y)?;
+        let slot = &world.plans[plan];
+        let mut things: Vec<Thing> = Vec::new();
+        lay_house(seed, h, &slot.plan, &slot.pieces, bounds, &mut things);
+        Some(Stock { lot_x: lot_x, lot_y: lot_y, seed: seed, stamp: furniture_stamp(&slot.pieces), things: things, fronts: openings(h, &slot.plan, &slot.pieces) })
+    }
+
+    pub fn thing(&self, id: u64) -> Option<Thing> {
+        self.things.iter().find(|t| t.id == id).copied()
+    }
+
+    // May somebody with the feet at (x, y, z) take the thing `id`, or work the front `id`? What it is behind has to stand open; that is for the caller
+    // to know (Thing::behind).
+    pub fn reaches(&self, world: &World, id: u64, x: f64, y: f64, z: f64, near_by: &mut Vec<Obstacle>) -> bool {
+        let (at, eye_to, bottom, up) = if id & FRONT_ID != 0 && id >> 63 == 0 {
+            let o = match self.fronts.iter().find(|o| o.key as u64 == id & !FRONT_ID) {
+                Some(o) => o,
+                None => return false,
+            };
+            if (x - o.cx) * o.fx + (y - o.cy) * o.fy < o.size().1 * 0.5 - SLACK {
+                return false;
+            }
+            let (hx, hy, hz) = o.handle();
+            ((hx, hy), (hx, hy), o.z, hz - o.z)
+        } else {
+            match self.thing(id) {
+                Some(t) => {
+                    let (at, to) = t.grasp(1.0);
+                    (at, to, t.z, (t.tall * 0.6).max(4.0))
+                }
+                None => return false,
+            }
+        };
+        if distance_to(at.0, at.1, x, y) > loot::REACH + SLACK || bottom - z < HAND_LOW - SLACK || bottom - z > HAND_HIGH + SLACK {
+            return false;
+        }
+        let d = distance_to(eye_to.0, eye_to.1, x, y);
+        let back = if d > 6.0 { 3.0 / d } else { 0.0 };
+        let to = [eye_to.0 + (x - eye_to.0) * back, eye_to.1 + (y - eye_to.1) * back, bottom + up];
+        world.sight_blocked([x, y, z + EYE], to, near_by).is_none()
+    }
+}
+
+// The house of a lot and its plan's place, if its rooms are there.
+fn laid_house(world: &World, lot_x: u64, lot_y: u64) -> Option<(&HouseWalk, usize)> {
+    let area = DoorName { lot_x: lot_x, lot_y: lot_y, n: 0 }.area()?;
+    let (x, y) = (f64::from_bits(lot_x), f64::from_bits(lot_y));
+    for dy in -1..2 {
+        for dx in -1..2 {
+            let slot = match world.get(area[0] + dx, area[1] + dy) {
+                Some(i) => i,
+                None => continue,
+            };
+            for h in world.slots[slot].open.iter() {
+                if h.spec.lcx == x && h.spec.lcy == y {
+                    let p = housewalk::find_plan(&world.plans, &h.spec)?;
+                    return if world.plans[p].ready() { Some((h, p)) } else { None };
+                }
+            }
+        }
+    }
+    None
+}
+
+// The houses laid out last.
+pub struct Stocks {
+    bounds: Vec<Bounds>,
+    list: Vec<Stock>, // the one asked for last is at the end
+}
+
+const STOCKS_MOST: usize = 48;
+
+impl Stocks {
+    pub fn new() -> Stocks {
+        Stocks { bounds: item_meshes().1, list: Vec::new() }
+    }
+
+    // The house of a lot as this seed has it; None while it has no rooms.
+    pub fn of(&mut self, world: &World, lot_x: u64, lot_y: u64, seed: u32) -> Option<&Stock> {
+        let (_, plan) = laid_house(world, lot_x, lot_y)?;
+        let stamp = furniture_stamp(&world.plans[plan].pieces);
+        let had = self.list.iter().position(|s| s.lot_x == lot_x && s.lot_y == lot_y);
+        let s = match had.map(|i| self.list.remove(i)) {
+            Some(s) if s.seed == seed && s.stamp == stamp => s,
+            _ => Stock::lay(world, lot_x, lot_y, seed, &self.bounds)?,
+        };
+        if self.list.len() >= STOCKS_MOST {
+            self.list.remove(0);
+        }
+        self.list.push(s);
+        self.list.last()
+    }
 }
 
 // Changes when the furniture of a house does.

@@ -4,10 +4,12 @@
 // figure starts from the server's place and walks the rest again, and what is seen of the difference is eased away.
 
 use fang::math::exp2;
+use survival::bag::Bag;
 
 use crate::character::{wrap_angle, Character};
 use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
+use crate::shelves::{Shelves, Target};
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
 
@@ -23,6 +25,14 @@ struct Kept {
     seq: u32,
     press: Press,
     after: Feet,
+}
+
+// What a player wants done, which only the server does.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Wish {
+    Door { name: DoorName, open: bool },
+    Take { lot_x: u64, lot_y: u64, id: u64, want: u8 }, // a thing of a house, or a front of one (shelves.rs, FRONT_ID): 1 opens it, 0 shuts it
+    Move { from: u8, to: u8 }, // a stack of the bag
 }
 
 // Where to draw the figure.
@@ -54,7 +64,11 @@ pub struct Led {
     pub slow: bool, // the clock goes slower now
     pub rate: f32, // what a second of the game's frames counts for here: near 1, so that the steps keep to the server's clock (netplay's clock.rs)
     pub door: Option<(DoorName, bool)>, // the door in front, and whether it stands open (shared.rs)
-    pub works: Vec<(DoorName, bool)>, // doors to be opened or shut, for the server to do; whoever sends them empties it
+    pub target: Option<Target>, // what else E would do: a thing of a house, or a front
+    pub wishes: Vec<Wish>, // for the server to do; whoever sends them empties it
+    pub shelves: Shelves, // what lies in the houses, as the server says
+    pub bag: Bag, // and what the player has
+    pub bag_open: bool, // its window is: E does nothing then
     pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
@@ -67,7 +81,9 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
 impl Led {
     pub fn new() -> Led {
         let n = Feet::nowhere();
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, works: Vec::new(), pressed: false, queue: 0, near: Vec::new() }
+        let mut shelves = Shelves::new(0);
+        shelves.shared = true;
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::new(), bag_open: false, pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -76,8 +92,11 @@ impl Led {
         self.seq = 0;
         self.kept.clear();
         self.out.clear();
-        self.works.clear();
+        self.wishes.clear();
         self.door = None;
+        self.target = None;
+        self.shelves.forget_all();
+        self.bag.clear();
         self.slow = false;
         self.queue = 0;
     }

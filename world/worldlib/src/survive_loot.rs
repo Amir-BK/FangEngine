@@ -28,14 +28,14 @@ use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
 use crate::shapes::{prism, pt, quad_pts};
-use crate::shelves::{distance_to, draw_thing, house_key, piece_word, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
+use crate::shelves::{distance_to, draw_thing, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
 use crate::town::HouseSpec;
 use crate::world::World;
 
-const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
+pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
 const DRAW_RANGE: f64 = 1500.0; // things on the ground
 #[derive(Clone, Copy)]
@@ -511,6 +511,47 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     }
 }
 
+// What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, how many of an item go into a
+// pocket, and what the seeds of a few houses lay out in the open ones round the chunk (cx, cy).
+pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
+    let mut sum = 0u32;
+    let mut out: Vec<Rolled> = Vec::new();
+    let every: Vec<u8> = (0..32u8).collect();
+    for kind in 0..64u8 {
+        for seed in 0..24u32 {
+            roll_for(mix(seed, 0x101), kind, &every, &mut out);
+            for q in out.iter() {
+                sum = mix(sum, ((q.stack.item as u32) << 24) | ((q.stack.count as u32) << 8) | (q.at as u32 & 255));
+            }
+        }
+    }
+    for id in 0..item::COUNT {
+        let d = item::def(id as u8);
+        sum = mix(sum, ((d.stack as u32) << 16) | d.pickup as u32);
+    }
+    let (_, bounds) = item_meshes();
+    let mut things: Vec<Thing> = Vec::new();
+    for q in 0..9 {
+        let slot = match world.get(cx + q % 3 - 1, cy + q / 3 - 1) {
+            Some(i) => i,
+            None => continue,
+        };
+        for h in world.slots[slot].open.iter() {
+            let plan = match housewalk::find_plan(&world.plans, &h.spec) {
+                Some(p) if world.plans[p].ready() => &world.plans[p],
+                _ => continue,
+            };
+            for seed in 1..4u32 {
+                lay_house(seed, h, &plan.plan, &plan.pieces, &bounds, &mut things);
+                for t in things.iter() {
+                    sum = mix(mix(mix(sum, t.id as u32), (t.id >> 32) as u32), ((t.stack.item as u32) << 24) | ((t.stack.count as u32) << 8) | t.inside as u32);
+                }
+            }
+        }
+    }
+    sum
+}
+
 // The meshes of all items at the origin, along x, and what each takes up.
 pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
     let mut meshes: Vec<Batch> = Vec::new();
@@ -966,10 +1007,9 @@ impl Survival {
         }
         let t = self.loot.target?;
         let mut words = String::new();
-        if t.key.what == ON_FRONT {
-            words.push_str(if self.loot.shelves.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close " } else { "Open " });
-            words.push_str(piece_word(t.thing));
-        } else if t.key.what == ON_GROUND || t.key.what == IN_HOUSE {
+        if let Some(w) = self.loot.shelves.words(&t) {
+            words = w;
+        } else if t.key.what == ON_GROUND {
             words.push_str("Take ");
             words.push_str(word(t.thing));
         } else {

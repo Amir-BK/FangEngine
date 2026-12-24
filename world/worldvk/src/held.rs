@@ -20,8 +20,11 @@ impl Held {
         let mut batch = Batch::new();
         match &game.survival {
             Some(s) => s.props(game.ox, game.oy, &mut batch),
-            None if game.led.is_some() => {} // (a shared world has doors, but nothing in anybody's hands yet)
-            None => return,
+            None => match &game.led {
+                // (a shared world: nothing is in anybody's hands yet)
+                Some(l) => l.shelves.draw(game.ch.x, game.ch.y, game.ox, game.oy, l.target.as_ref(), &mut batch),
+                None => return,
+            },
         }
         game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if batch.triangle_count() == 0 {

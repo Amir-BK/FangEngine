@@ -12,6 +12,7 @@ use crate::character::{wrap_angle, Character, BODY_RADIUS};
 use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
 use crate::obstacle::Obstacle;
+use crate::survive_loot;
 use crate::world::World;
 
 pub const STEPS: u32 = 30; // a second
@@ -384,6 +385,18 @@ pub fn stamp(world: &mut World) -> u32 {
     }
     let h = m.get();
     (h ^ (h >> 32)) as u32
+}
+
+// What is the same here as on the server when both have the same rules for what lies in the houses (survive_loot.rs). Right after `stamp`, whose last place
+// is still there. A save compares only the stamp, so that a new table does not cost the doors.
+pub fn rules(world: &World) -> u32 {
+    let (x, y) = landing(world);
+    survive_loot::rules(world, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32)
+}
+
+// Both in one number, for the handshake.
+pub fn sign(stamp: u32, rules: u32) -> u32 {
+    stamp ^ rules.rotate_left(16)
 }
 
 fn mix_chunk(m: &mut Mix, world: &World, i: usize) {
