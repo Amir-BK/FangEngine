@@ -2,6 +2,7 @@
 // whole messages go in (Session::hear) and come out (Session::post); line.rs carries them, and world/netwalk with a delay of its own making.
 // The player's own figure is worldlib's Led, which the game has, since it is drawn and followed there; the others are in here (Company).
 
+pub mod clock;
 pub mod line;
 
 use wire_rs::ask::{self, Ask};

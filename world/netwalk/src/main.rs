@@ -9,6 +9,7 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use fangnet::{Socket, State};
+use netplay::clock::Clock;
 use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
 use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
@@ -21,6 +22,7 @@ use worldlib::world::World;
 
 const VIEW: i32 = 4;
 const PLAYERS: usize = 8;
+const HASTE: f32 = 1.15; // how much too long the frames of one player are told
 const CELL: f64 = 10.0; // of the grid that a way is looked for on
 
 struct Dice {
@@ -103,6 +105,8 @@ struct Client {
     cheat_seq: u32,
     way_told: f64, // how far the figure has gone as the server tells it,
     told: Option<[f64; 3]>,
+    hasty: Option<Clock>,
+    waits: Vec<f64>, // inputs not answered yet, each frame
 }
 
 impl Client {
@@ -128,6 +132,8 @@ impl Client {
             cheat_seq: 0,
             way_told: 0.0,
             told: None,
+            hasty: None,
+            waits: Vec::new(),
         }
     }
 
@@ -189,7 +195,7 @@ impl Client {
         }
     }
 
-    fn go(&mut self, now: f64, dt: f32, world: &mut World, dice: &mut Dice, delay: f64, jitter: f64) {
+    fn go(&mut self, now: f64, mut dt: f32, world: &mut World, dice: &mut Dice, delay: f64, jitter: f64) {
         let late = |dice: &mut Dice| (delay + jitter * ((dice.below(2001) as f64) / 1000.0 - 1.0)) / 1000.0;
         let mut state = State::Closed;
         if let Some(s) = self.socket.as_mut() {
@@ -240,7 +246,16 @@ impl Client {
             self.led.out.clear();
         } else {
             let press = self.press;
-            self.led.advance(world, &mut self.body, &press, dt);
+            // one of them has frames whose times add up to more than went by, as a game's do that evens them out
+            let told = if self.hasty.is_some() { dt * HASTE } else { dt };
+            if let Some(c) = self.hasty.as_mut() {
+                dt = c.frame(told);
+                self.led.rate = if told > 0.0 { dt / told } else { 1.0 };
+            }
+            self.led.advance(world, &mut self.body, &press, told);
+            if self.led.placed {
+                self.waits.push(self.led.waiting() as f64);
+            }
         }
         self.session.advance(&mut self.led, dt);
         for m in self.session.post() {
@@ -554,9 +569,18 @@ fn main() {
     for c in s.clients.iter_mut() {
         c.task = Task::Wander;
     }
+    s.clients[1].hasty = Some(Clock::new());
     s.run(1.0, false);
+    for c in s.clients.iter_mut() {
+        c.waits.clear();
+    }
     let t0 = s.now();
     s.run(14.0, true);
+    s.clients[1].hasty = None;
+    s.clients[1].led.rate = 1.0;
+    let hasty = percentile(&mut s.clients[1].waits, 0.95);
+    let others = percentile(&mut s.clients[2].waits, 0.95);
+    check.line(hasty <= others + 2.0, &format!("frames told {:.0} % too long do not fill the queue: {} inputs unanswered 19 of 20 times at most, {} for another", (HASTE - 1.0) * 100.0, hasty, others));
     let answered: u32 = s.clients.iter().map(|c| c.session.reports).sum();
     let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
     check.line(wrong == 0, &format!("of {} answers {} found the figure elsewhere than the client had it", answered, wrong));

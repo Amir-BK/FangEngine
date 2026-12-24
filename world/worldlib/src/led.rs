@@ -51,6 +51,7 @@ pub struct Led {
     pub jumped: bool, // it is somewhere else all at once: the camera goes with it (whoever sees to that puts this back)
     pub sneaks: bool, // the key that turns sneaking on and off
     pub slow: bool, // the clock goes slower now
+    pub rate: f32, // what a second of the game's frames counts for here: near 1, so that the steps keep to the server's clock (netplay's clock.rs)
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
 }
@@ -62,7 +63,7 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
 impl Led {
     pub fn new() -> Led {
         let n = Feet::nowhere();
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -107,6 +108,7 @@ impl Led {
         if !self.placed {
             return;
         }
+        let dt = dt * self.rate;
         self.since = (self.since + if self.slow { dt * SLOWER } else { dt }).min(BEHIND_MOST * STEP);
         while self.since >= STEP {
             self.since -= STEP;

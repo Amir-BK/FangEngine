@@ -55,7 +55,7 @@ function standing(line) {
   const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) others((?: \d+:\S+)*)/.exec(line ?? '');
   if (!m) return null;
   const others = new Map([...m[8].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), others };
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), others };
 }
 const last = (lines) => standing(lines.findLast((l) => l.includes('worldvk: online: ')));
 
@@ -178,6 +178,11 @@ try {
   const off = [[a1, b1], [b1, a1]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
   check('each draws the other where that one stands', off.every((d) => d < 0.05), off);
   check('no step was corrected', a1.corrected === 0 && b1.corrected === 0, [a1.corrected, b1.corrected]);
+  // (the server is on this computer: an input is answered within some frames, and a queue of them is a player's own delay)
+  const waits = pages.map((p) => p.log.map(standing).filter((q) => q?.stage === 'here').map((q) => q.waiting).sort((x, y) => x - y));
+  const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.95)]);
+  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most`);
+  check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
   // they look at each other
   for (const [p, me, you] of [[ann, a1, b1], [bob, b1, a1]]) {
     const want = Math.atan2(me.at[0] - you.at[0], me.at[1] - you.at[1]);
@@ -199,14 +204,18 @@ try {
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
 
   // ---- the page loaded again, without name and word: the key is kept
+  for (const p of pages) await p.evaluate('document.exitPointerLock()'); // (a page that has the mouse asks before it goes)
+  await sleep(500);
   const from = bob.log.length;
   await bob.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&${query}`);
   const b2 = await until('the second player again', 60, () => {
-    const s = last(bob.log.slice(from));
-    return s?.stage === 'here' && s;
+    // (only what the new page says, from its own start on: the old one may still have had lines to say)
+    const begins = bob.log.findIndex((l, i) => i >= from && l.includes('fangvk: WebGPU'));
+    const s = begins >= 0 && last(bob.log.slice(begins));
+    return s && s.stage === 'here' && s;
   });
   check('a page loaded again is the same player, where it stood', b2.who === b0.who && Math.hypot(b2.at[0] - b1.at[0], b2.at[1] - b1.at[1]) < 2, [b1, b2]);
-  const wrong = [...await Promise.all(pages.map((p) => p.evaluate('fang.gpu.errors')))].flat().concat(pages.flatMap((p) => p.log.filter((l) => /^(exception|error)/.test(l))));
+  const wrong = (await Promise.all(pages.map((p) => p.evaluate('window.fang.gpu.errors')))).flat().concat(pages.flatMap((p) => p.log.filter((l) => /^(exception|error)/.test(l))));
   check('no errors in the pages', wrong.length === 0, wrong.slice(0, 3));
   check('the server still runs', server.exitCode === null, server.text);
 } catch (e) {

@@ -5,6 +5,7 @@ use worldlib::character::Character;
 use worldlib::led::Led;
 use worldlib::world::World;
 
+use crate::clock::Clock;
 use crate::{Session, Stage};
 
 const SILENT_MOST: f32 = 10.0; // seconds without a word from the server, which speaks 15 times a second: the line is dead
@@ -14,6 +15,8 @@ const AGAIN_MOST: f32 = 15.0; // but no longer than this
 pub struct Line {
     url: String,
     socket: Option<Socket>,
+    clock: Clock,
+    dt: f32, // what this frame counts for, seconds
     again: f32, // seconds until the next try
     pause: f32, // ... and how long after the one that comes next
     pub tries: u32, // since the server was last heard
@@ -22,7 +25,7 @@ pub struct Line {
 
 impl Line {
     pub fn new(url: &str) -> Line {
-        Line { url: url.to_string(), socket: None, again: 0.0, pause: AGAIN_FIRST, tries: 0, trouble: String::new() }
+        Line { url: url.to_string(), socket: None, clock: Clock::new(), dt: 0.0, again: 0.0, pause: AGAIN_FIRST, tries: 0, trouble: String::new() }
     }
 
     fn end(&mut self, why: String, session: &mut Session, led: &mut Led) {
@@ -35,6 +38,8 @@ impl Line {
 
     // Once a frame, before the own figure goes: what has come.
     pub fn hear(&mut self, session: &mut Session, led: &mut Led, world: &mut World, body: &mut Character, dt: f32) {
+        self.dt = self.clock.frame(dt);
+        led.rate = if dt > 0.0 { self.dt / dt } else { 1.0 };
         if let Stage::Refused(_) = session.stage {
             self.socket = None;
             return;
@@ -77,8 +82,8 @@ impl Line {
     }
 
     // ... and after it: what is to be said.
-    pub fn say(&mut self, session: &mut Session, led: &mut Led, dt: f32) {
-        session.advance(led, dt);
+    pub fn say(&mut self, session: &mut Session, led: &mut Led) {
+        session.advance(led, self.dt);
         let out = session.post();
         if let Some(s) = self.socket.as_mut() {
             for m in out.iter() {

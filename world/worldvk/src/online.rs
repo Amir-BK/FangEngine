@@ -204,7 +204,7 @@ impl Online {
     // After it: what the player does goes out, and the others go on.
     pub fn say(&mut self, game: &mut Game, dt: f32) {
         if let Some(led) = game.led.as_mut() {
-            self.line.say(&mut self.session, led, dt);
+            self.line.say(&mut self.session, led);
         }
         self.write_log(game, dt);
         self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
