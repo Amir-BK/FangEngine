@@ -673,12 +673,13 @@ impl Survival {
         house_seed(self.seed, world, spec)
     }
 
-    // Food, water and a bat a few steps ahead, once in a life.
+    // Food, water and a bat a few steps ahead, once in a life; a bandage and a fire bottle too where the mode has mercy.
     fn start_things(&mut self, world: &World) {
         let mut rng = Rng::new(mix(self.seed, 0x57a27));
         // the bat nearest: somebody is on the way (survive_director.rs, opening)
         let what = [item::BAT, item::WATER, item::random_food(false, rng.next_f32() as f64), item::BANDAGE, item::FIRE_BOTTLE];
-        for i in 0..what.len() {
+        let count = if self.mode.mercy { what.len() } else { 3 };
+        for i in 0..count {
             let turn = self.player.yaw + [-0.10, 0.52, -0.62, 0.18, -0.24][i];
             let far = if i == 4 { 140.0 } else { 90.0 + 35.0 * (i as f64) };
             let mut x = self.player.x - (sin(turn) as f64) * far;

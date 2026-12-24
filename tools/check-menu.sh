@@ -54,7 +54,7 @@ to_servers() { k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; }
 PORT=$((20000 + RANDOM % 20000))
 server=""
 if [ -x "$P/build/worldserver" ]; then
-  "$P/build/worldserver" --listen "127.0.0.1:$PORT" --word sesame --title Check --steps 3600 > "$D/server.log" 2>&1 &
+  "$P/build/worldserver" --listen "127.0.0.1:$PORT" --word sesame --title Check --mode hardcore --steps 3600 > "$D/server.log" 2>&1 &
   server=$!
   trap 'kill $server 2>/dev/null' EXIT
   for i in $(seq 100); do grep -q "worldserver: protocol" "$D/server.log" && break; sleep 0.1; done
@@ -102,12 +102,12 @@ env FANG_VK_FAR=0 FANG_VK_LOOK=0 FANG_VK_CLOUDS=0 FANG_VK_HEADLESS=1 FANG_ONLINE
 
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
 # Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 TimePreset, 5 Launch, 6 Quit
-# Mode starts Survival -> 3x RIGHT -> Sandbox
+# Mode starts Survival Arcade -> 4x RIGHT (Hardcore, Airlift, Flight) -> Sandbox
 # Resolution starts 1280x720 -> 1x RIGHT -> 1600x900
 # Volume starts 80 -> 2x LEFT -> 70
 # TAB -> Graphics tab: 0 Res, 1 Display, 2 VSync -> 2x DOWN, 1x RIGHT -> VSync OFF
 # TAB -> Audio tab, TAB -> Play tab, 5x DOWN -> Launch, ENTER
-SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
+SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
   timeout 180 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?
@@ -278,6 +278,21 @@ write_settings "$D/on.txt" mode=flight
 run on "$(keys $LAUNCH)" -- --launcher
 logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
+# Case 11b: survival is two modes: one step to the right of arcade is hardcore, kept under a name of its own; which one a session plays is what was
+# picked, whatever FANG_HARDCORE says, and without the launcher that switch decides (three sessions side by side)
+write_settings "$D/hard.txt"
+write_settings "$D/hard.want" mode=hardcore
+write_settings "$D/arcade.txt"
+run hard "$(keys $RIGHT $LAUNCH)" -- --launcher & one=$!
+run arcade "$(keys $LAUNCH)" FANG_HARDCORE=1 -- --launcher & two=$!
+run hardenv "$(keys)" FANG_SURVIVAL=1 FANG_HARDCORE=1 -- --window & three=$!
+wait $one $two $three
+logged hard "changed Game Mode -> Hardcore Survival" "launcher: hardcore survival is beside arcade"
+logged hard "session open mode=hardcore .* survival=hardcore" "launcher session: hardcore"
+check hard "launcher: hardcore is kept"
+logged arcade "session open mode=survival .* survival=arcade" "launcher session: a kept mode=survival is arcade, whatever the switch says"
+logged hardenv "session open .* survival=hardcore" "window: FANG_HARDCORE=1 is hardcore"
+
 # Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
 SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
@@ -299,7 +314,7 @@ else
   fail "online: typed rows (exit $c5); see $D/case5.log and $O5"
   grep "worldvk:" "$D/case5.log" | cut -c1-200 | tail -n 10
 fi
-logged case5 "menu: server 0 there Check 0/32" "online: the list has the server of fang-servers.txt, found"
+logged case5 "menu: server 0 there Check 0/32 hardcore" "online: the list has the server of fang-servers.txt, found, and its mode"
 logged case5 "menu: server 1 nobody" "online: ... and the other one, where nobody is"
 logged case5 "worldvk: online: here " "online: chosen, password typed, in the game"
 wait $stays

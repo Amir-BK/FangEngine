@@ -604,7 +604,8 @@ drops fast. **B** stops and hovers. The plane climbs at about 9 m/s with full po
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
-from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
+from ZombieGame and compared with its JavaScript. That is **Survival Arcade**; with `FANG_HARDCORE=1` beside it, or picked in the launcher, it is **Hardcore Survival**: slow and quiet, nobody is sent after
+you by day or night, no supply crates, no brutes ([docs/design/modes.md](docs/design/modes.md)). `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Things lie in the houses where they would (on tables, desks, beds and floors, or
 behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station, and the country has bases,
