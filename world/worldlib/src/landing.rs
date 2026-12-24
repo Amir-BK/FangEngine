@@ -138,6 +138,7 @@ fn barriers(y: &mut Yard, z: f64, mirrored: bool) {
         y.p.b.mat = MAT_ENAMEL;
         y.cuboid(a - 10.0, a + 10.0, o - 9.0, o + 9.0, z, z + 42.0, steel);
         y.solid(a - 10.0, a + 10.0, o - 9.0, o + 9.0, z - 5.0, z + 42.0);
+        // (the hanging stump stays within the post's box and a little inside it)
         let up = (side > 0.0) != mirrored;
         for k in 0..6 {
             let col = if k % 2 == 0 { red } else { white };
@@ -148,8 +149,11 @@ fn barriers(y: &mut Yard, z: f64, mirrored: bool) {
                     link(y.p.b, p0, p1, 0.055, 0.055, col);
                 }
             } else if k < 2 {
-                y.cuboid(a - 3.0, a + 3.0, o - side * (9.0 + 22.0 * (t + 1.0)), o - side * (9.0 + 22.0 * t), z + 32.0, z + 38.0, col);
-            } else if k > 2 {
+                // the stump hangs down the post's inner face, out of a car's way
+                if !y.p.far {
+                    y.cuboid(a - 3.0, a + 3.0, o - side * 15.0, o - side * 9.0, z + 42.0 - 18.0 * (t + 1.0), z + 42.0 - 18.0 * t, col);
+                }
+            } else if k > 2 && !y.p.far {
                 // what broke off: flat on the floor, thin enough to walk over
                 let s = o - side * 22.0 * t;
                 y.cuboid(a + 30.0 + 6.0 * t, a + 36.0 + 6.0 * t, s - 11.0, s + 11.0, z + 0.8, z + 5.0, col);
@@ -170,7 +174,7 @@ fn gantry(y: &mut Yard, z: f64) {
     // (in pieces: each is drawn by the chunk its middle is in)
     for k in 0..6 {
         let o = -290.0 + 580.0 * (k as f64) / 6.0;
-        y.cuboid(a - 4.0, a + 4.0, o, o + 580.0 / 6.0, z + 222.0, z + 230.0, steel);
+        y.cuboid(a - 5.0, a + 5.0, o, o + 580.0 / 6.0, z + 220.0, z + 230.0, steel);
     }
     y.cuboid(a - 5.0, a + 5.0, -130.0, 130.0, z + 172.0, z + 222.0, board);
     y.words(a - 6.0, 0.0, z + 197.0, -1.0, 0.0, &PAROM, 210.0, 34.0, white);
@@ -183,14 +187,14 @@ fn timetable(y: &mut Yard, z: f64) {
     let (a, o) = (-880.0, -360.0);
     y.p.b.mat = MAT_ENAMEL;
     for s in [-60.0, 60.0] {
-        y.cuboid(a + s - 4.0, a + s + 4.0, o - 4.0, o + 4.0, z - 4.0, z + 30.0, steel);
+        y.cuboid(a + s - 5.0, a + s + 5.0, o - 5.0, o + 5.0, z - 4.0, z + 30.0, steel);
     }
-    y.cuboid(a - 74.0, a + 74.0, o - 4.0, o + 4.0, z + 30.0, z + 134.0, board);
-    y.solid(a - 74.0, a + 74.0, o - 4.0, o + 4.0, z - 4.0, z + 134.0);
+    y.cuboid(a - 74.0, a + 74.0, o - 5.0, o + 5.0, z + 30.0, z + 134.0, board);
+    y.solid(a - 74.0, a + 74.0, o - 5.0, o + 5.0, z - 4.0, z + 134.0);
     if !y.p.detail {
         return;
     }
-    let face = o + 4.8;
+    let face = o + 5.8;
     y.words(a, face, z + 119.0, 0.0, 1.0, &TIMES, 134.0, 15.0, y.p.pal.hex(0xe0c060));
     for (k, row) in HOURS.iter().enumerate() {
         let h = z + 96.0 - 18.0 * (k as f64);
@@ -222,7 +226,7 @@ fn dolphin(y: &mut Yard, a: f64, o: f64, z: f64) {
 fn lamp(y: &mut Yard, a: f64, o: f64, z: f64, toward: f64) {
     let (steel, dark) = (y.p.pal.hex(STEEL), y.p.pal.hex(DARK));
     y.p.b.mat = MAT_ENAMEL;
-    y.post(a, o, 4.0, z - 4.0, z + 170.0, steel);
+    y.post(a, o, 5.0, z - 4.0, z + 170.0, steel);
     if !y.p.far {
         y.cuboid(a - 2.0, a + 2.0, o.min(o + toward * 34.0), o.max(o + toward * 34.0), z + 164.0, z + 168.0, steel);
     }
@@ -245,7 +249,7 @@ pub fn add(p: &mut Patch, q: &Quay) {
     barriers(&mut y, z, mirrored);
     gantry(&mut y, ground);
     timetable(&mut y, ground);
-    for (a, o) in [(1330.0, -310.0), (1100.0, -318.0), (-120.0, -316.0)] {
+    for (a, o) in [(1330.0, -310.0), (1100.0, -318.0)] {
         dolphin(&mut y, a, o, z);
     }
     lamp(&mut y, -690.0, 310.0, ground, -1.0);

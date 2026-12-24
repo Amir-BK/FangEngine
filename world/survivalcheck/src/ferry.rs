@@ -9,6 +9,7 @@ use worldlib::boatmodel::{hull, FERRY as BOAT_FERRY};
 use worldlib::boats::{self, grounding, hull_point, AT_FERRY, FERRY_BERTH_A, FERRY_BERTH_O, FERRY_SPEED};
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOAT};
+use worldlib::parkedcars::CAR_GAP;
 
 use crate::harness::{frame, survival_mut, Check};
 
@@ -176,7 +177,7 @@ fn landing(c: &mut Check, g: &mut Game, q: &Spot, name: &str) {
     let mut near: Vec<Obstacle> = Vec::new();
     let mut a = -780.0;
     while a < 1260.0 {
-        let w = q.at(a, 165.0);
+        let w = q.at(a, 164.0);
         g.world.obstacles_near(w.0, w.1, 80.0, &mut near);
         for t in near.iter().filter(|t| t.kind != KIND_BOAT && t.top > q.z + 6.0 && t.z0 < q.z + 60.0) {
             let (mut x, mut y) = w;
@@ -184,10 +185,26 @@ fn landing(c: &mut Check, g: &mut Game, q: &Spot, name: &str) {
         }
         a += 40.0;
     }
-    c.line(waiting == 2 && blocked == 0, &format!("{}: {} cars wait, the way to the ramp's end is free ({} in it)", name, waiting, blocked));
+    let mut crowding = 0;
+    let mut list = Vec::new();
+    for (a, o) in [(-520.0, -118.0), (-250.0, -112.0)] {
+        let w = q.at(a, o);
+        for k in 0..9 {
+            let (cx, cy) = ((w.0 / 1000.0).floor() as i32 + k % 3 - 1, (w.1 / 1000.0).floor() as i32 + k / 3 - 1);
+            if let Some(cars) = g.cars.as_ref() {
+                cars.standing(cx, cy, &mut list);
+            }
+            for car in list.iter() {
+                let d = ((car.state.x - w.0) * (car.state.x - w.0) + (car.state.y - w.1) * (car.state.y - w.1)).sqrt();
+                crowding += (d > 20.0 && d < CAR_GAP) as i32;
+            }
+        }
+    }
+    c.line(waiting == 2 && blocked == 0 && crowding == 0, &format!("{}: {} cars wait, {} crowd them, the way to the ramp's end is free ({} in it)", name, waiting, crowding, blocked));
 }
 
-fn seed(c: &mut Check, idx: usize) {
+// The island of a seed in survival, and the frames of its two landings.
+fn open(c: &mut Check, idx: usize) -> Option<(Game, Spot, Spot)> {
     let mut g = Game::with_options(6, true, true, true);
     g.world.set_seed(SEEDS[idx], idx);
     g.set_island(worldgen::island::DEFAULT_RADIUS);
@@ -200,12 +217,26 @@ fn seed(c: &mut Check, idx: usize) {
     let name = SEEDS[idx];
     let places = match g.world.cache.laid(&g.world.seed) {
         Some(n) => n.places.clone(),
-        None => return c.line(false, "the island has places"),
+        None => {
+            c.line(false, "the island has places");
+            return None;
+        }
     };
-    let (q, far) = match (places.quay(FERRY), places.quay(FERRY_ISLE)) {
-        (Some(a), Some(b)) => (a.at, b.at),
-        _ => return c.line(false, &format!("{}: there are two landings", name)),
+    match (places.quay(FERRY), places.quay(FERRY_ISLE)) {
+        (Some(a), Some(b)) => Some((g, a.at, b.at)),
+        _ => {
+            c.line(false, &format!("{}: there are two landings", name));
+            None
+        }
+    }
+}
+
+fn seed(c: &mut Check, idx: usize) {
+    let (mut g, q, far) = match open(c, idx) {
+        Some(o) => o,
+        None => return,
     };
+    let name = SEEDS[idx];
     landing(c, &mut g, &far, name);
     landing(c, &mut g, &q, name);
     // she lies at her berth, afloat and clear of everything
@@ -283,5 +314,12 @@ fn press_f_at_wheel(g: &mut Game) {
 pub fn run(c: &mut Check) {
     for idx in 0..2 {
         seed(c, idx);
+    }
+    // the landings alone on the other seeds
+    for idx in 2..SEEDS.len() {
+        if let Some((mut g, q, far)) = open(c, idx) {
+            landing(c, &mut g, &q, SEEDS[idx]);
+            landing(c, &mut g, &far, SEEDS[idx]);
+        }
     }
 }

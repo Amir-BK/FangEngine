@@ -154,7 +154,7 @@ A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±13
 - **The terminal** (`terminal.rs`): a low hall with windows round its end to the water, rows of seats, luggage that was left, front and back doors; off the hall a ticket office, a lavatory and the kiosk's
   store, each with its own supplies.
 - **The ferry:** a third kind of boat (`boatmodel.rs`, `FERRY`), 18 by 6.5 m, ПАРОМ-2, an open deck with a short ramp at each end and a wheelhouse to one side over it that one can walk into. She lies with her
-  bow at the end of the main island's ramp, beside the walkway. F takes the wheel from the ramp or the walkway. She is slower than a motor boat and turns like a barn; a crossing takes eight to twelve minutes.
+  bow at the end of the main island's ramp, beside the walkway. F takes the wheel from the ramp or the walkway. She is slower than a motor boat and turns like a barn; a crossing takes five to twelve minutes.
   Her engine is a preset of its own (`sounds/motor.presets`). Whoever stands on her deck while she lies there stands on it (`World::rafts`).
 - **Left out:** the car aboard (the deck is made for it, no more); ferry and boats in online sessions (there are none yet); walking on her while she is under way.
 

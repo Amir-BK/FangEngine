@@ -205,10 +205,10 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     let trim = pal.hex(0x4a6272);
     fr.cuboid(b, start + s.w, start + s.w + 14.0, f - s.d - 8.0, f + 8.0, top - 12.0, top - 6.0, trim);
     fr.cuboid(b, start + CELL * 17.0, start + s.w, f, f + 8.0, top - 12.0, top - 6.0, trim);
-    fr.cuboid(b, start + DOORS - 54.0, start + DOORS + 54.0, f + 0.5, f + 3.0, top - 6.0, top + 24.0, board);
+    fr.cuboid(b, start + DOORS - 54.0, start + DOORS + 54.0, f + 8.6, f + 11.0, top - 6.0, top + 24.0, board);
     let zero = fr.at(0.0, 0.0, 0.0);
     let (along, out) = (fr.at(100.0, 0.0, 0.0) - zero, fr.at(0.0, 100.0, 0.0) - zero);
-    cyrillic::add_text(b, fr.at(start + DOORS, f + 3.8, top + 9.0), along * -1.0, Vec3::new(0.0, 1.0, 0.0), out, &PAROM, 0.96, 0.2, 0.017, white);
+    cyrillic::add_text(b, fr.at(start + DOORS, f + 11.8, top + 9.0), along * -1.0, Vec3::new(0.0, 1.0, 0.0), out, &PAROM, 0.96, 0.2, 0.017, white);
     if near {
         // a drain pipe and its stain
         fr.cuboid(b, start + 6.0, start + 10.0, f + 0.5, f + 4.0, s.base, top, pal.hex(0x6b5b4a));
