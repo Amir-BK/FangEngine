@@ -391,13 +391,15 @@ impl Kit {
 fn bed(k: &Kit, b: &mut Batch, c: &Paints, cover: Color) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
-    k.legs(b, c.wood_dark, 0.0, 3.0, 4.0);
+    // two legs: the headboard is the others
+    k.cube(b, MAT_WOOD, c.wood_dark, -hw, -hw + 3.0, hd - 3.0, hd, 0.0, 4.0);
+    k.cube(b, MAT_WOOD, c.wood_dark, hw - 3.0, hw, hd - 3.0, hd, 0.0, 4.0);
     k.cube(b, MAT_WOOD, c.wood, -hw, hw, -hd + 3.0, hd, 4.0, 10.0);
     k.cube(b, MAT_PLAIN, c.linen, -hw + 1.2, hw - 1.2, -hd + 3.0, hd - 1.2, 10.0, 16.0);
     // the duvet hangs a little over the sides, its top turned down
     let fold = -hd + 20.0;
     k.cube(b, MAT_PLAIN, cover, -hw + 0.4, hw - 0.4, fold, hd - 0.5, 11.0, 17.8);
-    k.cube(b, MAT_PLAIN, c.linen, -hw + 0.3, hw - 0.3, fold, fold + 6.0, 16.0, 18.4);
+    k.cube(b, MAT_PLAIN, c.linen, -hw + 0.3, hw - 0.3, fold - 0.3, fold + 6.0, 16.0, 18.4);
     if k.w > 40.0 {
         k.cube(b, MAT_PLAIN, c.white, -hw + 4.0, -2.0, -hd + 5.0, -hd + 16.0, 16.0, 20.5);
         k.cube(b, MAT_PLAIN, c.white, 2.0, hw - 4.0, -hd + 5.0, -hd + 16.0, 16.0, 20.5);
@@ -464,9 +466,11 @@ pub fn books(w: f64, h: f64, tint: u32, out: &mut Vec<Book>) {
 fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, tint: u32) {
     let hw = k.w * 0.5;
     let hd = k.d * 0.5;
-    k.cube(b, MAT_WOOD, c.wood, -hw, -hw + 1.8, -hd, hd, 0.0, k.h);
-    k.cube(b, MAT_WOOD, c.wood, hw - 1.8, hw, -hd, hd, 0.0, k.h);
-    k.cube(b, MAT_WOOD, c.wood_dark, -hw + 1.8, hw - 1.8, -hd, -hd + 1.2, 0.0, k.h);
+    // the sides and the back stop under the top board: no two parts may share a plane (planecheck)
+    let under = k.h - 1.8;
+    k.cube(b, MAT_WOOD, c.wood, -hw, -hw + 1.8, -hd, hd, 0.0, under);
+    k.cube(b, MAT_WOOD, c.wood, hw - 1.8, hw, -hd, hd, 0.0, under);
+    k.cube(b, MAT_WOOD, c.wood_dark, -hw + 1.8, hw - 1.8, -hd, -hd + 1.2, 0.0, under);
     let shelves = shelves(k.h);
     let step = (k.h - 2.0) / shelves as f64;
     const BOOKS: [u32; 6] = [0x9c4a3c, 0x3f5f7a, 0x5b6f45, 0xbe9a55, 0x6b4a6a, 0xd2cbb8];
@@ -490,7 +494,7 @@ fn bookshelf(k: &Kit, b: &mut Batch, c: &Paints, tint: u32) {
             }
         }
     }
-    k.cube(b, MAT_WOOD, c.wood_dark, -hw, hw, -hd, hd, k.h - 1.8, k.h);
+    k.cube(b, MAT_WOOD, c.wood_dark, -hw, hw, -hd, hd, under, k.h);
 }
 
 // A colour halfway to a fixed one, so that the books keep to the house's tones.

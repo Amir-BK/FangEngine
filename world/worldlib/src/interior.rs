@@ -403,8 +403,9 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
     let (v0, v1) = (v_out + out * proud_out, v_in - out * 1.5);
     b.mat = if c.side < 0 { MAT_PLAIN | MAT_INDOOR } else { MAT_PLAIN };
     if c.door {
-        cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0, c.z1 - 1.0, trim);
-        cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0, c.z1 - 1.0, trim);
+        // (the posts end inside the lintel, not at the height where an open leaf ends)
+        cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0, c.z1 - 0.5, trim);
+        cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0, c.z1 - 0.5, trim);
         cut_box(b, fr, c, c.lo - 5.0, c.hi + 5.0, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
         return;
     }
