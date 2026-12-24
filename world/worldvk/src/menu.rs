@@ -8,7 +8,8 @@ use fang::font;
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_ESCAPE, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_TAB, KEY_UP};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
-use netplay::probe::{Found, Probe};
+use netplay::probe::{Found, Probe, Sign};
+use survival::mode;
 use worldlib::people::{self, Outfit};
 
 use crate::online::{self, NAME_MOST, SERVER_MOST, WORD_MOST};
@@ -517,7 +518,7 @@ impl Menu {
             // what kind of state it is in; the log has a line when that changes
             let (kind, more) = match &self.probes[at].0.found {
                 Found::Looking => continue,
-                Found::There(sign) if sign.ours => (format!("there {}", sign.title), format!(" {}/{}", sign.players, sign.most)),
+                Found::There(sign) if sign.ours => (format!("there {}", sign.title), format!(" {}/{} {}", sign.players, sign.most, mode_word(sign))),
                 Found::There(_) | Found::Other => ("other version".to_string(), String::new()),
                 Found::Nobody(why) => ("nobody".to_string(), format!(": {}", why)),
             };
@@ -1325,9 +1326,9 @@ impl Menu {
                 if !sign.ours {
                     ("other version".to_string(), TEXT_DIM)
                 } else if sign.players >= sign.most {
-                    (format!("{}/{}   full", sign.players, sign.most), TEXT_DIM)
+                    (format!("{}   {}/{}   full", mode_word(&sign), sign.players, sign.most), TEXT_DIM)
                 } else {
-                    (format!("{}/{}   {:.0} ms", sign.players, sign.most, sign.delay), TEXT_ACCENT)
+                    (format!("{}   {}/{}   {:.0} ms", mode_word(&sign), sign.players, sign.most, sign.delay), TEXT_ACCENT)
                 }
             }
             Found::Other => ("other version".to_string(), TEXT_DIM),
@@ -1352,6 +1353,14 @@ impl Menu {
         box_fill(gpu, look, 0, 0, w, h, BACKDROP, 1.0);
         draw_centered(gpu, look, w / 2, h / 2 - 14 * scale, scale, TEXT_WHITE, "LOADING WORLD...");
         draw_centered(gpu, look, w / 2, h / 2 + 4 * scale, sub, TEXT_ACCENT, mode_name);
+    }
+}
+
+// How survival is played on a server; it may have a mode that this game does not know yet.
+fn mode_word(sign: &Sign) -> &'static str {
+    match mode::from_options(sign.options) {
+        Some(m) => m.key,
+        None => "another mode",
     }
 }
 

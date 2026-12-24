@@ -21,7 +21,8 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
-- **A server:** `--mode arcade` or `--mode hardcore` when it is started. It says its number to whoever asks and the list of servers shows it. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
+- **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
+  and the console show it. It is not kept in the save. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
   [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.
 - **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
 

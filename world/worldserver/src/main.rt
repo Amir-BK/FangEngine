@@ -2,11 +2,12 @@
 //! them in, finds them a spot, takes the steps of their figures, opens and shuts doors and cupboards for them, puts what they take into their bags, and
 //! tells everybody who is near of it.
 //!
-//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--keeper HASH] [--save FILE] [--steps N]
+//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode MODE] [--keeper HASH] [--save FILE] [--steps N]
 //!   worldserver --check FILE      says what is in a save, and whether it is whole
 //!     --listen  127.0.0.1:3020 if not given
 //!     --word    the password that a player has to know, whatever its case; none if not given
 //!     --title   the server's name in a list of servers
+//!     --mode    arcade (if not given) or hardcore: how survival is played here (survival's mode.rs, docs/design/modes.md). So far it is only told
 //!     --keeper  the SHA-256, in hexadecimal digits, of the secret that opens the management console (keeper.rt); no console if not given
 //!     --save    where the world is kept (store.rt): who has been here with what, every door, and every house. Nothing outlasts the server if not given
 //!     --steps   ends after so many steps (30 a second), for the checks
@@ -40,6 +41,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use store::{Found, Store};
+use survival::mode::{self, Mode};
 use wire::ask::{self, Ask};
 use wire::tell::{Other, Own, Tell};
 use worldlib::doorways::DoorName;
@@ -81,6 +83,7 @@ struct Options {
     listen: String,
     word: String,
     title: String,
+    mode: Mode,
     keeper: String,
     save: String,
     check: String,
@@ -89,7 +92,7 @@ struct Options {
 
 #[unconfined]
 fn options() -> Option<Options> {
-    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), title: String::from("Fang Survival"), keeper: String::new(), save: String::new(), check: String::new(), steps: 0 };
+    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), title: String::from("Fang Survival"), mode: mode::ARCADE, keeper: String::new(), save: String::new(), check: String::new(), steps: 0 };
     let mut args = env::args();
     let _ = args.next();
     while let Some(name) = args.next() {
@@ -100,6 +103,8 @@ fn options() -> Option<Options> {
             o.word = value;
         } else if name == "--title" && value.len() <= 32 {
             o.title = value;
+        } else if name == "--mode" {
+            o.mode = mode::find(value.as_str())?;
         } else if name == "--keeper" && value.len() == 64 {
             o.keeper = value;
         } else if name == "--save" {
@@ -170,6 +175,11 @@ fn news(guests: &mut Vec<Guest>, but: u16, t: &Tell)
     }
 }
 
+/// What the messages say of the server: 1 where a password is asked for, and the mode's number (bits 1 to 3).
+fn signs(desk: &Desk) -> u16 {
+    if desk.asks() { desk.played | 1 } else { desk.played }
+}
+
 /// The answer to Who: what a list of servers shows.
 fn sign(isle: &Island, desk: &Desk) -> Tell
     ensures { specs.tell_short result }
@@ -180,7 +190,7 @@ fn sign(isle: &Island, desk: &Desk) -> Tell
     }
     let n = isle.count();
     let players = if n < 255 { n as u8 } else { 255 };
-    Tell::Here { protocol: PROTOCOL, world: isle.sign, players, most: PLAYERS_MOST as u8, options: if desk.asks() { 1 } else { 0 }, title }
+    Tell::Here { protocol: PROTOCOL, world: isle.sign, players, most: PLAYERS_MOST as u8, options: signs(desk), title }
 }
 
 /// A text of a message, for the keeper's notes.
@@ -270,7 +280,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
     if at >= guests.len() {
         return false;
     }
-    guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: 0 });
+    guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: signs(desk) });
     for p in isle.players.iter() {
         if p.here && p.who != who && at < guests.len() {
             guests[at].tell(&came(p.who, &p.name, &p.looks));
@@ -643,7 +653,7 @@ fn main() -> io::Result<()> {
     let o = match options() {
         Some(o) => o,
         None => {
-            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--keeper HASH] [--save FILE] [--steps N]\n       worldserver --check FILE");
+            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode arcade|hardcore] [--keeper HASH] [--save FILE] [--steps N]\n       worldserver --check FILE");
             process::exit(2);
         }
     };
@@ -667,7 +677,7 @@ fn main() -> io::Result<()> {
     let _ = getrandom(&mut bytes, 0);
     let mut dice = Dice::new(u64::from_le_bytes(bytes));
     println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.sign, from.elapsed().as_millis(), o.listen);
-    let mut desk = Desk::new(o.title, o.word, o.keeper);
+    let mut desk = Desk::new(o.title, o.mode, o.word, o.keeper);
     let mut store = None;
     if o.save.len() > 0 {
         if !recall(&o.save, &mut isle, &mut desk) {

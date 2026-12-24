@@ -54,7 +54,7 @@ to_servers() { k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; }
 PORT=$((20000 + RANDOM % 20000))
 server=""
 if [ -x "$P/build/worldserver" ]; then
-  "$P/build/worldserver" --listen "127.0.0.1:$PORT" --word sesame --title Check --steps 3600 > "$D/server.log" 2>&1 &
+  "$P/build/worldserver" --listen "127.0.0.1:$PORT" --word sesame --title Check --mode hardcore --steps 3600 > "$D/server.log" 2>&1 &
   server=$!
   trap 'kill $server 2>/dev/null' EXIT
   for i in $(seq 100); do grep -q "worldserver: protocol" "$D/server.log" && break; sleep 0.1; done
@@ -313,7 +313,7 @@ else
   fail "online: typed rows (exit $c5); see $D/case5.log and $O5"
   grep "worldvk:" "$D/case5.log" | cut -c1-200 | tail -n 10
 fi
-logged case5 "menu: server 0 there Check 0/32" "online: the list has the server of fang-servers.txt, found"
+logged case5 "menu: server 0 there Check 0/32 hardcore" "online: the list has the server of fang-servers.txt, found, and its mode"
 logged case5 "menu: server 1 nobody" "online: ... and the other one, where nobody is"
 logged case5 "worldvk: online: here " "online: chosen, password typed, in the game"
 wait $stays

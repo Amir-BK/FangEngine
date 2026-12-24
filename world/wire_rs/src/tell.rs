@@ -68,7 +68,8 @@ pub enum Tell {
     Left { who: u16 },
     /// How things stand after `step`; `answered` is the last input that is in it, and `waiting` how many have come but wait for their step.
     Now { step: u32, answered: u32, waiting: u8, own: Own, others: Vec<Other> },
-    /// The answer to Who: `players` of `most` are on, and `options` has 1 where a word is asked for. It stays as it is in every version.
+    /// The answer to Who: `players` of `most` are on, and `options` has 1 where a word is asked for and the number of
+    /// the mode in its bits 1 to 3 (survival's mode.rs), as in a Welcome. It stays as it is in every version.
     Here { protocol: u16, world: u32, players: u8, most: u8, options: u16, title: Vec<u8> },
     /// The keeper says something to everybody.
     Notice { text: Vec<u8> },

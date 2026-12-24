@@ -5,7 +5,7 @@
 use fang::host::KEY_RESTART;
 use survival::foe;
 use survival::item;
-use survival::mode::{Mode, ARCADE, HARDCORE};
+use survival::mode::{self, Mode, ARCADE, HARDCORE};
 use survival::needs::{Needs, MAX};
 use survival::senses::Mind;
 use worldlib::game::Game;
@@ -152,6 +152,9 @@ pub fn run(c: &mut Check) {
     die(&mut a);
     let s = survival(&a);
     c.line(s.mode == ARCADE && s.bag.count(item::PISTOL) == 1 && s.clock.hour >= 19.0, "in arcade it begins with a pistol, close to dark");
+
+    let told = mode::ALL.iter().all(|m| mode::from_options(mode::to_options(*m)) == Some(*m) && mode::from_options(mode::to_options(*m) | 1) == Some(*m) && mode::find(m.key) == Some(*m));
+    c.line(told && mode::from_options(0) == Some(ARCADE) && mode::from_options(2) == Some(HARDCORE) && mode::from_options(14).is_none(), "a server's options say the mode, with a password or without");
 
     let s = survival_mut(&mut g);
     let refused = ["band", "brute", "horde", "stalker", "crate"].iter().all(|w| s.command(w, "") == Some("not in hardcore survival".to_string()));

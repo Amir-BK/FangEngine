@@ -18,6 +18,15 @@ pub struct Mode {
 pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, fast: true };
 pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, fast: false };
 
+// Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
+pub fn to_options(m: Mode) -> u16 {
+    ((m.number & 7) as u16) << 1
+}
+
+pub fn from_options(options: u16) -> Option<Mode> {
+    numbered(((options >> 1) & 7) as u8)
+}
+
 pub const ALL: [Mode; 2] = [ARCADE, HARDCORE];
 
 // The mode with this key or this number; None for one that this program does not know.
