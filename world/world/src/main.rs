@@ -110,6 +110,7 @@ fn main() {
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     if env_on("FANG_SURVIVAL") {
         game.newcomers = true;
+        game.sights_on = env_on("FANG_SIGHTS");
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
@@ -121,7 +122,6 @@ fn main() {
     if let Some(n) = env_count("FANG_HORDE") {
         game.onslaught.stress = n.min(4000);
     }
-    let half_tan = tan(r.camera.fov_y * 0.5);
     let mut announced = false;
     let mut figures: Vec<Figure> = Vec::new(); // survival: its zombies, listed for the crowd's drawing
 
@@ -144,6 +144,8 @@ fn main() {
         r.fog_start = (reach - 2.0) * 0.586;
         r.camera.position = game.cam_pos;
         r.camera.orientation = game.cam_orient;
+        r.camera.fov_y = game.fov();
+        let half_tan = tan(r.camera.fov_y * 0.5);
 
         r.begin_frame(FOG);
         if game.onslaught.on {

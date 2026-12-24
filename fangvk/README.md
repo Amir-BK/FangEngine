@@ -86,9 +86,10 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_RELIEF` | mountains |
 | `FANG_CARS`, `FANG_HOUSES` | cars to drive, houses with rooms |
 | `FANG_SEA`, `FANG_RIVERS`, `FANG_ROADS` | an island's deep sea, its rivers and rolling land, its network of roads |
+| `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |
 
 `FANG_PLAIN=1` turns off all of them that are not set to `1`: the plain world whose pictures `tools/check-frames.sh` compares. A check that is about one
-thing starts from it, for instance `FANG_PLAIN=1 FANG_CARS=1`. A tape has all nine, and one from before they were on by default plays as it was recorded.
+thing starts from it, for instance `FANG_PLAIN=1 FANG_CARS=1`. A tape has all ten, and one from before they were on by default plays as it was recorded.
 A new feature needs no switch; if a check must do without it, it goes into that list and is on.
 
 On any Vulkan failure the program prints one line to stderr and exits with status 1.

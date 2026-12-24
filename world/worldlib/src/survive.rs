@@ -40,6 +40,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_sights::Sights;
 use crate::world::World;
 
 pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
@@ -210,13 +211,14 @@ pub struct Gait {
     pub inspect: bool,     // the close camera
     pub face_camera: bool, // the figure faces where the camera looks
     pub halt: bool,        // it does not move
+    pub sights: bool,      // the camera goes to the eye, down the gun's sights (survive_sights.rs)
 }
 
 impl Gait {
     // The world without survival.
     pub fn plain(input: &Input) -> Gait {
         let ctrl = input.has(KEY_CTRL);
-        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false, sights: false }
     }
 }
 
@@ -239,6 +241,7 @@ pub struct Survival {
     pub events: Vec<Event>, // of the last step
     pub foes: Foes,
     pub fight: Fight,
+    pub sights: Sights,
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
@@ -337,6 +340,7 @@ impl Survival {
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
+            sights: Sights::new(),
             loot: Loot::new(),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
@@ -505,10 +509,11 @@ impl Survival {
                 }
             }
         }
+        let zooming = self.sights_step(input, clicked, world, cam, ch, boom, dt);
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !swimming;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !swimming && !self.ui_open() && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
@@ -545,7 +550,7 @@ impl Survival {
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0,
-            wheel: if free { input.wheel } else { 0 },
+            wheel: if free && !zooming { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
@@ -1035,21 +1040,23 @@ impl Survival {
 
     pub fn gait(&self, input: &Input) -> Gait {
         if self.dead || self.hide.is_some() {
-            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true, sights: false };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
-        let aim = free && input.buttons & BUTTON_RIGHT != 0;
+        // down the sights one aims without a button, and walks
+        let up = self.sights.up;
+        let aim = free && (input.buttons & BUTTON_RIGHT != 0 || up);
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         if self.player.swimming {
             // the sprint key swims fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
+            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free, sights: false };
         }
-        let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
+        let sprint = !up && !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+        Gait { walk: self.sneaking || up, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 }
     }
 
-    fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
+    pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let cp = cos(cam.pitch) as f64;
         let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
         let eye = [cam.x, cam.y, cam.alt];

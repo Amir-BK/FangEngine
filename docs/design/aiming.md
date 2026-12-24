@@ -77,4 +77,17 @@ Damage at the muzzle is `weapon::def(w).damage`; it falls with the share of spee
 
 ## As built
 
-(to be filled in)
+The view (ballistics and the join are not part of this). Where it differs from the plan above:
+
+- `Sights` holds more than the three fields: the switch `allowed`, `blocked` (console or map open), the eye and the look, the field of view it opens to and the
+  colours of the hands. `Boom` has `raise`, `sights` and the turn still owed.
+- The camera is not turned at once when the sights go up, which would be a jump: the turn that keeps the middle on its point is paid out over the way in. Over
+  the 0.18 s the camera still moves up to about 20 units a frame, the way being some 140 units long. The same is done again when the view comes back from a reload.
+- The point under the cross-hair is found more finely than `Aim::target` gives it on the ground (bisection), or the sights would look past a near one.
+- The view changes (gun before the eye, field of view, figure gone) half way in. In it, near zombies are not dropped for being behind the figure, and the look
+  shader's thinning of what stands before the player is off.
+- Looking up reaches 60 degrees and down 80. The tilt goes back within the boom's limits on the way out.
+- The mouse, and the arrow keys' turning, are slower by the ratio of the tangents.
+- The scope's black is a ring of triangles that both renderers draw, out to six half-heights; its soft edge and reticle are HUD panels, so the software
+  renderer, which has no survival HUD, shows the ring without them.
+- The multiplayer walk has no weapons and no sights.

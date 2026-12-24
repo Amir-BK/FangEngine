@@ -165,6 +165,15 @@ impl Game {
             m.int(f.reloading as i64);
             m.int(f.swings as i64);
             m.word(f.rng.state as u64);
+            // (only with the sights on, so that older tapes agree)
+            if self.sights_on {
+                m.flag(s.sights.up);
+                m.long(s.sights.pressed);
+                m.int(s.sights.zoom as i64);
+                m.real(self.boom.sights);
+                m.real(self.boom.owe_yaw);
+                m.real(self.boom.owe_tilt);
+            }
             out[4] = m.get();
 
             let mut m = Mix::new();

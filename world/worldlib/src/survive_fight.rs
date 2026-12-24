@@ -19,6 +19,7 @@ use crate::onslaught::Tracer;
 use crate::strikes;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
+use crate::survive_sights;
 use crate::world::World;
 
 const TRACER_LIFE: f32 = 0.08;
@@ -432,12 +433,14 @@ impl Survival {
             self.player.yaw = ch.yaw;
         }
         let bloom_left = if fire { weapon::bloom_after_shot(bloom) } else { bloom };
-        let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
+        // down the sights what is left of the shaking counts half
+        let steady = if boom.sights >= survive_sights::SWAP { 0.5 } else { 1.0 };
+        let cone = steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
         self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
         self.pose_hands(s, world, ch, boom, w, fire);
         if fire {
             // the first shot of a burst leaves with the bloom as it was, not as it leaves it
-            let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
+            let cone = steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
         }
@@ -487,6 +490,10 @@ impl Survival {
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
         self.fight.held = None;
+        if def.gun && boom.sights >= survive_sights::SWAP {
+            self.fight.held = Some(self.sights_held(s.aim, ch, boom, holding));
+            return;
+        }
         if w == weapon::FISTS || boom.close {
             return;
         }
@@ -685,10 +692,18 @@ impl Survival {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
         if let Some(h) = self.fight.held.filter(|_h| !self.fight.unseen) {
             let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
-            survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
-            if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
-                let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
-                survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
+            if self.sights.scoped() {
+                // through the scope there is no gun, no hand and no flash
+                self.scope_props(ox, oy, out);
+            } else {
+                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
+                if self.sights.view {
+                    self.sights_props(h, place(h.at), out);
+                }
+                if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
+                    let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
+                    survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
+                }
             }
         }
         for i in 0..self.fight.marks.len() {

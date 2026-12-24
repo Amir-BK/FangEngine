@@ -593,6 +593,10 @@ Press **R** to load, hold the right mouse button to aim and click the left butto
 
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
+With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks
+down the gun's sights, and stays there without a button until the next press; running, another weapon, a window, water, a vehicle, a
+wardrobe and death lower the sights too, and a reload lowers them while it lasts. In them one walks, and **C** still crouches. The hunting
+rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the window it is `FANG_SIGHTS` (on; `0` turns it off).
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.
@@ -626,7 +630,7 @@ walking and steering a car are on or off, as with keys.
 |---|---|---|---|---|---|
 | Left stick | walk; press it to run | choose | steer | fly | choose |
 | Right stick | look | | look | press: view | |
-| RT / LT | attack / aim | | drive / brake, reverse | power up / down | |
+| RT / LT | attack / LT held: aim, tapped: down the sights | | drive / brake, reverse | power up / down | |
 | RB / LB | next / previous weapon | drop / - | | rudder right / left | next page / - |
 | A | use | take or use | handbrake | wheel brakes | select |
 | X | reload | take all | | flaps | |

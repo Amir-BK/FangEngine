@@ -37,7 +37,7 @@ const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: an
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 38] = [
+pub const SWITCHES: [&str; 39] = [
     "FANG_AUTOPILOT",
     "FANG_CARS",
     "FANG_CIVIC",
@@ -55,6 +55,7 @@ pub const SWITCHES: [&str; 38] = [
     "FANG_RIVERS",
     "FANG_ROADS",
     "FANG_SEA",
+    "FANG_SIGHTS",
     "FANG_SURVHUD_DEMO",
     "FANG_SURVIVAL",
     "FANG_TIME",
