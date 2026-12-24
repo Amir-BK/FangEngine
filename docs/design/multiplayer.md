@@ -301,6 +301,30 @@ Looked up in the code on 24 December 2026, before any of it was written:
 - **`Signals::wait` blocks.** It needs a thread of its own that tells the loop, and has to be made before any other thread.
 - The keeper's password and who was sent off are saved from 3a on, too.
 
+### Slice 3b: loot for many
+
+Written on 24 December 2026, before any of it. The aim is small: E opens a cupboard and takes a thing, everybody sees it open and the thing gone, and what was taken is in one bag and nowhere else, also after a restart. Not in it: dropping things
+(3c), eating, wearing and holding them (with hunger and blows, slices 4 and 5), bodies and crates.
+
+- **A house has marks.** What is not as the seed has it is a list of (id, count) per house. A thing's id is `Thing::id`, its count how many were taken; a front's id is its `piece_key` with bit 62, its count 1 while it stands open. So one
+  message says a change (`Tell::Mark`), and one says a house (`Tell::House`: its seed and all its marks, in place of what the client had).
+- **A client asks for a house** (`Ask::House`, its lot) when it has its rooms round the player, at most two a step. The server answers for a lot within 3 chunks of the figure and is silent for others. It keeps nothing about who asked: a change
+  goes to everybody within the reach that doors have (14 chunks), and a client lets go of what it has not asked for. A client forgets a house long before it is that far away, so it misses nothing.
+- **The seed** is the first four bytes of SHA-256 over a secret of the world (16 random bytes, in the save), the lot and `round`.
+- **E is a wish** (`Ask::Take` with the id; for a front whether it is to be open), worked between steps like a door, with the same four that wait and the same six steps from one to the next. The server lays the house as the client does (`lay_house`), so it knows
+  what the thing is and where, and keeps the last few laid. It asks: is it there and not taken, is its piece open, is it within reach with nothing between (the client's rule and 25 units more).
+- **The bag is the server's.** After a change the player hears all of it (`Tell::Bag`, 20 pockets at most). `Ask::Move` moves a stack. The client guesses nothing ahead.
+- **Proved in `areas`:** for `add`, what is in the bag of an item afterwards is what was there and what it answers, of every other item what was there; no pocket holds more than its item's stack; `move_slot` changes no item's count. Of a
+  house's marks: a thing is marked with what was marked and what went into the bag, never more than there was. The save is format 2 with bags, secret, houses; a file of format 1 is still read, by the reader there is now, which stays as it is (nobody has a bag then).
+- **Another number for the tables.** Client and server must roll the same things, or an apple is a can. But the save compares `walker::stamp`, and with the tables in it every change of one would forget doors and places. So the walls' stamp stays as it is for the save,
+  and what Hello and Here say is that number mixed with a sum over the rolls, the stack sizes and the laid houses of a few seeds (`rules`). The save keeps the sum it was made with: under another one the houses' marks are dropped, bags stay.
+- **First of all: do the four builds lay a house alike?** That a thing exists at all comes from `spots::lay`, that is from f32 sines and the bounds of meshes. The server is Rattle's build, the clients are three of `rustc`'s. `stepcheck` says it, for some hundred
+  houses, before any server code is written.
+- **The stack size comes from `item.rs`**, which nothing proves: what is proved of the bag holds for any size, 0 too.
+- **One set of rules for what E would do.** `survive_loot.rs` has it inside `Survival`. What asks only for the houses (keeping, fronts, the search for the target, drawing) moves into `shelves.rs` with the `Seeker` of doors, and both games use it. Single player
+  must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
+- **Bags of the window.** Tab opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
+
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
 
