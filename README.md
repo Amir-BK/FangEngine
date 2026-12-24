@@ -465,10 +465,10 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   crowns and drooping pine tiers, and bushes grow among them (`world/worldlib/src/groundcover.rs`, `foliage.rs`). With it off every
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png). To try all of it on Windows:
-  `tools\fly.cmd FANG_VK_LOOK=1 FANG_CARS=1 FANG_HOUSES=1`.
-- **Forests** (part of the richer look; `FANG_VK_FOREST=0` brings back the small plain trees): the trees have real branches, thousands of leaves and their natural
+  `tools\fly.cmd FANG_CARS=1 FANG_HOUSES=1`.
+- **Forests** (part of the richer look): the trees have real branches, thousands of leaves and their natural
   size, 12 to 20 m, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe; ferns cover the floor ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
-  [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd "FANG_VK_LOOK=1"`, then `tp 1862500 28500` in the console.
+  [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
 - **The console** (worldvk's window, with or without the look; `world/worldvk/src/console.rs`): F1 or the key left of 1 opens a line for

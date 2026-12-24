@@ -1,9 +1,9 @@
 # Forests of branching trees
 
-Part of the richer look (`FANG_VK_LOOK=1`); `FANG_VK_FOREST=0` brings back its small plain trees, and then every frame is what it was. Trees get real branches, thousands of
+Part of the richer look (`FANG_VK_LOOK=1`, which every way to start the game sets), without a switch of its own. Trees get real branches, thousands of
 leaves and their natural size: 12 to 20 m in a forest, where the plain ones are 4 to 6.5 m. The branching follows EZ-Tree
 (github.com/dgreenheck/ez-tree, MIT, Copyright (c) 2024 Daniel Greenheck; the licence is in `THIRD-PARTY-NOTICES.md`), written again for Fang. None
-of its textures are used. The species are those of the East European plain. To see it: `tools\fly.cmd "FANG_VK_LOOK=1"`, then for instance `tp 1862500 28500` in the console (F1).
+of its textures are used. The species are those of the East European plain. To see it: `tools\fly.cmd`, then for instance `tp 1862500 28500` in the console (F1).
 
 ## One mesh a variant, drawn many times
 
@@ -115,6 +115,7 @@ only the point that distances are taken from moves (`FANG_VK_FOREST_SHIFT`).
   beyond 1.5 km knows no lakes, so there a shore's alder is some other tree. An edit file's trees keep the plain trees' names: a cypress is
   drawn as an alder, a leafy or autumn tree as an oak, a birch or an aspen.
 - **Colours** (`grove::crown_colour`) are muted greens with one pair for each species, shared with the stand-ins.
+  `look.frag` leaves out its correction for the palette's vivid greens there (`lk_green`): it made these vivid.
 - **Size**: about three times the plain height in a forest and 2.7 in the open, one in six a sapling. More of a forest's spots hold a tree. No tree is above 765 units (23 m), the most a stand-in's record can say.
 - **Beyond the chunks** one shape, four rings and a top, takes the outline of its species in `tree_forest.glsl`. A record's fourth number holds the
   turn (3 bits), the species (3; 7 is a saguaro), the width (4) and the rank (6).

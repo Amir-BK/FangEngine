@@ -671,7 +671,7 @@ struct Scene {
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
-    groves: Option<groves::Groves>,     // the branching trees (with the richer look, unless FANG_VK_FOREST=0), made at the first frame
+    groves: Option<groves::Groves>,     // the branching trees (with the richer look), made at the first frame
     landmarks: landmarks::Landmarks,
     tree_edge: trees::Edge,             // ... and how far they go before the stand-ins take over
     day: daylight::Daylight,            // the time of day (the richer look)
@@ -691,11 +691,10 @@ impl Scene {
         camera.near = 0.05;
         let (far_on, trees_on, look_on, birds_n) = match settings {
             Some(s) if s.from_launcher => {
-                let is_flight = s.mode == settings::GameMode::Flight;
                 let is_sandbox = s.mode == settings::GameMode::Sandbox;
                 let f = s.far_terrain;
                 let t = f;
-                let l = s.look && !is_flight;
+                let l = s.look;
                 let b = if let Some(n) = env_number("FANG_VK_BIRDS") {
                     n.max(0) as usize
                 } else if is_sandbox {
@@ -1385,7 +1384,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     game.world.set_detail(detail);
     let look_on = match settings {
-        Some(s) => s.look && !(from_launcher && mode == settings::GameMode::Flight),
+        Some(s) => s.look,
         None => env_on("FANG_VK_LOOK"),
     };
     if let Some(s) = settings {
@@ -1393,7 +1392,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     if look_on {
         game.world.set_rich(true); // the richer look: smooth ground and houses with eaves, framed windows and chimneys
-        game.world.set_forest(!env_off("FANG_VK_FOREST")); // tall branching trees (groves.rs, docs/design/forest.md); FANG_VK_FOREST=0: the small plain ones
+        game.world.set_forest(true); // tall branching trees (groves.rs, docs/design/forest.md)
         game.ch.set_rich(true); // ... and dressed figures
         game.onslaught.set_rich(true);
     }
@@ -2521,9 +2520,6 @@ fn open_session(
         true
     };
     let mut gpu_opts = settings.gpu_options();
-    if settings.from_launcher && settings.mode == settings::GameMode::Flight {
-        gpu_opts.look = Some(false);
-    }
     if settings.shared() {
         gpu_opts.look = Some(true); // its houses and trees are those of the richer look for everybody: they stop a walker
     }
