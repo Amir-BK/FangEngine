@@ -1,19 +1,27 @@
 // strikes - the poses of blows and of weapons held ready, as keys for rig.rs. Each line is one moment:
 //   seconds from when it lands | right fist from the middle of the shoulders: right up ahead | haft: right up ahead | the weapon's top:
 //   right up ahead | hips turned left, chest on top | lean, bend to the right | hips lower, moved right, ahead | left foot forward
-// Made by Codex from rough drafts, by looking and by the limits of the check; the reach of the hatchet and the stab was then set to be farthest as they land. The last key of a blow is how the weapon is held ready.
+// Made by Codex from rough drafts, by looking and by the limits of the check; the reach of the hatchet and the stab was then set to be farthest as they land,
+// and the first two keys of the bat and the hatchet (the wind-up) were added. The last key of a blow is how the weapon is held ready.
 // Look at them with tools/pose-sheet.sh, which also reads such lines from a file; tools/check-poses.sh checks them.
 
 use survival::weapon;
 
 use crate::rig::{moment, Key, NUMBERS};
 
-pub const LAND: f32 = 0.05; // a blow lands this long after the click (the rules count it at once: it is out by the third step)
+pub const LAND: f32 = 0.05; // a blow without a wind-up lands this long after the click (the rules count it at once: it is out by the third step)
+
+// Seconds from the click to the key at 0. A heavy weapon's blow counts after weapon::wind_up, in the step drawn as its MEET.
+pub fn land(w: u8) -> f32 {
+    let wind = weapon::wind_up(w) as f32;
+    if wind > 0.0 { wind + 1.0 / 60.0 - MEET } else { LAND }
+}
 
 const BAT_RUN: [f32; NUMBERS] = [0.0, 0.1, -0.26, 0.25, 0.62, 0.7, 0.1, 0.0, 0.0, 1.0, 0.0, -0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
 
-const BAT: [[f32; NUMBERS]; 9] = [
-    [-0.05, 0.218, -0.097, 0.238, 0.805, 0.535, -0.125, 0.0, 1.0, 0.0, -0.21, -0.39, 0.045, 0.045, 0.065, 0.047, -0.045, 0.025],
+const BAT: [[f32; NUMBERS]; 10] = [
+    [-0.135, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
+    [-0.075, 0.235, -0.035, 0.19, 0.6, 0.62, -0.5, 0.0, 1.0, 0.0, -0.33, -0.62, -0.02, 0.06, 0.09, 0.06, -0.085, -0.02],
     [-0.029, 0.206, -0.134, 0.332, 0.98, 0.1, 0.14, 0.0, 1.0, 0.0, 0.035, -0.28, 0.09, 0.08, 0.095, 0.031, 0.01, 0.15],
     [0.0, 0.1, -0.055, 0.42, 0.805, -0.205, 0.705, 0.0, 1.0, 0.0, 0.285, 0.105, 0.16, 0.095, 0.119, -0.018, 0.116, 0.317],
     [0.045, -0.055, 0.01, 0.339, -0.385, -0.185, 0.91, 0.0, 1.0, 0.0, 0.475, 0.46, 0.162, 0.02, 0.095, -0.078, 0.157, 0.34],
@@ -21,17 +29,18 @@ const BAT: [[f32; NUMBERS]; 9] = [
     [0.174, -0.205, 0.12, 0.27, -0.725, 0.53, -0.48, 0.0, 1.0, 0.0, 0.49, 0.56, 0.045, -0.09, 0.04, -0.075, 0.1, 0.28],
     [0.33, -0.087, -0.045, 0.35, -0.44, 0.72, 0.52, 0.0, 1.0, 0.0, 0.26, 0.35, 0.08, -0.04, 0.054, -0.04, 0.058, 0.19],
     [0.48, 0.163, -0.157, 0.285, 0.54, 0.8, 0.2, 0.0, 1.0, 0.0, -0.125, -0.21, 0.1, 0.035, 0.065, 0.032, -0.02, 0.05],
-    [0.6, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
+    [0.595, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
 ];
-const HATCHET: [[f32; NUMBERS]; 9] = [
-    [-0.05, 0.342, -0.031, 0.287, 0.376, 0.887, -0.266, 0.21, -0.35, -0.916, -0.151, -0.299, -0.019, 0.055, 0.024, 0.043, -0.047, 0.02],
+const HATCHET: [[f32; NUMBERS]; 10] = [
+    [-0.135, 0.334, -0.075, 0.325, 0.349, 0.934, 0.086, 0.18, -0.005, -0.983, -0.13, -0.258, 0.015, 0.035, 0.036, 0.038, -0.034, 0.02],
+    [-0.072, 0.35, 0.13, 0.2, 0.3, 0.76, -0.58, 0.2, -0.65, -0.73, -0.3, -0.52, -0.08, 0.065, 0.04, 0.05, -0.08, -0.02],
     [-0.028, 0.367, 0.133, 0.347, 0.435, 0.886, 0.128, 0.47, -0.17, -0.87, 0.08, -0.21, 0.045, 0.075, 0.065, 0.025, 0.03, 0.16],
     [0.0, 0.28, -0.063, 0.52, 0.505, 0.187, 0.84, 0.56, 0.666, -0.485, 0.24, 0.05, 0.137, 0.045, 0.106, -0.016, 0.12, 0.335],
     [0.041, 0.055, -0.21, 0.345, 0.35, -0.46, 0.825, 0.76, 0.644, -0.02, 0.398, 0.35, 0.204, -0.04, 0.153, -0.063, 0.165, 0.343],
-    [0.102, -0.153, -0.321, 0.295, -0.651, -0.733, 0.171, 0.352, -0.114, 0.923, 0.496, 0.555, 0.242, -0.111, 0.172, -0.093, 0.145, 0.32],
-    [0.156, -0.164, -0.306, 0.301, -0.748, -0.639, 0.166, 0.381, -0.211, 0.897, 0.476, 0.547, 0.221, -0.103, 0.152, -0.084, 0.122, 0.29],
-    [0.258, 0.087, -0.124, 0.346, 0.365, -0.205, 0.948, 0.74, 0.654, -0.116, 0.131, 0.12, 0.12, -0.035, 0.08, -0.034, 0.059, 0.16],
-    [0.379, 0.3, -0.065, 0.32, 0.235, 0.715, 0.66, 0.63, 0.415, -0.66, -0.112, -0.212, 0.018, 0.042, 0.045, 0.029, -0.018, 0.038],
+    [0.108, -0.153, -0.321, 0.295, -0.651, -0.733, 0.171, 0.352, -0.114, 0.923, 0.496, 0.555, 0.242, -0.111, 0.172, -0.093, 0.145, 0.32],
+    [0.172, -0.164, -0.306, 0.301, -0.748, -0.639, 0.166, 0.381, -0.211, 0.897, 0.476, 0.547, 0.221, -0.103, 0.152, -0.084, 0.122, 0.29],
+    [0.268, 0.087, -0.124, 0.346, 0.365, -0.205, 0.948, 0.74, 0.654, -0.116, 0.131, 0.12, 0.12, -0.035, 0.08, -0.034, 0.059, 0.16],
+    [0.37, 0.3, -0.065, 0.32, 0.235, 0.715, 0.66, 0.63, 0.415, -0.66, -0.112, -0.212, 0.018, 0.042, 0.045, 0.029, -0.018, 0.038],
     [0.455, 0.334, -0.075, 0.325, 0.349, 0.934, 0.086, 0.18, -0.005, -0.983, -0.13, -0.258, 0.015, 0.035, 0.036, 0.038, -0.034, 0.02],
 ];
 const STAB: [[f32; NUMBERS]; 9] = [
@@ -81,7 +90,7 @@ pub fn keys(w: u8, n: u32) -> &'static [[f32; NUMBERS]] {
 
 pub fn length(w: u8, n: u32) -> f32 {
     let k = keys(w, n);
-    k[k.len() - 1][0] + LAND
+    k[k.len() - 1][0] + land(w)
 }
 
 // A blow that met something stops in it for a moment, and what is left of its way takes that much less time to begin with.
@@ -91,8 +100,8 @@ const STOP: f32 = 0.075;
 const STOPPED: f32 = 0.12; // the share of its speed it keeps meanwhile
 
 // The blow's own time `since` seconds after the click.
-pub fn clock(since: f32, met: bool) -> f32 {
-    let t = since - LAND;
+pub fn clock(w: u8, since: f32, met: bool) -> f32 {
+    let t = since - land(w);
     if !met || t <= MEET {
         return t;
     }
@@ -101,5 +110,5 @@ pub fn clock(since: f32, met: bool) -> f32 {
 }
 
 pub fn blow(w: u8, n: u32, since: f32, met: bool) -> Key {
-    moment(keys(w, n), clock(since, met))
+    moment(keys(w, n), clock(w, since, met))
 }

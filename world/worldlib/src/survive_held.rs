@@ -614,7 +614,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
         arms.weight = 1.0;
         arms.kw = 1.0;
         arms.two = strikes::two_handed(h.weapon);
-        // read a step ahead: the rules count the blow in the step of the click, so the weapon is out by the third
+        // read a step ahead: the knife counts in the step of the click, so it is out by the third
         let since = h.swung + 1.0 / 60.0;
         arms.key = Some(if striking(&h) {
             strikes::blow(h.weapon, h.swings, since, h.met)
@@ -627,7 +627,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
 
 // Is a blow of a weapon under way?
 pub fn striking(h: &Holding) -> bool {
-    !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.swung, h.met) + strikes::LAND < strikes::length(h.weapon, h.swings)
+    !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.weapon, h.swung, h.met) + strikes::land(h.weapon) < strikes::length(h.weapon, h.swings)
 }
 
 pub fn stance(h: Holding) -> Stance {

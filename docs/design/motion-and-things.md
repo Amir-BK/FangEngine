@@ -43,7 +43,7 @@ lying in the world. This is the design of the three slices that answer them. `su
 ### As built (slice 2)
 
 - `world/worldlib/src/motion.rs` holds the layers over the gait as state in `Character`; drawing only, nothing feeds the simulation. They are on with survival or the richer look; without both, the old path runs.
-- A blow counts in the step of the click, so there is no wind-up to show: the arm is out two steps later, then follows through (weapons) or snaps back (fists). That is why a blow may turn a bone up to 60 degrees in a step, and everything else up to 40.
+- A blow of the fists or the knife counts in the step of the click, so there is no wind-up to show (bat and hatchet have one: below): the arm is out two steps later, then follows through (weapons) or snaps back (fists). That is why a blow may turn a bone up to 60 degrees in a step, and everything else up to 40.
 - The fists play `JAB` and `CROSS`; bat, hatchet and knife are posed by keys of the whole body (below, "Hands that hold").
 - Seen from behind, the body hides the arms, so a weapon's blow reads by its way through: wide of the body, with the trunk and the weight after it. The knife goes out to the right and across to the left by turns.
 - Sneaking: the crouched clips as made all but kneel, so the hips are lifted and the feet brought under them; the rules' crouch and the camera are as before.
@@ -65,7 +65,10 @@ The owner's complaint (24 December 2026): with the bat in hand the arms wrap rou
   `tools/pose-sheet.sh`'s pictures and passing `posecheck` (the reach of the hatchet and the stab was then adjusted, so that the hand is farthest out as the blow lands); the key format is in that file's header.
 - A blow that meets something stops in it for 75 ms, a step before the weapon is straight ahead (there the body does not hide it from the camera), and knocks the drawn camera (`Fight::jolt`; no aim or rule reads it). A miss goes straight through.
 - The guns' held and aimed poses go by the same rules (chest, elbows, roll): aiming a long gun used to roll the left hand half a turn on its forearm.
-- **Unchanged:** when a blow lands (the step of the click), its damage and reach. So there is no wind-up; the power is in the coiled ready pose, the arc and what follows.
+- **The wind-up** (the owner's decision, 24 December 2026): a bat's and a hatchet's blow counts 0.1 s after the click (`weapon::wind_up`), in the step in which the weapon is drawn in what it meets. The
+  click still spends the stamina, starts the cooldown (so the rate is as before) and begins the sound of the swing. The blow goes where the camera looks as it lands; changing the weapon, dying, swimming
+  or getting into a car before that ends it. The fists and the knife still land with the click. Damage and reach are unchanged.
+- What that costs, by `tools/survival-balance.sh` (its simple player with a bat, 64 nights each): 45 lived with it, 49 without; as many kills. Too few runs to call that a difference.
 - Check: `tools/check-poses.sh` (`world/posecheck`) sweeps every weapon over ways of looking, paces, crouch, aim, loading and blows: arms in the trunk, hands off the haft, wrists, rolls, reach across the chest,
   the head, the weapon in the body, and the largest turn of a joint in a step. With the old rule put back it fails for every gun (arms 11 cm in the trunk, wrists bent 175 degrees).
 

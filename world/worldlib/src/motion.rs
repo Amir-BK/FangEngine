@@ -18,6 +18,7 @@ use survival::weapon;
 use crate::character::{wrap_angle, Character};
 use crate::rig::{self, Held};
 use crate::rigdata;
+use crate::strikes;
 use crate::survive::{Event, EventKind};
 use crate::survive_held::{self, Reach};
 use crate::world::World;
@@ -742,7 +743,7 @@ impl Character {
                 rig::brace(&self.skel, p, k, e);
                 let free = (1.0 - smooth(self.speed / 40.0)) * (1.0 - self.crouch);
                 forward[0] += k.step * e * free;
-                lifted[0] += 0.07 * sin(((m.swung + LEAD) / 0.11).min(1.0) * PI) * free * e;
+                lifted[0] += 0.07 * sin(((m.swung + LEAD + strikes::LAND - strikes::land(w)) / 0.11).max(0.0).min(1.0) * PI) * free * e;
             }
             return;
         }

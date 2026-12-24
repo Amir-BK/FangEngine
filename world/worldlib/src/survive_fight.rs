@@ -75,6 +75,7 @@ pub struct Fight {
     pub ready: f64,    // seconds the figure stays turned to where it struck or shot
     pub swings: u32,
     met: bool, // the last blow met something (drawing only)
+    pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
     last: u8, // the weapon of the step before
@@ -84,7 +85,7 @@ pub struct Fight {
 impl Fight {
     // The picture's knock when a blow meets something, (up, clockwise) in radians: for the drawn camera only, nothing aims by it.
     pub fn jolt(&self) -> (f32, f32) {
-        let t = self.swung as f32 - strikes::LAND - strikes::MEET;
+        let t = self.swung as f32 - strikes::land(self.last) - strikes::MEET;
         if !self.met || t < 0.0 || t > JOLT {
             return (0.0, 0.0);
         }
@@ -100,7 +101,7 @@ impl Fight {
     }
 
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, marks: Vec::new(), held: None, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -210,6 +211,7 @@ impl Survival {
         self.fight.held = None;
         self.fight.reload_left = 0.0;
         self.fight.ready = 0.0;
+        self.fight.coming = 0.0;
         self.fight.spread = 0.0;
         self.fight.tracers.clear();
         self.fight.marks.clear();
@@ -240,7 +242,16 @@ impl Survival {
             self.fight.swung = 10.0;
             self.fight.shot = 10.0;
             self.fight.ready = 0.0;
+            self.fight.coming = 0.0;
             self.fight.bloom = weapon::BLOOM_BASE;
+        }
+        let mut lands = false;
+        if self.fight.coming > 0.0 {
+            self.fight.coming -= dt;
+            if self.fight.coming <= 1.0e-9 {
+                self.fight.coming = 0.0;
+                lands = true;
+            }
         }
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         if self.fight.reload_left > 0.0 {
@@ -290,7 +301,9 @@ impl Survival {
             self.fight.swung = 0.0;
             self.fight.swings += 1;
             self.fight.met = false;
-            self.fight.ready = BLOW_READY;
+            self.fight.coming = weapon::wind_up(w);
+            lands = self.fight.coming <= 0.0;
+            self.fight.ready = BLOW_READY + self.fight.coming;
             self.needs.spend(SWING_COST * def.stamina);
             self.event(EventKind::Swing, px, py, pz, w as f64);
         }
@@ -312,7 +325,8 @@ impl Survival {
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
         }
-        if blow {
+        if lands {
+            // where the camera looks now, not where it did at the click
             self.strike(world, boom.yaw, w);
         }
     }

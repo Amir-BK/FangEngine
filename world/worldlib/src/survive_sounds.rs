@@ -329,6 +329,8 @@ impl Once {
                         Some(w) if blade(w.amount as u8) => "hit_blade",
                         Some(_) => "hit_blunt",
                         None if driving => "hit_car",
+                        // a heavy weapon's lands some steps after its swing began
+                        None if blade(s.weapon()) => "hit_blade",
                         None => "hit_blunt",
                     }
                 };

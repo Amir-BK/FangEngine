@@ -104,7 +104,7 @@ impl Figure {
         };
         let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
         if !self.keys.is_empty() {
-            let t = strikes::clock(h.swung + DT, h.met).min(self.keys[self.keys.len() - 1][0]);
+            let t = strikes::clock(w, h.swung + DT, h.met).min(self.keys[self.keys.len() - 1][0]);
             stance.arms.key = Some(rig::moment(&self.keys, t));
         }
         self.ch.motion.arms_at(w, self.swung, self.swings, 10.0);
@@ -411,7 +411,7 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
     let wide = tall * W as f32 / H as f32;
     let scale = tall / 4.0 / 0.82;
     // the steps after the click that are shown
-    let steps: [i32; 8] = [-1, 0, 2, 4, 7, 12, 20, 32];
+    let steps: [i32; 8] = if weapon::wind_up(w) > 0.0 { [-1, 2, 4, 6, 7, 10, 16, 27] } else { [-1, 0, 2, 4, 7, 12, 20, 32] };
     let mut host = Host::new(W, H);
     while host.poll().is_some() {
         r.begin_frame(Color::rgb(186, 200, 214));
