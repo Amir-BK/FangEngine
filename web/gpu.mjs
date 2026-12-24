@@ -63,6 +63,7 @@ class WebGpu {
     this.emptyGroup = device.createBindGroup({ layout: this.emptyLayout, entries: [] });
     this.roomForPushes(4096);
     this.blits = new Map();
+    if (!this.wait) this.ensureBlitter(false);
     this.imports = {
       caps: (out) => {
         this.words().set([device.features.has('float32-filterable') ? 1 : 0, device.limits.maxTextureDimension2D], out >>> 2);
@@ -278,6 +279,12 @@ class WebGpu {
       multisample: { count: samples },
     };
     if (fragment) d.fragment = { module: fragment.module, entryPoint: 'main', targets };
+    else if (targets.length > 0) {
+      if (!this.emptyFragModule) {
+        this.emptyFragModule = this.device.createShaderModule({ label: 'empty_frag', code: '@fragment fn main() {}' });
+      }
+      d.fragment = { module: this.emptyFragModule, entryPoint: 'main', targets };
+    }
     if (subpass.depth !== NONE) {
       d.depthStencil = { format: pass.attachments[subpass.depth].format, depthWriteEnabled: test !== 0 && write !== 0, depthCompare: test ? COMPARE[compare] : 'always' };
       if (biased) Object.assign(d.depthStencil, bias);
@@ -555,6 +562,7 @@ class WebGpu {
           const [width, height] = [w[i + 1], w[i + 2]];
           const bytesPerRow = (width * 4 + 255) & ~255;
           if (!this.read || this.read.width !== width || this.read.height !== height) {
+            if (this.read) this.read.buffer.destroy();
             this.read = { width, height, bytesPerRow, buffer: device.createBuffer({ size: bytesPerRow * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }) };
           }
           encoder.copyTextureToBuffer({ texture: objects.get(w[i]).texture }, { buffer: this.read.buffer, bytesPerRow }, [width, height]);
@@ -607,10 +615,13 @@ class WebGpu {
     }
   }
 
-  // The finished picture into a rectangle of the canvas, the rest in the clear colour.
-  blit(encoder, from, clear, x0, y0, x1, y1, linear) {
-    if (!this.blitter) {
-      const module = this.device.createShaderModule({
+  ensureBlitter(sync = false) {
+    if (this.blitter) return;
+    if (this.blitterMaking) {
+      if (!sync) return;
+    }
+    if (!this.blitterModule) {
+      this.blitterModule = this.device.createShaderModule({
         label: 'blit',
         code: `@group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var picture_s: sampler;
@@ -621,9 +632,26 @@ struct Out { @builtin(position) at: vec4<f32>, @location(0) uv: vec2<f32> }
 }
 @fragment fn paint(in: Out) -> @location(0) vec4<f32> { return vec4<f32>(textureSampleLevel(picture, picture_s, in.uv, 0.0).rgb, 1.0); }`,
       });
-      this.blitter = this.device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'corner' }, fragment: { module, entryPoint: 'paint', targets: [{ format: this.format }] } });
       this.blitSamplers = ['nearest', 'linear'].map((magFilter) => this.device.createSampler({ magFilter, minFilter: magFilter }));
     }
+    const d = { layout: 'auto', vertex: { module: this.blitterModule, entryPoint: 'corner' }, fragment: { module: this.blitterModule, entryPoint: 'paint', targets: [{ format: this.format }] } };
+    if (sync || this.wait) {
+      this.blitter = this.device.createRenderPipeline(d);
+    } else if (!this.blitterMaking) {
+      this.blitterMaking = true;
+      const p = this.device.createRenderPipelineAsync(d)
+        .then((gpu) => { if (!this.blitter) this.blitter = gpu; }, (e) => this.fail(`blit: ${e.message}`))
+        .finally(() => {
+          this.making.delete(p);
+          this.madeCount++;
+        });
+      this.making.add(p);
+    }
+  }
+
+  // The finished picture into a rectangle of the canvas, the rest in the clear colour.
+  blit(encoder, from, clear, x0, y0, x1, y1, linear) {
+    if (!this.blitter) this.ensureBlitter(true);
     const target = this.context.getCurrentTexture();
     const same = x1 - x0 === from.texture.width && y1 - y0 === from.texture.height;
     if (!from.blits) from.blits = [];

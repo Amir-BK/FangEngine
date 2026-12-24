@@ -487,21 +487,19 @@ void main() {
     float pixel = v1.w * fwidth(v_ndc.y); // the angle of a pixel
 #ifdef LOOK
     vec3 at = far.v[13].xyz; // the eye's place in the world
-    vec3 raw = lk_sky_full(ray, light, at);
-    vec3 sky = lk_finish(raw);
-    float sky_alpha = 1.0 - smoothstep(2.5, 8.0, raw.g); // below 1 glows, as in sky.frag
-#else
-    vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
-    float sky_alpha = 1.0;
 #endif
-
     float horiz = max(length(ray.xz), 1.0e-4);
     float t_max = radius / horiz;
     float t = 0.0;
     gl_FragDepth = 0.0;
     if (o.y > hmax) {
         if (ray.y >= 0.0) {
-            out_color = vec4(sky, sky_alpha);
+#ifdef LOOK
+            vec3 raw = lk_sky_full(ray, light, at);
+            out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+#else
+            out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
+#endif
             return;
         }
         t = (o.y - hmax) / (-ray.y);
@@ -535,7 +533,12 @@ void main() {
         t += max(c * 0.6, floor_step);
     }
     if (!hit) {
-        out_color = vec4(sky, sky_alpha);
+#ifdef LOOK
+        vec3 raw = lk_sky_full(ray, light, at);
+        out_color = vec4(lk_finish(raw), 1.0 - smoothstep(2.5, 8.0, raw.g));
+#else
+        out_color = vec4(sky_colour(ray, v7.rgb, v6.rgb, light, v8.x), 1.0);
+#endif
         return;
     }
     float a = t_prev;
@@ -653,12 +656,14 @@ void main() {
     // and less with distance (it is far smaller than a pixel beyond a few kilometres). Not where the fine heights are: the chunks' ground has none
     // of it, and the join would show.
     float dfade = (1.0 - smoothstep(600.0, 2800.0, t)) * (1.0 - share);
-    float rough = (0.12 + smoothstep(0.06, 0.35, steep)) * dfade * (1.0 - wet);
-    vec2 q = p.xz;
-    float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));
-    float gdz = ground_detail(q + vec2(0.0, 0.7)) - ground_detail(q - vec2(0.0, 0.7));
-    n = normalize(n + vec3(-gdx, 0.0, -gdz) * (rough / 1.4));
-    col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet) * (1.0 - grass * grain);
+    if (dfade > 0.0 && wet < 1.0) {
+        float rough = (0.12 + smoothstep(0.06, 0.35, steep)) * dfade * (1.0 - wet);
+        vec2 q = p.xz;
+        float gdx = ground_detail(q + vec2(0.7, 0.0)) - ground_detail(q - vec2(0.7, 0.0));
+        float gdz = ground_detail(q + vec2(0.0, 0.7)) - ground_detail(q - vec2(0.0, 0.7));
+        n = normalize(n + vec3(-gdx, 0.0, -gdz) * (rough / 1.4));
+        col *= 1.0 + (value_noise(q / 9.0) - 0.5) * 0.2 * dfade * (1.0 - wet) * (1.0 - grass * grain);
+    }
 
     float ambient = v5.w;
     float wrap = WRAP * away * (1.0 - wet); // not on water: the chunks' water is as flat and lit straight
@@ -693,7 +698,11 @@ void main() {
         lcol = mix(lcol, lk_water_light(lk_water_albedo(0.3 + 0.7 * lake.y), up, ray, light, sh * clouds, w, 1.0), wet);
     }
     col = lk_finish(lk_haze(lcol, p - o, light, v6.w, v7.w));
-    col = mix(col, sky, smoothstep(0.9 * radius, radius, length((p - o).xz)));
+    float edge_l = length((p - o).xz);
+    if (edge_l > 0.9 * radius) {
+        vec3 sky = lk_finish(lk_sky_full(ray, light, at));
+        col = mix(col, sky, smoothstep(0.9 * radius, radius, edge_l));
+    }
     out_color = vec4(col, 1.0);
     return;
 #endif
@@ -705,6 +714,9 @@ void main() {
     col = mix(col, v6.rgb, f);
     // and into the sky over the last tenth of the radius, so that the edge of the maps never shows
     float edge = length((p - o).xz);
-    col = mix(col, sky, smoothstep(0.9 * radius, radius, edge));
+    if (edge > 0.9 * radius) {
+        vec3 sky = sky_colour(ray, v7.rgb, v6.rgb, light, v8.x);
+        col = mix(col, sky, smoothstep(0.9 * radius, radius, edge));
+    }
     out_color = vec4(min(col, vec3(1.0)), 1.0);
 }

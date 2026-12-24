@@ -283,7 +283,7 @@ impl Gpu {
         infos[1].p_depth_stencil_state = &over;
         let mut pipes = [0u64; 2];
         // SAFETY: the infos and all they point to (locals above) live until the call returns; `pipes` has room for two
-        let r = unsafe { vkCreateGraphicsPipelines(self.device, 0, 2, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
+        let r = unsafe { vkCreateGraphicsPipelines(self.device, self.pipeline_cache, 2, infos.as_ptr(), null(), pipes.as_mut_ptr()) };
         // a failed call may still have made one of them
         self.sprites.pipes = pipes;
         vk("vkCreateGraphicsPipelines", r)

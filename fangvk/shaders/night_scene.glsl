@@ -9,8 +9,8 @@ vec3 nt_emit(vec3 c) {
 
 // `seen` is how much of the light the shadow map and the clouds let through. Indoors the walls have only the shadow map to keep the
 // sun out, so there the light itself fades with the shadows.
-float nt_sun(float seen, vec3 w, vec3 l, bool indoor) {
-    return indoor ? seen * day.key.w : mix(lk_cloud_shade(w, l), seen, day.key.w);
+float nt_sun(float seen, float cshade, bool indoor) {
+    return indoor ? seen * day.key.w : mix(cshade, seen, day.key.w);
 }
 
 // The light of burning petrol, `d2` away squared.
@@ -117,9 +117,67 @@ vec3 nt_headlamps(vec3 pos, vec3 n) {
     return nt_emit(vec3(1.0, 0.92, 0.76) * (sum * day.car.w));
 }
 
+// Combined diffuse + wet-reflection street lamp pass sharing distance and direction math.
+void nt_lamps_wet(vec3 pos, vec3 n, vec3 view, float wet, float gloss, out vec3 diff_sum, out vec3 spec_sum) {
+    diff_sum = vec3(0.0);
+    spec_sum = vec3(0.0);
+    int count = int(day.amb_below.w + 0.5);
+    vec3 r = reflect(view, n);
+    for (int i = 0; i < count; i++) {
+        vec3 to = day.lamp[i].xyz - pos;
+        float d2 = dot(to, to);
+        bool porch = day.lamp[i].w < 0.0;
+        float reach = porch ? 2.8 : 8.5;
+        float r2 = reach * reach;
+        if (d2 >= r2 && d2 > 900.0) {
+            continue;
+        }
+        vec3 dir = to * inversesqrt(max(d2, 1.0e-6));
+        if (d2 < r2) {
+            float fade = 1.0 - d2 / r2;
+            float facing = clamp((dot(n, dir) + 0.35) / 1.35, 0.0, 1.0);
+            if (day.lamp[i].w > 5.5) {
+                diff_sum += nt_fire(day.lamp[i].w - 6.0, d2, reach, facing);
+            } else if (day.lamp[i].w > 3.5) {
+                diff_sum += vec3(0.10, 0.22, 1.0) * ((day.lamp[i].w - 4.0) * facing * fade * fade * 5.0 / (1.0 + 0.22 * d2));
+            } else if (day.lamp[i].w > 1.5) {
+                diff_sum += vec3(1.0, 0.16, 0.07) * ((day.lamp[i].w - 2.0) * facing * fade * fade * 5.0 / (1.0 + 0.22 * d2));
+            } else {
+                float strength = abs(day.lamp[i].w) * facing * fade * fade;
+                if (porch) {
+                    diff_sum += vec3(1.0, 0.54, 0.20) * (strength * 0.9 / (1.0 + 1.6 * d2));
+                } else {
+                    float down = 0.10 + 0.90 * smoothstep(0.18, 0.75, dir.y);
+                    diff_sum += vec3(1.0, 0.70, 0.42) * (strength * down * 3.0 / (1.0 + 0.30 * d2));
+                }
+            }
+        }
+        if (d2 <= 900.0) {
+            vec3 off = dir - r;
+            off.y *= 0.30;
+            float hit = exp(-dot(off, off) * gloss);
+            float much = abs(day.lamp[i].w);
+            vec3 tint = porch ? vec3(0.30, 0.16, 0.06) : vec3(1.0, 0.70, 0.42);
+            if (day.lamp[i].w > 5.5) {
+                much -= 6.0;
+                tint = vec3(1.0, 0.40, 0.11);
+            } else if (day.lamp[i].w > 3.5) {
+                much -= 4.0;
+                tint = vec3(0.10, 0.22, 1.0);
+            } else if (day.lamp[i].w > 1.5) {
+                much -= 2.0;
+                tint = vec3(1.0, 0.16, 0.07);
+            }
+            spec_sum += tint * (hit * much * (1.0 - d2 / 900.0));
+        }
+    }
+    diff_sum *= (0.95 / day.zenith.w);
+    spec_sum *= (0.5 / day.zenith.w) * wet;
+}
+
 // The surface with the night on it. `lit` is it under the sun or moon and the sky, `col` its own colour (linear), `tint` the vertex
 // colour. Returns the colour; `glow` is how much of it glows.
-vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat, bool indoor, bool shines, out float glow) {
+vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, vec3 view, float wet, float wet_gloss, int mat, bool indoor, bool shines, out float glow) {
     glow = 0.0;
     if (indoor) {
         if (shines) {
@@ -140,7 +198,14 @@ vec3 nt_surface(vec3 lit, vec3 col, vec3 tint, vec3 n, vec3 pos, vec3 w, int mat
     if (day.amb_below.w > 0.5) {
         // in such light colours are weak: a lawn under a lamp is a warm grey-green, not a yellow one
         float grey = dot(col, vec3(0.3, 0.55, 0.15));
-        lit += mix(col, vec3(grey), 0.45) * nt_lamps(pos, n);
+        if (wet > 0.0 && day.horizon.w > 0.0) {
+            vec3 ldiff;
+            vec3 lspec;
+            nt_lamps_wet(pos, n, view, wet, wet_gloss, ldiff, lspec);
+            lit += mix(col, vec3(grey), 0.45) * ldiff + lspec;
+        } else {
+            lit += mix(col, vec3(grey), 0.45) * nt_lamps(pos, n);
+        }
     }
     lit += col * nt_headlamps(pos, n);
     if (!shines) {
