@@ -551,6 +551,55 @@ fn drawn(g: &Game) -> usize {
 }
 
 // Opening and shutting: a house with a thing behind a door that swings.
+// Before a piece that opens, looking at its front and never moving: E opens it, E again takes what is in it, thing by thing, and only
+// then E shuts it.
+fn emptied_then_shut(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 600);
+    survival_mut(&mut g).loot.ground.clear();
+    let specs = open_specs(&g);
+    let (mut tried, mut good, mut most) = (0, 0, 0);
+    let mut bad = String::new();
+    for h in 0..specs.len() {
+        let spec = specs[h];
+        let list = things_of(&mut g, &spec);
+        let mut keys: Vec<u32> = Vec::new();
+        for t in list.iter() {
+            if t.inside && !keys.contains(&t.piece) {
+                keys.push(t.piece);
+            }
+        }
+        for key in keys {
+            if tried >= 30 || swing_of(&g, &spec, key) != Some(0.0) || !stand_at_front(&mut g, &spec, key) {
+                continue;
+            }
+            tried += 1;
+            survival_mut(&mut g).bag.clear();
+            let count = list.iter().filter(|t| t.inside && t.piece == key).count();
+            most = most.max(count);
+            press_e(&mut g);
+            quiet(&mut g, 0, 30);
+            let mut n = 0;
+            while n < count && survival(&g).marked_front() != Some(key) {
+                press_e(&mut g);
+                quiet(&mut g, 0, 30);
+                n += 1;
+            }
+            let left = things_of(&mut g, &spec).iter().filter(|t| t.inside && t.piece == key).count();
+            let words = prompt(&g);
+            press_e(&mut g);
+            quiet(&mut g, 0, 30);
+            if left == 0 && words.starts_with("Close ") && swing_of(&g, &spec, key) == Some(0.0) {
+                good += 1;
+            } else {
+                bad.push_str(&format!(" [{} left of {}, then {}]", left, count, words));
+            }
+        }
+    }
+    println!("      {} of {} pieces, the fullest with {} things{}", good, tried, most, bad);
+    c.line(tried >= 5 && good == tried, "E, again and again before a front: opened, emptied, then shut");
+}
+
 fn fronts_work(c: &mut Check) {
     let mut g = new_game();
     quiet(&mut g, 0, 600);
@@ -627,7 +676,12 @@ fn fronts_work(c: &mut Check) {
     let still = things_of(&mut g, &spec);
     c.line(swing_of(&g, &spec, t.piece) == Some(1.0) && !still.iter().any(|o| o.id == t.id), "after the house is built again it stands open and the thing is still gone");
 
-    // shut again: aimed at, with nothing of it chosen
+    // emptied (E takes what is in it before it shuts it), and shut again
+    for o in mine.iter() {
+        if o.id != t.id {
+            take(&mut g, &spec, o);
+        }
+    }
     let at = stand_at_front(&mut g, &spec, t.piece);
     let words = prompt(&g);
     if at {
@@ -1295,6 +1349,7 @@ pub fn run(c: &mut Check) {
     dropped(c);
     start(c);
     fronts_work(c);
+    emptied_then_shut(c);
     if let Some(case) = house(c) {
         order(c, &case);
     }

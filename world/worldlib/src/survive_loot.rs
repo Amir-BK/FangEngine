@@ -1126,6 +1126,32 @@ impl Survival {
         found
     }
 
+    // The best of `things` that is in the piece whose front `front` is and can be taken; None while it is shut.
+    fn find_inside(&mut self, world: &World, front: &Target, things: &Vec<(Target, f64)>) -> Option<Target> {
+        let mut best = 1.0e12;
+        let mut found = None;
+        for i in 0..things.len() {
+            let (t, tall) = things[i];
+            if t.key.what != IN_HOUSE || t.key.hx != front.key.hx || t.key.hy != front.key.hy {
+                continue;
+            }
+            let mut inside = false;
+            for h in self.loot.houses.iter() {
+                if h.hx == t.key.hx && h.hy == t.key.hy {
+                    inside = h.things.iter().any(|q| q.id == t.key.n && q.inside && q.piece as u64 == front.key.n);
+                }
+            }
+            if !inside {
+                continue;
+            }
+            if let Some(s) = self.score(world, &t, tall, best) {
+                best = s;
+                found = Some(t);
+            }
+        }
+        found
+    }
+
     // The thing or body E would act on, and its score: what the camera looks at, else the nearest and most in front.
     fn find_target(&mut self, world: &World, aim: &Aim) -> (Option<Target>, f64) {
         let mut things: Vec<(Target, f64)> = Vec::new();
@@ -1146,7 +1172,9 @@ impl Survival {
             return (best, -1.0);
         }
         if let Some((t, s)) = self.find_front(world, Some(aim), 1.0e12) {
-            return (Some(t), s);
+            // one that stands open is emptied before it is shut
+            let inside = self.find_inside(world, &t, &things);
+            return (Some(inside.unwrap_or(t)), s);
         }
         for i in 0..things.len() {
             let (t, tall) = things[i];
@@ -1170,7 +1198,8 @@ impl Survival {
         }
         if best.is_none() {
             if let Some((t, s)) = self.find_front(world, None, near) {
-                return (Some(t), s);
+                let inside = self.find_inside(world, &t, &things);
+                return (Some(inside.unwrap_or(t)), s);
             }
         }
         (best, near)
