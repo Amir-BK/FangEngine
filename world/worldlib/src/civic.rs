@@ -2,7 +2,7 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
+use worldgen::civic::{DINER, FIRE, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
@@ -10,12 +10,16 @@ use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BAC
 use crate::doors::FRONT_HALF;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
+use crate::premises;
 use crate::shapes::{disc, link, quad_pts};
 use crate::town::{Frame, HouseSpec};
 
 pub const SERVICE: u8 = 10; // room kind, plus the building code. The lobby itself has no supplies.
 
 pub fn spec(mut s: HouseSpec) -> HouseSpec {
+    if premises::is(s.civic) {
+        return premises::spec(s);
+    }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
         s.wi = match s.civic {
@@ -40,6 +44,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         PRISON => pal.hex(0xb9b5a6),
         BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
         crate::sites::STORE => pal.hex(0x80877c),
+        SHOP | DINER => premises::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -49,6 +54,9 @@ fn opening(f: &mut Floor, kind: u8, along: bool, at: f64, mid: f64, hw: f64, a: 
 }
 
 pub fn plan(s: &HouseSpec) -> HousePlan {
+    if premises::is(s.civic) {
+        return premises::plan(s);
+    }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
     let w = p.cw as f64;
@@ -114,6 +122,10 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
 
 // The inner third of each wing stays clear for the door leaf and circulation.
 pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
+    if premises::is(s.civic) {
+        premises::furnish(s, seed, room, out);
+        return;
+    }
     let add = |out: &mut Vec<Piece>, kind, x, y, hx, hy, h, turn| {
         out.push(Piece { kind: kind, floor: floor, room: room, x: x, y: y, hx: hx, hy: hy, base: 0.0, height: h, turn: turn, blocks: true, house: seed, tint: mix(seed, out.len() as u32), state: OF_SEED });
     };
@@ -157,6 +169,10 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
 }
 
 pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, ajar: bool) {
+    if premises::is(s.civic) {
+        premises::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
     let p = plan(s);
     for k in 0..p.floors.len() {
         let holes = &p.floors[k].openings;
@@ -186,12 +202,13 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
 }
 
 // Enamel placards. Five rows per letter, read from outside (positive a is left).
-fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
-    // П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С
+pub(crate) fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
+    // П О Ж А Р Н Я М И Л Ц Ш К Т Э Б З В С Д У Ы Ф Е
     let glyphs = [[7,5,5,5,5], [7,5,5,5,7], [21,21,14,21,21], [2,5,7,5,5], [7,5,7,4,4],
         [5,5,7,5,5], [7,5,7,3,5], [17,27,21,17,17], [9,11,13,9,9], [3,5,5,5,5],
         [10,10,10,15,1], [21,21,21,21,31], [5,5,6,5,5], [7,2,2,2,2], [6,1,7,1,6],
-        [7,4,7,5,7], [6,1,2,1,6], [6,5,6,5,6], [7,4,4,4,7]];
+        [7,4,7,5,7], [6,1,2,1,6], [6,5,6,5,6], [7,4,4,4,7], [14,10,10,31,17], [5,5,3,1,6],
+        [17,17,29,21,29], [14,21,21,14,4], [7,4,7,4,7]];
     let word = match s.civic {
         POLICE => vec![7,8,9,8,10,8,6],
         FIRE => vec![0,1,2,3,4,5,3,6],
@@ -200,16 +217,17 @@ fn sign(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, paint: u32) {
         NUCLEAR => vec![3,14,18],
         LAB => vec![9,3,15],
         BASE => vec![15,3,16,3],
+        SHOP => vec![0,4,1,19,20,12,13,21],
+        DINER => vec![12,3,22,23],
         _ => vec![16,1,5,3],
     };
-    let width = |i: usize| if i == 2 || i == 7 || i == 11 { 5 } else if i == 8 || i == 10 { 4 } else { 3 };
+    let width = |i: usize| if i == 2 || i == 7 || i == 11 || i == 19 || i == 21 || i == 22 { 5 } else if i == 8 || i == 10 { 4 } else { 3 };
     let mut count = -1;
     for j in 0..word.len() {
         count += width(word[j]) + 1;
     }
     let a = s.shift;
-    let f = s.front_b + 14.0;
-    let z = s.base + 106.0;
+    let (f, z) = if premises::is(s.civic) { (s.front_b + 9.0, s.base + premises::fascia(s.civic) + 0.5) } else { (s.front_b + 14.0, s.base + 106.0) };
     let step = 4.2;
     let w = count as f64 * step * 0.5;
     fr.cuboid(b, a - w - 8.0, a + w + 8.0, f - 15.0, f, z, z + 30.0, pal.hex(paint));
@@ -252,6 +270,10 @@ pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
 }
 
 pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
+    if premises::is(s.civic) {
+        premises::exterior(b, fr, pal, s, near);
+        return;
+    }
     let paint = match s.civic {
         POWER | NUCLEAR => 0x8d4732,
         FIRE => 0xad3127,

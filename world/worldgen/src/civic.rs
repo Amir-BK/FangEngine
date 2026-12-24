@@ -15,6 +15,10 @@ pub const POWER: u8 = 4;
 pub const SQUARE: u8 = 14;
 pub const PLAYGROUND: u8 = 15;
 
+// Town lots again (LOT_KINDS and on; worldlib::premises).
+pub const SHOP: u8 = 20;
+pub const DINER: u8 = 21;
+
 pub fn park(kind: u8) -> bool {
     kind == SQUARE || kind == PLAYGROUND
 }
@@ -62,10 +66,12 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
         return;
     }
     let mut school = (0.0, 0.0);
-    // Only take spare plots after all essential services have chosen theirs.
-    for kind in [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND] {
-        // Small villages share a district police station and power plant with town.
-        if t.class != TOWN && (kind == POWER || (kind == POLICE && t.size < 6)) {
+    let mut shop = false;
+    // Only take spare plots after all essential services have chosen theirs. The shops and the diner choose last, so that no kind
+    // that stood before them moves.
+    for kind in [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP] {
+        // Small villages share a district police station and power plant with town, and have one shop and no diner.
+        if t.class != TOWN && (kind == POWER || kind == DINER || (kind == SHOP && shop) || (kind == POLICE && t.size < 6)) {
             continue;
         }
         let mut best = sites.len();
@@ -86,6 +92,7 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
                     -(dx * dx + dy * dy).sqrt() / OMT_F - road * 0.8
                 }
                 FIRE => road + s.w / 400.0 - (s.radius - 0.7).abs(),
+                SHOP | DINER => road * 0.3 - s.radius,
                 _ => {
                     if s.radius < 0.62 {
                         continue;
@@ -100,6 +107,7 @@ fn assign(t: &Town, sites: &mut Vec<Site>) {
         }
         if best < sites.len() {
             sites[best].kind = kind;
+            shop = shop || kind == SHOP;
             if kind == SCHOOL {
                 school = (sites[best].px, sites[best].py);
             }

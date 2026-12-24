@@ -178,6 +178,7 @@ fn check_senses(c: &mut Check) {
     let (px, py) = (g.ch.x, g.ch.y);
     // its back to the player
     let id = spawn(&mut g, px + ux * 200.0, py + uy * 200.0, yaw_to(ux, uy), Mind::Idle, false);
+    survival_mut(&mut g).foes.list[0].timer = 100.0; // or it may turn round on its own while we wait, by its number
     let mut noticed = 0;
     for _f in 0..150 {
         frame(&mut g, &input(0, 0));

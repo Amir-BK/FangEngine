@@ -14,6 +14,7 @@ use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::furniture::piece_box;
+use crate::premises;
 use crate::sites;
 use crate::town::{self, HouseSpec};
 
@@ -693,6 +694,7 @@ impl HouseWalk {
         h.add_walls(plan);
         h.add_cuts(plan, doors.worked);
         sites::reshape(&mut h);
+        premises::reshape(&mut h);
         h.add_stairs(plan);
         h.add_solid();
         h.add_leaves(doors);

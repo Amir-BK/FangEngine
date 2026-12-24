@@ -1,7 +1,13 @@
 // civiccheck - the public buildings of the survival world (worldgen::civic, worldgen::outposts; worldlib::civic, worldlib::outposts).
 // On the first seed it finds every kind, in the grid and in the organic towns and out in the country, plans and furnishes it, builds its
 // chunk, and asks for a front door, a flight to every storey and supplies; then how rare the country sites are on four seeds.
+// The shop and the diner (worldlib::premises) are also laid out on lots of every size: no piece in a wall, a doorway or before a window,
+// every room and every piece that holds things can be got to from the front door, and there is an aisle of 60 to each inner door. The
+// open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
+use worldgen::civic::{DINER, SHOP};
+use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
+use worldgen::houseplan::{HousePlan, OPEN_INNER, OPEN_WINDOW};
 use worldgen::island::{coast_dist, islet, BEACH, DEFAULT_RADIUS, ISLETS, ISLET_AIR, ISLET_BASE, ISLET_NONE};
 use worldgen::colour::Look;
 use worldgen::terrain::{Ctx, Cache};
@@ -10,8 +16,9 @@ use worldlib::chunk;
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
 use worldlib::doors::Doors;
-use worldlib::housewalk::{fits, PlanSlot};
+use worldlib::housewalk::{fits, HouseWalk, PlanSlot};
 use worldlib::outposts;
+use worldlib::premises;
 use worldlib::survive_loot::room_things;
 use worldlib::town::{openable_lots, HouseSpec};
 
@@ -42,6 +49,7 @@ fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
 fn supplies(slot: &PlanSlot, civic: u8) -> bool {
     let mut some = 0;
     let mut all = 0;
+    let (mut least, mut most) = (1000, 0);
     let mut out = Vec::new();
     for house in 0..200u32 {
         let mut n = 0;
@@ -52,12 +60,186 @@ fn supplies(slot: &PlanSlot, civic: u8) -> bool {
             }
         }
         all += n;
+        least = least.min(n);
+        most = most.max(n);
         if n > 0 {
             some += 1;
         }
     }
-    println!("kind {} supplies: {} of 200 have some, {} things in all", civic, some, all);
-    some > 100
+    println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one", civic, some, all, least, most);
+    let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER { least >= 2 && most <= 4 } else { true };
+    some > 100 && fits
+}
+
+// The walls of a storey less their doorways.
+fn solid(geo: &FloorGeo) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for w in geo.walls.iter() {
+        let mut parts = vec![if w.along_x { (w.r.x0, w.r.x1) } else { (w.r.y0, w.r.y1) }];
+        for h in geo.holes.iter() {
+            let across = if w.along_x { h.t0 < w.r.y1 && h.t1 > w.r.y0 } else { h.t0 < w.r.x1 && h.t1 > w.r.x0 };
+            if !h.door || h.along_x != w.along_x || !across {
+                continue;
+            }
+            let mut left = Vec::new();
+            for p in parts.iter() {
+                if h.lo > p.0 {
+                    left.push((p.0, p.1.min(h.lo)));
+                }
+                if h.hi < p.1 {
+                    left.push((p.0.max(h.hi), p.1));
+                }
+            }
+            parts = left;
+        }
+        for p in parts.iter() {
+            out.push(if w.along_x { rect(p.0, w.r.y0, p.1, w.r.y1) } else { rect(w.r.x0, p.0, w.r.x1, p.1) });
+        }
+    }
+    out
+}
+
+fn away(r: &Rect, x: f64, y: f64) -> f64 {
+    let dx = x - x.max(r.x0).min(r.x1);
+    let dy = y - y.max(r.y0).min(r.y1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+const STEP: f64 = 3.0;
+
+// The places a disc of radius `body` can get to from (x, y) in a house w by d.
+fn reached(walls: &Vec<Rect>, pieces: &Vec<Piece>, w: f64, d: f64, body: f64, x: f64, y: f64) -> Vec<(f64, f64)> {
+    let (nx, ny) = ((w / STEP) as usize + 1, (d / STEP) as usize + 1);
+    let free = |i: usize, j: usize| {
+        let (px, py) = (i as f64 * STEP, j as f64 * STEP);
+        px > 0.0 && py > 0.0 && px < w && py < d && walls.iter().all(|r| away(r, px, py) >= body) && pieces.iter().all(|p| !p.blocks || away(&p.rect(), px, py) >= body)
+    };
+    let mut seen = vec![false; nx * ny];
+    let mut todo = vec![((x / STEP).round() as usize, (y / STEP).round() as usize)];
+    let mut out = Vec::new();
+    while let Some((i, j)) = todo.pop() {
+        if i >= nx || j >= ny || seen[j * nx + i] || !free(i, j) {
+            continue;
+        }
+        seen[j * nx + i] = true;
+        out.push((i as f64 * STEP, j as f64 * STEP));
+        todo.push((i + 1, j));
+        todo.push((i, j + 1));
+        if i > 0 {
+            todo.push((i - 1, j));
+        }
+        if j > 0 {
+            todo.push((i, j - 1));
+        }
+    }
+    out
+}
+
+// The open house's holes in its outer walls against the plan's openings, which worldlib::premises draws the closed house from.
+fn holes(walk: &HouseWalk, plan: &HousePlan) -> String {
+    let s = &walk.spec;
+    let mut outer = 0;
+    for o in plan.floors[0].openings.iter() {
+        if o.kind == OPEN_INNER {
+            continue;
+        }
+        outer += 1;
+        let (start, scale) = if o.along_i { (s.shift - s.w * 0.5, s.w / plan.cw as f64) } else { (s.front_b - s.d, s.d / plan.ch as f64) };
+        let (lo, hi) = (start + o.from * scale, start + o.to * scale);
+        let street = o.along_i && o.at > 0.0;
+        let (low, top) = if !street { (44.0, 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else { (44.0, 102.0) };
+        let found = walk.cuts.iter().any(|c| {
+            if c.along_i != o.along_i || c.side < 0 {
+                return false;
+            }
+            if o.kind == OPEN_WINDOW {
+                !c.door && (c.lo - lo).abs() < 0.5 && (c.hi - hi).abs() < 0.5 && c.z0 == s.base + low && c.z1 == s.base + top
+            } else {
+                c.door && ((c.lo + c.hi) - (lo + hi)).abs() < 1.0
+            }
+        });
+        if !found {
+            return format!("no hole in the open house for the opening at {:.0} to {:.0}", lo, hi);
+        }
+    }
+    let cut = walk.cuts.iter().filter(|c| c.side >= 0).count();
+    if cut != outer {
+        return format!("{} holes in the outer walls, {} openings", cut, outer);
+    }
+    String::new()
+}
+
+// The shop and the diner on lots of every size a town has, and a little beyond.
+fn layouts(seed: &Seed) -> bool {
+    let mut ok = true;
+    let mut cache = Cache::new();
+    let ctx = Ctx::new(seed, &mut cache, 0, 0);
+    for civic in [SHOP, DINER] {
+        let (mut lots, mut bad, mut fewest, mut most) = (0, 0, 10000, 0);
+        for w in [512.0, 560.0, 620.0, 680.0, 740.0, 800.0] {
+            for d in [320.0, 360.0, 400.0, 460.0, 520.0, 580.0, 620.0] {
+                let s = premises::spec(HouseSpec { civic: civic, lcx: 0.0, lcy: 0.0, fx: 0.0, fy: 1.0, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: 1, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: 0.0, door_side: 0 });
+                let mut slot = PlanSlot::new(seed, &s, 0, 0);
+                while !slot.ready() {
+                    slot.furnish_next(seed, &s);
+                }
+                lots += 1;
+                let geo = floor_geo(&slot.plan, w, d, 0);
+                let walls = solid(&geo);
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new() });
+                let mut wrong = holes(&walk, &slot.plan);
+                fewest = fewest.min(slot.pieces.len());
+                most = most.max(slot.pieces.len());
+                for i in 0..slot.pieces.len() {
+                    let p = slot.pieces[i];
+                    // (in another piece, or out of the house)
+                    let said = slot.trouble(i, p);
+                    if !said.is_empty() {
+                        wrong = format!("piece {} of kind {} at {:.0} {:.0}: trouble {}", i, p.kind, p.x, p.y, said[0].code);
+                    }
+                    if geo.walls.iter().any(|q| q.r.hits(&p.rect())) {
+                        wrong = format!("piece {} of kind {} at {:.0} {:.0} is in a wall", i, p.kind, p.x, p.y);
+                    }
+                    for h in geo.holes.iter() {
+                        let near = if h.door { 28.0 } else { 14.0 };
+                        let z = if h.along_x { rect(h.lo, h.t0 - near, h.hi, h.t1 + near) } else { rect(h.t0 - near, h.lo, h.t1 + near, h.hi) };
+                        if (h.door || p.height >= 26.0) && z.hits(&p.rect()) {
+                            wrong = format!("piece {} of kind {} at {:.0} {:.0} is before a {}", i, p.kind, p.x, p.y, if h.door { "door" } else { "window" });
+                        }
+                    }
+                }
+                let from = (w * 0.5, d - 42.0);
+                let walked = reached(&walls, &slot.pieces, w, d, 14.0, from.0, from.1);
+                for r in 0..slot.plan.floors[0].rooms.len() {
+                    if !walked.iter().any(|p| slot.plan.floors[0].room_at(p.0 * slot.plan.cw as f64 / w, p.1 * slot.plan.ch as f64 / d, slot.plan.cw, slot.plan.ch) == r as i32) {
+                        wrong = format!("room {} cannot be got to", r);
+                    }
+                }
+                for i in 0..slot.pieces.len() {
+                    let p = slot.pieces[i];
+                    if survival::loot::searchable(p.kind) && !walked.iter().any(|q| away(&p.rect(), q.0, q.1) < 30.0) {
+                        wrong = format!("piece {} of kind {} at {:.0} {:.0} cannot be got at", i, p.kind, p.x, p.y);
+                    }
+                }
+                // an aisle of 60: from inside the front door to before each inner door, on the street side of it
+                let wide = reached(&walls, &slot.pieces, w, d, 29.5, from.0, from.1);
+                for h in geo.holes.iter() {
+                    if h.door && h.side < 0 && !wide.iter().any(|q| (q.0 - (h.lo + h.hi) * 0.5).abs() < 12.0 && q.1 > h.t1 && q.1 < h.t1 + 36.0) {
+                        wrong = format!("no aisle of 60 to the door at {:.0}", (h.lo + h.hi) * 0.5);
+                    }
+                }
+                if !wrong.is_empty() {
+                    if bad < 4 {
+                        println!("  kind {} {} by {}: {}", civic, w, d, wrong);
+                    }
+                    bad += 1;
+                }
+            }
+        }
+        println!("kind {} laid out on {} lots, {} to {} pieces: {} wrong", civic, lots, fewest, most, bad);
+        ok = ok && bad == 0;
+    }
+    ok
 }
 
 fn check(seed: &Seed, cache: &mut Cache, s: &HouseSpec, x: i32, y: i32) -> bool {
@@ -184,12 +366,14 @@ fn main() {
     seed.civic = true;
     seed.relief = true;
     let mut ok = density();
+    ok = layouts(&seed) && ok;
     for organic in [false, true] {
         seed.grown = organic; // as the game has them
         let mut cache = Cache::new();
         cache.air.on = true;
         cache.towns.organic = organic;
         let mut counts = [0; 7];
+        let mut premises_found = [0; 2]; // shops and diners
         let mut signs = [0; 7];
         let mut water = [0; 4];
         for y in -13..14 {
@@ -234,6 +418,13 @@ fn main() {
                 }
                 for i in 0..lots.len() {
                     let k = lots[i].civic as usize;
+                    if premises::is(lots[i].civic) {
+                        premises_found[(lots[i].civic - SHOP) as usize] += 1;
+                        if !check(&seed, &mut cache, &lots[i], x, y) {
+                            println!("FAIL kind {} at {} {}", k, lots[i].lcx, lots[i].lcy);
+                            ok = false;
+                        }
+                    }
                     if k > 0 && k < 5 {
                         counts[k] += 1;
                         if !check(&seed, &mut cache, &lots[i], x, y) {
@@ -244,6 +435,11 @@ fn main() {
             }
         }
         println!("organic {} counts {:?} signs {:?}", organic, counts, signs);
+        println!("organic {} shops {} diners {}", organic, premises_found[0], premises_found[1]);
+        if premises_found[0] < 1 || premises_found[1] < 1 {
+            println!("FAIL no shop or no diner");
+            ok = false;
+        }
         println!("pumps and wells {:?}", water);
         if water[0] + water[1] == 0 || water[2] + water[3] == 0 || (!organic && water.iter().any(|n| *n == 0)) {
             ok = false;

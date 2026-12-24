@@ -30,6 +30,8 @@
 //  * r, g, b: the walls' colour.
 //  * size: the roof's colour (2 bits, an index into the palette's four), then the roof's rise in steps of RISE_STEP (6 bits); 0: a section of a
 //    tower, with storeys of its own height (SECTION) and a flat roof.
+// A record holds walls of 128, 228 or 328 (a house: that many storeys of 100 and 28) or of a section's height. A building of another
+// height is two records that overlap: a flat one from its floor, and on it one that ends at the real top and has the roof.
 // Beside the records build_tile gives, for each, the chunk that draws the real building (row * 8 + column within the tile): the one of
 // the lot's middle for a grid lot, of the house's middle for an organic town's lot, a hangar and a tower, as add_buildings and add_airfields own
 // them. worldvk leaves a stand-in out exactly while that chunk is drawn.
@@ -45,13 +47,14 @@ use worldgen::hash::Seed;
 use worldgen::organic::OLot;
 use worldgen::organic_rng::js_atan2;
 use worldgen::roads::{build_lattice, floor_div, lot_at, TownCache, OMT, OMT_F, WN};
-use worldgen::terrain::{altitude_at, house_level, Cache};
+use worldgen::terrain::{altitude_at, house_level, Cache, HOME_STOREY};
 use worldgen::zones::{lake_with, Lake, REGION};
 
 use crate::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use crate::farforest::{in_town, town_reaches, towns_near, TreeInst, SPAN_GU, TILE_GU};
 use crate::farmap::{Layer, LAKE_SHARE};
 use crate::gfx::Pal;
+use crate::sites;
 use crate::town::{far_rise, grid_spec_of, house_centre, house_gone, organic_spec_of, placed_spec, wall_material, HouseSpec};
 
 pub const MARGIN_GU: f64 = 1000.0; // how far outside its tile's corner the record's frame starts
@@ -118,6 +121,23 @@ fn record(b: &Block, ox: f64, oy: f64) -> TreeInst {
         b: b.wall[2],
         size: ((b.roof as u32) * 64 + rise) as u8,
     }
+}
+
+// The record or the two records of one house, and the chunk that draws it.
+fn push(mut b: Block, height: f64, ox: f64, oy: f64, chunk: u8, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+    let wall = height + 10.0; // the records' walls start 10 below the pad
+    let whole = (b.storeys + 1) as f64 * HOME_STOREY + 28.0;
+    if !b.section && (wall - whole).abs() > 0.5 {
+        let rise = b.rise;
+        b.rise = 6.0;
+        out.push(record(&b, ox, oy));
+        owners.push(chunk);
+        b.rise = rise;
+        b.floor += wall - whole;
+        b.ground += wall - whole; // as a tower's boxes: the gap is the lowest one's (tree.vert's depth pull)
+    }
+    out.push(record(&b, ox, oy));
+    owners.push(chunk);
 }
 
 // One house: `ground` the far map's height at its middle.
@@ -231,8 +251,7 @@ fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OL
         Some(g) => g.h,
         None => lot.alt,
     };
-    out.push(record(&house(&spec, ground, pal), ox, oy));
-    owners.push(chunk_in_tile(lot.px, lot.py, ox, oy));
+    push(house(&spec, ground, pal), sites::height(&spec), ox, oy, chunk_in_tile(lot.px, lot.py, ox, oy), out, owners);
 }
 
 // The stand-in houses, hangars and towers of tile (tx, ty), appended to `out`, and the chunk of each to `owners` (both cleared first). `cache` is the world's (the town grids, the organic
@@ -318,8 +337,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
                 Some(g) => g,
                 None => continue,
             };
-            out.push(record(&house(&spec, g.h, pal), ox, oy));
-            owners.push(chunk_in_tile(lcx, lcy, ox, oy));
+            push(house(&spec, g.h, pal), sites::height(&spec), ox, oy, chunk_in_tile(lcx, lcy, ox, oy), out, owners);
         }
     }
 
@@ -388,7 +406,6 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             Some(g) => g.h,
             None => spec.base,
         };
-        out.push(record(&house(&spec, ground, pal), ox, oy));
-        owners.push(chunk_in_tile(p.x, p.y, ox, oy));
+        push(house(&spec, ground, pal), sites::height(&spec), ox, oy, chunk_in_tile(p.x, p.y, ox, oy), out, owners);
     }
 }

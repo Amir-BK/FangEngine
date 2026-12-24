@@ -16,7 +16,7 @@ without it nothing changes. Each has a plan (`HousePlan`), furniture, a shell (n
 | 23 `FLATS` | towns only, one to three by size | 4 x 100 | a stair in the middle, two flats a landing: living room with kitchen, bedroom, bathroom | what a house's rooms have |
 | 24 `BARN` | beside some farmhouses along the island's roads | 1 x 200, pitched | one hall, a hay loft's edge as scenery, workbench, shelves | twine, scrap, tools |
 
-Signs are in Cyrillic like the rest: ПРОДУКТЫ, КАФЕ, АЗС. `civic.rs` `sign` lacks Г, Д, Е, У, Ф, Ы for them.
+Signs are in Cyrillic like the rest: ПРОДУКТЫ, КАФЕ, АЗС. `civic.rs` `sign` has Д, Е, У, Ф, Ы since slice 1 and still lacks Г.
 
 ## Rules
 
@@ -44,3 +44,23 @@ all rooms reached, supplies), `walkcheck` and `farhousecheck` passing, pictures 
 2. **Petrol station.** The canopy and pumps are props of the forecourt with collision; cars can drive under (clear height 130).
 3. **Flats.** The stair hall of `civic::plan`, flights one above the other as in a house of three storeys (`Flight::hung`), balconies as scenery.
 4. **Farms.** A barn as a second lot of a `FARM` house (`isleroads.rs`, `farms`), a yard between them, a fenced field. Farms exist on islands with roads only.
+
+## What was built
+
+### Slice 1: shop and diner
+
+`world/worldlib/src/premises.rs` has their plans, furniture, shells and colours; `civic.rs` hands them on to it. `civiccheck` finds them in grid and organic
+towns and lays both out on 42 lot sizes from 512 by 320 to 800 by 620; `walkcheck` walks into one of each in both kinds of town; `farhousecheck` has a pass with
+the public buildings on.
+
+- **Lots.** A town has two shops and one diner, a village one shop, a hamlet none. All three take the lots nearest the centre, a `through` street counting
+  as 0.3 of the town's radius. The diner does not look for a street of its own.
+- **Shell.** One storey (shop 130, diner 120), flat roof with a parapet, a band over the windows with the sign, a striped awning, wide windows to the street,
+  a back door into the store room or the kitchen. The walls take one of four colours of their own, by the lot's wall colour number.
+- **Inside.** A shop: the sales floor with shelves along both ends and up to three rows of back-to-back shelves a side (none on a narrow lot), the till by the
+  door, the store room with shelves and a fridge, the office. A diner: the counter across from the door with two stools, sets of a table and two chairs, the
+  kitchen, the lavatory. A lot under 360 deep has no stools and no plants.
+- **Supplies** are rolled apart from a house's: 3 to 6 things in a shop, 2 to 4 in a diner, one a piece of furniture.
+- **From afar** a flat record with walls of 128 and on it the real one, its foot raised by 30 (shop) or 20 (diner).
+
+As in the other public buildings, the editor's moves inside do not see the inner walls.

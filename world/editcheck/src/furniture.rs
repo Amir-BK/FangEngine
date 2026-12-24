@@ -260,9 +260,9 @@ fn many() -> Vec<(World, Vec<HouseSpec>)> {
 // One building of each code of civic.rs and the outposts' that the lists above lack: the first found round the start town.
 fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
     let seed = w.seed;
-    let mut found = [false; 16];
+    let mut found = [false; 32];
     for i in 0..have.len() {
-        found[(have[i].civic as usize).min(15)] = true;
+        found[(have[i].civic as usize).min(31)] = true;
     }
     let mut out = Vec::new();
     for ring in 0..30 {
@@ -285,7 +285,7 @@ fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
                     lots.push(posts[i]);
                 }
                 for i in 0..lots.len() {
-                    let c = (lots[i].civic as usize).min(15);
+                    let c = (lots[i].civic as usize).min(31);
                     if !found[c] && indoor::furnished(w, &lots[i]).map_or(false, |v| v.pieces.len() > 0) {
                         found[c] = true;
                         out.push(lots[i]);
@@ -301,7 +301,7 @@ fn of_each_code(w: &mut World, have: &Vec<HouseSpec>) -> Vec<HouseSpec> {
 // its removal, puts it back with its colour and in its room, and the check's test has nothing against it.
 fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
     let (mut houses, mut public, mut posts, mut towers, mut hangars, mut pieces) = (0, 0, 0, 0, 0, 0);
-    let mut codes = [false; 16];
+    let mut codes = [false; 32];
     let (mut outside, mut unread, mut moved, mut looks, mut warned) = (0, 0, 0, 0, 0);
     let mut first = [String::new(), String::new(), String::new(), String::new(), String::new()];
     for (w, list) in worlds.iter_mut() {
@@ -311,7 +311,7 @@ fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
                 None => continue,
             };
             houses += 1;
-            codes[(s.civic as usize).min(15)] = true;
+            codes[(s.civic as usize).min(31)] = true;
             public += (!worldgen::civic::planned(s.civic) && !worldgen::civic::fixed(s.civic)) as u32;
             posts += (worldgen::civic::fixed(s.civic) && !sites::of_sites(s.civic)) as u32;
             towers += (s.civic == sites::CONTROL) as u32;
@@ -380,7 +380,7 @@ fn put_back(t: &mut Tally, worlds: &mut Vec<(World, Vec<HouseSpec>)>) {
     // every code a furnished building can have: 1 to 4 the towns', 5 to 9 the outposts', 11 the control tower, 12 the hangar
     let mut kinds = String::new();
     let mut lacking = 0;
-    for c in 1..16 {
+    for c in 1..32 {
         if codes[c] {
             kinds.push_str(&format!(" {}", c));
         } else if c <= 9 || c == sites::CONTROL as usize || c == sites::HANGAR as usize {

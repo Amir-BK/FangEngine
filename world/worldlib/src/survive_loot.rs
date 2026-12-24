@@ -407,12 +407,47 @@ fn piece_of(pieces: &Vec<Piece>, key: u32) -> Option<usize> {
     None
 }
 
+// A shop's and a diner's rooms hold several things, each on a piece of its own: 3 to 6 in a shop, most of them on its floor, and 2
+// to 4 in a diner. False for a room of no such building.
+fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
+    use crate::premises::{DINING, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
+    let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
+        SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
+        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE]),
+        OFFICE => (0, 2, &[item::BATTERIES, item::TAPE, item::CHOCOLATE]),
+        DINING => (1, 1, &[item::WATER, item::SODA, item::BREAD, item::APPLE]),
+        KITCHEN => (1, 2, &[item::BREAD, item::SOUP, item::BEANS, item::CHEESE, item::JAM, item::WATER, item::KNIFE]),
+        LAVATORY => (0, 2, &[item::SOAP]),
+        _ => return false,
+    };
+    let mut on: Vec<usize> = Vec::new();
+    for i in 0..kinds.len() {
+        if loot::searchable(kinds[i]) {
+            on.push(i);
+        }
+    }
+    if on.is_empty() {
+        return true;
+    }
+    let count = ((least + mix(seed, 713) % more) as usize).min(on.len());
+    let first = mix(seed, 714) as usize % on.len();
+    for n in 0..count {
+        let pick = list[mix(seed, 720 + n as u32) as usize % list.len()];
+        let at = on[(first + n * (on.len() / count)) % on.len()];
+        out.push(Rolled { stack: Stack { item: pick, count: item::def(pick).pickup }, at: at });
+    }
+    true
+}
+
 // The roll of one seed over a list of pieces of the kinds `kinds` in a room of houseplan kind `kind`: `at` indexes `kinds`.
 fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
         use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
         use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
         out.clear();
+        if premises_loot(seed, kind, kinds, out) {
+            return;
+        }
         let roll = mix(seed, 713) % 100;
         if roll >= 68 {
             return;

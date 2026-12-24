@@ -285,7 +285,7 @@ fn radius(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, house: Ho
             for i in 0..list.len() {
                 let (hx, hy) = house_centre(&list[i].0);
                 if inside(hx, hy) && (list[i].1 / TILE_GU).floor() as i32 == tx && (list[i].2 / TILE_GU).floor() as i32 == ty {
-                    in_tile += 1;
+                    in_tile += if worldlib::premises::is(list[i].0.civic) { 2 } else { 1 }; // a shop and a diner are two records each
                 }
             }
         }

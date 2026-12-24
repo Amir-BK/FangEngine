@@ -47,6 +47,7 @@ pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
 pub mod people; // the dressed figures of the richer look
+pub mod premises;
 pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;

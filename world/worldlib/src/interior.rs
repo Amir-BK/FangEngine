@@ -13,6 +13,7 @@ use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROO
 
 use crate::gfx::Pal;
 use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREADS, TREAD_RUN};
+use crate::premises;
 use crate::shapes::quad_pts;
 use crate::town::Frame;
 
@@ -135,7 +136,9 @@ struct Paint {
 }
 
 fn room_colour(pal: &Pal, room: u8) -> Color {
-    if room == ROOM_LIVING {
+    if let Some(c) = premises::room_colour(pal, room) {
+        c
+    } else if room == ROOM_LIVING {
         pal.hex(0xd9c3a0)
     } else if room == ROOM_KITCHEN {
         pal.hex(0xe4d8a6)
@@ -268,7 +271,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
             let (u0, u1, v0, v1) = (g.xs[i], g.xs[i + 1], g.ys[j], g.ys[j + 1]);
             let threshold = c.wall && c.door && c.c0 <= fz + 0.01;
             if (!c.wall || threshold) && !c.hole {
-                if c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM {
+                if c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM || premises::tiled(c.room) {
                     b.mat = MAT_CONCRETE | MAT_INDOOR;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.tile);
                 } else {
@@ -448,7 +451,7 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
             cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
         }
     }
-    if !h.rich || crate::sites::of_sites(h.spec.civic) {
+    if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) {
         return;
     }
     for n in 0..h.cuts.len() {

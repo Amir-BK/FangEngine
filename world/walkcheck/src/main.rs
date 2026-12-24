@@ -17,6 +17,7 @@ mod sites;
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
+use worldgen::civic::{DINER, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
@@ -759,9 +760,49 @@ fn new_game(organic: bool, houses: bool) -> Game {
     g
 }
 
+// A game of towns with their public buildings, for the shop and the diner.
+fn civic_game(organic: bool) -> Game {
+    let mut g = new_game(organic, false);
+    g.world.seed.civic = true;
+    g.enable_houses();
+    g
+}
+
+// The first shop and the first diner of the chunks round the spawn, grid towns and then organic ones.
+fn pick_premises(out: &mut Vec<Pick>) {
+    for organic in [false, true] {
+        let mut g = civic_game(organic);
+        let mut had = [false; 2];
+        for ring in 0..16 {
+            for cy in -ring..ring + 1 {
+                for cx in -ring..ring + 1 {
+                    let (icx, icy): (i32, i32) = (cx, cy);
+                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1]) {
+                        continue;
+                    }
+                    g.world.stream(icx, icy, 0, 0);
+                    let slot = match g.world.get(icx, icy) {
+                        Some(i) => i,
+                        None => continue,
+                    };
+                    for n in 0..g.world.slots[slot].lots.len() {
+                        let s = g.world.slots[slot].lots[n];
+                        for k in 0..2 {
+                            if !had[k] && s.civic == [SHOP, DINER][k] {
+                                had[k] = true;
+                                out.push(Pick { organic: organic, spec: s });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The game a house is checked in: every other one in the richer look, whose towns have fences, hedges and lamps.
 fn game_for(p: &Pick) -> Game {
-    let mut g = new_game(p.organic, true);
+    let mut g = if p.spec.civic != 0 { civic_game(p.organic) } else { new_game(p.organic, true) };
     if rich_for(p) {
         g.world.set_rich(true);
     }
@@ -1282,6 +1323,14 @@ fn run_checks() -> bool {
             }
         }
     }
+    let mut premises: Vec<Pick> = Vec::new();
+    pick_premises(&mut premises);
+    rep.line(premises.len() == 4, &format!("a shop and a diner found in grid and in organic towns ({} of 4)", premises.len()));
+    for p in premises.iter() {
+        println!("-- the {} below", if p.spec.civic == SHOP { "shop" } else { "diner" });
+        check_house(&mut rep, p);
+        check_door(&mut rep, p);
+    }
     let (cars_off, all_off) = car_boxes(false);
     let (cars_on, all_on) = car_boxes(true);
     rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
@@ -1569,6 +1618,36 @@ fn print_times(picks: &Vec<Pick>) {
     }
 }
 
+// The frame that makes the chunk with a shop or a diner (the whole update), five times each, and the triangles of its inside.
+fn print_premises_times() {
+    let mut picks: Vec<Pick> = Vec::new();
+    pick_premises(&mut picks);
+    for p in picks.iter() {
+        let mut ms: Vec<f64> = Vec::new();
+        let mut tris = 0;
+        for _k in 0..5 {
+            let mut g = game_for(p);
+            g.world.set_rich(true);
+            let geo = geo_of(&g, &p.spec);
+            put(&mut g, &geo, 0.0, geo.f1 + 150.0);
+            for _n in 0..300 {
+                let start = std::time::Instant::now();
+                g.update(&input(0));
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                if let Some(t) = is_open(&g, &p.spec) {
+                    ms.push(took);
+                    tris = t;
+                    break;
+                }
+            }
+        }
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        if ms.len() > 0 {
+            println!("{} {}x{} ({}): {} triangles inside, the frame that makes its chunk {:.2} ms in the middle, {:.2} at worst", if p.spec.civic == SHOP { "shop" } else { "diner" }, p.spec.w.round() as i64, p.spec.d.round() as i64, if p.organic { "organic" } else { "grid" }, tris, ms[ms.len() / 2], ms[ms.len() - 1]);
+        }
+    }
+}
+
 // The storeys of a house from above, the front at the bottom, one letter for 12 by 12 units: # a wall or something else in a walker's way,
 // / a stair, a digit the room, . where a walker who came in at the front door (or off the stair) does not get.
 fn print_map(p: &Pick) {
@@ -1650,6 +1729,7 @@ fn main() {
         let mut picks: Vec<Pick> = Vec::new();
         pick_houses(&mut picks);
         print_times(&picks);
+        print_premises_times();
         return;
     }
     if args.len() > 2 && args[1] == "map" {
