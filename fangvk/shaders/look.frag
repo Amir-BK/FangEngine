@@ -161,18 +161,17 @@ void main() {
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
 #if defined(LK_TIME) && !defined(ROAD)
-    // a head right before the camera, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
+    // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
-        float t = dot(v_rel, q) / max(far, 1.0e-3);
-        float gone = 1.05 * (1.0 - smoothstep(0.20, 0.25, t / max(far, 1.0e-3)));
+        float gone = 1.05 * (1.0 - smoothstep(0.08, 0.11, length(v_rel)));
         if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
             gone = 0.6;
         }
         if (length(v_rel.xz - q.xz) < 0.2) {
             // the camera is squeezed against one's own back: it is gone, as if one looked with one's own eyes
-            gone = max(gone, 1.05 * (1.0 - smoothstep(0.46, 0.54, far)));
+            gone = max(gone, far < 0.52 ? 1.05 : 0.0);
         }
         ivec2 d = ivec2(gl_FragCoord.xy) & 3;
         int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);

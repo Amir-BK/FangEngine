@@ -131,7 +131,7 @@ impl SurvHud {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
         }
         if s.beset && s.needs.stamina >= 22.0 {
-            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", "shove them off");
+            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
         }
         if s.door_told > 0.0 {
             // a door near by is being beaten down
@@ -611,6 +611,25 @@ fn crowd(s: &Survival) -> Option<(f64, f64, usize)> {
     best
 }
 
+// Whether the zombie nearest to the player is behind what the camera shows.
+fn behind(game: &Game, s: &Survival) -> bool {
+    let (fx, fy) = (-(sin(game.cam.yaw) as f64), -(cos(game.cam.yaw) as f64));
+    let mut near = 130.0;
+    let mut back = false;
+    for z in s.foes.list.iter() {
+        if !z.alive() || (z.z - s.player.z).abs() > 40.0 {
+            continue;
+        }
+        let (dx, dy) = (z.x - s.player.x, z.y - s.player.y);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < near {
+            near = d;
+            back = dx * fx + dy * fy < 0.0;
+        }
+    }
+    back
+}
+
 const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
 const DOOR_FAR: f64 = 620.0;
 
@@ -801,7 +820,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     if bottles > 0 && s.player.on_foot {
         let t = format!("fire bottle {}", bottles);
         let x = right - gpu.hud_label_width(l.text, &t);
-        let y = y - 12 * l.text;
+        let y = y - if def.gun && s.fight.reload_left > 0.0 { 28 } else { 12 } * l.text; // above what tells of the reloading
         gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
         gpu.hud_label(x - 9 * l.text, y, l.text, WHITE, 1.0, "G");
     }

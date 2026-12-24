@@ -811,15 +811,17 @@ impl Scene {
             // its zombies go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
             s.figures(&mut self.figs);
-            // who stands right before the lens is left out whole, not cut to pieces by it
+            // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
+            // there it would be whoever bites him
             let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
             let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
             let far = (wx * wx + wy * wy).sqrt().max(1.0);
+            let lens = LENS.min(far * 0.42).max(24.0);
             self.figs.retain(|f| {
                 let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
                 let along = (dx * wx + dy * wy) / far;
                 let aside = (dx * wy - dy * wx).abs() / far;
-                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > LENS || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
             });
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
         }
