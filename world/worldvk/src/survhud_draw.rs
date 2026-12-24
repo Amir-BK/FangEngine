@@ -665,16 +665,20 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
-// Where the supply crate is, as long as nobody has opened it.
+// Where the supply crate is, as long as nobody has opened it; the radio tower's answer, which is far off, goes before one that has its flare here.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     if s.dead {
         return;
     }
     let mut line = String::new();
-    if let Some(c) = &s.drops.lying {
-        if !c.open {
-            line = way_to(game, s, "supply crate", c.x, c.y);
+    let lies = |c: &worldlib::survive_crate::Crate| !c.open;
+    if let Some(c) = s.drops.answer.filter(lies) {
+        // (the Morse says it first)
+        if s.signal.all_said() {
+            line = way_to(game, s, "big supply crate", c.x, c.y);
         }
+    } else if let Some(c) = s.drops.lying.filter(lies) {
+        line = way_to(game, s, "supply crate", c.x, c.y);
     }
     // on foot in the street: the nearest front door,
     if s.player.on_foot && !s.player.indoors {

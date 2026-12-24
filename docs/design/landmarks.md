@@ -63,7 +63,7 @@ generator's fuel tank.
 
 **The lamp.** Red, on the mast, from dusk to dawn: lit for two seconds, dark for three, going up and down over half a second. **Never faster**: flashes harm some
 people (the siren's rule in `survival.md`); `survivalcheck places` checks the rate. It is drawn past the mist, so it is seen from as far as the tower is.
-`tower::lamp(hour, t, full)` is steady with `full`, which `daylight.rs` passes as false until the switch is wired to it.
+`tower::lamp(hour, t, full)` is steady with `full`, the state of the switch.
 
 **The hall** (`transmitter.rs`), two storeys, brick, tall windows, РАДИО over the door. Downstairs one high room with the transmitter: a row of steel cabinets with
 dead dials along the back wall and one that is lit, a gap in the row where the main switch is (`transmitter::SWITCH`), the tuning coil, the loudspeaker, a clock
@@ -88,9 +88,9 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
   once what that means: `FULL POWER. THEY WILL ALL HEAR IT.`
 - **The long night.** ZombieGame's nights had a beacon that brings the whole horde; ours never had one, so a night brings half of it (`night::pulse_size`). A pulse that
   falls due while the tower is at full power and the player is within 200 m of it brings all of its pulse. Everywhere else nothing changes.
-- **The answer.** Who was there for all three pulses, with the tower at full power, and lives to see the dawn, gets an answer: the hum stops for the first time, and Morse
+- **The answer.** Who was there for the second pulse and the last (the first comes as night falls), with the tower at full power, and lives to see the dawn, gets an answer: the hum stops for the first time, and Morse
   from somebody else: `WE HEAR YOU. LOOK` and the side of the sky and the distance. There a crate comes down, 1 to 1.5 km off, that holds about three times what others do, and is marked on
-  the map. The tower goes back to its hum. Another long night brings another crate.
+  the map and named in the line under the clock once the message has been heard. The tower goes back to its hum. Another long night brings another crate.
 - It is a function of the game's clock and the seed like everything else, so a session replays. Online the switch does nothing yet, and says so.
 - Two of the notes found in drawers already point here: "Nobody is coming with the crates to help us…" and "They came all at once, from the river side. We thought it was
   singing." One more, in the operator's room, names the switch.
@@ -170,7 +170,7 @@ A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±13
   and oars on the walls; the smokehouse, tarred dark, a low chimney, fish on rods over a cold smoke stove, a bench in the other room.
 - **Outside** (`fishers.rs`): nets drying on poles, racks of split fish, lobster pots, barrels, two boats turned keel up, a slip of logs before a shed, a fire place with benches and
   a pot, firewood, a lamp post at the jetty's end with nothing in it. The end of the track from the gate (the road brings the rest).
-- The boats one can take are the ones `boats.rs` lays on beaches; none were added.
+- A motor boat and a rowing boat lie made fast at the jetty (`boats.rs`, `MOORED`), as a motor boat does at the port's pier; the others are on the beaches.
 
 ## The ferry
 

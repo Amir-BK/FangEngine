@@ -84,13 +84,23 @@ fn island() -> Game {
 
 // The night from just before it falls to just after dawn, at `from` of the tower; how many came.
 fn night_at(g: &mut Game, from: (f64, f64)) -> (usize, u32) {
+    night_with(g, from, |_g, _pulses| {})
+}
+
+// The same, with something done as soon as so many pulses of it have come.
+fn night_with<F: Fn(&mut Game, usize)>(g: &mut Game, from: (f64, f64), then: F) -> (usize, u32) {
     survival_mut(g).clock.set("19:00");
     put(g, from);
     survival_mut(g).clock.set("19:59");
     let mut came = 0;
     let mut dawns = 0;
+    let mut pulses = 0;
     for _f in 0..2500 {
         step(g, 0);
+        if survival(g).night.pulses != pulses {
+            pulses = survival(g).night.pulses;
+            then(g, pulses);
+        }
         for e in survival(g).events.iter() {
             if e.kind == EventKind::Pack {
                 came += e.amount as usize;
@@ -203,6 +213,24 @@ fn long_night(c: &mut Check, g: &mut Game) {
     println!("      night {}, 300 m off at full power: {} came", n, came);
     c.line(dawns == 1 && came == night::pack_size(n) && survival(g).drops.answer.is_none(), "far from the tower at full power half of them, and no answer");
 
+    // gone before the last pulse; and the switch thrown only when it is night already
+    let (_, dawns) = night_with(g, near, |g, k| {
+        if k == 2 {
+            put(g, far);
+        }
+    });
+    c.line(dawns == 1 && survival(g).drops.answer.is_none(), "who leaves before the last of them come has no answer");
+    survival_mut(g).command("tower", "off");
+    let (came, dawns) = night_with(g, near, |g, k| {
+        if k == 1 {
+            survival_mut(g).command("tower", "on");
+        }
+    });
+    let n = survival(g).night.nights;
+    let most = night::pulse_size(n, 0) + night::full_pulse(n, 1) + night::full_pulse(n, 2);
+    c.line(dawns == 1 && came == most && survival(g).drops.answer.is_some() && survival(g).signal.full(), "who throws the switch when night has fallen is answered too");
+    survival_mut(g).drops.answer = None;
+
     let (came, dawns) = night_at(g, near);
     let n = survival(g).night.nights;
     let full = night::full_pulse(n, 0) + night::full_pulse(n, 1) + night::full_pulse(n, 2);
@@ -217,6 +245,7 @@ fn long_night(c: &mut Check, g: &mut Game) {
     };
     let off = ((d.x - g.ch.x) * (d.x - g.ch.x) + (d.y - g.ch.y) * (d.y - g.ch.y)).sqrt() / METRE;
     c.line(off > 990.0 && off < 1510.0 && !d.open, &format!("and after dawn the answer's crate, {:.0} m off", off));
+    let before = survival(g).signal.all_said();
     let mut read = String::new();
     let mut hummed = 0;
     let mut steps = 0;
@@ -230,6 +259,7 @@ fn long_night(c: &mut Check, g: &mut Game) {
     }
     println!("      heard at the tower: {}", read);
     c.line(read.starts_with("WE HEAR YOU. LOOK ") && hummed == 0, "the hum stops and another answers");
+    c.line(!before && survival(g).signal.all_said(), "only then does the screen point to its crate");
     let mut hum = 0;
     for _f in 0..100 {
         step(g, 0);

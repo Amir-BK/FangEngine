@@ -98,7 +98,7 @@ pub struct Signal {
     pub heard: u32,       // and how many of the tower's own were listened to
     told: bool,           // what full power means has been said
     pub note_found: bool, // the hall's note (survive_notes.rs)
-    pub stood: u32,       // pulses of this night that fell due at full power with the player there
+    pub stood: u32,       // pulses of this night that fell due at full power with the player there, one after the other up to the last
     pub dawn: bool,       // a night was lived through in this step
 }
 
@@ -120,6 +120,11 @@ impl Signal {
     // Is the Morse key down?
     pub fn keyed(&self) -> bool {
         self.sending && signal::sent(&self.text, self.t).down
+    }
+
+    // Has the answer been heard, if there was one? Until then the screen does not say where its crate is.
+    pub fn all_said(&self) -> bool {
+        self.answer.is_none()
     }
 
     pub fn other_sender(&self) -> bool {
@@ -190,7 +195,8 @@ impl Survival {
         }
         if self.signal.dawn {
             self.signal.dawn = false;
-            if self.signal.stood >= night::PULSES as u32 {
+            // (the first comes as night falls: who throws the switch after it has not lost the night)
+            if self.signal.stood + 1 >= night::PULSES as u32 {
                 self.send_answer(world);
             }
             self.signal.stood = 0;
@@ -270,6 +276,7 @@ impl Survival {
             None => return false,
         };
         if !self.signal.full || flat(self.player.x, self.player.y, at.tower.0, at.tower.1) > LONG_NIGHT {
+            self.signal.stood = 0;
             return false;
         }
         self.signal.stood += 1;

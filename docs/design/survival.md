@@ -47,7 +47,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
 
-At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and, on foot, T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
 ## Wave 0: the frame (one builder, before everything else that is survival)
 
@@ -190,7 +190,7 @@ Items: names, stack sizes, pick-up amounts, foods (food and water effects), band
 - **The clock's hour decides, not `clock::Turn`.** `night_step` walks from the hour of the last step to the hour now and takes every boundary in order (warning 18:24, night 20:00, dawn 05:30), so long steps miss nothing; a
   start inside the night or the console's `time` is seen as the state at the new hour. `Clock::passed` (hours gone by in `advance`) tells the two apart. A night ended by setting the clock gives `Dawn` but is not counted as lived.
 - **Dusk warning** 18:24: the original's 4 of 60 minutes, a fifteenth of the day. `sight_scale` now falls smoothly over dusk to 55% and comes back over the last 1.6 hours of the night, as daynight.js does; it was a step.
-- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning:
+- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning; near the radio tower at full power the whole pulse comes ([landmarks.md](landmarks.md), "The signal"):
 
 | Night | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
@@ -451,7 +451,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 - **Supply crates** (`survive_crate.rs`) come down in front of the player with a red flare, by day and between 21:30 and 03:00; ten kills in a row bring one, ten road kills in a row rounds from the bonnet, every third kill in a row a second wind.
 - Every life finds other things. **Notes** (`survive_notes.rs`) in furniture that is opened; every other one goes on with the story of Misha, from life to life.
-- The line under the clock points to a crate, the nearest front door, the nearest car and, from a police car, the thickest crowd.
+- The line under the clock points to a crate (the radio tower's answer before others), the nearest front door, the nearest car and, from a police car, the thickest crowd.
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
 
