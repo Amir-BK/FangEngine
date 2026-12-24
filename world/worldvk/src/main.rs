@@ -604,7 +604,7 @@ impl FarView {
         // the small islands (v[18]..v[29]): the middle, the reach (0: none), then the phases of the shore
         for i in 0..worldgen::island::ISLETS {
             let e = worldgen::island::islet(l.sh, l.island, i);
-            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, if i == 0 && l.rivers { 1.0 } else { 0.0 });
+            push4(&mut b, (e.x * 0.01) as f32, (e.y * 0.01) as f32, (e.r * 0.01) as f32, 0.0);
             push4(&mut b, e.wave[0] as f32, e.wave[1] as f32, e.wave[2] as f32, e.wave[3] as f32);
         }
         let block = self.ridges.block(l.ox, l.oy, (rad * 10.0) as f32);

@@ -19,8 +19,7 @@
 //   v[15] the mean grass colour the colour map holds (sRGB), the seed's offsets of the ground noise (grass + 1000 * cover)
 //   v[16] island land radius in renderer units (0: off), shoreline wobble, beach width, the size of the bays (worldgen::island::main_scale)
 //   v[17] island coastline harmonic phases (radians)
-//   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); in v[18].w 1 if the mountains'
-//         rock is laid pixel by pixel (function mountain); the phases of its
+//   v[18]..v[29] six small islands, two each: the middle (xy, world units) and the reach of the shore (z, 0: none); the phases of its
 //         second and third harmonic as unit vectors (worldgen::island::islet_dist)
 //   v[30] the fine height map of the mountains (worldlib::fardetail): its corner relative to the maps' corner (xy), width (0: off), texel
 //   v[31] where it fades out, from and to (distance from the eye), what it stores for no difference, and from where on the chunks' ground
@@ -139,7 +138,7 @@ float beyond_chunks(vec2 p) {
 }
 
 // The height of the ground at a point (units, relative to the maps' corner).
-float coarse_ground(vec2 p) {
+float ground(vec2 p) {
     float h;
     if (g_packed) {
         // the two bytes are filtered by hand: the sampler would blend the bytes, which is the same only if it kept every bit
@@ -152,11 +151,7 @@ float coarse_ground(vec2 p) {
     } else {
         h = textureLod(u_height, p / g_extent, 0.0).r;
     }
-    return h * g_span - g_zero;
-}
-
-float ground(vec2 p) {
-    float h = coarse_ground(p);
+    h = h * g_span - g_zero;
     float share = fine_share(p);
     if (share > 0.0) {
         h += share * fine_height(p);
@@ -407,8 +402,8 @@ const vec3 LITTER_1 = vec3(0.323143, 0.162029, 0.051269);
 const vec3 BARE_SOIL = vec3(0.391572, 0.296138, 0.162029);
 const vec3 OCHRE = vec3(0.564712, 0.274677, 0.093059);
 const vec3 ROCK = vec3(0.266356, 0.238398, 0.194618); // MOUNTAIN_ROCK, MOUNTAIN_HIGH
-const vec3 ROCK_HIGH = vec3(0.473531, 0.445201, 0.401978);
 const vec3 SNOW = vec3(0.887923, 0.913099, 0.947307); // MOUNTAIN_SNOW
+const vec3 ROCK_HIGH = vec3(0.473531, 0.445201, 0.401978);
 
 float cover_share(float n, float at, float most) {
     return clamp((n - at) / (1.0 - at) * 2.2, 0.0, 1.0) * most;
@@ -428,41 +423,6 @@ vec3 patch_colour(vec2 w, float og, float oc) {
     }
     c = mix(c, BARE_SOIL, cover_share(world_noise(w / 200.0 + o + vec2(3.0, -3.0), 33), 0.68, 0.6));
     return srgb_of(c);
-}
-
-// The relief tones (worldgen::colour, relief_colour) of the island's ground: RELIEF_HOLLOW, RELIEF_TOP, RELIEF_SLOPE, and terrain.rs, height_scale.
-const vec3 HOLLOW_TONE = vec3(0.093059, 0.205079, 0.080220);
-const vec3 TOP_TONE = vec3(0.545724, 0.508881, 0.250158);
-const vec3 SLOPE_TONE = vec3(0.417885, 0.376262, 0.266356);
-const float HEIGHT_SCALE = 5130.0;
-
-// How much of the ground is the mountains' rock (worldgen::colour, mountain_banded), at a height (game units) and a slope (a ratio).
-float rock_share(float high, float slope, float jitter) {
-    return max(0.6 * step01((high - 4200.0 - (jitter - 0.5) * 2400.0) / 5000.0), 0.95 * step01((slope - 0.26) / 0.36));
-}
-
-// The mountains' rock and strata pixel by pixel (the snow comes after, in main). The colour map has the right amount of rock, by the slope
-// of the mountains alone, but its texels are too large to tell a ledge from a slope (v[18].w: its tree line is even, too). So this lays only
-// the difference between the ground here (`slope`) and the map's own surface (`coarse`): the hills are in both and cancel. `c` and `green`
-// (the grass under the rock, without the relief tones) sRGB; w: the place in the world, game units; `fine` 1 to 0: how much of what is smaller shows.
-vec3 mountain(vec3 c, vec3 green, vec2 w, float high, float slope, float coarse, float fine) {
-    float jitter = world_noise(w / 800.0, 41);
-    float grit = fine > 0.0 ? mix(0.5, world_noise(w / 130.0, 42), fine) : 0.5;
-    float up = step01((high - 6000.0) / 14000.0);
-    float rock = rock_share(high, slope, jitter);
-    float has = rock_share(high, coarse, 0.5);
-    vec3 dark = mix(ROCK * vec3(0.776, 0.760, 0.744), ROCK, 0.5 * up);
-    vec3 pale = mix(ROCK, ROCK_HIGH, up);
-    vec3 col = linear_of(c);
-    if (rock > has) {
-        col = mix(col, 0.5 * (dark + pale), (rock - has) / (1.0 - has));
-    } else if (has > 0.0) {
-        vec3 grass = mix(linear_of(green), mix(HOLLOW_TONE, TOP_TONE, clamp(high / HEIGHT_SCALE, 0.0, 1.0)), 0.24);
-        col = mix(col, mix(grass, SLOPE_TONE, min(slope * 2.1, 0.42)), (has - rock) / has);
-    }
-    // (the chunks have the bands at their nodes, 3 m apart: 0.55 here for 0.8 there)
-    float band = step01(abs(fract(high / 380.0 + jitter * 5.0 + grit * 0.6) * 2.0 - 1.0));
-    return srgb_of(max(col + (pale - dark) * (0.55 * (band - 0.5) * rock * fine), vec3(0.0)));
 }
 
 vec3 sky_colour(vec3 ray, vec3 top, vec3 horizon, vec3 light, float glow) {
@@ -677,20 +637,7 @@ void main() {
     // (The chunks have them at their nodes only, 3 m apart, which takes a good part of the contrast: 0.5 here for 0.8 there.)
     float high = height * 100.0;
     float bands = 1.0 - smoothstep(0.35, 1.1, t * pixel);
-    if (far.v[18].w > 0.5) {
-        if (high > 2900.0 || steep > 0.22) {
-            float whole = length(n.xz) / max(n.y, 0.05);
-            float coarse = whole;
-            if (share > 0.0) {
-                // the slope of the map without the fine heights, over the same way as beyond them
-                float e = g_texel * 0.6;
-                float gx = coarse_ground(p.xz + vec2(e, 0.0)) - coarse_ground(p.xz - vec2(e, 0.0));
-                float gz = coarse_ground(p.xz + vec2(0.0, e)) - coarse_ground(p.xz - vec2(0.0, e));
-                coarse = length(vec2(gx, gz)) / (2.0 * e);
-            }
-            col = mountain(col, v15.rgb, (p.xz + corner) * 100.0, high, whole * mix(1.16, 1.0, share), coarse * 1.16, bands);
-        }
-    } else if (bands > 0.0 && (high > 3000.0 || steep > 0.26)) {
+    if (bands > 0.0 && (high > 3000.0 || steep > 0.26)) {
         vec2 w = (p.xz + corner) * 100.0;
         float jitter = world_noise(w / 800.0, 41);
         float grit = world_noise(w / 130.0, 42);

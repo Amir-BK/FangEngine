@@ -1237,9 +1237,7 @@ impl FarBaker {
             let c0 = base_colour(&self.means, &w);
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {
-                // (the island with its own rivers and roads has the rest pixel by pixel, so an even tree line here: far.frag, mountain)
-                let jitter = if self.back.rivers { 0.5 } else { vnoise2(x / 800.0, y / 800.0, 41) };
-                c = mountain_banded(c, h, mount, jitter, 0.5, 0.5, &self.look, &far_snow_of(&seed));
+                c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look, &far_snow_of(&seed));
             }
             if seed.island > 0 {
                 if cd < worldgen::island::BEACH {
