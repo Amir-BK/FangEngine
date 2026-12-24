@@ -1,0 +1,253 @@
+//! The server's keeper: whoever knows the secret may ask how things stand and has a few words to change them, over the same line that the
+//! players have (wire's Keep and Kept; world/worldserver/console.html is a page for it). Without --keeper there is none.
+//!
+//! One line of words a message. The answer is lines, with tabs in them, and an empty one last:
+//!   status        a name and a value in each line
+//!   players       number, name, "here", "away" (its line is gone, the figure stands on), "comes" (looks for a spot) or "gone" (only remembered),
+//!                 metres east and south of the island's middle, minutes played, inputs that wait, address
+//!   log           seconds ago, and what happened: the last 60 things
+//!   say TEXT      everybody reads it
+//!   word WORD     the password from now on; none if WORD is left out. It is forgotten when the server ends
+//!   off NUMBER    that player is sent off, and may come in again
+//!   restart       the server ends in a second; what runs it (Docker) starts it again
+
+use crate::guest::Guest;
+use crate::island::{index_of, Island};
+use gate::digest::sha256;
+use std::fs;
+use std::str;
+use wire::tell::Tell;
+
+const NOTES_MOST: usize = 60;
+/// Steps from "restart" to the end, in which the players hear of it.
+const LAST_STEPS: u32 = 30;
+/// Why a player is let go (Tell::No): the keeper wants it.
+const SENT_OFF: u8 = 6;
+
+#[derive(Drop)]
+struct Note {
+    at: u64,
+    text: String,
+}
+
+#[derive(Drop)]
+pub struct Desk {
+    /// The server's name in a list of servers.
+    pub title: String,
+    /// The password. Large and small letters are the same, since the launcher's font has only large ones.
+    pub word: String,
+    /// The SHA-256 of the keeper's secret in hexadecimal digits, empty if nobody keeps this server.
+    pub secret: String,
+    /// Steps since the start, and what the steps of the last minute took, in microseconds.
+    pub steps: u64,
+    pub mean: u64,
+    pub worst: u64,
+    /// Steps until the end, 0 if none is planned.
+    pub last: u32,
+    notes: Vec<Note>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::new();
+    for &b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+/// The beginning of a text, as much as a line may have.
+fn short(text: &str) -> Vec<u8>
+    ensures { length result ≤ 250 }
+{
+    let bytes = text.as_bytes();
+    let n = if bytes.len() < 250 { bytes.len() } else { 250 };
+    let mut v: Vec<u8> = Vec::new();
+    v.extend_from_slice(&bytes[..n]);
+    v
+}
+
+impl Desk {
+    pub fn new(title: String, word: String, secret: String) -> Desk {
+        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, notes: Vec::new() }
+    }
+
+    /// Something happened that the keeper may want to know of. It is kept here only: names and addresses are not for a log file.
+    pub fn note(&mut self, text: String) {
+        if self.notes.len() >= NOTES_MOST {
+            let _ = self.notes.remove(0);
+        }
+        self.notes.push(Note { at: self.steps, text });
+    }
+
+    /// Whether this is the password, whatever its case and the spaces round it. Without one, anything is.
+    pub fn is_word(&self, said: &[u8]) -> bool {
+        if !self.asks() {
+            return true;
+        }
+        match str::from_utf8(said) {
+            Ok(text) => text.trim().eq_ignore_ascii_case(self.word.trim()),
+            Err(_) => false,
+        }
+    }
+
+    /// Whether a password is asked for.
+    pub fn asks(&self) -> bool {
+        self.word.trim().len() > 0
+    }
+
+    pub fn is_keeper(&self, secret: &[u8]) -> bool {
+        self.secret.len() == 64 && secret.len() <= 64 && hex(&sha256(secret)).eq_ignore_ascii_case(&self.secret)
+    }
+}
+
+/// The memory of this process in KB, 0 if Linux does not say.
+#[unconfined]
+fn memory() -> u64 {
+    let text = match fs::read_to_string("/proc/self/statm") {
+        Ok(t) => t,
+        Err(_) => return 0,
+    };
+    let rest = match text.as_str().split_once(' ') {
+        Some((_, rest)) => rest,
+        None => return 0,
+    };
+    let pages = match rest.split_once(' ') {
+        Some((pages, _)) => pages,
+        None => return 0,
+    };
+    match pages.parse::<u64>() {
+        Ok(n) => n.saturating_mul(4),
+        Err(_) => 0,
+    }
+}
+
+/// Tells the guest at `at` one line of an answer.
+fn line(guests: &mut Vec<Guest>, at: usize, text: &str) {
+    if at < guests.len() {
+        guests[at].tell(&Tell::Kept { line: short(text) });
+    }
+}
+
+/// Tells everybody who is in.
+fn everybody(guests: &mut Vec<Guest>, text: &str) {
+    let t = Tell::Notice { text: short(text) };
+    for g in guests.iter_mut() {
+        if g.who != 0 {
+            g.tell(&t);
+        }
+    }
+}
+
+fn name_of(name: &[u8]) -> String {
+    match str::from_utf8(name) {
+        Ok(t) => String::from(t),
+        Err(_) => String::from("?"),
+    }
+}
+
+/// The address of a player's line, or a dash.
+fn address_of(guests: &[Guest], who: u16) -> String {
+    for g in guests {
+        if g.who == who && g.line.from().len() > 0 {
+            return name_of(g.line.from());
+        }
+    }
+    String::from("-")
+}
+
+#[unconfined]
+fn players(guests: &mut Vec<Guest>, isle: &Island, at: usize) {
+    for p in isle.players.iter() {
+        let state = if !p.here {
+            "gone"
+        } else if !p.placed {
+            "comes"
+        } else if p.alone > 0 {
+            "away"
+        } else {
+            "here"
+        };
+        let [east, south] = p.feet.metres();
+        let from = address_of(guests, p.who);
+        line(guests, at, &format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", p.who, name_of(&p.name), state, east, south, p.minutes(), p.waits(), from));
+    }
+}
+
+#[unconfined]
+fn off(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, who: u16) -> bool {
+    let i = match index_of(&isle.players, who) {
+        Some(i) => i,
+        None => return false,
+    };
+    if who == 0 || i >= isle.players.len() || !isle.players[i].here {
+        return false;
+    }
+    isle.players[i].goes();
+    for g in guests.iter_mut() {
+        if g.who == who {
+            g.tell(&Tell::No { why: SENT_OFF });
+            g.who = 0;
+            g.leaves = true;
+        }
+    }
+    desk.note(format!("{} was sent off", name_of(&isle.players[i].name)));
+    true
+}
+
+/// The keeper, on the line at `at`, says `said`.
+#[unconfined]
+pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usize, said: &[u8], numbers: (u16, usize)) {
+    let text = match str::from_utf8(said) {
+        Ok(t) => t.trim(),
+        Err(_) => "",
+    };
+    let (verb, rest) = match text.split_once(' ') {
+        Some((v, r)) => (v, r.trim()),
+        None => (text, ""),
+    };
+    if verb == "status" {
+        let (protocol, most) = numbers;
+        line(guests, at, &format!("title\t{}", desk.title));
+        line(guests, at, &format!("protocol\t{}", protocol));
+        line(guests, at, &format!("world\t{:08x}", isle.stamp));
+        line(guests, at, &format!("up\t{}", desk.steps / 30));
+        line(guests, at, &format!("players\t{}", isle.count()));
+        line(guests, at, &format!("most\t{}", most));
+        line(guests, at, &format!("known\t{}", isle.players.len()));
+        let lines = guests.len();
+        line(guests, at, &format!("lines\t{}", lines));
+        line(guests, at, &format!("chunks\t{}", isle.chunks()));
+        line(guests, at, &format!("mean\t{}", desk.mean));
+        line(guests, at, &format!("worst\t{}", desk.worst));
+        line(guests, at, &format!("memory\t{}", memory()));
+        line(guests, at, &format!("word\t{}", desk.word));
+    } else if verb == "players" {
+        players(guests, isle, at);
+    } else if verb == "log" {
+        for n in desk.notes.iter() {
+            line(guests, at, &format!("{}\t{}", desk.steps.saturating_sub(n.at) / 30, n.text));
+        }
+    } else if verb == "say" && rest.len() > 0 {
+        everybody(guests, rest);
+        desk.note(format!("said: {}", rest));
+        line(guests, at, "said");
+    } else if verb == "word" && rest.len() <= 32 {
+        desk.word = String::from(rest);
+        desk.note(String::from(if rest.len() > 0 { "the password was changed" } else { "no password is asked for any more" }));
+        line(guests, at, "changed");
+    } else if verb == "off" {
+        let gone = match rest.parse::<u16>() {
+            Ok(who) => off(desk, guests, isle, who),
+            Err(_) => false,
+        };
+        line(guests, at, if gone { "sent off" } else { "no such player is here" });
+    } else if verb == "restart" {
+        everybody(guests, "The server starts again. Your game will find it by itself.");
+        desk.note(String::from("starts again"));
+        desk.last = LAST_STEPS;
+        line(guests, at, "starts again");
+    } else {
+        line(guests, at, "status, players, log, say TEXT, word WORD, off NUMBER, restart");
+    }
+    line(guests, at, "");
+}

@@ -20,6 +20,8 @@ pub struct Guest {
     pub who: u16,
     /// Steps that have gone by before it was let in.
     pub waited: u32,
+    /// It has shown the keeper's secret (keeper.rt).
+    pub keeps: bool,
     pub leaves: bool,
 }
 
@@ -32,7 +34,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, waited: 0, leaves: false }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, waited: 0, keeps: false, leaves: false }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.

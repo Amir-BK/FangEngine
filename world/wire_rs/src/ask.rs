@@ -10,24 +10,37 @@ pub const KEY: u8 = 16;
 pub const NAME_MOST: u8 = 24;
 /// The longest invite word, in bytes.
 pub const WORD_MOST: u8 = 32;
+/// What one wears: a byte for each of Outfit's fields in worldlib's people.rs, in their order. Room for more of them.
+pub const LOOKS_MOST: u8 = 16;
+/// The keeper's secret, and the longest line it may say with it, in bytes.
+pub const SECRET_MOST: u8 = 64;
+pub const LINE_MOST: u8 = 250;
 
 pub enum Ask {
     /// The first message. `key` is the player's secret of KEY bytes, or empty for a new player.
-    Hello { protocol: u16, world: u32, key: Vec<u8>, name: Vec<u8>, word: Vec<u8> },
+    Hello { protocol: u16, world: u32, key: Vec<u8>, name: Vec<u8>, word: Vec<u8>, looks: Vec<u8> },
     /// One step's input. `ahead` and `aside` are 128 for nothing, 255 for all of it; `yaw` is 65536ths of a turn.
     Step { seq: u32, ahead: u8, aside: u8, held: u16, yaw: u16, pitch: u16 },
+    /// One has changed one's clothes.
+    Looks { looks: Vec<u8> },
+    /// Who is there, and may I come in? Asked before any Hello, by a list of servers. This message and its answer stay as they are in every
+    /// version, so that a game can tell that a server is of another one.
+    Who,
+    /// The server's keeper says something: a line of words, with the secret in every one.
+    Keep { secret: Vec<u8>, line: Vec<u8> },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     match ask {
-        Ask::Hello { protocol, world, key, name, word } => {
+        Ask::Hello { protocol, world, key, name, word, looks } => {
             out.push(1);
             put_u16(&mut out, *protocol);
             put_u32(&mut out, *world);
             put_text(&mut out, key);
             put_text(&mut out, name);
             put_text(&mut out, word);
+            put_text(&mut out, looks);
         }
         Ask::Step { seq, ahead, aside, held, yaw, pitch } => {
             out.push(2);
@@ -38,6 +51,16 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_u16(&mut out, *yaw);
             put_u16(&mut out, *pitch);
         }
+        Ask::Looks { looks } => {
+            out.push(3);
+            put_text(&mut out, looks);
+        }
+        Ask::Who => out.push(4),
+        Ask::Keep { secret, line } => {
+            out.push(5);
+            put_text(&mut out, secret);
+            put_text(&mut out, line);
+        }
     }
     out
 }
@@ -47,8 +70,9 @@ fn hello(mut r: Rest) -> Option<Ask> {
     let world = r.u32()?;
     let key = r.text(KEY)?;
     let name = r.text(NAME_MOST)?;
-    let word = r.last_text(WORD_MOST)?;
-    Some(Ask::Hello { protocol, world, key, name, word })
+    let word = r.text(WORD_MOST)?;
+    let looks = r.last_text(LOOKS_MOST)?;
+    Some(Ask::Hello { protocol, world, key, name, word, looks })
 }
 
 fn step(mut r: Rest) -> Option<Ask> {
@@ -61,12 +85,21 @@ fn step(mut r: Rest) -> Option<Ask> {
     Some(Ask::Step { seq, ahead, aside, held, yaw, pitch })
 }
 
+fn keep(mut r: Rest) -> Option<Ask> {
+    let secret = r.text(SECRET_MOST)?;
+    let line = r.last_text(LINE_MOST)?;
+    Some(Ask::Keep { secret, line })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Ask> {
     let mut r = Rest::of(bytes);
     match r.u8()? {
         1 => return hello(r),
         2 => return step(r),
+        3 => return Some(Ask::Looks { looks: r.last_text(LOOKS_MOST)? }),
+        4 => return if r.done() { Some(Ask::Who) } else { None },
+        5 => return keep(r),
         _ => return None,
     }
 }

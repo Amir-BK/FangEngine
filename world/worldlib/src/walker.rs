@@ -119,6 +119,12 @@ impl Feet {
         f32::from_bits(self.yaw)
     }
 
+    // Metres east and south of the map's middle, for people to read.
+    pub fn metres(&self) -> [i32; 2] {
+        let p = self.place();
+        [(p[0] * 0.03).floor() as i32, (p[1] * 0.03).floor() as i32]
+    }
+
     pub fn chunk(&self) -> [i32; 2] {
         let p = self.place();
         [(p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32]

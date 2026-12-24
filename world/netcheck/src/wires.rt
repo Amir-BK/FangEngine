@@ -56,11 +56,22 @@ impl Dice {
     fn ask(&mut self) -> Ask
         ensures { specs.ask_short result }
     {
-        if self.below(3) == 0 {
+        let kind = self.below(8);
+        if kind == 0 {
+            return Ask::Looks { looks: self.bytes(16) };
+        }
+        if kind == 1 {
+            return Ask::Who;
+        }
+        if kind == 2 {
+            let (secret, line) = (self.bytes(64), self.bytes(250));
+            return Ask::Keep { secret, line };
+        }
+        if kind < 5 {
             let (protocol, world, key) = (self.u16(), self.u32(), self.bytes(16));
             let name = self.bytes(24);
-            let word = self.bytes(32);
-            return Ask::Hello { protocol, world, key, name, word };
+            let (word, looks) = (self.bytes(32), self.bytes(16));
+            return Ask::Hello { protocol, world, key, name, word, looks };
         }
         let (seq, ahead, aside, held, yaw, pitch) = (self.u32(), self.u8(), self.u8(), self.u16(), self.u16(), self.u16());
         Ask::Step { seq, ahead, aside, held, yaw, pitch }
@@ -87,7 +98,7 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(6) {
+        match self.below(9) {
             0 => {
                 let (who, step, key, seed) = (self.u16(), self.u32(), self.bytes(16), self.bytes(32));
                 let (island, options) = (self.u32(), self.u16());
@@ -95,10 +106,17 @@ impl Dice {
             }
             1 => return Tell::No { why: self.u8() },
             2 => {
-                let (who, name) = (self.u16(), self.bytes(24));
-                return Tell::Came { who, name };
+                let (who, name, looks) = (self.u16(), self.bytes(24), self.bytes(16));
+                return Tell::Came { who, name, looks };
             }
             3 => return Tell::Left { who: self.u16() },
+            4 => {
+                let (protocol, world, players, most) = (self.u16(), self.u32(), self.u8(), self.u8());
+                let (options, title) = (self.u16(), self.bytes(32));
+                return Tell::Here { protocol, world, players, most, options, title };
+            }
+            5 => return Tell::Notice { text: self.bytes(250) },
+            6 => return Tell::Kept { line: self.bytes(250) },
             _ => {
                 let (step, answered, waiting) = (self.u32(), self.u32(), self.u8());
                 let (x, y, z, road, depth) = (self.next(), self.next(), self.next(), self.next(), self.next());
@@ -194,7 +212,7 @@ pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
         let mut junk = d.bytes(40);
         // (half of them begin as a message would)
         if junk.len() > 0 && i % 2 == 0 {
-            junk[0] = 1 + junk[0] % 5;
+            junk[0] = 1 + junk[0] % 8;
         }
         spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
         i += 1;

@@ -9,6 +9,7 @@ use fangvk::mesh::VERTEX_BYTES;
 use netplay::line::Line;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
+use worldlib::company::Fellow;
 use worldlib::game::Game;
 use worldlib::people::Outfit;
 
@@ -24,6 +25,7 @@ pub const SERVER_MOST: usize = 120;
 const DRAWN: f64 = 14000.0; // game units (420 m): a figure farther off is a pixel or two
 const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
+const NOTICE_SECONDS: f32 = 10.0;
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
 
@@ -156,7 +158,21 @@ impl Wishes {
     fn player(&mut self) -> Player {
         let name = if self.name.trim().is_empty() { "Survivor".to_string() } else { self.name.trim().to_string() };
         let k = self.here();
-        Player { name: name, word: k.word.clone(), key: k.key.clone() }
+        Player { name: name, word: k.word.clone(), key: k.key.clone(), looks: Vec::new() } // (what it wears is the game's to say, before the line opens)
+    }
+}
+
+// What somebody wears; if it is not said, something that follows from the name, so that everybody sees the same.
+fn worn(f: &Fellow) -> Outfit {
+    match Outfit::from_bytes(&f.looks) {
+        Some(o) => o,
+        None => {
+            let mut seed: u32 = 2166136261;
+            for c in f.name.bytes() {
+                seed = (seed ^ (c as u32)).wrapping_mul(16777619);
+            }
+            Outfit::random(seed)
+        }
     }
 }
 
@@ -174,6 +190,7 @@ pub struct Online {
     since: f32, // seconds on the island
     log: f32,   // FANG_ONLINE_LOG=n: how things stand, n times a second, for the checks
     logged: f32, // seconds since it was
+    notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
 }
 
 impl Online {
@@ -182,13 +199,26 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0 }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, notice: None }
     }
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
     pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
+        self.session.wear(&game.ch.outfit.to_bytes());
         if let Some(led) = game.led.as_mut() {
             self.line.hear(&mut self.session, led, &mut game.world, &mut game.ch, dt);
+        }
+        for text in self.session.notices.drain(..) {
+            if self.log > 0.0 {
+                eprintln!("worldvk: online: notice {}", text);
+            }
+            self.notice = Some((text, NOTICE_SECONDS));
+        }
+        if let Some((_, left)) = self.notice.as_mut() {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.notice = None;
+            }
         }
         if self.session.new_key {
             self.session.new_key = false;
@@ -217,17 +247,19 @@ impl Online {
                 Some(k) => k,
                 None => {
                     let mut ch = Character::new();
-                    let mut seed: u32 = 2166136261; // what one wears follows from the name: everybody sees the same
-                    for c in company.list[i].name.bytes() {
-                        seed = (seed ^ (c as u32)).wrapping_mul(16777619);
-                    }
-                    ch.set_outfit(Outfit::random(seed));
                     ch.set_rich(true);
                     self.bodies.push(Body { who: who, ch: ch, seen: false, far: 0.0 });
                     self.bodies.len() - 1
                 }
             };
             let b = &mut self.bodies[at];
+            let wears = worn(&company.list[i]);
+            if b.ch.outfit != wears {
+                b.ch.set_outfit(wears);
+                if self.log > 0.0 {
+                    eprintln!("worldvk: online: {} wears {}", company.list[i].name, wears.summary());
+                }
+            }
             b.seen = shown.is_some();
             if let Some(s) = shown {
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
@@ -317,6 +349,9 @@ impl Online {
                     gpu.hud_label(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
                 }
             }
+        }
+        if let Some((text, left)) = &self.notice {
+            screen::banner(gpu, 0.2 * (h as f32), 16.0 * u, if *left < 1.0 { GREY } else { WHITE }, text);
         }
         let middle = 0.5 * (h as f32) - 40.0 * u;
         let (large, less) = match self.session.stage {

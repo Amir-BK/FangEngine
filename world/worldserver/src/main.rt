@@ -1,9 +1,11 @@
 //! worldserver - the multiplayer server of Fang Survival (docs/design/multiplayer.md). So far players walk about on one island: it lets
 //! them in, finds them a spot, takes the steps of their figures, and tells everybody who is near where the others are.
 //!
-//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--steps N]
+//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--keeper HASH] [--steps N]
 //!     --listen  127.0.0.1:3020 if not given
-//!     --word    the invite word that a client has to know
+//!     --word    the password that a player has to know, whatever its case; none if not given
+//!     --title   the server's name in a list of servers
+//!     --keeper  the SHA-256, in hexadecimal digits, of the secret that opens the management console (keeper.rt); no console if not given
 //!     --steps   ends after so many steps (30 a second), for the checks
 //!
 //! One thread, one loop, always the same length of step; a late step is caught up, at most five.
@@ -13,11 +15,13 @@
 mod dice;
 mod guest;
 mod island;
+mod keeper;
 
 use dice::Dice;
 use gate::digest::sha256;
 use guest::Guest;
 use island::{index_of, Asked, Island, Player};
+use keeper::Desk;
 use std::env;
 use std::io;
 use std::net::TcpListener;
@@ -30,7 +34,7 @@ use wire::tell::{Other, Own, Tell};
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 2;
+const PROTOCOL: u16 = 3;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -59,12 +63,14 @@ const ELSEWHERE: u8 = 5;
 struct Options {
     listen: String,
     word: String,
+    title: String,
+    keeper: String,
     steps: u64,
 }
 
 #[unconfined]
 fn options() -> Option<Options> {
-    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), steps: 0 };
+    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), title: String::from("Fang Survival"), keeper: String::new(), steps: 0 };
     let mut args = env::args();
     let _ = args.next();
     while let Some(name) = args.next() {
@@ -73,6 +79,10 @@ fn options() -> Option<Options> {
             o.listen = value;
         } else if name == "--word" {
             o.word = value;
+        } else if name == "--title" && value.len() <= 32 {
+            o.title = value;
+        } else if name == "--keeper" && value.len() == 64 {
+            o.keeper = value;
         } else if name == "--steps" {
             o.steps = value.parse::<u64>().ok()?;
         } else {
@@ -111,15 +121,19 @@ fn is_name(name: &[u8]) -> bool {
     }
 }
 
-/// The news that somebody is here. (No name is longer than wire's 24 bytes; one that were would be left out.)
-fn came(who: u16, name: &[u8]) -> Tell
+/// The news that somebody is here, or wears something else. (Nothing is longer than wire has it; what were would be left out.)
+fn came(who: u16, name: &[u8], looks: &[u8]) -> Tell
     ensures { specs.tell_short result }
 {
     let mut n: Vec<u8> = Vec::new();
     if name.len() <= 24 {
         n.extend_from_slice(name);
     }
-    Tell::Came { who, name: n }
+    let mut l: Vec<u8> = Vec::new();
+    if looks.len() <= 16 {
+        l.extend_from_slice(looks);
+    }
+    Tell::Came { who, name: n, looks: l }
 }
 
 /// Tells all guests who are in, but for the player of number `but`.
@@ -131,6 +145,32 @@ fn news(guests: &mut Vec<Guest>, but: u16, t: &Tell)
             g.tell(t);
         }
     }
+}
+
+/// The answer to Who: what a list of servers shows.
+fn sign(isle: &Island, desk: &Desk) -> Tell
+    ensures { specs.tell_short result }
+{
+    let mut title: Vec<u8> = Vec::new();
+    if desk.title.len() <= 32 {
+        title.extend_from_slice(desk.title.as_bytes());
+    }
+    let n = isle.count();
+    let players = if n < 255 { n as u8 } else { 255 };
+    Tell::Here { protocol: PROTOCOL, world: isle.stamp, players, most: PLAYERS_MOST as u8, options: if desk.asks() { 1 } else { 0 }, title }
+}
+
+/// A text of a message, for the keeper's notes.
+fn text_of(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(t) => String::from(t),
+        Err(_) => String::from("?"),
+    }
+}
+
+/// The address that the line at `at` comes from.
+fn address(guests: &[Guest], at: usize) -> String {
+    if at < guests.len() && guests[at].line.from().len() > 0 { text_of(guests[at].line.from()) } else { String::from("here") }
 }
 
 /// The player whose key has this hash.
@@ -147,10 +187,10 @@ fn known(players: &[Player], hash: &[u8]) -> Option<usize> {
 
 /// What a guest says first. True if it is let in.
 #[unconfined]
-fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &[u8], step: u32) -> bool {
-    let (protocol, world, key, name, said) = match a {
-        Ask::Hello { protocol, world, key, name, word } => (*protocol, *world, key, name, word),
-        Ask::Step { .. } => return false,
+fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &mut Desk, step: u32) -> bool {
+    let (protocol, world, key, name, said, looks) = match a {
+        Ask::Hello { protocol, world, key, name, word, looks } => (*protocol, *world, key, name, word, looks),
+        _ => return false,
     };
     // whoever has no key gets one; the server keeps no more of it than its hash
     let given = if key.len() == 16 { Vec::new() } else { new_key() };
@@ -166,7 +206,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &
     }
     let why = if protocol != PROTOCOL || world != isle.stamp {
         NO_VERSION
-    } else if said.as_slice() != word {
+    } else if !desk.is_word(said) {
         NO_WORD
     } else if !is_name(name) {
         NO_NAME
@@ -182,6 +222,8 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &
     }
     if why != 0 || who == 0 || given.len() > 16 || seed.len() > 32 {
         guests[at].tell(&Tell::No { why });
+        let from = address(guests, at);
+        desk.note(format!("{} from {} was not let in ({})", if is_name(name) { text_of(name) } else { String::from("?") }, from, why));
         return false;
     }
     // the newest line has the player: the one before it is let go
@@ -197,9 +239,10 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &
             if i < isle.players.len() {
                 isle.players[i].joins();
                 isle.players[i].name = name.clone();
+                isle.players[i].looks = looks.clone();
             }
         }
-        None => isle.add(Player::new(who, hash, name.clone())),
+        None => isle.add(Player::new(who, hash, name.clone(), looks.clone())),
     }
     if at >= guests.len() {
         return false;
@@ -207,12 +250,13 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &
     guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: 0 });
     for p in isle.players.iter() {
         if p.here && p.who != who && at < guests.len() {
-            guests[at].tell(&came(p.who, &p.name));
+            guests[at].tell(&came(p.who, &p.name, &p.looks));
         }
     }
-    if !was_here {
-        news(guests, who, &came(who, name));
-    }
+    // (one that was still standing here may have changed)
+    news(guests, who, &came(who, name, looks));
+    let from = address(guests, at);
+    desk.note(format!("{} joined from {}", text_of(name), from));
     if at < guests.len() {
         guests[at].who = who;
     }
@@ -221,7 +265,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, word: &
 
 /// Everything that the guest at `at` has sent. False: hang up.
 #[unconfined]
-fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, word: &[u8], step: u32) -> bool {
+fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk, step: u32) -> bool {
     if at >= guests.len() || !guests[at].hear() {
         return false;
     }
@@ -236,13 +280,33 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, word: &[u8], st
         };
         let a = match ask::read(&bytes) {
             Some(a) => a,
-            None => return false,
+            None => {
+                // most likely a game of another version
+                if at < guests.len() && guests[at].who == 0 {
+                    guests[at].tell(&Tell::No { why: NO_VERSION });
+                }
+                return false;
+            }
         };
         if at >= guests.len() {
             return false;
         }
+        if let Ask::Who = &a {
+            guests[at].tell(&sign(isle, desk));
+            continue;
+        }
+        if let Ask::Keep { secret, line } = &a {
+            if !desk.is_keeper(secret) {
+                let from = address(guests, at);
+                desk.note(format!("somebody from {} tried the console without its secret", from));
+                return false;
+            }
+            guests[at].keeps = true;
+            keeper::keep(desk, guests, isle, at, line, (PROTOCOL, PLAYERS_MOST));
+            continue;
+        }
         if guests[at].who == 0 {
-            if !hello(guests, isle, at, &a, word, step) {
+            if !hello(guests, isle, at, &a, desk, step) {
                 return false;
             }
             continue;
@@ -255,8 +319,16 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, word: &[u8], st
                     }
                 }
             }
+            Ask::Looks { looks } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].looks = looks;
+                        isle.players[i].restyled = true;
+                    }
+                }
+            }
             // nobody says hello twice
-            Ask::Hello { .. } => return false,
+            _ => return false,
         }
     }
 }
@@ -312,7 +384,7 @@ fn lines_from(guests: &[Guest], from: &[u8]) -> usize {
 }
 
 #[unconfined]
-fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, dice: &mut Dice, word: &[u8], step: u32) {
+fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, dice: &mut Dice, desk: &mut Desk, step: u32) {
     let mut new = 0;
     while new < 16 && guests.len() < LINES_MOST {
         match listener.accept() {
@@ -328,12 +400,12 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
     let mut at = 0;
     while at < guests.len() {
         let was_open = guests[at].line.is_open();
-        let mut stays = listen(guests, isle, at, word, step);
+        let mut stays = listen(guests, isle, at, desk, step);
         if at < guests.len() {
             if !was_open && guests[at].line.is_open() && lines_from(guests, guests[at].line.from()) > LINES_AN_ADDRESS {
                 stays = false;
             }
-            if guests[at].who == 0 {
+            if guests[at].who == 0 && !guests[at].keeps {
                 if guests[at].waited >= HELLO_WITHIN {
                     stays = false;
                 } else {
@@ -349,6 +421,17 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
     let gone = isle.step(dice);
     for &who in gone.iter() {
         news(guests, who, &Tell::Left { who });
+    }
+    // new clothes, once a second: a client that changes them all the time makes no more news than that
+    if step % 30 == 0 {
+        for p in isle.players.iter_mut() {
+            if p.restyled {
+                p.restyled = false;
+                if p.here {
+                    news(guests, p.who, &came(p.who, &p.name, &p.looks));
+                }
+            }
+        }
     }
     if step % 2 == 0 {
         report(guests, isle, step);
@@ -370,6 +453,8 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
             if let Some(i) = index_of(&isle.players, line.who) {
                 if i < isle.players.len() {
                     isle.players[i].alone = 1;
+                    let name = text_of(&isle.players[i].name);
+                    desk.note(format!("{} left", name));
                 }
             }
         }
@@ -381,7 +466,7 @@ fn main() -> io::Result<()> {
     let o = match options() {
         Some(o) => o,
         None => {
-            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--steps N]");
+            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--keeper HASH] [--steps N]");
             process::exit(2);
         }
     };
@@ -393,6 +478,7 @@ fn main() -> io::Result<()> {
     let _ = getrandom(&mut bytes, 0);
     let mut dice = Dice::new(u64::from_le_bytes(bytes));
     println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.stamp, from.elapsed().as_millis(), o.listen);
+    let mut desk = Desk::new(o.title, o.word, o.keeper);
     let mut guests: Vec<Guest> = Vec::new();
     let mut step: u32 = 0;
     let mut done: u64 = 0;
@@ -401,14 +487,24 @@ fn main() -> io::Result<()> {
     let mut due = Instant::now();
     loop {
         let start = Instant::now();
-        one_step(&listener, &mut guests, &mut isle, &mut dice, o.word.as_bytes(), step);
+        one_step(&listener, &mut guests, &mut isle, &mut dice, &mut desk, step);
         step = step.wrapping_add(1);
         done = done.wrapping_add(1);
+        desk.steps = done;
+        if desk.last > 0 {
+            desk.last -= 1;
+            if desk.last == 0 {
+                println!("worldserver: ends, its keeper wants it to start again");
+                return Ok(());
+            }
+        }
         let took = (start.elapsed().as_micros() % 1000000000) as u64;
         worst = worst.max(took);
         spent = spent.saturating_add(took);
         if done % 1800 == 0 {
             println!("step {}: {} lines, {} players, {} chunks, mean {} us, worst {} us", done, guests.len(), isle.count(), isle.chunks(), spent / 1800, worst);
+            desk.mean = spent / 1800;
+            desk.worst = worst;
             worst = 0;
             spent = 0;
         }

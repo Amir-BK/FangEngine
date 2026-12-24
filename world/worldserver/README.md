@@ -36,16 +36,22 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 2), world u32 (the stamp of the client's own world), key (0 or 16 bytes), name (up to 24), invite word (up to 32) |
+| 1 hello | protocol u16 (now 3), world u32 (the stamp of the client's own world), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
+| 3 looks | looks: one has changed one's clothes |
+| 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
+| 5 keep | the keeper's secret (up to 64), a line of words (up to 250): the management console, `src/keeper.rt` has the words |
 
 | From the server | |
 |---|---|
 | 1 welcome | your number u16, step u32, a new key (or empty), seed (up to 32), island's radius u32, options u16 |
-| 2 no | why u8: 1 version or world, 2 word, 3 name, 4 no room, 5 your key has come on another line |
-| 3 came | number u16, name |
+| 2 no | why u8: 1 version or world (also when the first message is none), 2 password, 3 name, 4 no room, 5 your key has come on another line, 6 the keeper sent you off |
+| 3 came | number u16, name, looks. Again when somebody has changed clothes, once a second at most |
 | 4 left | number u16 |
 | 5 now | step u32, last input used u32, inputs that wait u8, own figure, count u8 (up to 63), that many others |
+| 6 here | protocol u16, world u32, players u8, the most there can be u8, options u16 (1: a password is asked for), the server's name (up to 32) |
+| 7 notice | text (up to 250) from the keeper, for everybody to read |
+| 8 kept | a line of the answer to 5; the last one is empty |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.

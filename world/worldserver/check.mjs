@@ -5,18 +5,22 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
-const PROTOCOL = 2, WORLD = parseInt(process.argv[5], 16);
+const PROTOCOL = 3, WORLD = parseInt(process.argv[5], 16);
+const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;
 const check = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) failed++; };
 
 // ---- messages, written by hand from docs/design/multiplayer.md's layout, so that a mistake in both ends of `wire` shows
 const text = s => { const b = Buffer.isBuffer(s) ? s : Buffer.from(s, 'utf8'); return Buffer.concat([Buffer.from([b.length]), b]); };
-function hello({ protocol = PROTOCOL, world = WORLD, key = '', name = 'Ann', word = WORD } = {}) {
+function hello({ protocol = PROTOCOL, world = WORLD, key = '', name = 'Ann', word = WORD, looks = '' } = {}) {
   const head = Buffer.alloc(7);
   head[0] = 1; head.writeUInt16LE(protocol, 1); head.writeUInt32LE(world, 3);
-  return Buffer.concat([head, text(key), text(name), text(word)]);
+  return Buffer.concat([head, text(key), text(name), text(word), text(looks)]);
 }
+const looksOf = (...n) => Buffer.concat([Buffer.from([3]), text(Buffer.from(n))]);
+const WHO = Buffer.from([4]);
+const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 function step(seq) {
   const b = Buffer.alloc(13);
   b[0] = 2; b.writeUInt32LE(seq >>> 0, 1); b[5] = 128; b[6] = 128;
@@ -29,9 +33,12 @@ function read(b) {
   let m;
   if (b[0] === 1) m = { is: 'welcome', who: u16(), step: u32(), key: Buffer.from(str()), seed: str().toString(), island: u32(), options: u16() };
   else if (b[0] === 2) m = { is: 'no', why: u8() };
-  else if (b[0] === 3) m = { is: 'came', who: u16(), name: str().toString() };
+  else if (b[0] === 3) m = { is: 'came', who: u16(), name: str().toString(), looks: [...str()] };
   else if (b[0] === 4) m = { is: 'left', who: u16() };
   else if (b[0] === 5) { m = { is: 'now', step: u32(), answered: u32(), waiting: u8() }; i += 58; m.others = u8(); i += 20 * m.others; }
+  else if (b[0] === 6) m = { is: 'here', protocol: u16(), world: u32(), players: u8(), most: u8(), options: u16(), title: str().toString() };
+  else if (b[0] === 7) m = { is: 'notice', text: str().toString() };
+  else if (b[0] === 8) m = { is: 'kept', line: str().toString() };
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
@@ -109,16 +116,101 @@ const b = client(hello({ name: 'Bö ✓', key: randomBytes(16) }));
 const wb = await b.until(c => c.last('welcome'));
 check(wb && wb.key.length === 0 && wb.who !== wa.who, 'one that has a key gets none, and another number');
 check(await a.until(c => c.last('came')?.name === 'Bö ✓') && await b.until(c => c.last('came')?.name === 'Ann'), 'both hear of each other by name');
-for (const [why, what, h] of [[1, 'another protocol', { protocol: 1 }], [1, 'another world', { world: 99 }], [2, 'a wrong word', { word: 'x' }], [2, 'no word', { word: '' }],
+for (const [why, what, h] of [[1, 'another protocol', { protocol: 1 }], [1, 'another world', { world: 99 }], [2, 'a wrong word', { word: 'x' }], [2, 'no word', { word: '' }], [2, 'a part of the word', { word: WORD.slice(1) }],
   [3, 'a name of spaces', { name: '  ' }], [3, 'a name with a control character', { name: 'a\u0007b' }], [3, 'a name that is no text', { name: Buffer.from([0xff, 0xfe]) }]]) {
   const c = client(hello(h));
   await c.until(x => x.closed);
   check(c.closed && c.last('no')?.why === why && !c.last('welcome'), `${what} is told no, reason ${why}, and let go`);
 }
-for (const [what, first] of [['a step before the hello', step(1)], ['a name of 25 bytes', hello({ name: 'x'.repeat(25) })], ['a byte too many', Buffer.concat([hello(), Buffer.from([0])])], ['an empty message', Buffer.alloc(0)]]) {
+for (const [what, first] of [['a step before the hello', step(1)], ['new clothes before the hello', looksOf(1, 2)]]) {
   const c = client(first);
   await c.until(x => x.closed);
   check(c.closed && c.got.length === 0, `${what}: let go without a word`);
+}
+for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25) })], ['a byte too many', Buffer.concat([hello(), Buffer.from([0])])], ['an empty message', Buffer.alloc(0)],
+  ['a hello of protocol 2, which had no looks', hello({ protocol: 2 }).subarray(0, -1)]]) {
+  const c = client(first);
+  await c.until(x => x.closed);
+  check(c.closed && c.got.length === 1 && c.last('no')?.why === 1, `${what}: told that it is of another version, and let go`);
+}
+{
+  const c = client(hello({ name: 'Loud', word: `  ${WORD.toUpperCase()} ` }));
+  check(await c.until(x => x.last('welcome')), 'the password in large letters and with spaces round it is the password');
+  c.ws.close();
+}
+
+// ---- what a list of servers asks, and clothes
+{
+  const c = client(WHO);
+  const s = await c.until(x => x.last('here'));
+  check(s && s.protocol === PROTOCOL && s.world === WORLD && s.most === 32 && s.players >= 2 && s.options === 1 && s.title === 'Check', `who is there: ${s?.players} of ${s?.most} on "${s?.title}", and a password is asked for`);
+  c.ws.send(WHO);
+  check(await c.until(x => x.all('here').length === 2) && !c.closed, 'and again on the same line');
+  check(await c.until(x => x.closed, 12000) && !a.closed, 'which is let go after ten seconds all the same');
+}
+{
+  const c = client(hello({ name: 'Dressed', looks: Buffer.from([1, 2, 3, 0, 1, 2, 3, 1]) }));
+  await c.until(x => x.last('welcome'));
+  const worn = name => a.all('came').filter(m => m.name === name).map(m => m.looks.join());
+  check(await a.until(() => worn('Dressed').at(-1) === '1,2,3,0,1,2,3,1'), 'what somebody wears is told with the name');
+  const n = worn('Dressed').length;
+  for (let i = 0; i < 40; i++) { c.ws.send(looksOf(i, 0, 0, 0, 0, 0, 0, 0)); await wait(25); }
+  await wait(1200);
+  const more = worn('Dressed').slice(n);
+  check(more.at(-1) === '39,0,0,0,0,0,0,0' && more.length <= 3, `new clothes are told, and not more than once a second (${more.length} times for 40 changes in a second)`);
+  const late = client(hello({ name: 'Late one' }));
+  check(await late.until(x => x.all('came').some(m => m.name === 'Dressed' && m.looks[0] === 39)), 'and to one who comes later');
+  late.ws.close(); c.ws.close();
+}
+
+// ---- the keeper
+const answer = async (c, line, secret) => {
+  const n = c.all('kept').length;
+  c.ws.send(keep(line, secret));
+  if (!await c.until(x => x.closed || x.all('kept').slice(n).at(-1)?.line === '')) return null;
+  return c.all('kept').slice(n, -1).map(m => m.line);
+};
+{
+  for (const [what, secret] of [['a wrong secret', 'guess'], ['no secret', ''], ['the password', WORD], ['a secret of 64 bytes', 'x'.repeat(64)]]) {
+    const c = client(keep('status', secret));
+    await c.until(x => x.closed);
+    check(c.closed && c.got.length === 0, `the console with ${what}: let go without a word`);
+  }
+  const sly = client(hello({ name: 'Sly' }));
+  await sly.until(x => x.last('now'), 10000);
+  sly.ws.send(keep('off 1', 'guess'));
+  check(await sly.until(x => x.closed) && !a.closed, 'a player who tries the console is let go');
+  const k = client();
+  await k.until(x => x.ws.readyState === 1);
+  const status = Object.fromEntries((await answer(k, 'status')).map(l => l.split('\t')));
+  check(status.title === 'Check' && +status.players >= 1 && +status.most === 32 && status.word === WORD && +status.memory > 10000 && status.world === WORLD.toString(16).padStart(8, '0'), `status: ${status.players} players, ${status.memory} KB`);
+  const row = async name => (await answer(k, 'players')).map(l => l.split('\t')).find(p => p[1] === name);
+  const mine = await row('Ann');
+  check(mine && +mine[0] === wa.who && mine[2] === 'here' && Math.hypot(+mine[3], +mine[4]) < 10500 && mine.length === 8, `players: ${mine?.join(' ')}`);
+  await answer(k, 'say Hello, all ✓');
+  check(await a.until(x => x.last('notice')?.text === 'Hello, all ✓') && await b.until(x => x.last('notice')), 'what the keeper says comes to everybody');
+  const c = client(hello({ name: 'Rude' }));
+  const w = await c.until(x => x.last('welcome'));
+  await c.until(x => x.last('now'), 10000);
+  check((await answer(k, `off ${w.who}`))[0] === 'sent off' && await c.until(x => x.closed) && c.last('no')?.why === 6, 'a player who is sent off is told so');
+  check(await a.until(x => x.all('left').some(m => m.who === w.who), 1000), 'and is gone from the island at once');
+  check((await answer(k, 'off 60000'))[0] === 'no such player is here' && (await answer(k, 'off x'))[0] === 'no such player is here', 'nobody is sent off for a number that is none');
+  await answer(k, 'word  Other One ');
+  const old = client(hello()), now = client(hello({ name: 'Newer', word: 'other one' }));
+  check(await old.until(x => x.last('no')?.why === 2) && await now.until(x => x.last('welcome')), 'a changed password is asked for at once');
+  await answer(k, 'word');
+  const free = client(hello({ name: 'Free', word: 'whatever' })), who = client(WHO);
+  check((await who.until(x => x.last('here')))?.options === 0, 'without a password the list says so');
+  await free.until(x => x.closed || x.last('welcome'));
+  check(free.last('welcome'), 'and any word is let in');
+  await answer(k, `word ${WORD}`);
+  for (const x of [now, free, who]) x.ws.close();
+  const log = await answer(k, 'log');
+  check(['Rude was sent off', 'tried the console', 'the password was changed', 'Ann joined'].every(t => log.some(l => l.includes(t))), `the log has it (${log.length} lines)`);
+  check((await answer(k, 'dance'))[0].startsWith('status, players'), 'an unknown word is answered with those there are');
+  await wait(10500);
+  check(!k.closed && (await answer(k, 'status')).length > 5, 'the keeper may stay longer than ten seconds without a player');
+  k.ws.close();
 }
 
 // ---- time and answers

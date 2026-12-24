@@ -113,7 +113,7 @@ impl Client {
     fn new(url: &str, name: &str, word: &str, key: Vec<u8>, stamp: u32) -> Client {
         Client {
             socket: Socket::open(url).ok(),
-            session: Session::new(Player { name: name.to_string(), word: word.to_string(), key: key }, stamp),
+            session: Session::new(Player { name: name.to_string(), word: word.to_string(), key: key, looks: Vec::new() }, stamp),
             led: Led::new(),
             body: Character::new(),
             up: Pipe::new(),

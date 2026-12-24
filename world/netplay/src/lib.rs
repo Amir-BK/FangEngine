@@ -4,6 +4,7 @@
 
 pub mod clock;
 pub mod line;
+pub mod probe;
 
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Tell};
@@ -13,7 +14,7 @@ use worldlib::led::Led;
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 2;
+pub const PROTOCOL: u16 = 3;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -21,6 +22,7 @@ pub struct Player {
     pub name: String,
     pub word: String,
     pub key: Vec<u8>,
+    pub looks: Vec<u8>, // what it wears: people.rs's Outfit::to_bytes
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +40,7 @@ pub struct Session {
     pub new_key: bool, // the server has given a key: to be kept, or the figure is lost with this session
     pub who: u16,
     pub company: Company,
+    pub notices: Vec<String>, // what the server's keeper said, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
     stamp: u32,
@@ -48,10 +51,11 @@ pub struct Session {
 pub fn reason(why: u8) -> &'static str {
     match why {
         1 => "This game and the server are of different versions.",
-        2 => "The server asks for another invitation word.",
+        2 => "That is not the server's password.",
         3 => "The server does not take this name.",
         4 => "The server is full.",
         5 => "You have joined from somewhere else.",
+        6 => "You were sent off the server.",
         _ => "The server said no.",
     }
 }
@@ -59,16 +63,27 @@ pub fn reason(why: u8) -> &'static str {
 impl Session {
     // `stamp` is walker::stamp of the world here: with another one than the server's one would walk through its walls.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), silent: 0.0, reports: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
     pub fn greet(&mut self) {
         let p = &self.player;
         self.out.clear();
-        self.out.push(ask::write(&Ask::Hello { protocol: PROTOCOL, world: self.stamp, key: p.key.clone(), name: p.name.as_bytes().to_vec(), word: p.word.as_bytes().to_vec() }));
+        self.out.push(ask::write(&Ask::Hello { protocol: PROTOCOL, world: self.stamp, key: p.key.clone(), name: p.name.as_bytes().to_vec(), word: p.word.trim().as_bytes().to_vec(), looks: p.looks.clone() }));
         self.stage = Stage::Greeted;
         self.silent = 0.0;
+    }
+
+    // What the player wears now; the others hear of it when it is something else.
+    pub fn wear(&mut self, looks: &[u8]) {
+        if self.player.looks.as_slice() == looks {
+            return;
+        }
+        self.player.looks = looks.to_vec();
+        if self.stage == Stage::Welcome || self.stage == Stage::Here {
+            self.out.push(ask::write(&Ask::Looks { looks: looks.to_vec() }));
+        }
     }
 
     // The line is gone. The figure stands where it is, and the others are out of sight.
@@ -101,7 +116,9 @@ impl Session {
                 led.restart();
             }
             Tell::No { why } => self.stage = Stage::Refused(why),
-            Tell::Came { who, name } => self.company.came(who, String::from_utf8_lossy(&name).into_owned()),
+            Tell::Came { who, name, looks } => self.company.came(who, String::from_utf8_lossy(&name).into_owned(), looks),
+            Tell::Notice { text } => self.notices.push(String::from_utf8_lossy(&text).into_owned()),
+            Tell::Here { .. } | Tell::Kept { .. } => {} // (nobody asked)
             Tell::Left { who } => self.company.left(who),
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {

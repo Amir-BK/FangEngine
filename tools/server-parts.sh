@@ -11,7 +11,7 @@ if [ $# = 3 ] && [ "$2" = stop ]; then
   [ -s "$O/server-$3.pid" ] && kill "$(cat "$O/server-$3.pid")" 2>/dev/null || true
   rm -f "$O/server-$3.pid"
 elif [ $# = 4 ]; then
-  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" &
+  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" --title Check --keeper "$(printf %s "only for the check" | sha256sum | cut -c1-64)" &
   echo $! > "$O/server-$2.pid"
   wait $! || true
 else

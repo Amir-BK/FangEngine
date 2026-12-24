@@ -45,6 +45,9 @@ pub struct Player {
     /// The SHA-256 of its key. The key itself is not kept.
     pub hash: Vec<u8>,
     pub name: Vec<u8>,
+    /// What it wears (wire's looks), and whether the others have yet to hear of a change.
+    pub looks: Vec<u8>,
+    pub restyled: bool,
     /// On the island, or only remembered.
     pub here: bool,
     /// It has a spot to stand on; until then `feet` is the place that a spot is looked for at.
@@ -63,8 +66,8 @@ pub struct Player {
 
 impl Player {
     #[unconfined]
-    pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>) -> Player {
-        Player { who, hash, name, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
+    pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
+        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
@@ -73,6 +76,16 @@ impl Player {
         self.alone = 0;
         self.answered = 0;
         self.waiting.clear();
+    }
+
+    /// It is off the island with the next step, and does not stand on.
+    pub fn goes(&mut self) {
+        self.alone = STANDS_ON + 1;
+    }
+
+    /// Minutes that it has been here with a line.
+    pub fn minutes(&self) -> u32 {
+        self.spent / 1800
     }
 
     /// How many inputs wait for their step: a client that sees some all the time lets its own clock go slower.

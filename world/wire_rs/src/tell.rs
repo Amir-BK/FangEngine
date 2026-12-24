@@ -2,11 +2,13 @@
 
 // Made from world/wire/src/tell.rt by tools/strip.sh: change that file, not this one.
 
-use crate::ask::{KEY, NAME_MOST};
+use crate::ask::{KEY, LINE_MOST, LOOKS_MOST, NAME_MOST};
 use crate::bytes::{put_text, put_u16, put_u32, put_u64, Rest};
 
 /// The longest name of a world's seed, in bytes.
 pub const SEED_MOST: u8 = 32;
+/// The longest name of a server, in bytes.
+pub const TITLE_MOST: u8 = 32;
 /// How many others one message has at most.
 pub const OTHERS_MOST: usize = 63;
 
@@ -43,10 +45,17 @@ pub enum Tell {
     Welcome { who: u16, step: u32, key: Vec<u8>, seed: Vec<u8>, island: u32, options: u16 },
     /// The other answer; the server hangs up after it.
     No { why: u8 },
-    Came { who: u16, name: Vec<u8> },
+    /// Somebody is here, or wears something else now.
+    Came { who: u16, name: Vec<u8>, looks: Vec<u8> },
     Left { who: u16 },
     /// How things stand after `step`; `answered` is the last input that is in it, and `waiting` how many have come but wait for their step.
     Now { step: u32, answered: u32, waiting: u8, own: Own, others: Vec<Other> },
+    /// The answer to Who: `players` of `most` are on, and `options` has 1 where a word is asked for. It stays as it is in every version.
+    Here { protocol: u16, world: u32, players: u8, most: u8, options: u16, title: Vec<u8> },
+    /// The keeper says something to everybody.
+    Notice { text: Vec<u8> },
+    /// A line of the answer to Keep. The last one is empty.
+    Kept { line: Vec<u8> },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -115,10 +124,11 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(2);
             out.push(*why);
         }
-        Tell::Came { who, name } => {
+        Tell::Came { who, name, looks } => {
             out.push(3);
             put_u16(&mut out, *who);
             put_text(&mut out, name);
+            put_text(&mut out, looks);
         }
         Tell::Left { who } => {
             out.push(4);
@@ -132,6 +142,23 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_own(&mut out, own);
             out.push(others.len() as u8);
             put_others(&mut out, others);
+        }
+        Tell::Here { protocol, world, players, most, options, title } => {
+            out.push(6);
+            put_u16(&mut out, *protocol);
+            put_u32(&mut out, *world);
+            out.push(*players);
+            out.push(*most);
+            put_u16(&mut out, *options);
+            put_text(&mut out, title);
+        }
+        Tell::Notice { text } => {
+            out.push(7);
+            put_text(&mut out, text);
+        }
+        Tell::Kept { line } => {
+            out.push(8);
+            put_text(&mut out, line);
         }
     }
     out
@@ -170,8 +197,19 @@ fn welcome(mut r: Rest) -> Option<Tell> {
 
 fn came(mut r: Rest) -> Option<Tell> {
     let who = r.u16()?;
-    let name = r.last_text(NAME_MOST)?;
-    Some(Tell::Came { who, name })
+    let name = r.text(NAME_MOST)?;
+    let looks = r.last_text(LOOKS_MOST)?;
+    Some(Tell::Came { who, name, looks })
+}
+
+fn here(mut r: Rest) -> Option<Tell> {
+    let protocol = r.u16()?;
+    let world = r.u32()?;
+    let players = r.u8()?;
+    let most = r.u8()?;
+    let options = r.u16()?;
+    let title = r.last_text(TITLE_MOST)?;
+    Some(Tell::Here { protocol, world, players, most, options, title })
 }
 
 fn now(mut r: Rest) -> Option<Tell> {
@@ -196,6 +234,9 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         3 => return came(r),
         4 => return Some(Tell::Left { who: r.last_u16()? }),
         5 => return now(r),
+        6 => return here(r),
+        7 => return Some(Tell::Notice { text: r.last_text(LINE_MOST)? }),
+        8 => return Some(Tell::Kept { line: r.last_text(LINE_MOST)? }),
         _ => return None,
     }
 }

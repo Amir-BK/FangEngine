@@ -7,7 +7,7 @@ const check = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if
 const text = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from([b.length]), b]); };
 function hello(name) {
   const head = Buffer.alloc(7);
-  head[0] = 1; head.writeUInt16LE(2, 1); head.writeUInt32LE(WORLD, 3);
+  head[0] = 1; head.writeUInt16LE(3, 1); head.writeUInt32LE(WORLD, 3);
   return Buffer.concat([head, text(''), text(name), text(WORD)]);
 }
 function step(seq, yaw, held) {
