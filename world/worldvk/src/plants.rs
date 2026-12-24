@@ -64,7 +64,6 @@ pub struct PlantField {
     list: Vec<Plant>,
     records: Vec<TreeInstance>,
     ranked: Vec<Vec<TreeInstance>>, // the same by rank, on their way there
-    turf: bool, // FANG_VK_GRASS=0: only the tufts
 }
 
 // The distance (game units) from (x, y) to the nearest point of chunk (cx, cy).
@@ -95,11 +94,7 @@ impl PlantField {
             shapes[k] = gpu.upload_mesh(&verts)?;
         }
         let empty = Resident { live: false, cx: 0, cy: 0, epoch: 0, made: 0, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
-        let turf = match std::env::var("FANG_VK_GRASS") {
-            Ok(v) => v.trim() != "0",
-            Err(_) => true,
-        };
-        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES], turf: turf })
+        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES] })
     }
 
     fn release(&mut self, gpu: &mut Gpu, i: usize) {
@@ -174,9 +169,6 @@ impl PlantField {
         self.live.push(i);
         for k in 0..KINDS {
             self.records.clear();
-            if k == TURF && !self.turf {
-                continue;
-            }
             let mut lo = 1.0e18f64;
             let mut hi = -1.0e18f64;
             // by rank, the highest first, so that a chunk some way off draws only the part of its plants that still stands

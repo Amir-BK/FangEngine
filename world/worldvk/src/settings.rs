@@ -183,13 +183,6 @@ pub fn full(name: &str, before: bool) -> bool {
     }
 }
 
-fn env_is_zero(name: &str) -> bool {
-    match std::env::var(name) {
-        Ok(v) => v.trim() == "0",
-        Err(_) => false,
-    }
-}
-
 pub fn parse_bool(v: &str) -> Option<bool> {
     let t = v.trim();
     if t == "1" || t == "true" || t == "on" || t == "yes" {
@@ -319,12 +312,12 @@ impl Settings {
             view_distance: if far { 24 } else { 8 },
             look: full("FANG_VK_LOOK", false),
             clouds: full("FANG_VK_CLOUDS", false),
-            ao: !env_is_zero("FANG_VK_AO"),
-            bloom: !env_is_zero("FANG_VK_BLOOM"),
-            grade: !env_is_zero("FANG_VK_GRADE"),
+            ao: true,
+            bloom: true,
+            grade: true,
             far_terrain: far,
             old_organic: false,
-            dash: !env_is_zero("FANG_VK_DASH"),
+            dash: true,
             debug_hud: false,
             time_preset: 0,
             from_launcher: false,
@@ -372,11 +365,6 @@ impl Settings {
                 }
             }
         }
-        if let Ok(v) = std::env::var("FANG_VK_FULLSCREEN") {
-            if let Some(b) = parse_bool(&v) {
-                self.fullscreen = b;
-            }
-        }
         if let Ok(v) = std::env::var("FANG_VK_VSYNC") {
             if let Some(b) = parse_bool(&v) {
                 self.vsync = b;
@@ -412,26 +400,6 @@ impl Settings {
         if let Ok(v) = std::env::var("FANG_VK_CLOUDS") {
             if let Some(b) = parse_bool(&v) {
                 self.clouds = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_AO") {
-            if let Some(b) = parse_bool(&v) {
-                self.ao = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_BLOOM") {
-            if let Some(b) = parse_bool(&v) {
-                self.bloom = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_GRADE") {
-            if let Some(b) = parse_bool(&v) {
-                self.grade = b;
-            }
-        }
-        if let Ok(v) = std::env::var("FANG_VK_DASH") {
-            if let Some(b) = parse_bool(&v) {
-                self.dash = b;
             }
         }
     }

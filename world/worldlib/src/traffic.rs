@@ -19,7 +19,7 @@ use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
 use flightlib::an2::{self, An2, Part, Surfaces, DISC_ALPHA};
-use flightlib::geom::{MAIN_LEFT, MAIN_RIGHT, TAIL_WHEEL};
+use flightlib::geom::{MAIN_LEFT, TAIL_WHEEL};
 use flightlib::model::{attitude, rest_pose};
 use flightlib::units;
 use worldgen::airfield::{Airfield, MAX_REACH};
@@ -30,7 +30,7 @@ use worldgen::roads::{town_at, Town, OMT_F, TOWN_REGION, VILLAGE};
 use worldgen::terrain::altitude_at;
 
 use crate::fingerprint::Mix;
-use crate::flight::{tenths, PlaneView, GU};
+use crate::flight::{PlaneView, GU};
 use crate::world::World;
 
 pub const MAX_TRAFFIC: usize = 16;
@@ -1111,39 +1111,6 @@ impl Traffic {
 
     pub fn draw_disc(&self, r: &mut Renderer, t: &TrafficView) {
         self.skins[t.skin % self.skins.len()].draw_disc(r, &t.view.model, &t.view.pose, t.view.rpm, t.view.low, t.view.prop);
-    }
-
-    // ------------------------------------------------------------ for the trace (FANG_TRAFFIC_TRACE)
-
-    // One aircraft as text: its field, state, place in that field's take-off frame, the wheels' height above the runway, speed and
-    // distance to the player. `low` is how far the lowest drawn wheel is above the pad (game units), from the matrix it is drawn with.
-    pub fn trace(&self, i: usize) -> String {
-        if i >= self.planes.len() {
-            return String::new();
-        }
-        let a = &self.planes[i];
-        let state = if a.li < a.legs.len() { a.legs[a.li].state } else { PARKED };
-        let departing = state == TAXI_OUT || state == TAKEOFF || state == CLIMB || state == PARKED;
-        let f = if departing { a.from } else { a.to };
-        let q = f.local(a.x, a.y);
-        let (_x, h, _y, m) = self.model_of(a);
-        let wheels = [MAIN_LEFT, MAIN_RIGHT, TAIL_WHEEL];
-        let mut low = 1.0e9;
-        for k in 0..3 {
-            let y = m.transform_point(wheels[k]).y as f64;
-            if y < low {
-                low = y;
-            }
-        }
-        let above = (h + low - f.run) * GU;
-        let name = STATE_NAMES[(state as usize).min(STATE_NAMES.len() - 1)];
-        let at = format!("#{} {} field({},{}) to({},{}) a={} w={}", i, name, f.key_x, f.key_y, a.to.key_x, a.to.key_y, q.0 as i64, q.1 as i64);
-        let mut heading = (a.hd * 180.0 / PI) as i64 % 360;
-        if heading < 0 {
-            heading += 360;
-        }
-        let motion = format!("wheels={}gu v={} hdg={}", tenths(above as f32), a.v as i64, heading);
-        format!("{} {} dist={} at=({},{},{})", at, motion, length(a.x - self.player.x, a.y - self.player.y) as i64, (a.x * GU) as i64, (a.y * GU) as i64, (h * GU) as i64)
     }
 }
 

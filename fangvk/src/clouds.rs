@@ -3,7 +3,7 @@
 // as an input attachment (every sample of it, so silhouettes stay antialiased), blends the clouds over the colour (premultiplied), then
 // draws what goes on top (the see-through blend draw, the HUD) and resolves. With the switch off nothing here is used and the render
 // pass, the pipelines and every frame are what they were.
-// Large frames (more pixels than HALF_ABOVE; FANG_VK_CLOUD_HALF=0|1 overrides) march the sky at half size: a render pass of its own,
+// Large frames (more pixels than HALF_ABOVE) march the sky at half size: a render pass of its own,
 // recorded before the scene's (record_low), fills a target half as wide and high without reading any depth, and the cloud subpass takes
 // its pixels from there wherever no surface lies within the ray's band of cloud (cloud.frag). The low pass is always begun and ended, so
 // that the target's layout is right for the descriptor; on small frames the target is one pixel and nothing is drawn.
@@ -25,7 +25,7 @@ pub const VOLUME_N: usize = 64; // voxels a side of the noise volume, stored as 
 pub const ATLAS_SIZE: usize = 8 * (VOLUME_N + 2);
 const BASE: f32 = 230.0; // renderer units (3 m): the flat bases, 690 m
 const TOP: f32 = 520.0; // the highest tops, 1560 m
-const COVER: f32 = 0.27; // FANG_VK_CLOUD_COVER: the fraction of the ground with cloud above it
+const COVER: f32 = 0.27; // the fraction of the ground with cloud above it
 const TIME_PERIOD: f64 = 19200.0; // seconds: cloud.frag's WIND (1.6, -0.4) moves (4, -1) PERIODs in it
 pub const SUN_COLOUR: [f32; 3] = [1.0, 0.955, 0.87]; // the scenery has no sun colour of its own (its light is white, a little warm in the sky's glow)
 // The share of the sky's colour that lights a cloud from around, at its base and at its top.
@@ -139,11 +139,7 @@ impl CloudPass {
 
     // The size of the half-size target for a frame of width x height (and whether the march is at half size at all).
     pub fn low_size(&mut self, width: i32, height: i32) -> (i32, i32) {
-        let set = match std::env::var("FANG_VK_CLOUD_HALF") {
-            Ok(v) => v,
-            Err(_) => String::new(),
-        };
-        self.half = set == "1" || (set != "0" && (width as i64) * (height as i64) > HALF_ABOVE);
+        self.half = (width as i64) * (height as i64) > HALF_ABOVE;
         let (w, h) = if self.half { ((width + 1) / 2, (height + 1) / 2) } else { (1, 1) };
         self.low_extent = VkExtent2D { width: w as u32, height: h as u32 };
         let p = &mut self.params;
@@ -350,10 +346,7 @@ impl CloudPass {
     // The descriptor set and the pipeline. `vert` is sky.vert's module (the screen-covering triangle), `sampler` the renderer's linear,
     // clamping one, the views those of the weather map and the noise atlas; `ubo` has been set (PARAM_BYTES bytes).
     pub fn create(&mut self, device: VkDevice, cache: u64, render_pass: u64, samples: u32, vert: u64, sampler: u64, weather: u64, atlas: u64) -> Result<(), String> {
-        self.cover = match std::env::var("FANG_VK_CLOUD_COVER") {
-            Ok(v) => v.trim().parse::<f32>().unwrap_or(COVER).max(0.0).min(1.0),
-            Err(_) => COVER,
-        };
+        self.cover = COVER;
         self.usual = self.cover;
         if samples > 1 {
             self.module = shader_module(device, &spv::CLOUD_FRAG)?;
@@ -793,7 +786,7 @@ impl CloudPass {
         }
     }
 
-    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, or FANG_VK_CLOUD_COVER's, 1 is all of it.
+    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, 1 is all of it.
     pub fn close(&mut self, closed: f32) {
         self.cover = self.usual + (1.0 - self.usual) * closed.max(0.0).min(1.0);
     }

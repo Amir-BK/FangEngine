@@ -170,8 +170,8 @@ pub struct World {
     pub organic: bool, // organic towns (worldgen::organic), always so in the game; false: the original's grid towns, for the checks that ask for them
     // and for a session recorded while there was a choice (set_organic)
     pub grown: bool, // those towns are as large as the grid's were (Seed::grown), always so in the game
-    pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies (FANG_COLLIDE=0 turns it off)
-    pub airfield: bool, // airfields (worldgen::airfield); FANG_AIRFIELD=0 turns them off
+    pub collide: bool, // buildings, trunks and rocks stop the figure and the zombies
+    pub airfield: bool, // airfields (worldgen::airfield)
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
     pub rivers: bool, // the island's rivers (worldgen::islerivers); FANG_RIVERS=1 turns them on (off by default)
