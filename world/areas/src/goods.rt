@@ -1,0 +1,141 @@
+//! What is not as it was in the houses: a record for every house that somebody has touched, with its marks. A thing's mark says how many
+//! of it have been taken, so what is in the bags and what lies in the houses always add up.
+
+use crate::bag::add;
+use wire::tell::{Mark, Pocket, MARKS_MOST};
+
+ghost { from native.List use get_elem? };
+
+/// One house. Its lot's bits name it.
+#[derive(Drop)]
+pub struct House {
+    pub lot_x: u64,
+    pub lot_y: u64,
+    /// The chunk of the lot, each number plus 32768.
+    pub area_x: u16,
+    pub area_y: u16,
+    /// Goes into the seed of what is in it.
+    pub round: u32,
+    /// When, in seconds since 1970.
+    pub touched: u64,
+    /// Up to 1024.
+    pub marks: Vec<Mark>,
+}
+
+/// The most records of houses: what a save takes.
+pub const HOUSES_MOST: usize = 65535;
+
+/// Where the first record of that lot is.
+pub fn find(houses: &[House], lot_x: u64, lot_y: u64) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → (i < length houses.now) × specs.FirstHouse houses.now i lot_x lot_y }
+    ensures miss { result ≡ None → specs.NoHouse houses.now lot_x lot_y }
+{
+    let mut i = 0;
+    while i < houses.len() {
+        let h = &houses[i];
+        if h.lot_x == lot_x && h.lot_y == lot_y {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// How many of `id` are marked; 0 if there is no mark.
+pub fn marked(marks: &[Mark], id: u64) -> u16
+    ensures { result ≡ specs.marked_in id marks.now }
+{
+    for m in marks {
+        if m.id == id {
+            return m.count;
+        }
+    }
+    0
+}
+
+/// Where the first mark of `id` is.
+fn place(marks: &[Mark], id: u64) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → (i < length marks.now) × specs.FirstMark marks.now i id }
+    ensures miss { result ≡ None → specs.Unmarked marks.now id }
+{
+    let mut i = 0;
+    while i < marks.len() {
+        if marks[i].id == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// All marks but those of `id`.
+fn without(marks: &[Mark], id: u64) -> Vec<Mark>
+    ensures { result ≡ specs.without id marks.now }
+{
+    let mut kept: Vec<Mark> = Vec::new();
+    for m in marks {
+        if m.id != id {
+            kept.push(*m);
+        }
+    }
+    kept
+}
+
+/// `id` is marked with `count` from now on (0: its mark goes). False, and nothing changed, if there would be more than MARKS_MOST.
+pub fn mark(marks: &mut Vec<Mark>, id: u64, count: u16) -> bool
+    ensures set { result ≡ true → specs.marked_in id marks.new ≡ count }
+    ensures gone { count ≡ 0 → specs.Unmarked marks.new id }
+    ensures others { (x : ℕ) → (x ≡ id → ⊥) → specs.marked_in x marks.new ≡ specs.marked_in x marks.old }
+    ensures room { length marks.old ≤ 1024 → length marks.new ≤ 1024 }
+    ensures full { result ≡ false → (marks.new ≡ marks.old) × (1024 ≤ length marks.old) × specs.Unmarked marks.old id × (0 < count) }
+{
+    if count == 0 {
+        let kept = without(marks, id);
+        *marks = kept;
+        return true;
+    }
+    match place(marks, id) {
+        Some(i) => {
+            marks[i] = Mark { id, count };
+            true
+        }
+        None => {
+            if marks.len() >= MARKS_MOST as usize {
+                return false;
+            }
+            marks.push(Mark { id, count });
+            true
+        }
+    }
+}
+
+/// Of the `there` pieces of `item` that lie at `id`, those not taken yet go into the bag, as many as fit. Answers how many.
+pub fn take(marks: &mut Vec<Mark>, bag: &mut Vec<Pocket>, id: u64, item: u8, there: u16, stack: u16) -> u16
+    ensures marked { specs.marked_in id marks.new ≡ specs.marked_in id marks.old + result }
+    ensures most { specs.marked_in id marks.old ≤ there → specs.marked_in id marks.new ≤ there }
+    ensures others { (x : ℕ) → (x ≡ id → ⊥) → specs.marked_in x marks.new ≡ specs.marked_in x marks.old }
+    ensures into { specs.count_in item bag.new ≡ specs.count_in item bag.old + result }
+    ensures rest { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x bag.new ≡ specs.count_in x bag.old }
+    ensures nothing { result ≡ 0 → (marks.new ≡ marks.old) × (bag.new ≡ bag.old) }
+    ensures full { 1024 ≤ length marks.old → specs.Unmarked marks.old id → result ≡ 0 }
+    ensures all {
+        specs.marked_in id marks.old + result < there → specs.NoRoom item stack bag.new ⊎ ((1024 ≤ length marks.old) × specs.Unmarked marks.old id)
+    }
+    ensures room { length marks.old ≤ 1024 → length marks.new ≤ 1024 }
+    ensures long { length bag.new ≡ length bag.old }
+    ensures within { specs.Within stack bag.old bag.new }
+{
+    let had = marked(marks, id);
+    if had >= there {
+        return 0;
+    }
+    // Nothing goes into the bag unless the mark for it can be written.
+    if marks.len() >= MARKS_MOST as usize && place(marks, id).is_none() {
+        return 0;
+    }
+    let got = add(bag, item, there - had, stack);
+    if got > 0 {
+        let _ = mark(marks, id, had + got);
+    }
+    got
+}

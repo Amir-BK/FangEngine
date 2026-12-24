@@ -2,11 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, ℕ, ⊤, [], length, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
-from std.Path use ap, sym, subst, ◌∙◌
+from std.Path use ap, refl, sym, subst, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use drop_left, elements, length-take_of_le, lengths, take-append-drop, take_left
-from std.Logic use inl, inr
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from Rattle.areas.crate.needs use
     book-put-returns-clause-found-goal, book-put-returns-clause-kept-goal,
     save-body_read-returns-in_err-doors_read-clause-whole-goal, save-body_read-returns-then-not-done-clause-whole-goal,
@@ -19,7 +19,20 @@ from Rattle.areas.crate.needs use
     save-parse-returns-in-None-2-clause-whole-goal, save-parse-returns-in-None-3-clause-whole-goal,
     save-parse-returns-in-None-4-clause-whole-goal, save-parse-returns-in-None-5-clause-whole-goal,
     save-parse-returns-in-None-clause-whole-goal, save-parse-returns-then-not-done-clause-whole-goal,
-    save-write-cast-len-3-goal
+    save-write-cast-len-3-goal,
+    bag-add-empty-preserved-goal, bag-add-onto-preserved-goal, bag-move_slot-returns-clause-counted-goal,
+    bag-move_slot-returns-then-count-stack-clause-counted-goal,
+    goods-mark-returns-clause-others-goal, goods-mark-returns-clause-set-goal, goods-mark-returns-then-count-eq0-clause-gone-goal,
+    goods-mark-returns-then-count-eq0-clause-others-goal, goods-mark-returns-then-count-eq0-clause-room-goal,
+    goods-mark-returns-then-count-eq0-clause-set-goal
+from Rattle.areas.crate.proofs.Marks use
+    append_marked, append_others, set_marked, set_others, unmarked_zero, without_others, without_short, without_unmarked
+from Rattle.areas.specs use FirstMark, Unmarked, marked_in, without
+from Rattle.wire.types use tell-Mark as Mark
+from Rattle.areas.crate.proofs.Bag use
+    Adding, Below, Every, FullStack, NotEmpty, below_next, below_write, count_in_two, every_set, held_none, merged, put_in
+from Rattle.areas.specs use count_in, held
+from Rattle.wire.types use tell-Pocket as Pocket
 from Rattle.areas.crate.proofs.Book use append_first, append_kept, set_first, set_kept
 from Rattle.areas.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there, on
 from Rattle.areas.crate.proofs.Save use body-front, body-short, folk-front, header, sum_of-small, tail_at, tail_folk, tail_given, tail_word
@@ -30,8 +43,10 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_same
 from Rattle.wire.specs use text_bytes
 from Rattle.core.specs.Numbers.Bits use little_endian
 
+pub mod Bag
 pub mod Book
 pub mod Lists
+pub mod Marks
 pub mod Save
 
 pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, take_left, drop_left, take-append-drop)
@@ -326,4 +341,280 @@ book-put-returns-clause-kept known j e there other =
         subst (λ l. get_elem? l j ≡ Some e) (sym new) (set_kept old i d first.0.0 first.0.1 first.0.2 j e there other)
     | inr way ↦
         subst (λ l. get_elem? l j ≡ Some e) (sym way.push.ensures.value) (append_kept old d e j there)
+  ]
+
+-- Putting into a bag: a turn of either loop, with a write or without.
+
+pub bag-add-onto-preserved {𝓁} : bag-add-onto-preserved-goal {𝓁}
+bag-add-onto-preserved known =
+  let item = known.args.item in
+  let count = known.args.count in
+  let stack = known.args.stack in
+  let start = known.args.bag.old in
+  let bag = known.onto.bag in
+  let left = known.onto.left in
+  let i = known.onto.i in
+  let p = known.element-value.value in
+  let seen : known.deref-p.result.now ≡ bag = grind (known.deref-p.ensures.value) in
+  let found : get_elem? bag i ≡ Some p = subst (λ l. get_elem? l i ≡ Some p) seen known.element-value.is in
+  let so-far = known.onto.invariant.0 in
+  let passed = known.onto.invariant.1 in
+  let next : i + 1 ≡ known.i.result = sym known.i.is in
+  elim known.after-if-item-item.branch [
+    | inl way ↦
+        let n = way.if-left-stack.n in
+        let q : Pocket = record { item = item; count = p.count + n } in
+        let new : known.after-if-item-item.bag ≡ set bag i q =
+          grind (way.bag-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let rest : known.after-if-item-item.left ≡ left - n = grind (way.left-is, way.left.is) in
+        let sizes : (0 < n) × (n ≤ left) × (p.count + n ≤ stack) × ((0 < left - n) → stack ≤ p.count + n) =
+          elim way.if-left-stack.branch [
+            | inl w ↦
+                let is : n ≡ left = w.n-is in
+                let below : left < stack - p.count = w.if-left-stack.is in
+                let some : 0 < left = way.if-left-gt0.is in
+                let room : p.count < stack = way.if-count-stack.is in
+                (omega, omega, omega, λ more. absurd omega)
+            | inr w ↦
+                let is : n ≡ stack - p.count = w.n-is ∙ w.n.is in
+                let above : stack - p.count ≤ left = w.if-left-stack.is in
+                let room : p.count < stack = way.if-count-stack.is in
+                (omega, omega, omega, λ _. omega)
+          ] in
+        let added = put_in item count stack start bag left i n p q so-far found (inl way.if-item-item.is) refl refl sizes.2 sizes.0 sizes.1 in
+        ( subst (λ l. Adding item count stack start l known.after-if-item-item.left) (sym new)
+            (subst (λ m. Adding item count stack start (set bag i q) m) (sym rest) added)
+        , λ more.
+            let still : 0 < left - n = subst (λ m. 0 < m) rest more in
+            let full : FullStack item stack q = λ _ _. sizes.3 still in
+            let below = below_write (FullStack item stack) bag i q (passed (omega (still))) full in
+            subst (λ l. Below (FullStack item stack) known.i.result l) (sym new)
+              (subst (λ k. Below (FullStack item stack) k (set bag i q)) next below) )
+    | inr way ↦
+        ( subst (λ l. Adding item count stack start l known.after-if-item-item.left) (sym way.bag-is)
+            (subst (λ m. Adding item count stack start bag m) (sym way.left-is) so-far)
+        , λ more.
+            let some : 0 < left = subst (λ m. 0 < m) way.left-is more in
+            let here : (r : Pocket) → get_elem? bag i ≡ Some r → FullStack item stack r = λ r at named held-some.
+              let same : p ≡ r = grind (sym found ∙ at) in
+              subst (FullStack item stack) same
+                (λ mine full. elim way.not-then-item-item.branch [
+                  | inl w ↦ absurd (w.if-item-item.is mine)
+                  | inr (inl w) ↦ let none : p.count ≤ 0 = w.if-count-gt0.is in absurd (omega (none, full))
+                  | inr (inr (inl w)) ↦ w.if-count-stack.is
+                  | inr (inr (inr w)) ↦ let none : left ≤ 0 = w.if-left-gt0.is in absurd (omega (none, some))
+                ])
+                named held-some in
+            let below = below_next (FullStack item stack) bag i (passed some) here in
+            subst (λ l. Below (FullStack item stack) known.i.result l) (sym way.bag-is)
+              (subst (λ k. Below (FullStack item stack) k bag) next below) )
+  ]
+
+pub bag-add-empty-preserved {𝓁} : bag-add-empty-preserved-goal {𝓁}
+bag-add-empty-preserved known =
+  let item = known.args.item in
+  let count = known.args.count in
+  let stack = known.args.stack in
+  let start = known.args.bag.old in
+  let bag = known.empty.bag in
+  let left = known.empty.left in
+  let j = known.empty.j in
+  let p = known.element-value.value in
+  let seen : known.deref-p-2.result.now ≡ bag = grind (known.deref-p-2.ensures.value) in
+  let found : get_elem? bag j ≡ Some p = subst (λ l. get_elem? l j ≡ Some p) seen known.element-value.is in
+  let so-far = known.empty.invariant.0 in
+  let stacks = known.empty.invariant.1 in
+  let passed = known.empty.invariant.2 in
+  let next : j + 1 ≡ known.j.result = sym known.j.is in
+  elim known.after-if-count-eq0.branch [
+    | inl way ↦
+        let n = way.if-left-stack-then-left-gt0.n in
+        let q : Pocket = record { item = item; count = n } in
+        let new : known.after-if-count-eq0.bag ≡ set bag j q =
+          grind (way.bag-is, way.deref_mut-then-left-gt0.ensures.before, way.deref_mut-then-left-gt0.ensures.after, way.end-value) in
+        let rest : known.after-if-count-eq0.left ≡ left - n = grind (way.left-is, way.left.is) in
+        let none : p.count ≡ 0 = way.if-count-eq0.is in
+        let some : 0 < left = way.if-left-gt0-then-stack-gt0.is in
+        let room : 0 < stack = way.if-stack-gt0.is in
+        let sizes : (0 < n) × (n ≤ left) × (n ≤ stack) × ((0 < left - n) → stack ≤ n) =
+          elim way.if-left-stack-then-left-gt0.branch [
+            | inl w ↦
+                let is : n ≡ left = w.n-is in
+                let below : left < stack = w.if-left-stack-then-left-gt0.is in
+                (omega, omega, omega, λ more. absurd omega)
+            | inr w ↦
+                let is : n ≡ stack = w.n-is in
+                let above : stack ≤ left = w.if-left-stack-then-left-gt0.is in
+                (omega, omega, omega, λ _. omega)
+          ] in
+        let grown : q.count ≡ p.count + n = omega (none) in
+        let added = put_in item count stack start bag left j n p q so-far found (inr none) refl grown sizes.2 sizes.0 sizes.1 in
+        ( subst (λ l. Adding item count stack start l known.after-if-count-eq0.left) (sym new)
+            (subst (λ m. Adding item count stack start (set bag j q) m) (sym rest) added)
+        , λ more.
+            let still : 0 < left - n = subst (λ m. 0 < m) rest more in
+            let full : FullStack item stack q = λ _ _. sizes.3 still in
+            subst (Every (FullStack item stack)) (sym new) (every_set (FullStack item stack) bag j q (stacks some) full)
+        , λ more.
+            let one : NotEmpty stack q = λ _. sizes.0 in
+            let below = below_write (NotEmpty stack) bag j q (passed some) one in
+            subst (λ l. Below (NotEmpty stack) known.j.result l) (sym new)
+              (subst (λ k. Below (NotEmpty stack) k (set bag j q)) next below) )
+    | inr way ↦
+        ( subst (λ l. Adding item count stack start l known.after-if-count-eq0.left) (sym way.bag-is)
+            (subst (λ m. Adding item count stack start bag m) (sym way.left-is) so-far)
+        , λ more.
+            subst (Every (FullStack item stack)) (sym way.bag-is) (stacks (subst (λ m. 0 < m) way.left-is more))
+        , λ more.
+            let some : 0 < left = subst (λ m. 0 < m) way.left-is more in
+            let here : (r : Pocket) → get_elem? bag j ≡ Some r → NotEmpty stack r = λ r at room.
+              let same : p ≡ r = grind (sym found ∙ at) in
+              let mine : 0 < p.count = elim way.not-then-count-eq0.branch [
+                | inl w ↦
+                    let differs : p.count ≢ 0 = w.if-count-eq0.is in
+                    grind (differs)
+                | inr (inl w) ↦ let zero-stack : stack ≤ 0 = w.if-stack-gt0.is in absurd (omega (zero-stack, room))
+                | inr (inr w) ↦ let zero-left : left ≤ 0 = w.if-left-gt0-then-stack-gt0.is in absurd (omega (zero-left, some))
+              ] in
+              subst (λ s. 0 < s.count) same mine in
+            let below = below_next (NotEmpty stack) bag j (passed some) here in
+            subst (λ l. Below (NotEmpty stack) known.j.result l) (sym way.bag-is)
+              (subst (λ k. Below (NotEmpty stack) k bag) next below) )
+  ]
+
+-- Moving a stack: two writes, and what they take from the one pocket they give to the other.
+
+pub bag-move_slot-returns-then-count-stack-clause-counted {𝓁} : bag-move_slot-returns-then-count-stack-clause-counted-goal {𝓁}
+bag-move_slot-returns-then-count-stack-clause-counted known x =
+  let old = known.args.bag.old in
+  let i = known.args.from in
+  let j = known.args.to in
+  let a = known.element-value.value in
+  let b = known.element-value-2.value in
+  let n = known.if-count-stack-then-count-stack.n in
+  let q : Pocket = record { item = b.item; count = b.count + n } in
+  let r = known.if-count-n.value in
+  let seen-a : known.deref-a.result.now ≡ old = grind (known.deref-a.ensures.value) in
+  let seen-b : known.deref-b.result.now ≡ old = grind (known.deref-b.ensures.value) in
+  let first : get_elem? old i ≡ Some a = subst (λ l. get_elem? l i ≡ Some a) seen-a known.element-value.is in
+  let second : get_elem? old j ≡ Some b = subst (λ l. get_elem? l j ≡ Some b) seen-b known.element-value-2.is in
+  let other : j ≡ i → ⊥ = λ same. known.if-i-j.is (sym same) in
+  let new : known.args.bag.new ≡ set (set old j q) i r =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value,
+      known.deref_mut-then-count-stack.ensures.before, known.deref_mut-then-count-stack.ensures.after, known.end-value-2) in
+  let room : n ≤ a.count = elim known.if-count-stack-then-count-stack.branch [
+    | inl w ↦ let is : n ≡ a.count = w.n-is in omega (is)
+    | inr w ↦
+        let is : n ≡ known.args.stack - b.count = w.n-is ∙ w.n.is in
+        let above : known.args.stack - b.count ≤ a.count = w.if-count-stack-then-count-stack.is in
+        omega (is, above)
+  ] in
+  let left : (r.count + n ≡ a.count) × ((r.item ≡ a.item) ⊎ (r.count ≡ 0)) = elim known.if-count-n.branch [
+    | inl w ↦
+        let all : a.count ≡ n = w.if-count-n.is in
+        let gone : r.count ≡ 0 = ap (λ s. s.count) w.value-is in
+        (omega (all, gone), inr gone)
+    | inr w ↦
+        let fewer : r.count ≡ a.count - n = ap (λ s. s.count) w.value-is in
+        (omega (fewer, room), inl (ap (λ s. s.item) w.value-is))
+  ] in
+  let both = merged x a b q r n known.if-item-item.is refl refl left.0 left.1 in
+  let writes = count_in_two x old j i b a q r other second first in
+  subst (λ l. count_in x l ≡ count_in x old) (sym new) (omega (both, writes))
+
+pub bag-move_slot-returns-clause-counted {𝓁} : bag-move_slot-returns-clause-counted-goal {𝓁}
+bag-move_slot-returns-clause-counted known x =
+  let old = known.args.bag.old in
+  let i = known.args.from in
+  let j = known.args.to in
+  let a = known.element-value.value in
+  let b = known.element-value-2.value in
+  let s = known.if-count-eq0-2.value in
+  let seen-a : known.deref-a.result.now ≡ old = grind (known.deref-a.ensures.value) in
+  let seen-b : known.deref-b.result.now ≡ old = grind (known.deref-b.ensures.value) in
+  let first : get_elem? old i ≡ Some a = subst (λ l. get_elem? l i ≡ Some a) seen-a known.element-value.is in
+  let second : get_elem? old j ≡ Some b = subst (λ l. get_elem? l j ≡ Some b) seen-b known.element-value-2.is in
+  let new : known.args.bag.new ≡ set (set old i s) j a =
+    grind (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.end-value,
+      known.deref_mut-3.ensures.before, known.deref_mut-3.ensures.after, known.end-value-2) in
+  let same : held x s ≡ held x b = elim known.if-count-eq0-2.branch [
+    | inl w ↦
+        let none : s.count ≡ 0 = ap (λ t. t.count) w.value-is in
+        held_none x s none ∙ sym (held_none x b w.if-count-eq0-2.is)
+    | inr w ↦ ap (held x) w.value-is
+  ] in
+  let writes = count_in_two x old i j a b s a known.if-i-j.is first second in
+  subst (λ l. count_in x l ≡ count_in x old) (sym new) (omega (same, writes))
+
+-- Marking. With a count of 0 the list is made anew without the id.
+
+pub goods-mark-returns-then-count-eq0-clause-gone {𝓁} : goods-mark-returns-then-count-eq0-clause-gone-goal {𝓁}
+goods-mark-returns-then-count-eq0-clause-gone known _ =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  let new : known.args.marks.new ≡ without id old = known.end-marks ∙ known.without-kept.ensures.value ∙ ap (without id) seen in
+  subst (λ l. Unmarked l id) (sym new) (without_unmarked old id)
+
+pub goods-mark-returns-then-count-eq0-clause-set {𝓁} : goods-mark-returns-then-count-eq0-clause-set-goal {𝓁}
+goods-mark-returns-then-count-eq0-clause-set known _ =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  let new : known.args.marks.new ≡ without id old = known.end-marks ∙ known.without-kept.ensures.value ∙ ap (without id) seen in
+  ap (marked_in id) new ∙ unmarked_zero (without id old) id (without_unmarked old id) ∙ sym known.if-count-eq0.is
+
+pub goods-mark-returns-then-count-eq0-clause-others {𝓁} : goods-mark-returns-then-count-eq0-clause-others-goal {𝓁}
+goods-mark-returns-then-count-eq0-clause-others known x other =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  let new : known.args.marks.new ≡ without id old = known.end-marks ∙ known.without-kept.ensures.value ∙ ap (without id) seen in
+  ap (marked_in x) new ∙ without_others old id x other
+
+pub goods-mark-returns-then-count-eq0-clause-room {𝓁} : goods-mark-returns-then-count-eq0-clause-room-goal {𝓁}
+goods-mark-returns-then-count-eq0-clause-room known room =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let seen : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  let new : known.args.marks.new ≡ without id old = known.end-marks ∙ known.without-kept.ensures.value ∙ ap (without id) seen in
+  let fewer : length (without id old) ≤ length old = without_short old id in
+  let same : length known.args.marks.new ≡ length (without id old) = ap length new in
+  omega (fewer, same, room)
+
+pub goods-mark-returns-clause-set {𝓁} : goods-mark-returns-clause-set-goal {𝓁}
+goods-mark-returns-clause-set known _ =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let count = known.args.count in
+  let new-mark : Mark = record { id = id; count = count } in
+  let seen : known.deref-2.result.now ≡ old = grind (known.deref-2.ensures.value) in
+  elim known.match-place.branch [
+    | inl way ↦
+        let i = way.in-Some.field-0 in
+        let new : known.args.marks.new ≡ set old i new-mark =
+          grind (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let first = subst (λ l. FirstMark l i id) seen (known.place.ensures.hit i way.in-Some.is).1 in
+        ap (marked_in id) new ∙ set_marked old i first.0.0 new-mark first.0.1 first.0.2 first.1
+    | inr way ↦
+        let none = subst (λ l. Unmarked l id) seen (known.place.ensures.miss way.in-None.is) in
+        ap (marked_in id) way.push.ensures.value ∙ append_marked old new-mark none
+  ]
+
+pub goods-mark-returns-clause-others {𝓁} : goods-mark-returns-clause-others-goal {𝓁}
+goods-mark-returns-clause-others known x other =
+  let old = known.args.marks.old in
+  let id = known.args.id in
+  let count = known.args.count in
+  let new-mark : Mark = record { id = id; count = count } in
+  let seen : known.deref-2.result.now ≡ old = grind (known.deref-2.ensures.value) in
+  elim known.match-place.branch [
+    | inl way ↦
+        let i = way.in-Some.field-0 in
+        let new : known.args.marks.new ≡ set old i new-mark =
+          grind (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let first = subst (λ l. FirstMark l i id) seen (known.place.ensures.hit i way.in-Some.is).1 in
+        ap (marked_in x) new ∙ set_others old i x first.0.0 new-mark first.0.1 first.0.2 other
+    | inr way ↦
+        ap (marked_in x) way.push.ensures.value ∙ append_others old new-mark x other
   ]

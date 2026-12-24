@@ -1,10 +1,10 @@
 from RattleGenerated.Prelude use
-    Bool, List, Some, [], cond, leb, length, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+    Bool, List, Some, [], cond, eqb, leb, length, max, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.areas.types use save-Door as Door, save-Folk as Folk, save-Save as Save
+from Rattle.areas.types use goods-House as House, save-Door as Door, save-Folk as Folk, save-Save as Save
 from Rattle.wire.specs use text_bytes
-from Rattle.wire.types use tell-Own as Own
+from Rattle.wire.types use tell-Mark as Mark, tell-Own as Own, tell-Pocket as Pocket
 
 -- A list in a file is its items one after another.
 abbrev pub each_bytes : {A : Type 0} → (A → List ℕ) → List A → List ℕ
@@ -101,3 +101,51 @@ close x y reach d = leb x (d.area_x + reach) && leb d.area_x (x + reach) && leb 
 abbrev pub within : ℕ → ℕ → ℕ → List Door → List Door
 within _ _ _ [] = []
 within x y reach (d ∷ rest) = cond (close x y reach d) [ d ] [] ++ within x y reach rest
+
+-- A bag. How many of an item its pockets hold together.
+abbrev pub held : ℕ → Pocket → ℕ
+held item p = cond (eqb p.item item) p.count 0
+
+abbrev pub count_in : ℕ → List Pocket → ℕ
+count_in _ [] = 0
+count_in item (p ∷ rest) = held item p + count_in item rest
+
+-- No pocket holds more than it did, or than a stack.
+abbrev pub Within : ℕ → List Pocket → List Pocket → Type 0
+Within stack old new = (j : ℕ) (p q : Pocket) → get_elem? old j ≡ Some p → get_elem? new j ≡ Some q → q.count ≤ max p.count stack
+
+-- A pocket that takes no more of the item: it is not an empty one that could take some, and no stack of the item with room left.
+abbrev pub Closed : ℕ → ℕ → Pocket → Type 0
+Closed item stack p = (0 < stack → 0 < p.count) × (p.item ≡ item → stack ≤ p.count)
+
+abbrev pub NoRoom : ℕ → ℕ → List Pocket → Type 0
+NoRoom item stack bag = (j : ℕ) (p : Pocket) → get_elem? bag j ≡ Some p → Closed item stack p
+
+-- The marks of a house. What counts for an id is its first mark.
+abbrev pub marked_in : ℕ → List Mark → ℕ
+marked_in _ [] = 0
+marked_in id (m ∷ rest) = cond (eqb m.id id) m.count (marked_in id rest)
+
+abbrev pub without : ℕ → List Mark → List Mark
+without _ [] = []
+without id (m ∷ rest) = cond (eqb m.id id) [] [ m ] ++ without id rest
+
+abbrev pub Unmarked : List Mark → ℕ → Type 0
+Unmarked marks id = (j : ℕ) (m : Mark) → get_elem? marks j ≡ Some m → m.id ≡ id → ⊥
+
+-- The mark at `i` is the first of that id.
+abbrev pub FirstMark : List Mark → ℕ → ℕ → Type 0
+FirstMark marks i id =
+  ((m : Mark) × (get_elem? marks i ≡ Some m) × (m.id ≡ id)) × ((j : ℕ) (m : Mark) → j < i → get_elem? marks j ≡ Some m → m.id ≡ id → ⊥)
+
+-- The houses. A house's name is its lot.
+abbrev pub OfLot : House → ℕ → ℕ → Type 0
+OfLot h lot_x lot_y = (h.lot_x ≡ lot_x) × (h.lot_y ≡ lot_y)
+
+abbrev pub FirstHouse : List House → ℕ → ℕ → ℕ → Type 0
+FirstHouse houses i lot_x lot_y =
+  ((h : House) × (get_elem? houses i ≡ Some h) × OfLot h lot_x lot_y)
+    × ((j : ℕ) (h : House) → j < i → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥)
+
+abbrev pub NoHouse : List House → ℕ → ℕ → Type 0
+NoHouse houses lot_x lot_y = (j : ℕ) (h : House) → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥

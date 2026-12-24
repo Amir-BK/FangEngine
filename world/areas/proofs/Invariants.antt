@@ -1,14 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
 from native.List use get_elem?
 from Rattle.areas.crate.given use
-    book-find-given, book-near-given, save-doors-given, save-folks-given, save-put_doors-given, save-put_folks-given, save-sum-given
+    bag-add-given, book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
+    save-doors-given, save-folks-given, save-put_doors-given, save-put_folks-given, save-sum-given
+from Rattle.areas.crate.proofs.Bag use Adding, Below, Every, FullStack, NotEmpty
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
-    Unnamed, all_of, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, sum_from, sum_of, within
-from Rattle.areas.types use save-Door as Door, save-Folk as Folk
+    OfLot, Unnamed, all_of, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, marked_in, sum_from, sum_of,
+    within, without
+from Rattle.areas.types use goods-House as House, save-Door as Door, save-Folk as Folk
+from Rattle.wire.types use tell-Mark as Mark
 
 abbrev pub save-put_folks {𝓁} : save-put_folks-given {𝓁, _}
 save-put_folks = record {
@@ -57,4 +61,38 @@ book-find = record {
 abbrev pub book-near {𝓁} : book-near-given {𝓁, _}
 book-near = record {
   loop-d = λ now. now.out.old ++ within now.x now.y now.r now.d-iterator ≡ now.args.out.old ++ within now.x now.y now.r now.doors.now;
+}
+
+-- Putting into a bag. While something is left, the pockets that were passed take no more.
+abbrev pub bag-add {𝓁} : bag-add-given {𝓁, _}
+bag-add = record {
+  onto = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
+    × (0 < now.left → Below (FullStack now.item now.stack) now.i now.bag.old);
+  onto-measure = λ now. length now.bag - now.i;
+  empty = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
+    × (0 < now.left → Every (FullStack now.item now.stack) now.bag.old)
+    × (0 < now.left → Below (NotEmpty now.stack) now.j now.bag.old);
+  empty-measure = λ now. length now.bag - now.j;
+}
+
+abbrev pub goods-find {𝓁} : goods-find-given {𝓁, _}
+goods-find = record {
+  loop-i = λ now. (j : ℕ) (h : House) → j < now.i → get_elem? now.houses.now j ≡ Some h → OfLot h now.lot_x now.lot_y → ⊥;
+  loop-i-measure = λ now. length now.houses - now.i;
+}
+
+abbrev pub goods-marked {𝓁} : goods-marked-given {𝓁, _}
+goods-marked = record {
+  loop-m = λ now. marked_in now.id now.m-iterator ≡ marked_in now.id now.marks.now;
+}
+
+abbrev pub goods-place {𝓁} : goods-place-given {𝓁, _}
+goods-place = record {
+  loop-i = λ now. (j : ℕ) (m : Mark) → j < now.i → get_elem? now.marks.now j ≡ Some m → m.id ≡ now.id → ⊥;
+  loop-i-measure = λ now. length now.marks - now.i;
+}
+
+abbrev pub goods-without {𝓁} : goods-without-given {𝓁, _}
+goods-without = record {
+  loop-m = λ now. now.kept ++ without now.id now.m-iterator ≡ without now.id now.marks.now;
 }
