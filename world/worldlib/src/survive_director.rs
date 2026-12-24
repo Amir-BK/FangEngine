@@ -4,7 +4,8 @@
 // anyone who has lost sight of the player: it is no pack. A driver gets larger ones, from between the houses ahead. Its dice are its
 // own. Ours, not ZombieGame's.
 //
-// Every so often, and once in every night, the band is a horde: a dozen walkers and more, from farther off and all from one side. They
+// Every so often, and once in every night, the band is a horde: a dozen walkers and more by day and about half as many at night, which
+// has its pack too, from farther off and all from one side. They
 // are slow enough to be outrun. Who fells most of them has broken it, and gets his breath back and a supply crate.
 //
 // A brute leads every horde but the first, and comes with every third band, the second first (not to who sits indoors in a first night). It is slow, never runs, and does not lose the way for
@@ -24,7 +25,7 @@ use crate::world::World;
 const FIRST_WAIT: f64 = 20.0; // seconds of calm before the first band
 const WAIT: f64 = 24.0; // and before the others, or up to WAIT_SPREAD more
 const WAIT_SPREAD: f64 = 20.0;
-const NIGHT_WAIT: f64 = 1.6; // times that at night, which has its pack
+const NIGHT_WAIT: f64 = 2.4; // times that at night, which has its pack
 const INDOOR_CALM: f64 = 0.6; // a second indoors counts for less
 const AFTER: f64 = 1000.0; // game units: one that is after the player this near ends the calm
 const FROM: f64 = 850.0; // a band appears this far off,
@@ -55,6 +56,7 @@ const HORDE_FROM: f64 = 1250.0; // a horde appears this far off,
 const HORDE_SPREAD: f64 = 350.0; // or up to this much farther
 const HORDE_SIZE: usize = 10; // and two more for every night and every horde before,
 const HORDE_MOST: usize = 20; // up to this
+const NIGHT_HORDE: f64 = 0.6; // of that for the one every night has, which has its pack too
 const HORDE_LEAST: usize = 6; // fewer than that are a band
 const PROWLS: [f64; 4] = [8.0, 6.0, 4.2, 2.6]; // seconds before a band comes to a house: somebody is heard outside,
 const PROWL_ON: f64 = 0.8; // each time so much farther round it (radians),
@@ -177,6 +179,8 @@ impl Survival {
         self.director.horde = nights_own || self.director.small + 1 >= HORDE_EVERY;
         self.director.coming = if self.director.horde {
             let size = (HORDE_SIZE + 2 * (self.night.nights + self.director.hordes) as usize).min(HORDE_MOST);
+            // the one of the night comes on top of its pack: smaller
+            let size = if nights_own { ((size as f64 * NIGHT_HORDE) as usize).max(HORDE_LEAST) } else { size };
             // a house is a refuge: fewer find it, and they do not stay as long
             if self.player.indoors { (size / 2).max(HORDE_LEAST) } else { size }
         } else {
