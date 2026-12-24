@@ -99,11 +99,12 @@ write_settings() {
   local f=$1 kv
   shift
   printf '%s\n' '# FangEngine settings' mode=survival resolution=1280x720 fullscreen=0 vsync=1 msaa=4 sound=1 volume=80 sensitivity=100 \
-    view_distance=24 look=1 clouds=1 ao=1 bloom=1 grade=1 far_terrain=1 organic=0 dash=1 debug_hud=0 time_preset=0 > "$f"
+    view_distance=24 look=1 clouds=1 ao=1 bloom=1 grade=1 far_terrain=1 dash=1 debug_hud=0 time_preset=0 \
+    outfit_top=0 outfit_color=0 outfit_pants=0 outfit_pack=1 outfit_hat=0 outfit_hair=0 outfit_hair_color=0 outfit_skin=0 > "$f"
   for kv in "$@"; do sed -i "s/^${kv%%=*}=.*/$kv/" "$f"; done
 }
 # The values the window mode does not take from the file, all unlike its own defaults.
-OWN="mode=flight view_distance=12 organic=1 time_preset=2"
+OWN="mode=flight view_distance=12 time_preset=2 outfit_hat=1"
 
 # run NAME SCRIPT [VAR=value ...] -- --window|--launcher
 run() {
@@ -138,7 +139,7 @@ logged() {
 write_settings "$D/keep.txt" $OWN
 write_settings "$D/keep.want" $OWN volume=75
 run keep "$(keys $ESC $VOL $LEFT $AUDIO $SAVE)" -- --window
-check keep "window save: keeps mode, sound, look, clouds, view, far, organic and time; writes the changed volume"
+check keep "window save: keeps mode, sound, look, clouds, view, far, time and outfit; writes the changed volume"
 write_settings "$D/clamp.txt" $OWN
 write_settings "$D/clamp.want" $OWN
 run clamp "$(keys $ESC $AUDIO $SAVE)" FANG_VK_MAXVIEW=6 -- --window
@@ -183,12 +184,12 @@ check back "change back and save: the final value is written"
 TO_LAUNCHER="$ESC $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 write_settings "$D/return.txt" $OWN
 run return "$(keys $TO_LAUNCHER)" -- --window
-logged return "launcher open mode=flight .* sound=1 .* view=12 look=1 clouds=1 .* far=1 organic=1 " "window to launcher: shows the launcher's saved settings"
+logged return "launcher open mode=flight .* sound=1 .* view=12 look=1 clouds=1 .* far=1 " "window to launcher: shows the launcher's saved settings"
 run returnmem "$(keys $TO_LAUNCHER)" FANG_SETTINGS=none -- --window
 logged returnmem "launcher open mode=sandbox .* sound=0 " "window to launcher with saving off: keeps the values in memory"
 
-# Case 11: FANG_CARS, FANG_HOUSES and FANG_RELIEF also win in a session started from the launcher. Play tab row 7 is Launch.
-LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+# Case 11: FANG_CARS, FANG_HOUSES and FANG_RELIEF also win in a session started from the launcher. Play tab row 6 is Launch.
+LAUNCH="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 write_settings "$D/mode.txt" mode=sandbox
 run mode "$(keys $LAUNCH)" -- --launcher
 logged mode "session open .* cars=1 houses=1 relief=1" "launcher session, variables unset: the mode decides (sandbox: all on)"
