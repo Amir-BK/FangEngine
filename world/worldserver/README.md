@@ -1,19 +1,24 @@
 # The multiplayer server
 
-Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). So far the server greets clients, checks that they are of its
-version, tells everybody who comes and goes, and answers each step of input. Nobody has a place in the world yet, and the game does not connect to it.
+Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
+walks every player on it by the step the clients use, and tells each of them who is near. There is nothing else on it yet: no zombies, no loot, and the doors stand open.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
 bash tools/check-server.sh                    # that, and clients, cheats, floods and random bytes against it
+bash tools/wsl.sh tools/check-together.sh     # eight scripted players of the game's own client code, with 100 ms of delay
 build/worldserver --listen 127.0.0.1:3020 --word sesame
 ```
+
+The game joins with the launcher's mode "Online" (your name, the invitation word, `ws://127.0.0.1:3020/`), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
+in a browser asks for the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
 
 | Crate | What it is | What is proved, for every input |
 |---|---|---|
 | [`wire`](../wire) | the messages | What is written is what is read (`there_and_back`), and nothing else is read as a message. No bytes can crash it or keep it busy for ever |
 | [`gate`](../gate) | WebSocket for one connection, its limits, SHA-1, SHA-256, base64 | No bytes can crash it or keep it busy for ever. A message has at most 4096 bytes and costs one from the allowance. A line that waits has room for more bytes, or has used up its allowance |
-| `worldserver` | sockets, clock, who is here | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
+| [`gate`'s `pace`](../gate/src/pace.rt) | how many steps a player gets | In n ticks at most n + 3, whatever is sent |
+| `worldserver` | sockets, clock, who is here and where | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
 | [`netcheck`](../netcheck) | made-up messages, for the check | the same |
 | [`wire_rs`](../wire_rs) | `wire` without its contracts, for the clients, which `rustc` builds | Nothing. `tools/strip.sh` writes it; never edit it. `tools/check-server.sh` compares it with `wire` on 160,000 messages |
 
@@ -29,19 +34,27 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16, world u32, key (0 or 16 bytes), name (up to 24), invite word (up to 32) |
+| 1 hello | protocol u16 (now 2), world u32 (the stamp of the client's own world), key (0 or 16 bytes), name (up to 24), invite word (up to 32) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
 
 | From the server | |
 |---|---|
 | 1 welcome | your number u16, step u32, a new key (or empty), seed (up to 32), island's radius u32, options u16 |
-| 2 no | why u8: 1 version, 2 word, 3 name, 4 no room |
+| 2 no | why u8: 1 version or world, 2 word, 3 name, 4 no room, 5 your key has come on another line |
 | 3 came | number u16, name |
 | 4 left | number u16 |
-| 5 now | step u32, last input used u32, own figure, count u8 (up to 63), that many others |
+| 5 now | step u32, last input used u32, inputs that wait u8, own figure, count u8 (up to 63), that many others |
 
-- **Own figure** (50 bytes): x, y, z and the road's height as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
+- **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.
+
+## Who and where
+
+- **The world's stamp** is a hash of what stops a walker at chosen places (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
+- **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of the last 512 players, until it ends. The newest line with a key has the figure.
+- **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
+- **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
+- **Others are told of** within 1 km, 15 times a second.
 
 ## Limits
 
@@ -53,4 +66,5 @@ Only the proxy in front (Caddy) may reach the port: the server believes what `X-
 | Greeting | 4096 bytes, within 10 s; the hello too within 10 s |
 | Frames | 4 a step on average, 240 saved up; hung up on after 3 s over it |
 | Silence | 60 s |
+| Steps | one input a step, 3 saved up at most; 12 inputs may wait, and a client is told how many do |
 | Behind | no more reports until the last has gone; hung up on at 256 KB unsent |

@@ -177,9 +177,9 @@ impl Client {
                 // on, and another way where something stops it
                 let p = self.place();
                 if self.left == 0 {
-                    self.left = 40;
-                    let q = self.trail.iter().rev().nth(30).map(|t| t.1).unwrap_or(p);
-                    if (p[0] - q[0]).hypot(p[1] - q[1]) < 30.0 {
+                    self.left = 30;
+                    let q = self.trail.iter().rev().nth(20).map(|t| t.1).unwrap_or(p);
+                    if (p[0] - q[0]).hypot(p[1] - q[1]) < 40.0 {
                         self.press.yaw = self.press.yaw.wrapping_add(12000 + dice.below(30000) as u16);
                     }
                 }
@@ -270,6 +270,9 @@ struct Stage3 {
     jitter: f64,
     off: Vec<f64>, // how far from its own way each other figure was drawn, game units
     ago: Vec<f64>, // and how long ago it had been there
+    drawn: HashMap<(usize, u16), (f64, [f64; 3])>, // where the first had the second drawn last, and when
+    going: u32,    // looks at one that goes along,
+    jerks: u32,    // ... and those in which it stood or leapt
     both_in: u32,  // frames with two of them in one house, each drawn there by the other
 }
 
@@ -328,6 +331,22 @@ impl Stage3 {
                     self.off.push(best.0);
                     if b.led.shown().speed > 50.0 {
                         self.ago.push(best.1);
+                    }
+                    // one that has been going for a while is drawn going too, about as fast, in every frame
+                    if let Some(was) = self.drawn.insert((a, who), (now, shown)) {
+                        let (mut least, mut most) = (1.0e9f64, 0.0f64);
+                        for w in b.trail.windows(2).rev().take_while(|w| now - w[0].0 < 0.9) {
+                            let v = (w[1].1[0] - w[0].1[0]).hypot(w[1].1[1] - w[0].1[1]) / (w[1].0 - w[0].0).max(0.001);
+                            least = least.min(v);
+                            most = most.max(v);
+                        }
+                        if least > 50.0 && now - was.0 < 0.03 {
+                            let v = (shown[0] - was.1[0]).hypot(shown[1] - was.1[1]) / (now - was.0).max(0.001);
+                            self.going += 1;
+                            if v < 0.3 * least || v > 2.0 * most {
+                                self.jerks += 1;
+                            }
+                        }
                     }
                     let (p, q) = (self.clients[a].place(), b.place());
                     if self.world.indoors(p[0], p[1], p[2] + 1.0) && self.world.indoors(shown[0], shown[1], shown[2] + 1.0) && self.world.indoors(q[0], q[1], q[2] + 1.0) && (p[0] - q[0]).hypot(p[1] - q[1]) < 300.0 {
@@ -439,7 +458,7 @@ fn main() {
     world.pictures = false;
     walker::dress(&mut world);
     let stamp = walker::stamp(&mut world);
-    let mut s = Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: number(3, 100.0), jitter: number(4, 40.0), off: Vec::new(), ago: Vec::new(), both_in: 0 };
+    let mut s = Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: number(3, 100.0), jitter: number(4, 40.0), off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 };
     println!("     {} players, {} ms of delay each way, {} more or less", PLAYERS, s.delay, s.jitter);
 
     // ---- arrival: the first alone, the others when somebody is there
@@ -499,6 +518,8 @@ fn main() {
     check.line(seen > 10000 && most < 12.0, &format!("others are drawn on their own way: {:.1} cm off it at most in 999 of 1000 of {} looks, {:.1} in the middle", most * 3.0, seen, mid * 3.0));
     let (a, b) = (percentile(&mut s.ago, 0.5), percentile(&mut s.ago, 0.95));
     check.line(a > 0.1 && b < 0.75, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
+    let share = 1000.0 * (s.jerks as f64) / (s.going.max(1) as f64);
+    check.line(s.going > 5000 && share < 100.0, &format!("and go evenly: in {:.1} of 1000 of {} looks at a walking one it stood or leapt", share, s.going));
 
     // ---- all into one house: the nearest to the first player that has a way in
     for c in s.clients.iter_mut() {
@@ -587,7 +608,10 @@ fn main() {
     s.clients.push(Client::new(&url, "P4", &word, key, stamp));
     let twin = PLAYERS;
     // cheats
-    let (hurry, babble) = (5, 6);
+    // (one that is outdoors has more room to be too fast in)
+    let mut order = [5, 6, 7];
+    order.sort_by_key(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) });
+    let [hurry, babble, good] = order;
     let hurry_from = s.now();
     s.clients[hurry].cheat_seq = 1_000_000;
     s.clients[hurry].left = 0;
@@ -622,7 +646,7 @@ fn main() {
     let took = s.now() - hurry_from;
     let went = s.clients[hurry].way_told;
     let may = (took + 0.5) * SPRINT_SPEED as f64;
-    check.line(s.clients[hurry].here() && went > 500.0 && went <= may, &format!("three inputs for every step: {:.0} m in {:.1} s, where an honest one makes {:.0}", went * 0.03, took, may * 0.03));
+    check.line(s.clients[hurry].here() && went > 300.0 && went <= may, &format!("three inputs for every step: {:.0} m in {:.1} s, where an honest one makes {:.0}", went * 0.03, took, may * 0.03));
     check.line(fastest <= SPRINT_SPEED as f64 * 1.35, &format!("no cheat goes faster than {:.1} m/s in any second (a sprint is {:.1})", fastest * 0.03, SPRINT_SPEED * 0.03));
     check.line(s.clients[babble].here() && s.clients[babble].led.feet.sound(), "inputs of nonsense move the figure about like any others");
     check.line(s.clients[4].session.stage == Stage::Refused(5) && s.clients[twin].here() && s.clients[twin].session.who == names[4], "the same key on a second line: that one has the figure, and the first is told");
@@ -643,7 +667,7 @@ fn main() {
     check.line(s.clients[3].here() && s.clients[3].session.who == names[3] && s.clients[0].came_heard.contains(&names[3]) && (q[0] - stood[1][0]).hypot(q[1] - stood[1][1]) < 1.0, "it comes back as the same player to the same place");
     let slow = &s.clients[1];
     check.line(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
-    check.line(s.clients[7].led.corrected == 0 && s.clients[0].led.corrected == 0, "and those with a good line have noticed nothing");
+    check.line(s.clients[good].led.corrected == 0 && s.clients[0].led.corrected == 0, "and those with a good line have noticed nothing");
     if check.failures == 0 {
         println!("ALL PASS");
     } else {

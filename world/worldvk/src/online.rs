@@ -17,7 +17,7 @@ use crate::figures::Figures;
 use crate::screen;
 
 pub const FILE: &str = "fang-online.txt";
-const HOME: &str = "ws://127.0.0.1:34500/"; // a server on this machine
+const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine
 pub const NAME_MOST: usize = 24; // bytes, as the server has them
 pub const WORD_MOST: usize = 32;
 pub const SERVER_MOST: usize = 120;
