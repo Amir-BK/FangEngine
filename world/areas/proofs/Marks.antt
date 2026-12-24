@@ -1,0 +1,111 @@
+-- A house's marks: what counts for an id after its mark was taken out, written over or appended.
+
+from Prim.Native.Nat use suc, zero
+from std.Logic use ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from RattleGenerated.Prelude use List, Some, ℕ, [], length, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.Decide use ℕ_discrete
+from native.List use get_elem?, lengths, set
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.areas.specs use Unmarked, marked_in, without
+from Rattle.wire.types use tell-Mark as Mark
+
+pub marked_skip : (x : ℕ) (m : Mark) (rest : List Mark) → (m.id ≡ x → ⊥) → marked_in x (m ∷ rest) ≡ marked_in x rest
+marked_skip x m rest other =
+  let differs : m.id ≢ x = other in
+  grind (differs)
+
+pub marked_here : (x : ℕ) (m : Mark) (rest : List Mark) → m.id ≡ x → marked_in x (m ∷ rest) ≡ m.count
+marked_here x m rest same = grind (same)
+
+pub unmarked_tail : (m : Mark) (rest : List Mark) (id : ℕ) → Unmarked (m ∷ rest) id → Unmarked rest id
+unmarked_tail m rest id none j r found = none (suc j) r (grind (found))
+
+pub unmarked_zero : (marks : List Mark) (id : ℕ) → Unmarked marks id → marked_in id marks ≡ 0
+unmarked_zero [] _ _ = refl
+unmarked_zero (m ∷ rest) id none =
+  marked_skip id m rest (none zero m (grind)) ∙ unmarked_zero rest id (unmarked_tail m rest id none)
+
+-- Taking the marks of an id out.
+
+pub without_here : (id : ℕ) (m : Mark) (rest : List Mark) → m.id ≡ id → without id (m ∷ rest) ≡ without id rest
+without_here id m rest same = grind (same)
+
+pub without_skip : (id : ℕ) (m : Mark) (rest : List Mark) → (m.id ≡ id → ⊥) → without id (m ∷ rest) ≡ m ∷ without id rest
+without_skip id m rest other =
+  let differs : m.id ≢ id = other in
+  grind (differs)
+
+pub unmarked_cons : (m : Mark) (rest : List Mark) (id : ℕ) → (m.id ≡ id → ⊥) → Unmarked rest id → Unmarked (m ∷ rest) id
+unmarked_cons m rest id other none zero r found =
+  let first : m ≡ r = grind (found) in
+  λ same. other (ap (λ s. s.id) first ∙ same)
+unmarked_cons m rest id other none (suc j) r found = none j r (grind (found))
+
+pub without_unmarked : (marks : List Mark) (id : ℕ) → Unmarked (without id marks) id
+without_unmarked [] id = λ j m found. absurd (grind (found))
+without_unmarked (r ∷ rest) id = elim (ℕ_discrete r.id id) [
+  | yes same ↦ subst (λ l. Unmarked l id) (sym (without_here id r rest same)) (without_unmarked rest id)
+  | no other ↦
+      subst (λ l. Unmarked l id) (sym (without_skip id r rest other))
+        (unmarked_cons r (without id rest) id other (without_unmarked rest id))
+]
+
+pub without_others : (marks : List Mark) (id x : ℕ) → (x ≡ id → ⊥) → marked_in x (without id marks) ≡ marked_in x marks
+without_others [] _ _ _ = refl
+without_others (r ∷ rest) id x other = elim (ℕ_discrete r.id id) [
+  | yes same ↦
+      let not-x : r.id ≡ x → ⊥ = λ is. other (sym is ∙ same) in
+      ap (marked_in x) (without_here id r rest same) ∙ without_others rest id x other ∙ sym (marked_skip x r rest not-x)
+  | no differs ↦
+      ap (marked_in x) (without_skip id r rest differs) ∙ elim (ℕ_discrete r.id x) [
+        | yes is ↦ marked_here x r (without id rest) is ∙ sym (marked_here x r rest is)
+        | no isnt ↦ marked_skip x r (without id rest) isnt ∙ without_others rest id x other ∙ sym (marked_skip x r rest isnt)
+      ]
+]
+
+pub without_short : (marks : List Mark) (id : ℕ) → length (without id marks) ≤ length marks
+without_short [] _ = omega
+without_short (r ∷ rest) id =
+  let tail : length (without id rest) ≤ length rest = without_short rest id in
+  grind (lengths, tail)
+
+-- Writing over the first mark of an id.
+
+pub set_marked : (marks : List Mark) (i : ℕ) (old new : Mark) → get_elem? marks i ≡ Some old → old.id ≡ new.id →
+  ((j : ℕ) (m : Mark) → j < i → get_elem? marks j ≡ Some m → m.id ≡ new.id → ⊥) → marked_in new.id (set marks i new) ≡ new.count
+set_marked [] i old new found _ _ = absurd (grind (found))
+set_marked (r ∷ rest) zero old new _ _ _ = marked_here new.id new rest refl
+set_marked (r ∷ rest) (suc i) old new found same before =
+  let not-first : r.id ≡ new.id → ⊥ = before zero r omega (grind) in
+  marked_skip new.id r (set rest i new) not-first
+    ∙ set_marked rest i old new (grind (found)) same (λ j m less there. before (suc j) m (omega (less)) (grind (there)))
+
+pub set_others : (marks : List Mark) (i x : ℕ) (old new : Mark) → get_elem? marks i ≡ Some old → old.id ≡ new.id → (x ≡ new.id → ⊥) →
+  marked_in x (set marks i new) ≡ marked_in x marks
+set_others [] i x old new found _ _ = absurd (grind (found))
+set_others (r ∷ rest) zero x old new found same other =
+  let first : r ≡ old = grind (found) in
+  let not-old : r.id ≡ x → ⊥ = λ is. other (sym is ∙ ap (λ s. s.id) first ∙ same) in
+  let not-new : new.id ≡ x → ⊥ = λ is. other (sym is) in
+  marked_skip x new rest not-new ∙ sym (marked_skip x r rest not-old)
+set_others (r ∷ rest) (suc i) x old new found same other =
+  let tail : marked_in x (set rest i new) ≡ marked_in x rest = set_others rest i x old new (grind (found)) same other in
+  elim (ℕ_discrete r.id x) [
+    | yes is ↦ marked_here x r (set rest i new) is ∙ sym (marked_here x r rest is)
+    | no isnt ↦ marked_skip x r (set rest i new) isnt ∙ tail ∙ sym (marked_skip x r rest isnt)
+  ]
+
+-- Appending a mark for an id that has none.
+
+pub append_marked : (marks : List Mark) (new : Mark) → Unmarked marks new.id → marked_in new.id (marks ++ [ new ]) ≡ new.count
+append_marked [] new _ = marked_here new.id new [] refl
+append_marked (r ∷ rest) new none =
+  marked_skip new.id r (rest ++ [ new ]) (none zero r (grind)) ∙ append_marked rest new (unmarked_tail r rest new.id none)
+
+pub append_others : (marks : List Mark) (new : Mark) (x : ℕ) → (x ≡ new.id → ⊥) → marked_in x (marks ++ [ new ]) ≡ marked_in x marks
+append_others [] new x other = marked_skip x new [] (λ is. other (sym is))
+append_others (r ∷ rest) new x other = elim (ℕ_discrete r.id x) [
+  | yes is ↦ marked_here x r (rest ++ [ new ]) is ∙ sym (marked_here x r rest is)
+  | no isnt ↦ marked_skip x r (rest ++ [ new ]) isnt ∙ append_others rest new x other ∙ sym (marked_skip x r rest isnt)
+]
