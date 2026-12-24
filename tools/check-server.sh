@@ -60,7 +60,8 @@ for _ in $(seq 100); do grep -q '^worldserver:' "$O/server.txt" && break; sleep 
 node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" "$(sed -n 's/^worldserver:.* world \([0-9a-f]*\) .*/\1/p' "$O/server.txt")" | tee "$O/clients.txt"
 grep -q '^ALL PASS' "$O/clients.txt" || status=1
 kill -0 $server 2>/dev/null; verdict $? "the server still runs"
-lin tools/server-parts.sh "$O" stop $PORT; wait $server 2>/dev/null
+lin tools/server-parts.sh "$O" stop $PORT forget; wait $server 2>/dev/null
+grep -q '^worldserver: the world is saved, [1-9][0-9]* players' "$O/server.txt"; verdict $? "told to end, it saves its world"
 grep '^step' "$O/server.txt" | sed 's/^/     /'
 if [ $status = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $status

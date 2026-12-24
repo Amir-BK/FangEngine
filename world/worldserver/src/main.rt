@@ -610,6 +610,7 @@ fn main() -> io::Result<()> {
             process::exit(3);
         }
         store = Some(Store::new(o.save));
+        desk.saved = String::from("not yet");
     }
     let mut guests: Vec<Guest> = Vec::new();
     let mut step: u32 = 0;

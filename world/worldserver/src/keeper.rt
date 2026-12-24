@@ -46,7 +46,7 @@ pub struct Desk {
     pub last: u32,
     /// The password that the server was started with.
     pub given: String,
-    /// Whether there is something new since the last save, and how that one stands: seconds ago, or that nothing is saved here.
+    /// Whether there is something new since the last save, and how that one stands: seconds ago, "not yet", or "not kept" by a server without --save.
     pub unsaved: bool,
     pub saved: String,
     notes: Vec<Note>,
@@ -74,7 +74,7 @@ fn short(text: &str) -> Vec<u8>
 impl Desk {
     pub fn new(title: String, word: String, secret: String) -> Desk {
         let given = word.clone();
-        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, given, unsaved: false, saved: String::from("never"), notes: Vec::new() }
+        Desk { title, word, secret, steps: 0, mean: 0, worst: 0, last: 0, given, unsaved: false, saved: String::from("not kept"), notes: Vec::new() }
     }
 
     /// The passwords of a save: the one that held then holds again, unless the server has now been started with another one than then.

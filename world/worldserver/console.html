@@ -125,7 +125,7 @@ polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: no
       <form id="wordForm">
         <label for="newWord">New password</label>
         <div class="row"><input type="text" id="newWord" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="submit" class="act">Change</button></div>
-        <p class="dim">Until the server ends: a restart takes the old one again. Large and small letters count as the same.</p>
+        <p class="dim">It holds after a restart, too, unless the server is then started with another one than before. Large and small letters count as the same.</p>
         <p class="say" id="wordSay" role="status"></p>
       </form>
     </section>
@@ -133,7 +133,7 @@ polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: no
       <h2 id="hRestart">Restart</h2>
       <p><button type="button" class="danger act" id="restart">Restart the server</button></p>
       <div id="restartAsk" hidden>
-        <p>Restart now? Everybody is cut off for some seconds and then comes back. At present all players are forgotten and come back as new ones. A changed password is lost.</p>
+        <p>Restart now? Everybody is cut off for some seconds. The world is saved first, and they come back to where they stood; only a server that keeps nothing ("Last saved" says so) forgets them, and a changed password.</p>
         <p class="row"><button type="button" class="danger act" id="restartYes">Yes, restart</button><button type="button" id="restartNo">Cancel</button></p>
       </div>
       <p class="say" id="restartSay" role="status"></p>
@@ -397,6 +397,9 @@ function showStatus(lines) {
     ['Step time, mean', up < 60 ? 'after a minute' : `${mean.toFixed(1)} ms of 33`],
     ['Step time, worst in a minute', up < 60 ? 'after a minute' : `${worst.toFixed(1)} ms of 33${worst > 33 ? ' - too slow' : ''}`, worst > 33],
     ['Memory', mb ? `${mb.toFixed(0)} MB of 256` : 'unknown', mb > 256],
+    // (what the world remembers, and when it was last written down)
+    ['Doors touched', v.doors],
+    ['Last saved', v.saved === undefined ? undefined : /^\d+$/.test(v.saved) ? `${duration(+v.saved)} ago` : v.saved === 'not kept' ? 'never: this server keeps nothing' : v.saved, v.saved === 'not kept'],
     ['Chunks of the world', v.chunks],
     ['Connections', v.lines],
     ['Protocol', v.protocol],

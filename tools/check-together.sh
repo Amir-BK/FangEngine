@@ -29,6 +29,7 @@ mv -f "$O/netwalk.new" "$O/netwalk"
 # on a port of its own; it ends by itself after three minutes
 PORT=$((20000 + RANDOM % 20000))
 start() {
+  : > "$O/$1.txt"
   build/worldserver --listen 127.0.0.1:$PORT --word sesame --save "$T/world" --steps 5400 > "$O/$1.txt" 2>&1 &
   server=$!
   for _ in $(seq 300); do grep -q 'listening on' "$O/$1.txt" && break; sleep 0.1; done

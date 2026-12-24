@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
-const PROTOCOL = 3, WORLD = parseInt(process.argv[5], 16);
+const PROTOCOL = 4, WORLD = parseInt(process.argv[5], 16);
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;
@@ -20,6 +20,11 @@ function hello({ protocol = PROTOCOL, world = WORLD, key = '', name = 'Ann', wor
 }
 const looksOf = (...n) => Buffer.concat([Buffer.from([3]), text(Buffer.from(n))]);
 const WHO = Buffer.from([4]);
+function door(x, y, n, opens) {
+  const b = Buffer.alloc(20);
+  b[0] = 6; b.writeDoubleLE(x, 1); b.writeDoubleLE(y, 9); b.writeUInt16LE(n, 17); b[19] = opens;
+  return b;
+}
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 function step(seq) {
   const b = Buffer.alloc(13);
@@ -39,6 +44,7 @@ function read(b) {
   else if (b[0] === 6) m = { is: 'here', protocol: u16(), world: u32(), players: u8(), most: u8(), options: u16(), title: str().toString() };
   else if (b[0] === 7) m = { is: 'notice', text: str().toString() };
   else if (b[0] === 8) m = { is: 'kept', line: str().toString() };
+  else if (b[0] === 9) { m = { is: 'door' }; i += 22; }
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
@@ -122,13 +128,13 @@ for (const [why, what, h] of [[1, 'another protocol', { protocol: 1 }], [1, 'ano
   await c.until(x => x.closed);
   check(c.closed && c.last('no')?.why === why && !c.last('welcome'), `${what} is told no, reason ${why}, and let go`);
 }
-for (const [what, first] of [['a step before the hello', step(1)], ['new clothes before the hello', looksOf(1, 2)]]) {
+for (const [what, first] of [['a step before the hello', step(1)], ['new clothes before the hello', looksOf(1, 2)], ['a door before the hello', door(0, 0, 0, 1)]]) {
   const c = client(first);
   await c.until(x => x.closed);
   check(c.closed && c.got.length === 0, `${what}: let go without a word`);
 }
 for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25) })], ['a byte too many', Buffer.concat([hello(), Buffer.from([0])])], ['an empty message', Buffer.alloc(0)],
-  ['a hello of protocol 2, which had no looks', hello({ protocol: 2 }).subarray(0, -1)]]) {
+  ['a hello of protocol 2, which had no looks', hello({ protocol: 2 }).subarray(0, -1)], ['a hello of protocol 3, which had no doors', hello({ protocol: 3 })]]) {
   const c = client(first);
   await c.until(x => x.closed);
   check(c.closed && c.got.length === 1 && c.last('no')?.why === 1, `${what}: told that it is of another version, and let go`);
@@ -223,6 +229,18 @@ const f1 = a.last('now'), secs = (f1.at - f0.at) / 1000, rate = (f1.step - f0.st
 check(Math.abs(rate - 30) < 0.6, 'thirty steps a second');
 check(Math.abs(a.all('now').filter(m => m.at > t0).length / secs - 15) < 1.5, 'fifteen reports a second');
 check(seq - f1.answered >= 0 && seq - f1.answered < 12 && f1.answered > 60, 'the last input is answered soon');
+
+// ---- doors that are none, or far away
+{
+  const c = client(hello({ name: 'Doors' }));
+  await c.until(x => x.last('now'), 10000);
+  const n0 = a.last('now'), odd = [NaN, Infinity, -Infinity, 1e300, 5e-324, 0, 12345.5];
+  for (const x of odd) for (const y of odd) for (const n of [0, 65535]) for (const opens of [0, 255]) c.ws.send(door(x, y, n, opens));
+  await wait(1500);
+  const n1 = a.last('now');
+  check(!c.closed && c.all('door').length === 0 && a.all('door').length === 0 && Math.abs((n1.step - n0.step) / ((n1.at - n0.at) / 1000) - 30) < 1, 'doors that are none, by the hundred: nothing happens, and the steps go on');
+  c.ws.close();
+}
 
 // ---- what no client of ours sends
 for (const [what, bytes] of [['a text', frame(1, Buffer.from('hi'))], ['a frame without a mask', frame(2, step(1), { masked: false })], ['a fragment', frame(2, step(1), { fin: false })],
@@ -321,6 +339,12 @@ if (SECONDS >= 60) {
   await mute.until(c => c.closed, 65000 - (Date.now() - muteFrom));
   const who = mute.last('welcome')?.who;
   check(mute.closed && await a.until(c => c.all('left').some(m => m.who === who && m.at - muteFrom > 55000)), 'a player who is silent for a minute is let go, and not before');
+}
+{
+  const k = client();
+  await k.until(x => x.ws.readyState === 1);
+  const status = Object.fromEntries((await answer(k, 'status')).map(l => l.split('\t')));
+  check(status.doors === '0' && /^\d+$/.test(status.saved) && +status.saved < 45, `the world was saved ${status.saved} s ago`);
 }
 clearInterval(walking);
 check(!a.closed && !b.closed && !a.error && !b.error && a.last('now').at > Date.now() - 500, 'the first two are still there, and could read all they got');

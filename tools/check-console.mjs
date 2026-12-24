@@ -16,7 +16,7 @@ if (process.argv.includes('--help')) {
 const OUT = 'build/console';
 const WORD = 'sesame';
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
-const PROTOCOL = 3;
+const PROTOCOL = 4;
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
@@ -51,7 +51,7 @@ function wsl(...args) {
   children.push(child);
   return child;
 }
-const stopServer = () => wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
+const stopServer = () => wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
 async function startServer() {
   const server = wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`);
   const world = await until('the server', 30, () => /world ([0-9a-f]{8})/.exec(server.text)?.[1]);
@@ -200,7 +200,7 @@ try {
   check('sending off removes the player, who is told so', bo.no === 6, bo.no);
 
   await click('restart');
-  check('restart asks first and says what it does', (await shown('restartAsk')) && /forgotten/.test(await textOf('restartAsk')) && server.exitCode === null);
+  check('restart asks first and says what it does', (await shown('restartAsk')) && /where they stood/.test(await textOf('restartAsk')) && server.exitCode === null);
   await click('restartYes');
   await server.over;
   await until('the page to notice', 10, async () => /Reconnecting/.test(await textOf('link')));
@@ -211,6 +211,10 @@ try {
   server = await startServer();
   await until('the page to be back', 30, async () => (await textOf('link')) === 'Connected' && /0 of 32/.test(await textOf('status')));
   check('and it is back by itself when the server is', await shown('console'));
+  const old2 = player(server.world, 'Old word'), now2 = player(server.world, 'New word', 'other one');
+  await until('both answers', 10, () => old2.no && now2.welcome);
+  check('the changed password holds after the restart', old2.no === 2 && now2.welcome);
+  now2.ws.close();
 
   await click('close');
   await open(SECRET, true);
