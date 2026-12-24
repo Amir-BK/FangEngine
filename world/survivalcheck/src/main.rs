@@ -18,6 +18,7 @@ mod motion;
 mod needs;
 mod night;
 mod pads;
+mod places;
 mod played;
 mod rivers;
 mod roads;
@@ -71,6 +72,7 @@ fn main() {
         played::run_all(&mut c);
     }
     if part("swim") { swim::run(&mut c); }
+    if part("places") { places::run(&mut c); }
     if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");

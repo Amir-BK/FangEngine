@@ -347,6 +347,8 @@ fn furnish_one(plan: &HousePlan, s: &HouseSpec, seed: u32, k: usize, r: usize, o
         flats::furnish(plan, s, seed, k, r, out);
     } else if crate::lodge::is(s.civic) {
         crate::lodge::furnish(plan, s, seed, k, r, out);
+    } else if crate::wharf::is(s.civic) {
+        crate::wharf::furnish(plan, s, seed, k, r, out);
     } else if !worldgen::civic::planned(s.civic) {
         crate::civic::furnish(s, seed, k, r, out);
     } else {
@@ -1367,7 +1369,7 @@ impl HouseWalk {
             k = k.max(0).min(8);
             s.n = k as usize;
             self.steps.push(s);
-            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL && !barn::is(self.spec.civic) && !crate::lodge::is(self.spec.civic) {
+            if c.front && self.rich && !sites::of_sites(self.spec.civic) && self.spec.civic != worldgen::civic::FUEL && !barn::is(self.spec.civic) && !crate::lodge::is(self.spec.civic) && !crate::wharf::is(self.spec.civic) {
                 let porch = s.slab(0.0, 40.0, 25.0, sill + 82.0, sill + 88.0);
                 self.cover.push(porch);
             }

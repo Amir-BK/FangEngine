@@ -4,6 +4,8 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod landing;
+pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
@@ -19,6 +21,16 @@ pub mod clock;
 pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
+pub mod deck;
+pub mod fishers;
+pub mod port;
+pub mod portside;
+pub mod sheds;
+pub mod statuepark;
+pub mod terminal;
+pub mod tower;
+pub mod transmitter;
+pub mod wharf;
 pub mod doors;
 pub mod drivetrain;
 pub mod editfile;

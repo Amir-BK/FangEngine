@@ -275,6 +275,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             ch.rn[j * NODES + i] = (h + ctx.fresh.deck[j * NODES + i]) as f32;
         }
     }
+    if let Some(net) = cache.laid(seed) {
+        if net.civic {
+            crate::deck::raise(&mut ch.rn, &net.places, ox, oy);
+        }
+    }
     let mut b = Batch::new();
     for j in 0..NODES {
         for i in 0..NODES {
@@ -417,6 +422,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     if let Some(net) = cache.laid(seed) {
         if let Some(lift) = &net.lift {
             crate::skilift::add(&mut b, &mut obs, &mut ch.keep, seed, lift, pal, cx, cy);
+        }
+        if net.civic {
+            crate::landmarks::add(&mut b, &mut obs, &mut lift, &ch.hn, &net.places, pal, cx, cy, detail);
         }
     }
     if seed.civic {

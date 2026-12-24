@@ -440,7 +440,10 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
         // the ski lodge's: what a kiosk sold and guests left behind, and what is needed on a mountain
         lodge::HALL => (2, 3, &[item::CHOCOLATE, item::CHOCOLATE, item::SOUP, item::CRACKERS, item::PEANUT_BUTTER, item::WATER, item::SODA, item::CLOTH]),
         lodge::SKIS => (2, 2, &[item::BANDAGE, item::BANDAGE, item::MEDKIT, item::TWINE, item::TAPE, item::CLOTH, item::CLOTH, item::SCRAP]),
-        _ => return false,
+        _ => match crate::wharf::supplies(kind) {
+            Some(s) => s,
+            None => return false,
+        },
     };
     let mut on: Vec<usize> = Vec::new();
     for i in 0..kinds.len() {

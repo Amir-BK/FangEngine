@@ -250,6 +250,9 @@ fn lot_alt(seed: &Seed, lakes: &Vec<Lake>, x: f64, y: f64) -> f64 {
 
 // The stand-in of the house on an oriented lot, unless an edit has taken it away.
 fn add_lot(seed: &Seed, edits: &edits::Edits, layer: &Layer, pal: &Pal, lot: &OLot, ox: f64, oy: f64, out: &mut Vec<TreeInst>, owners: &mut Vec<u8>) {
+    if crate::wharf::own_far(lot.civic) {
+        return;
+    }
     let spec = organic_spec_of(seed, lot);
     if house_gone(edits, &spec) {
         return;

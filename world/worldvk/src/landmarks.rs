@@ -11,6 +11,7 @@ use worldgen::civic::LODGE;
 use worldgen::outposts::Site;
 use worldlib::farmap::Layer;
 use worldlib::game::Game;
+use worldlib::landmarks;
 use worldlib::outposts;
 use worldlib::skilift;
 
@@ -94,7 +95,16 @@ impl Landmarks {
             Err(e) => fail("cannot upload a landmark", e),
         };
         let mut l = Landmark { site: s, record: record, pieces: Vec::new() };
-        let made = if s.kind == LODGE { stand_pieces(game, &s) } else { outposts::pieces(s, &game.world.pal) };
+        let made = if s.kind == LODGE {
+            stand_pieces(game, &s)
+        } else if landmarks::is_stand(s.kind) {
+            match game.world.cache.laid(&game.world.seed) {
+                Some(net) => landmarks::pieces(&net.places, &s, &game.world.pal),
+                None => Vec::new(),
+            }
+        } else {
+            outposts::pieces(s, &game.world.pal)
+        };
         for p in made.iter() {
             self.verts.clear();
             push_batch(&p.batch, &mut self.verts);
@@ -118,6 +128,11 @@ impl Landmarks {
                 for i in 0..net.sites.len() {
                     let s = net.sites[i].2;
                     if layer.ground_at(s.x, s.y).is_some() {
+                        sites.push(s);
+                    }
+                }
+                for s in landmarks::stands(&net.places) {
+                    if net.civic && layer.ground_at(s.x, s.y).is_some() {
                         sites.push(s);
                     }
                 }

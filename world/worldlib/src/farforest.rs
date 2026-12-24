@@ -710,6 +710,12 @@ impl TileGround {
                     }
                 }
             }
+            for p in net.standing() {
+                let far = p[4] + p[5] + 1000.0;
+                if p[0] > ox - far && p[0] < x1 + far && p[1] > oy - far && p[1] < y1 + far {
+                    g.add_pad(p);
+                }
+            }
         }
         g
     }

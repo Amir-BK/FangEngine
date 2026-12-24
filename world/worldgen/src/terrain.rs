@@ -292,6 +292,7 @@ pub struct Ctx {
     // airfields (airfield.rs): those whose pads can reach this chunk, and their pads (rotated rectangles with a bank of their own in [7])
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
+    pub yards: Vec<[f64; 9]>, // the levelled ground of places.rs, among the apads too
     pub fresh: Fresh, // the rolling land's lakes and rivers (Seed::rivers)
     pub organic: bool, // the towns are organic (the track of an airfield differs)
     pub edits: Edits,  // those that can matter to this chunk and its neighbours
@@ -554,6 +555,7 @@ impl Ctx {
             rpads: Vec::new(),
             air: Vec::new(),
             apads: Vec::new(),
+            yards: Vec::new(),
             fresh: Fresh::empty(cx, cy),
             organic: cache.towns.organic,
             edits: cache.edits.near((cx as f64) * CHUNK_F - EDIT_REACH, (cy as f64) * CHUNK_F - EDIT_REACH, (cx as f64) * CHUNK_F + CHUNK_F + EDIT_REACH, (cy as f64) * CHUNK_F + CHUNK_F + EDIT_REACH),
@@ -1122,6 +1124,12 @@ impl Ctx {
                 }
             }
         }
+        for p in net.standing() {
+            if rpad_distance(&p, x0 + 500.0, y0 + 500.0, 1.0) < p[7] + 2000.0 {
+                self.apads.push(p);
+                self.yards.push(p);
+            }
+        }
     }
 
     // Is (x, y) farther than `clear` from every runway, apron and airfield track near this chunk? (No lot, tree or rock there.)
@@ -1148,6 +1156,11 @@ impl Ctx {
         }
         for k in 0..self.rpads.len() {
             if rpad_distance(&self.rpads[k], x, y, BANK) < 1.0 {
+                return true;
+            }
+        }
+        for k in 0..self.yards.len() {
+            if rpad_distance(&self.yards[k], x, y, BANK) < 1.0 {
                 return true;
             }
         }
