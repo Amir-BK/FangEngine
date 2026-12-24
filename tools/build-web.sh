@@ -31,6 +31,7 @@ finish() {
 start lib fang fang/src/lib.rs
 start lib worldgen $(crate_dir worldgen)/src/lib.rs
 start lib fangsound fangsound/src/lib.rs
+start lib fangnet fangnet/src/lib.rs
 finish
 start lib flightlib $(crate_dir flightlib)/src/lib.rs $(ext fang)
 start lib survival $(crate_dir survival)/src/lib.rs $(ext fang)
@@ -41,7 +42,7 @@ lib worldlib $(crate_dir worldlib)/src/lib.rs $(ext fang worldgen flightlib surv
 
 # the program's stack is as a native main thread's
 LINK="-C link-arg=--export=fang_frame -C link-arg=-zstack-size=8388608"
-start rustc $F $(ext fang worldgen worldlib flightlib survival fangvk fangsound fangsynth) $LINK -o $T/worldvk.wasm $(crate_dir worldvk)/src/main.rs
+start rustc $F $(ext fang worldgen worldlib flightlib survival fangvk fangsound fangsynth fangnet) $LINK -o $T/worldvk.wasm $(crate_dir worldvk)/src/main.rs
 start rustc $F $(ext fang fangvk fangsound) $LINK -o $T/probe.wasm --crate-name web_probe tools/web-probe.rs
 finish
 

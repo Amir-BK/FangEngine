@@ -11,7 +11,7 @@ export GIT_AUTHOR_NAME=check GIT_AUTHOR_EMAIL=check@localhost GIT_COMMITTER_NAME
 failed=0
 verdict() { if [ "$1" = 0 ]; then echo "PASS search: $2"; else echo "FAIL search: $2"; [ -n "$3" ] && sed 's/^/    | /' "$3" | tail -25; failed=1; fi; }
 # the sources as they are here, committed or not, as the first commit
-mkdir "$T/repo"; tar -c fang fangvk fangsound fangsynth rattlib rattlib-vk world examples sounds tools .gitignore .gitattributes 2> /dev/null | tar -x -C "$T/repo"
+mkdir "$T/repo"; tar -c fang fangvk fangsound fangsynth fangnet rattlib rattlib-vk world examples sounds tools .gitignore .gitattributes 2> /dev/null | tar -x -C "$T/repo"
 cd "$T/repo" || exit 1
 git init -q .; git add -A > /dev/null 2>&1; git commit -qm "the engine"
 # game WALL LINE: the game; WALL holds the runner in, LINE is anything more
