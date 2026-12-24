@@ -8,7 +8,7 @@ const text = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.fro
 function hello(name) {
   const head = Buffer.alloc(7);
   head[0] = 1; head.writeUInt16LE(3, 1); head.writeUInt32LE(WORLD, 3);
-  return Buffer.concat([head, text(''), text(name), text(WORD)]);
+  return Buffer.concat([head, text(''), text(name), text(WORD), text('')]);
 }
 function step(seq, yaw, held) {
   const b = Buffer.alloc(13);

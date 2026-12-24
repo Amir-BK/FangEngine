@@ -251,12 +251,32 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
-| 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 3a | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 3b | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
+| 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
+
+### Slice 3, cut in three
+
+Looked up in the code on 24 December 2026, before any of it was written:
+
+- **Doors that work are another world.** `walker::dress` has `doors.worked` off; on, the houses have other cuts and hollow furniture (`HouseWalk::new`). So the world's stamp changes, all four builds with it, and page and server go up
+  together. It is a protocol of its own (4), not a part of 3.
+- **A door is an input of the step.** Whether it is shut decides where a figure ends, and both ends must agree on when it was. The server works a door between two of its steps and says after which; the client has it from then on. A player who
+  walks through at that moment is corrected once: `check-together.sh` has to say how often and how far. One's own door is not guessed ahead at first.
+- **A door is named** by its lot (the bits of its two numbers) and its number in the house, as `DoorRecord` has it. Never by `DoorAt`, which is good only until the chunk is built again.
+- **`areas` has the book, `World::doors` a copy** that the walls are made from. What counts (points, planks) is a whole number in `areas`.
+- **No survival runs online yet** (`Game::update_horde` returns at once), so there is no bag, no list of pockets and nothing that E does. 3a needs only the door in front of one (`find_door`); 3b brings the bag and its windows, with zombies,
+  hunger and blows left out until slices 4 and 5.
+- **Loot goes over the line as one number a house.** `lay_house` makes all that lies in a house from a seed, and only `Survival::house_loot_seed` makes that seed. Online the server says it, for houses within 3 chunks: a hash of a secret of its own, the
+  lot and `round`. Then come only the things taken and the fronts that stand open. Nobody can know a house's loot from afar, and a reset is a `round` more. The server lays the same house to know what thing it is and where; the sizes that takes
+  (`item_meshes`) are made without a screen.
+- **`Signals::wait` blocks.** It needs a thread of its own that tells the loop, and has to be made before any other thread.
+- The keeper's password and who was sent off are saved from 3a on, too.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
