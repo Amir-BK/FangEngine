@@ -2,7 +2,9 @@
 // its own session (world/netplay) and its own socket (fangnet), with a delay on the way there and back. They come to the island, walk about by dice, walk
 // into one house, lose their line, and cheat. tools/check-together.sh runs it.
 //   netwalk way X Y Z [X Y Z]...     see print_ways
-//   netwalk URL WORD [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
+//   netwalk URL WORD KEPT [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure.
+//                                    KEPT: a file for what has to be so still when the server has been started again,
+//   netwalk back URL WORD KEPT       which this looks at
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -13,6 +15,7 @@ use netplay::clock::Clock;
 use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
 use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
+use worldlib::doorways::{in_door, DoorLeft, DoorName, Seeker, OPEN};
 use worldlib::game::SEEDS;
 use worldlib::housewalk::to_world;
 use worldlib::led::Led;
@@ -107,6 +110,13 @@ struct Client {
     told: Option<[f64; 3]>,
     hasty: Option<Clock>,
     waits: Vec<f64>, // inputs not answered yet, each frame
+    near: Vec<Obstacle>,
+    asked: u32,             // frames until it asks for a door again
+    opened: u32,            // doors it has asked to be opened,
+    shuts: bool,            // and it shuts them behind itself:
+    mine: Option<(DoorName, u32)>, // the last one it opened, and 0: not there yet, 1: it was in it, and asked for it to be shut on itself, 2: through, and asked again
+    shut: u32,              // how many have shut behind it
+    shut_on: u32,           // ... and how many on it, or on somebody else
 }
 
 impl Client {
@@ -134,6 +144,13 @@ impl Client {
             told: None,
             hasty: None,
             waits: Vec::new(),
+            near: Vec::new(),
+            asked: 0,
+            opened: 0,
+            shuts: false,
+            mine: None,
+            shut: 0,
+            shut_on: 0,
         }
     }
 
@@ -152,7 +169,49 @@ impl Client {
         self.session.lost(&mut self.led);
     }
 
-    fn think(&mut self, dice: &mut Dice) {
+    // A shut door in front is asked to be opened, as E does (worldlib's shared.rs), and once a second again.
+    fn open_ahead(&mut self, world: &World) {
+        self.asked = self.asked.saturating_sub(1);
+        let [x, y, z] = self.place();
+        let yaw = walker::angle_of(self.press.yaw);
+        let who = Seeker { x: x, y: y, z: z, gaze: yaw, yaw: yaw, struck: None };
+        if let Some(u) = who.find(world, 1.0e12, &mut self.near) {
+            let name = world.door_name(u.at);
+            let done = matches!(self.mine, Some((n, 2)) if n == name);
+            if !u.open && self.asked == 0 && !done {
+                self.asked = 80;
+                self.opened += 1;
+                self.led.works.push((name, true));
+                if self.shuts {
+                    self.mine = Some((name, 0));
+                }
+            }
+        }
+        // one shuts it behind itself; and tries to while it stands in it, which must not be
+        let (name, stage) = match self.mine {
+            Some(m) => m,
+            None => return,
+        };
+        if let Some(at) = world.door_named(&name) {
+            let open = world.door_left(at).state & OPEN != 0;
+            let inside = in_door(world, at, x, y, z, BODY_RADIUS - 1.0);
+            if stage == 0 && open && inside {
+                self.led.works.push((name, false));
+                self.mine = Some((name, 1));
+            } else if stage == 1 && !open && inside {
+                self.shut_on += 1;
+                self.mine = None;
+            } else if stage == 1 && !in_door(world, at, x, y, z, BODY_RADIUS + 14.0) {
+                self.led.works.push((name, false));
+                self.mine = Some((name, 2));
+            } else if stage == 2 && !open {
+                self.shut += 1;
+                self.mine = None;
+            }
+        }
+    }
+
+    fn think(&mut self, dice: &mut Dice, world: &World) {
         match self.task {
             Task::Stand => self.press = netplay::still(self.press.yaw, 16384),
             Task::Wander | Task::Babble => {
@@ -168,6 +227,7 @@ impl Client {
             }
             Task::Follow => {
                 let p = self.place();
+                self.open_ahead(world);
                 while self.way.len() > 1 && (self.way[0].0 - p[0]).hypot(self.way[0].1 - p[1]) < 14.0 {
                     self.way.pop_front();
                 }
@@ -318,7 +378,7 @@ impl Stage3 {
         }
         self.world.set_eyes(&eyes);
         for k in 0..self.clients.len() {
-            self.clients[k].think(&mut self.dice);
+            self.clients[k].think(&mut self.dice, &self.world);
             self.clients[k].go(now, dt.min(0.1), &mut self.world, &mut self.dice, self.delay, self.jitter);
         }
         if !look {
@@ -475,6 +535,7 @@ fn print_ways(world: World, numbers: &[String]) {
     let n: Vec<f64> = numbers.iter().filter_map(|s| s.parse().ok()).collect();
     let mut s = Stage3::new(world, 0.0, 0.0);
     s.settle_round(n[0], n[1], 7);
+    open_all(&mut s.world);
     let from: Vec<[f64; 3]> = n.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
     for h in houses_near(&s.world, from[0]).iter().take(12) {
         for d in SPOTS {
@@ -489,6 +550,52 @@ fn print_ways(world: World, numbers: &[String]) {
     }
     println!("no way");
     std::process::exit(1);
+}
+
+// Every door that there is, open: a way through doors is one that somebody can go who opens them.
+fn open_all(world: &mut World) {
+    let mut names = Vec::new();
+    for i in 0..world.slots.len() {
+        for k in 0..world.slots[i].open.len() {
+            for n in 0..world.slots[i].open[k].doors.len() {
+                names.push(world.door_name(worldlib::doors::DoorAt { slot: i, house: k, n: n }));
+            }
+        }
+    }
+    for name in names.iter() {
+        if let Some(at) = world.door_named(name) {
+            let was = world.door_left(at);
+            world.leave_door(name, &DoorLeft { state: was.state | OPEN, ..was });
+        }
+    }
+}
+
+// netwalk back URL WORD KEPT: the server has been started again. Who comes back with the key stands where it stood, and the doors are as they were.
+fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check { failures: 0 };
+    let text = std::fs::read_to_string(kept).unwrap();
+    let mut lines = text.lines();
+    let own: Vec<&str> = lines.next().unwrap().split(' ').collect();
+    let key: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&own[1][2 * i..2 * i + 2], 16).unwrap()).collect();
+    let at: Vec<f64> = own[2..5].iter().map(|v| v.parse().unwrap()).collect();
+    let mut s = Stage3::new(world, 20.0, 5.0);
+    s.clients.push(Client::new(url, "P0", word, key, stamp));
+    let came = s.until(20.0, |s| s.clients[0].here());
+    s.run(1.0, false);
+    let p = s.clients[0].place();
+    check.line(came && s.clients[0].session.who == own[0].parse().unwrap() && !s.clients[0].session.new_key, "after a restart of the server the key is still known, and has the same number");
+    check.line((p[0] - at[0]).hypot(p[1] - at[1]) < 1.0 && (p[2] - at[2]).abs() < 1.0, "the player stands where it stood");
+    let mut same = 0;
+    let mut doors = 0;
+    for l in lines {
+        let n: Vec<u64> = l.split(' ').map(|v| v.parse().unwrap()).collect();
+        doors += 1;
+        same += s.world.doors.list.iter().filter(|d| d.lot_x.to_bits() == n[0] && d.lot_y.to_bits() == n[1] && d.n as u64 == n[2] && d.open as u64 == n[3]).count();
+    }
+    check.line(doors > 0 && same == doors, &format!("and {} of {} doors are as they were left", same, doors));
+    if check.failures > 0 {
+        std::process::exit(1);
+    }
 }
 
 // The middles of the houses round a place that one can go into, the nearest first, each after how far it is.
@@ -521,9 +628,12 @@ fn main() {
     if args[1] == "way" {
         return print_ways(world, &args[2..]);
     }
-    let (url, word) = (args[1].clone(), args[2].clone());
     let stamp = walker::stamp(&mut world);
-    let mut s = Stage3::new(world, number(3, 100.0), number(4, 40.0));
+    if args[1] == "back" {
+        return back(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    let (url, word) = (args[1].clone(), args[2].clone());
+    let mut s = Stage3::new(world, number(4, 100.0), number(5, 40.0));
     println!("     {} players, {} ms of delay each way, {} more or less", PLAYERS, s.delay, s.jitter);
 
     // ---- arrival: the first alone, the others when somebody is there
@@ -603,6 +713,8 @@ fn main() {
     s.run(1.5, false);
     let p = s.clients[0].place();
     s.settle_round(p[0], p[1], 6);
+    let as_made = s.world.doors.list.is_empty();
+    open_all(&mut s.world); // (only to find the ways)
     let houses = houses_near(&s.world, p);
     let mut target = None;
     for h in houses.iter().take(12) {
@@ -633,6 +745,9 @@ fn main() {
             goers += 1;
         }
     }
+    s.world.reset_doors();
+    check.line(as_made, "nobody has opened a door so far");
+    s.clients[0].shuts = true;
     // (looking for the ways took a while, in which nobody sent anything)
     let before = s.clients.iter().map(|c| c.led.corrected).sum::<u32>();
     s.last = s.now();
@@ -646,6 +761,12 @@ fn main() {
     check.line(got && s.both_in > 200, &format!("two and more stand in one house, and each sees the others in there ({} looks)", s.both_in));
     let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - before;
     check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
+
+    let (opened, shut, shut_on) = s.clients.iter().fold((0, 0, 0), |t, c| (t.0 + c.opened, t.1 + c.shut, t.2 + c.shut_on));
+    check.line(opened > 0 && shut > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times); {} shut behind the first", opened, shut));
+    check.line(shut_on == 0, "and none on somebody who stands in it");
+    let told: Vec<u32> = s.clients.iter().map(|c| c.session.doors).collect();
+    check.line(told.iter().all(|&n| n > 0 && n == told[0]), &format!("everybody hears of every door ({:?})", told));
 
     // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
     let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
@@ -731,6 +852,16 @@ fn main() {
     let slow = &s.clients[1];
     check.line(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
     check.line(s.clients[good].led.corrected == 0 && s.clients[0].led.corrected == 0, "and those with a good line have noticed nothing");
+    // ---- for netwalk back
+    s.clients[0].task = Task::Stand;
+    s.run(1.0, false);
+    let c = &s.clients[0];
+    let p = c.place();
+    let mut kept = format!("{} {} {} {} {}\n", c.session.who, c.session.player.key.iter().map(|b| format!("{:02x}", b)).collect::<String>(), p[0], p[1], p[2]);
+    for d in s.world.doors.list.iter() {
+        kept.push_str(&format!("{} {} {} {}\n", d.lot_x.to_bits(), d.lot_y.to_bits(), d.n, d.open as u8));
+    }
+    std::fs::write(&args[3], kept).unwrap();
     if check.failures == 0 {
         println!("ALL PASS");
     } else {

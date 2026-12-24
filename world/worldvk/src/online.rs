@@ -437,6 +437,9 @@ impl Online {
                 let n = self.session.company.list.len();
                 let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
                 gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                if let Some((_, open)) = game.led.as_ref().and_then(|l| l.door).filter(|_| !map_open) {
+                    screen::prompt(gpu, h - (86.0 * u) as i32, u, "E", if open { "close door" } else { "open door" });
+                }
                 return;
             }
             Stage::Refused(why) => (reason(why).to_string(), "Esc opens the menu".to_string()),

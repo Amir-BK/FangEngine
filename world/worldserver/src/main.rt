@@ -588,7 +588,7 @@ fn main() -> io::Result<()> {
     }
     // (asked for before any other thread is there; without them a signal ends the server at once, as it does any program)
     let ends = Arc::new(AtomicBool::new(false));
-    if let Ok(signals) = Signals::new(&[Signal::Terminate, Signal::Interrupt]) {
+    if let Ok(signals) = Signals::new(&[Signal::Terminate, Signal::Interrupt, Signal::Hangup]) {
         let told = ends.clone();
         thread::spawn_detached(move || {
             let _ = signals.wait();
