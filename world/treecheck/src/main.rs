@@ -259,7 +259,7 @@ fn main() {
                                     let mut o = 0.0;
                                     leafy[3] += !is_same(f, t, tx, ty, cx, cy, &mut o) as u32;
                                 }
-                                let own = looks(t.species, (t.height / 3.0 + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
+                                let own = looks(t.species, ((t.height as f64) / worldlib::farforest::TALL_STEP + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
                                 let n = seen.partition_point(|s| (s.0, s.1) < (gx, gy));
                                 if n < seen.len() && (seen[n].0, seen[n].1) == (gx, gy) && seen[n].2 != own {
                                     unlike += 1;

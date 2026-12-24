@@ -11,24 +11,25 @@ use worldgen::edits;
 use worldgen::hash::{roll, unit, Seed};
 use worldgen::noise::{smooth, vnoise2};
 use worldgen::relief;
-use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY, PINE};
+use worldgen::trees::{tree_style, tree_style_of, TreeStyle, AUTUMN, LEAFY, PINE, TREE_BASE_HEIGHT};
 
-use crate::eztree::{self, TreeMesh, ALDER, ASPEN, BIRCH, LEAF_REACH, OAK, SPECIES, SPRUCE};
+use crate::eztree::{self, TreeMesh, ALDER, ASPEN, BIRCH, LEAF_REACH, OAK, SPECIES, SPRUCE, TIMBER};
 use crate::foliage;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_TRUNK};
 use crate::scatter::{tree_chance, AIR_CLEAR};
 
-pub const TALLEST: f64 = 765.0; // game units: the most the record of a stand-in can say (farforest.rs)
+pub const TALLEST: f64 = 1020.0; // game units: the most the record of a stand-in can say (farforest.rs)
 pub const DENSEST: f64 = 0.72; // the highest chance there is
 const TALLER_WOOD: f64 = 3.0; // than the plain tree of the same spot, in a forest chunk
 const TALLER_OPEN: f64 = 2.7;
+const HIGH_WOOD: f64 = 1.48; // how much taller still the trees are in the middle of a high wood, 23 to 30 m
 const GHOST_BLADES: usize = 1200;
-// By species, in eztree.rs's order (Scots pine, oak, spruce, birch, alder, aspen): the height against the plain tree's, the two colours a
+// By species, in eztree.rs's order (Scots pine, oak, spruce, birch, alder, aspen, timber spruce): the height against the plain tree's, the two colours a
 // crown is between (sRGB) and the bark's. Muted on purpose: a wood of the Polish or Belarusian plain in late summer, not a jungle.
-const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02];
-const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c]];
-const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884];
+const TALL: [f64; SPECIES] = [1.10, 0.92, 1.12, 0.98, 0.88, 1.02, 1.12];
+const CROWNS: [[u32; 2]; SPECIES] = [[0x4c6648, 0x6d8258], [0x54683a, 0x74814a], [0x34503c, 0x4d6a4a], [0x6f8650, 0x93a066], [0x40573a, 0x5a6f46], [0x74866a, 0x949f7c], [0x3b5440, 0x55704e]];
+const BARKS: [u32; SPECIES] = [0xb07046, 0x685a4a, 0x624e3e, 0xd6d2c8, 0x544c42, 0x969884, 0x6a5848];
 const DAMP: f64 = 1500.0; // alders are found this far (45 m) from a lake's shore, most of them close to the water
 const AIR_ROOM: f64 = 1300.0; // nothing this tall stands nearer than 39 m to a runway, an apron or a track
 
@@ -109,11 +110,14 @@ pub fn species(seed: &Seed, forest: bool, bi: i32, depth: f64, x: f64, y: f64) -
     if !forest {
         return if q < 0.36 { BIRCH } else if q < 0.62 { OAK } else if q < 0.80 { eztree::PINE } else if q < 0.92 { ASPEN } else { SPRUCE };
     }
-    let stand = ((vnoise2(x / 5200.0, y / 5200.0, 91) - 0.5) * 3.4 + 0.60).max(0.08).min(0.93);
-    if q < stand {
-        // under and among the pines the odd spruce, thicker in places
-        let dark = ((vnoise2(x / 2600.0, y / 2600.0, 92) - 0.52) * 2.5).max(0.04).min(0.55);
-        return if unit(x, y, 11) < dark { SPRUCE } else { eztree::PINE };
+    if q < conifers(x, y) {
+        // the odd spruce among the pines, and stands where spruce leads. In a high wood they have grown up side by side and are bare below
+        let high = high_wood(x, y);
+        let dark = ((vnoise2(x / 2600.0, y / 2600.0, 92) - 0.52) * 2.5).max(0.04).min(0.55 + 0.30 * high);
+        if unit(x, y, 11) >= dark {
+            return eztree::PINE;
+        }
+        return if unit(x, y, 13) < high && !young(x, y, high) { TIMBER } else { SPRUCE };
     }
     // the leafy part: birch, oak or aspen lead by turns
     let lead = vnoise2(x / 2300.0, y / 2300.0, 93);
@@ -125,6 +129,22 @@ pub fn species(seed: &Seed, forest: bool, bi: i32, depth: f64, x: f64, y: f64) -
     } else {
         OAK
     }
+}
+
+// The share of pine and spruce in a wood at a place: stands of some hundred metres.
+fn conifers(x: f64, y: f64) -> f64 {
+    ((vnoise2(x / 5200.0, y / 5200.0, 91) - 0.5) * 3.4 + 0.66).max(0.08).min(0.95)
+}
+
+// How much of a high wood a place in a forest is, 0 to 1: the old conifer stands, where the trees are tall, of one age and bare for half
+// their height, so that one sees far between the trunks.
+pub fn high_wood(x: f64, y: f64) -> f64 {
+    smooth(((conifers(x, y) - 0.48) / 0.27).max(0.0).min(1.0))
+}
+
+// Whether the tree at a point is a young one: one in six, and few in a high wood.
+fn young(x: f64, y: f64, high: f64) -> bool {
+    unit(x, y, 7) < 0.167 - 0.127 * high
 }
 
 // The species of a tree an edit file asks for: its names are the plain trees'.
@@ -144,17 +164,32 @@ pub fn style(pal: &Pal, x: f64, y: f64, height_scale: f64, kind: usize) -> TreeS
     if !pal.forest {
         return tree_style(x, y, height_scale);
     }
-    let plain = if kind == eztree::PINE || kind == SPRUCE { PINE } else { LEAFY };
-    raised(pal, tree_style_of(x, y, height_scale, plain), x, y, height_scale, kind)
+    let plain = if kind == eztree::PINE || kind == SPRUCE || kind == TIMBER { PINE } else { LEAFY };
+    let mut t = tree_style_of(x, y, height_scale, plain);
+    let high = if height_scale > 1.0 { high_wood(x, y) } else { 0.0 };
+    if high > 0.0 {
+        // of one age: nearer to the mean of 1 than the plain tree's 0.75 to 1.25
+        let roll = t.height / (TREE_BASE_HEIGHT * height_scale);
+        let k = (1.0 + (HIGH_WOOD - 1.0) * high) * (1.0 + (roll - 1.0) * (1.0 - 0.45 * high)) / roll;
+        t.height *= k;
+        t.trunk_h *= k;
+        t.trunk_r *= k;
+        t.canopy_r *= k;
+    }
+    grown(pal, t, x, y, height_scale, kind, high)
 }
 
-// The same tree at its natural height: `ts` as it is without Pal::forest. One in six is young.
+// A placed tree at its natural height: `ts` as it is without Pal::forest.
 pub fn raised(pal: &Pal, ts: TreeStyle, x: f64, y: f64, height_scale: f64, kind: usize) -> TreeStyle {
+    grown(pal, ts, x, y, height_scale, kind, 0.0)
+}
+
+fn grown(pal: &Pal, ts: TreeStyle, x: f64, y: f64, height_scale: f64, kind: usize, high: f64) -> TreeStyle {
     if !pal.forest {
         return ts;
     }
     let mut k = TALL[kind] * if height_scale > 1.0 { TALLER_WOOD } else { TALLER_OPEN };
-    if unit(x, y, 7) < 0.167 {
+    if young(x, y, high) {
         k *= 0.30 + 0.25 * unit(x, y, 8);
     }
     let mut t = ts;

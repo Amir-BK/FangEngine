@@ -14,11 +14,12 @@ pub const SPRUCE: usize = 2; // Norway spruce: a narrow sharp cone to near the g
 pub const BIRCH: usize = 3; // silver birch: a slender white trunk nearly to the top, a light narrow crown of hanging twigs
 pub const ALDER: usize = 4; // black alder: one straight trunk, a narrow dense dark crown of short level limbs
 pub const ASPEN: usize = 5; // aspen: a tall clean pale trunk with a small rounded open crown high up
-pub const SPECIES: usize = 6;
+pub const TIMBER: usize = 6; // Norway spruce grown up among others: a tall bare trunk with dead branches, a thin crown on its upper half
+pub const SPECIES: usize = 7; // (7 is the saguaro in a stand-in's record: farforest.rs)
 pub const VARIANTS: usize = 3; // of each species
-pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18]; // the crown's radius as a share of the height
-pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.38, 0.25, 0.58]; // where the crown begins, likewise
-pub const TRUNK_R: [f64; SPECIES] = [0.013, 0.022, 0.014, 0.011, 0.013, 0.012]; // the trunk's radius at breast height, likewise
+pub const CROWN_R: [f64; SPECIES] = [0.19, 0.36, 0.18, 0.19, 0.18, 0.18, 0.115]; // the crown's radius as a share of the height
+pub const CROWN_BASE: [f64; SPECIES] = [0.55, 0.28, 0.08, 0.38, 0.25, 0.58, 0.50]; // where the crown begins, likewise
+pub const TRUNK_R: [f64; SPECIES] = [0.013, 0.022, 0.014, 0.011, 0.013, 0.012, 0.012]; // the trunk's radius at breast height, likewise
 pub const LEAF_REACH: f32 = 0.06; // the farthest a corner of a blade is from the blade's root
 pub const BARKS: usize = 3; // levels of detail of the bark
 pub const BARK_REACH: f32 = 0.05; // the largest radius a bark vertex can tell (color[3]), in tree heights
@@ -32,6 +33,7 @@ pub const FAR: [[[f32; 2]; RINGS]; SPECIES] = [
     [[0.45, 0.157], [0.58, 0.181], [0.72, 0.170], [0.87, 0.127]],
     [[0.31, 0.160], [0.48, 0.167], [0.66, 0.125], [0.84, 0.082]],
     [[0.64, 0.127], [0.73, 0.145], [0.83, 0.157], [0.92, 0.126]],
+    [[0.55, 0.091], [0.66, 0.096], [0.78, 0.082], [0.89, 0.057]],
 ];
 // The mean shade of the blades round each of those rings (color[3] / 200), of the outer half of the crown.
 pub const FAR_SHADE: [[f32; RINGS]; SPECIES] = [
@@ -41,6 +43,7 @@ pub const FAR_SHADE: [[f32; RINGS]; SPECIES] = [
     [0.79, 0.80, 0.85, 0.93],
     [0.77, 0.76, 0.79, 0.89],
     [0.80, 0.78, 0.84, 0.93],
+    [0.68, 0.76, 0.84, 0.85],
 ];
 
 const BREAST: f32 = 0.075; // breast height as a share of the height: 1.3 m of 17 m
@@ -167,19 +170,34 @@ struct Spruce {
     blades: usize,
     size: f32,
     lowest: f32, // the height of the lowest branch
+    snags: usize, // dead branches on the bare trunk
 }
 
 fn spruce(variant: usize) -> Spruce {
     match variant {
         // a dense one, its branches hanging
         0 => Spruce { branches: 108, full: 0.95, low: 1.98, high: 0.90, vary: 0.10, lift: 0.009, twigs: 3, blades: 9000,
-            size: 0.036, lowest: 0.15 },
+            size: 0.036, lowest: 0.15, snags: 0 },
         // a slimmer one with more upturned ends
         1 => Spruce { branches: 104, full: 1.00, low: 1.85, high: 0.80, vary: 0.14, lift: 0.014, twigs: 3, blades: 8600,
-            size: 0.036, lowest: 0.13 },
+            size: 0.036, lowest: 0.13, snags: 0 },
         // one whose branches hang steeply, a little more bare at the foot
         _ => Spruce { branches: 100, full: 0.85, low: 2.10, high: 1.00, vary: 0.18, lift: 0.012, twigs: 3, blades: 8600,
-            size: 0.037, lowest: 0.19 },
+            size: 0.037, lowest: 0.19, snags: 0 },
+    }
+}
+
+fn timber(variant: usize) -> Spruce {
+    match variant {
+        // one with an even crown
+        0 => Spruce { branches: 52, full: 0.70, low: 2.00, high: 0.90, vary: 0.22, lift: 0.011, twigs: 3, blades: 4600,
+            size: 0.028, lowest: 0.53, snags: 26 },
+        // a ragged one with its crown higher up
+        1 => Spruce { branches: 40, full: 0.60, low: 1.90, high: 0.85, vary: 0.34, lift: 0.014, twigs: 3, blades: 3900,
+            size: 0.028, lowest: 0.61, snags: 34 },
+        // one whose branches hang
+        _ => Spruce { branches: 46, full: 0.65, low: 2.15, high: 1.00, vary: 0.28, lift: 0.010, twigs: 3, blades: 4300,
+            size: 0.029, lowest: 0.55, snags: 20 },
     }
 }
 
@@ -536,10 +554,10 @@ fn oak_skeleton(rng: &mut Rng, v: &Oak) -> Skeleton {
     sk
 }
 
-fn spruce_skeleton(rng: &mut Rng, v: &Spruce) -> Skeleton {
-    let trunk_r = TRUNK_R[SPRUCE] as f32;
-    let base = CROWN_BASE[SPRUCE] as f32;
-    let radius = CROWN_R[SPRUCE] as f32;
+fn spruce_skeleton(rng: &mut Rng, v: &Spruce, species: usize) -> Skeleton {
+    let trunk_r = TRUNK_R[species] as f32;
+    let base = CROWN_BASE[species] as f32;
+    let radius = CROWN_R[species] as f32;
     let up = Vec3::new(0.0, 1.0, 0.0);
     let mut sk = Skeleton { branches: Vec::new(), places: Vec::new(), masses: Vec::new() };
     let taper = 0.93;
@@ -623,6 +641,18 @@ fn spruce_skeleton(rng: &mut Rng, v: &Spruce) -> Skeleton {
         }
     }
     sk.places = kept;
+    // dead branches below the crown, thin and level or drooping, longer the higher they are
+    for i in 0..v.snags {
+        let k = ((i as f32) + rng.unit()) / (v.snags as f32);
+        let at = along(&trunk, (0.16 + (v.lowest - 0.16) * k - foot) / (lead - foot));
+        turn += 2.39996 + 0.7 * rng.sym();
+        let a = rng.range(1.45, 1.95);
+        let d = up * cos(a) + Vec3::new(cos(turn), 0.0, sin(turn)) * sin(a);
+        let g = Growth { sections: 2, taper: 0.70, gnarl: 0.12, twist: 0.0, force: 0.0 };
+        let l = radius * rng.range(0.22, 0.50 + 0.35 * k);
+        let snag = grow(rng, at.p, d, l, 0.0019, g);
+        sk.branches.push(Branch { level: 3, secs: snag });
+    }
     sk.branches.push(Branch { level: 0, secs: trunk });
     for i in 0..mains.len() {
         let mut secs = Vec::new();
@@ -1066,7 +1096,7 @@ fn leaf_mesh(blades: &Vec<Blade>, sk: &Skeleton, species: usize, wide: f32) -> V
         let p = b.root;
         let h = ((p.y - base) / (1.0 - base)).max(0.0).min(1.0);
         // how far out of the crown's inside it is: 0 in the middle, 1 at the outline
-        let (depth, outward) = if species != SPRUCE {
+        let (depth, outward) = if species != SPRUCE && species != TIMBER {
             let half = if p.y > cy { 1.0 - cy } else { cy - base };
             let ex = p.x / crown;
             let ey = (p.y - cy) / half.max(0.05);
@@ -1117,6 +1147,9 @@ fn paint(species: usize, level: usize, grey: u8, y: f32, r: f32) -> [u8; 3] {
         let t = ((y - 0.33) / 0.18).max(0.0).min(1.0);
         let rest = 1.0 - t;
         return [(200.0 - 96.0 * rest + 0.5) as u8, (200.0 - 66.0 * rest + 0.5) as u8, (200.0 - 18.0 * rest + 0.5) as u8];
+    }
+    if species == TIMBER && level == 3 {
+        return [165, 165, 165]; // a dead branch
     }
     if species == BIRCH {
         if level == 0 && y < 0.052 {
@@ -1207,6 +1240,8 @@ fn plan(species: usize, k: usize) -> ([usize; 4], [usize; 4]) {
         if k == 0 { ([10, 6, 3, 3], [14, 8, 4, 1]) } else { ([8, 4, 3, 0], [8, 5, 1, 1]) }
     } else if species == SPRUCE {
         if k == 0 { ([10, 3, 3, 0], [14, 5, 1, 1]) } else { ([6, 3, 0, 0], [8, 1, 1, 1]) }
+    } else if species == TIMBER {
+        if k == 0 { ([10, 3, 3, 3], [14, 5, 1, 2]) } else { ([6, 3, 0, 0], [8, 1, 1, 1]) }
     } else if species == PINE {
         if k == 0 { ([10, 6, 4, 3], [14, 6, 3, 2]) } else { ([7, 4, 3, 0], [8, 4, 2, 1]) }
     } else if species == BIRCH {
@@ -1279,9 +1314,9 @@ pub fn tree(species: usize, variant: usize) -> TreeMesh {
         let sk = oak_skeleton(&mut rng, &v);
         let blades = broad_blades(&mut rng, &sk, v.leaves, Vec3::new(0.0, base + v.wide * (1.0 - base), 0.0));
         (sk, blades, v.wide)
-    } else if species == SPRUCE {
-        let v = spruce(variant);
-        let sk = spruce_skeleton(&mut rng, &v);
+    } else if species == SPRUCE || species == TIMBER {
+        let v = if species == SPRUCE { spruce(variant) } else { timber(variant) };
+        let sk = spruce_skeleton(&mut rng, &v, species);
         let blades = spruce_blades(&mut rng, &sk, &v);
         (sk, blades, 0.2)
     } else {

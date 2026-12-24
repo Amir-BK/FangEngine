@@ -37,8 +37,8 @@ const WHOLE: f32 = 4.0 / 3.0; // the share kept at which no blade is shrinking (
 const FINE: f32 = 1.2;
 const COARSE: f32 = 1.8;
 const SPRAY: usize = 5; // leaflets of a blade
-const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80]; // to their length: needles, oak, needles, birch, alder, aspen
-const TALLEST: f32 = 7.65; // no tree is widened to be taller than this (tree_forest.glsl)
+const LEAFLET_WIDE: [f32; SPECIES] = [0.14, 0.44, 0.16, 0.60, 0.72, 0.80, 0.16]; // to their length: needles, oak, needles, birch, alder, aspen, needles
+const TALLEST: f32 = 10.2; // no tree is widened to be taller than this (tree_forest.glsl)
 const FEWEST: f32 = 30.0; // blades of the farthest tree
 const BARK_NEAR: f32 = 4.0; // heights from the eye up to which the bark has every twig, and then its larger branches
 const BARK_MIDDLE: f32 = 22.0;
@@ -212,7 +212,7 @@ impl Groves {
                     shape.bark_verts[k] = verts.len() as u32;
                 }
                 vertices(&t.leaves, &mut verts);
-                if s == eztree::PINE || s == eztree::SPRUCE {
+                if s == eztree::PINE || s == eztree::SPRUCE || s == eztree::TIMBER {
                     slimmer(&t.leaves, &mut verts);
                 }
                 shape.leaves = gpu.upload_mesh(&verts)?;

@@ -8,11 +8,11 @@
 use fang::batch::{MAT_BARK, MAT_LEAF};
 use fang::math::{atan2, Vec3, PI};
 use worldlib::eztree::{self, TreeMesh, Vert, BARKS, BARK_REACH, BIRCH, CROWN_BASE, CROWN_R, FAR, FAR_SHADE, LEAF_REACH, PINE, RINGS};
-use worldlib::eztree::{SPECIES, SPRUCE, TRUNK_R, VARIANTS};
+use worldlib::eztree::{SPECIES, SPRUCE, TIMBER, TRUNK_R, VARIANTS};
 
-const NAMES: [&str; SPECIES] = ["pine", "oak", "spruce", "birch", "alder", "aspen"];
+const NAMES: [&str; SPECIES] = ["pine", "oak", "spruce", "birch", "alder", "aspen", "timber"];
 const BARK_MAX: [usize; BARKS] = [6000, 1200, 60];
-const BLADES: [(usize, usize); SPECIES] = [(5000, 7000), (6000, 9000), (7000, 9000), (5000, 7000), (6000, 9000), (5000, 7000)];
+const BLADES: [(usize, usize); SPECIES] = [(5000, 7000), (6000, 9000), (7000, 9000), (5000, 7000), (6000, 9000), (5000, 7000), (3500, 5000)];
 
 struct Checks {
     names: Vec<String>,
@@ -291,7 +291,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     let blades = l.len() / 6;
     c.check("leaves are six vertices a blade", l.len() % 6 == 0, who);
     let (fewest, most) = BLADES[species];
-    c.check("blades: pine, birch, aspen 5000-7000, oak, alder 6000-9000, spruce 7000-9000", blades >= fewest && blades <= most, who);
+    c.check("blades: pine, birch, aspen 5000-7000, oak, alder 6000-9000, spruce 7000-9000, timber 3500-5000", blades >= fewest && blades <= most, who);
     let mut fin = true;
     let mut unit = true;
     let mut mat = true;
@@ -321,7 +321,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
             far = far.max((p.x * p.x + p.z * p.z).sqrt());
             len = len.max(o.length());
         }
-        long = long && len > 0.018 && len < 0.052;
+        long = long && len > (if species == TIMBER { 0.014 } else { 0.018 }) && len < 0.052;
         radii.push((far * 100000.0) as u32);
         if first.pos.y < base - 0.02 {
             below += 1;
@@ -333,7 +333,7 @@ fn examine(c: &mut Checks, t: &TreeMesh, species: usize, who: &str) -> Facts {
     c.check("one root, normal and shade a blade", same, who);
     c.check("corners are within LEAF_REACH", reach, who);
     c.check("corner offsets are not clipped", clip, who);
-    c.check("blades are 0.018 to 0.052 long", long, who);
+    c.check("blades are 0.018 (timber 0.014) to 0.052 long", long, who);
     radii.sort();
     let radius = if blades > 0 { (radii[blades * 95 / 100] as f32) / 100000.0 } else { 0.0 };
     c.check("the top is at y = 1", (top - 1.0).abs() < 0.005, who);
@@ -511,11 +511,11 @@ fn lit(col: [f32; 3], light: f32) -> [u8; 3] {
 // The colours the game will give the trunks and the crowns.
 const BARK_RGB: [[f32; 3]; SPECIES] = [
     [176.0, 112.0, 70.0], [104.0, 90.0, 74.0], [98.0, 78.0, 62.0],
-    [214.0, 210.0, 200.0], [84.0, 76.0, 66.0], [150.0, 152.0, 132.0],
+    [214.0, 210.0, 200.0], [84.0, 76.0, 66.0], [150.0, 152.0, 132.0], [106.0, 88.0, 72.0],
 ];
 const LEAF_RGB: [[f32; 3]; SPECIES] = [
     [84.0, 112.0, 78.0], [98.0, 122.0, 62.0], [58.0, 86.0, 62.0],
-    [124.0, 146.0, 82.0], [70.0, 98.0, 58.0], [122.0, 140.0, 96.0],
+    [124.0, 146.0, 82.0], [70.0, 98.0, 58.0], [122.0, 140.0, 96.0], [66.0, 92.0, 68.0],
 ];
 
 // The width of a species' picture, in tree heights.
@@ -556,7 +556,7 @@ fn view(t: &TreeMesh, species: usize, high: usize, keep: f32) -> Picture {
     let blades = t.leaves.len() / 6;
     let n = (((blades as f32) * keep) as usize).min(blades);
     let grown = (1.0 / keep.max(0.0001)).sqrt().min(4.0);
-    let needles = species == PINE || species == SPRUCE;
+    let needles = species == PINE || species == SPRUCE || species == TIMBER;
     for i in 0..n {
         let first = t.leaves[i * 6];
         // some light through and between the leaves, as the game has it
