@@ -106,7 +106,8 @@ try {
   await key('Escape');
   check('Escape resumes', since('resume (esc)'));
 
-  // three times round: the counts are the same each time
+  // three times round. What a game leaves behind is still there in the launcher, whose count has to be the same each time; that of a game
+  // differs by a few with how much of the world has come by then (206 to 210 in eight rounds)
   const counts = [];
   for (let i = 0; i < 3; i++) {
     mark = page.log.length;
@@ -125,7 +126,7 @@ try {
     counts.push([back, since('session open'), launcher, s.objects, s.errors.length]);
   }
   check('back to the launcher and into a game, three times', counts.every((c) => c[0] && c[1] && c[4] === 0), counts);
-  check('no graphics objects pile up', counts.every((c) => c[2] === counts[0][2] && c[3] === counts[0][3]) && counts[0][2] < counts[0][3], counts);
+  check('no graphics objects pile up', counts.every((c) => c[2] === counts[0][2] && Math.abs(c[3] - counts[0][3]) <= 8 && c[2] < c[3]), counts);
 
   mark = page.log.length;
   await key('Escape');
