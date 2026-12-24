@@ -17,6 +17,7 @@ use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::shapes::quad_pts;
+use worldlib::tower;
 
 use crate::heavens;
 use crate::weather::Air;
@@ -224,6 +225,10 @@ pub struct Daylight {
     street: Nearest,
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
+    beacon: Batch, // the radio tower's lamp and the glow round it
+    halo: Batch,
+    lit: f32,  // how bright that lamp is now
+    clock: f64, // the game's seconds where there is no survival to count them: a sum of the frames' times, so a session replays
     verts: Vec<Vertex>,
 }
 
@@ -274,6 +279,10 @@ impl Daylight {
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
+            beacon: Batch::new(),
+            halo: Batch::new(),
+            lit: 0.0,
+            clock: 0.0,
             verts: Vec::new(),
         };
         let time = std::env::var("FANG_TIME").ok();
@@ -335,6 +344,7 @@ impl Daylight {
         if !look {
             return;
         }
+        self.clock += input.dt as f64;
         if input.period() && !self.prev_key {
             self.on = true;
             let step = if input.thrust() { 23.0 } else { 1.0 };
@@ -544,6 +554,7 @@ impl Daylight {
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count);
         self.eyes(game, camera_at, night);
+        self.tower(game, camera_at);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
             self.flash(game, camera_at, night, count);
@@ -599,6 +610,38 @@ impl Daylight {
         self.block[o + 2] = foot.z;
         self.block[o + 3] = 2.0 + night * (0.78 + 0.14 * sin(s.seconds as f32 * 17.0) + 0.08 * sin(s.seconds as f32 * 29.0));
         n + 1
+    }
+
+    // The lamp on the radio tower's mast (worldlib's tower.rs has its rule): a red point that keeps its size however far off, and a faint glow
+    // round it. It is drawn without the fog (draw), for it is seen from as far as the tower is.
+    fn tower(&mut self, game: &Game, eye: Vec3) {
+        self.beacon = Batch::new();
+        self.halo = Batch::new();
+        let t = match game.world.cache.laid(&game.world.seed) {
+            Some(net) if net.civic => match &net.places.tower {
+                Some(t) => t.at,
+                None => return,
+            },
+            _ => return,
+        };
+        let seconds = match &game.survival {
+            Some(s) => s.seconds,
+            None => self.clock,
+        };
+        self.lit = tower::lamp(self.hours as f64, seconds, false);
+        if self.lit <= 0.0 {
+            return;
+        }
+        let at = Vec3::new(((t.x - game.ox) * 0.01) as f32, ((t.z + tower::LAMP_UP) * 0.01) as f32, ((t.y - game.oy) * 0.01) as f32);
+        let to = at - eye;
+        let far = to.length_sq().sqrt().max(0.5);
+        let look = to * (1.0 / far);
+        // (out of its own glass, towards the eye)
+        let at = at - look * 0.3;
+        let red = |k: f32| Color::rgb((255.0 * k) as u8, (34.0 * k) as u8, (22.0 * k) as u8);
+        let dim = 0.45 + 0.55 * self.lit;
+        point(&mut self.beacon, at, look, 0.13f32.max(far * 0.0027) * (0.7 + 0.3 * self.lit), red(dim));
+        point(&mut self.halo, at - look * 0.05, look, 0.55f32.max(far * 0.010), red(1.0));
     }
 
     // The eyes of the one that follows (worldlib's survive_stalk.rs): red points in the dark, when it looks this way.
@@ -780,6 +823,14 @@ impl Daylight {
 
     // After the scenery: the points of light and the lanterns.
     pub fn draw(&mut self, gpu: &mut Gpu) {
+        if self.on && self.beacon.triangle_count() > 0 {
+            self.verts.clear();
+            push_batch(&self.beacon, &mut self.verts);
+            gpu.draw_beacon(&self.verts, 255);
+            self.verts.clear();
+            push_batch(&self.halo, &mut self.verts);
+            gpu.draw_beacon(&self.verts, (46.0 * self.lit) as u8);
+        }
         if !self.on || self.extra.triangle_count() == 0 {
             return;
         }

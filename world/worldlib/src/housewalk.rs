@@ -714,6 +714,7 @@ impl HouseWalk {
         sites::reshape(&mut h);
         premises::reshape(&mut h);
         barn::reshape(&mut h);
+        crate::transmitter::reshape(&mut h); // its ground floor's tall windows
         h.add_stairs(plan);
         h.add_solid();
         h.add_leaves(doors);

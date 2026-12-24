@@ -117,7 +117,7 @@ pub fn pieces(places: &Places, s: &Site, pal: &Pal) -> Vec<Piece> {
     let mut lifts = vec![0u8; LIFT_N * LIFT_N];
     let all = stands(places);
     let at = |v: f64| (v / 1000.0).floor() as i32;
-    let reach = if s.kind == TOWER { 1700.0 } else if s.kind == PARK { 3200.0 } else { 5200.0 };
+    let reach = if s.kind == TOWER { 1900.0 } else if s.kind == PARK { 3200.0 } else { 5200.0 };
     for cy in at(s.y - reach)..(at(s.y + reach) + 1) {
         for cx in at(s.x - reach)..(at(s.x + reach) + 1) {
             // a chunk is the nearest stand's of its kind
