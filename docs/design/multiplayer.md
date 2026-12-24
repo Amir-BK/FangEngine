@@ -81,7 +81,7 @@ Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the
 | 32 players walking for a minute, the server in an empty container with 256 MB and one core | 1.1 ms a step on average, 21 ms at worst, of 33; 91 MB; 10 KB a second to each |
 | The same as staging would have it | not measured: a slower core, shared |
 | Eight scripted players, 100 ms each way and 40 more or less: answers that found a figure elsewhere than its client had it | 0 of 1,837 |
-| Others are drawn | as they were 0.33 s ago, of which 0.1 s is the line's; within 10 cm of their own way in 999 of 1000 looks |
+| Others are drawn | as they were 0.33 s ago; with no line between, 0.09 s; within 10 cm of their own way in 999 of 1000 looks |
 | Two real browsers in one house | each draws the other within 5 cm of where that one stands |
 | Through a door, up a step, through water, on four builds (Rattle, `rustc`, Windows, browser) | the same bits after every step |
 | Three inputs sent for every step | no farther than an honest player |

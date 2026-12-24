@@ -1,16 +1,17 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
 // launcher with real key presses (mode, name, invitation word), the second by its address, and both walk into one house, steered by key and mouse
-// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. Then a page loaded again is the same player.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 90 s; writes pictures to build/online/
+// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. Then a page loaded again and an exe
+// started again are the same players, and when the server is started again the pages find back to it by themselves.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 5).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -20,6 +21,7 @@ const SERVER = `ws://127.0.0.1:${PORT}/`;
 const METRE = 1 / 0.03; // in the game's units
 const VK = { Enter: 13, ArrowRight: 39, ArrowDown: 40 };
 mkdirSync(OUT, { recursive: true });
+for (const f of ['cid-settings.txt', 'fang-online.txt']) rmSync(`${OUT}/${f}`, { force: true }); // what the exe of the last run kept
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
 const linux = here.replace(/^([A-Za-z]):/, (_, d) => `/mnt/${d.toLowerCase()}`);
@@ -90,7 +92,8 @@ let pages = [];
 const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
-  const server = wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`);
+  const serve = () => wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`);
+  let server = serve();
   pages = await Promise.all(['build/web-profile', 'build/web-profile-2'].map((keep) => openBrowser(960, 540, { keep })));
   const [ann, bob] = pages;
   await until('the server', 30, () => server.text.includes('worldserver: protocol'));
@@ -140,19 +143,21 @@ try {
 
   // ---- the second by its address, the third in the Windows exe
   await bob.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=Bob&FANG_WORD=${WORD}&${query}`);
-  const exe = watch(spawn('build/worldvk.exe', ['--window'], {
+  const play = (more) => watch(spawn('build/worldvk.exe', ['--window'], {
     windowsHide: true,
     env: {
-      ...process.env, FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
-      FANG_VK_SIZE: '960x540', FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[4000,20],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm`,
+      // (with what tools/play.cmd sets: the island is the server's all the same)
+      ...process.env, FANG_RIVERS: '1', FANG_ROADS: '1', FANG_SEA: '1', FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
+      FANG_VK_SIZE: '960x540', ...more,
     },
   }));
   const b0 = await until('the second player', 60, () => {
     const s = last(bob.log);
     return s?.stage === 'here' && s;
   });
+  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[4000,20],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
-  check('the second arrives 60 to 150 m from the first', apart > 55 && apart < 160, `${apart.toFixed(0)} m`);
+  check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
 
   // ---- into one house
@@ -197,13 +202,15 @@ try {
 
   // ---- the exe
   await exe.over;
+  writeFileSync(`${OUT}/cid-1.txt`, exe.text);
   const lines = exe.text.split(/\r?\n/);
   const c = last(lines), c0 = standing(lines.find((l) => l.includes('online: here')));
   check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && Math.hypot(c.at[0] - c0.at[0], c.at[1] - c0.at[1]) > 5 * METRE && c.corrected === 0, c ?? lines.slice(-5).join(' | '));
   const seen = ann.log.map(standing).findLast((s) => s?.others.has(c.who));
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
 
-  // ---- the page loaded again, without name and word: the key is kept
+  // ---- the exe and a page again, without name and word: these and the key are kept
+  const again = play({ FANG_VK_SECONDS: '12' });
   for (const p of pages) await p.evaluate('document.exitPointerLock()'); // (a page that has the mouse asks before it goes)
   await sleep(500);
   const from = bob.log.length;
@@ -215,6 +222,24 @@ try {
     return s && s.stage === 'here' && s;
   });
   check('a page loaded again is the same player, where it stood', b2.who === b0.who && Math.hypot(b2.at[0] - b1.at[0], b2.at[1] - b1.at[1]) < 2, [b1, b2]);
+  await again.over;
+  writeFileSync(`${OUT}/cid-2.txt`, again.text);
+  const c2 = last(again.text.split(/\r?\n/));
+  check('the exe started again is the same player, where it stood', c2?.stage === 'here' && c2.who === c.who && Math.hypot(c2.at[0] - c.at[0], c2.at[1] - c.at[1]) < 2, [c, c2]);
+
+  // ---- the server started again, which knows nobody any more, while the pages play on
+  const marks = pages.map((p) => p.log.length);
+  await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
+  await server.over;
+  await until('the pages to notice', 15, () => pages.every((p, i) => p.log.slice(marks[i]).some((l) => standing(l) && standing(l).stage !== 'here')));
+  server = serve();
+  await until('both to be back on the new server', 45, () => pages.every((p) => last(p.log).stage === 'here') && last(ann.log).others.has(last(bob.log).who) && last(bob.log).others.has(last(ann.log).who));
+  await sleep(1500);
+  const [a3, b3] = pages.map((p) => last(p.log));
+  const off3 = [[a3, b3], [b3, a3]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
+  check('the server started again: both find back by themselves and see each other', off3.every((d) => d < 0.05), off3);
+  check('and are not corrected', a3.corrected === a1.corrected && b3.corrected === 0, [a3, b3]);
+
   const wrong = (await Promise.all(pages.map((p) => p.evaluate('window.fang.gpu.errors')))).flat().concat(pages.flatMap((p) => p.log.filter((l) => /^(exception|error)/.test(l))));
   check('no errors in the pages', wrong.length === 0, wrong.slice(0, 3));
   check('the server still runs', server.exitCode === null, server.text);

@@ -23,9 +23,10 @@ const FIGURES_MOST: usize = 48;
 /// How many players are remembered. Then one is forgotten who is not here: who has been the shortest time.
 const KNOWN_MOST: usize = 512;
 
-/// How far from another player one arrives, in game units (3 cm): 60 to 150 m. Alone, up to 45 m from the landing.
-const NEAREST: u32 = 2000;
-const FARTHEST: u32 = 5000;
+/// How far from another player the place is that a spot is looked for at, in game units (3 cm). The spot is up to ROUND_PLACE from it, so that one
+/// arrives 60 to 150 m from that player. Alone, up to 45 m from the landing.
+const NEAREST: u32 = 2400;
+const FARTHEST: u32 = 4600;
 const ROUND_HOME: u32 = 1500;
 /// One spot is tried round a place each step, this far from it at most, and after so many another place is thought of.
 const ROUND_PLACE: u32 = 400;

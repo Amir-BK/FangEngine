@@ -53,7 +53,10 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 ## Who and where
 
 - **The world's stamp** is a hash of what stops a walker at chosen places (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
-- **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of the last 512 players, until it ends. The newest line with a key has the figure.
+- **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of the last 512 players, until it ends. The newest line with a key has the figure:
+  two tabs of one browser are the same player, so a second player on the same computer needs another browser profile, a private window, or the Windows exe.
+- **When the server is started again** it knows nobody. The games that are running find back by themselves within some seconds, and those who come with a key that it has never seen are
+  new players who keep that key.
 - **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
 - **Others are told of** within 1 km, 15 times a second.

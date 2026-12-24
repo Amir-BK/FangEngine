@@ -558,11 +558,11 @@ fn main() {
                 least = least.min((firsts[k][0] - firsts[j][0]).hypot(firsts[k][1] - firsts[j][1]));
             }
         }
-        good = good && least < 5700.0;
+        good = good && least < 5100.0;
     }
     let home = walker::landing(&s.world);
     check.line((firsts[0][0] - home.0).hypot(firsts[0][1] - home.1) < 2100.0, "the first by the landing");
-    check.line(good, "the others no farther than 170 m from somebody");
+    check.line(good, "the others no farther than 150 m from somebody");
     check.line(s.clients.iter().all(|c| c.session.new_key && c.session.player.key.len() == 16), "and everybody has got a key");
 
     // ---- about by dice
@@ -591,7 +591,8 @@ fn main() {
     let (mid, most) = (percentile(&mut s.off, 0.5), percentile(&mut s.off, 0.999));
     check.line(seen > 10000 && most < 12.0, &format!("others are drawn on their own way: {:.1} cm off it at most in 999 of 1000 of {} looks, {:.1} in the middle", most * 3.0, seen, mid * 3.0));
     let (a, b) = (percentile(&mut s.ago, 0.5), percentile(&mut s.ago, 0.95));
-    check.line(a > 0.1 && b < 0.75, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
+    let least = 0.05 + 2.0 * s.delay / 1000.0; // the way there and back, and what it takes to draw between two reports
+    check.line(a > least && b < least + 0.5, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
     let share = 1000.0 * (s.jerks as f64) / (s.going.max(1) as f64);
     check.line(s.going > 5000 && share < 100.0, &format!("and go evenly: in {:.1} of 1000 of {} looks at a walking one it stood or leapt", share, s.going));
 

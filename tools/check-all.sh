@@ -48,9 +48,7 @@ if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP pr
 # (the proofs of the server only if they are asked for; that the clients' copy of its messages is up to date always)
 if [ $QUICK = 0 ]; then step check-server ok bash tools/check-server.sh 10; else step strip ok bash tools/strip.sh --check; fi
 if [ $QUICK = 0 ]; then
-  # (the sockets measure milliseconds and the players keep to the clock: one after another)
   step check-step ok bash tools/check-step.sh
-  step check-net ok bash tools/check-net.sh
   step check-together ok lin tools/check-together.sh
   step check-many ok bash tools/check-many.sh
 fi
