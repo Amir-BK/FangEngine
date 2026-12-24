@@ -223,7 +223,7 @@ pub fn lowered(pal: &Pal, ts: TreeStyle, air: &Vec<Airfield>, x: f64, y: f64) ->
         return t;
     }
     for a in air.iter() {
-        let k = a.headroom(x, y) / t.height;
+        let k = a.treetop(x, y) / t.height;
         if k < 1.0 {
             t.height *= k;
             t.trunk_h *= k;

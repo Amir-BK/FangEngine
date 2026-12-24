@@ -128,7 +128,7 @@ only the point that distances are taken from moves (`FANG_VK_FOREST_SHIFT`).
 - **Beyond the chunks** one shape, four rings and a top, takes the outline of its species in `tree_forest.glsl`. A record's fourth number holds the
   turn (3 bits), the species (3; 7 is a saguaro), the width (4) and the rank (6).
 - **Airfields**: no tree within 39 m of a runway, an apron or a track, and beyond the runway's ends trees stay under a slope
-  (`Airfield::headroom`), so an An-2 clears them on its climb-out: `aircheck relief forest` flies the circuits.
+  (`Airfield::treetop`), and none is above 17 m within 390 m of a runway, so an An-2 clears them on its climb-out: `aircheck relief forest` flies the circuits.
 - **The floor** is brown (`grove::floor`): needles and old leaves with mossy patches, by the share of forest, which chunks and far map both have, so no edge shows; `look.frag` draws
   the needles near the eye. On it stand bilberries and ferns in drifts, some of them dried, and thin grass (`groundcover::cover`).
 - **Known limits.** Crowns stop aircraft, not walkers. `townprops.rs` still reckons with the plain trees when it looks for a free spot, so beside
