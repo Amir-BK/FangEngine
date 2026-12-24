@@ -1053,7 +1053,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
     if s.ballistics && def.gun && s.player.on_foot {
         // the distance its sights are set to
-        let t = format!("zero {:.0} m", s.zero_of(w));
+        let t = format!("sights {:.0} m", s.zero_of(w));
         gpu.hud_label(x - 8 * l.text - gpu.hud_label_width(l.text, &t), y, l.text, GREY, 1.0, &t);
     }
     let bottles = s.bag.count(item::FIRE_BOTTLE);
