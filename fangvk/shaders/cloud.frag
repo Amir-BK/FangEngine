@@ -13,6 +13,9 @@
 // whole of every other ray each way into its own target, without the depth, before the scene's render pass; the full-size pass reads
 // that wherever no surface lies within the ray's band of cloud (sky, and ground beyond it) and marches itself only where one does
 // (mountainsides, the aeroplane up there), so that geometry stays sharp.
+// Above the marched heaps lie two sheets (sheets(): a middle deck of small cells and drawn-out ice far up), each crossed once a ray, and below them
+// the clouds' shadows show in the hazy air (shafts(), with the look). How the light goes through a cloud follows Cloud Lab: a few orders of
+// scattering that each reach deeper (https://github.com/lovisdotio/cloud-lab at f248776, engine/trace.glsl, MIT, modified; docs/design/sky.md).
 // Parameters (clouds.rs CloudPass::look), v[n].xyzw:
 //   v[0] camera forward xyz, tan(fov_x / 2)     v[1] right xyz, tan(fov_y / 2)     v[2] up xyz, near     v[3] eye xyz, far
 //   v[4] the renderer's origin in the world x z (wrapped), cover, depth samples    v[5] light xyz (unit, to the sun), half size on
@@ -64,17 +67,26 @@ const float LUMP_FAR = 3600.0;      // the lumps fade out by here
 const float DETAIL_FAR = 1100.0;    // the fine erosion fades out by here
 const float WARP = 110.0;           // units: the billows push the outlines about by up to half of this
 const vec2 WIND = vec2(1.6, -0.4);  // units a second, about 5 m/s; clouds.rs wraps the time at a whole number of periods of it
-const float CLEAR_REACH = 120.0;    // units round a point that g_clear guarantees are empty (the blue channel's 12 texels less the warp)
+const float CLEAR_REACH = 84.0;     // units round a point that g_clear guarantees are empty (the blue channel's 12 texels, less one for the
+                                    // filter, the warp, and a step's jitter: with more, rays came out of a skip inside a cloud and its rim was a saw)
 
 float g_dist = 0.0; // in: the sample's distance from the eye, for the level of detail (0: everything)
 bool g_clear;       // out: there is no cloud within CLEAR_REACH units (horizontally) of the point just asked about
-bool g_near;        // out: the point is in or close to a cloud's smooth shape, before the lumps: where the march takes short steps
+float g_deep;       // out: how far inside the cloud's outline the point is, 0 to 1
+float g_crease;     // out: 1 on top of the lumps, 0 in the folds between them
+float g_high;       // out: how high up its own column
+bool g_soft = false; // in: for the way to the sun, a softer edge, so that the shadows on a cloud have no hard rims
+bool g_near;        // out: the point is in or close to a cloud's smooth shape: where the march takes short steps
 
-vec3 weather(vec2 p) {
-    return textureLod(u_weather, (fract(p / PERIOD) * 512.0 + 1.0) / 514.0, 0.0).rgb;
+vec4 weather4(vec2 share) {
+    return textureLod(u_weather, (fract(share) * 512.0 + 1.0) / 514.0, 0.0);
 }
 
-vec2 noise3(vec3 q) {
+vec3 weather(vec2 p) {
+    return weather4(p / PERIOD).rgb;
+}
+
+vec3 noise3(vec3 q) {
     q = fract(q) * 64.0;
     float z = q.z - 0.5;
     float z0 = floor(z);
@@ -82,8 +94,8 @@ vec2 noise3(vec3 q) {
     int k0 = int(z0 + 64.0) & 63;
     int k1 = (k0 + 1) & 63;
     vec2 xy = q.xy + 1.0;
-    vec2 a = textureLod(u_noise, (vec2(float(k0 & 7), float(k0 >> 3)) * 66.0 + xy) / 528.0, 0.0).rg;
-    vec2 b = textureLod(u_noise, (vec2(float(k1 & 7), float(k1 >> 3)) * 66.0 + xy) / 528.0, 0.0).rg;
+    vec3 a = textureLod(u_noise, (vec2(float(k0 & 7), float(k0 >> 3)) * 66.0 + xy) / 528.0, 0.0).rgb;
+    vec3 b = textureLod(u_noise, (vec2(float(k1 & 7), float(k1 >> 3)) * 66.0 + xy) / 528.0, 0.0).rgb;
     return mix(a, b, f);
 }
 
@@ -104,20 +116,28 @@ float cloud_density(vec3 world_pos, float time) {
         return 0.0;
     }
     vec3 q = vec3(w.x, world_pos.y, w.y);
-    vec2 broad = noise3(q / SHAPE_PERIOD);
+    vec3 broad = noise3(q / SHAPE_PERIOD);
     // the map is read a little to one side, by the billows: the outlines wrinkle and the sides are not upright walls
-    vec3 m = weather(w + (broad.yx - 0.5) * WARP);
+    // (twice, a part of a texel apart: one read alone shows the map's texels as flat faces on the clouds)
+    vec2 at = w + (broad.yx - 0.5) * WARP;
+    vec3 m = 0.5 * (weather(at + vec2(5.2, 2.1)) + weather(at - vec2(5.2, 2.1)));
     float s = (m.r - threshold) / max(1.0 - threshold, 0.02);
+    // a rim is near before the ray is in it: a long step would jump over a thin one, here in one pixel and there not in the next
+    g_near = s > -0.16;
     if (s <= 0.0) {
         return 0.0;
     }
-    float tall = clamp(0.26 + 0.6 * s + 1.0 * (m.g - 0.45), 0.2, 1.0);
+    float tall = clamp(0.10 + 0.14 * s + 0.88 * m.g, 0.14, 1.0);
     float hp = h / tall;
     if (hp >= 1.0) {
+        g_near = hp < 1.25;
         return 0.0;
     }
+    g_deep = s;
+    g_crease = 0.6;
+    g_high = hp;
     // a flat base, a dome above it: the footprint shrinks going up
-    float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.04, h);
+    float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.07, h);
     if (body <= 0.0) {
         return 0.0;
     }
@@ -127,11 +147,13 @@ float cloud_density(vec3 world_pos, float time) {
     if (d <= -0.25) {
         return 0.0;
     }
-    g_near = true;
     // the lumps both eat and add (round 0 on average), so that the edges bulge
     float lump = 1.0 - smoothstep(0.5 * LUMP_FAR, LUMP_FAR, g_dist);
     if (lump > 0.0) {
-        d += lump * (noise3(q / LUMP_PERIOD).x - 0.52) * 0.95 * bite;
+        // (not at the rim of the body, where what they add would be cut off flat)
+        float lumps = noise3(q / LUMP_PERIOD).x;
+        d += lump * (lumps - 0.52) * 0.95 * bite * (lumps > 0.52 ? min(body * 2.2, 1.0) : 1.0);
+        g_crease = mix(0.6, lumps, lump);
     }
     if (d <= 0.0) {
         return 0.0;
@@ -141,8 +163,15 @@ float cloud_density(vec3 world_pos, float time) {
         float fine = noise3(q / DETAIL_PERIOD).y;
         d -= detail * (1.0 - fine) * 0.32 * (1.0 - smoothstep(0.1, 0.55, d));
     }
-    // softer far away, where an edge is thinner than a step
-    return clamp(d * mix(2.6, 1.3, smoothstep(900.0, 4500.0, g_dist)), 0.0, 1.0);
+    // the rim frays into threads, more so high up and where the cloud is thin
+    if (lump > 0.0 && d < 0.4) {
+        d -= lump * smoothstep(0.35, 0.75, noise3(q.zxy / 240.0).z) * 0.16 * (1.0 - d / 0.4) * (0.5 + 0.5 * hp);
+    }
+    if (g_soft) {
+        return clamp(0.75 * d, 0.0, 0.8);
+    }
+    // thin at the rim, so that it is soft, and softer far away, where an edge is thinner than a step
+    return clamp(d * smoothstep(-0.05, 0.34, d) * mix(1.7, 1.2, smoothstep(900.0, 4500.0, g_dist)), 0.0, 1.0);
 }
 
 // ---- the march --------------------------------------------------------------------------------------------------------------
@@ -156,9 +185,10 @@ const float STEP_BASE = 6.0;
 const float STEP_GROW = 0.022;
 #endif
 const float REFINE = 0.5;           // inside and at the edge of a cloud the steps are this much shorter
-const int MAX_STEPS = 190;
+const float STEP_LONG = 60.0;       // no step through empty air is longer: far away they jumped over whole small clouds, in one pixel and not the next
+const int MAX_STEPS = 320;          // (only rays along the layer come near it; with 200 they ended inside a bank, and it had holes)
 const int BISECT = 3;
-const int LIGHT_STEPS = 4;
+const int LIGHT_STEPS = 7;
 const float OPAQUE = 0.03;          // the march stops when this little still comes through
 
 float haze(float t, float a, float b) {
@@ -173,8 +203,9 @@ float henyey(float mu, float g) {
 float light_depth(vec3 p, vec3 light, float time) {
     float sum = 0.0;
     float s = 0.0;
-    float len = 9.0;
+    float len = 8.0;
     float dist = g_dist;
+    g_soft = true;
     for (int i = 0; i < LIGHT_STEPS; i++) {
         vec3 q = p + light * (s + 0.5 * len);
         if (q.y >= c.v[8].y) {
@@ -183,8 +214,9 @@ float light_depth(vec3 p, vec3 light, float time) {
         g_dist = max(dist, i < 2 ? DETAIL_FAR : LUMP_FAR); // the shadows need less detail than the outlines
         sum += cloud_density(q, time) * len;
         s += len;
-        len *= 2.0;
+        len *= 1.35; // (growing faster, every step's end showed as a band on a low sun's side)
     }
+    g_soft = false;
     g_dist = dist;
     return sum * EXTINCTION;
 }
@@ -233,13 +265,13 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
         float horiz = max(length(ray.xz), 0.02);
         float mu = dot(ray, light);
         float phase = 0.55 * henyey(mu, 0.55) + 0.45 * henyey(mu, -0.2);
-        phase = 0.72 + 0.28 * min(phase, 5.0);
+        phase = 0.60 + 0.40 * min(phase, 5.0);
 #ifdef LOOK
-        vec3 sun = lk_sun(light) * 0.66;
+        vec3 sun = lk_sun(light) * 0.78;
         vec3 up = lk_ambient(vec3(0.0, 1.0, 0.0));
         vec3 side = lk_ambient(vec3(1.0, 0.0, 0.0));
         vec3 veil = lk_sky(normalize(vec3(ray.x, 0.0, ray.z)), light);
-        vec3 under = mix(side, veil, 0.3) * 0.62; // the light from around at the base and at the top
+        vec3 under = mix(mix(side, up, 0.55), veil, 0.12) * 0.80; // the light from around at the base and at the top
         vec3 over = mix(side, up, 0.6) * 0.80;
 #endif
         // Coarse steps through empty air (their places jittered). The first sample near a cloud (in its smooth shape, which is much
@@ -253,21 +285,25 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
         bool inside = false;
         int empty = 0;
         float tau = 0.0;
-        int lit_age = 0; // the way to the sun is found at every other sample in cloud
+        int lit_age = 0; // samples since the ray came into this cloud
         for (int i = 0; i < MAX_STEPS; i++) {
             if (t >= t_end) {
                 break;
             }
             float dt = STEP_BASE + STEP_GROW * t;
-            float next = !fine ? t + dt : inside ? t + dt * REFINE : next_place(t);
+            float next = !fine ? t + min(dt, STEP_LONG) : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.0) : // (short at the skin: a thin rim is not stepped over)
+                next_place(t);
             float seg = min(next, t_end) - t;
             float at = t + seg * (fine ? 0.5 : jitter);
             vec3 p = eye + ray * at;
             g_dist = at;
             float d = cloud_density(p, time) * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
+            float deep = g_deep;
+            float high = g_high;
+            float fold = 0.62 + 0.38 * smoothstep(0.25, 0.75, g_crease);
             if (g_clear) {
                 // nothing for some way round: step over it
-                seg = max(dt, CLEAR_REACH / horiz);
+                seg = max(min(dt, STEP_LONG), CLEAR_REACH / horiz);
                 fine = false;
                 inside = false;
             } else if (d > 0.0 || g_near) {
@@ -294,9 +330,7 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                     }
                     inside = true;
                     lit_age = 0;
-                    // never back before the last step's end: it costs about a millisecond more a frame (measured from above), and
-                    // without it the faint lines that this leaves on undersides seen at a grazing angle go
-                    t = max(out_of, done);
+                    t = out_of; // (what lies between it and the last step's end was found empty)
                     continue;
                 }
                 done = t + seg;
@@ -310,12 +344,16 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                     t = done;
                     continue;
                 }
-                if (lit_age == 0) {
+                // the way to the sun is found at every sample of the skin, and at every third one farther in
+                if (lit_age < 3 || lit_age % 3 == 2) {
                     tau = light_depth(p, light, time);
                 }
-                lit_age = 1 - lit_age;
-                // direct light, with a slower second term for the light scattered many times inside the cloud
-                float e = max(max(exp(-tau), 0.55 * exp(-0.18 * tau)), 0.12);
+                lit_age++;
+                // the light straight from the sun, and what has been scattered a few, some and many times: each reaches deeper than the last
+                // (and turns a little blue on the way, as shade under an open sky does)
+                vec3 e = vec3(0.52 * phase * exp(-tau) + 0.36 * exp(-0.38 * tau)) + vec3(0.70, 0.96, 1.55) * (0.18 * exp(-0.10 * tau) + 0.05 * exp(-0.034 * tau));
+                e *= fold;
+                float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
                 float h = clamp((p.y - base) / (top - base), 0.0, 1.0);
 #ifdef LOOK
                 vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
@@ -323,19 +361,19 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
 #endif
                 // thin stuff glows, thick is grey: what gives the flat base its form
-                ambient *= 1.1 - 0.2 * d;
+                ambient *= (1.1 - 0.2 * d) * open * fold;
 #ifdef LOOK
 #ifdef LK_TIME
                 float far_off = lk_haze_share(at, c.v[6].w, c.v[7].w);
                 if (day.haze.x > 0.0) {
                     far_off += (1.0 - far_off) * wx_haze(ray, at);
                 }
-                vec3 lit = mix(ambient + sun * (e * phase), veil, far_off);
+                vec3 lit = mix(ambient + sun * e, veil, far_off);
 #else
-                vec3 lit = mix(ambient + sun * (e * phase), veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
+                vec3 lit = mix(ambient + sun * e, veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
 #endif
 #else
-                vec3 lit = ambient + c.v[10].rgb * (e * phase * 0.46);
+                vec3 lit = ambient + c.v[10].rgb * (e * 0.50);
                 lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
 #endif
                 float keep = exp(-d * EXTINCTION * seg);
@@ -386,6 +424,175 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
 #endif
     return vec4(col, through);
 }
+
+#ifndef SHADOW
+// ---- the sheets above the heaps -------------------------------------------------------------------------------------------------
+const float DECK_Y = 800.0;                // the middle deck: 2,400 m
+const float ICE_Y = 2400.0;                // the ice: 7,200 m
+const vec2 DECK_WIND = vec2(2.0, -0.8);    // units a second: whole PERIODs in clouds.rs's TIME_PERIOD, as WIND is
+const vec2 ICE_WIND = vec2(4.0, -2.0);
+const float EARTH = 2.12e6;                // its radius, units: far off a sheet comes down to the horizon
+
+// How far off the ray crosses a sheet `rise` above the eye (below it: less than 0); less than 0 if it does not.
+float crossing(float rise, float y) {
+    if (rise > 0.0) {
+        return y > -0.002 ? 2.0 * rise / (y + sqrt(y * y + 2.0 * rise / EARTH)) : -1.0;
+    }
+    return y < -0.004 ? rise / y : -1.0;
+}
+
+vec3 sheet_light(vec3 ray, float bright, float glow_share) {
+    vec3 light = c.v[5].xyz;
+    float mu = max(dot(ray, light), 0.0);
+    float ahead = 0.62 + 0.9 * pow(mu, 6.0) + 1.6 * pow(mu, 48.0); // thin cloud shines round the sun
+#ifdef LOOK
+    vec3 up = lk_ambient(vec3(0.0, 1.0, 0.0));
+    vec3 lit = lk_sun(light) * (0.62 * bright * ahead) + mix(up, lk_ambient(vec3(1.0, 0.0, 0.0)), 0.5) * 0.85;
+#ifdef LK_TIME
+    // the sun goes down later up there: when it is gone below, its colour still lies on them
+    float low = 1.0 - smoothstep(0.02, 0.30, abs(day.sun.y));
+    float side = 0.35 + 0.65 * max(dot(ray, day.sun.xyz), 0.0);
+    lit += day.glow.rgb * vec3(1.0, 0.85, 0.95) * (glow_share * low * side * bright);
+#endif
+    return lit;
+#else
+    return c.v[12].rgb * 0.62 + c.v[10].rgb * (0.36 * bright * min(ahead, 1.2));
+#endif
+}
+
+// Under bad weather there is no sun to see on what lies above it: through a gap one sees grey.
+float sheet_seen(float eye_y) {
+#ifdef LK_TIME
+    return 1.0 - day.air.w * (1.0 - smoothstep(270.0, 400.0, eye_y)); // the heights of weather.rs's CLOUD_TOPS
+#else
+    return 1.0;
+#endif
+}
+
+// One sheet as the clouds are: rgb its light, weighed, a what it lets through.
+vec4 sheet_shown(vec3 lit, float cover) {
+#ifdef LOOK
+    lit = lk_finish(lit);
+#endif
+    return vec4(min(lit, vec3(1.0)) * cover, 1.0 - cover);
+}
+
+float deck_field(vec2 q, float far_off) {
+    // the cells, and a third as large ones in them, turned: whole numbers keep the period
+    float a = weather4(q / PERIOD).a;
+    float b = weather4(vec2(3.0 * q.x + q.y, 3.0 * q.y - q.x) / PERIOD).a;
+    return mix(0.62 * a + 0.38 * b, a, far_off);
+}
+
+vec4 deck(vec3 eye, vec3 ray, float t) {
+    vec2 q = eye.xz + ray.xz * t - DECK_WIND * c.v[8].w;
+    float far_off = smoothstep(3000.0, 9000.0, t);
+    float n = deck_field(q, far_off);
+    float from = mix(0.60, 0.30, clamp((c.v[4].z - 0.3) / 0.6, 0.0, 1.0)); // bad weather closes it too
+    float body = smoothstep(from, from + 0.26, n);
+    if (body <= 0.0) {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec3 light = c.v[5].xyz;
+    float to_sun = deck_field(q + light.xz * (26.0 / max(light.y, 0.3)), far_off);
+    float bright = clamp(0.80 + 2.4 * (n - to_sun) - 0.25 * body, 0.35, 1.2);
+    float cover = 1.0 - exp(-body * 1.5 / max(abs(ray.y), 0.25));
+    cover *= (1.0 - smoothstep(7000.0, 16000.0, t)) * smoothstep(0.0, 70.0, abs(eye.y - DECK_Y));
+    return sheet_shown(sheet_light(ray, bright, 0.20), cover * 0.80 * sheet_seen(eye.y));
+}
+
+vec4 ice(vec3 eye, vec3 ray, float t) {
+    vec2 q = (eye.xz + ray.xz * t - ICE_WIND * c.v[8].w) / PERIOD;
+    // long one way and narrow the other, bent by a broad noise; every row is of whole numbers, which keeps the period
+    vec2 s = vec2(2.0 * q.x + q.y, 2.0 * q.y - q.x);
+    vec3 broad = noise3(vec3(q.x, 0.31, q.y));
+    float bend = (broad.z - 0.5) * 0.30;
+    float strands = noise3(vec3(s.x * 0.0 + q.x + bend, s.y + bend * 0.6, 0.62)).z;
+    float threads = noise3(vec3(s.x + 1.5 * bend, 5.0 * s.y + 2.2 * bend, 0.17)).z;
+    float hairs = noise3(vec3(2.0 * s.x + 3.0 * bend, 14.0 * s.y + 5.0 * bend, 0.83)).z;
+    float fine = 1.0 - smoothstep(9000.0, 26000.0, t);
+    float n = 0.50 * strands + 0.32 * mix(0.5, threads, 0.4 + 0.6 * fine) + 0.18 * mix(0.5, hairs, fine);
+    float body = smoothstep(0.44, 0.86, n) * smoothstep(0.46, 0.72, broad.z + 0.12 * strands);
+    float cover = body * 0.60 * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+    return sheet_shown(sheet_light(ray, 1.0, 0.34), cover * sheet_seen(eye.y));
+}
+
+vec4 over(vec4 front, vec4 back) {
+    return vec4(front.rgb + front.a * back.rgb, front.a * back.a);
+}
+
+// Where the ray meets the first cloud of any layer and where it leaves the last (empty unless x < y).
+vec2 all_bands(vec3 eye, vec3 ray) {
+    vec2 band = slab(eye, ray);
+    if (band.x >= band.y) {
+        band = vec2(1.0e8, 0.0);
+    }
+    float a = crossing(DECK_Y - eye.y, ray.y);
+    float b = crossing(ICE_Y - eye.y, ray.y);
+    if (a > 0.0) {
+        band = vec2(min(band.x, a - 1.0), max(band.y, a));
+    }
+    if (b > 0.0) {
+        band = vec2(min(band.x, b - 1.0), max(band.y, b));
+    }
+    return band;
+}
+
+// All the layers along the ray, as march() gives the heaps alone.
+vec4 march_all(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
+    vec4 far_sum = march(eye, ray, t_near, t_far, jitter, near_sum);
+    float a = crossing(DECK_Y - eye.y, ray.y);
+    float b = crossing(ICE_Y - eye.y, ray.y);
+    // from the farthest to the nearest: going up the ice is behind, going down in front
+    if (a > 0.0 && a < t_far && (ray.y > 0.0 ? far_sum.a > 0.004 : true)) {
+        vec4 s = deck(eye, ray, a);
+        bool before = eye.y > DECK_Y;
+        far_sum = before ? over(s, far_sum) : over(far_sum, s);
+        if (a < t_near) {
+            near_sum = before ? over(s, near_sum) : over(near_sum, s);
+        }
+    }
+    if (b > 0.0 && b < t_far && far_sum.a > 0.004) {
+        vec4 s = ice(eye, ray, b);
+        bool before = eye.y > ICE_Y;
+        far_sum = before ? over(s, far_sum) : over(far_sum, s);
+        if (b < t_near) {
+            near_sum = before ? over(s, near_sum) : over(near_sum, s);
+        }
+    }
+    return far_sum;
+}
+
+#ifdef LOOK
+// The clouds' shadows in the hazy air under them, seen towards the light: x how much light they add to the pixel, y how much they take.
+const int SHAFT_STEPS = 10;
+vec2 shafts(vec3 eye, vec3 ray, float t_far, float jitter) {
+    vec3 light = c.v[5].xyz;
+    float base = c.v[8].x;
+    float mu = max(dot(ray, light), 0.0);
+    float strong = (0.10 + 0.90 * mu * mu * mu) * smoothstep(0.05, 0.16, light.y) * (1.0 - smoothstep(0.45, 0.80, light.y));
+#ifdef LK_TIME
+    strong *= day.key.w * (1.0 - day.air.w);
+#endif
+    if (strong <= 0.01 || eye.y >= base || c.v[4].z <= 0.0) {
+        return vec2(0.0);
+    }
+    float len = min(t_far, 2600.0);
+    if (ray.y > 0.0) {
+        len = min(len, (base - eye.y) / ray.y);
+    }
+    float seen = 0.0;
+    for (int i = 0; i < SHAFT_STEPS; i++) {
+        vec3 p = eye + ray * (len * (float(i) + jitter) / float(SHAFT_STEPS));
+        vec2 q = p.xz + light.xz * ((base - p.y) / light.y);
+        seen += 1.0 - textureLod(u_vol, fract(q / PERIOD), 0.0).r;
+    }
+    float more = seen / float(SHAFT_STEPS) - 0.78;
+    strong *= 1.0 - exp(-len / 1100.0);
+    return vec2(max(more, 0.0) * 0.9, max(-more, 0.0) * 0.55) * strong;
+}
+#endif
+#endif
 
 // How much of the light on the ground at p (world coordinates) the clouds between it and the sun take away.
 float ground_shade(vec3 p) {
@@ -448,7 +655,7 @@ void main() {
     vec3 ray = ray_at(gl_FragCoord.xy * 4.0 / c.v[13].xy - 1.0);
     vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
     vec4 near_sum;
-    out_color = march(c.v[3].xyz + origin, ray, 1.0e9, 1.0e9, jitter_here(), near_sum);
+    out_color = march_all(c.v[3].xyz + origin, ray, 1.0e9, 1.0e9, jitter_here(), near_sum);
 }
 #else
 void main() {
@@ -495,7 +702,7 @@ void main() {
     vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
     vec4 near_sum;
     vec4 far_sum;
-    vec2 band = slab(eye + origin, ray);
+    vec2 band = all_bands(eye + origin, ray);
     // is there a surface within the cloud band of this ray?
     bool within = (t_far > band.x && t_far < band.y) || (edge && t_near > band.x && t_near < band.y);
     if (c.v[5].w > 0.5 && !within) {
@@ -505,7 +712,7 @@ void main() {
         far_sum = some && t_far >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
         near_sum = !edge ? far_sum : some && t_near >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
     } else {
-        far_sum = march(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter_here(), near_sum);
+        far_sum = march_all(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter_here(), near_sum);
     }
 
     float shade = 0.0;
@@ -515,5 +722,14 @@ void main() {
     }
 #endif
     out_color = composite(far_sum, near_sum, near_share, shade);
+#ifdef LOOK
+    vec2 beams = shafts(eye + origin, ray, mix(t_far, t_near, near_share), jitter_here());
+    if (beams.x + beams.y > 0.0) {
+        // the air lies in front of the clouds and of the scene alike
+        float keep = 1.0 - beams.y - 0.5 * beams.x;
+        out_color.rgb = out_color.rgb * keep + lk_finish(lk_sun(c.v[5].xyz)) * beams.x * 0.8;
+        out_color.a = 1.0 - (1.0 - out_color.a) * keep;
+    }
+#endif
 }
 #endif

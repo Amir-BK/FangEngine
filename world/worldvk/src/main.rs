@@ -90,6 +90,7 @@ mod survhud; // survival: its words on the screen
 mod survhud_draw;
 mod survhud_icons;
 mod frames;
+mod heavens; // the stars and the moon's phase
 mod birds;
 mod trees;
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
@@ -1185,7 +1186,7 @@ fn follow_clock(day: &mut daylight::Daylight, game: &Game, look: bool) {
         return;
     }
     if let Some(s) = &game.survival {
-        day.follow(s.clock.hour as f32);
+        day.follow(s.clock.hour as f32, s.clock.day);
     }
 }
 
