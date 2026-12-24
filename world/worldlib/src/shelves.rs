@@ -157,7 +157,7 @@ impl Opening {
     }
 
     // The middle of its front, a little before it, as high as a hand goes for it.
-    fn handle(&self) -> (f64, f64, f64) {
+    pub fn handle(&self) -> (f64, f64, f64) {
         let out = self.size().1 * 0.5 + 1.0;
         (self.cx + self.fx * out, self.cy + self.fy * out, self.z + (self.piece.height * 0.5).min(45.0))
     }
@@ -439,6 +439,16 @@ impl Shelves {
         if let Some(h) = self.houses.iter_mut().find(|h| h.lot() == (lot_x, lot_y)) {
             h.stamp = !h.stamp; // (laid out again)
         }
+    }
+
+    // What a server has said of a house, all of it: its seed and its marks, in order.
+    pub fn known(&self, lot: (u64, u64)) -> Option<(u32, Vec<(u64, u16)>)> {
+        let t = self.told.iter().find(|t| t.lot_x == lot.0 && t.lot_y == lot.1)?;
+        let (hx, hy) = (f64::from_bits(lot.0).floor() as i64, f64::from_bits(lot.1).floor() as i64);
+        let mut marks: Vec<(u64, u16)> = self.gone.iter().filter(|g| g.hx == hx && g.hy == hy).map(|g| (g.id, g.count)).collect();
+        marks.extend(self.opened.iter().filter(|o| o.0 == hx && o.1 == hy).map(|o| (FRONT_ID | o.2 as u64, 1)));
+        marks.sort();
+        Some((t.seed, marks))
     }
 
     // What E does to a target of the houses, for the server: the lot, the id, and what is wanted of it (Ask::Take).

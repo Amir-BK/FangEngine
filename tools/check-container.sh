@@ -29,7 +29,7 @@ play() {
   docker stats --no-stream --format 'memory at the end: {{.MemUsage}}' $c > "$O/$1-memory.txt"
   # stopped and started: the same world, which the volume has kept
   docker stop -t 20 $c > /dev/null && docker start $c > /dev/null
-  for _ in $(seq 100); do docker logs $c > "$O/$1-server.txt" 2>&1; [ "$(grep -c 'players and .* doors from\|a new world' "$O/$1-server.txt")" = 2 ] && break; sleep 0.2; done
+  for _ in $(seq 100); do docker logs $c > "$O/$1-server.txt" 2>&1; [ "$(grep -c 'players, .* houses from\|a new world' "$O/$1-server.txt")" = 2 ] && break; sleep 0.2; done
   local saved=$(sed -n 's/^worldserver: the world is saved, //p' "$O/$1-server.txt")
   [ -n "$saved" ] && grep -q "^worldserver: $saved from /world/world" "$O/$1-server.txt" || { echo "FAIL stopped with '$saved', and then: $(tail -1 "$O/$1-server.txt")" >> "$O/$1.txt"; rc=1; }
   echo "     stopped and started again with $saved" >> "$O/$1.txt"

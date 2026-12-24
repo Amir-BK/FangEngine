@@ -384,9 +384,9 @@ impl Online {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
-        // (what E would do in a house, one word; and the bag, item x count for each stack)
+        // (what E would do in a house, one word; and the bag, pocket:item x count for each stack)
         let hand = if led.door.is_some() { "none".to_string() } else { would(led).map_or("none".to_string(), |w| w.replace(' ', "_")) };
-        let bag: Vec<String> = led.bag.slots.iter().flatten().map(|s| format!("{}x{}", s.item, s.count)).collect();
+        let bag: Vec<String> = led.bag.slots.iter().enumerate().filter_map(|(i, s)| s.map(|s| format!("{}:{}x{}", i, s.item, s.count))).collect();
         let bag = if bag.is_empty() { "empty".to_string() } else { bag.join(",") };
         let stage = match self.session.stage {
             Stage::Away => "away",

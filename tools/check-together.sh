@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
-# players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house, cheats, broken lines; then the
+# players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, cheats, broken lines; then the
 # server is started again from what it has saved. 80 seconds.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
@@ -42,6 +42,6 @@ kill $server; wait $server
 [ $? = 0 ] && build/worldserver --check "$T/world" && echo "PASS the server ends when it is told to, and its save is whole" || { echo "FAIL the server's end"; tail -3 "$O/server.txt"; rc=1; }
 start server-2
 timeout 60 "$O/netwalk" back ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" | tee "$O/back.txt"
-[ "$(grep -c '^PASS' "$O/back.txt")" = 3 ] || rc=1
+[ "$(grep -c '^PASS' "$O/back.txt")" = 5 ] || rc=1
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc

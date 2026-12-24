@@ -1,7 +1,7 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
 // launcher with real key presses (mode, name, the server of the list, its
 // password), the second by its address, and both walk into one house, steered by key and mouse
-// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. Then a page loaded again and an exe
+// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there. Then a page loaded again and an exe
 // started again are the same players, and when the server is started again the pages find back to it by themselves, and to where they stood.
 // Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
@@ -68,10 +68,10 @@ async function until(what, most, f) {
 
 // how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
 function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) others((?: \d+:\S+)*)/.exec(line ?? '');
+  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)/.exec(line ?? '');
   if (!m) return null;
-  const others = new Map([...m[9].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], others };
+  const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others };
 }
 const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 
@@ -232,7 +232,7 @@ try {
   await until('both to be in the house', 70, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
   await atDoor;
   await sleep(1200);
-  const [a1, b1] = pages.map((p) => last(p.log));
+  let [a1, b1] = pages.map((p) => last(p.log));
   const gone = [[a0, a1], [b0, b1]].map(([p, q]) => Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]) / METRE);
   console.log(`     they went ${gone.map((g) => g.toFixed(0)).join(' and ')} m in ${((Date.now() - setOut) / 1000).toFixed(0)} s, and stand ${(Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) / METRE).toFixed(1)} m apart`);
   check('two browsers in one house', a1.indoors && b1.indoors && Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) < 15 * METRE, [a1, b1]);
@@ -247,6 +247,62 @@ try {
   const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.95)]);
   console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${waits.map((w) => w.at(-1)).join(' and ')} ever`);
   check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
+
+  // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: until there is something
+  const wants = wsl(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
+  await wants.over;
+  const face = async (p, [x, y]) => {
+    const s = last(p.log);
+    const want = Math.atan2(s.at[0] - x, s.at[1] - y);
+    await p.evaluate(`fang.input.move(${Math.round(-Math.atan2(Math.sin(want - s.facing), Math.cos(want - s.facing)) / 0.0025)}, 0)`);
+  };
+  const tap = async (p, key) => {
+    await p.evaluate(`fang.input.keyDown('${key}')`);
+    await sleep(110);
+    await p.evaluate(`fang.input.keyUp('${key}')`);
+    await sleep(420);
+  };
+  const hands = () => pages.map((p) => last(p.log).hand);
+  let looked = 0, full = null;
+  for (const line of wants.text.trim().split('\n').filter((l) => l.includes(' | '))) {
+    const [front, ...ways] = line.split(' | ').map((w) => w.split(' ').map((p) => p.split(',').map(Number)));
+    looked++;
+    await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
+    await until('both to be at a cupboard', 30, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
+    await sleep(500);
+    for (const p of pages) await face(p, front[0]);
+    await sleep(700);
+    // (something may lie on top: that is not what is wanted here)
+    if (!hands().every((h) => h.startsWith('Open_'))) continue;
+    await tap(ann, 'KeyE');
+    await sleep(600);
+    if (hands().every((h) => h.startsWith('Take_'))) { full = front[0]; break; }
+    if (looked === 1) check('one opens a cupboard, and it stands open for the other', hands().every((h) => h.startsWith('Close_') || h.startsWith('Take_')), hands());
+  }
+  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.text.slice(0, 200)}`);
+  if (full) {
+    const shot = await bob.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/cupboard.png`, Buffer.from(shot.data, 'base64'));
+    let taps = 0;
+    while (hands()[0].startsWith('Take_') && taps++ < 9) await tap(ann, 'KeyE');
+    await sleep(300);
+    const [x, y] = pages.map((p) => last(p.log));
+    check('the first takes it all, and it is gone for the second', x.bag !== 'empty' && y.bag === 'empty' && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
+    console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
+    // the bag's window: a stack goes into another pocket, by keys
+    const was = x.bag.split(',')[0];
+    await tap(ann, 'KeyI');
+    await tap(ann, 'KeyM');
+    await tap(ann, 'ArrowLeft');
+    const open = await ann.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/bag.png`, Buffer.from(open.data, 'base64'));
+    await tap(ann, 'KeyM');
+    await tap(ann, 'KeyI');
+    const now = last(ann.log).bag;
+    check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+  }
+  [a1, b1] = pages.map((p) => last(p.log));
+
   // they look at each other
   for (const [p, me, you] of [[ann, a1, b1], [bob, b1, a1]]) {
     const want = Math.atan2(me.at[0] - you.at[0], me.at[1] - you.at[1]);
@@ -307,7 +363,8 @@ try {
   check('the server started again: both find back by themselves and see each other', off3.every((d) => d < 0.05), off3);
   const back = [[a3, a4], [b3, b4]].map(([p, q]) => Math.hypot(...p.at.map((v, k) => v - q.at[k])) / METRE);
   check('as the same players, where they stood', a3.who === a4.who && b3.who === b4.who && back.every((d) => d < 0.05), back);
-  check('with the doors as they were', / [1-9]\d* doors from /.test(server.text), server.text.split('\n').slice(-3));
+  check('with the same in their bags', a3.bag === a4.bag && b3.bag === b4.bag, [a4.bag, a3.bag, b4.bag, b3.bag]);
+  check('with the doors as they were', / [1-9]\d* doors and [1-9]\d* houses from /.test(server.text), server.text.split('\n').slice(-3));
   check('and are not corrected without a pause', pages.every((p, i) => unexplained(p.log.slice(marks[i])) === 0), [a3, b3]);
 
   const wrong = (await Promise.all(pages.map((p) => p.evaluate('window.fang.gpu.errors')))).flat().concat(pages.flatMap((p) => p.log.filter((l) => /^(exception|error)/.test(l))));

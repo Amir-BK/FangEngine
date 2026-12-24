@@ -1,10 +1,13 @@
 // netwalk - scripted players against a running worldserver (docs/design/multiplayer.md), without a picture: the game's own prediction (worldlib's led.rs),
 // its own session (world/netplay) and its own socket (fangnet), with a delay on the way there and back. They come to the island, walk about by dice, walk
-// into one house, lose their line, and cheat. tools/check-together.sh runs it.
+// into one house, take what is in a cupboard there, lose their line, and cheat. tools/check-together.sh runs it.
 //   netwalk way X Y Z [X Y Z]...     see print_ways
+//   netwalk cupboards X Y Z [X Y Z]...     see print_cupboards
 //   netwalk URL WORD KEPT [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure.
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
+
+mod loot;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -19,8 +22,9 @@ use worldlib::doors::DoorAt;
 use worldlib::doorways::{in_door, DoorLeft, DoorName, Seeker, OPEN};
 use worldlib::game::SEEDS;
 use worldlib::housewalk::to_world;
-use worldlib::led::Led;
+use worldlib::led::{Led, Wish};
 use worldlib::obstacle::Obstacle;
+use worldlib::shelves::Shelves;
 use worldlib::walker::{self, Press};
 use worldlib::world::World;
 
@@ -187,7 +191,7 @@ impl Client {
             if !u.open && self.asked == 0 && !self.behind.contains(&name) {
                 self.asked = 80;
                 self.opened += 1;
-                self.led.works.push((name, true));
+                self.led.wishes.push(Wish::Door { name: name, open: true });
             }
         }
         // some shut each behind themselves; and try to while they stand in it, which must not be
@@ -198,7 +202,7 @@ impl Client {
                         let at = DoorAt { slot: i, house: k, n: n };
                         let name = world.door_name(at);
                         if self.mine.is_none() && world.door_left(at).state & OPEN != 0 && in_door(world, at, x, y, z, BODY_RADIUS - 1.0) && !self.behind.contains(&name) {
-                            self.led.works.push((name, false));
+                            self.led.wishes.push(Wish::Door { name: name, open: false });
                             self.behind.push(name);
                             self.mine = Some((name, 1));
                             self.stands = 90;
@@ -225,7 +229,7 @@ impl Client {
                     self.stood += 1;
                 }
             } else if stage == 1 && !in_door(world, at, x, y, z, BODY_RADIUS + 14.0) {
-                self.led.works.push((name, false));
+                self.led.wishes.push(Wish::Door { name: name, open: false });
                 self.mine = Some((name, 2));
             } else if stage == 2 && !open {
                 self.shut += 1;
@@ -341,6 +345,10 @@ impl Client {
             self.led.advance(world, &mut self.body, &press, told);
             if self.led.placed {
                 self.waits.push(self.led.waiting() as f64);
+                let [x, y, _] = self.place();
+                self.led.shelves.wait(told);
+                self.led.shelves.keep(world, x, y);
+                self.led.shelves.swing(world, told as f64);
             }
         }
         self.session.advance(&mut self.led, dt);
@@ -578,6 +586,54 @@ fn print_ways(world: World, numbers: &[String]) {
     std::process::exit(1);
 }
 
+// netwalk cupboards X Y Z [X Y Z]...: for players who stand in one house at those places, up to ten of its fronts that open, the nearest to the first of
+// them first. A line for each: the middle of the front, then a way for each player from where it would stand at the front before (the first line: from
+// the places given), all as x,y with blanks between and " | " between the ways. What lies in them is only for the server to say.
+fn print_cupboards(world: World, numbers: &[String]) {
+    let n: Vec<f64> = numbers.iter().filter_map(|s| s.parse().ok()).collect();
+    let mut s = Stage3::new(world, 0.0, 0.0);
+    s.settle_round(n[0], n[1], 3);
+    open_all(&mut s.world);
+    let mut at: Vec<[f64; 3]> = n.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    let mut shelves = Shelves::new(0);
+    for _ in 0..40 {
+        shelves.keep(&s.world, n[0], n[1]);
+    }
+    shelves.houses.sort_by(|a, b| {
+        let far = |l: (u64, u64)| (f64::from_bits(l.0) - n[0]).hypot(f64::from_bits(l.1) - n[1]);
+        far(a.lot()).partial_cmp(&far(b.lot())).unwrap()
+    });
+    let mut fronts: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    for h in shelves.houses.iter().take(1) {
+        for o in h.openings.iter().filter(|o| (o.z - n[2]).abs() < 20.0) {
+            let (x, y, _) = o.handle();
+            fronts.push(((x - n[0]).hypot(y - n[1]), x, y, o.fx, o.fy));
+        }
+    }
+    fronts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let mut told = 0;
+    for f in fronts.iter() {
+        // (side by side before it)
+        let spots: Vec<(f64, f64)> = (0..at.len()).map(|k| { let aside = 16.0 * (k as f64) - 8.0 * (at.len() - 1) as f64; (f.1 + f.3 * 28.0 - f.4 * aside, f.2 + f.4 * 28.0 + f.3 * aside) }).collect();
+        let ways: Vec<_> = (0..at.len()).filter_map(|k| way(&s.world, at[k], spots[k])).collect();
+        if ways.len() < at.len() || told == 10 {
+            continue;
+        }
+        told += 1;
+        let line: Vec<String> = ways.iter().map(|w| w.iter().map(|p| format!("{:.0},{:.0}", p.0, p.1)).collect::<Vec<_>>().join(" ")).collect();
+        println!("{:.0},{:.0} | {}", f.1, f.2, line.join(" | "));
+        for k in 0..at.len() {
+            if let Some(p) = ways[k].back() {
+                at[k] = [p.0, p.1, at[k][2]];
+            }
+        }
+    }
+    if told == 0 {
+        println!("no cupboard");
+        std::process::exit(1);
+    }
+}
+
 // Every door that there is, open: a way through doors is one that somebody can go who opens them.
 fn open_all(world: &mut World) {
     let mut names = Vec::new();
@@ -596,6 +652,18 @@ fn open_all(world: &mut World) {
     }
 }
 
+// In words, to compare: a bag, and what is known of a house.
+fn bag_of(c: &Client) -> String {
+    c.led.bag.slots.iter().enumerate().filter_map(|(i, p)| p.map(|p| format!("{}:{}x{}", i, p.item, p.count))).collect::<Vec<_>>().join(" ")
+}
+
+fn house_of(c: &Client, lot: loot::Lot) -> String {
+    match c.led.shelves.known(lot) {
+        Some((seed, marks)) => format!("{} {} {} {}", lot.0, lot.1, seed, marks.iter().map(|m| format!("{}:{}", m.0, m.1)).collect::<Vec<_>>().join(" ")),
+        None => String::new(),
+    }
+}
+
 // netwalk back URL WORD KEPT: the server has been started again. Who comes back with the key stands where it stood, and the doors are as they were.
 fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let mut check = Check { failures: 0 };
@@ -611,6 +679,14 @@ fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let p = s.clients[0].place();
     check.line(came && s.clients[0].session.who == own[0].parse().unwrap() && !s.clients[0].session.new_key, "after a restart of the server the key is still known, and has the same number");
     check.line((p[0] - at[0]).hypot(p[1] - at[1]) < 1.0 && (p[2] - at[2]).abs() < 1.0, "the player stands where it stood");
+    let bag = lines.next().unwrap();
+    check.line(bag_of(&s.clients[0]) == bag, &format!("with the same in its bag ({})", if bag.is_empty() { "nothing" } else { bag }));
+    let house = lines.next().unwrap();
+    if !house.is_empty() {
+        let n: Vec<u64> = house.split(' ').take(2).map(|v| v.parse().unwrap()).collect();
+        s.until(5.0, |s| s.clients[0].led.shelves.known((n[0], n[1])).is_some());
+        check.line(house_of(&s.clients[0], (n[0], n[1])) == house, "and what was taken out of the house is gone from it");
+    }
     let mut same = 0;
     let mut doors = 0;
     for l in lines {
@@ -653,6 +729,9 @@ fn main() {
     walker::dress(&mut world);
     if args[1] == "way" {
         return print_ways(world, &args[2..]);
+    }
+    if args[1] == "cupboards" {
+        return print_cupboards(world, &args[2..]);
     }
     let stamp = walker::stamp(&mut world);
     if args[1] == "back" {
@@ -819,7 +898,7 @@ fn main() {
             // (four wait at most)
             if j < 3 || j + 1 == n {
                 close += (d < 200.0) as u32;
-                s.clients[k].led.works.push((name, state & OPEN == 0));
+                s.clients[k].led.wishes.push(Wish::Door { name: name, open: state & OPEN == 0 });
                 if !asked.iter().any(|a| a.0 == name) {
                     asked.push((name, state));
                 }
@@ -834,6 +913,10 @@ fn main() {
     check.line(close > 0 && same == asked.len(), &format!("{} doors behind a wall or too far away, {} of the wishes for one within 6 m: {} stay as they are", asked.len(), close, same));
     let told: Vec<u32> = s.clients.iter().map(|c| c.session.doors).collect();
     check.line(told.iter().all(|&n| n > 0 && n == told[0]), &format!("everybody hears of every door ({:?})", told));
+
+    // ---- the cupboard
+    let inside: Vec<usize> = (0..PLAYERS - 1).filter(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) && s.clients[k].way.len() < 6 && s.clients[k].way.len() > 0 }).collect();
+    let lot = loot::cupboard(&mut s, &mut check, &inside);
 
     // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
     let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
@@ -905,6 +988,10 @@ fn main() {
     check.line((q[0] - stood[2][0]).hypot(q[1] - stood[2][1]) < 1.0, "where it stood");
     let q = s.clients[2].place();
     check.line(s.clients[2].here() && s.clients[2].session.who == names[2] && (q[0] - stood[0][0]).hypot(q[1] - stood[0][1]) < 1.0, "back after 3 s with the key: the same figure, where it stood");
+    if let Some(l) = lot.filter(|_| inside.contains(&2) && inside.contains(&0)) {
+        let (one, other) = (s.clients[0].led.shelves.known(l), s.clients[2].led.shelves.known(l));
+        check.line(one.is_some() && one == other, "and it has been told again what is gone from the house");
+    }
     check.line(!s.clients[0].left_heard.contains(&names[2]) && !s.clients[0].left_heard.contains(&names[4]), "and nobody was told that they left");
     println!("     the line that stood still for 1.5 s: {} corrections, {:.1} m at most", s.clients[1].led.corrected, s.clients[1].led.worst * 0.03);
     s.until(20.0, |s| s.clients[0].left_heard.contains(&names[3]));
@@ -925,6 +1012,9 @@ fn main() {
     let c = &s.clients[0];
     let p = c.place();
     let mut kept = format!("{} {} {} {} {}\n", c.session.who, c.session.player.key.iter().map(|b| format!("{:02x}", b)).collect::<String>(), p[0], p[1], p[2]);
+    // (its bag; and the house: its seed and its marks)
+    kept.push_str(&format!("{}\n", bag_of(c)));
+    kept.push_str(&format!("{}\n", lot.map_or(String::new(), |l| house_of(c, l))));
     for d in s.world.doors.list.iter() {
         kept.push_str(&format!("{} {} {} {}\n", d.lot_x.to_bits(), d.lot_y.to_bits(), d.n, d.open as u8));
     }

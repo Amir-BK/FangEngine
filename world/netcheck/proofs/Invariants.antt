@@ -3,7 +3,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.netcheck.crate.given use
-    saves-impl-Dice-bytes-given, saves-impl-Dice-save-given, wires-impl-Dice-bytes-given, wires-impl-Dice-others-given
+    saves-impl-Dice-bytes-given, saves-impl-Dice-save-given, wires-impl-Dice-bytes-given,
+    wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pockets-given
 from Rattle.netcheck.specs use all_of, folk_short
 
 abbrev pub saves-impl-Dice-bytes {𝓁} : saves-impl-Dice-bytes-given {𝓁, _}
@@ -20,3 +21,9 @@ wires-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }
 
 abbrev pub wires-impl-Dice-others {𝓁} : wires-impl-Dice-others-given {𝓁, _}
 wires-impl-Dice-others = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub wires-impl-Dice-marks {𝓁} : wires-impl-Dice-marks-given {𝓁, _}
+wires-impl-Dice-marks = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub wires-impl-Dice-pockets {𝓁} : wires-impl-Dice-pockets-given {𝓁, _}
+wires-impl-Dice-pockets = record { more = λ now. length now.v ≤ now.n }

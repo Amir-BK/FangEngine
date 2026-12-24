@@ -20,7 +20,7 @@ start() {
   build/worldserver --listen 127.0.0.1:$1 --save "$2" --steps 3000 > "$3" 2>&1 &
   server=$!
   for _ in $(seq 600); do
-    grep -q "players and .* from\|a new world" "$3" && return 0
+    grep -q "players, .* from\|a new world" "$3" && return 0
     kill -0 $server 2>/dev/null || return 1
     sleep 0.05
   done
@@ -49,7 +49,7 @@ lane() {
   : > "$out"
   for i in $(seq $((TIMES / LANES))); do
     start $((BASE + 1 + $1)) "$d/world" "$d/log" || { echo "lost: $(tail -1 "$d/log")" >> "$out"; return; }
-    grep -q " $folk players and 0 doors from" "$d/log" || { echo "lost: $(grep from "$d/log")" >> "$out"; return; }
+    grep -q " $folk players, 0 doors and 0 houses from" "$d/log" || { echo "lost: $(grep from "$d/log")" >> "$out"; return; }
     kill $server
     # (it goes on for a second, so that everybody hears of it)
     sleep 0.6
@@ -64,7 +64,7 @@ lane() {
     else echo "saved"; fi >> "$out"
   done
   # and the last one is read, too
-  start $((BASE + 1 + $1)) "$d/world" "$d/log" && grep -q " $folk players and 0 doors from" "$d/log" && echo "back" >> "$out"
+  start $((BASE + 1 + $1)) "$d/world" "$d/log" && grep -q " $folk players, 0 doors and 0 houses from" "$d/log" && echo "back" >> "$out"
   kill -9 $server; wait $server 2>/dev/null
 }
 lanes=()
@@ -84,11 +84,11 @@ part torn $((BASE + 20)) & p1=$!
 part both $((BASE + 21)) & p2=$!
 part gone $((BASE + 22)) & p3=$!
 wait $p1 $p2 $p3
-[ "$(cat "$T/torn/rc")" = 0 ] && grep -q "$folk players and 0 doors from .*world.prev" "$T/torn/log" && cmp -s "$T/torn/was" "$T/torn/world.bad"
+[ "$(cat "$T/torn/rc")" = 0 ] && grep -q "$folk players, 0 doors and 0 houses from .*world.prev" "$T/torn/log" && cmp -s "$T/torn/was" "$T/torn/world.bad"
 verdict $? "a save with its end missing: the one before is taken, and the torn one is kept beside"
 [ "$(cat "$T/both/rc")" = 3 ] && cat "$T/both/world" "$T/both/world.prev" | cmp -s - "$T/both.was"
 verdict $? "both damaged: the server does not start, and leaves them as they are"
-[ "$(cat "$T/gone/rc")" = 0 ] && grep -q "$folk players and 0 doors from .*world.prev" "$T/gone/log"
+[ "$(cat "$T/gone/rc")" = 0 ] && grep -q "$folk players, 0 doors and 0 houses from .*world.prev" "$T/gone/log"
 verdict $? "only the one before is there, and half a new one: the one before is taken"
 
 wait "${lanes[@]}"
