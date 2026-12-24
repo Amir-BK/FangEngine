@@ -27,6 +27,7 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
+use crate::survive_break::Breaking;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
@@ -108,6 +109,8 @@ pub enum EventKind {
     Siren,        // one wail of the police car's
     Reward,       // a crate for `amount` kills one soon after the other
     Shove,        // `amount` zombies pushed back
+    Chop,         // a blow met a thing or a wall: what it is made of (survival::breaking)
+    Breaks,       // and that gave way
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
@@ -262,6 +265,7 @@ pub struct Survival {
     pub leap_at: Option<Leap>, // and the one B would take
     pub drops: Drops, // supply crates
     pub debris: Debris,
+    pub breaking: Breaking,
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -360,6 +364,7 @@ impl Survival {
             leap_at: None,
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
+            breaking: Breaking::new(),
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -557,6 +562,7 @@ impl Survival {
         self.knock_doors(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
+        self.break_step(dt);
         let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;

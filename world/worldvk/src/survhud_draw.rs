@@ -5,6 +5,7 @@
 use fang::color::Color;
 use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
+use survival::breaking;
 use survival::bag::{Stack, HOTBAR};
 use survival::item::{self, Kind};
 use survival::senses::Mind;
@@ -228,6 +229,16 @@ impl SurvHud {
         }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
+        }
+        if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
+            // what the player is breaking
+            let y = base - (108.0 * l.u) as i32;
+            let mut told = breaking::name(s.breaking.what).to_string();
+            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
+            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
+            if !s.breaking.hard {
+                strip(gpu, &l, y, s.breaking.left, WHITE);
+            }
         }
         if s.door_told > 0.0 {
             // a door near by is being beaten down

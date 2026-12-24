@@ -993,8 +993,8 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
     }
     let mut doors: Vec<Cut> = Vec::new();
     let mut pts: Vec<(f64, f64)> = Vec::new();
-    for n in 0..h.cuts.len() {
-        let c = h.cuts[n];
+    for n in 0..h.passages() {
+        let c = h.passage(n);
         if c.door && c.side < 0 && c.floor == floor {
             doors.push(c);
             pts.push(across(&c, c.t0 - BODY - 6.0));
@@ -1254,8 +1254,8 @@ fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r
         // through an outer door
         let mut best = FOREVER;
         let mut go = q;
-        for n in 0..h.cuts.len() {
-            let c = h.cuts[n];
+        for n in 0..h.passages() {
+            let c = h.passage(n);
             if !c.door || c.side < 0 || c.floor != 0 {
                 continue;
             }

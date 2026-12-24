@@ -111,6 +111,14 @@ fn doors(g: &Game) -> u64 {
         m.flag(d.open);
         m.long(d.hp);
     }
+    // (nothing where no wall was struck: a tape from before walls broke still ends in the same numbers)
+    for h in g.world.doors.holes.iter() {
+        m.long(h.lot_x);
+        m.long(h.lot_y);
+        m.long(h.cut.lo);
+        m.long(h.cut.z0);
+        m.long(h.left);
+    }
     m.get()
 }
 

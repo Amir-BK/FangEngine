@@ -5,6 +5,7 @@
 mod balance;
 mod director;
 mod boats;
+mod breaking;
 mod doors;
 mod edits;
 mod fight;
@@ -53,6 +54,7 @@ fn main() {
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
+    if part("breaking") { breaking::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }

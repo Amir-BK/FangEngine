@@ -1,0 +1,244 @@
+// survive_break - the player breaks what stands about: a blow that meets no zombie goes into the fence, tree, lamp or wall before it, and
+// a bullet that a tree or a house's wall stops takes a little of that. Rules: survival::breaking; the walls: breakwall.rs; the pieces
+// that fly: survive_debris.rs. Ours, not ZombieGame's.
+
+use fang::math::{cos, sin};
+use survival::bag::Stack;
+use survival::breaking;
+use survival::weapon;
+
+use crate::breakwall::WallHit;
+use crate::housewalk::to_world;
+use crate::obstacle::Obstacle;
+use crate::survive::{Aim, EventKind, Survival, CHEST};
+use crate::world::World;
+
+const ARM: f64 = 0.8; // of a weapon's reach at a zombie, which has a body to be reached at
+const STEEP: f64 = 1.4; // no blow goes up or down more than this for each unit ahead
+const ASIDE: f64 = 0.17; // the cosine of how far from straight ahead (80 degrees) a blow goes for what is under the crosshair
+// the cosine and sine of the ways a blow looks for a post beside straight ahead: 25 and 50 degrees, right and left
+const SIDES: [(f64, f64); 4] = [(0.9063, -0.4226), (0.9063, 0.4226), (0.6428, -0.766), (0.6428, 0.766)];
+const TOLD: f64 = 2.5; // seconds the screen says how much is left
+const KEPT: usize = 60; // struck things remembered; the oldest is whole again after that
+
+// A thing that was struck and still stands.
+#[derive(Clone, Copy)]
+struct Struck {
+    x: f64,
+    y: f64,
+    kind: u8,
+    left: f64, // of its strength, 1 to 0
+}
+
+pub struct Breaking {
+    struck: Vec<Struck>,
+    pub left: f64, // of what was struck last, 1 to 0,
+    pub told: f64, // for how many seconds the screen still says so,
+    pub what: u8,  // what it is made of (survival::breaking),
+    pub hard: bool, // and whether this weapon does it no harm
+    pub broken: u32, // things and pieces of wall broken in this life
+}
+
+impl Breaking {
+    pub fn new() -> Breaking {
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, hard: false, broken: 0 }
+    }
+}
+
+impl Survival {
+    pub fn break_step(&mut self, dt: f64) {
+        self.breaking.told = (self.breaking.told - dt).max(0.0);
+    }
+
+    // A blow of weapon `w` that met nobody, by a figure that faces along the unit vector (fx, fy). It is for what is under the
+    // crosshair if the arm gets there (the camera looks past the figure's shoulder), else for what is straight ahead, else for a post or
+    // a trunk a little to the side. True if it met something.
+    pub fn hack(&mut self, world: &mut World, aim: &Aim, fx: f64, fy: f64, w: u8) -> bool {
+        let reach = weapon::def(w).reach * ARM;
+        let flat = (aim.dir[0] * aim.dir[0] + aim.dir[1] * aim.dir[1]).sqrt().max(0.05);
+        let slope = (aim.dir[2] / flat).max(-STEEP).min(STEEP);
+        let (dx, dy) = (aim.target[0] - self.player.x, aim.target[1] - self.player.y);
+        let far = (dx * dx + dy * dy).sqrt();
+        // (not behind the figure's back)
+        if far > 1.0 && far < reach && dx * fx + dy * fy > far * ASIDE {
+            // a little farther than the point itself, which is on the face of what is meant
+            if self.hack_at(world, (dx / far, dy / far), (far + 6.0).min(reach), slope, w, false) {
+                return true;
+            }
+        }
+        if self.hack_at(world, (fx, fy), reach, slope, w, false) {
+            return true;
+        }
+        for k in 0..SIDES.len() {
+            let (c, s) = SIDES[k];
+            if self.hack_at(world, (fx * c - fy * s, fx * s + fy * c), reach, slope, w, true) {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The same along one way. `posts`: only what stands on one foot.
+    fn hack_at(&mut self, world: &mut World, way: (f64, f64), reach: f64, slope: f64, w: u8, posts: bool) -> bool {
+        let (fx, fy) = way;
+        let a = [self.player.x, self.player.y, self.player.z + CHEST];
+        let b = [a[0] + fx * reach, a[1] + fy * reach, a[2] + slope * reach];
+        let wall = world.wall_met(a, b, true);
+        let thing = world.thing_met(a, b, self.player.z, &mut self.scratch);
+        let stop = world.sight_blocked(a, b, &mut self.scratch).unwrap_or(2.0);
+        let tw = wall.map(|m| m.t).unwrap_or(2.0);
+        let tt = thing.map(|m| m.0).unwrap_or(2.0);
+        // a shut door, a car or a rock before it takes the blow
+        if tw.min(tt) > 1.0 || stop < tw.min(tt) - 0.08 {
+            return false;
+        }
+        if posts && (tw <= tt || thing.map(|m| m.1.is_box()).unwrap_or(true)) {
+            return false;
+        }
+        let t = tw.min(tt);
+        let at = [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t];
+        self.fight.mark(at, false);
+        if tw <= tt {
+            if let Some(m) = wall {
+                let part = breaking::blow(w, m.stuff, 1.0);
+                self.hit_wall(world, &m, part, at, (fx, fy), true);
+            }
+        } else if let Some((_t, o, stuff, size)) = thing {
+            let part = breaking::blow(w, stuff, size);
+            self.hit_thing(world, &o, stuff, size, part, [at[0], at[1], at[2].min(o.top)], (fx, fy), true);
+        }
+        true
+    }
+
+    // A bullet of weapon `w` that was stopped at `at` on its way along the unit vector `d`.
+    pub fn chip(&mut self, world: &mut World, at: [f64; 3], d: [f64; 3], w: u8) {
+        let a = [at[0] - d[0] * 3.0, at[1] - d[1] * 3.0, at[2] - d[2] * 3.0];
+        let b = [at[0] + d[0] * 5.0, at[1] + d[1] * 5.0, at[2] + d[2] * 5.0];
+        if let Some(m) = world.wall_met(a, b, false) {
+            let part = breaking::bullet(w, m.stuff, 1.0);
+            self.hit_wall(world, &m, part, at, (d[0], d[1]), false);
+            return;
+        }
+        // (from farther off: a trunk is met a little before its bark, and nothing is met by who stands in it)
+        let a = [at[0] - d[0] * 12.0, at[1] - d[1] * 12.0, at[2] - d[2] * 12.0];
+        if let Some((_t, o, stuff, size)) = world.thing_met(a, b, at[2] - 20.0, &mut self.scratch) {
+            if stuff == breaking::TREE {
+                let part = breaking::bullet(w, stuff, size);
+                self.hit_thing(world, &o, stuff, size, part, at, (d[0], d[1]), false);
+            }
+        }
+    }
+
+    fn tell(&mut self, stuff: u8, left: f64, hard: bool) {
+        self.breaking.what = stuff;
+        self.breaking.left = left;
+        self.breaking.told = TOLD;
+        self.breaking.hard = hard;
+    }
+
+    // `blow`: by hand, which is heard as a blow; a bullet is heard as a shot.
+    fn hit_wall(&mut self, world: &mut World, m: &WallHit, part: f64, at: [f64; 3], way: (f64, f64), blow: bool) {
+        if blow {
+            self.event(EventKind::Chop, at[0], at[1], at[2], m.stuff as f64);
+            self.loud(breaking::KNOCK);
+        }
+        if part <= 0.0 {
+            self.tell(m.stuff, 1.0, true);
+            return;
+        }
+        let left = world.hurt_wall(m, part);
+        self.tell(m.stuff, left, false);
+        if left > 0.0 {
+            self.debris.burst(at, way, 2, 4.0, m.stuff);
+            return;
+        }
+        let h = &world.slots[m.slot].open[m.house];
+        let mid = (m.cut.lo + m.cut.hi) * 0.5;
+        let across = (m.cut.t0 + m.cut.t1) * 0.5;
+        let (x, y) = if m.cut.along_i { to_world(&h.spec, mid, across) } else { to_world(&h.spec, across, mid) };
+        let floor = h.floor_z(m.cut.floor);
+        self.debris.burst([x, y, (m.cut.z0 + m.cut.z1) * 0.5], way, 9, (m.cut.hi - m.cut.lo) * 0.5, m.stuff);
+        self.gone(m.stuff, 1.0, [x, y, floor]);
+        // on the side of the wall the player is on: nobody has to climb after it
+        self.leave(world, m.stuff, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, floor);
+        self.foes.forget_ways();
+    }
+
+    fn hit_thing(&mut self, world: &mut World, o: &Obstacle, stuff: u8, size: f64, part: f64, at: [f64; 3], way: (f64, f64), blow: bool) {
+        if blow {
+            self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+            self.loud(breaking::KNOCK);
+        }
+        if part <= 0.0 {
+            self.tell(stuff, 1.0, true);
+            return;
+        }
+        let mut n = self.breaking.struck.len();
+        for i in 0..self.breaking.struck.len() {
+            let s = self.breaking.struck[i];
+            if s.x == o.x && s.y == o.y && s.kind == o.kind {
+                n = i;
+            }
+        }
+        if n == self.breaking.struck.len() {
+            if n >= KEPT {
+                self.breaking.struck.remove(0);
+                n -= 1;
+            }
+            self.breaking.struck.push(Struck { x: o.x, y: o.y, kind: o.kind, left: 1.0 });
+        }
+        let left = self.breaking.struck[n].left - part;
+        self.breaking.struck[n].left = left;
+        self.tell(stuff, left.max(0.0), false);
+        if left > 1.0e-6 {
+            self.debris.burst(at, way, 2, 4.0, stuff);
+            return;
+        }
+        self.tell(stuff, 0.0, false);
+        self.breaking.struck.remove(n);
+        let grown = if stuff == breaking::TREE { world.grown_at(o.x, o.y) } else { None };
+        let mut one: Vec<(f64, f64, u8)> = Vec::new();
+        one.push((o.x, o.y, o.kind));
+        if !world.break_things(&one) {
+            return; // (as many edits as a world takes: it stays)
+        }
+        let ground = world.footing(o.x, o.y);
+        let long = if o.is_box() { o.hu.max(o.hv) } else { 6.0 };
+        self.debris.burst([o.x, o.y, ground + (o.top - ground).min(40.0) * 0.6], way, if stuff == breaking::TREE { 16 } else { 8 }, long, stuff);
+        if stuff == breaking::TREE || stuff == breaking::LAMP {
+            // away from who felled it
+            let high = if stuff == breaking::TREE { (o.crown_top.max(o.top) - ground).min(420.0) * 0.8 } else { o.top - ground };
+            let rise = world.footing(o.x + way.0 * high * 0.7, o.y + way.1 * high * 0.7) - ground;
+            let rise = (rise / 0.7).max(-high * 0.5).min(high * 0.5);
+            self.debris.fell([o.x, o.y, ground], way, high, if stuff == breaking::TREE { o.hu } else { 2.5 }, stuff == breaking::TREE, rise, grown);
+        }
+        self.gone(stuff, size, [o.x, o.y, ground]);
+        self.leave(world, stuff, size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
+    }
+
+    fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
+        self.breaking.broken += 1;
+        self.event(EventKind::Breaks, at[0], at[1], at[2], stuff as f64);
+        let far = breaking::CRASH * size.max(1.0);
+        let (dx, dy) = (at[0] - self.player.x, at[1] - self.player.y);
+        if dx * dx + dy * dy < 100.0 * 100.0 {
+            self.loud(far); // (the player's own doing: the screen says how far it is heard)
+        } else {
+            self.foes.noise(at[0], at[1], at[2], far);
+        }
+    }
+
+    // What can be picked up of it. `z`: about the height it lies at.
+    fn leave(&mut self, world: &World, stuff: u8, size: f64, x: f64, y: f64, z: f64) {
+        let list = breaking::remains(stuff, size);
+        for k in 0..list.len() {
+            let (id, count) = list[k];
+            if count > 0 {
+                let turn = (self.breaking.broken as f32) * 2.4 + (k as f32) * 3.0;
+                let (px, py) = (x + (cos(turn) as f64) * 7.0, y + (sin(turn) as f64) * 7.0);
+                let lies = world.stand(px, py, z);
+                self.drop_stack(Stack { item: id, count: count }, px, py, lies);
+            }
+        }
+    }
+}

@@ -445,6 +445,20 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
   (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
 - **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
 
+**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; check: `survivalcheck breaking`)
+
+- A blow that meets no zombie goes into what is under the crosshair, else into what is straight ahead, else into a post or a trunk a little to the side. Blows of the hatchet: fence and hedge 2, post 4, shed 6,
+  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
+  inner walls; a knife is no better. The screen names what is struck, with what is left of it, or says that it is too hard. Bullets chip walls and trees and break nothing else.
+- **A wall breaks in pieces** about 40 wide and 33 high, or the whole of it under or over a window, and the window goes with the wall round it. Corners, the sides of doorways and the ends of other walls stay as
+  posts. A broken piece is a hole like a doorway's (`WallHole` in `Doors::holes`, by the house's lot): sight, shots, the camera and walkers go through it, and two pieces over each other are a way for zombies too. The house's chunk
+  is made again, about 5 ms in the check. From afar a closed house has a dark patch there.
+- **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
+- **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- With nothing broken every picture, fingerprint and tape is as before.
+- **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+  zombies; placing things; anything online (slice 6 of `multiplayer.md`).
+
 **What there is to gain**
 
 - **Supply crates** (`survive_crate.rs`) come down in front of the player with a red flare, by day and between 21:30 and 03:00; ten kills in a row bring one, ten road kills in a row rounds from the bonnet, every third kill in a row a second wind.

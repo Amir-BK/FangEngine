@@ -390,6 +390,15 @@ impl World {
                 k += 1;
             }
         }
+        let mut k = 0;
+        while k < self.doors.holes.len() {
+            let (x, y) = (self.doors.holes[k].lot_x, self.doors.holes[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.holes.remove(k);
+            } else {
+                k += 1;
+            }
+        }
     }
 
     // Is a chunk in view (round where the streaming last ran) still to be built again for an edit? (One out of view is, when it is
@@ -403,6 +412,21 @@ impl World {
             }
         }
         false
+    }
+
+    // The removals that may take the thing at `at` away.
+    fn breaks_by(&self, at: (f64, f64, u8)) -> &'static [u8] {
+        for i in 0..self.slots.len() {
+            if !self.slots[i].live {
+                continue;
+            }
+            for o in self.slots[i].obs.iter() {
+                if o.kind == at.2 && (o.x - at.0).abs() < 0.01 && (o.y - at.1).abs() < 0.01 {
+                    return crate::breakwall::removals_of(o);
+                }
+            }
+        }
+        &BREAKS
     }
 
     // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
@@ -426,8 +450,10 @@ impl World {
                 e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
                 continue;
             }
-            for k in 0..BREAKS.len() {
-                e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: if BREAKS[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
+            // (what it is may be told from its shape, and a world takes only so many edits)
+            let kinds = self.breaks_by(at[i]);
+            for k in 0..kinds.len() {
+                e.removals.push(edits::Removal { kind: kinds[k], x: at[i].0, y: at[i].1, r: if kinds[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
         for i in 0..self.slots.len() {
@@ -467,7 +493,7 @@ impl World {
         self.seed_idx = idx;
         self.renew_cache();
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
         self.drop_all();
     }
 
@@ -484,7 +510,7 @@ impl World {
         self.seed.grown = grown;
         self.renew_cache();
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
         self.drop_all();
     }
 
@@ -539,7 +565,7 @@ impl World {
         self.seed.island = radius;
         self.renew_cache();
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
         self.drop_all();
     }
 
@@ -550,7 +576,7 @@ impl World {
         self.seed.rivers = on;
         self.renew_cache(); // the land, its lakes and where the towns stand differ
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
         self.drop_all();
     }
 
@@ -583,7 +609,7 @@ impl World {
         }
         self.renew_cache();
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
         self.drop_all();
     }
 
@@ -748,14 +774,7 @@ impl World {
         for h in 0..self.slots[i].open.len() {
             let s = self.slots[i].open[h].spec;
             if s.civic != sites::SHED && !lots.iter().any(|n| housechange::same(n, &s)) {
-                let mut k = 0;
-                while k < self.doors.list.len() {
-                    if self.doors.list[k].lot_x == s.lcx && self.doors.list[k].lot_y == s.lcy {
-                        self.doors.list.remove(k);
-                    } else {
-                        k += 1;
-                    }
-                }
+                self.doors.forget(s.lcx, s.lcy);
             }
         }
         for n in 0..lots.len() {
