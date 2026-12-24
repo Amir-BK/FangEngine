@@ -65,6 +65,18 @@ pub fn def(kind: FoeKind) -> FoeDef {
     FOES[kind as usize]
 }
 
+// The speed of a kind and how much it differs from one to the next: the table's, or the original's in the slow mode (mode.rs).
+pub fn pace(kind: FoeKind, fast: bool) -> (f64, f64) {
+    let d = def(kind);
+    if fast || kind == BRUTE {
+        (d.speed, d.speed_spread)
+    } else if kind == FERAL {
+        (145.0, 0.0)
+    } else {
+        (75.0, 20.0)
+    }
+}
+
 // The kind that is actually put into the world in place of a rolled one.
 pub fn live_kind(kind: FoeKind) -> FoeKind {
     if kind == BRUTE {
@@ -81,6 +93,19 @@ pub fn roll_kind(roll: f64) -> FoeKind {
     } else if roll < 0.18 {
         BRUTE
     } else if roll < 0.195 {
+        POLICE
+    } else {
+        WALKER
+    }
+}
+
+// The original's: 8 in a hundred are ferals.
+pub fn roll_kind_slow(roll: f64) -> FoeKind {
+    if roll < 0.08 {
+        FERAL
+    } else if roll < 0.12 {
+        BRUTE
+    } else if roll < 0.135 {
         POLICE
     } else {
         WALKER

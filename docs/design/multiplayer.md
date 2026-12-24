@@ -28,6 +28,9 @@ simulation in real `.rt` Rattle.**
 | Transport | WebSocket. A browser has nothing else that is simple, and the Caddy on the server already does its TLS |
 | What is saved | The seed, and what differs from it. One whole file, replaced in one go |
 
+**Modes** (the owner, 24 December 2026): a server is started as Survival Arcade or Hardcore Survival, `--mode`; it says so in `options` and the list shows it. Slices 4 and 5 must ask the mode ([modes.md](modes.md)) who is sent, how
+fast zombies are and what a kill gives; battle royale is planned there and comes after slice 5.
+
 **Defaults, until the owner says otherwise:** co-op without player damage; up to 16 players, 32 at most; no accounts; an invite word on staging; foot only at
 first; single player stays as it is until the last slice.
 

@@ -2,8 +2,9 @@
 # The Linux half of tools/check-server.sh, which calls it; not for use by itself.
 #   server-parts.sh OUT                     messages, digests, frames and saves by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
 #   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped. It keeps its world, for the next one with this OUT and PORT
+#   server-parts.sh OUT mode                 whether the server refuses a mode that there is not
 #   server-parts.sh OUT stop PORT [forget]  stops that server, and waits for its end; forget: its world too
-[ "${1:-}" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=$1
@@ -15,8 +16,11 @@ if [ $# -ge 3 ] && [ "$2" = stop ]; then
   fi
   rm -f "$O/server-$3.pid"
   if [ "${4:-}" = forget ]; then rm -f "/tmp/fang-check-$3-world"*; fi
+elif [ "${2:-}" = mode ]; then
+  said=$(build/worldserver --listen 127.0.0.1:0 --mode x --steps 1 2>&1 || true)
+  case "$said" in usage:*"--mode arcade|hardcore"*) echo "mode x: refused" ;; *) echo "mode x: $said" ;; esac
 elif [ $# = 4 ]; then
-  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" --title Check --save "/tmp/fang-check-$2-world" --keeper "$(printf %s "only for the check" | sha256sum | cut -c1-64)" &
+  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" --title Check --mode hardcore --save "/tmp/fang-check-$2-world" --keeper "$(printf %s "only for the check" | sha256sum | cut -c1-64)" &
   echo $! > "$O/server-$2.pid"
   wait $! || true
 else

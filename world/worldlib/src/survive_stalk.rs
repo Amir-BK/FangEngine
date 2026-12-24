@@ -64,7 +64,7 @@ impl Stalk {
 impl Survival {
     // Before the zombies' own step: what this one wants.
     pub fn stalk_step(&mut self, s: &Step, world: &World) {
-        if self.dead || !self.director.on {
+        if self.dead || !self.director.on || !self.mode.hunts {
             return;
         }
         if self.stalk.who == 0 {
