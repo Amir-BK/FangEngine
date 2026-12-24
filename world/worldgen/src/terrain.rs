@@ -1130,6 +1130,11 @@ impl Ctx {
                 self.yards.push(p);
             }
         }
+        if let Some(p) = net.cleared() {
+            if rpad_distance(&p, x0 + 500.0, y0 + 500.0, 1.0) < 2000.0 {
+                self.yards.push(p); // (no ground is levelled for it: only nothing grows)
+            }
+        }
     }
 
     // Is (x, y) farther than `clear` from every runway, apron and airfield track near this chunk? (No lot, tree or rock there.)

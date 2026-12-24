@@ -13,6 +13,7 @@ use fang::math::{cos, exp2, log2, sin, Vec3, PI};
 use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_STARS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
+use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
@@ -36,6 +37,7 @@ const PORCH_REACH: f32 = 36.0;
 const MIST_FROM: f32 = 5.0; // where the mist of the night begins, renderer units of 3 m,
 const MIST_TO: f32 = 62.0; // and where nothing is seen through it
 const FIRE_FLAMES: usize = 34; // of one fire
+const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
 const FLARE_HIGH: f32 = 7.0; // and how high they go
@@ -543,6 +545,7 @@ impl Daylight {
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count);
+        let count = self.park_flame(game, camera_at, count);
         self.eyes(game, camera_at, night);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
@@ -668,6 +671,31 @@ impl Daylight {
             }
         }
         n
+    }
+
+    // The flame in the hall of the park (worldlib's statuepark_hall.rs): it burns day and night, with tongues that move and a light that
+    // flickers softly. Slow on purpose: flashes harm some people.
+    fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+        let park = match game.world.cache.laid(&game.world.seed) {
+            Some(net) if net.civic => match &net.places.park {
+                Some(p) => p,
+                None => return n,
+            },
+            _ => return n,
+        };
+        let (x, y, z) = statuepark_hall::flame(park);
+        let foot = Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
+        let to = foot - eye;
+        if to.length_sq() > FLAME_SEEN * FLAME_SEEN {
+            return n;
+        }
+        let t = game.seconds as f32;
+        for k in 0..7usize {
+            let turn = k as f32 * 2.39996;
+            let wide = if k == 0 { 0.0 } else { 0.06 };
+            self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide), t * 0.45, k, if k == 0 { 0.42 } else { 0.28 }, 0.05);
+        }
+        self.glow(n, foot + Vec3::new(0.0, 0.35, 0.0), 0.8 + 0.05 * sin(t * 2.3) + 0.03 * sin(t * 3.7))
     }
 
     // One tongue of fire: three sparks that climb from `at` and shrink.
