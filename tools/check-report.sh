@@ -12,7 +12,7 @@ verdict() { if [ "$1" = 0 ]; then echo "PASS report: $2"; else echo "FAIL report
 # game NAME FRAMES SCRIPT TYPED [NAME=value ...]: a session with the reports' folder $D/NAME
 game() {
   local n=$1 frames=$2 script=$3 typed=$4; shift 4
-  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 \
+  env FANG_VK_HEADLESS=1 FANG_VK_VSYNC=0 FANG_VK_FPS=75 FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_CLOUDS=1 FANG_CARS=1 FANG_HOUSES=1 FANG_RELIEF=1 FANG_VK_FAR=1 \
     FANG_VK_SIZE=1280x720 FANG_VK_FRAMES=$frames FANG_VK_SCRIPT="$script" FANG_VK_TYPE="$typed" FANG_REPORT=1 FANG_REPORTS=$D/$n "$@" ./build/worldvk.exe --window > $D/$n.log 2>&1
   echo $? > $D/$n.rc
 }

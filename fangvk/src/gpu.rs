@@ -418,10 +418,15 @@ fn extent3(w: i32, h: i32) -> VkExtent3D {
 impl Gpu {
     // Creates the renderer for frames of width x height pixels.
     pub fn new(width: i32, height: i32) -> Result<Gpu, String> {
+        Gpu::new_with(width, height, GpuOptions::from_env())
+    }
+
+    pub fn new_with(width: i32, height: i32, opts: GpuOptions) -> Result<Gpu, String> {
         if width < 1 || height < 1 || width > 8192 || height > 8192 {
             return Err(format!("unsupported frame size {}x{}", width, height));
         }
         let mut g = Gpu::blank(width, height);
+        g.opts = opts;
         // on an error `g` is dropped here and releases what had been made
         g.init()?;
         Ok(g)

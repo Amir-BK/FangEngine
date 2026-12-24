@@ -13,9 +13,9 @@ if (process.argv.includes('--help')) {
 }
 const [WIDTH, HEIGHT] = [1280, 720];
 const CENTRE = [640, 300]; // away from every button
-const BUTTON = [640, 496]; // where "launch game" of the launcher (y 471 to 503) and "return to launcher" of the menu (489 to 521) lie one over the other
-const QUIT = [640, 533]; // of both (508 to 540, 526 to 558)
-const NEXT_MODE = [947, 265], NEXT_TIME = [885, 450]; // the arrows to the right in the launcher
+const LAUNCH = [640, 468], QUIT = [640, 505]; // in the launcher (y 452 to 484, 489 to 521)
+const BACK = [640, 505], QUIT_GAME = [640, 542]; // "return to launcher" and "quit" of the menu in the game (y 489 to 521, 526 to 558)
+const NEXT_MODE = [947, 283], NEXT_TIME = [885, 431]; // the arrows to the right in the launcher
 const VK = { Escape: 27, Tab: 9, Enter: 13, ArrowDown: 40, F1: 112, F2: 113, Space: 32 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +76,7 @@ try {
 
   await click(NEXT_TIME);
   await click(NEXT_TIME);
-  await click(BUTTON);
+  await click(LAUNCH);
   await ready();
   const first = await state();
   check('launch: a survival session, no errors', since('session open mode=survival') && first.errors.length === 0, first);
@@ -106,7 +106,7 @@ try {
   await key('Escape');
   check('Escape resumes', since('resume (esc)'));
 
-  // three times round: the counts are the same each time
+  // three times round
   const counts = [];
   for (let i = 0; i < 3; i++) {
     mark = page.log.length;
@@ -115,33 +115,34 @@ try {
       await key('Tab');
     }
     await sleep(300);
-    await click(BUTTON);
+    await click(BACK);
     await ready();
     const launcher = (await state()).objects;
     const back = since('return to launcher') && since('launcher open') && !since('launched');
-    await click(BUTTON);
+    await click(LAUNCH);
     await ready();
     s = await state();
     counts.push([back, since('session open'), launcher, s.objects, s.errors.length]);
   }
   check('back to the launcher and into a game, three times', counts.every((c) => c[0] && c[1] && c[4] === 0), counts);
-  check('no graphics objects pile up', counts.every((c) => c[2] === counts[0][2] && c[3] === counts[0][3]) && counts[0][2] < counts[0][3], counts);
+  // back in the launcher all of a session is gone; in a game the blocks for its chunks are made as they are loaded, a few more or fewer by now
+  check('no graphics objects pile up', counts.every((c) => c[2] === counts[0][2] && Math.abs(c[3] - counts[0][3]) <= 5) && counts[0][2] < counts[0][3], counts);
 
   mark = page.log.length;
   await key('Escape');
-  await click(QUIT);
+  await click(QUIT_GAME);
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
   for (const [clicks, mode] of [[1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
     mark = page.log.length;
     for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
-    await click(BUTTON);
+    await click(LAUNCH);
     await ready();
     s = await state();
     check(`mode ${mode}`, since(`session open mode=${mode}`) && s.errors.length === 0 && !s.over, s);
     await key('Escape');
-    await click(BUTTON);
+    await click(BACK);
     await ready();
   }
 

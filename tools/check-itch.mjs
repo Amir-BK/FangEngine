@@ -18,7 +18,7 @@ if (process.argv.length > 2) {
 }
 const ZIP = 'build/fang-itch.zip', FOLDER = '/html/12345/';
 const [WIDTH, HEIGHT] = [1280, 720];
-const CENTRE = [640, 300], LAUNCH = [640, 496]; // as in check-web-menu.mjs
+const CENTRE = [640, 300], LAUNCH = [640, 468]; // as in check-web-menu.mjs
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
 if (!existsSync(ZIP)) {
   console.error('check-itch: no zip, run: node tools/pack-itch.mjs');

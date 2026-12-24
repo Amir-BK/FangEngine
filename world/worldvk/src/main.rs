@@ -258,7 +258,7 @@ struct FarView {
     peak_budget: usize,
     kind: u32,
     bytes: Vec<u8>,
-    depth: bool,  // FANG_VK_TREES: the pass writes the depth of the ground it finds (far.frag)
+    depth: bool,  // the pass writes the depth of the ground it finds (far.frag)
     tree_radius: f32, // of the stand-in trees, renderer units (0: none): the forest tint of the ground starts there
     highest: f32, // renderer units
     radius: f32,  // renderer units
@@ -296,7 +296,7 @@ fn push4(out: &mut Vec<u8>, a: f32, b: f32, c: f32, d: f32) {
 }
 
 impl FarView {
-    fn new(gpu: &mut Gpu, game: &Game, trees_on: bool) -> FarView {
+    fn new(gpu: &mut Gpu, game: &Game) -> FarView {
         let hf = gpu.height_format();
         let kind = if hf == FORMAT_R16_UNORM {
             farmap::KIND_R16
@@ -336,8 +336,8 @@ impl FarView {
             peak_budget: 0,
             kind: kind,
             bytes: Vec::new(),
-            depth: trees_on || gpu.clouds_on(), // the clouds stop at the far ground
-            tree_radius: if trees_on { (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32 } else { 0.0 },
+            depth: true, // the trees and the clouds stop at the far ground
+            tree_radius: (trees::radius_km() * 100000.0 / 3.0 * 0.01) as f32,
             highest: 0.0,
             radius: (farmap::extent() * FAR_RADIUS_FRACTION * 0.01) as f32,
             forest: [(fc.r as f32) / 255.0 * 0.85, (fc.g as f32) / 255.0 * 0.85, (fc.b as f32) / 255.0 * 0.85],
@@ -656,9 +656,8 @@ struct Scene {
     announced: bool,
     in_view: u32, // chunks within the view radius that are loaded, and their triangles (before culling)
     tris_in_view: u64,
-    far_on: bool, // FANG_VK_FAR=1
+    far_on: bool, // the ground, trees, houses and roads beyond the chunks (FANG_VK_FAR=0: nothing is there)
     far: Option<FarView>, // made at the first frame
-    trees_on: bool,       // FANG_VK_TREES=1 (with the far pass): stand-in trees beyond the chunks, see trees.rs
     trees: Option<trees::TreeField>, // made at the first frame
     houses: Option<trees::TreeField>, // the stand-in houses (the same switch; FANG_VK_HOUSES=0 leaves them out), made at the first frame
     roads: Option<trees::TreeField>,  // the road strips (the same switch; FANG_VK_ROADS=0 leaves them out), made at the first frame
@@ -689,32 +688,11 @@ impl Scene {
     fn new(game: &Game, settings: Option<&settings::Settings>) -> Scene {
         let mut camera = Camera::new();
         camera.near = 0.05;
-        let (far_on, trees_on, look_on, birds_n) = match settings {
-            Some(s) if s.from_launcher => {
-                let is_sandbox = s.mode == settings::GameMode::Sandbox;
-                let f = s.far_terrain;
-                let t = f;
-                let l = s.look;
-                let b = if let Some(n) = env_number("FANG_VK_BIRDS") {
-                    n.max(0) as usize
-                } else if is_sandbox {
-                    2048
-                } else {
-                    0
-                };
-                (f, t, l, b)
-            }
-            Some(s) => {
-                let f = s.far_terrain;
-                let t = f && env_on("FANG_VK_TREES");
-                (f, t, s.look, env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
-            }
-            None => {
-                let f = env_on("FANG_VK_FAR");
-                let t = f && env_on("FANG_VK_TREES");
-                (f, t, env_on("FANG_VK_LOOK"), env_number("FANG_VK_BIRDS").unwrap_or(0).max(0) as usize)
-            }
+        let (far_on, look_on, sandbox) = match settings {
+            Some(s) => (s.far_terrain, s.look, s.from_launcher && s.mode == settings::GameMode::Sandbox),
+            None => (settings::full("FANG_VK_FAR", false), settings::full("FANG_VK_LOOK", false), false),
         };
+        let birds_n = env_number("FANG_VK_BIRDS").unwrap_or(if sandbox { 2048 } else { 0 }).max(0) as usize;
         Scene {
             resident: vec![Resident { mesh: None, water: None, cx: 0, cy: 0, detail: true, inner: false, ajar: 0, made: 0, epoch: 0 }; game.world.slots.len()],
             resident_live: Vec::new(),
@@ -740,13 +718,12 @@ impl Scene {
             tris_in_view: 0,
             far_on: far_on,
             far: None,
-            trees_on: trees_on,
             trees: None,
             houses: None,
             roads: None,
             tree_fill: false,
             air_placed: false,
-            tree_far: if trees_on { trees::far_plane() } else { 0.0 },
+            tree_far: if far_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
             boats: boatdraw::BoatDraw::new(),
@@ -874,7 +851,7 @@ impl Scene {
     fn record(&mut self, gpu: &mut Gpu, game: &mut Game) {
         let rad = game.world.radius;
         self.camera.far = game.reach + 10.0;
-        if self.trees_on {
+        if self.far_on {
             // one far plane for the chunks, the trees and the far ground: the trees reach kilometres, and two planes would order them wrongly
             self.camera.far = self.camera.far.max(self.tree_far);
         }
@@ -926,14 +903,14 @@ impl Scene {
         if self.far_on && !self.again {
             let t = Instant::now();
             if self.far.is_none() {
-                self.far = Some(FarView::new(gpu, game, self.trees_on));
+                self.far = Some(FarView::new(gpu, game));
             }
             if let Some(fv) = self.far.as_mut() {
                 fv.update(gpu, game);
             }
             self.split.far = micros(t);
         }
-        if self.trees_on && !self.again {
+        if self.far_on && !self.again {
             // the stand-in trees beyond the chunks: tiles are kept between frames (before begin_frame: they upload); one airfield step or town
             // plan a frame is made for them (trees.rs)
             let mut may_make = !self.air_placed;
@@ -1316,14 +1293,6 @@ fn trace_traffic(game: &Game, frame: u64, every: u64) {
     }
 }
 
-// In a session started from the launcher the mode decides, unless the variable says on or off.
-fn env_or(name: &str, by_mode: bool) -> bool {
-    match std::env::var(name) {
-        Ok(v) => settings::parse_bool(&v).unwrap_or(by_mode),
-        Err(_) => by_mode,
-    }
-}
-
 // The island as the multiplayer server has it (Game::enable_shared): nothing of it is a matter of taste.
 fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     let max_view = match env_number("FANG_VK_MAXVIEW") {
@@ -1360,8 +1329,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Some(n) = env_number("FANG_VK_MAXVIEW") {
         max_view = (n as i32).max(world::R_MIN).min(world::R_LIMIT);
     }
-    let relief = if from_launcher { env_or("FANG_RELIEF", true) } else { env_on("FANG_RELIEF") };
-    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=1: the mountain layer (off by default)
+    let relief = settings::full("FANG_RELIEF", from_launcher);
+    // FANG_AIRFIELD=0: no airfields (key G does nothing); FANG_COLLIDE=0: buildings, trunks and rocks do not stop anyone; FANG_RELIEF=0: no mountains
     let mut game = Game::with_options(max_view, !env_off("FANG_AIRFIELD"), !env_off("FANG_COLLIDE"), relief);
     let old_towns = tape::old_towns(settings); // (a session of the time when towns were a choice)
     if old_towns.is_some() {
@@ -1385,7 +1354,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     game.world.set_detail(detail);
     let look_on = match settings {
         Some(s) => s.look,
-        None => env_on("FANG_VK_LOOK"),
+        None => settings::full("FANG_VK_LOOK", false),
     };
     if let Some(s) = settings {
         game.ch.set_outfit(s.outfit);
@@ -1414,7 +1383,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     // with the far pass the chunks are not all there is to see: the view starts at 24 chunks (720 m), where the stand-in houses begin
     let default_view = match settings {
         Some(s) => s.view_distance,
-        None => if env_on("FANG_VK_FAR") { FAR_VIEW } else { DEFAULT_VIEW },
+        None => if settings::full("FANG_VK_FAR", false) { FAR_VIEW } else { DEFAULT_VIEW },
     };
     game.world.radius = default_view.max(world::R_MIN).min(game.world.rmax);
     if settings.is_none() {
@@ -1446,13 +1415,12 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if env_on("FANG_CIVIC") {
         game.world.seed.civic = true;
     }
-    // FANG_HOUSES=1: the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
-    let want_houses = if from_launcher { env_or("FANG_HOUSES", mode != settings::GameMode::Flight) } else { env_on("FANG_HOUSES") };
-    if want_houses || game.world.seed.civic {
+    // the houses near the camera have rooms one can walk into (worldlib's housewalk.rs)
+    let before = from_launcher && mode != settings::GameMode::Flight;
+    if settings::full("FANG_HOUSES", before) || game.world.seed.civic {
         game.enable_houses();
     }
-    let want_cars = if from_launcher { env_or("FANG_CARS", mode != settings::GameMode::Flight) } else { env_on("FANG_CARS") };
-    if want_cars {
+    if settings::full("FANG_CARS", before) {
         game.enable_cars();
     }
     // FANG_AUTOPILOT=takeoff|circuit: board the An-2 on the first frame and fly it by script; FANG_FLIGHT_CAM=chase|cockpit|flyby: the camera aboard
@@ -1477,15 +1445,16 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // FANG_EDITS=FILE: hand-made changes on top of the seed (docs/design/edits.md), after the town layout is chosen
     worldlib::editfile::from_env(&mut game, "worldvk");
-    // FANG_SEA=1: a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
-    if env_on("FANG_SEA") && game.world.island != 0 {
+    // a deep sea to swim and sail in (docs/design/water.md), round an island: the endless world has only ponds of 1 m
+    if settings::full("FANG_SEA", false) && game.world.island != 0 {
         game.set_sea(true);
     }
-    // FANG_ROADS=1: the island's roads, and with them its rivers, organic towns and sites; FANG_RIVERS=1: its rivers alone. Made now, while the
-    // world loads (FANG_SURVIVAL changes nothing about them)
-    if env_on("FANG_ROADS") && !env_off("FANG_RIVERS") {
+    // the island's roads, and with them its rivers, organic towns and sites; FANG_ROADS=0: its rivers alone; FANG_RIVERS=0: neither. Made now,
+    // while the world loads (FANG_SURVIVAL changes nothing about them)
+    let rivers = settings::full("FANG_RIVERS", false);
+    if settings::full("FANG_ROADS", false) && !env_off("FANG_RIVERS") {
         game.set_roads(true);
-    } else if env_on("FANG_RIVERS") {
+    } else if rivers {
         game.set_rivers(true);
     }
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
@@ -1622,7 +1591,10 @@ impl Timing {
 }
 
 fn run_offscreen(width: i32, height: i32) {
-    let mut gpu = match Gpu::new(width, height) {
+    let mut opts = GpuOptions::from_env();
+    opts.look = Some(settings::full("FANG_VK_LOOK", false));
+    opts.clouds = Some(settings::full("FANG_VK_CLOUDS", false));
+    let mut gpu = match Gpu::new_with(width, height, opts) {
         Ok(g) => g,
         Err(e) => fail("cannot start Vulkan", e),
     };
