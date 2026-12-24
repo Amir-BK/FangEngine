@@ -5,11 +5,10 @@
 use worldgen::edits::{self, chunk_of, Edits, PiecePlace, PieceRemoval, ALL_FURNITURE, FURNITURE};
 use worldgen::furnish::{self, floor_geo, front_of, may_rise, rect, Piece, Rect, AT_WINDOW, CEILING, HUNG_GAP, IN_AIR, IN_DOORWAY, IN_PIECE, IN_WALL, MIRROR, NO_WALL, ON_STAIRS, OUTER_T, PICTURE, PLACED, REMOVED, TABLE_LAMP, TOO_HIGH, WALL_GAP};
 use worldgen::organic_rng::js_atan2;
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::Ctx;
 
 use crate::airfield;
 use crate::housechange::{self, same_line};
-use crate::sites;
 use crate::housewalk::{self, enter_box, footprint_away, holds, looks, piece_at, piece_block, quarter, to_local, to_world, Block, HouseWalk, PlanSlot, GROUND_UP, NOT_APPLIED};
 use crate::survive_loot::piece_key;
 use crate::town::{self, HouseSpec};
@@ -400,7 +399,7 @@ pub fn house_along(h: &HouseWalk, p: [f64; 3], q: [f64; 3]) -> f64 {
 
 // The storey of a house that a height is in.
 fn storey_at(s: &HouseSpec, z: f64) -> usize {
-    let k = ((z - (s.base + GROUND_UP) + 1.0) / STOREY).floor().max(0.0) as usize;
+    let k = s.storey_at(z - GROUND_UP + 1.0);
     k.min(s.storeys as usize - 1)
 }
 
@@ -593,9 +592,9 @@ pub fn line_from_look(h: &Held, met: &Met, eye: [f64; 3], slot: &PlanSlot) -> St
     let (vx, vy) = looks(s, turn);
     let mut line = format!("place {} {} {} floor {} turn {}", FURNITURE[h.kind as usize], tenth(x), tenth(y), floor, degrees(vx, vy));
     if may_rise(h.kind) {
-        let above = met.z - (s.base + GROUND_UP + (met.floor as f64) * STOREY);
+        let above = met.z - (s.level(met.floor as i32) + GROUND_UP);
         // (the top storey's ceiling is lower than the others': the ground floor stands above the house's foot)
-        let ceiling = CEILING.min(sites::height(s) - GROUND_UP - (met.floor as f64) * STOREY - 1.0);
+        let ceiling = CEILING.min(s.top() - s.level(met.floor as i32) - GROUND_UP - 1.0);
         let up = match h.up {
             Some(v) => v,
             None => {

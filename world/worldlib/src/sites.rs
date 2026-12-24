@@ -13,7 +13,7 @@ use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, WARDROB
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::outposts::WATCH;
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::{Ctx, HOME_STOREY, STOREY};
 
 use crate::airfield::{tower_paint, HANGAR_RISE, HANGAR_WALL, TOWER, TOWER_CAB, TOWER_TOP};
 use crate::civic::SERVICE;
@@ -32,6 +32,7 @@ pub const SHED: u8 = 13;
 pub const GATEHOUSE: u8 = 17; // (14 to 16 are worldgen's)
 pub const STORE: u8 = 18;
 
+const ROOF_UP: f64 = 0.0; // the walls end this high above the last storey counted from the base
 const SOLE: f64 = 10.0; // the tower and the hangar are drawn from this far below their pad
 const CAB_OVER: f64 = 48.0; // the cab stands out this far round the shaft
 const CAB_SILL: f64 = 38.0; // its windows begin this high above its floor
@@ -82,6 +83,25 @@ pub fn name(o: &mut Obstacle, s: &HouseSpec) {
     o.own_cy = (s.lcy / 1000.0).floor() as i32;
 }
 
+// From one floor of a building to the next. Every height of a storey, near, far and in the rules, comes from here.
+pub fn storey(civic: u8) -> f64 {
+    if civic == CONTROL || civic == HANGAR || civic == SHED || civic == worldgen::outposts::WATCH {
+        STOREY
+    } else {
+        HOME_STOREY
+    }
+}
+
+// How many storeys a building has whose walls are this high above its base (`height` the other way round).
+pub fn storeys_in(civic: u8, high: f64) -> i32 {
+    ((high - ROOF_UP) / storey(civic)).round() as i32
+}
+
+// The same height for so many storeys (the control tower, the hangar and the sheds have their own: `height`).
+pub fn height_of(civic: u8, storeys: i32) -> f64 {
+    (storeys as f64) * storey(civic) + ROOF_UP
+}
+
 // From the base to the top of the walls.
 pub fn height(s: &HouseSpec) -> f64 {
     if s.civic == CONTROL {
@@ -89,7 +109,7 @@ pub fn height(s: &HouseSpec) -> f64 {
     } else if s.civic == HANGAR {
         HANGAR_WALL + GROUND_UP - HANGAR_UP
     } else {
-        (s.storeys as f64) * STOREY
+        height_of(s.civic, s.storeys)
     }
 }
 

@@ -6,7 +6,6 @@
 use fang::batch::{Batch, MAT_INDOOR, MAT_LIT};
 use worldgen::hash::hash2;
 use worldgen::houseplan::HousePlan;
-use worldgen::terrain::STOREY;
 
 use crate::housewalk::HouseWalk;
 use crate::town::HouseSpec;
@@ -64,7 +63,7 @@ pub fn mark_rooms(b: &mut Batch, first: usize, h: &HouseWalk, plan: &HousePlan, 
         let z = (m.y as f64) * 100.0 + (n.y as f64) * 8.0;
         let a = -s.fy * x + s.fx * y;
         let f = s.fx * x + s.fy * y;
-        let k = (((z - low + 2.0) / STOREY).floor().max(0.0) as usize).min(lit.len() - 1);
+        let k = s.storey_at(z - low + s.base + 2.0).min(lit.len() - 1);
         if lit_at(&lit, h, plan, k, a, f) {
             b.mats[t] |= MAT_LIT;
         }

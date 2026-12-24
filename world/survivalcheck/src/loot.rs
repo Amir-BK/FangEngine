@@ -14,7 +14,7 @@ use survival::loot::{self, Rolled};
 use survival::senses::Mind;
 use worldgen::edits::chunk_of;
 use worldgen::furnish::{Piece, REMOVED};
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::Ctx;
 use worldlib::doors::Doors;
 use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
 use worldlib::gfx::Pal;
@@ -291,7 +291,7 @@ pub(crate) fn told(list: &Vec<Thing>) -> String {
 
 // The storey of a house that something at height z is on.
 fn storey_of(spec: &HouseSpec, z: f64) -> usize {
-    ((z - floor_z(spec) + 2.0) / STOREY).floor().max(0.0) as usize
+    spec.storey_at(z - housewalk::GROUND_UP + 2.0)
 }
 
 // Turns the camera so that the middle of the view is on (x, y, z), as a hand on the mouse would.
@@ -345,7 +345,7 @@ fn stand_at_front(g: &mut Game, spec: &HouseSpec, key: u32) -> bool {
         }
         None => return false,
     };
-    let floor = floor_z(spec) + storey_of(spec, z) as f64 * STOREY;
+    let floor = spec.level(storey_of(spec, z) as i32) + housewalk::GROUND_UP;
     let mut tries = 0;
     for far in [20.0, 30.0, 14.0, 40.0] {
         for side in [0.0, 10.0, -10.0, 20.0, -20.0] {
@@ -389,7 +389,7 @@ pub(crate) fn stand_to_take(g: &mut Game, spec: &HouseSpec, t: &Thing) -> bool {
         return false;
     }
     let k = storey_of(spec, t.z);
-    let z = floor_z(spec) + k as f64 * STOREY;
+    let z = spec.level(k as i32) + housewalk::GROUND_UP;
     let (tx, ty, tz) = middle(t);
     let mut tries = 0;
     for r in [24.0, 34.0, 16.0, 44.0, 10.0] {
@@ -634,7 +634,7 @@ fn fronts_work(c: &mut Check) {
     // nothing behind it is offered from anywhere before it
     let (tx, ty, tz) = middle(&t);
     let mut offered = false;
-    let z = floor_z(&spec) + storey_of(&spec, t.z) as f64 * STOREY;
+    let z = spec.level(storey_of(&spec, t.z) as i32) + housewalk::GROUND_UP;
     for r in [24.0, 34.0, 44.0] {
         for n in 0..16 {
             let a = (n as f32) * 0.3927;
@@ -1051,7 +1051,7 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
         let points = corners(walk, &there, &meshes[t.stack.item as usize], &bounds[t.stack.item as usize]);
         let (lo, hi) = bounds_of(&points);
         let k = storey_of(&walk.spec, t.z);
-        let floor = k as f64 * STOREY;
+        let floor = walk.spec.level(k as i32) - walk.spec.base;
         // on something
         let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
         let held = if t.lean || t.piece == NO_KEY {

@@ -1692,7 +1692,7 @@ pub const IN_AIR: u8 = 5;    // a table lamp with nothing under it
 pub const NO_WALL: u8 = 6;   // a picture or mirror with no wall behind it
 pub const TOO_HIGH: u8 = 7;  // through the ceiling
 pub const NO_WAY: u8 = 8;    // a door or the stairs can no longer be reached
-pub const CEILING: f64 = 84.0; // above a storey's floor: worldlib's storey less its slab
+pub const CEILING: f64 = crate::terrain::HOME_STOREY - 6.0; // above a storey's floor: worldlib's storey less its slab
 const SLACK: f64 = 0.2;      // two things that only touch are not in each other: a line has its numbers to a tenth
 const TUCKED: f64 = 7.5;     // a chair may stand this far under a table's or a desk's top
 

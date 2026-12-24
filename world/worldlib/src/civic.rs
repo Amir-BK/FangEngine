@@ -7,7 +7,6 @@ use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
-use worldgen::terrain::STOREY;
 use crate::doors::FRONT_HALF;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
@@ -181,7 +180,7 @@ pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, a
                 (if o.at == 0.0 { 3 } else { 2 }, s.front_b - s.d, s.d / p.ch as f64)
             };
             let u = start + (o.from + o.to) * scale * 0.5;
-            crate::town::rich_window(b, fr, pal, s, side, u, s.base + k as f64 * STOREY + 44.0, (o.to - o.from) * scale * 0.5, 38.0, near);
+            crate::town::rich_window(b, fr, pal, s, side, u, s.level(k as i32) + 44.0, (o.to - o.from) * scale * 0.5, 38.0, near);
         }
     }
 }
@@ -238,7 +237,7 @@ pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
         return;
     }
     let (x, y) = crate::housewalk::to_world(s, s.shift + s.w * 0.31, s.front_b - s.d * 0.7);
-    let roof = s.base + STOREY * s.storeys as f64;
+    let roof = s.top();
     let (r,h) = match s.civic {
         POWER => (39.0, 550.0),
         FIRE => (68.0, 230.0),
@@ -270,12 +269,12 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     let f = s.front_b;
     let z = s.base;
     let w = s.w * 0.5;
-    let roof = z + s.storeys as f64 * STOREY;
+    let roof = s.top();
     b.mat = MAT_CONCRETE;
     fr.cuboid(b, a-w-7.0, a+w+7.0, f-s.d-7.0, f+7.0, roof, roof+6.0, pal.roofs[s.ri]);
     // Precast floor bands and exposed end columns.
     for k in 0..s.storeys {
-        let h = z + STOREY * k as f64;
+        let h = s.level(k);
         let col = if k == 0 || s.civic == WATCH { accent } else { chalk };
         for side in [-1.0, 1.0] {
             let x = a + side * w;
@@ -295,7 +294,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     if s.civic == WATCH {
         fr.cuboid(b, a-w-23.0, a+w+23.0, f-s.d-23.0, f+23.0, roof-3.0, roof+9.0, accent);
         for k in 0..4 {
-            let h = z + k as f64 * STOREY;
+            let h = s.level(k);
             for side in [-1.0, 1.0] {
                 let x = a + side * w;
                 link(b, fr.at(x, f+7.0, h+2.0), fr.at(a+side*34.0, f+7.0, h+88.0), 4.0, 4.0, dark);

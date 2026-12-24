@@ -7,7 +7,7 @@ use fang::batch::Batch;
 use worldgen::edits::{self, Place};
 use worldgen::outposts::{self, NUCLEAR};
 use worldgen::roads::floor_div;
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::Ctx;
 
 use crate::airfield;
 use crate::chunk::{self, surf};
@@ -308,7 +308,7 @@ pub fn houses_within(w: &mut World, x: f64, y: f64, r: f64) -> Vec<(f64, Thing)>
         if s.civic >= NUCLEAR || d > r * r {
             continue;
         }
-        out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.base + (s.storeys as f64) * STOREY }));
+        out.push((d.sqrt(), Thing { kind: edits::HOUSE, x: hx, y: hy, cx: cx, cy: cy, n: 0, r: s.w.max(s.d) * 0.5, z0: s.base - 10.0, top: s.top() }));
     }
     out
 }

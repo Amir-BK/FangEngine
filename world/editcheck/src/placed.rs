@@ -7,7 +7,7 @@ use worldgen::colour::Look;
 use worldgen::edits::{self, chunk_of, Edits, Place};
 use worldgen::hash::Seed;
 use worldgen::roads::ROAD_HALF;
-use worldgen::terrain::{house_level, pad_distance, Ctx, HOUSE_BANK, HOUSE_ROUND, STOREY};
+use worldgen::terrain::{house_level, pad_distance, Ctx, HOUSE_BANK, HOUSE_ROUND};
 use worldlib::airfield;
 use worldlib::character::Boom;
 use worldlib::chunk::{surf, Chunk};
@@ -158,7 +158,7 @@ fn one(t: &mut Tally, w: &mut World, look: &Look, baker: &FarBaker, what: &str, 
                 let af = built(w, look, cx, cy, false);
                 let seed = w.seed;
                 edit(w, line);
-                let top = house_level(&seed, &mut w.cache, p.x, p.y) + (p.storeys as f64) * STOREY;
+                let top = house_level(&seed, &mut w.cache, p.x, p.y) + worldlib::sites::height_of(0, p.storeys as i32);
                 w.set_edits(Edits::none());
                 grown = roof_tris(&b.c, &p, top);
                 grown_far = roof_tris(&bf.c, &p, top);

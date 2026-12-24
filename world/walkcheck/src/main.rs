@@ -130,7 +130,6 @@ fn off_digest() -> u64 {
 }
 
 
-const STOREY: f64 = 90.0;
 const RADIUS: f64 = 12.0; // the figure's
 const PLAN_R: f64 = 13.0; // the walker's way keeps this far from what stops it
 const CELL: f64 = 6.0; // the grid the walker finds its way on
@@ -181,7 +180,7 @@ impl Geo {
     }
 
     fn floor_z(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     fn new(spec: &HouseSpec, plan: HousePlan) -> Geo {
@@ -392,7 +391,7 @@ fn check_frame(g: &Game, geo: &Geo, t: &mut Tally, last_z: f64) {
 
     let (ca, cf) = housewalk::to_local(&geo.spec, g.cam.x, g.cam.y);
     let calt = g.cam.alt;
-    let top = geo.spec.base + (storeys as f64) * STOREY;
+    let top = geo.spec.top();
     let cam_inside = ca > geo.a0 && ca < geo.a1 && cf > geo.f0 && cf < geo.f1 && calt < top;
     let ck = geo.level(calt, 3.0);
     // a camera in a wall: within 3 of one (a doorway is clear up to its head)

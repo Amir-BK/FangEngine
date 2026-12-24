@@ -8,7 +8,7 @@ use worldgen::furnish::{self, furnish_room, stands_on, Piece, Trouble, OF_SEED, 
 use worldgen::hash::Seed;
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::terrain::{Ctx, STOREY};
+use worldgen::terrain::Ctx;
 
 use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
@@ -582,7 +582,7 @@ fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
 
 // The box of a piece in its house's frame, heights as the world has them: what stops a walker, and what a look meets.
 pub fn piece_block(s: &HouseSpec, p: &Piece) -> Block {
-    let b = piece_box(p);
+    let b = piece_box(p, sites::storey(s.civic));
     let (a0, f0, z) = (s.shift - s.w * 0.5, s.front_b - s.d, s.base + GROUND_UP);
     Block::new(a0 + b.x0, a0 + b.x1, f0 + b.y0, f0 + b.y1, z + b.z0, z + b.z1)
 }
@@ -627,7 +627,7 @@ pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
 impl HouseWalk {
     // The height of storey k's floor.
     pub fn floor_z(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     pub fn top(&self) -> f64 {
@@ -878,7 +878,7 @@ impl HouseWalk {
                     z1 = (z0 + DOOR_H).min(self.ceil_z(k) - 3.0);
                 } else {
                     // the closed house's window heights in the same look
-                    z0 = self.spec.base + (k as f64) * STOREY + if self.rich { 44.0 } else { 40.0 };
+                    z0 = self.spec.level(k as i32) + if self.rich { 44.0 } else { 40.0 };
                     z1 = (z0 + if self.rich { 38.0 } else { 34.0 }).min(self.ceil_z(k) - 3.0);
                 }
                 self.cuts.push(Cut { floor: k, door: door, front: door && o.kind == OPEN_FRONT, along_i: o.along_i, lo: lo, hi: hi, t0: t0, t1: t1, z0: z0, z1: z1, side: side });

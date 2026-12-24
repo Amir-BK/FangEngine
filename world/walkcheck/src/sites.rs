@@ -43,7 +43,7 @@ impl Walker {
     }
 
     fn floor(&self, k: usize) -> f64 {
-        self.spec.base + GROUND_UP + (k as f64) * STOREY
+        self.spec.level(k as i32) + GROUND_UP
     }
 
     // How far (a, f) at height z is inside the outer face of the walls (below 0: outside).

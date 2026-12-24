@@ -293,7 +293,7 @@ impl Play {
     }
 
     pub(crate) fn floor_z(&self, k: usize) -> f64 {
-        self.s.base + housewalk::GROUND_UP + (k as f64) * 90.0
+        self.s.level(k as i32) + housewalk::GROUND_UP
     }
 
     // Straight down at (x, y) from under the ceiling of storey k.
@@ -433,7 +433,7 @@ fn typed(t: &mut Tally, p: &mut Play) {
 pub(crate) fn front(s: &HouseSpec, q: &Piece) -> ([f64; 3], [f64; 3]) {
     let (x, y) = piece_at(s, q);
     let (vx, vy) = housewalk::looks(s, q.turn);
-    let z = s.base + housewalk::GROUND_UP + (q.floor as f64) * 90.0 + q.base + q.height * 0.5;
+    let z = s.level(q.floor as i32) + housewalk::GROUND_UP + q.base + q.height * 0.5;
     ([x + vx * 40.0, y + vy * 40.0, z], [x, y, z])
 }
 
