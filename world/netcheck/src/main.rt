@@ -3,6 +3,7 @@
 //!   netcheck digests        a line for each length: length, SHA-1, SHA-256, base64 of the text
 //!   netcheck frames         a line for each length on both sides of a longer head: length, SHA-256 of the WebSocket frame
 //!   netcheck saves N FILE   N saves through FILE and back, each then spoilt three ways: one line of counts
+//!   netcheck first 1 FILE   a save of the format before bags and houses, in FILE
 
 #![targets("x86_64-linux")]
 
@@ -91,6 +92,10 @@ fn main() {
                     let (back, refused) = saves::round(n, &file);
                     println!("saves {} back {} refused {}", n, back, refused);
                 }
+            } else if w == "first" {
+                if let Some(file) = file {
+                    println!("first {}", if saves::first(&file) { "is read" } else { "is not read" });
+                }
             }
         }
         (Some(w), None) => {
@@ -100,6 +105,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE"),
     }
 }

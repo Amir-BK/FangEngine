@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ◌≤◌
-from Rattle.areas.specs use all_of, folk_short
+from Rattle.areas.specs use all_of, bagged_short, folk_short, house_short
 from Rattle.worldserver.crate.given use island-impl-Island-remember-given, others-given
 
 abbrev pub others {𝓁} : others-given {𝓁, _}
@@ -12,6 +12,8 @@ others = record {
 
 abbrev pub island-impl-Island-remember {𝓁} : island-impl-Island-remember-given {𝓁, _}
 island-impl-Island-remember = record {
-  loop-p = λ now. (length now.folk ≤ 65535) × all_of folk_short now.folk;
-  loop-d = λ now. length now.doors ≤ 65535;
+  folk = λ now. (length now.folk ≤ 65535) × all_of folk_short now.folk;
+  bags = λ now. (length now.bags ≤ 65535) × all_of bagged_short now.bags;
+  houses = λ now. (length now.houses ≤ 65535) × all_of house_short now.houses;
+  doors = λ now. length now.doors ≤ 65535;
 }

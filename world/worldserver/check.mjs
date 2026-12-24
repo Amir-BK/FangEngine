@@ -179,17 +179,15 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
 
 // ---- houses and bags. (That two get what is in a cupboard once is for netwalk and check-online: they know where one is.)
 {
-  const [c, d] = [client(hello({ name: 'Finder' })), client(hello({ name: 'Seeker' }))];
+  const c = client(hello({ name: 'Finder' }));
   const here = await c.until(x => x.last('now'), 10000);
-  await d.until(x => x.last('now'), 10000);
   const bag = await c.until(x => x.last('bag'));
   check(bag && bag.pockets.length === 10 && bag.pockets.every(p => p[0] === 0 && p[1] === 0), 'a new player has a bag of ten pockets with nothing in them');
   const lots = [[here.x + 100.5, here.y], [here.x - 700.25, here.y + 300]];
   for (const l of [...lots, lots[0]]) c.ws.send(house(...l));
-  d.ws.send(house(...lots[0]));
   await c.until(x => x.all('house').length === 3);
-  const mine = c.all('house'), other = await d.until(x => x.last('house'));
-  check(mine.length === 3 && mine[0].seed === mine[2].seed && mine[0].seed !== mine[1].seed && other?.seed === mine[0].seed && mine.every(m => m.marks === 0), 'a house is told the same each time and to everybody, and another one otherwise');
+  const told = c.all('house');
+  check(told.length === 3 && told[0].seed === told[2].seed && told[0].seed !== told[1].seed && told.every(m => m.marks === 0), 'a house is told the same each time, and another one otherwise');
   const n = c.got.length;
   for (const [x, y] of [[here.x + 9000, here.y], [NaN, 0], [Infinity, -Infinity], [1e300, -1e300], [-0, 4e9]]) { c.ws.send(house(x, y)); c.ws.send(take(x, y, 1, 1)); }
   for (const id of [0n, 1n, 1n << 62n, (1n << 63n) + 5n, (1n << 64n) - 1n]) for (const want of [0, 1, 255]) c.ws.send(take(...lots[0], id, want));
@@ -197,7 +195,7 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   await wait(1500);
   const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'came' && m.is !== 'left');
   check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there and empty pockets: nothing happens (${after.map(m => m.is)})`);
-  c.ws.close(); d.ws.close();
+  c.ws.close();
 }
 
 // ---- the keeper

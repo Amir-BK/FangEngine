@@ -221,7 +221,7 @@ pub fn index_of(players: &[Player], who: u16) -> Option<usize>
 }
 
 /// A text of the save, no longer than it may be.
-fn up_to_32(bytes: &[u8]) -> Vec<u8>
+pub fn up_to_32(bytes: &[u8]) -> Vec<u8>
     ensures { length result ≤ 32 }
 {
     let mut v: Vec<u8> = Vec::new();

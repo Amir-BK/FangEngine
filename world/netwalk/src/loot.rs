@@ -1,6 +1,7 @@
 // loot - two players at one cupboard, for netwalk: what lies behind a shut front is not to be had, what both reach for at once goes to one of them, and
 // what is in the bags is what is gone from the house. What lies where is by chance (the server's secret), so the cupboard is looked for.
 
+use survival::bag::Stack;
 use worldlib::doorways::DoorLeft;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
@@ -49,59 +50,31 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
     };
     check.line(known && same(s, lot), &format!("{} players in one house are told the same of it", inside.len()));
 
-    // ---- a thing behind a front that both have a way to
-    let (seed, _) = s.clients[a].led.shelves.known(lot)?;
+    // ---- a thing behind a front that both have a way to, in this house or in the next one that has any
     let mut stocks = Stocks::new();
     let mut near = Vec::new();
-    let doors: Vec<_> = {
-        let before: Vec<_> = names(s);
-        open_all(&mut s.world);
-        before
-    };
+    let mut been: Vec<u64> = Vec::new();
     let mut found = None;
-    let h = s.clients[a].led.shelves.houses.iter().find(|h| h.lot() == lot)?;
-    for t in h.things.iter() {
-        let o = match h.openings.iter().find(|o| t.inside && o.key == t.piece) {
-            Some(o) if (o.z - p[2]).abs() < 20.0 => o,
-            _ => continue,
-        };
-        let (x, y, _) = o.handle();
-        let to = (x + o.fx * 28.0, y + o.fy * 28.0);
-        let reached = stocks.of(&s.world, lot.0, lot.1, seed).map_or(false, |k| k.reaches(&s.world, t.id, to.0, to.1, p[2], &mut near));
-        if !reached {
-            continue;
-        }
-        if let (Some(v), Some(w)) = (way(&s.world, s.clients[a].place(), to), way(&s.world, s.clients[b].place(), to)) {
-            found = Some((t.id, t.behind()?, t.stack, v, w));
-            break;
+    for l in lots.into_iter().take(6) {
+        if let Some((seed, _)) = s.clients[a].led.shelves.known(l) {
+            if let Some(f) = go(s, &mut stocks, l, seed, (a, b), &mut been) {
+                found = Some((l, seed, f));
+                break;
+            }
         }
     }
-    for (name, left) in doors.iter() {
-        s.world.leave_door(name, left);
-    }
-    let (id, front, stack, v, w) = match found {
+    let (lot, seed, (id, front, stack)) = match found {
         Some(f) => f,
         None => {
             check.line(false, "a cupboard with something in it that two players have a way to");
             return None;
         }
     };
-    s.last = s.now();
-    s.clients[a].way = v;
-    s.clients[b].way = w;
-    for k in [a, b] {
-        s.clients[k].shuts = false;
-        s.clients[k].mine = None;
-        s.clients[k].behind.clear();
-        s.clients[k].task = Task::Follow;
-    }
-    let there = s.until(20.0, |s| [a, b].iter().all(|&k| s.clients[k].way.len() < 2 && s.clients[k].led.shown().speed < 1.0));
-    s.run(0.6, false);
-
+    let same = |s: &Stage3, lot: Lot| s.clients[a].led.shelves.known(lot).is_some() && s.clients[a].led.shelves.known(lot) == s.clients[b].led.shelves.known(lot);
     // ---- behind a shut front; then open; then both at once
     want(s, a, lot, id, 1);
     s.run(1.0, false);
-    check.line(there && have(s, &[a, b]).iter().all(|n| *n == 0), "what is behind a shut front is not to be had");
+    check.line(have(s, &[a, b]).iter().all(|n| *n == 0), "what is behind a shut front is not to be had");
     want(s, a, lot, front, 1);
     let open = s.until(3.0, |s| [a, b].iter().all(|&k| s.clients[k].led.shelves.known(lot).map_or(false, |h| h.1.contains(&(front, 1)))));
     check.line(open, "one opens the cupboard, and it stands open for the other");
@@ -116,22 +89,31 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
     let whole = got.iter().sum::<u32>() == stack.count as u32 && got[stack.item as usize] == stack.count as u32;
     check.line(whole && same(s, lot), &format!("both reach for the same thing at once ({} of item {}): together they have it once", stack.count, stack.item));
 
-    // ---- all that is in reach of either, both after each of it
-    let house = s.clients[a].led.shelves.houses.iter().find(|h| h.lot() == lot)?;
-    let ids: Vec<u64> = house.things.iter().filter(|t| t.behind().map_or(true, |f| f == front)).map(|t| t.id).collect();
+    // ---- all that is in reach of either there and at some more cupboards, the first before the other and each after it
     let mut asked = 0;
-    for k in [a, b] {
-        let q = s.clients[k].place();
-        for &i in ids.iter() {
-            let near_it = stocks.of(&s.world, lot.0, lot.1, seed).map_or(false, |h| h.reaches(&s.world, i, q[0], q[1], q[2], &mut near));
-            if near_it && asked < 24 {
-                want(s, k, lot, i, 1);
-                asked += 1;
-                if asked % 3 == 0 {
-                    s.run(0.8, false);
+    loop {
+        let ids: Vec<u64> = s.clients[a].led.shelves.houses.iter().find(|h| h.lot() == lot)?.things.iter().map(|t| t.id).collect();
+        for k in [a, b] {
+            let q = s.clients[k].place();
+            for &i in ids.iter() {
+                if stocks.of(&s.world, lot.0, lot.1, seed).map_or(false, |h| h.reaches(&s.world, i, q[0], q[1], q[2], &mut near)) {
+                    want(s, k, lot, i, 1);
+                    asked += 1;
+                    if asked % 3 == 0 {
+                        s.run(0.8, false);
+                    }
                 }
             }
         }
+        s.run(0.8, false);
+        if been.len() >= 5 {
+            break;
+        }
+        match go(s, &mut stocks, lot, seed, (a, b), &mut been) {
+            Some((_, f, _)) => want(s, a, lot, f, 1),
+            None => break,
+        }
+        s.run(0.6, false);
     }
     s.run(1.2, false);
     let got = have(s, &[a, b]);
@@ -142,7 +124,7 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
             gone[t.stack.item as usize] += m.1 as u32;
         }
     }
-    check.line(got == gone && same(s, lot), &format!("{} more wishes: the {} things in their bags are those that are gone from the house", asked, got.iter().sum::<u32>()));
+    check.line(got.iter().sum::<u32>() > 0 && got == gone && same(s, lot), &format!("{} cupboards and {} more wishes: the {} things in their bags are those that are gone from the house", been.len(), asked, got.iter().sum::<u32>()));
 
     // ---- a stack into another pocket
     let one = if s.clients[a].led.bag.slots.iter().flatten().count() > 0 { a } else { b };
@@ -160,8 +142,62 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
     Some(lot)
 }
 
+// Both walk to a cupboard that has something behind a front, one that they have not been to: the thing, its front, and what it is.
+fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usize), been: &mut Vec<u64>) -> Option<(u64, u64, Stack)> {
+    let (a, b) = who;
+    let p = s.clients[a].place();
+    let mut near = Vec::new();
+    // (the ways lead through doors that somebody has shut: whoever goes them opens those)
+    let doors = names(s);
+    open_all(&mut s.world);
+    let mut found = None;
+    let h = s.clients[a].led.shelves.houses.iter().find(|h| h.lot() == lot)?;
+    let ground = h.openings.iter().fold(1.0e9f64, |z, o| z.min(o.z)); // (upstairs a way over the ground would end under it)
+    for t in h.things.iter() {
+        let o = match h.openings.iter().find(|o| t.inside && o.key == t.piece) {
+            Some(o) if o.z < ground + 20.0 => o,
+            _ => continue,
+        };
+        let front = t.behind()?;
+        if been.contains(&front) {
+            continue;
+        }
+        let (x, y, _) = o.handle();
+        let to = (x + o.fx * 28.0, y + o.fy * 28.0);
+        if !stocks.of(&s.world, lot.0, lot.1, seed).map_or(false, |k| k.reaches(&s.world, t.id, to.0, to.1, s.world.stand(to.0, to.1, o.z), &mut near)) {
+            continue;
+        }
+        if let (Some(v), Some(w)) = (way(&s.world, p, to), way(&s.world, s.clients[b].place(), to)) {
+            found = Some((t.id, front, t.stack, v, w));
+            break;
+        }
+    }
+    for (name, left) in doors.iter() {
+        s.world.leave_door(name, left);
+    }
+    let (id, front, stack, v, w) = found?;
+    been.push(front);
+    s.last = s.now();
+    s.clients[a].way = v;
+    s.clients[b].way = w;
+    for k in [a, b] {
+        s.clients[k].task = Task::Follow;
+    }
+    s.until(20.0, |s| [a, b].iter().all(|&k| s.clients[k].way.len() < 2 && s.clients[k].led.shown().speed < 1.0));
+    s.run(0.6, false);
+    // (they stop up to 5 dm from the end of the way)
+    let near_enough = [a, b].iter().all(|&k| {
+        let q = s.clients[k].place();
+        stocks.of(&s.world, lot.0, lot.1, seed).map_or(false, |h| [id, front].iter().all(|&i| h.reaches(&s.world, i, q[0], q[1], q[2], &mut near)))
+    });
+    if !near_enough {
+        return go(s, stocks, lot, seed, who, been);
+    }
+    Some((id, front, stack))
+}
+
 // Every door as it is.
-fn names(s: &Stage3) -> Vec<(worldlib::doorways::DoorName, DoorLeft)> {
+pub fn names(s: &Stage3) -> Vec<(worldlib::doorways::DoorName, DoorLeft)> {
     let mut v = Vec::new();
     for i in 0..s.world.slots.len() {
         for k in 0..s.world.slots[i].open.len() {

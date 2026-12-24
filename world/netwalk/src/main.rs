@@ -31,6 +31,7 @@ use worldlib::world::World;
 const VIEW: i32 = 4;
 const PLAYERS: usize = 8;
 const HASTE: f32 = 1.15; // how much too long the frames of one player are told
+const WELCOME: u8 = 1; // the first byte of that message
 const CELL: f64 = 10.0; // of the grid that a way is looked for on
 
 struct Dice {
@@ -117,14 +118,8 @@ struct Client {
     waits: Vec<f64>, // inputs not answered yet, each frame
     near: Vec<Obstacle>,
     asked: u32,             // frames until it asks for a door again
-    opened: u32,            // doors it has asked to be opened,
-    shuts: bool,            // and it shuts them behind itself:
-    mine: Option<(DoorName, u32)>, // the one it stands in, and 1: it has asked for it to be shut on itself, 2: it is through, and has asked again
-    behind: Vec<DoorName>,  // those that it has been through, which it leaves as they are
-    shut: u32,              // how many have shut behind it
-    shut_on: u32,           // ... and how many on it
-    stands: u32,            // frames that it still stands in the doorway, having asked for that,
-    stood: u32,             // and how often it has done so to the end
+    opened: u32,            // doors it has asked to be opened
+    fixes: Vec<String>,     // where the server's word was another than its own, and by how much
 }
 
 impl Client {
@@ -155,13 +150,7 @@ impl Client {
             near: Vec::new(),
             asked: 0,
             opened: 0,
-            shuts: false,
-            mine: None,
-            behind: Vec::new(),
-            shut: 0,
-            shut_on: 0,
-            stands: 0,
-            stood: 0,
+            fixes: Vec::new(),
         }
     }
 
@@ -188,52 +177,10 @@ impl Client {
         let who = Seeker { x: x, y: y, z: z, gaze: yaw, yaw: yaw, struck: None };
         if let Some(u) = who.find(world, 1.0e12, &mut self.near) {
             let name = world.door_name(u.at);
-            if !u.open && self.asked == 0 && !self.behind.contains(&name) {
+            if !u.open && self.asked == 0 {
                 self.asked = 80;
                 self.opened += 1;
                 self.led.wishes.push(Wish::Door { name: name, open: true });
-            }
-        }
-        // some shut each behind themselves; and try to while they stand in it, which must not be
-        if self.shuts && self.mine.is_none() {
-            for i in 0..world.slots.len() {
-                for k in 0..world.slots[i].open.len() {
-                    for n in 0..world.slots[i].open[k].doors.len() {
-                        let at = DoorAt { slot: i, house: k, n: n };
-                        let name = world.door_name(at);
-                        if self.mine.is_none() && world.door_left(at).state & OPEN != 0 && in_door(world, at, x, y, z, BODY_RADIUS - 1.0) && !self.behind.contains(&name) {
-                            self.led.wishes.push(Wish::Door { name: name, open: false });
-                            self.behind.push(name);
-                            self.mine = Some((name, 1));
-                            self.stands = 90;
-                        }
-                    }
-                }
-            }
-        }
-        let (name, stage) = match self.mine {
-            Some(m) => m,
-            None => return,
-        };
-        if let Some(at) = world.door_named(&name) {
-            let open = world.door_left(at).state & OPEN != 0;
-            let inside = in_door(world, at, x, y, z, BODY_RADIUS - 1.0);
-            if self.stands > 0 {
-                // (long enough for the answer to come back)
-                self.stands -= 1;
-                if !open {
-                    self.shut_on += 1;
-                    self.stands = 0;
-                    self.mine = None;
-                } else if self.stands == 0 && inside {
-                    self.stood += 1;
-                }
-            } else if stage == 1 && !in_door(world, at, x, y, z, BODY_RADIUS + 14.0) {
-                self.led.wishes.push(Wish::Door { name: name, open: false });
-                self.mine = Some((name, 2));
-            } else if stage == 2 && !open {
-                self.shut += 1;
-                self.mine = None;
             }
         }
     }
@@ -266,9 +213,6 @@ impl Client {
                     }
                     _ => self.press = netplay::still(self.press.yaw, 16384),
                 }
-                if self.stands > 0 {
-                    self.press = netplay::still(self.press.yaw, 16384);
-                }
             }
             Task::Hurry => {
                 // on, and another way where something stops it
@@ -285,7 +229,7 @@ impl Client {
         }
     }
 
-    fn go(&mut self, now: f64, mut dt: f32, world: &mut World, dice: &mut Dice, delay: f64, jitter: f64) {
+    fn go(&mut self, now: f64, mut dt: f32, world: &mut World, spare: &mut World, dice: &mut Dice, delay: f64, jitter: f64) {
         let late = |dice: &mut Dice| (delay + jitter * ((dice.below(2001) as f64) / 1000.0 - 1.0)) / 1000.0;
         let mut state = State::Closed;
         if let Some(s) = self.socket.as_mut() {
@@ -307,9 +251,19 @@ impl Client {
                     4 => self.left_heard.push(m[1] as u16 | (m[2] as u16) << 8),
                     _ => {}
                 }
-                if !self.session.hear(&m, &mut self.led, world, &mut self.body) {
+                let (was, had) = (self.led.corrected, self.led.worst);
+                self.led.worst = 0.0;
+                // (a new line forgets the doors; but here they all have one world, and somebody else may just stand in an open one)
+                let theirs: &mut World = if m[0] == WELCOME { &mut *spare } else { &mut *world };
+                if !self.session.hear(&m, &mut self.led, theirs, &mut self.body) {
                     self.closed = String::from("a message that is not understood");
                 }
+                if self.led.corrected > was {
+                    let p = self.place();
+                    let door = nearest_door(world, p).map_or(String::from("no door"), |(d, at)| format!("a door {:.1} m off, state {}", d * 0.03, world.door_left(at).state));
+                    self.fixes.push(format!("{} at {:.2} s by {:.3} m, ahead {} aside {} held {}, speed {:.0}, {} inputs unanswered, {}", self.session.player.name, now, self.led.worst * 0.03, self.press.ahead, self.press.aside, self.press.held, self.led.shown().speed, self.led.waiting(), door));
+                }
+                self.led.worst = self.led.worst.max(had);
                 if self.led.placed && (self.task == Task::Hurry || self.task == Task::Babble) {
                     let p = self.place();
                     let q = self.told.unwrap_or(p);
@@ -372,6 +326,7 @@ impl Client {
 
 struct Stage3 {
     world: World,
+    spare: World, // with nothing in it, for what would change everybody's
     clients: Vec<Client>,
     dice: Dice,
     from: Instant,
@@ -388,7 +343,7 @@ struct Stage3 {
 
 impl Stage3 {
     fn new(world: World, delay: f64, jitter: f64) -> Stage3 {
-        Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: delay, jitter: jitter, off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 }
+        Stage3 { world: world, spare: World::for_many(SEEDS[walker::SEED], 1), clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: delay, jitter: jitter, off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 }
     }
 
     fn now(&self) -> f64 {
@@ -413,7 +368,7 @@ impl Stage3 {
         self.world.set_eyes(&eyes);
         for k in 0..self.clients.len() {
             self.clients[k].think(&mut self.dice, &self.world);
-            self.clients[k].go(now, dt.min(0.1), &mut self.world, &mut self.dice, self.delay, self.jitter);
+            self.clients[k].go(now, dt.min(0.1), &mut self.world, &mut self.spare, &mut self.dice, self.delay, self.jitter);
         }
         if !look {
             return;
@@ -635,6 +590,101 @@ fn print_cupboards(world: World, numbers: &[String]) {
 }
 
 // Every door that there is, open: a way through doors is one that somebody can go who opens them.
+fn nearest_door(world: &World, p: [f64; 3]) -> Option<(f64, DoorAt)> {
+    let mut best: Option<(f64, DoorAt)> = None;
+    for i in 0..world.slots.len() {
+        for k in 0..world.slots[i].open.len() {
+            for n in 0..world.slots[i].open[k].doors.len() {
+                let at = DoorAt { slot: i, house: k, n: n };
+                let b = world.door_middle(at);
+                let d = (b.0 - p[0]).hypot(b.1 - p[1]);
+                if best.as_ref().map_or(true, |o| d < o.0) {
+                    best = Some((d, at));
+                }
+            }
+        }
+    }
+    best
+}
+
+// One walks into a doorway and asks for the door to be shut, and asks again once it has walked back out: whether it stayed open, and whether it is
+// shut then. None: nobody has a way into one.
+fn in_doorway(s: &mut Stage3) -> Option<(bool, bool)> {
+    for c in s.clients.iter_mut() {
+        c.task = Task::Stand;
+    }
+    s.run(1.0, false);
+    let as_is = loot::names(s);
+    open_all(&mut s.world);
+    let mut found = None;
+    'who: for k in 0..PLAYERS {
+        let p = s.clients[k].place();
+        let mut doors: Vec<(f64, DoorName, (f64, f64))> = Vec::new();
+        for i in 0..s.world.slots.len() {
+            for h in 0..s.world.slots[i].open.len() {
+                for n in 0..s.world.slots[i].open[h].doors.len() {
+                    let at = DoorAt { slot: i, house: h, n: n };
+                    let b = s.world.door_middle(at);
+                    let d = (b.0 - p[0]).hypot(b.1 - p[1]);
+                    // (nobody else in it, or it would not be shut on them)
+                    let free = s.clients.iter().all(|c| { let q = c.place(); !in_door(&s.world, at, q[0], q[1], q[2], BODY_RADIUS + 14.0) });
+                    if free && d > 80.0 && d < 1500.0 {
+                        doors.push((d, s.world.door_name(at), (b.0, b.1)));
+                    }
+                }
+            }
+        }
+        doors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for (_, name, to) in doors.into_iter().take(4) {
+            if let Some(w) = way(&s.world, p, to) {
+                // (one of another floor lies over or under the end of that way)
+                let z = w.iter().fold(p[2], |z, q| s.world.stand(q.0, q.1, z));
+                if s.world.door_named(&name).map_or(false, |at| in_door(&s.world, at, to.0, to.1, z, BODY_RADIUS - 1.0)) {
+                    found = Some((k, p, name, to, w));
+                    break 'who;
+                }
+            }
+        }
+    }
+    for (name, left) in as_is.iter() {
+        s.world.leave_door(name, left);
+    }
+    let (k, from, name, to, mut w) = found?;
+    w.push_back(to);
+    s.last = s.now();
+    s.clients[k].way = w;
+    s.clients[k].task = Task::Follow;
+    let within = |s: &Stage3, r: f64| {
+        let p = s.clients[k].place();
+        s.world.door_named(&name).map_or(false, |at| in_door(&s.world, at, p[0], p[1], p[2], r))
+    };
+    let open = |s: &Stage3| s.world.door_named(&name).map_or(false, |at| s.world.door_left(at).state & OPEN != 0);
+    if !s.until(25.0, |s| s.clients[k].way.len() < 2 && s.clients[k].led.shown().speed < 1.0 && within(s, BODY_RADIUS - 1.0) && open(s)) {
+        println!("     {} has not come to stand in the doorway: {:?}, {:?} of {:?}", k, s.clients[k].place(), s.clients[k].way.front(), to);
+        return Some((false, false));
+    }
+    s.clients[k].task = Task::Stand;
+    s.run(0.5, false);
+    s.clients[k].led.wishes.push(Wish::Door { name: name, open: false });
+    s.run(1.5, false);
+    let stays = open(s) && within(s, BODY_RADIUS - 1.0);
+    let back = way(&s.world, s.clients[k].place(), (from[0], from[1]))?;
+    s.last = s.now();
+    s.clients[k].way = back;
+    s.clients[k].task = Task::Follow;
+    s.until(10.0, |s| !within(s, BODY_RADIUS + 14.0));
+    s.clients[k].task = Task::Stand;
+    s.run(0.5, false);
+    s.clients[k].led.wishes.push(Wish::Door { name: name, open: false });
+    s.run(1.5, false);
+    let shuts = !open(s);
+    // (and all the way back: what comes next wants two of them in one house)
+    s.clients[k].task = Task::Follow;
+    s.until(10.0, |s| s.clients[k].way.len() < 2 && s.clients[k].led.shown().speed < 1.0);
+    s.clients[k].task = Task::Stand;
+    Some((stays, shuts))
+}
+
 fn open_all(world: &mut World) {
     let mut names = Vec::new();
     for i in 0..world.slots.len() {
@@ -734,6 +784,7 @@ fn main() {
         return print_cupboards(world, &args[2..]);
     }
     let stamp = walker::stamp(&mut world);
+    let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
     }
@@ -854,9 +905,6 @@ fn main() {
     }
     s.world.reset_doors();
     check.line(as_made, "nobody has opened a door so far");
-    for c in s.clients[..3].iter_mut() {
-        c.shuts = true;
-    }
     // (looking for the ways took a while, in which nobody sent anything)
     let before = s.clients.iter().map(|c| c.led.corrected).sum::<u32>();
     s.last = s.now();
@@ -871,9 +919,20 @@ fn main() {
     let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - before;
     check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
 
-    let (opened, shut, shut_on, stood) = s.clients.iter().fold((0, 0, 0, 0), |t, c| (t.0 + c.opened, t.1 + c.shut, t.2 + c.shut_on, t.3 + c.stood));
-    check.line(opened > 0 && shut > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times); {} shut behind the first three", opened, shut));
-    check.line(stood > 0 && shut_on == 0, &format!("and none on somebody who stands in it and asks for that ({} times)", stood));
+    let opened: u32 = s.clients.iter().map(|c| c.opened).sum();
+    check.line(opened > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times)", opened));
+    match in_doorway(&mut s) {
+        Some((stays, shuts)) => {
+            check.line(stays, "a door is not shut on somebody who stands in it");
+            check.line(shuts, "and is behind the same one, a step farther");
+        }
+        None => check.line(false, "a doorway that somebody has a way into"),
+    }
+    // (what they have asked for on the way is answered before the doors are looked at)
+    for c in s.clients.iter_mut() {
+        c.task = Task::Stand;
+    }
+    s.run(1.5, false);
     // doors that are none of their business: behind a wall, or too far away. Each asks for the nearest of those it cannot reach, and for one far off
     let mut asked: Vec<(DoorName, u8)> = Vec::new();
     let mut close = 0;
@@ -1005,7 +1064,13 @@ fn main() {
     check.line(s.clients[3].here() && s.clients[3].session.who == names[3] && s.clients[0].came_heard.contains(&names[3]) && (q[0] - stood[1][0]).hypot(q[1] - stood[1][1]) < 1.0, "it comes back as the same player to the same place");
     let slow = &s.clients[1];
     check.line(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
-    check.line(s.clients[good].led.corrected == 0 && s.clients[0].led.corrected == 0, "and those with a good line have noticed nothing");
+    let noticed = s.clients[good].led.corrected + s.clients[0].led.corrected;
+    check.line(noticed == 0, "and those with a good line have noticed nothing");
+    if noticed > 0 {
+        for f in s.clients[good].fixes.iter().chain(s.clients[0].fixes.iter()) {
+            println!("     {}", f);
+        }
+    }
     // ---- for netwalk back
     s.clients[0].task = Task::Stand;
     s.run(1.0, false);
