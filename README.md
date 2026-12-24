@@ -580,7 +580,7 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
   behind is still there; the text is the same from the `rustc`, Rattle and Rattle -O3 builds.
 - **Controls:** `F` near a car gets in (the plane keeps `F` when it is nearer); up/down or `W`/`S`
   drive and brake, then reverse; left/right or `A`/`D` steer; Space is the handbrake; the mouse looks
-  around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h.
+  around; `F` gets out once slower than 9 km/h. Top speed is 65 km/h. In survival `T` turns the radio on and off (`docs/design/landmarks.md`, "The signal").
 - **Police cars** also stand at the kerb before the police stations, one or two to each, wherever there are public
   buildings (survival, or `FANG_CIVIC=1`).
 - **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
@@ -631,7 +631,7 @@ walking and steering a car are on or off, as with keys.
 | RT / LT | attack / aim | | drive / brake, reverse | power up / down | |
 | RB / LB | next / previous weapon | drop / - | | rudder right / left | next page / - |
 | A | use | take or use | handbrake | wheel brakes | select |
-| X | reload | take all | | flaps | |
+| X | reload | take all | radio | flaps | |
 | Y | get in | pick up, put down | get out | get out | |
 | B | sneak | close | | assist | back |
 | Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |

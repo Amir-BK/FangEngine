@@ -15,6 +15,7 @@ use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BO
 use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use worldlib::editor;
 use worldlib::game::Game;
+use worldlib::survive_signal;
 
 use crate::daylight::Daylight;
 
@@ -249,7 +250,7 @@ impl Console {
                 for i in 0..HELP.len() {
                     if survival && HELP[i].starts_with("onslaught") {
                         self.say("give beans 5   heal   night (it falls)   zombies 6   fly (up from the ground, and back)");
-                        self.say("band   brute   horde   crate   stalker: each comes now   tp wardrobe");
+                        self.say("band   brute   horde   crate   stalker: each comes now   tp wardrobe   tower on|off");
                     } else {
                         self.say(HELP[i]);
                     }
@@ -427,6 +428,9 @@ impl Console {
                 s.foes_hunters(&game.world, s.player.x, s.player.y, yaw, count);
                 self.say(&format!("{} zombies", count));
                 return true;
+            }
+            if word == "tower" && s.signal.station.is_none() {
+                s.signal.station = survive_signal::station(&game.world); // FANG_CMD comes before the first step
             }
             if let Some(said) = s.command(word, rest) {
                 self.say(&said);

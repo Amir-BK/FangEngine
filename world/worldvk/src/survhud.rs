@@ -353,6 +353,9 @@ impl SurvHud {
                 }
             } else if e.kind == EventKind::NightFalls {
                 self.say("Night");
+            } else if e.kind == EventKind::FullPower && e.amount > 1.0 {
+                self.say("FULL POWER. THEY WILL ALL HEAR IT.");
+                self.message_left *= 1.6;
             } else if e.kind == EventKind::Dawn {
                 self.say("Dawn");
             } else if e.kind == EventKind::CrateComes {

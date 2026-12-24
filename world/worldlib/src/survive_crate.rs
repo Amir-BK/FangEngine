@@ -6,7 +6,9 @@ use fang::batch::Batch;
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use worldgen::terrain::altitude_at;
 use survival::foe;
+use survival::loot::BIG_CRATE;
 use survival::night;
 use survival::senses::Mind;
 
@@ -58,6 +60,7 @@ pub struct Crate {
 
 pub struct Drops {
     pub lying: Option<Crate>,
+    pub answer: Option<Crate>, // the radio tower's (survive_signal.rs): a big one, far off, that waits
     pub called: bool, // send the next one whatever the hour is (console)
     pub wait: f64,
     pub count: u32,
@@ -66,7 +69,7 @@ pub struct Drops {
 
 impl Drops {
     pub fn new(seed: u32) -> Drops {
-        Drops { lying: None, called: false, wait: FIRST_WAIT, count: 0, rng: Rng::new(seed | 1) }
+        Drops { lying: None, answer: None, called: false, wait: FIRST_WAIT, count: 0, rng: Rng::new(seed | 1) }
     }
 }
 
@@ -121,6 +124,53 @@ impl Survival {
         self.drops.lying = if gone { None } else { Some(c) };
     }
 
+    // Down they come where the answer says, far beyond the chunks: where exactly is seen to when one is there.
+    pub fn drop_answer(&mut self, world: &World, x: f64, y: f64, night: u32) {
+        let z = altitude_at(&world.seed, x, y, 1.0e9);
+        let turn = (night as f32) * 2.4;
+        self.drops.answer = Some(Crate { n: BIG_CRATE + night, x: x, y: y, z: z, high: HIGH, turn: turn, open: false, guards: 0, tries: 0 });
+    }
+
+    // Its fall, its place once its chunk is there (tries: 1 once it has it), and whether it has been opened.
+    pub fn answer_crate_step(&mut self, world: &World, dt: f64) {
+        let mut c = match self.drops.answer {
+            Some(c) => c,
+            None => return,
+        };
+        let near = ((c.x / 1000.0).floor() - (self.player.x / 1000.0).floor()).abs() <= 1.0 && ((c.y / 1000.0).floor() - (self.player.y / 1000.0).floor()).abs() <= 1.0;
+        if c.tries == 0 && near && world.has((c.x / 1000.0).floor() as i32, (c.y / 1000.0).floor() as i32) {
+            // the nearest free place, going out in a spiral
+            for k in 0..240 {
+                let r = 40.0 * (k as f64).sqrt();
+                let a = (k as f32) * 2.4;
+                let x = c.x + (cos(a) as f64) * r;
+                let y = c.y + (sin(a) as f64) * r;
+                if self.crate_fits(world, x, y) {
+                    c.x = x;
+                    c.y = y;
+                    break;
+                }
+            }
+            c.z = world.footing(c.x, c.y);
+            c.tries = 1;
+        }
+        if c.high > 0.0 {
+            c.high -= FALL * dt;
+            if c.high <= 0.0 {
+                c.high = 0.0;
+                if c.tries > 0 {
+                    self.foes.noise(c.x, c.y, c.z, HEARD);
+                    self.event(EventKind::CrateLanded, c.x, c.y, c.z, 0.0);
+                }
+            }
+        }
+        if !c.open && self.crate_searched(c.n) {
+            c.open = true;
+            self.signal_crate_opened();
+        }
+        self.drops.answer = Some(c);
+    }
+
     fn crates_by_night(&self) -> bool {
         self.clock.hour >= DARK_FROM || self.clock.hour < DARK_UNTIL
     }
@@ -169,7 +219,7 @@ impl Survival {
 
     // Nobody stands in a crate that is down.
     pub fn crate_solid(&mut self, ch: &mut Character) {
-        if let Some(c) = self.drops.lying {
+        for c in [self.drops.lying, self.drops.answer].into_iter().flatten() {
             for z in self.foes.list.iter_mut() {
                 let (dx, dy) = (z.x - c.x, z.y - c.y);
                 let d = (dx * dx + dy * dy).sqrt();
@@ -210,10 +260,12 @@ impl Survival {
 
     // The crate and the balloon that shows where it is.
     pub fn crate_props(&self, ox: f64, oy: f64, out: &mut Batch) {
-        let c = match &self.drops.lying {
-            Some(c) => *c,
-            None => return,
-        };
+        for c in [self.drops.lying, self.drops.answer].into_iter().flatten() {
+            self.one_crate(c, ox, oy, out);
+        }
+    }
+
+    fn one_crate(&self, c: Crate, ox: f64, oy: f64, out: &mut Batch) {
         let wood = Color::rgb(150, 112, 66);
         let dark = Color::rgb(92, 66, 40);
         let orange = Color::rgb(236, 104, 28);

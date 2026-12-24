@@ -4,7 +4,7 @@ A radio tower that still transmits, a park before the sword memorial, a port, a 
 the survival game has all of them (nine seeds tried; of sixty more, two had no room for the park and one no road to the far landing). They need the
 island's own roads and the public buildings (`FANG_ISLAND=1 FANG_ROADS=1 FANG_CIVIC=1`), as the ski lodge does, and have no switch of their own.
 
-Status: where they stand, their ground, roads, floors, lots and checks are built. What stands there is being built, a section below for each.
+Status: all of it is built; a section below for each, with what was left out.
 
 ## Where they stand
 
@@ -94,6 +94,18 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
 - It is a function of the game's clock and the seed like everything else, so a session replays. Online the switch does nothing yet, and says so.
 - Two of the notes found in drawers already point here: "Nobody is coming with the crates to help us…" and "They came all at once, from the river side. We thought it was
   singing." One more, in the operator's room, names the switch.
+
+**As built** (`survive_signal.rs`, the rules in `survival/src/signal.rs`, `sounds/radio.patch`; checked by `survivalcheck signal`):
+
+- T in a car is the radio (pad: X), for R reloads the gun one shoots out of the window with; on is kept from car to car, not into a new life. Without a tower (continent, no public buildings) it gives noise alone.
+- Morse at 12 words a minute; the longest message takes 49 s, so the 60 to 90 s are the hum *between* messages. The tower's own come in order as they
+  are listened to (a message counts when half its letters could be read), then the last three over and over. The line stands under the notes' place.
+- Under the tower (42 m from its middle) and in the hall it is heard without a radio, clean.
+- The answer starts at dawn and is repeated until somebody has heard it or been at the crate. There is one such crate at a time: a later answer
+  moves it. It holds what three crates do, has no guards of its own, and finds its exact place when one comes near.
+- The hall's note is in the first drawer opened in the hall, outside the other notes' order.
+- Online there is no signal yet; at the switch the screen says that it does nothing.
+- Console: `tower on|off`.
 
 ## The park
 

@@ -11,6 +11,7 @@ use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::game::Game;
 use worldlib::people::Outfit;
+use worldlib::survive_signal;
 
 use crate::figures::Figures;
 use crate::screen;
@@ -294,6 +295,13 @@ impl Online {
         let (w, h) = (gpu.width(), gpu.height());
         let u = ((h as f32) / 720.0).max(0.7);
         let small = screen::size(12.0 * u);
+        // the radio tower's switch is the server's to work, and it cannot yet
+        if let Some(at) = survive_signal::station(&game.world) {
+            if !map_open && survive_signal::switch_in_reach(&game.world, &at, game.ch.x, game.ch.y, game.ch.z) {
+                let text = "the switch does nothing online yet";
+                gpu.hud_label((w - gpu.hud_label_width(small, text)) / 2, h - (122.0 * u) as i32, small, WHITE, 0.9, text);
+            }
+        }
         if !map_open {
             let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
             let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
