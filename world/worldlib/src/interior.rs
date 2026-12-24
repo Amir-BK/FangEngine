@@ -6,7 +6,7 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{grain_along, Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
@@ -38,7 +38,13 @@ pub(crate) fn face(b: &mut Batch, fr: &Frame, axis: usize, p: f64, u0: f64, u1: 
     } else {
         (fr.at(u0, v0, p), fr.at(u1, v0, p), fr.at(u1, v1, p), fr.at(u0, v1, p), fr.at(um, vm, back))
     };
+    // a floor is drawn in many pieces: their boards and tiles all run across the front of the house, not along each piece
+    let was = b.grain;
+    if axis == FACE_H {
+        b.grain = grain_along(-fr.fy as f32, fr.fx as f32);
+    }
     quad_pts(b, q0, q1, q2, q3, inside, col);
+    b.grain = was;
 }
 
 fn cuboid(b: &mut Batch, fr: &Frame, k: &Block, col: Color) {
