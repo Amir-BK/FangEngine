@@ -612,8 +612,8 @@ impl Island {
         }
     }
 
-    /// What was saved. The doors are only those of the same world; in another one nobody stands where they stood. What was taken out of the houses
-    /// counts only while the same things are rolled for them. What is in a bag stays there.
+    /// What was saved. The doors and what lies on the ground are only those of the same world; in another one nobody stands where they stood. What was taken out of the houses
+    /// counts only while the same things are rolled for them. What is in a bag stays there, and what lies on the ground too.
     #[unconfined]
     pub fn recall(&mut self, k: Kept) {
         let s = k.save;
@@ -647,6 +647,7 @@ impl Island {
             if k.rules == self.rules {
                 self.houses.list = k.houses;
             }
+            self.ground.recall(k.things);
         }
         self.houses.secret = k.secret;
     }
@@ -681,8 +682,14 @@ impl Island {
                 doors.push(*d);
             }
         }
+        let mut things: Vec<Thing> = Vec::new();
+        'things: for t in self.ground.things.iter() {
+            if things.len() < 65535 {
+                things.push(*t);
+            }
+        }
         let save = Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors };
-        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses }
+        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }
     }
 
     /// One step of the island. Returns the numbers of those who are gone from it now.

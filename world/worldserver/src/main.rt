@@ -618,7 +618,7 @@ fn check(path: &str) -> io::Result<()> {
     match save::read_all(&bytes) {
         Some(k) => {
             let s = &k.save;
-            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), clock().saturating_sub(s.at), bytes.len());
+            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), clock().saturating_sub(s.at), bytes.len());
             Ok(())
         }
         None => {
@@ -659,7 +659,7 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
             }
             desk.recall(&k.save.word, &k.save.given);
             isle.recall(k);
-            println!("worldserver: {} players, {} doors and {} houses from {}", isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
+            println!("worldserver: {} things on the ground, {} players, {} doors and {} houses from {}", isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
             true
         }
         Found::Broken(why) => {
@@ -776,7 +776,7 @@ fn main() -> io::Result<()> {
     if let Some(s) = &store {
         let now = clock();
         s.end(now, &save::write_all(&isle.remember(now, &desk.word, &desk.given)))?;
-        println!("worldserver: the world is saved, {} players, {} doors and {} houses", isle.players.len(), isle.book.len(), isle.houses.list.len());
+        println!("worldserver: the world is saved, {} things on the ground, {} players, {} doors and {} houses", isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len());
     }
     Ok(())
 }

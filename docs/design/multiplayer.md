@@ -4,8 +4,8 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a, 1b, 2, 3a and 3b are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
-them and the players when it is started again. What lies in the houses can be taken into a bag, once; nothing can be done with it yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b, 2 and 3 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
+them and the players when it is started again. What lies in the houses can be taken into a bag, once, and dropped for others; and where nobody has been for a while all is as it was. Nothing else can be done with things yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
 
 **Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
 server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging, and so did 5 (slice 3b).
@@ -276,7 +276,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3a (done) | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
 | 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
-| 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
+| 3c (done) | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
@@ -343,6 +343,8 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
 - **Proved in `areas`** (`ground.rt`): with `put` and `pick`, what is in the bag and on the ground together is of every item as much as before; if they say that nothing was done, nothing was. `resets.rt`: nothing changes near an eye or before its time; what goes is that one record.
 - **The save** is format 3: the body of format 2, then the things on the ground. Files of formats 2 and 1 are still read (staging has one of format 2).
 - **`--sooner N`** makes everything come back N times sooner, for the checks and for trying it out.
+- **How it is checked** (`check-together.sh`): two reach for one thing at the same moment and one has it; 24 stacks go down and up again and the bags hold what they held; the thing lies there after a restart. On a server 540 times sooner a player stands in a house for longer than all three times and nothing
+  comes back; it goes, and its figure 15 s later, and then the doors are shut for one who is 8 chunks off, the house has another seed and no marks, and the thing is gone. `check-online.mjs` has two real browsers do the first part by keys.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
