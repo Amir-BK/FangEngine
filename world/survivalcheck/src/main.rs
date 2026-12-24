@@ -1,0 +1,80 @@
+// survivalcheck - plays scripted input through Game with survival on, headless, and prints Survival::report lines. It checks that
+// the parts are wired to each other, not that the game is balanced. One file per part; a slice adds its checks to its own.
+// The exit code is not 0 if anything fails. No clock: the same text on every run.
+
+mod balance;
+mod director;
+mod boats;
+mod doors;
+mod edits;
+mod fight;
+mod foes;
+mod harness;
+mod island;
+mod lens;
+mod life;
+mod loot;
+mod motion;
+mod needs;
+mod night;
+mod pads;
+mod played;
+mod rivers;
+mod roads;
+mod sea;
+mod sight;
+mod thrill;
+mod sites;
+mod swim;
+mod wildlife;
+
+// `survivalcheck foes loot`: only those parts (they do not depend on each other).
+fn part(name: &str) -> bool {
+    std::env::args().count() < 2 || std::env::args().any(|a| a == name)
+}
+
+fn main() {
+    foes::modes();
+    if balance::asked() { return; } // `balance PLACE`: how hard the nights are
+    // `survivalcheck golden-needs`: only the needs and bag printer, for tools/golden/survival-needs.mjs
+    if std::env::args().any(|a| a == "golden-needs") {
+        needs::golden();
+        return;
+    }
+    if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
+    let mut c = harness::Check::new();
+    if roads::all_asked(&mut c) {
+        std::process::exit(if c.failures == 0 { 0 } else { 1 });
+    }
+    if part("sight") { sight::run(&mut c); }
+    if part("doors") { doors::run(&mut c); }
+    if part("sites") { sites::run(&mut c); }
+    if part("edits") { edits::run(&mut c); }
+    if part("foes") { foes::run(&mut c); }
+    if part("fight") { fight::run(&mut c); }
+    if part("motion") { motion::run(&mut c); }
+    if part("needs") { needs::run(&mut c); }
+    if part("loot") { loot::run(&mut c); }
+    if part("wildlife") { wildlife::run(&mut c); }
+    if part("night") { night::run(&mut c); }
+    if part("director") { director::run(&mut c); }
+    if part("thrill") { thrill::run(&mut c); }
+    if part("island") { island::run(&mut c); }
+    if part("life") { life::run(&mut c); }
+    if part("lens") { lens::run(&mut c); }
+    if part("pads") { pads::run(&mut c); }
+    if part("rivers") { rivers::run(&mut c); }
+    if part("sea") { sea::run(&mut c); }
+    if part("boats") {
+        boats::run(&mut c);
+        played::run_all(&mut c);
+    }
+    if part("swim") { swim::run(&mut c); }
+    if part("roads") { roads::run(&mut c); }
+    if c.failures == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", c.failures);
+        std::process::exit(1);
+    }
+}

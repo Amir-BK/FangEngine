@@ -31,9 +31,11 @@
 //
 // The process is made per-monitor DPI aware before the window is made, so sizes are real pixels.
 
+use crate::pad_win::Pads;
 use crate::typing;
 use crate::win32::*;
 use fang::host::*;
+use fang::pad::Pad;
 
 // The mask bit a virtual-key code sets (0 for a key that is not used).
 fn key_bit(vk: usize) -> u64 {
@@ -65,7 +67,7 @@ fn key_bit(vk: usize) -> u64 {
         VK_OEM_PLUS | VK_OEM_6 => KEY_MORE,
         // O: the onslaught mode
         0x4F => KEY_O,
-        // T: organic towns on / off
+        // T: free
         0x54 => KEY_T,
         // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
         0x46 => KEY_F,
@@ -86,6 +88,7 @@ fn key_bit(vk: usize) -> u64 {
         0x39 => KEY_9,
         0x4D => KEY_M,
         0x71 => KEY_F2,
+        VK_MENU => KEY_ALT, // either Alt
         0x5A => KEY_Z,
         VK_TAB => KEY_TAB,
         VK_PRIOR => KEY_PAGE_UP,
@@ -143,6 +146,8 @@ fn us_key(scan: usize) -> usize {
 }
 
 const VK_F4: usize = 0x73;
+const VK_F11: usize = 0x7A;
+const VK_MENU: usize = 0x12;
 const CLASS_NAME: &str = "FangEngineWindow";
 const MODAL_TIMER: usize = 1; // the id of the window timer that runs during Windows' modal loops
 const MODAL_SIZE: u8 = 1; // in the move / size loop
@@ -167,6 +172,7 @@ struct State {
     cursor_x: i32, // latest pointer position in client coordinates
     cursor_y: i32,
     fullscreen: bool,
+    full_asked: bool, // Alt+Enter or F11 was pressed since take_fullscreen_toggle
     saved_rect: RECT,
     mouse_dx: i32, // look motion since take_mouse, in window pixels
     mouse_dy: i32,
@@ -350,7 +356,7 @@ fn release_all(s: &mut State) {
     unsafe { ReleaseCapture() };
 }
 
-// What a key press (or its repeat, but for the console's key, which would open and close it) types; the arrows are the extended keys,
+// What a key press (or its repeat, but for the keys that open something: the console's, F8) types; the arrows are the extended keys,
 // not those of the number pad.
 fn type_key(s: &mut State, lparam: LPARAM) {
     let scan = ((lparam >> 16) & 0xFF) as usize;
@@ -369,7 +375,7 @@ fn type_key(s: &mut State, lparam: LPARAM) {
         typing::typed(scan, s.down[VK_LSHIFT] || s.down[VK_RSHIFT])
     };
     if let Some(c) = c {
-        if !(repeat && c == typing::CONSOLE) {
+        if !(repeat && (c == typing::CONSOLE || c == typing::REPORT)) {
             s.typed.push(c);
         }
     }
@@ -404,6 +410,13 @@ fn key_event(s: &mut State, wparam: WPARAM, lparam: LPARAM, down: bool) {
         s.down[VK_RSHIFT] = false;
     } else {
         s.down[vk] = down;
+    }
+}
+
+// One press asks once: a held key's repeats (bit 30: it was down already) do not.
+fn ask_fullscreen(s: &mut State, lparam: LPARAM) {
+    if (lparam >> 30) & 1 == 0 {
+        s.full_asked = !s.full_asked;
     }
 }
 
@@ -523,6 +536,9 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             None
         }
         WM_KEYDOWN => {
+            if wparam & 0xFF == VK_F11 {
+                ask_fullscreen(s, lparam);
+            }
             type_key(s, lparam);
             key_event(s, wparam, lparam, true);
             Some(0)
@@ -532,6 +548,11 @@ fn handle(s: &mut State, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRE
             Some(0)
         }
         WM_SYSKEYDOWN | WM_SYSKEYUP => {
+            // Alt+Enter (bit 29: Alt is down) is the window's: the game and the menus see no Enter
+            if msg == WM_SYSKEYDOWN && wparam & 0xFF == VK_RETURN && (lparam >> 29) & 1 != 0 {
+                ask_fullscreen(s, lparam);
+                return Some(0);
+            }
             key_event(s, wparam, lparam, msg == WM_SYSKEYDOWN);
             // Alt+F4 closes the window; every other Alt key would start the system menu, which takes the keys
             if wparam & 0xFF == VK_F4 {
@@ -678,6 +699,24 @@ fn private_desktop() -> bool {
     desktop != 0 && unsafe { SetThreadDesktop(desktop) } != 0
 }
 
+// Alt+Enter and F11 ask for full screen once a press, and the game sees no Enter.
+fn wintest_full_keys(s: &mut State) -> bool {
+    let enter: LPARAM = (0x1C << 16) | (1 << 29);
+    let f11: LPARAM = 0x57 << 16;
+    let held: LPARAM = 1 << 30;
+    let mut ok = true;
+    for (msg, up, vk, lparam) in [(WM_SYSKEYDOWN, WM_SYSKEYUP, VK_RETURN, enter), (WM_KEYDOWN, WM_KEYUP, VK_F11, f11)] {
+        s.full_asked = false;
+        handle(s, msg, vk, lparam);
+        ok = ok && s.full_asked;
+        handle(s, msg, vk, lparam | held);
+        ok = ok && s.full_asked && !s.down[VK_RETURN] && s.typed.is_empty();
+        handle(s, up, vk, lparam);
+    }
+    s.full_asked = false;
+    ok
+}
+
 // The mouse forms of move and size only start with the left button down: this says so to this thread alone.
 fn wintest_button(down: bool) {
     let mut keys = [0u8; 256];
@@ -724,6 +763,14 @@ impl WinTest {
             unsafe { PostMessageW(hwnd, msg, wparam, lparam) };
         };
         self.polls += 1;
+        if self.case == 0 && self.polls == 1 {
+            if wintest_full_keys(s) {
+                eprintln!("wintest: PASS full screen keys: Alt+Enter and F11 ask once a press");
+            } else {
+                self.fail(s, "Alt+Enter or F11 did not ask for full screen");
+                return None;
+            }
+        }
         // the first polls of the run are left alone; then the loop is asked for
         if self.case == 0 && self.polls < 20 {
             return None;
@@ -807,6 +854,7 @@ pub struct Window {
     hwnd: HWND,
     instance: HINSTANCE,
     test: Option<WinTest>,
+    pads: Pads,
 }
 
 impl Window {
@@ -869,6 +917,7 @@ impl Window {
             cursor_x: 0,
             cursor_y: 0,
             fullscreen: false,
+            full_asked: false,
             saved_rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
             mouse_dx: 0,
             mouse_dy: 0,
@@ -904,7 +953,7 @@ impl Window {
             return Err("cannot create a window".to_string());
         }
         start_fibers(state);
-        let mut w = Window { state: state, hwnd: hwnd, instance: instance, test: if testing { Some(WinTest::new()) } else { None } };
+        let mut w = Window { state: state, hwnd: hwnd, instance: instance, test: if testing { Some(WinTest::new()) } else { None }, pads: Pads::new() };
         let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         // SAFETY: a valid window and out pointer
         unsafe { GetClientRect(hwnd, &mut client) };
@@ -995,6 +1044,12 @@ impl Window {
         self.s().fullscreen
     }
 
+    // True once if Alt+Enter or F11 asked for full screen to be switched (twice between two calls cancel out). The program does
+    // the switch, so that its settings follow.
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        std::mem::replace(&mut self.sm().full_asked, false)
+    }
+
     // Toggles borderless fullscreen covering the nearest monitor. No-op visually on hidden windows.
     pub fn set_fullscreen(&mut self, on: bool) -> Result<(), String> {
         let (cur, visible, hwnd, saved, width, height) = {
@@ -1069,6 +1124,14 @@ impl Window {
         s.mouse_dy = 0;
         s.mouse_wheel = 0;
         r
+    }
+
+    // The gamepad, if there is one and this window is the one in front: a pad reports to every program. A window that is not shown
+    // (a test run) has none, so a pad on the desk changes no picture; FANG_PAD=1 reads it there too, FANG_PAD=0 nowhere.
+    pub fn pad(&mut self) -> Option<Pad> {
+        // SAFETY: plain call
+        let front = self.s().visible && unsafe { GetForegroundWindow() } == self.hwnd;
+        self.pads.read(front)
     }
 
     // Whether the mouse can be captured at all: not in a window that is never shown.

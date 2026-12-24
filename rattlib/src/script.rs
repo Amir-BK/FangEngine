@@ -3,8 +3,9 @@
 use fang::host::Input;
 
 use crate::input::{BUTTONS, KEYS};
+use crate::session::{Held, HEADER};
 
-pub const STEPS: &str = "KEYS FRAMES, wait FRAMES, mouse DX DY FRAMES [KEYS], wheel NOTCHES FRAMES [KEYS], print, look, shot FILE.png or expect NAME [OP] VALUE";
+pub const STEPS: &str = "KEYS FRAMES, wait FRAMES, mouse DX DY FRAMES [KEYS], wheel NOTCHES FRAMES [KEYS], print, look, shot FILE.png, expect NAME [OP] VALUE, or in a recorded session tick SECONDS [KEYS] [mouse=DX,DY] [wheel=N] and same";
 
 const MAX_FRAMES: u32 = 1_000_000;
 
@@ -23,12 +24,14 @@ pub enum Action {
     Print,
     Look,
     Shot { file: String },
+    Same { held: Held },
     Expect { name: String, op: Op, value: String, text: String },
 }
 
 pub struct Step {
     pub line: u32,
     pub action: Action,
+    pub tick: bool, // a frame of a recorded session, with its own length
 }
 
 fn frames_of(word: &str) -> Result<u32, String> {
@@ -129,6 +132,46 @@ fn expect_of(rest: &str) -> Result<Action, String> {
     Ok(Action::Expect { name: name.to_string(), op: op, value: value.to_string(), text: text })
 }
 
+fn number_after<'a>(word: &'a str, name: &str) -> Option<&'a str> {
+    word.strip_prefix(name)?.strip_prefix('=')
+}
+
+// A frame as a window had it (session.rs).
+fn tick_of(words: &[&str]) -> Result<Action, String> {
+    let usage = "expected: tick SECONDS [KEYS] [mouse=DX,DY] [wheel=NOTCHES], one frame of a recorded session";
+    let mut input = match words.get(1).map(|w| w.parse::<f32>()) {
+        Some(Ok(dt)) if dt > 0.0 && dt <= 1.0 => Input::idle(dt),
+        _ => return Err(usage.to_string()),
+    };
+    for i in 2..words.len() {
+        if let Some(v) = number_after(words[i], "mouse") {
+            let (x, y) = v.split_once(',').ok_or(usage.to_string())?;
+            input.dx = whole_of(x, "a mouse motion", -32768, 32767)?;
+            input.dy = whole_of(y, "a mouse motion", -32768, 32767)?;
+        } else if let Some(v) = number_after(words[i], "wheel") {
+            input.wheel = whole_of(v, "a number of notches", -128, 127)?;
+        } else if i == 2 {
+            keys_of(words[i], &mut input)?;
+        } else {
+            return Err(usage.to_string());
+        }
+    }
+    Ok(Action::Play { input: input, frames: 1 })
+}
+
+fn same_of(words: &[&str]) -> Result<Action, String> {
+    let usage = "expected: same state=HEX random=HEX draw=HEX, as a recorded session has it";
+    let mut v = [0u32; 3];
+    if words.len() != 4 {
+        return Err(usage.to_string());
+    }
+    for i in 0..3 {
+        let hex = number_after(words[i + 1], ["state", "random", "draw"][i]).ok_or(usage.to_string())?;
+        v[i] = u32::from_str_radix(hex, 16).map_err(|_| usage.to_string())?;
+    }
+    Ok(Action::Same { held: Held { state: v[0], random: v[1], draw: v[2] } })
+}
+
 fn step_of(line: &str) -> Result<Action, String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let first = words[0];
@@ -146,6 +189,8 @@ fn step_of(line: &str) -> Result<Action, String> {
             }
             Ok(Action::Shot { file: words[1].to_string() })
         }
+        "tick" => tick_of(&words),
+        "same" => same_of(&words),
         "expect" => expect_of(&line.trim()[6..]),
         "wait" => {
             if words.len() != 2 {
@@ -190,6 +235,9 @@ pub fn parse(source: &str) -> Result<Vec<Step>, String> {
     let mut number = 0u32;
     let mut played = false;
     for raw in source.lines() {
+        if number == 0 && steps.is_empty() && raw.starts_with(HEADER) {
+            continue; // not counted, so that the copy of a script has the numbers of its own lines
+        }
         number += 1;
         let line = uncommented(raw);
         if line.trim().is_empty() {
@@ -207,7 +255,7 @@ pub fn parse(source: &str) -> Result<Vec<Step>, String> {
                 }
             }
         }
-        steps.push(Step { line: number, action: action });
+        steps.push(Step { line: number, action: action, tick: line.trim().starts_with("tick") });
     }
     Ok(steps)
 }

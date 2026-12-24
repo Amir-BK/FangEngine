@@ -42,6 +42,9 @@ const int DIRT = 15;
 const int ENAMEL = 17;
 const int GRASS = 18;
 const int LEAF = 19;
+const int CROWN = 30; // the leaves of the branching trees (grove.vert gives them this number)
+const int FARCROWN = 31; // a branching tree's stand-in beyond the chunks (tree.vert)
+const float FAR_SUN = 0.62; // of the sun reaches the leaves of a crown, on average
 const int CARPAINT = 23;
 const int CARGLASS = 24;
 const int TAILLAMP = 25;
@@ -54,36 +57,19 @@ const int LIT = 32; // added to a material that can give light of its own
 #ifdef LK_TIME
 const int LAMPGLASS = 29; // the glass of a street lamp or a porch lamp (fang::batch MAT_LAMP)
 #include "night_scene.glsl"
+#define WEATHER 1
 #endif
 
-// How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter.
-float sun_shadow(vec3 pos, vec3 n, float nl) {
-    for (int i = 0; i < 4; i++) {
-        vec3 p = pos + n * (lk.texel[i] * (1.0 + 2.0 * (1.0 - nl)));
-        vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;
-        vec2 e = abs(s.xy - 0.5);
-        float m = max(e.x, e.y);
-        if (m > 0.492 || s.z <= 0.0 || s.z >= 1.0) {
-            continue;
-        }
-        vec2 base = vec2(float(i & 1), float(i >> 1)) * 0.5;
-        float t = 1.0 / 4096.0;
-        float sum = 0.0;
-        for (int y = -1; y <= 1; y++) {
-            for (int x = -1; x <= 1; x++) {
-                sum += texture(u_shadow, vec3(base + s.xy * 0.5 + vec2(float(x), float(y)) * t, s.z));
-            }
-        }
-        sum /= 9.0;
-        return i == 3 ? mix(sum, 1.0, smoothstep(0.42, 0.492, m)) : sum;
-    }
-    return 1.0;
-}
+#include "look_shadow.glsl"
 
 // 1 while a pattern of `size` units is several pixels wide, 0 when it is smaller than about two.
 float seen(float size, float pixel) {
     return clamp(1.6 - 3.2 * pixel / size, 0.0, 1.0);
 }
+
+#ifdef WEATHER
+#include "weather_scene.glsl"
+#endif
 
 // What the ground and the blades of grass on it have alike, so that a tuft grows out of the colour under it: wide patches, and
 // darker and dried ones. `c` is the noise of the patches a step across.
@@ -118,7 +104,7 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     float near = 1.0 - smoothstep(40.0, 200.0, length(v_rel));
     float in_water = depth - near * (3.2 * ragged * ragged + 1.2 * fine);
     float there = smoothstep(-0.3, 0.9 + min(10.0 * pixel, 2.0), in_water);
-    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0)) * lk_cloud_shade(w, l);
+    float sun = sun_shadow(pos, vec3(0.0, 1.0, 0.0), clamp(l.y, 0.0, 1.0), 1.0) * lk_cloud_shade(w, l);
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 bed = lk_water_bed(p, pixel);
     vec3 dry = bed * (lk_sun(l) * (max(l.y, 0.0) * sun) + lk_ambient(up));
@@ -130,6 +116,12 @@ vec3 water(vec3 pos, vec3 w, vec3 view, vec3 l, float pixel) {
     vec3 albedo = mix(lk_water_albedo(deep), bed * vec3(0.62, 0.86, 0.80), 0.85 * clear);
     float lost;
     vec3 n = lk_water_normal(p, t, pixel, lost);
+#ifdef WEATHER
+    if (day.air.z > 0.0) {
+        vec2 rings = wx_rings(p, t, day.air.z, pixel);
+        n = normalize(n + vec3(-rings.x, 0.0, -rings.y));
+    }
+#endif
     vec3 col = lk_water_light(albedo, n, view, l, sun, w, lost);
     // foam: a broken line at the edge and a fainter one a little out that comes and goes
     float line = smoothstep(-0.2, 0.6, in_water) * (1.0 - smoothstep(0.9, 2.2, in_water));
@@ -160,6 +152,12 @@ void main() {
     mat = indoor ? mat - INDOOR : mat;
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
+#ifdef WEATHER
+    if (indoor && !shines && mat + INDOOR >= RAINDROP) {
+        out_color = vec4(lk_finish(lk_haze(wx_falling(mat + INDOOR, pos), v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0);
+        return;
+    }
+#endif
 #if defined(LK_TIME) && !defined(ROAD)
     // what of somebody touches the lens, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
     if (day.who.w > 0.0 && day.who.w < 0.5 && (mat >= SKIN && mat <= SHEEN || mat == 0 && !indoor)) {
@@ -212,6 +210,9 @@ void main() {
     float glint = 0.0;  // how bright the sun's reflection is: a bright one glows
     float wrap = 0.0;   // light that goes round (leaves)
     float through = 0.0; // light that comes through from behind (leaves and blades against the sun)
+    float inner = 0.0; // light scattered inside a crown
+    float shaded = 1.0; // of the sunlight that the shadow maps let through
+    float outside = 1.0; // the share of the sun beyond their reach
     // along the wall (horizontal) and up it, or across a roof and down its slope
     vec2 flat_n = length(n.xz) > 0.02 ? normalize(n.xz) : vec2(1.0, 0.0);
     float along = dot(w.xz, vec2(-flat_n.y, flat_n.x));
@@ -268,6 +269,18 @@ void main() {
         float f = fract(up / 0.13);
         col *= 1.0 - s * 0.35 * smoothstep(0.12, 0.0, f);
         col *= 0.88 + 0.24 * lk_noise(vec2(along, up), 1.0);
+    } else if (mat == VERGE && v_normal.y > 0.03) {
+        // the shoulder of an asphalt road outside the towns: compacted gravel that frays into the ground beneath
+        int kind = int(v_normal.y * (127.0 / 8.0) + 0.5);
+        n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
+        col = sk_shoulder(w.xz, kind, foot);
+        float t = v_normal.x;
+        float ragged = t + 0.70 * (lk_noise(w.xz + 2.0, 8.0) - 0.5) * sk_seen(10.0, foot) + 0.60 * (lk_noise(w.xz + 6.0, 2.0) - 0.5);
+        col = mix(col, col * vec3(0.80, 0.72, 0.55), smoothstep(0.35, 0.85, ragged)); // earth towards the grass
+        float cover = 1.0 - smoothstep(0.60, 0.92, ragged);
+        float tone;
+        float stray = sk_stones(w.xz + 0.91, 16.0, 191, 0.30 * (1.0 - t), foot, tone);
+        gl_SampleMask[0] = sk_mask(max(cover, stray));
     } else if (mat == GROUND || mat == VERGE) {
         if (mat == VERGE) {
             // (nearly as flat ground: the two slopes that meet at a corner would otherwise light as a pit)
@@ -300,8 +313,18 @@ void main() {
         float angle = floor(v_color.g * 255.0 + 0.5) * (3.14159265 / 256.0);
         spec = 0.10;
         gloss = 12.0;
-        col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, foot, spec, gloss);
-        spec = min(spec, 0.30); // (the road never glows)
+        int kind = int(v_normal.y * (127.0 / 8.0) + 0.5);
+        if (kind <= SK_PAVED) {
+            col = sk_asphalt(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, kind, v_normal.z, foot, spec, gloss);
+            spec = min(spec, 0.30); // (the road never glows)
+        } else {
+            float cover;
+            col = sk_loose(w.xz, (v_color.r * 255.0 - 127.5) / 0.65, vec2(cos(angle), sin(angle)), v_normal.x * 254.0, v_color.b, v_normal.z, kind, foot, spec, gloss, cover);
+            gl_SampleMask[0] = sk_mask(cover);
+            // (lit nearly as flat ground, and as soft as it in the rain)
+            n = normalize(mix(face, vec3(0.0, 1.0, 0.0), 0.7));
+            mat = VERGE;
+        }
     } else if (mat == KERB) {
         int kind = int(v_color.b * 255.0 + 0.5);
         float first = (v_color.r * 255.0 - 127.5) / 0.65; // (stored times 0.65: street.rs, ACROSS)
@@ -375,6 +398,23 @@ void main() {
         col *= 0.90 + 0.22 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 16.0);
         wrap = 0.45;
         through = 0.18;
+    } else if (mat == CROWN || mat == FARCROWN) {
+        // light falls through leaves and from one to the next: the shaded side of a crown is a deep green, not black
+        col = lk_green(col);
+        col *= 0.92 + 0.20 * lk_noise(vec2(w.x + 0.7 * w.y, w.z - 0.6 * w.y), 4.0);
+        if (mat == FARCROWN) {
+            // a few smooth faces stand for a crown of thousands of leaves: clumps in the light and gaps in the shade
+            vec2 q = vec2(w.x + 0.6 * w.y, w.z - 0.8 * w.y);
+            float clumps = 0.6 * lk_noise(q, 1.0) + 0.4 * lk_noise(q + 9.0, 2.0);
+            col *= 0.96 + 1.5 * (clumps - 0.5) * clamp(1.6 - 0.8 * pixel, 0.0, 1.0);
+        }
+        wrap = 0.60;
+        through = 0.30;
+        inner = 0.75;
+        // a crown shades itself: the leaves near by do so in the shadow maps, the stand-in's smooth faces have to be told
+        // (so do leaves out of the maps' reach)
+        shaded = mat == FARCROWN ? FAR_SUN : 1.0;
+        outside = mat == CROWN ? FAR_SUN : 1.0;
     } else if (mat == WOOD) {
         float k = floor(along / 0.09);
         float f = fract(along / 0.09);
@@ -382,7 +422,10 @@ void main() {
         col *= 1.0 + s * (0.18 * (lk_hash(ivec2(int(k), 3)) - 0.5) - 0.5 * smoothstep(0.90, 0.98, f));
         col *= 0.86 + 0.28 * lk_noise(vec2(along * 8.0, up), 2.0);
     } else if (mat == BARK) {
-        col *= 0.70 + 0.55 * lk_noise(vec2(along * 6.0, up), 4.0);
+        float birch = smoothstep(0.30, 0.45, min(col.r, col.b)); // the only bark that is near white: smooth, with dark dashes across it
+        float round_it = atan(n.z, n.x); // (`along` runs wild where the normal turns with the trunk)
+        float dash = 0.65 * lk_noise(vec2(round_it * 1.1 + w.x, w.y * 40.0), 1.0) + 0.35 * lk_noise(vec2(round_it * 0.6 + w.z, w.y * 5.0), 1.0);
+        col *= mix(0.70 + 0.55 * lk_noise(vec2(along * 6.0, up), 4.0), 1.0 - 0.80 * smoothstep(0.66, 0.74, dash) * seen(0.03, pixel), birch);
     } else if (mat == ROCK) {
         vec2 q = vec2(w.x + 0.8 * w.y, w.z + 0.5 * w.y);
         float a = lk_noise(q, 4.0);
@@ -430,17 +473,28 @@ void main() {
     }
 
     vec3 gn = road ? face : normalize(v_normal);
+#ifdef WEATHER
+    float wet = 0.0;
+    if (!indoor && day.air.x + day.air.y > 0.0) {
+        float before = through;
+        wet = wx_surface(mat, w, pos, gn, view, pixel, col, n, spec, gloss, mirror, through);
+        inner *= before > 0.0 ? through / before : 1.0; // no light comes through snow
+    }
+#endif
     float nl = dot(n, l);
     float diff = clamp((nl + wrap) / (1.0 + wrap), 0.0, 1.0);
     float sun = 0.0;
     if (diff > 0.0) {
-        sun = sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0)) * lk_cloud_shade(w, l);
+        sun = shaded * sun_shadow(pos, gn, clamp(dot(gn, l), 0.0, 1.0), outside) * lk_cloud_shade(w, l);
 #ifdef LK_TIME
         sun = nt_sun(sun, w, l, indoor);
 #endif
     }
     vec3 light = lk_sun(l);
     vec3 lit = col * (light * (diff * sun) + (indoor ? lk_room(n) : lk_ambient(n)));
+    if (inner > 0.0) {
+        lit += col * vec3(1.05, 1.15, 0.60) * lk_ambient(vec3(0.0, 1.0, 0.0)) * inner;
+    }
     if (mirror > 0.0) {
         vec3 r = reflect(view, n);
         float down = r.y;
@@ -466,9 +520,22 @@ void main() {
 #ifdef LK_TIME
     float glow;
     lit = nt_surface(lit, col, v_color, n, pos, w, mat, indoor, shines, glow);
+    if (wet > 0.0 && day.horizon.w > 0.0) {
+        lit += wet * wx_lamps(pos, n, view, mix(36.0, 120.0, wet));
+    }
     shine = max(shine, glow * (1.0 - 0.5 * smoothstep(60.0, 400.0, length(v_rel))));
 #endif
-    out_color = vec4(lk_finish(lk_haze(lit, v_rel, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
+    // with a sea the water is drawn over this and lets it through (water.frag): what lies under the sea's level has the light of
+    // the way through the water already
+    vec3 hazed = v_rel; // under the sea the air ends at the surface
+    if (lk.origin.w > 0.0 && pos.y < LK_SEA_Y) {
+        if (pc.cam_fog_end.y > LK_SEA_Y) {
+            hazed *= (LK_SEA_Y - pc.cam_fog_end.y) / min(v_rel.y, -1.0e-4);
+        }
+        vec3 falls = lk_sun(l) * (max(l.y, 0.0) * lk_cloud_shade(w, l)) + lk_ambient(vec3(0.0, 1.0, 0.0));
+        lit = lk_water_under(lit, (LK_SEA_Y - pos.y) * 100.0, -view.y, falls);
+    }
+    out_color = vec4(lk_finish(lk_haze(lit, hazed, l, pc.offset_fog_start.w, pc.cam_fog_end.w)), 1.0 - shine);
 #ifdef ROAD
     out_color.a = min(length(v_normal), 1.0); // the distant road strips blend over the ground (tree.vert, road.frag)
 #endif

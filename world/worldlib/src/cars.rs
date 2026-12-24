@@ -1,0 +1,1058 @@
+// cars - the cars in the world (FANG_CARS=1; without it `Game` holds none and nothing here runs): the parked cars of the chunks near the
+// camera (parkedcars.rs), the one the player is driving (cardrive.rs) with its chase camera, the ones the player has left, and what a
+// renderer needs to draw them.
+//
+// The standing cars are kept by chunk, in a ring of slots like the world's: a chunk's parked cars are worked out once, at most
+// FILL_PER_FRAME chunks a frame, their triangles are baked into one Batch in the chunk's own coordinates (drawn as the land is, and
+// uploaded once by the Vulkan host), and their collision boxes are put into the chunk's obstacle list, so that walkers, zombies, the
+// aeroplane and the driven car all stop at them. A car the player has taken is remembered as gone from its chunk, and one that was left
+// stands where it was left for as long as the program runs (in the world of its seed and town layout).
+
+use fang::batch::Batch;
+use fang::host::{Input, BUTTON_LEFT};
+use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
+use fang::render::Renderer;
+use fang::skin::SkinMesh;
+use worldgen::edits::Place;
+use worldgen::terrain::Ctx;
+
+use crate::carbody;
+use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
+use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
+use crate::character::{eased_back, BODY_RADIUS};
+use crate::drivetrain::{self, Drivetrain, Rules};
+use crate::editfile;
+use crate::fingerprint::Mix;
+use crate::flight::Flight;
+use crate::housechange::{self, Raised};
+use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
+use crate::world::World;
+
+pub const CAR_RADIUS: i32 = 7; // cars are kept and drawn this many chunks around the camera (less when the view is smaller)
+const RING: i32 = 2 * CAR_RADIUS + 1;
+const FILL_PER_FRAME: usize = 2; // chunks whose parked cars are worked out in a frame
+const ENTER_RANGE: f64 = 60.0; // F takes a car from this near its outline,
+const DOOR_RANGE: f64 = 40.0; // or this near the driver's door
+const DOOR_X: f64 = 20.0;
+const DOOR_Y: f64 = 70.0;
+pub const EXIT_SPEED: f64 = 80.0; // F gets out below this speed (about 9 km/h)
+const STEER_LOCK: f32 = 0.5; // how far the front wheels are drawn turned, radians at full lock
+const CAM_BACK: f64 = 460.0; // the chase camera: its distance from a point above the car
+const CAM_UP: f64 = 75.0;
+const CAM_PITCH: f32 = -0.22;
+const LOOK_HOLD: f32 = 2.5; // seconds after the mouse was last moved before the view comes back behind the car
+
+// A car that stands somewhere in a chunk.
+#[derive(Clone, Copy)]
+pub struct Car {
+    pub state: CarState,
+    pub style: u8,
+    pub paint: u8,
+    pub look: u8, // shape and wear in the richer look (carbody.rs)
+    pub z: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    parked: i32, // its number among the chunk's parked cars (Parked::n), or -1
+    left: u32,   // for a car the player left: its number (else 0)
+}
+
+struct Group {
+    live: bool,
+    cx: i32,
+    cy: i32,
+    parked: Vec<Parked>,
+    cars: Vec<Car>,
+    batch: Batch,
+    far: Batch,  // the richer look: the same cars with less to them, for a chunk far from the camera
+    stamp: u32,  // changes whenever the batch does
+    dirty: bool, // the chunk's obstacles do not have this list of cars yet
+    stale: bool, // an edit has touched the chunk: its cars are to be worked out again, and stand as they are until then
+}
+
+#[derive(Clone, Copy)]
+struct Taken {
+    tag: u32,
+    cx: i32,
+    cy: i32,
+    n: i32,
+}
+
+#[derive(Clone, Copy)]
+struct LeftCar {
+    tag: u32,
+    id: u32,
+    state: CarState,
+    style: u8,
+    paint: u8,
+    look: u8,
+}
+
+// Has it the pickup's engine (slower, deeper), and not a car's?
+pub fn heavy(style: u8) -> bool {
+    style == PICKUP || style == TRUCK || style == AMBULANCE
+}
+
+// The engine and gears of a style of car.
+fn rules_of(style: u8) -> &'static Rules {
+    if heavy(style) { &drivetrain::PICKUP } else { &drivetrain::CAR }
+}
+
+// The car the player is in.
+#[derive(Clone, Copy)]
+pub struct Driven {
+    pub state: CarState,
+    pub style: u8,
+    pub paint: u8,
+    pub look: u8,
+    pub z: f64,
+    pub pitch: f64,
+    pub roll: f64,
+    pub spin: f64,    // how far the wheels have turned, radians
+    pub bump: f64,     // the speed it ran into something at this frame, else 0
+    pub braking: bool, // the brake lamps are lit
+    pub train: Drivetrain, // the engine it would have, for the dials and the sound: nothing drives by it
+}
+
+// The driven car as a renderer draws it: the mesh (Cars::mesh), its bones and the model matrix.
+pub struct CarView {
+    pub mesh: usize,
+    pub bones: Vec<Mat4>,
+    pub model: Mat4,
+    pub braking: bool,
+}
+
+const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
+const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
+const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
+
+// Something the driven car went through: its middle, its direction and length.
+#[derive(Clone, Copy)]
+pub struct Smashed {
+    pub x: f64,
+    pub y: f64,
+    pub ux: f64,
+    pub uy: f64,
+    pub long: f64,
+    pub green: bool, // a hedge or a shrub
+    pub metal: bool, // a street lamp
+}
+
+pub struct Cars {
+    pub smash: bool,           // fences give way (survival)
+    pub smashed: Vec<Smashed>, // in this frame
+    pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
+    meshes: Vec<SkinMesh>, // every style in every paint
+    rich: bool,            // the world has the richer look: carbody's cars are drawn in place of carmodel's
+    shapes: Vec<SkinMesh>, // every look in every paint, near and far, each made when a car of it first turns up
+    groups: Vec<Group>,
+    taken: Vec<Taken>,
+    left: Vec<LeftCar>,
+    pub driven: Option<Driven>,
+    tag: u32,
+    edits_seen: u32, // World::edits_stamp of the groups
+    stamps: u32,
+    next_left: u32,
+    // the chase camera: its offset from the point above the car (game units: x, y, height), its heading, and the mouse's look on top
+    off: [f64; 3],
+    follow_yaw: f32,
+    look_yaw: f32,
+    freed: bool, // Alt was held: once it is let go the look goes back at once
+    look_pitch: f32,
+    idle: f32,
+    pub cam_yaw: f32,
+    pub cam_pitch: f32,
+    scratch: Vec<Obstacle>,
+}
+
+fn wrap(a: f32) -> f32 {
+    a - TWO_PI * ((a + PI) / TWO_PI).floor()
+}
+
+fn wrap64(a: f64) -> f64 {
+    let two = 6.283185307179586;
+    a - two * ((a + 3.141592653589793) / two).floor()
+}
+
+fn model_matrix(state: &CarState, z: f64, pitch: f64, roll: f64, ox: f64, oy: f64) -> Mat4 {
+    let t = Vec3::new(((state.x - ox) * 0.01) as f32, (z * 0.01) as f32, ((state.y - oy) * 0.01) as f32);
+    Mat4::translation(t).mul(&Mat4::rotation_y(-(state.angle as f32))).mul(&Mat4::rotation_z(pitch as f32)).mul(&Mat4::rotation_x(roll as f32))
+}
+
+// Adds a standing car to a chunk's batch, in the chunk's coordinates.
+fn bake(b: &mut Batch, m: &SkinMesh, c: &Car, ox: f64, oy: f64) {
+    let model = model_matrix(&c.state, c.z, c.pitch, c.roll, ox, oy);
+    let base = b.positions.len() as u32;
+    for i in 0..m.positions.len() {
+        let p = m.positions[i] + bone_rest(m.bones[i] as usize);
+        b.add_vertex(model.transform_point(p));
+    }
+    for t in 0..m.colors.len() {
+        b.mat = m.mats[t];
+        b.add_tri(base + m.indices[t * 3], base + m.indices[t * 3 + 1], base + m.indices[t * 3 + 2], m.colors[t]);
+    }
+}
+
+fn car_at(world: &World, state: CarState, style: u8, paint: u8, look: u8, parked: i32, left: u32) -> Car {
+    let p = ground_pose(world, &state, WHEEL_X, WHEEL_Y);
+    Car { state: state, style: style, paint: paint, look: look, z: p.0, pitch: p.1, roll: p.2, parked: parked, left: left }
+}
+
+// Do the edits still place the car `t` stands for, in the world it was taken in?
+fn still_placed(world: &World, t: &Taken) -> bool {
+    let e = &world.edits;
+    match editfile::seed_index(&e.world) {
+        Some(s) => (s as u32) * 2 + (e.organic as u32) == t.tag && placed_numbers(e, t.cx, t.cy).contains(&t.n),
+        None => false,
+    }
+}
+
+// Where the mesh of a look in a paint is kept among the shapes.
+fn shape_index(look: u8, paint: u8, far: bool) -> usize {
+    ((look as usize) * PAINTS + (paint as usize)) * 2 + (far as usize)
+}
+
+impl Cars {
+    // For Game::fingerprint.
+    pub(crate) fn mix(&self, m: &mut Mix) {
+        if let Some(d) = &self.driven {
+            m.int(d.style as i64);
+            let v = [d.state.x, d.state.y, d.state.angle, d.state.speed, d.state.steer, d.z];
+            for i in 0..v.len() {
+                m.long(v[i]);
+            }
+        }
+        for g in self.groups.iter() {
+            if g.live {
+                m.int(g.cx as i64);
+                m.int(g.cy as i64);
+                for c in g.cars.iter() {
+                    m.long(c.state.x);
+                    m.long(c.state.y);
+                    m.long(c.state.angle);
+                }
+            }
+        }
+        m.int(self.taken.len() as i64);
+        m.int(self.left.len() as i64);
+        m.real(self.follow_yaw);
+    }
+
+    pub fn new() -> Cars {
+        let mut meshes: Vec<SkinMesh> = Vec::new();
+        for s in 0..ALL_STYLES {
+            for p in 0..PAINTS {
+                meshes.push(car_mesh(s as u8, p as u8));
+            }
+        }
+        let mut groups: Vec<Group> = Vec::new();
+        for _i in 0..(RING * RING) {
+            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
+        }
+        Cars {
+            meshes: meshes,
+            rich: false,
+            shapes: Vec::new(),
+            groups: groups,
+            taken: Vec::new(),
+            left: Vec::new(),
+            driven: None,
+            tag: 0,
+            edits_seen: 0,
+            smash: false,
+            smashed: Vec::new(),
+            stuck: 0.0,
+            stamps: 0,
+            next_left: 0,
+            off: [0.0, 0.0, 0.0],
+            follow_yaw: 0.0,
+            look_yaw: 0.0,
+            freed: false,
+            look_pitch: 0.0,
+            idle: 0.0,
+            cam_yaw: 0.0,
+            cam_pitch: 0.0,
+            scratch: Vec::new(),
+        }
+    }
+
+    fn slot(cx: i32, cy: i32) -> usize {
+        let a = ((cx % RING) + RING) % RING;
+        let b = ((cy % RING) + RING) % RING;
+        (b * RING + a) as usize
+    }
+
+    fn group_at(&self, cx: i32, cy: i32) -> Option<usize> {
+        let i = Cars::slot(cx, cy);
+        let g = &self.groups[i];
+        if g.live && g.cx == cx && g.cy == cy {
+            return Some(i);
+        }
+        None
+    }
+
+    // Every car stands where it is parked again, as nobody had ever driven one.
+    pub fn start_over(&mut self) {
+        self.taken.clear();
+        self.left.clear();
+        for i in 0..self.groups.len() {
+            self.groups[i].live = false;
+        }
+    }
+
+    // Another seed or town layout is another world: its chunks and their cars start over.
+    fn retag(&mut self, world: &World) {
+        if self.rich != world.is_rich() {
+            self.rich = world.is_rich();
+            for i in 0..self.groups.len() {
+                self.groups[i].live = false;
+            }
+        }
+        // other edits: the cars of the touched chunks are worked out again. A generated one keeps its number, and so does a placed one
+        // while its line is there; one the player took whose line is gone is forgotten, so that placing it again shows it.
+        if world.edits_stamp != self.edits_seen {
+            let mut kept = 0;
+            for i in 0..self.taken.len() {
+                let n = self.taken[i].n;
+                if n < MAX_PER_CHUNK as i32 || n >= STATION_N || still_placed(world, &self.taken[i]) {
+                    self.taken[kept] = self.taken[i];
+                    kept += 1;
+                }
+            }
+            self.taken.truncate(kept);
+            for i in 0..self.groups.len() {
+                let x = (self.groups[i].cx as f64) * 1000.0;
+                let y = (self.groups[i].cy as f64) * 1000.0;
+                if self.groups[i].live && world.touched(self.edits_seen, [x, y, x + 1000.0, y + 1000.0]) {
+                    self.groups[i].stale = true;
+                }
+            }
+            self.edits_seen = world.edits_stamp;
+        }
+        let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
+        if tag != self.tag {
+            self.tag = tag;
+            for i in 0..self.groups.len() {
+                self.groups[i].live = false;
+            }
+        }
+    }
+
+    // The cars the player left where a house now rises go beside it (their chunks' cars are worked out again: the edits touched them).
+    pub fn make_way(&mut self, world: &mut World, raised: &Raised) {
+        let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
+        let round = (HALF_LENGTH * HALF_LENGTH + HALF_WIDTH * HALF_WIDTH).sqrt();
+        for i in 0..self.left.len() {
+            let (x, y) = (self.left[i].state.x, self.left[i].state.y);
+            if self.left[i].tag != tag {
+                continue;
+            }
+            if let Some(h) = raised.over(world, x, y, round) {
+                let (bx, by) = housechange::beside(&h, x, y, round);
+                self.left[i].state.x = bx;
+                self.left[i].state.y = by;
+            }
+        }
+    }
+
+    // The mesh of a car of the richer look is made if it is not there yet (its far one too).
+    fn ensure(&mut self, look: u8, paint: u8) {
+        while self.shapes.len() < carbody::LOOKS * PAINTS * 2 {
+            self.shapes.push(SkinMesh::new());
+        }
+        for far in [false, true] {
+            let i = shape_index(look, paint, far);
+            if self.shapes[i].indices.len() == 0 {
+                self.shapes[i] = carbody::car_mesh(look, paint, far);
+            }
+        }
+    }
+
+    // The car a line of an edit file would place, on the ground as it is loaded, into a batch in the coordinates of its chunk: the
+    // triangles the chunk's group gets when the line is added. False while the chunks round it are not there.
+    pub fn ghost(&mut self, world: &World, p: &Place, b: &mut Batch) -> bool {
+        let cx = (p.x / 1000.0).floor() as i32;
+        let cy = (p.y / 1000.0).floor() as i32;
+        if !Cars::ready(world, cx, cy) {
+            return false;
+        }
+        let q = placed_car(p, -1);
+        let c = car_at(world, CarState::at(q.x, q.y, q.angle), q.style, q.paint, q.look, q.n, 0);
+        let ox = (cx as f64) * 1000.0;
+        let oy = (cy as f64) * 1000.0;
+        if world.is_rich() {
+            self.ensure(c.look, c.paint);
+            bake(b, &self.shapes[shape_index(c.look, c.paint, false)], &c, ox, oy);
+        } else {
+            bake(b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+        }
+        true
+    }
+
+    // Has the player taken the parked car `n` of chunk (cx, cy) in the world as it is?
+    pub fn took(&self, world: &World, cx: i32, cy: i32, n: i32) -> bool {
+        let tag = (world.seed_idx as u32) * 2 + (world.organic as u32);
+        for t in self.taken.iter() {
+            if t.tag == tag && t.cx == cx && t.cy == cy && t.n == n {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_taken(&self, cx: i32, cy: i32, n: i32) -> bool {
+        for t in self.taken.iter() {
+            if t.tag == self.tag && t.cx == cx && t.cy == cy && t.n == n {
+                return true;
+            }
+        }
+        false
+    }
+
+    // The cars standing in the chunk of group i, their triangles and nothing else: the parked ones not taken and the ones left here.
+    fn rebuild(&mut self, i: usize, world: &World) {
+        let cx = self.groups[i].cx;
+        let cy = self.groups[i].cy;
+        let mut cars: Vec<Car> = Vec::new();
+        for k in 0..self.groups[i].parked.len() {
+            let p = self.groups[i].parked[k];
+            if !self.is_taken(cx, cy, p.n) {
+                cars.push(car_at(world, CarState::at(p.x, p.y, p.angle), p.style, p.paint, p.look, p.n, 0));
+            }
+        }
+        for l in self.left.iter() {
+            if l.tag == self.tag && (l.state.x / 1000.0).floor() as i32 == cx && (l.state.y / 1000.0).floor() as i32 == cy {
+                cars.push(car_at(world, l.state, l.style, l.paint, l.look, -1, l.id));
+            }
+        }
+        let ox = (cx as f64) * 1000.0;
+        let oy = (cy as f64) * 1000.0;
+        let mut b = Batch::new();
+        let mut far = Batch::new();
+        for k in 0..cars.len() {
+            let c = cars[k];
+            if self.rich {
+                self.ensure(c.look, c.paint);
+                bake(&mut b, &self.shapes[shape_index(c.look, c.paint, false)], &c, ox, oy);
+                bake(&mut far, &self.shapes[shape_index(c.look, c.paint, true)], &c, ox, oy);
+            } else {
+                bake(&mut b, &self.meshes[(c.style as usize) * PAINTS + (c.paint as usize)], &c, ox, oy);
+            }
+        }
+        b.finish();
+        far.finish();
+        self.stamps = self.stamps.wrapping_add(1);
+        let g = &mut self.groups[i];
+        g.cars = cars;
+        g.batch = b;
+        g.far = far;
+        g.stamp = self.stamps;
+        g.dirty = true;
+    }
+
+    // Puts group i's cars into its chunk's obstacle list where they are not there (a chunk built again has lost them).
+    fn sync(&mut self, i: usize, world: &mut World) {
+        let g = &mut self.groups[i];
+        if !g.live || (!g.dirty && g.cars.len() == 0) {
+            return;
+        }
+        let w = match world.get(g.cx, g.cy) {
+            Some(w) => w,
+            None => return,
+        };
+        let obs = &mut world.slots[w].obs;
+        let there = obs.len() > 0 && obs[obs.len() - 1].kind == KIND_CAR;
+        if there && !g.dirty {
+            return;
+        }
+        let mut keep = 0;
+        for k in 0..obs.len() {
+            if obs[k].kind != KIND_CAR {
+                obs[keep] = obs[k];
+                keep += 1;
+            }
+        }
+        obs.truncate(keep);
+        for c in g.cars.iter() {
+            obs.push(car_obstacle(&c.state, c.z, roof_top(c.style)));
+        }
+        g.dirty = false;
+    }
+
+    // The ground of a chunk and of those round it is there (a car near the chunk's edge stands on the next one too).
+    fn ready(world: &World, cx: i32, cy: i32) -> bool {
+        match world.get(cx, cy) {
+            Some(i) => {
+                if !world.slots[i].detail {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if !world.has(cx + dx, cy + dy) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn fill(&mut self, world: &mut World, cx: i32, cy: i32) {
+        let i = Cars::slot(cx, cy);
+        let seed = world.seed;
+        let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+        {
+            let g = &mut self.groups[i];
+            g.live = true;
+            g.stale = false;
+            g.cx = cx;
+            g.cy = cy;
+            parked_cars(&ctx, &mut g.parked);
+        }
+        self.rebuild(i, world);
+    }
+
+    // Beside the driver's door of the parked car nearest to (x, y), and the heading that faces it: within `reach` chunks, or None.
+    pub fn nearest_door(world: &mut World, x: f64, y: f64, reach: i32) -> Option<(f64, f64, f32)> {
+        let seed = world.seed;
+        let ccx = (x / 1000.0).floor() as i32;
+        let ccy = (y / 1000.0).floor() as i32;
+        let mut parked: Vec<Parked> = Vec::new();
+        let mut best = 1.0e30;
+        let mut found: Option<(f64, f64, f32)> = None;
+        for cy in (ccy - reach)..(ccy + reach + 1) {
+            for cx in (ccx - reach)..(ccx + reach + 1) {
+                let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
+                parked_cars(&ctx, &mut parked);
+                for p in &parked {
+                    let d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+                    if d < best {
+                        best = d;
+                        let door = world_point(&CarState::at(p.x, p.y, p.angle), DOOR_X, DOOR_Y);
+                        found = Some((door.0, door.1, atan2((door.0 - p.x) as f32, (door.1 - p.y) as f32)));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    // Once a frame, after the world has streamed: the nearest chunks without their cars, or with stale ones, get them, a few at a time.
+    pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
+        self.retag(world);
+        let rad = CAR_RADIUS.min(world.radius - 1);
+        let mut filled = 0;
+        for ring in 0..(rad + 1) {
+            for dy in -ring..(ring + 1) {
+                for dx in -ring..(ring + 1) {
+                    if filled >= FILL_PER_FRAME || (dx.abs() != ring && dy.abs() != ring) {
+                        continue;
+                    }
+                    let want = match self.group_at(ccx + dx, ccy + dy) {
+                        Some(i) => self.groups[i].stale,
+                        None => true,
+                    };
+                    if want && Cars::ready(world, ccx + dx, ccy + dy) {
+                        self.fill(world, ccx + dx, ccy + dy);
+                        filled += 1;
+                    }
+                }
+            }
+        }
+        for i in 0..self.groups.len() {
+            // a stale group out here would not be worked out again: it starts over when the camera comes to it
+            if self.groups[i].stale && ((self.groups[i].cx - ccx).abs() > rad || (self.groups[i].cy - ccy).abs() > rad) {
+                self.groups[i].live = false;
+                self.groups[i].stale = false;
+            }
+            self.sync(i, world);
+        }
+    }
+
+    // ---------------------------------------------------------------- getting in and out
+
+    pub fn driving(&self) -> bool {
+        self.driven.is_some()
+    }
+
+    // The nearest standing car that F would take from (x, y): the distance to its outline, its group and its number there.
+    pub fn in_reach(&self, x: f64, y: f64) -> Option<(f64, usize, usize)> {
+        let mut best: Option<(f64, usize, usize)> = None;
+        let mut bd = 1.0e12;
+        let px = (x / 1000.0).floor() as i32;
+        let py = (y / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                let i = match self.group_at(px + dx, py + dy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for k in 0..self.groups[i].cars.len() {
+                    let s = self.groups[i].cars[k].state;
+                    let door = world_point(&s, DOOR_X, DOOR_Y);
+                    let at_door = (x - door.0) * (x - door.0) + (y - door.1) * (y - door.1) <= DOOR_RANGE * DOOR_RANGE;
+                    let c = world_point(&s, 1.0, 0.0);
+                    let ux = c.0 - s.x;
+                    let uy = c.1 - s.y;
+                    let a = (((x - s.x) * ux + (y - s.y) * uy).abs() - HALF_LENGTH).max(0.0);
+                    let b = (((y - s.y) * ux - (x - s.x) * uy).abs() - HALF_WIDTH).max(0.0);
+                    let d = (a * a + b * b).sqrt();
+                    if (at_door || d <= ENTER_RANGE) && d < bd {
+                        bd = d;
+                        best = Some((d, i, k));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    // Where the standing car nearest to (x, y) is, of those round here.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let mut best = 1.0e30;
+        let mut found = None;
+        for g in self.groups.iter() {
+            if !g.live {
+                continue;
+            }
+            for c in g.cars.iter() {
+                let d = (c.state.x - x) * (c.state.x - x) + (c.state.y - y) * (c.state.y - y);
+                if d < best {
+                    best = d;
+                    found = Some((c.state.x, c.state.y));
+                }
+            }
+        }
+        found
+    }
+
+    // Gets into car k of group i. `yaw`, (cx, cy, alt) are the camera as it is, so that the chase camera eases from there.
+    pub fn board(&mut self, world: &mut World, i: usize, k: usize, yaw: f32, camera: (f64, f64, f64)) {
+        if i >= self.groups.len() || k >= self.groups[i].cars.len() {
+            return;
+        }
+        let c = self.groups[i].cars[k];
+        if self.rich {
+            self.ensure(c.look, c.paint);
+        }
+        if c.parked >= 0 {
+            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
+        } else {
+            for n in 0..self.left.len() {
+                if self.left[n].id == c.left {
+                    self.left.swap_remove(n);
+                    break;
+                }
+            }
+        }
+        self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
+        self.rebuild(i, world);
+        self.sync(i, world);
+        self.off = [camera.0 - c.state.x, camera.1 - c.state.y, camera.2 - (c.z + CAM_UP)];
+        self.follow_yaw = yaw;
+        self.look_yaw = 0.0;
+        self.look_pitch = 0.0;
+        self.idle = LOOK_HOLD;
+        self.cam_yaw = yaw;
+        self.cam_pitch = CAM_PITCH;
+    }
+
+    // May a walker stand at (x, y) beside the car?
+    fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
+        let z = world.footing(x, y);
+        if z < world.water(x, y) {
+            return false;
+        }
+        let mut px = x;
+        let mut py = y;
+        if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, &mut self.scratch) {
+            return false;
+        }
+        if let Some(f) = plane {
+            if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Where the driver steps out: beside the doors, the driver's side first, else past an end.
+    fn exit_point(&mut self, world: &World, plane: Option<&Flight>) -> Option<(f64, f64)> {
+        let s = match &self.driven {
+            Some(d) => d.state,
+            None => return None,
+        };
+        let along = [20.0, -35.0, 60.0, -60.0, 0.0];
+        let out = HALF_WIDTH + BODY_RADIUS + 8.0;
+        for side in 0..2 {
+            for k in 0..along.len() {
+                let p = world_point(&s, along[k], if side == 0 { out } else { -out });
+                if self.free_spot(world, plane, p.0, p.1) {
+                    return Some(p);
+                }
+            }
+        }
+        for end in 0..2 {
+            let reach = HALF_LENGTH + BODY_RADIUS + 8.0;
+            let p = world_point(&s, if end == 0 { -reach } else { reach }, 0.0);
+            if self.free_spot(world, plane, p.0, p.1) {
+                return Some(p);
+            }
+        }
+        // wedged in: anywhere round it under the open sky
+        for ring in 0..4 {
+            for k in 0..12 {
+                let a = (k as f32) * TWO_PI / 12.0;
+                let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
+                let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
+                let z = world.footing(p.0, p.1);
+                if self.free_spot(world, plane, p.0, p.1) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, &mut self.scratch) {
+                    return Some(p);
+                }
+            }
+        }
+        None
+    }
+
+    // The car stays where it is from now on.
+    pub fn abandon(&mut self, world: &mut World) {
+        let d = match self.driven {
+            Some(d) => d,
+            None => return,
+        };
+        self.next_left = self.next_left.wrapping_add(1);
+        let state = CarState::at(d.state.x, d.state.y, d.state.angle);
+        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look });
+        self.driven = None;
+        if let Some(i) = self.group_at((state.x / 1000.0).floor() as i32, (state.y / 1000.0).floor() as i32) {
+            self.rebuild(i, world);
+            self.sync(i, world);
+        }
+    }
+
+    // F in the car: gets out once it is slow and there is room. Returns where the figure stands and the camera's heading.
+    pub fn leave(&mut self, world: &mut World, plane: Option<&Flight>) -> Option<(f64, f64, f32)> {
+        let slow = match &self.driven {
+            Some(d) => d.state.speed.abs() < EXIT_SPEED,
+            None => false,
+        };
+        if !slow {
+            return None;
+        }
+        let p = match self.exit_point(world, plane) {
+            Some(p) => p,
+            None => return None,
+        };
+        self.abandon(world);
+        Some((p.0, p.1, self.cam_yaw))
+    }
+
+    // ---------------------------------------------------------------- driving
+
+    // Puts the player into a car at a place (the checks of carcheck and the console's `car` command).
+    pub fn put_driven(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, paint: u8) {
+        let look = carbody::look_for_style(style);
+        self.put_driven_look(world, x, y, angle, style, look, paint);
+    }
+
+    pub fn put_driven_look(&mut self, world: &World, x: f64, y: f64, angle: f64, style: u8, look: u8, paint: u8) {
+        let state = CarState::at(x, y, angle);
+        self.retag(world);
+        if self.rich {
+            self.ensure(look, paint);
+        }
+        let c = car_at(world, state, style, paint, look, -1, 0);
+        self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
+        self.off = [0.0, 0.0, 0.0];
+        self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
+        self.look_yaw = 0.0;
+        self.look_pitch = 0.0;
+        self.idle = LOOK_HOLD;
+    }
+
+    // What the car would run into in this frame and can go through is knocked down, and takes some of its speed.
+    fn go_through(&mut self, world: &mut World, car: &mut CarState, throttle: f64, dt: f32) {
+        self.smashed.clear();
+        let push = self.stuck > PUSHES;
+        if !self.smash || (car.speed.abs() < cardrive::SMASH_FROM && !push) {
+            return;
+        }
+        // at speed what is right ahead; a car that only leans on something, what is at that end
+        let far = if push {
+            if throttle > 0.0 { 10.0 } else { -10.0 }
+        } else {
+            car.speed * (dt as f64) * 1.5 + if car.speed > 0.0 { 4.0 } else { -4.0 }
+        };
+        let ahead = world_point(car, far, 0.0);
+        let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
+        world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
+        let mut at: Vec<(f64, f64, u8)> = Vec::new();
+        for i in 0..self.scratch.len() {
+            let o = self.scratch[i];
+            let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
+            let heavy = cardrive::is_heavy(&o) && fast;
+            let lamp = cardrive::is_lamp(&o) && fast;
+            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
+                at.push((o.x, o.y, o.kind));
+                let round = !o.is_box();
+                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
+            }
+        }
+        if at.is_empty() {
+            return;
+        }
+        if world.break_things(&at) {
+            for _k in 0..at.len() {
+                car.speed *= cardrive::SMASH_KEEPS;
+            }
+        } else {
+            self.smashed.clear();
+        }
+    }
+
+    // A car in survival is never lost for good: when the pedals have done nothing for a while it is put on the nearest free ground.
+    fn work_free(&mut self, world: &World, plane: Option<&Flight>, car: &mut CarState, before: &CarState, throttle: f64, dt: f32) {
+        let gone = (car.x - before.x).abs() + (car.y - before.y).abs();
+        if !self.smash || throttle == 0.0 || gone > STILL * (dt as f64) {
+            self.stuck = 0.0;
+            return;
+        }
+        self.stuck += dt;
+        if self.stuck < WORKS_FREE {
+            return;
+        }
+        self.stuck = PUSHES;
+        let way = if throttle > 0.0 { 1.0 } else { -1.0 };
+        for ring in 1..41 {
+            for k in 0..16 {
+                let a = (k as f32) * (TWO_PI / 16.0);
+                let r = 6.0 * (ring as f64);
+                let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
+                // far off either way will do, and at last any place: fences can be pushed over from there
+                let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
+                let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
+                if !cardrive::blocked(&at, world, plane, &mut self.scratch) && (ring > 24 || !cardrive::blocked(&next, world, plane, &mut self.scratch)) {
+                    *car = at;
+                    self.stuck = 0.0;
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn driven_label(&self) -> &'static str {
+        match &self.driven {
+            Some(d) => {
+                if self.rich {
+                    carbody::body_name(d.look)
+                } else {
+                    style_name(d.style)
+                }
+            }
+            None => "CAR",
+        }
+    }
+
+    // One frame behind the wheel: up and down are the throttle and the brake (then reverse), left and right steer, fire is the
+    // handbrake; the mouse looks around. The chunks under the car are made at once: it needs ground to stand on.
+    pub fn step(&mut self, world: &mut World, plane: Option<&Flight>, input: &Input, mouse_sens: f32) {
+        let mut d = match self.driven {
+            Some(d) => d,
+            None => return,
+        };
+        let dt = input.dt;
+        let mut throttle = 0.0;
+        if input.up() {
+            throttle += 1.0;
+        }
+        if input.down() {
+            throttle -= 1.0;
+        }
+        let mut steer = 0.0;
+        if input.left() {
+            steer += 1.0;
+        }
+        if input.right() {
+            steer -= 1.0;
+        }
+        world.stream((d.state.x / 1000.0).floor() as i32, (d.state.y / 1000.0).floor() as i32, 1, 0);
+        self.go_through(world, &mut d.state, throttle, dt);
+        let before = d.state;
+        d.state = cardrive::drive_style(&before, d.style, throttle, steer, input.fire(), dt, world, plane, &mut self.scratch);
+        d.state.angle = wrap64(d.state.angle);
+        self.work_free(world, plane, &mut d.state, &before, throttle, dt);
+        d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
+        d.braking = cardrive::braking(&before, throttle, input.fire());
+        // the handbrake is a brake to the engine too, whichever way the car goes
+        let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };
+        d.train.step(rules_of(d.style), d.state.speed as f32, cardrive::vehicle_spec(d.style).max_speed as f32, pedal as f32, steer as f32, dt);
+        // the wheels turn with the distance covered along the car's heading
+        let h = world_point(&d.state, 1.0, 0.0);
+        let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
+        d.spin = wrap64(d.spin + along / WHEEL_R);
+        // the body follows the ground under the wheels, smoothly
+        let p = ground_pose(world, &d.state, WHEEL_X, WHEEL_Y);
+        let kz = (15.0 * dt).min(1.0) as f64;
+        let ka = (10.0 * dt).min(1.0) as f64;
+        d.z += (p.0 - d.z) * kz;
+        d.pitch += (p.1 - d.pitch) * ka;
+        d.roll += (p.2 - d.roll) * ka;
+        self.driven = Some(d);
+        self.chase(&d, input, mouse_sens);
+    }
+
+    // The chase camera: its heading eases after the car's, the mouse turns and tilts it, and it comes back when the mouse rests.
+    fn chase(&mut self, d: &Driven, input: &Input, mouse_sens: f32) {
+        let dt = input.dt;
+        let a = d.state.angle as f32;
+        let behind = atan2(-cos(a), -sin(a));
+        self.follow_yaw = wrap(self.follow_yaw + wrap(behind - self.follow_yaw) * (4.0 * dt).min(1.0));
+        let dx = input.mouse_dx();
+        let dy = input.mouse_dy();
+        if input.buttons & BUTTON_LEFT != 0 {
+            self.idle = 0.0; // somebody shoots where the view is turned to
+        }
+        if dx != 0 || dy != 0 {
+            self.look_yaw = wrap(self.look_yaw - (dx as f32) * mouse_sens);
+            self.look_pitch = clamp(self.look_pitch - (dy as f32) * mouse_sens, -0.8, 0.4);
+            self.idle = 0.0;
+        } else {
+            self.idle += dt;
+            if self.idle > LOOK_HOLD && d.state.speed.abs() > 20.0 {
+                let k = 1.0 - (2.0 * dt).min(1.0);
+                self.look_yaw = self.look_yaw * k;
+                self.look_pitch = self.look_pitch * k;
+            }
+        }
+        if input.alt() {
+            self.idle = 0.0;
+            self.freed = true;
+        } else if self.freed {
+            self.look_yaw = eased_back(self.look_yaw, dt);
+            self.look_pitch = eased_back(self.look_pitch, dt);
+            self.freed = dx == 0 && dy == 0 && (self.look_yaw != 0.0 || self.look_pitch != 0.0);
+        }
+        self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
+        self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
+        let back = CAM_BACK * (cos(self.cam_pitch) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(self.cam_pitch) as f64)];
+        let k = (8.0 * dt).min(1.0) as f64;
+        for i in 0..3 {
+            self.off[i] += (want[i] - self.off[i]) * k;
+        }
+    }
+
+    // The camera in game units (x, y, altitude), pulled in where a building is in the way and kept above the ground and water. Call
+    // after the chunks around it exist.
+    pub fn camera(&mut self, world: &World) -> (f64, f64, f64) {
+        let d = match self.driven {
+            Some(d) => d,
+            None => return (0.0, 0.0, 0.0),
+        };
+        let px = d.state.x;
+        let py = d.state.y;
+        let pz = d.z + CAM_UP;
+        let mut t = 1.0f64;
+        if world.collide {
+            for i in 1..13 {
+                let f = (i as f64) / 12.0;
+                if world.inside_building(px + self.off[0] * f, py + self.off[1] * f, pz + self.off[2] * f, &mut self.scratch) {
+                    t = (((i - 1) as f64) / 12.0).max(0.25);
+                    break;
+                }
+            }
+        }
+        let x = px + self.off[0] * t;
+        let y = py + self.off[1] * t;
+        let mut alt = pz + self.off[2] * t;
+        let g = world.footing(x, y).max(world.water(x, y)) + 30.0;
+        if alt < g {
+            alt = g;
+        }
+        (x, y, alt)
+    }
+
+    // ---------------------------------------------------------------- drawing and reading
+
+    // The mesh a CarView names: one of carmodel's, or in the richer look one of carbody's.
+    pub fn mesh(&self, i: usize) -> &SkinMesh {
+        if self.rich {
+            return &self.shapes[i];
+        }
+        &self.meshes[i]
+    }
+
+    // The driven car as it is drawn, relative to the renderer's origin (ox, oy).
+    pub fn driven_view(&self, ox: f64, oy: f64) -> Option<CarView> {
+        let d = match &self.driven {
+            Some(d) => d,
+            None => return None,
+        };
+        let steer = (d.state.steer as f32) * STEER_LOCK;
+        let spin = Mat4::rotation_z(-(d.spin as f32));
+        let mut bones: Vec<Mat4> = Vec::new();
+        bones.push(Mat4::IDENTITY);
+        for b in 1..BONES {
+            let turn = if b <= 2 { Mat4::rotation_y(steer) } else { Mat4::IDENTITY };
+            bones.push(Mat4::translation(bone_rest(b)).mul(&turn).mul(&spin));
+        }
+        let mesh = if self.rich { shape_index(d.look, d.paint, false) } else { (d.style as usize) * PAINTS + (d.paint as usize) };
+        Some(CarView { mesh: mesh, bones: bones, model: model_matrix(&d.state, d.z, d.pitch, d.roll, ox, oy), braking: d.braking })
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
+    // The standing cars of group i when its chunk is within `radius` chunks (and CAR_RADIUS) of (ccx, ccy): the chunk, a number that
+    // changes when the batch does, and the batch in the chunk's coordinates.
+    pub fn group(&self, i: usize, ccx: i32, ccy: i32, radius: i32) -> Option<(i32, i32, u32, &Batch)> {
+        let g = &self.groups[i];
+        let r = CAR_RADIUS.min(radius);
+        if !g.live || g.cars.len() == 0 || (g.cx - ccx).abs() > r || (g.cy - ccy).abs() > r {
+            return None;
+        }
+        Some((g.cx, g.cy, g.stamp, &g.batch))
+    }
+
+    // The far mesh of group i's cars (the richer look only): what `group` gives with less to it.
+    pub fn group_far(&self, i: usize) -> Option<&Batch> {
+        if !self.rich || self.groups[i].far.positions.len() == 0 {
+            return None;
+        }
+        Some(&self.groups[i].far)
+    }
+
+    // Draws every car in view with the software renderer; (ox, oy) is the renderer's origin, the corner of chunk (ccx, ccy).
+    pub fn draw(&self, r: &mut Renderer, ccx: i32, ccy: i32, ox: f64, oy: f64, radius: i32) {
+        for i in 0..self.group_count() {
+            if let Some((cx, cy, _stamp, b)) = self.group(i, ccx, ccy, radius) {
+                r.draw_batch(b, Vec3::new(((cx - ccx) * 10) as f32, 0.0, ((cy - ccy) * 10) as f32));
+            }
+        }
+        if let Some(v) = self.driven_view(ox, oy) {
+            r.draw_skinned(self.mesh(v.mesh), &v.bones, &v.model);
+        }
+    }
+
+    // The standing cars of the chunk of (x, y), for reports and checks.
+    pub fn standing(&self, cx: i32, cy: i32, out: &mut Vec<Car>) {
+        out.clear();
+        if let Some(i) = self.group_at(cx, cy) {
+            for c in self.groups[i].cars.iter() {
+                out.push(*c);
+            }
+        }
+    }
+
+    // Does a standing car overlap an obstacle that is not a car (for checks)?
+    pub fn overlaps(state: &CarState, o: &Obstacle) -> bool {
+        if o.is_box() {
+            return hits_obstacle(state, o);
+        }
+        hits_circle(state, o.x, o.y, o.hu)
+    }
+}

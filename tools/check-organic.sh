@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks the Rust port of the organic street layout (examples/worldgen/src/organic_streets.rs, organic_rng.rs) against the
+# Checks the Rust port of the organic street layout (world/worldgen/src/organic_streets.rs, organic_rng.rs) against the
 # original JavaScript (ZombieGame public/organic-streets.js, read by absolute path; set ZOMBIEGAME_PUBLIC to move it).
 # Every case of tools/organic/cases.txt is laid out by both, and the canonical text dumps (every street with its path points
 # and cuts, the gates, courts, segments, approaches, frontages, and the next draw of the rng) must be identical.

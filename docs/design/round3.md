@@ -73,7 +73,7 @@ wheels where they were. With the look off nothing of it is used; `carmodel.rs` i
   small changes (the glare stripes, headrests, the wing over the arch). The shader now writes `gl_SampleMask`, which can cost the early
   depth test: offscreen at 1440p the wait for the GPU with and without that write was 2.83 and 2.76 ms (medians of three runs).
 - **Not done:** no damage from crashes, no driver in the seat, no head lamp light on the road (the night slice's), and no suspension.
-  `docs/look-drive.png` still shows the old cars.
+  (`docs/look-drive.jpg` replaced the old picture later.)
 
 ## 3. Streets and ground (branch `look-streets`)
 
@@ -140,7 +140,7 @@ Slices 5 and 6 both touch `app.rs`, `lib.rs`, `README.md`, `script.rs` and rattl
 
 ### 3. Streets and ground
 
-worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. examples/streetcheck checks that the road heights are the same with the look on and off
+worldlib/src/street.rs (new: geometry and data), fangvk/shaders/street.glsl (new: the surfaces), hooks in town.rs, townprops.rs, look.frag and shadow.vert. Only with the look on; materials 26 to 28. world/streetcheck checks that the road heights are the same with the look on and off
 and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=streetcheck tools/build-rustc.sh`, then build/streetcheck-rustc in WSL).
 
 - **The dark line at the kerb's foot** was a gap: the kerb was a flat strip 2 units above the asphalt with no face, so the ground showed under it, in its own shadow (with `FANG_VK_AO=0` the line stays). It has a face now, lit partly as the ground is.
@@ -155,4 +155,4 @@ and that every street corner carries its data (`bash tools/wsl.sh EXAMPLES=stree
   (9.64 base against 10.17 ms), which is about 0.06 ms at 1280 x 720. Towns have 2 to 7% more triangles.
 - Known fault: the gravel verge and the ramps lie over ground that walkers stand on (`lift` marks only the paving, as before), so feet there are drawn up to 7 units (21 cm) inside them.
 - Not done: organic junctions have no rounded corners, crossings or stop lines. The stand-ins past the drawn chunks still show plain road.
-- An older fault seen on the way, not fixed (main.rs): with `FANG_ORGANIC=1` the start position `FANG_VK_START` is lost, because the organic restart runs after it.
+- An older fault seen on the way (with `FANG_ORGANIC=1` the start position `FANG_VK_START` was lost, because the organic restart ran after it) is gone: towns are organic from the start.

@@ -17,6 +17,7 @@ const float RADIUS = 0.40;    // renderer units (3 m)
 const float FADE_FROM = 28.0; // no shade is left beyond FADE_TO
 const float FADE_TO = 64.0;
 const int SAMPLES = 12;
+const float THIN = 0.017;     // a thing with nothing beside it so far to its left and right (5 cm) is a blade of grass, a leaf, a wire ...
 
 float dist_at(ivec2 p) {
     return texelFetch(u_dist, clamp(p, ivec2(0), ivec2(pc.size.xy) - 1), 0).r;
@@ -70,5 +71,9 @@ void main() {
     float open = 1.0 - clamp(sum * (4.0 / float(SAMPLES)), 0.0, 0.85);
     open = mix(open, 1.0, smoothstep(FADE_FROM, FADE_TO, d));
     open = mix(1.0, open, clamp(reach / 4.0 - 0.5, 0.0, 1.0)); // too small to sample well: fade out
+    // ... and is lit from all round: its upright face would otherwise count the ground before it as a wall, and a meadow be full of dark spikes
+    int w = int(clamp(THIN / (d * pc.cam.z) * 0.5 * pc.size.x + 0.5, 1.0, 40.0));
+    float beside = min(dist_at(p - ivec2(w, 0)), dist_at(p + ivec2(w, 0))) - d;
+    open = mix(open, 1.0, 0.85 * smoothstep(bias, 3.0 * bias, beside));
     out_color = vec4(open, open, open, 1.0);
 }

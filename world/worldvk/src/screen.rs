@@ -1,0 +1,257 @@
+// screen - the words on the screen with the richer look (FANG_VK_LOOK=1). The picture is left clean: the speed (and in the plane the
+// height) when driving or flying, what F would do here, the warnings of the plane, the onslaught's score, and a line of keys that fades
+// away after a few seconds of the game's own time (it comes back when you change between walking, free-fly, a car and the plane).
+// Tab brings the full debug text back, every line of it (worldlib's Game::hud_items). Without the look nothing here runs.
+
+use fang::color::Color;
+use fang::host::Input;
+use fangvk::gpu::Gpu;
+use worldlib::game::{speed_kmh, Game, HudText};
+use worldlib::onslaught;
+
+use crate::survhud::SurvHud;
+use crate::survhud_draw;
+use crate::dash::Dash;
+use crate::map::MapView;
+
+const HINT_SECONDS: f32 = 8.0; // the keys are shown this long ...
+const HINT_FADE: f32 = 2.0; // ... and then fade over this long
+
+const WALK: i32 = 0;
+const FLY: i32 = 1;
+const CAR: i32 = 2;
+const PLANE: i32 = 3;
+const BOAT: i32 = 4;
+
+// Plain on purpose: white and light grey, and red for what has gone wrong.
+pub const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+const GREY: Color = Color { r: 200, g: 200, b: 200 };
+pub const RED: Color = Color { r: 255, g: 80, b: 70 };
+
+const KEY_GAP: i32 = 5; // font pixels between a key and what it does, and to the next key
+const PAIR_GAP: i32 = 12;
+
+pub struct Screen {
+    pub debug: bool, // Tab: the debug text instead of the clean overlay
+    pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
+    pub map: MapView, // the map on M (map.rs)
+    prev_tab: bool,
+    mode: i32,
+    since: f32, // seconds of game time in this mode
+    items: Vec<HudText>,
+    survival: SurvHud,
+}
+
+impl Screen {
+    pub fn new() -> Screen {
+        Screen { debug: false, dash: Dash::new(), map: MapView::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+    }
+
+    // The frame survival's windows are clicked in; before update.
+    pub fn set_size(&mut self, width: i32, height: i32) {
+        self.survival.set_size(width, height);
+        self.map.size = (width, height);
+    }
+
+    // Once a frame, after the game's update.
+    pub fn update(&mut self, input: &Input, game: &mut Game) {
+        self.survival.update(input, game);
+        self.map.update(input, game);
+        if input.tab() && !self.prev_tab {
+            self.debug = !self.debug;
+        }
+        self.prev_tab = input.tab();
+        self.dash.update(input, game);
+        let mode = if game.aboard() {
+            PLANE
+        } else if game.driving() {
+            CAR
+        } else if game.boating() {
+            BOAT
+        } else if game.char_mode {
+            WALK
+        } else {
+            FLY
+        };
+        if mode != self.mode {
+            self.mode = mode;
+            self.since = 0.0;
+        } else {
+            self.since += input.dt;
+        }
+    }
+
+    // The whole overlay of one frame, between the last draw and the end of the frame: the debug text or the clean one.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, scale: i32) {
+        if !self.debug || self.map.open {
+            self.clean(gpu, game);
+            return;
+        }
+        self.items.clear();
+        game.hud_items(gpu.width(), gpu.height(), scale, gpu.stats.triangles as i32, &mut self.items);
+        for it in self.items.iter() {
+            // its values and notices are tinted; here they are white, but for the red ones
+            let c = it.color;
+            let plain = if c.r > 128 && c.g >= 128 { WHITE } else { c };
+            gpu.hud_text(it.x, it.y, it.scale, plain, &it.text);
+        }
+    }
+
+    pub fn clean(&mut self, gpu: &mut Gpu, game: &Game) {
+        // the map lies under the instruments, the warnings and the state of the player
+        self.map.draw(gpu, game);
+        let h = gpu.height() as f32;
+        // the size of everything follows the frame's height (1 at 720 lines), but no smaller than can still be read
+        let u = (h / 720.0).max(0.7);
+        let left = (36.0 * u) as i32;
+        let foot = (h - 58.0 * u) as i32;
+        let dashed = self.dash.draw(gpu, game); // the instruments stand in for the numbers below (FANG_VK_DASH=0: the numbers)
+        if self.mode == PLANE {
+            if let Some(f) = &game.flight {
+                let rd = f.plane.readouts();
+                if !dashed {
+                    let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
+                    measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
+                }
+                if f.plane.crashed() {
+                    let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
+                    banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
+                } else {
+                    if rd.stall_warning && (f.frame / 8) % 2 == 0 {
+                        banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
+                    }
+                    if game.in_helicopter() {
+                        if let Some(hs) = f.plane.heli {
+                            if hs.vrs > 0.35 && (f.frame / 8) % 2 == 0 {
+                                banner(gpu, 0.5 * h + 70.0 * u, 28.0 * u, RED, "VORTEX RING - PITCH FORWARD");
+                            } else if !rd.on_ground && rd.rpm < 295.0 && (f.frame / 8) % 2 == 0 {
+                                banner(gpu, 0.5 * h + 70.0 * u, 28.0 * u, Color { r: 255, g: 176, b: 40 }, "LOW ROTOR RPM");
+                            }
+                        }
+                        if rd.on_ground && !self.map.open {
+                            banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, if rd.rpm < 315.0 { "Rotor starting" } else { "Hold Shift to lift off, tap Ctrl to sink" });
+                        }
+                    }
+                    if f.player.parking && !self.map.open {
+                        banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Parking brake: throttle up or tap Space");
+                    }
+                }
+            }
+        } else if (self.mode == CAR && !dashed) || self.mode == BOAT {
+            // (a boat has no instruments: its speed as the car's without them)
+            measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
+        } else if self.mode == WALK {
+            // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
+            let (foot, open) = match &game.survival {
+                Some(s) => {
+                    let tired = s.player.swimming && s.needs.stamina <= 0.0;
+                    let above = if s.use_prompt().is_some() || s.search_progress().is_some() || tired { 30.0 } else { 0.0 };
+                    ((h - (survhud_draw::PROMPT + above) * u) as i32, s.ui_open() || s.dead || self.map.open)
+                }
+                None => (foot, self.map.open),
+            };
+            if open {
+            } else if let Some(word) = game.boat_prompt() {
+                prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
+            } else if game.car_in_reach().is_some() {
+                prompt(gpu, foot, u, "F", "drive");
+            } else if game.plane_in_reach() {
+                prompt(gpu, foot, u, "F", "board");
+            }
+        }
+        if game.onslaught.on {
+            score(gpu, game, u);
+        }
+        self.survival.draw(gpu, game, self.map.open);
+        let shown = 1.0 - ((self.since - HINT_SECONDS) / HINT_FADE).max(0.0);
+        if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
+            return; // the map and edit mode have their own line of keys
+        }
+        if game.in_helicopter() {
+            keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
+        } else if self.mode == PLANE {
+            keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
+        } else if self.mode == BOAT {
+            keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == CAR {
+            keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == WALK && game.survival.is_some() {
+            // survival shows its own keys, after each new life (survhud_draw.rs)
+        } else if self.mode == FLY {
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "up", "X", "down", "Space", "fast", "C", "walk", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
+        } else if game.world.airfield {
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
+        } else {
+            keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
+        }
+    }
+}
+
+fn nearest(v: f32) -> i32 {
+    if v < 0.0 {
+        -((0.5 - v) as i32)
+    } else {
+        (v + 0.5) as i32
+    }
+}
+
+// A font pixel's size for text whose capitals are about `cap` pixels high.
+pub fn size(cap: f32) -> i32 {
+    ((cap / 7.0 + 0.5) as i32).max(1)
+}
+
+// A number with its small unit, from pixel x on, its foot at `base`. Returns where it ends.
+fn measure(gpu: &mut Gpu, x: i32, base: i32, u: f32, number: &str, unit: &str) -> i32 {
+    let (large, small) = (size(28.0 * u), size(14.0 * u));
+    gpu.hud_label(x, base - 7 * large, large, WHITE, 1.0, number);
+    let x = x + gpu.hud_label_width(large, number) + 4 * small;
+    gpu.hud_label(x, base - 7 * small, small, GREY, 1.0, unit);
+    x + gpu.hud_label_width(small, unit)
+}
+
+// Large text in the middle of the frame, its foot at `base`.
+pub fn banner(gpu: &mut Gpu, base: f32, cap: f32, color: Color, text: &str) {
+    let scale = size(cap);
+    let x = (gpu.width() - gpu.hud_label_width(scale, text)) / 2;
+    gpu.hud_label(x, base as i32 - 7 * scale, scale, color, 1.0, text);
+}
+
+// A key and what it does, in the middle.
+pub fn prompt(gpu: &mut Gpu, base: i32, u: f32, key: &str, what: &str) {
+    let scale = size(21.0 * u);
+    let kw = gpu.hud_label_width(scale, key) + 6 * scale;
+    let x = (gpu.width() - kw - gpu.hud_label_width(scale, what)) / 2;
+    gpu.hud_label(x, base - 7 * scale, scale, WHITE, 1.0, key);
+    gpu.hud_label(x + kw, base - 7 * scale, scale, GREY, 1.0, what);
+}
+
+// The line of keys at the bottom: `pairs` is key, what, key, what, ... It is made smaller if the frame is too narrow for it.
+pub fn keys(gpu: &mut Gpu, u: f32, alpha: f32, pairs: &[&str]) {
+    let mut units = 0; // the line's width in font pixels
+    for i in 0..pairs.len() {
+        units += gpu.hud_label_width(1, pairs[i]) + if i % 2 == 0 { KEY_GAP } else { PAIR_GAP };
+    }
+    units -= PAIR_GAP;
+    let scale = size(14.0 * u).min((gpu.width() - 20) / units.max(1)).max(1);
+    let mut x = (gpu.width() - units * scale) / 2;
+    let y = gpu.height() - (20.0 * u) as i32 - 7 * scale;
+    for i in 0..pairs.len() {
+        let key = i % 2 == 0;
+        gpu.hud_label(x, y, scale, if key { WHITE } else { GREY }, alpha, pairs[i]);
+        x += (gpu.hud_label_width(1, pairs[i]) + if key { KEY_GAP } else { PAIR_GAP }) * scale;
+    }
+}
+
+// The onslaught run: its clock, the player's state and the kills, and how it ended.
+fn score(gpu: &mut Gpu, game: &Game, u: f32) {
+    let o = &game.onslaught;
+    let (mm, ss) = o.clock();
+    let line = format!("{}{}:{}{}    HP {}    LV {}    {}    KILLS {}", mm / 10, mm % 10, ss / 10, ss % 10, o.hp as i32, o.level, o.weapon_label(), o.kills);
+    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, size(14.0 * u), WHITE, 1.0, &line);
+    let middle = 0.5 * (gpu.height() as f32) - 50.0 * u;
+    if o.state == onslaught::STATE_OVERRUN {
+        banner(gpu, middle, 44.0 * u, RED, "OVERRUN");
+    } else if o.time >= onslaught::SURVIVE_TIME && o.time < onslaught::SURVIVE_TIME + 10.0 {
+        banner(gpu, middle, 36.0 * u, WHITE, "YOU SURVIVED");
+    }
+}

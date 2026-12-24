@@ -1,0 +1,1183 @@
+// survive - the survival game in the world (docs/design/survival.md), FANG_SURVIVAL=1: its state (Survival) and the step that moves
+// it on. The rules are in the crate `survival` (no world there); this file and survive_foes, survive_fight, survive_loot and
+// survive_night ask the world questions and call them. Each of those four is one `impl Survival` block with its own part of the
+// state. Nothing here runs with the switch off. A run is decided by the seed and the input: no clock, no hashed order.
+//
+// One step (Game::update_horde, after the figure has moved): the screen's queued actions, the keys, the clock, the needs, then
+// foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
+
+use fang::batch::Batch;
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
+use fang::math::{cos, sin};
+use survival::bag::{Bag, Stack};
+use survival::item;
+use survival::needs::{Consumed, Exertion, Needs};
+use survival::senses;
+use survival::weapon;
+use worldgen::edits::Edits;
+
+use crate::boats::Boats;
+use crate::cars::Cars;
+use crate::character::{Boom, Character, SWIM_IN};
+use crate::clock::Clock;
+use crate::flight::Flight;
+use crate::game::Cam;
+use crate::housechange::HouseChange;
+use crate::obstacle::Obstacle;
+use crate::onslaught::{Figure, Onslaught, Tracer};
+use crate::ragdoll::Doll;
+use crate::survive_crate::Drops;
+use crate::survive_debris::Debris;
+use crate::survive_director::Director;
+use crate::survive_haunt::Haunt;
+use crate::survive_fire::Fires;
+use crate::survive_stalk::Stalk;
+use crate::survive_window::Leap;
+use crate::survive_hide::Hide;
+use crate::survive_held::Overlay;
+use crate::survive_doors::{Barring, DoorUse, Slip};
+use crate::survive_fight::Fight;
+use crate::survive_foes::Foes;
+use crate::survive_loot::Loot;
+use crate::survive_night::Night;
+use crate::world::World;
+
+pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
+pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
+const MAX_DT: f64 = 0.1;
+pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
+const STREAK_DRIVING: f64 = 9.0; // and at the wheel
+const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
+const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
+const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
+const NEARLY: f64 = 32.0; // health below which bites do less,
+const NEARLY_BITES: f64 = 0.7;
+const GASP: f64 = 2.2; // and the first that takes one below it is not followed by another for so many seconds:
+const GASP_AGAIN: f64 = 40.0; // time to get away, once in so many
+const FIRST_BITES: f64 = 0.6; // a bite does only so much
+const HEARD_TOLD: f64 = 1.6; // seconds
+const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
+const SIREN_ALONE: f64 = 25.0; // seconds it goes on in a car the player has left
+const SIREN_HEARD: f64 = 2600.0;
+const WIND_EVERY: u32 = 3;
+const WIND_HEALTH: f64 = 8.0;
+const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
+
+// What happened. `x, y, z` is where, `amount` what it says below.
+#[derive(Clone, Copy, PartialEq)]
+pub enum EventKind {
+    Shot,         // amount: the weapon
+    Swing,        // the weapon
+    Dry,          // the trigger on an empty gun: the weapon
+    Reload,       // a reload began: the weapon
+    Reloaded,     // rounds that went in
+    Hit,          // a zombie was hit: the damage
+    Hurt,         // the player was hurt, x y z is who did it: the damage
+    Noticed,      // a zombie noticed the player: its kind
+    Attack,       // a zombie began a wind-up: its kind
+    ZombieDied,   // its kind
+    Headshot,     // and of a bullet in the head: its kind
+    Door,         // a door opened or closed: 1 open, 0 closed
+    DoorHit,      // a zombie struck a door: the damage
+    DoorBroken,   // and broke it down
+    CrateComes,   // supply crate number `amount` is on its way down
+    CrateLanded,  // and is down
+    Opening,      // the first morning: `amount` have seen the player, from (x, y)
+    Brute,        // one comes with them, from (x, y)
+    BruteDown,    // it is dead, and has dropped the item `amount`
+    Horde,        // many at once, from (x, y); `amount` of them
+    HordeBroken,  // and most of them are down
+    SecondWind,   // for `amount` kills one soon after the other
+    Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
+    Smelt,        // somebody smells the player in it
+    Dragged,      // and drags them out
+    Throws,       // the player throws a fire bottle
+    Bursts,       // and it breaks and burns there
+    TooFast,      // F in a car that rolls
+    Spoils,       // so many rounds from the bonnet, for a row of road kills
+    Stalker,      // the player sees the one that follows, for the `amount`-th time
+    StalkerComes, // it comes for the player
+    StalkerDied,
+    Lands,        // out of a window, on the ground: what it cost
+    Decoy,        // the player has got out of the police car with its siren on
+    Charge,       // a brute runs at the player
+    Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
+    Creak,        // somebody shifts his feet in the house
+    Rises,        // what lay there like a dead one gets up
+    Siren,        // one wail of the police car's
+    Reward,       // a crate for `amount` kills one soon after the other
+    Shove,        // `amount` zombies pushed back
+    Smash,        // the car went through a fence; `amount` is its speed
+    Stirs,        // the one that waited in the house knocks something over and comes
+    Torch,        // the player's torch, on or off
+    Crash,        // the player's car ran into something, at `amount` units a second
+    Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
+    SearchStarted,
+    SearchDone,   // how many things were found
+    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut
+    PickedUp,     // the item, x y z is where it lay
+    Used,         // the item eaten, drunk or used
+    Dropped,      // the item
+    NightWarning, // dusk: the night's number
+    NightFalls,   // the night's number
+    Pack,         // part of the night's pack arrived: how many
+    Band,         // a band has caught the player's scent (survive_director.rs): how many
+    Dawn,         // nights lived through
+    PlayerDied,   // zombies killed
+}
+
+#[derive(Clone, Copy)]
+pub struct Event {
+    pub kind: EventKind,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub amount: f64,
+}
+
+// What the bag and container windows ask for (Survival::act): applied at the start of the next step.
+#[derive(Clone, Copy)]
+pub enum Action {
+    Select(usize),      // a pocket, in the bag window (X drops it)
+    Use(usize),         // eat, drink or dress with what is in a pocket
+    Hold(usize),        // take a pocket's thing in hand
+    Move(usize, usize), // a stack from one pocket to another
+    Drop(usize),
+    Take(usize),        // one thing of the open container
+    TakeAll,
+    Close,              // the windows
+}
+
+// The player as the rules see it this step.
+#[derive(Clone, Copy)]
+pub struct Player {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64, // the feet
+    pub yaw: f32,
+    pub moving: bool,
+    pub sprinting: bool,
+    pub sneaking: bool,
+    pub aiming: bool,
+    pub on_foot: bool, // false in a car or the plane: no blows, shots or searching
+    pub indoors: bool,
+    pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
+    pub swimming: bool, // in deep water (World::sea): on foot, but with the hands busy
+    pub loud: f64,      // the radius a boat's engine or oars are heard in; 0 on land
+}
+
+// The keys of this step by what they mean (the windows, when open, take the mouse).
+#[derive(Clone, Copy)]
+pub struct Keys {
+    pub attack: bool,     // the left button held
+    pub attack_now: bool, // pressed this step
+    pub aim: bool,        // the right button held
+    pub reload: bool,     // R pressed this step
+    pub interact: bool,   // E pressed this step
+    pub interact_held: bool,
+    pub wheel: i32,       // notches, + away from the user
+}
+
+// The ray through the middle of the frame, for blows and shots.
+#[derive(Clone, Copy)]
+pub struct Aim {
+    pub chest: [f64; 3],  // the figure's chest: where they come from
+    pub dir: [f64; 3],    // unit, from the chest to `target`
+    pub eye: [f64; 3],    // the camera
+    pub look: [f64; 3],   // unit, the camera's forward
+    pub target: [f64; 3], // what the camera's ray first meets (world only, not zombies), else AIM_RANGE along it
+}
+
+// What a slice's step is given to read. What it may change comes beside it, as arguments: the world, the figure and the camera's boom.
+pub struct Step<'a> {
+    pub dt: f64,
+    pub keys: Keys,
+    pub aim: Aim,
+    pub crowd: &'a Onslaught, // the drawer: cycle_rate, for the figures' phases
+    pub cars: Option<&'a Cars>,
+    pub flight: Option<&'a Flight>,
+}
+
+// How Game::update moves the figure and the camera this frame.
+#[derive(Clone, Copy)]
+pub struct Gait {
+    pub walk: bool,        // Character::step's walk and sprint
+    pub sprint: bool,
+    pub sneak: bool,       // crouch / stealth animation
+    pub strafe_keys: bool, // Q and E strafe (in survival E is "use"; A and D always strafe)
+    pub look: bool,        // the mouse turns the camera
+    pub inspect: bool,     // the close camera
+    pub face_camera: bool, // the figure faces where the camera looks
+    pub halt: bool,        // it does not move
+}
+
+impl Gait {
+    // The world without survival.
+    pub fn plain(input: &Input) -> Gait {
+        let ctrl = input.has(KEY_CTRL);
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+    }
+}
+
+pub struct Survival {
+    pub needs: Needs,
+    pub bag: Bag,
+    pub hand: usize,     // the pocket in hand
+    pub selected: usize, // the pocket marked in the bag window
+    pub bag_open: bool,
+    pub map: bool, // has a map to look at (worldvk's map.rs). To be an item one day; for now everybody has one ...
+    pub gps: bool, // ... and a GPS, which shows on it where one is
+    pub sneaking: bool,
+    pub dead: bool,
+    pub seconds: f64, // lived
+    pub dead_for: f64, // since the death: the screen says so only when the figure has fallen
+    pub kills: u32,
+    pub clock: Clock,
+    pub clock_at_start: Clock, // what a new life starts with
+    pub player: Player,
+    pub events: Vec<Event>, // of the last step
+    pub foes: Foes,
+    pub fight: Fight,
+    pub loot: Loot,
+    pub wildlife: crate::wildlife::Wildlife,
+    pub door: Option<DoorUse>, // the door E would work
+    pub barring: Option<Barring>, // the one being barred
+    pub newcomer: bool, // the first life since the game was started
+    pub hide: Option<Hide>,    // the wardrobe the player is in,
+    pub hid: bool,             // in this step or the one before
+    pub hide_at: Option<Hide>, // or could get into with B
+    pub window_at: Option<[f64; 3]>, // whom a shot out of the car would go for
+    pub slip: Option<Slip>,       // the step out of the doorway before it is shut
+    pub gaze: f32, // which way the camera looks
+    pub torch: bool, // Q: it shines by night, and is seen
+    pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
+    pub door_at: (f64, f64, f64), // where it is,
+    pub door_told: f64, // and for how many seconds the screen says so
+    pub night: Night,
+    pub director: Director,
+    pub stalk: Stalk,
+    gasped: f64,          // when the player last got a moment to get away
+    pub leap: Option<Leap>,    // out of a window,
+    pub leap_at: Option<Leap>, // and the one B would take
+    pub drops: Drops, // supply crates
+    pub debris: Debris,
+    pub shove_wait: f64, // seconds until the next shove
+    pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
+    pub beset: bool,     // one of them is within arm's reach
+    pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
+    pub note: u32,       // the note last found, from 1 (survive_notes.rs)
+    pub drawers: u32,    // pieces of furniture searched
+    pub note_left: f64,  // and seconds the screen still shows it
+    pub note_read: bool, // with the window of what was found open
+    pub heard: f64,      // how far off the player was just heard, game units,
+    heard_left: f64,     // and for how long that is told
+    pub police: bool,    // the player drives a police car,
+    pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
+    pub siren_aboard: bool, // with the player in the car
+    pub siren_at: (f64, f64, f64), // where that is
+    pub siren_yaw: f64,  // and how the car stands
+    siren_left: f64,
+    pub fires: Fires,
+    siren_t: f64,        // seconds until it wails again
+    pub streak: u32,     // kills one soon after the other,
+    streak_left: f64,    // and seconds until that ends
+    streak_kills: u32,   // the kills counted so far
+    pub haunt: Haunt, // who is in a house that looked empty
+    pub seed: u32, // from the world's seed: what loot and the rest are drawn from
+    pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
+    pub scratch: Vec<Obstacle>,
+    actions: Vec<Action>,
+    prev_keys: u64,
+    prev_buttons: u8,
+    // the houses as this life has taken them in: World::edits_stamp then and the edits, and the stamp whose changes have ended
+    // the searches (follow_houses)
+    houses_seen: u32,
+    houses_looked: u32,
+    edits_seen: Edits,
+    pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+impl Survival {
+    // A new life in this world. Call start() next.
+    pub fn new(world: &World) -> Survival {
+        Survival::again(world, 0)
+    }
+
+    // The so-many-th life in this world: other things lie about in it.
+    pub fn again(world: &World, life: u32) -> Survival {
+        let mut key = world.seed.key();
+        key.word("survival");
+        let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
+        Survival {
+            needs: Needs::new(),
+            bag: Bag::new(),
+            hand: 0,
+            selected: 0,
+            bag_open: false,
+            map: true,
+            gps: true,
+            sneaking: false,
+            dead: false,
+            seconds: 0.0,
+            dead_for: 0.0,
+            kills: 0,
+            clock: Clock::new(),
+            clock_at_start: Clock::new(),
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            events: Vec::new(),
+            foes: Foes::new(seed ^ 0x2f0e5),
+            fight: Fight::new(seed ^ 0xf1647),
+            loot: Loot::new(),
+            wildlife: crate::wildlife::Wildlife::new(),
+            door: None,
+            barring: None,
+            slip: None,
+            window_at: None,
+            hide: None,
+            hide_at: None,
+            hid: false,
+            newcomer: false,
+            gaze: 0.0,
+            torch: true,
+            door_left: 1.0,
+            door_at: (0.0, 0.0, 0.0),
+            door_told: 0.0,
+            night: Night::new(seed ^ 0x2167),
+            director: Director::new(seed ^ 0xd12ec),
+            stalk: Stalk::new(seed ^ 0x57a1c),
+            gasped: -1.0e9,
+            leap: None,
+            leap_at: None,
+            drops: Drops::new(seed ^ 0xc4a7e),
+            debris: Debris::new(seed ^ 0xdeb),
+            shove_wait: 0.0,
+            guide_from: (0.0, 0.0),
+            beset: false,
+            story: 0,
+            note: 0,
+            drawers: 0,
+            note_left: 0.0,
+            note_read: false,
+            heard: 0.0,
+            heard_left: 0.0,
+            police: false,
+            siren: false,
+            siren_aboard: false,
+            siren_at: (0.0, 0.0, 0.0),
+            siren_yaw: 0.0,
+            siren_left: 0.0,
+            fires: Fires::new(),
+            siren_t: 0.0,
+            streak: 0,
+            streak_left: 0.0,
+            streak_kills: 0,
+            haunt: Haunt::new(seed ^ 0x4a0f7),
+            seed: seed,
+            senses: (1.0, 1.0),
+            scratch: Vec::new(),
+            actions: Vec::new(),
+            prev_keys: 0,
+            prev_buttons: 0,
+            houses_seen: world.edits_stamp,
+            houses_looked: world.edits_stamp,
+            edits_seen: world.cache.edits.clone(),
+            pieces_seen: world.pieces_changed,
+        }
+    }
+
+    // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
+    pub fn start(&mut self, world: &World, x: f64, y: f64, z: f64, yaw: f32) {
+        self.player.x = x;
+        self.player.y = y;
+        self.player.z = z;
+        self.player.yaw = yaw;
+        self.foes_start(world, x, y, yaw);
+    }
+
+    // FANG_TIME and FANG_DAY, as the binaries read them.
+    pub fn set_clock(&mut self, time: Option<String>, day: Option<String>) {
+        if let Some(v) = time {
+            if !self.clock.set(&v) {
+                eprintln!("survival: ignoring FANG_TIME={} (want HH:MM)", v);
+            }
+        }
+        if let Some(v) = day {
+            match v.trim().parse::<f64>() {
+                Ok(minutes) if minutes > 0.0 => self.clock.set_day_minutes(minutes),
+                _ => eprintln!("survival: ignoring FANG_DAY={} (want minutes, above zero)", v),
+            }
+        }
+        self.clock_at_start = self.clock;
+    }
+
+    // One step. `cars`, `boats` and `flight` say whether the player is in one (zombies get at it only while that stands or crawls); the cars
+    // and the plane are obstacles of their own.
+    pub fn step(&mut self, input: &Input, world: &mut World, cars: Option<&Cars>, boats: Option<&Boats>, flight: Option<&Flight>, crowd: &Onslaught, ch: &mut Character, boom: &mut Boom, cam: &Cam) {
+        let dt = (input.dt as f64).max(0.0).min(MAX_DT);
+        self.events.clear();
+        let pressed = input.keys & !self.prev_keys;
+        let clicked = input.buttons & !self.prev_buttons;
+        self.prev_keys = input.keys;
+        self.prev_buttons = input.buttons;
+        let aboard = match flight {
+            Some(f) => f.aboard,
+            None => false,
+        };
+        let driving = match cars {
+            Some(c) => c.driving(),
+            None => false,
+        };
+        let boating = match boats {
+            Some(b) => b.driving(),
+            None => false,
+        };
+        let on_foot = !aboard && !driving && !boating;
+        self.player.x = ch.x;
+        self.player.y = ch.y;
+        self.player.z = ch.z;
+        self.player.yaw = ch.yaw;
+        self.player.on_foot = on_foot;
+        self.player.swimming = on_foot && ch.swimming;
+        let swimming = self.player.swimming;
+        let lay = self.loot.ground.len(); // what is dropped in this step comes after it
+        let mut slow = true;
+        if let Some(c) = cars {
+            if let Some(d) = c.driven {
+                slow = d.state.speed.abs() < survival::foe::CAR_MIN_HIT;
+                if d.bump > 0.0 {
+                    self.event(EventKind::Crash, ch.x, ch.y, ch.z, d.bump);
+                    self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
+                }
+            }
+        }
+        self.player.loud = 0.0;
+        if let Some(b) = boats {
+            if let Some(d) = &b.driven {
+                // a boat is got at only where one could wade to it: slow, and aground or in water no deeper than that
+                slow = d.state.speed() < survival::foe::CAR_MIN_HIT && (d.aground || world.water_over(d.state.x, d.state.y) <= SWIM_IN);
+                self.player.loud = b.noise() * senses::NOISE_MOTOR;
+            }
+        }
+        if aboard {
+            slow = match flight {
+                Some(f) => f.can_leave() || f.plane.crashed(),
+                None => true,
+            };
+        }
+        self.player.in_reach = on_foot || slow;
+        self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
+        self.player.moving = on_foot && ch.speed > 1.0;
+        if on_foot && !self.dead {
+            self.door_guide(world, ch, dt);
+            self.slip_step(world, ch, dt);
+            self.player.x = ch.x;
+            self.player.y = ch.y;
+            let away = pressed & (KEY_E | KEY_UP | KEY_DOWN | KEY_A | KEY_D | KEY_V) != 0;
+            let was_hidden = self.hide.is_some();
+            self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
+            self.hid = was_hidden || self.hide.is_some();
+            self.window_step(world, ch, pressed & KEY_B != 0, dt);
+            self.hid = self.hid || self.leap.is_some();
+        }
+        if !self.dead {
+            self.apply_actions(ch);
+            if on_foot {
+                self.own_keys(pressed, ch);
+            } else {
+                self.bind_aboard(pressed);
+            }
+            self.siren_step(cars, pressed, dt);
+            if let Some(d) = cars.and_then(|c| c.driven) {
+                if pressed & KEY_F != 0 && d.state.speed.abs() >= crate::cars::EXIT_SPEED {
+                    self.event(EventKind::TooFast, ch.x, ch.y, ch.z, d.state.speed.abs());
+                }
+            }
+        }
+        let held = self.gait(input);
+        self.player.sneaking = self.sneaking && !swimming;
+        self.player.sprinting = self.player.moving && held.sprint;
+        self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
+            self.drop_ashore(world, lay);
+        }
+        let turn = self.clock.advance(dt);
+        if !self.dead {
+            let mut water = 0.0;
+            if swimming {
+                water = self.needs.swim(dt, self.player.sprinting);
+            } else if world.sea {
+                self.needs.drown_tick = 0.0;
+            }
+            if water > 0.0 {
+                self.event(EventKind::Hurt, ch.x, ch.y, ch.z, water);
+            }
+            let e = Exertion { sprinting: self.player.sprinting && !swimming, moving: self.player.moving };
+            let damage = self.needs.tick(dt, e);
+            if damage > 0.0 {
+                self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
+            }
+        }
+        let free = !self.ui_open();
+        if self.dead || aboard || swimming {
+            self.fight_rest(ch);
+        } else if driving {
+            ch.arms = Overlay::none();
+            self.fight.held = None;
+        }
+        let keys = Keys {
+            attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && !swimming && clicked & BUTTON_LEFT != 0,
+            aim: self.player.aiming,
+            reload: pressed & KEY_R != 0 && !swimming,
+            // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
+            interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
+            interact_held: input.keys & KEY_E != 0,
+            wheel: if free { input.wheel } else { 0 },
+        };
+        let aim = self.aim(world, cam, ch);
+        let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
+        world.step_doors(dt);
+        self.follow_houses(world);
+        self.follow_furniture(world);
+        self.stalk_step(&s, world);
+        self.foes_step(&s, world, ch, boom);
+        self.knock_doors(world);
+        self.hide_dragged(ch);
+        self.debris_step(&s, world);
+        let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        self.fire_step(&s, world, thrown);
+        self.door = None;
+        self.loot_keep(world, dt);
+        if !self.dead {
+            if on_foot && self.hide.is_some() {
+                ch.arms = Overlay::none();
+                self.fight.held = None;
+            } else if on_foot {
+                if !swimming {
+                    self.shove_wait = (self.shove_wait - dt).max(0.0);
+                    if pressed & KEY_V != 0 && !self.ui_open() {
+                        self.shove(world, boom.yaw);
+                    }
+                    self.fight_step(&s, world, ch, boom);
+                }
+                self.loot_step(&s, world, ch, boom);
+            } else if driving {
+                self.drive_fight(&s, world);
+            }
+            self.bar_step(world, on_foot && !self.hid && pressed & KEY_B != 0, dt);
+            let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
+            self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
+            self.night_step(&s, world, ch, boom, turn);
+            self.director_step(&s, world);
+            self.crate_step(&s, world);
+            self.haunt_step(&s, world);
+            self.streak_step(dt, world);
+            self.heard_left -= dt;
+            if self.heard_left <= 0.0 {
+                self.heard = 0.0;
+            }
+            self.beset = on_foot && self.hide.is_none() && self.crowded(world);
+            self.note_step(world, dt);
+            self.crate_solid(ch);
+            self.seconds += dt;
+            if self.needs.dead() {
+                self.dead = true;
+                self.bag_open = false;
+                self.close_container();
+                let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+                let kills = self.kills as f64;
+                self.event(EventKind::PlayerDied, x, y, z, kills);
+            }
+        }
+        // last, so that whoever was hit in this step is already falling in this frame's picture
+        self.foes_dolls(&s, world);
+        // what the figure is seen to do about it (motion.rs)
+        ch.notice(&self.events, self.player.x, self.player.y);
+        if self.dead {
+            self.dead_for += dt;
+        }
+    }
+
+    // An edit file's houses may be placed, changed and removed while this life goes on (World::change_edits). What is kept by a changed
+    // house's name goes at once: the searches of its furniture, what its cupboards held, the ways through it, and its residents are out
+    // of doors. The rest waits until the chunks in view are built again, since what stands where is read from them. Then: nobody and
+    // nothing is left in a new house's way; and what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
+    // the houses that are there then. (The player falls by Game::update, which holds nobody up.)
+    fn follow_houses(&mut self, world: &mut World) {
+        if world.edits_stamp == self.houses_seen {
+            return;
+        }
+        let regions = world.houses_changed_since(self.houses_seen);
+        if regions.len() == 0 {
+            // no line of a house changed: the edits as they are now are what the next change is measured from
+            self.houses_seen = world.edits_stamp;
+            self.houses_looked = world.edits_stamp;
+            self.edits_seen = world.cache.edits.clone();
+            return;
+        }
+        let mut change = HouseChange::new(self.edits_seen.clone(), regions);
+        if world.edits_stamp != self.houses_looked {
+            self.houses_looked = world.edits_stamp;
+            self.loot_forget_houses(world, &mut change);
+            self.foes.turn_out(world, &mut change);
+        }
+        if world.rebuilding() {
+            // (a way found now may be through an old house that still stands)
+            self.foes.forget_ways();
+            return;
+        }
+        self.foes.follow_houses(world, &mut change);
+        self.loot_follow_houses(world, &mut change);
+        self.houses_seen = world.edits_stamp;
+        self.edits_seen = world.cache.edits.clone();
+    }
+
+    // Furniture lines too may change while this life goes on: a house's pieces change in the step that builds its chunk again. A
+    // search or a window on a piece that went ends with it; then, when the chunks in view are built, nobody is left standing in one.
+    // What was taken stays taken, and what is on a floor, or lies dead, stays where it is.
+    fn follow_furniture(&mut self, world: &mut World) {
+        if world.pieces_changed == self.pieces_seen {
+            return;
+        }
+        if world.rebuilding() {
+            // (a way found now may be round a piece that is gone)
+            self.foes.forget_ways();
+            return;
+        }
+        self.foes.follow_furniture(world);
+        self.pieces_seen = world.pieces_changed;
+    }
+
+    // Q in a police car: its siren. Everybody hears it, and the director sends whom it called.
+    fn siren_step(&mut self, cars: Option<&Cars>, pressed: u64, dt: f64) {
+        self.police = match cars.and_then(|c| c.driven) {
+            Some(d) => d.style == crate::carmodel::POLICE,
+            None => false,
+        };
+        if self.police && pressed & KEY_Q != 0 {
+            self.siren = !(self.siren && self.siren_aboard);
+            self.siren_t = 0.0;
+        }
+        if let Some(d) = cars.and_then(|c| c.driven) {
+            if self.police {
+                self.siren_at = (d.state.x, d.state.y, d.z);
+                self.siren_yaw = d.state.angle;
+                self.siren_left = SIREN_ALONE;
+            }
+        }
+        if self.siren && self.siren_aboard && !self.police {
+            let (x, y, z) = self.siren_at;
+            self.event(EventKind::Decoy, x, y, z, 0.0);
+        }
+        if !self.police {
+            self.siren_left -= dt;
+            self.siren = self.siren && self.siren_left > 0.0;
+        }
+        self.siren_aboard = self.siren && self.police;
+        self.siren_t -= dt;
+        if self.siren && self.siren_t <= 0.0 {
+            self.siren_t = SIREN_EVERY;
+            let (x, y, z) = self.siren_at;
+            self.foes.noise(x, y, z, SIREN_HEARD);
+            self.event(EventKind::Siren, x, y, z, 0.0);
+        }
+    }
+
+    // At the wheel the key of the bandage works as on foot.
+    fn bind_aboard(&mut self, pressed: u64) {
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 {
+                if let Some(i) = self.bag.hotbar(n) {
+                    let what = self.bag.slot(i).map(|s| s.item).unwrap_or(item::WOOD);
+                    if what == item::BANDAGE || what == item::MEDKIT {
+                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                            self.used(what);
+                        }
+                    } else if self.rag(i) {
+                        self.bind_with(i);
+                    } else if weapon::def(self.bag.slot(i).map(|s| weapon::of_item(Some(s.item))).unwrap_or(weapon::FISTS)).gun {
+                        self.hand = i;
+                    }
+                }
+            }
+        }
+    }
+
+    // A noise the player makes. The loudest of the last seconds is told on the screen.
+    pub fn loud(&mut self, radius: f64) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.foes.noise(x, y, z, radius);
+        if radius >= self.heard || self.heard_left <= 0.0 {
+            self.heard = radius;
+            self.heard_left = HEARD_TOLD;
+        }
+    }
+
+    // Every third kill of a row gives the breath back, and a little health; every tenth brings a crate.
+    fn streak_step(&mut self, dt: f64, world: &World) {
+        self.streak_left -= dt;
+        if self.streak_left <= 0.0 {
+            self.streak = 0;
+        }
+        let before = self.streak;
+        if self.kills > self.streak_kills {
+            self.streak += self.kills - self.streak_kills;
+            self.streak_left = if self.player.on_foot { STREAK } else { STREAK_DRIVING };
+        }
+        self.streak_kills = self.kills;
+        if self.streak / WIND_EVERY > before / WIND_EVERY {
+            self.needs.stamina = survival::needs::MAX;
+            self.needs.health = (self.needs.health + WIND_HEALTH).min(survival::needs::MAX);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::SecondWind, x, y, z, n);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && !self.player.on_foot {
+            // whoever does it in a car has something of it there
+            self.bag.add(item::AMMO_9, SPOILS);
+            if self.streak / CRATE_EVERY % 2 == 1 {
+                self.bag.add(item::BANDAGE, 1);
+            }
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Spoils, x, y, z, SPOILS as f64);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && self.director.on && self.crate_free() && self.send_crate(world) {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::Reward, x, y, z, n);
+        }
+    }
+
+    // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
+    fn own_keys(&mut self, pressed: u64, ch: &mut Character) {
+        if pressed & KEY_C != 0 {
+            self.sneaking = !self.sneaking;
+        }
+        if pressed & KEY_Q != 0 {
+            self.torch = !self.torch;
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Torch, x, y, z, 0.0);
+        }
+        if pressed & KEY_I != 0 {
+            if self.loot.container.is_some() {
+                self.close_container();
+                self.bag_open = false;
+            } else {
+                self.bag_open = !self.bag_open;
+            }
+        }
+        if pressed & KEY_BRAKE != 0 && self.bag_open {
+            self.drop_slot(self.selected);
+        }
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 {
+                if self.bag.hotbar(n).map(|i| self.bind_with(i)) == Some(true) {
+                    continue;
+                }
+                let held = match self.bag.hotbar(n) {
+                    Some(i) => self.bag.slot(i),
+                    None => None,
+                };
+                if let Some(s) = held {
+                    if item::def(s.item).kind == item::Kind::Gear {
+                        if let Some(i) = self.bag.hotbar(n) {
+                            self.equip_slot(i, ch);
+                        }
+                        continue;
+                    }
+                }
+                if self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
+                    if let Some(s) = held {
+                        self.used(s.item);
+                    }
+                }
+            }
+        }
+    }
+
+    // Is pocket `i` cloth or clothes, and the player bleeding? Then a strip of it will do for a bandage. Ours: the rules' table of items
+    // has no use for them.
+    pub fn rag(&self, i: usize) -> bool {
+        match self.bag.slot(i) {
+            Some(s) => self.needs.bleeding > 0 && (s.item == item::CLOTH || s.item == item::DIRTY_CLOTHES),
+            None => false,
+        }
+    }
+
+    // It stops the bleeding and mends nothing.
+    fn bind_with(&mut self, i: usize) -> bool {
+        if !self.rag(i) {
+            return false;
+        }
+        if let Some(s) = self.bag.slot(i) {
+            self.bag.slots[i] = if s.count <= 1 { None } else { Some(Stack { item: s.item, count: s.count - 1 }) };
+        }
+        self.needs.bleeding = 0;
+        self.needs.bleed_tick = 0.0;
+        self.needs.bleed_left = 0.0;
+        self.used(item::BANDAGE);
+        true
+    }
+
+    fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
+        let s = match self.bag.slot(i) {
+            Some(s) => s,
+            None => return false,
+        };
+        if item::def(s.item).kind != item::Kind::Gear {
+            return false;
+        }
+        let id = s.item;
+        let mut o = ch.outfit;
+        match id {
+            item::DAYPACK => o.pack = crate::people::PACK_DAYPACK,
+            item::FIELD_PACK => o.pack = crate::people::PACK_FIELD,
+            item::HIKING_PACK => o.pack = crate::people::PACK_HIKING,
+            item::TACTICAL_PACK => o.pack = crate::people::PACK_TACTICAL,
+            item::CAP => o.hat = crate::people::HAT_CAP,
+            item::BEANIE => o.hat = crate::people::HAT_BEANIE,
+            item::BOONIE => o.hat = crate::people::HAT_BOONIE,
+            item::JACKET => {
+                if o.top == crate::people::TOP_JACKET {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_JACKET;
+            }
+            item::HOODIE => {
+                if o.top == crate::people::TOP_HOODIE {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_HOODIE;
+            }
+            item::VEST => {
+                if o.top == crate::people::TOP_VEST {
+                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
+                }
+                o.top = crate::people::TOP_VEST;
+            }
+            item::CARGO_PANTS => o.pants = crate::people::PANTS_CARGO,
+            _ => return false,
+        }
+        ch.set_outfit(o);
+        self.bag.take(i);
+        if let Some(cap) = item::pack_pockets(id) {
+            let overflow = self.bag.resize(cap);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            for k in 0..overflow.len() {
+                self.drop_stack(overflow[k], x, y, z);
+            }
+            let len = self.bag.slots.len();
+            if len > 0 {
+                if self.selected >= len {
+                    self.selected = len - 1;
+                }
+                if self.hand >= len {
+                    self.hand = len - 1;
+                }
+            }
+        }
+        self.used(id);
+        true
+    }
+
+    fn used(&mut self, what: item::ItemId) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.event(EventKind::Used, x, y, z, what as f64);
+    }
+
+    // What a swimmer let go of in this step (from `from` on of the things on the ground) is put on the nearest dry ground of the chunks
+    // there are; with none within 100 m it floats where it is.
+    fn drop_ashore(&mut self, world: &World, from: usize) {
+        for k in from..self.loot.ground.len() {
+            let (x, y) = (self.loot.ground[k].x, self.loot.ground[k].y);
+            let mut best: Option<(f64, f64)> = None;
+            let mut ring = 1;
+            while ring <= 70 && best.is_none() {
+                let n = 16 + ring;
+                for a in 0..n {
+                    let turn = (a as f32) * fang::math::TWO_PI / (n as f32);
+                    let px = x + 50.0 * (ring as f64) * (cos(turn) as f64);
+                    let py = y + 50.0 * (ring as f64) * (sin(turn) as f64);
+                    if world.has((px / 1000.0).floor() as i32, (py / 1000.0).floor() as i32) && world.water_over(px, py) <= 0.0 {
+                        best = Some((px, py));
+                        break;
+                    }
+                }
+                ring += 1;
+            }
+            match best {
+                Some((px, py)) => {
+                    self.loot.ground[k].x = px;
+                    self.loot.ground[k].y = py;
+                    self.loot.ground[k].z = world.footing(px, py);
+                }
+                None => self.loot.ground[k].z = world.water(x, y),
+            }
+        }
+    }
+
+    fn drop_slot(&mut self, i: usize) {
+        if let Some(stack) = self.bag.take(i) {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.drop_stack(stack, x, y, z);
+        }
+    }
+
+    // Asked by the windows; done at the start of the next step.
+    pub fn act(&mut self, a: Action) {
+        self.actions.push(a);
+    }
+
+    fn apply_actions(&mut self, ch: &mut Character) {
+        for n in 0..self.actions.len() {
+            let a = self.actions[n];
+            match a {
+                Action::Select(i) => self.selected = i,
+                Action::Use(i) => {
+                    if self.bind_with(i) {
+                        continue;
+                    }
+                    if let Some(s) = self.bag.slot(i) {
+                        if item::def(s.item).kind == item::Kind::Gear {
+                            self.equip_slot(i, ch);
+                        } else if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                            self.used(s.item);
+                        }
+                    }
+                }
+                Action::Hold(i) => self.hand = i,
+                Action::Move(from, to) => {
+                    self.bag.move_slot(from, to);
+                }
+                Action::Drop(i) => self.drop_slot(i),
+                Action::Take(i) => self.take_from_container(i),
+                Action::TakeAll => self.take_all(),
+                Action::Close => {
+                    self.bag_open = false;
+                    self.close_container();
+                }
+            }
+        }
+        self.actions.clear();
+    }
+
+    // Is the bag or a container open (the mouse belongs to it)?
+    pub fn ui_open(&self) -> bool {
+        self.bag_open || self.loot.container.is_some()
+    }
+
+    pub fn event(&mut self, kind: EventKind, x: f64, y: f64, z: f64, amount: f64) {
+        self.events.push(Event { kind: kind, x: x, y: y, z: z, amount: amount });
+    }
+
+    // A blow from (from_x, from_y, from_z); `bleed`: it leaves a bleeding stack.
+    pub fn hurt_player(&mut self, damage: f64, from_x: f64, from_y: f64, from_z: f64, bleed: bool) {
+        if self.dead {
+            return;
+        }
+        // through a car window they get at less of one
+        let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
+        // who has only just begun is reading what the keys do
+        let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
+        // nearly dead one gets a chance to run
+        let damage = if self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
+        if self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
+            self.gasped = self.seconds;
+            self.foes.bite_wait = GASP;
+        }
+        self.needs.hurt(damage);
+        if bleed {
+            self.needs.bleed();
+        }
+        self.event(EventKind::Hurt, from_x, from_y, from_z, damage);
+    }
+
+    // The weapon in hand (weapon::*).
+    pub fn weapon(&self) -> u8 {
+        let held: Option<Stack> = self.bag.slot(self.hand);
+        match held {
+            Some(s) => weapon::of_item(Some(s.item)),
+            None => weapon::FISTS,
+        }
+    }
+
+    pub fn gait(&self, input: &Input) -> Gait {
+        if self.dead || self.hide.is_some() {
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+        }
+        let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
+        let aim = free && input.buttons & BUTTON_RIGHT != 0;
+        let attack = free && input.buttons & BUTTON_LEFT != 0;
+        if self.player.swimming {
+            // the sprint key swims fast; no sneaking, aiming or facing where one looks
+            let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
+        }
+        let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+        Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
+    }
+
+    fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
+        let cp = cos(cam.pitch) as f64;
+        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
+        let eye = [cam.x, cam.y, cam.alt];
+        let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
+        // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
+        let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
+        let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];
+        let far = [from[0] + look[0] * AIM_RANGE, from[1] + look[1] * AIM_RANGE, from[2] + look[2] * AIM_RANGE];
+        let mut t = match world.sight_blocked(from, far, &mut self.scratch) {
+            Some(t) => t,
+            None => 1.0,
+        };
+        // the ground
+        let steps = 64;
+        for i in 1..steps {
+            let s = t * (i as f64) / (steps as f64);
+            let x = from[0] + (far[0] - from[0]) * s;
+            let y = from[1] + (far[1] - from[1]) * s;
+            let z = from[2] + (far[2] - from[2]) * s;
+            if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
+                t = s;
+                break;
+            }
+        }
+        let target = [from[0] + (far[0] - from[0]) * t, from[1] + (far[1] - from[1]) * t, from[2] + (far[2] - from[2]) * t];
+        let len = distance(chest, target);
+        let dir = if len > 1.0 { [(target[0] - chest[0]) / len, (target[1] - chest[1]) / len, (target[2] - chest[2]) / len] } else { look };
+        Aim { chest: chest, dir: dir, eye: eye, look: look, target: target }
+    }
+
+    // ---- for the drawing ----------------------------------------------------------------------------------------------
+
+    // The zombies, for Onslaught::prepare_figures.
+    pub fn figures(&self, out: &mut Vec<Figure>) {
+        out.clear();
+        self.foes_figures(out);
+    }
+
+    // The ragdolls among them.
+    pub fn dolls(&self) -> &[Doll] {
+        &self.foes.dolls
+    }
+
+    pub fn tracers(&self) -> &[Tracer] {
+        &self.fight.tracers
+    }
+
+    // What survival draws that is neither a figure nor the weapon in hand (things on the ground ...), as triangles in renderer
+    // units about the origin (ox, oy). Both renderers draw it.
+    pub fn props(&self, ox: f64, oy: f64, out: &mut Batch) {
+        self.wildlife.draw(ox, oy, out);
+        self.loot_props(ox, oy, out);
+        self.fight_props(ox, oy, out);
+        self.crate_props(ox, oy, out);
+        self.debris_props(ox, oy, out);
+        self.fire_props(ox, oy, out);
+    }
+
+    // ---- words ----------------------------------------------------------------------------------------------------------
+
+    // The console's words for survival (give, heal, night, band); None if `word` is none of them.
+    pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
+        if word == "give" {
+            let mut parts = arg.split_whitespace();
+            let what = match parts.next() {
+                Some(w) => item::find(w),
+                None => None,
+            };
+            let what = match what {
+                Some(w) => w,
+                None => return Some("give ITEM [COUNT] (beans, water, pistol, ammo9 ...)".to_string()),
+            };
+            let count = match parts.next() {
+                Some(n) => match n.parse::<u16>() {
+                    Ok(n) => n,
+                    Err(_) => return Some("give ITEM [COUNT]".to_string()),
+                },
+                None => item::def(what).pickup,
+            };
+            let got = self.bag.add(what, count);
+            let mut said = "given ".to_string();
+            said.push_str(&got.to_string());
+            said.push(' ');
+            said.push_str(item::def(what).name);
+            return Some(said);
+        }
+        if word == "heal" {
+            self.needs = Needs::new();
+            return Some("healed".to_string());
+        }
+        if word == "night" {
+            // just before dark, so that night falls in the next step as it would
+            self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
+            return Some("night falls".to_string());
+        }
+        if word == "crate" {
+            self.drops.called = true;
+            return Some("a crate is on its way".to_string());
+        }
+        if word == "stalker" {
+            self.stalk.wait = 0.0;
+            return Some("something follows you".to_string());
+        }
+        if word == "band" || word == "brute" || word == "horde" {
+            self.director_calls(word);
+            return Some("they are coming".to_string());
+        }
+        None
+    }
+
+    // The parts of the state, in the order report() shows them.
+    fn report_fields(&self) -> Vec<String> {
+        let (loaded, reserve) = self.rounds();
+        let place = if !self.player.on_foot { "aboard" } else if self.player.indoors { "indoors" } else { "outside" };
+        let mut f: Vec<String> = Vec::new();
+        f.push(format!("day {} {}", self.clock.day, self.clock.label()));
+        f.push(format!("hp {}", self.needs.health.ceil() as i64));
+        f.push(format!("food {}", self.needs.food.ceil() as i64));
+        f.push(format!("water {}", self.needs.water.ceil() as i64));
+        f.push(format!("stamina {}", self.needs.stamina.ceil() as i64));
+        f.push(format!("weapon {}", weapon::def(self.weapon()).name));
+        f.push(format!("rounds {}+{}", loaded, reserve));
+        f.push(format!("zombies {}/{}", self.foes.awake(), self.foes.alive()));
+        f.push(format!("kills {}", self.kills));
+        f.push(format!("at {} {} {}", self.player.x.floor() as i64, self.player.y.floor() as i64, place));
+        if self.dead {
+            f.push("DEAD".to_string());
+        }
+        f
+    }
+
+    // The state as one line, for checks and the screen.
+    pub fn report(&self) -> String {
+        self.report_lines(usize::MAX)[0].clone()
+    }
+
+    // report() broken between its parts into lines of at most `chars` characters, for a screen narrower than the whole.
+    pub fn report_lines(&self, chars: usize) -> Vec<String> {
+        let fields = self.report_fields();
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        for i in 0..fields.len() {
+            if !line.is_empty() && line.len() + 2 + fields[i].len() > chars {
+                lines.push(line);
+                line = String::new();
+            }
+            if !line.is_empty() {
+                line.push_str("  ");
+            }
+            line.push_str(&fields[i]);
+        }
+        lines.push(line);
+        lines
+    }
+}

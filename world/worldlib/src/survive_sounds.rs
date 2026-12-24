@@ -1,0 +1,751 @@
+// survive_sounds - what is heard once and is over: footsteps, and in survival (survive.rs) shots, blows, doors, what hands do and the
+// zombies' voices. It hangs on Survival::events, on the feet of the figures as they are drawn and on a timer for every zombie near by.
+// It reads the game and changes nothing in it, and its dice are its own. sounding.rs puts what it finds into the frame's list.
+
+use fang::rng::Rng;
+use survival::foe;
+use survival::item::{self, ItemId, Kind};
+use survival::senses::Mind;
+use survival::weapon;
+
+use crate::boatmodel::MOTOR;
+use crate::game::Game;
+use crate::obstacle::Obstacle;
+use crate::sounding::ground;
+use crate::survive::{Event, EventKind, Survival, CHEST};
+use crate::survive_foes::Zombie;
+
+const PLANTS: f32 = 0.02; // the phase of the walk, the jog and the sprint at which the left foot lands; the right one half a cycle later
+const STEP_GAP: f32 = 0.16; // seconds: no two steps of one figure are nearer (a change of clip can pass a landing twice)
+const FEET_FAR: f64 = 500.0; // game units: a zombie's steps are heard this near,
+const FEET_FAR_BRUTE: f64 = 280.0; // a brute's from five times this,
+const FEET_MOST: usize = 4; // of so many of them, the nearest
+const VOICE_FAR: f64 = 2000.0; // and its voice this near
+const MOANS_MOST: usize = 3; // so many moan at once,
+const CALLS_MOST: usize = 4; // and beside them so many call out
+const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
+const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
+const HEART_FROM: f64 = 35.0; // health below which one hears it
+const FIRST_KEY: u32 = 0x10000;
+
+// Why a sound may end before it is over.
+#[derive(Clone, Copy, PartialEq)]
+enum Until {
+    Over,
+    ReloadStops,
+    SearchStops,
+}
+
+// One sound that rings.
+#[derive(Clone)]
+pub struct Ring {
+    pub key: u32,
+    pub patch: &'static str,
+    pub preset: &'static str,
+    pub x: f64, // game units
+    pub y: f64,
+    pub z: f64,
+    pub near: f32, // metres
+    pub gain: f32,
+    pub inside: Option<bool>, // made in a house, or not; None: in a doorway, where no wall is in the way
+    pub age: f32,     // seconds; below 0: it has yet to begin
+    pub inputs: Vec<(&'static str, f32)>,
+    who: u32, // the zombie whose voice it is, and which it follows; 0: nobody's
+    until: Until,
+}
+
+// A zombie near by: its next moan, and its feet.
+struct Near {
+    id: u32,
+    wait: f32,
+    foot: bool,
+    since: f32, // its last step
+    kept: bool,
+}
+
+pub struct Once {
+    pub rings: Vec<Ring>,
+    near: Vec<Near>,
+    rng: Rng,
+    next: u32,
+    foot: bool, // which half of the cycle the player's feet are in
+    since: f32, // the player's last step
+    beat: f32, // until the next beat of a heart near death
+    swam: bool, // the player was swimming a frame ago
+    strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
+    lived: f64, // Survival::seconds a frame ago
+    pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
+    pub scratch: Vec<Obstacle>, // for World::sight_blocked
+}
+
+fn half(phase: f32) -> bool {
+    let p = phase - PLANTS;
+    p - p.floor() < 0.5
+}
+
+fn shot_of(w: u8) -> &'static str {
+    match w {
+        weapon::PISTOL => "pistol",
+        weapon::SHOTGUN => "shotgun",
+        weapon::SMG => "smg",
+        weapon::MOSIN => "mosin",
+        weapon::GARAND => "garand",
+        weapon::WINCHESTER => "winchester",
+        _ => "rifle",
+    }
+}
+
+fn blade(w: u8) -> bool {
+    w == weapon::KNIFE || w == weapon::HATCHET
+}
+
+fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
+}
+
+// What a zombie says: 0 by itself, 1 it has noticed somebody, 2 it attacks, 3 it dies.
+fn voice_of(kind: foe::FoeKind, what: usize) -> &'static str {
+    const WALKER: [&str; 4] = ["walker_moan", "walker_alert", "walker_attack", "walker_death"];
+    const FERAL: [&str; 4] = ["feral_moan", "feral_alert", "feral_attack", "feral_death"];
+    const BRUTE: [&str; 4] = ["brute_moan", "brute_alert", "brute_attack", "brute_death"];
+    if kind == foe::BRUTE {
+        BRUTE[what]
+    } else if kind == foe::FERAL {
+        FERAL[what]
+    } else {
+        WALKER[what]
+    }
+}
+
+pub fn name_of(kind: EventKind) -> &'static str {
+    match kind {
+        EventKind::Shot => "shot",
+        EventKind::Swing => "swing",
+        EventKind::Dry => "dry",
+        EventKind::Reload => "reload",
+        EventKind::Reloaded => "reloaded",
+        EventKind::Hit => "hit",
+        EventKind::Hurt => "hurt",
+        EventKind::Noticed => "noticed",
+        EventKind::Attack => "attack",
+        EventKind::ZombieDied => "zombie died",
+        EventKind::Headshot => "headshot",
+        EventKind::Door => "door",
+        EventKind::DoorHit => "door hit",
+        EventKind::DoorBroken => "door broken",
+        EventKind::Barred => "barred",
+        EventKind::Crash => "crash",
+        EventKind::Torch => "torch",
+        EventKind::CrateComes => "crate comes",
+        EventKind::CrateLanded => "crate landed",
+        EventKind::Smash => "smash",
+        EventKind::Shove => "shove",
+        EventKind::Rises => "rises",
+        EventKind::Siren => "siren",
+        EventKind::Reward => "reward",
+        EventKind::Horde => "horde",
+        EventKind::Brute => "brute",
+        EventKind::BruteDown => "brute down",
+        EventKind::Opening => "opening",
+        EventKind::HordeBroken => "horde broken",
+        EventKind::SecondWind => "second wind",
+        EventKind::Charge => "charge",
+        EventKind::Throws => "throws",
+        EventKind::Bursts => "bursts",
+        EventKind::Decoy => "decoy",
+        EventKind::Stalker => "stalker",
+        EventKind::StalkerComes => "stalker comes",
+        EventKind::StalkerDied => "stalker died",
+        EventKind::Lands => "lands",
+        EventKind::TooFast => "too fast",
+        EventKind::Spoils => "spoils",
+        EventKind::Hides => "hides",
+        EventKind::Smelt => "smelt",
+        EventKind::Dragged => "dragged",
+        EventKind::Prowls => "prowls",
+        EventKind::Creak => "creak",
+        EventKind::Stirs => "stirs",
+        EventKind::SearchStarted => "search started",
+        EventKind::SearchDone => "search done",
+        EventKind::Opened => "opened",
+        EventKind::PickedUp => "picked up",
+        EventKind::Used => "used",
+        EventKind::Dropped => "dropped",
+        EventKind::NightWarning => "night warning",
+        EventKind::NightFalls => "night falls",
+        EventKind::Pack => "pack",
+        EventKind::Band => "band",
+        EventKind::Dawn => "dawn",
+        EventKind::PlayerDied => "player died",
+    }
+}
+
+impl Once {
+    pub fn new() -> Once {
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+    }
+
+    // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
+    pub fn step(&mut self, game: &Game, dt: f32) {
+        self.quiet.clear();
+        let mut k = 0;
+        while k < self.rings.len() {
+            let r = &mut self.rings[k];
+            let before = r.age;
+            r.age += dt;
+            if before < 0.0 && r.age >= 0.0 {
+                r.age = 0.0;
+            }
+            if r.age > KEEP {
+                self.rings.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        self.oars(game);
+        if let Some(s) = &game.survival {
+            if s.seconds < self.lived {
+                // a new life
+                self.rings.clear();
+                self.near.clear();
+            }
+            self.lived = s.seconds;
+            self.stop(s);
+            for i in 0..s.events.len() {
+                self.event(game, s, s.events[i], i);
+            }
+            self.zombies(game, s, dt);
+            self.heart(game, s, dt);
+        }
+        self.feet(game, dt);
+    }
+
+    fn ring(&mut self, game: &Game, patch: &'static str, preset: &'static str, at: (f64, f64, f64), near: f32, gain: f32) -> usize {
+        let inside = game.world.indoors(at.0, at.1, at.2 + 5.0);
+        self.next = if self.next == u32::MAX { FIRST_KEY } else { self.next + 1 };
+        self.rings.push(Ring { key: self.next, patch: patch, preset: preset, x: at.0, y: at.1, z: at.2, near: near, gain: gain, inside: Some(inside), age: 0.0, inputs: Vec::new(), who: 0, until: Until::Over });
+        self.rings.len() - 1
+    }
+
+    // What ends early: a reload or a search that was broken off, the voice of one that is dead or gone.
+    fn stop(&mut self, s: &Survival) {
+        let loaded = s.events.iter().any(|e| e.kind == EventKind::Reloaded);
+        let mut k = 0;
+        while k < self.rings.len() {
+            let r = &mut self.rings[k];
+            if r.patch == "siren" {
+                r.x = s.siren_at.0; // it rides along
+                r.y = s.siren_at.1;
+            }
+            if loaded && r.until == Until::ReloadStops {
+                r.until = Until::Over; // it went through
+            }
+            let mut gone = match r.until {
+                Until::ReloadStops => s.fight.reload_left <= 0.0,
+                Until::SearchStops => s.loot.search.is_none(),
+                Until::Over => false,
+            };
+            if r.who != 0 {
+                gone = true;
+                for z in &s.foes.list {
+                    if z.id == r.who {
+                        // the dying one still has its last breath
+                        gone = !z.alive() && r.preset != voice_of(z.kind, 3);
+                        r.x = z.x;
+                        r.y = z.y;
+                        r.z = z.z + HEAD * foe::def(z.kind).scale;
+                    }
+                }
+            }
+            if gone {
+                if r.who != 0 && r.age < 0.0 {
+                    self.quiet.push((EventKind::Noticed, "it died first"));
+                }
+                self.rings.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    // How many moan, or how many call out.
+    fn voices(&self, moans: bool) -> usize {
+        let mut n = 0;
+        for r in &self.rings {
+            let moan = r.preset == "walker_moan" || r.preset == "feral_moan";
+            if r.who != 0 && r.age < 1.5 && moan == moans {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    // Zombie `z` says something; whatever it was saying it leaves off.
+    fn say(&mut self, game: &Game, z: &Zombie, what: usize, later: f32) {
+        let mut k = 0;
+        while k < self.rings.len() {
+            if self.rings[k].who == z.id {
+                if self.rings[k].age < 0.0 {
+                    // only a call at the sight of somebody is late
+                    self.quiet.push((EventKind::Noticed, "it attacks already"));
+                }
+                self.rings.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        if what > 0 && what < 3 && self.voices(false) >= CALLS_MOST {
+            self.quiet.push((if what == 1 { EventKind::Noticed } else { EventKind::Attack }, "enough of them call out"));
+            return;
+        }
+        let near = if z.kind == foe::BRUTE { 9.0 } else if what == 0 { 3.0 } else { 4.5 };
+        let i = self.ring(game, "voice", voice_of(z.kind, what), (z.x, z.y, z.z + HEAD * foe::def(z.kind).scale), near, 1.0);
+        self.rings[i].who = z.id;
+        self.rings[i].age = -later;
+        for n in self.near.iter_mut() {
+            if n.id == z.id {
+                n.wait = n.wait.max(2.5);
+            }
+        }
+    }
+
+    fn event(&mut self, game: &Game, s: &Survival, e: Event, number: usize) {
+        let at = (e.x, e.y, e.z);
+        let chest = (e.x, e.y, e.z + CHEST);
+        let driving = game.driving() || game.boating();
+        let of = |kind: EventKind| -> Option<Event> {
+            for o in &s.events {
+                if o.kind == kind {
+                    return Some(*o);
+                }
+            }
+            None
+        };
+        // the zombie it is about: the one that stands there
+        let mut who: Option<Zombie> = None;
+        if e.kind == EventKind::Noticed || e.kind == EventKind::Attack || e.kind == EventKind::ZombieDied {
+            let mut best = 90.0;
+            for z in &s.foes.list {
+                let d = flat(z.x, z.y, e.x, e.y);
+                let dead = e.kind == EventKind::ZombieDied;
+                if d < best && z.alive() != dead && (z.kind as f64) == e.amount && (!dead || z.down < 0.2) {
+                    best = d;
+                    who = Some(*z);
+                }
+            }
+            if who.is_none() {
+                self.quiet.push((e.kind, "no zombie there"));
+            }
+        }
+        match e.kind {
+            EventKind::Shot => {
+                let i = self.ring(game, "gun", shot_of(e.amount as u8), chest, 8.0, 1.0);
+                let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
+                self.rings[i].inputs.push(("indoors", inside));
+            }
+            EventKind::Swing => {
+                let w = e.amount as u8;
+                let preset = if w == weapon::BAT { "swing_bat" } else if blade(w) { "swing_blade" } else { "swing_fists" };
+                self.ring(game, "blow", preset, chest, 5.0, 1.0);
+            }
+            EventKind::Dry => {
+                self.ring(game, "handling", "dry", chest, 5.0, 1.0);
+            }
+            EventKind::Reload => {
+                let w = e.amount as u8;
+                let one_by_one = w == weapon::SHOTGUN || w == weapon::WINCHESTER || w == weapon::MOSIN;
+                let i = self.ring(game, "handling", if one_by_one { "rounds" } else { "magazine" }, chest, 5.0, 1.0);
+                self.rings[i].until = Until::ReloadStops;
+            }
+            EventKind::Reloaded => {
+                self.ring(game, "handling", "ready", chest, 5.0, 1.0);
+            }
+            EventKind::Hit => {
+                // a blast of shot hits one body several times: that is one sound
+                for k in 0..number {
+                    let o = s.events[k];
+                    if o.kind == EventKind::Hit && flat(o.x, o.y, e.x, e.y) < 40.0 {
+                        self.quiet.push((e.kind, "the same blow"));
+                        return;
+                    }
+                }
+                let preset = if of(EventKind::Shot).is_some() {
+                    "hit_bullet"
+                } else {
+                    match of(EventKind::Swing) {
+                        Some(w) if blade(w.amount as u8) => "hit_blade",
+                        Some(_) => "hit_blunt",
+                        None if driving => "hit_car",
+                        None => "hit_blunt",
+                    }
+                };
+                self.ring(game, "blow", preset, chest, if driving { 8.0 } else { 4.0 }, 1.0);
+            }
+            // hunger, thirst and bleeding hurt a little in every step: only a blow is heard
+            EventKind::Hurt if e.x != s.player.x || e.y != s.player.y => {
+                let me = (s.player.x, s.player.y, s.player.z + CHEST);
+                self.ring(game, "blow", "bitten", me, 5.0, 1.0);
+                if !s.dead {
+                    self.ring(game, "voice", "player_hurt", me, 5.0, 1.0);
+                }
+            }
+            EventKind::PlayerDied => {
+                self.ring(game, "voice", "player_death", chest, 5.0, 1.0);
+                let i = self.ring(game, "blow", "falls", at, 5.0, 1.0);
+                self.rings[i].age = -0.45;
+            }
+            EventKind::Noticed => {
+                if let Some(z) = who {
+                    // several that notice at once do not answer in chorus
+                    let later = 0.5 * self.rng.next_f32();
+                    self.say(game, &z, 1, later);
+                }
+            }
+            EventKind::Attack => {
+                if let Some(z) = who {
+                    self.say(game, &z, 2, 0.0);
+                }
+            }
+            EventKind::ZombieDied => {
+                if let Some(z) = who {
+                    self.say(game, &z, 3, 0.05);
+                }
+                let i = self.ring(game, "blow", "falls", at, 4.0, 1.0);
+                self.rings[i].age = -0.5; // it takes that long to go down
+            }
+            EventKind::Headshot => {
+                self.ring(game, "blow", "hit_blade", chest, 7.0, 1.0);
+            }
+            EventKind::Door => {
+                let i = self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, chest, 5.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::CrateLanded => {
+                self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
+            }
+            EventKind::CrateComes => {}
+            EventKind::Opening => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 24.0, 1.0);
+            }
+            EventKind::Horde => {
+                // three howls side by side, heard from far
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 34.0, 1.0);
+                self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
+                self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
+            }
+            EventKind::Brute | EventKind::Charge => {
+                self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
+            }
+            EventKind::Rises => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + 20.0), 16.0, 1.0);
+            }
+            EventKind::Siren => {
+                self.ring(game, "siren", "wail", chest, 14.0, 0.8);
+            }
+            EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Throws => {
+                self.ring(game, "blow", "swing_bat", chest, 5.0, 0.8);
+            }
+            EventKind::Bursts => {
+                self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
+            }
+            EventKind::Stalker => {
+                // a breath, low and near
+                let i = self.ring(game, "voice", "feral_moan", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::StalkerComes => {
+                let i = self.ring(game, "voice", "feral_alert", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Lands => {
+                self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
+            }
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Hides => {
+                let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
+                self.rings[i].inside = None;
+            }
+            EventKind::Smelt | EventKind::Dragged => {
+                let i = self.ring(game, "voice", "walker_alert", chest, 12.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Prowls => {
+                // feet in the grass, a hand along the wall, and it tries what it finds
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 13.0, 1.0);
+                self.rings[i].inside = None;
+                if e.amount > 0.0 {
+                    let i = self.ring(game, "door", "struck", chest, 4.0, 0.5);
+                    self.rings[i].inside = None;
+                }
+                if e.amount > 2.0 {
+                    let i = self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 9.0, 0.8);
+                    self.rings[i].inside = None;
+                }
+            }
+            EventKind::Creak => {
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Shove => {
+                self.ring(game, "blow", if e.amount > 0.0 { "hit_blunt" } else { "swing_fists" }, chest, 5.0, 1.0);
+            }
+            EventKind::Smash => {
+                self.ring(game, "door", "broken", chest, 12.0, 1.0);
+            }
+            EventKind::Stirs => {
+                // muffled by nothing: it is meant to be heard all over the house
+                let i = self.ring(game, "door", "struck", chest, 14.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Torch => {
+                self.ring(game, "handling", "dry", chest, 5.0, 0.5);
+            }
+            EventKind::Crash => {
+                self.ring(game, "blow", "hit_car", chest, 8.0, 1.0);
+            }
+            EventKind::Barred => {
+                self.ring(game, "blow", "hit_blunt", chest, 5.0, 1.0);
+            }
+            // the blow that breaks it is one sound, not two
+            EventKind::DoorHit if of(EventKind::DoorBroken).is_none() => {
+                let i = self.ring(game, "door", "struck", chest, 7.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::DoorBroken => {
+                let i = self.ring(game, "door", "broken", chest, 8.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::SearchStarted => {
+                let i = self.ring(game, "handling", "search", chest, 5.0, 0.8);
+                self.rings[i].until = Until::SearchStops;
+            }
+            EventKind::Opened => {
+                self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, at, 3.0, 0.5);
+            }
+            EventKind::PickedUp => {
+                self.ring(game, "handling", "pick_up", at, 5.0, 1.0);
+            }
+            EventKind::Used => {
+                // a bandage is cloth, not food
+                let heals = item::def(e.amount as ItemId).kind == Kind::Heal;
+                self.ring(game, "handling", if heals { "search" } else { "eat" }, chest, 5.0, 1.0);
+            }
+            EventKind::Dropped => {
+                self.ring(game, "handling", "put_down", at, 5.0, 1.0);
+            }
+            EventKind::DoorHit => self.quiet.push((e.kind, "the door breaks")),
+            EventKind::Hurt => {}
+            EventKind::SearchDone => self.quiet.push((e.kind, "the window shows it")),
+            EventKind::Pack => self.quiet.push((e.kind, "its zombies are heard")),
+            // a howl from where they come, loud enough to turn the head
+            EventKind::Band => {
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
+            }
+            EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
+        }
+    }
+
+    // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
+    // Near death one hears one's own heart, the faster the nearer.
+    fn heart(&mut self, game: &Game, s: &Survival, dt: f32) {
+        let left = (s.needs.health / HEART_FROM) as f32;
+        if s.dead || left >= 1.0 {
+            self.beat = 0.0;
+            return;
+        }
+        self.beat -= dt;
+        if self.beat <= 0.0 {
+            self.beat = 0.5 + 0.5 * left;
+            self.ring(game, "blow", "heart", (s.player.x, s.player.y, s.player.z + 30.0), 5.0, 1.0);
+        }
+    }
+
+    fn zombies(&mut self, game: &Game, s: &Survival, dt: f32) {
+        for n in self.near.iter_mut() {
+            n.kept = false;
+        }
+        let (px, py) = (s.player.x, s.player.y);
+        let mut walkers: Vec<(f64, usize)> = Vec::new(); // those whose steps are heard, the nearest first
+        for i in 0..s.foes.list.len() {
+            let z = s.foes.list[i];
+            let d = flat(z.x, z.y, px, py);
+            if !z.alive() || d > VOICE_FAR {
+                continue;
+            }
+            let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
+            let mut at = self.near.len();
+            for k in 0..self.near.len() {
+                if self.near[k].id == z.id {
+                    at = k;
+                }
+            }
+            if at == self.near.len() {
+                let wait = 24.0 * self.rng.next_f32();
+                self.near.push(Near { id: z.id, wait: wait, foot: half(z.phase), since: 1.0, kept: true });
+            }
+            self.near[at].kept = true;
+            self.near[at].since += dt;
+            // one that has begun to hunt does not wait out a stroller's pause
+            let wait = self.near[at].wait - dt;
+            self.near[at].wait = if after { wait.min(6.0) } else { wait };
+            if self.near[at].wait <= 0.0 {
+                let r = self.rng.next_f32();
+                self.near[at].wait = if after { 3.0 + 4.0 * r } else { 18.0 + 24.0 * r }; // a moan ought to mean something
+                if z.knock <= 0.0 && self.voices(true) < MOANS_MOST {
+                    self.say(game, &z, 0, 0.0);
+                }
+            }
+            // a brute's steps are heard from far, and before anyone else's
+            let far = if z.kind == foe::BRUTE { FEET_FAR_BRUTE } else { FEET_FAR };
+            let d = if z.kind == foe::BRUTE { d * 0.2 } else { d };
+            if d < far && !z.standing && z.knock <= 0.0 {
+                let mut k = 0;
+                while k < walkers.len() && walkers[k].0 <= d {
+                    k += 1;
+                }
+                walkers.insert(k, (d, i));
+                walkers.truncate(FEET_MOST);
+            }
+        }
+        let mut k = 0;
+        while k < self.near.len() {
+            if self.near[k].kept {
+                k += 1;
+            } else {
+                self.near.remove(k);
+            }
+        }
+        for w in &walkers {
+            let z = s.foes.list[w.1];
+            let mut lands = false;
+            for n in self.near.iter_mut() {
+                if n.id == z.id && n.foot != half(z.phase) {
+                    n.foot = !n.foot;
+                    lands = n.since > STEP_GAP;
+                    if lands {
+                        n.since = 0.0;
+                    }
+                }
+            }
+            if lands {
+                if z.kind == foe::BRUTE {
+                    self.tread(game, "brute", (z.x, z.y, z.z), 1.0, 12.0, false);
+                    continue;
+                }
+                let feral = z.kind == foe::FERAL;
+                let hurry = ((z.speed / 150.0) as f32).max(0.3).min(1.0);
+                let force = if z.mind == Mind::Chase || z.mind == Mind::Hunt { hurry } else { 0.3 };
+                self.tread(game, if feral { "feral" } else { "walker" }, (z.x, z.y, z.z), force, 2.0, false);
+            }
+        }
+    }
+
+    // The player's own feet, on foot in any game.
+    fn feet(&mut self, game: &Game, dt: f32) {
+        self.since += dt;
+        let dead = match &game.survival {
+            Some(s) => s.dead,
+            None => false,
+        };
+        if !game.char_mode || game.aboard() || game.driving() || game.boating() || dead {
+            return;
+        }
+        let c = &game.ch;
+        if c.swimming {
+            self.strokes(game);
+            return;
+        }
+        self.swam = false;
+        let foot = match c.stride() {
+            Some(p) => half(p),
+            None => return,
+        };
+        if foot == self.foot {
+            return;
+        }
+        self.foot = foot;
+        if self.since < STEP_GAP {
+            return;
+        }
+        self.since = 0.0;
+        let sneaks = match &game.survival {
+            Some(s) => s.sneaking,
+            None => false,
+        };
+        let force = if sneaks { 0.15 } else { (0.25 + c.speed / 380.0).min(1.0) };
+        self.tread(game, "player", (c.x, c.y, c.z), force, 5.0, c.wading);
+    }
+
+    // The oars of the rowing boat the player is in: one sound as each stroke begins, the harder the harder he pulls.
+    fn oars(&mut self, game: &Game) {
+        let d = match &game.boats {
+            Some(b) => match &b.driven {
+                Some(d) => *d,
+                None => {
+                    self.strokes = 0;
+                    return;
+                }
+            },
+            None => return,
+        };
+        if d.kind == MOTOR || d.state.strokes == self.strokes {
+            return;
+        }
+        self.strokes = d.state.strokes;
+        if d.state.engine != 0.0 {
+            let at = (d.state.x, d.state.y, d.pose.z + 10.0);
+            let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
+            self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));
+        }
+    }
+
+    // One who swims: the splash of going in, and then the arms, twice in each cycle of the clip. All are step.patch with nothing but
+    // its water.
+    fn strokes(&mut self, game: &Game) {
+        let c = &game.ch;
+        let at = (c.x, c.y, game.world.water(c.x, c.y));
+        if !self.swam {
+            self.swam = true;
+            self.since = 0.0;
+            self.water_sound(game, "splash", at, 1.0);
+        }
+        let foot = match c.stroke() {
+            Some(p) => half(p),
+            None => return,
+        };
+        if foot == self.foot || c.limp {
+            return;
+        }
+        self.foot = foot;
+        if self.since < STEP_GAP {
+            return;
+        }
+        self.since = 0.0;
+        let force = if c.speed > 8.0 { (0.15 + c.speed / 150.0).min(0.8) } else { 0.05 };
+        self.water_sound(game, "stroke", at, force);
+    }
+
+    fn water_sound(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), force: f32) {
+        let i = self.ring(game, "step", preset, at, 5.0, 1.0);
+        let r = &mut self.rings[i];
+        r.inputs.push(("force", force));
+        r.inputs.push(("water", 1.0));
+    }
+
+    fn tread(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), force: f32, near: f32, wades: bool) {
+        let i = self.ring(game, "step", preset, at, near, 1.0);
+        let r = &mut self.rings[i];
+        r.inputs.push(("force", force));
+        if wades {
+            r.inputs.push(("water", 1.0));
+        } else if r.inside == Some(true) {
+            r.inputs.push(("wood", 1.0));
+        } else {
+            let g = ground(&game.world, at.0, at.1);
+            r.inputs.push(("road", g.0));
+            r.inputs.push(("sand", g.1));
+            r.inputs.push(("mud", g.2));
+        }
+    }
+}

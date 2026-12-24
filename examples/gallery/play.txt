@@ -1,0 +1,28 @@
+# Hold up and left: the craft drives a ring of radius 7.6 through the six gates, in order.
+wait 1
+look
+expect gate 0
+expect won false
+expect time_left > 89
+
+up+left 90
+expect gate >= 1
+print
+look
+shot build/shots/gallery.png
+
+up+left 180
+expect gate 6
+print
+expect won true
+expect over false
+expect time_left > 0
+expect sound.coin 6
+expect sound.win 1
+expect sound.lose 0
+expect sound.hit 0
+expect playing.engine false
+
+wait 30
+look
+print

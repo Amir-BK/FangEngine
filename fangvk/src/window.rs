@@ -3,7 +3,7 @@
 //
 // The key mask is the bridge's (bridge/index.html, the table in fang::host and bridge/README.md): bits 0..7 are left, right, up,
 // down, thrust, fire, restart, brake, bits 8..12 are C, Q, E, view distance down, view distance up, bit 13 is O (onslaught), bit 14
-// is T (organic towns), bits 16..29 are the keys of protocol v2 (F G R V B 1 2 3 4 Tab PageUp PageDown comma period), bit 30 is Ctrl (either one). Bit 15 is
+// is T (free), bits 16..29 are the keys of protocol v2 (F G R V B 1 2 3 4 Tab PageUp PageDown comma period), bit 30 is Ctrl (either one). Bit 15 is
 // Escape, which the bridge does not have; it only asks the program to end.
 //
 // Mouse: pointer motion is reported as relative look while the RIGHT button is held (deltas between successive motion events; no
@@ -51,7 +51,7 @@ fn key_bit(code: u8) -> u64 {
         21 | 35 => KEY_MORE,
         // O: the onslaught mode
         32 => KEY_O,
-        // T: organic towns on / off
+        // T: free
         28 => KEY_T,
         // protocol v2: F, G, R, V, B; the number keys 1 to 4; Tab, PageUp, PageDown; comma, period
         41 => KEY_F,
@@ -72,6 +72,7 @@ fn key_bit(code: u8) -> u64 {
         18 => KEY_9,
         58 => KEY_M,
         68 => KEY_F2,
+        64 | 108 => KEY_ALT, // either Alt
         52 => KEY_Z,
         23 => KEY_TAB,
         112 => KEY_PAGE_UP,
@@ -274,6 +275,11 @@ impl Window {
         self.closed
     }
 
+    // No gamepad here yet: only the Windows window reads one (pad_win.rs).
+    pub fn pad(&mut self) -> Option<fang::pad::Pad> {
+        None
+    }
+
     // Mouse capture (cursor hidden, relative motion without a button) exists in the Windows window only; here the mouse is look-while-
     // right-button-held as ever (see "Pointer findings" in README.md), so these do nothing.
     pub fn can_capture(&self) -> bool {
@@ -310,6 +316,11 @@ impl Window {
     // The latest pointer position inside the window, in pixels.
     pub fn cursor(&self) -> (i32, i32) {
         (self.cursor_x, self.cursor_y)
+    }
+
+    // No full screen key here (window_win.rs has Alt+Enter and F11).
+    pub fn take_fullscreen_toggle(&mut self) -> bool {
+        false
     }
 
     pub fn fullscreen(&self) -> bool {
@@ -417,7 +428,7 @@ impl Window {
                         _ => typing::typed((code as usize).saturating_sub(8), shift),
                     };
                     if let Some(c) = c {
-                        let again = repeat && c == typing::CONSOLE; // held, it would open and close
+                        let again = repeat && (c == typing::CONSOLE || c == typing::REPORT); // held, it would open and close the console
                         if self.typed.len() < typing::MAX_TYPED && !self.down[37] && !self.down[105] && !again {
                             self.typed.push(c);
                         }

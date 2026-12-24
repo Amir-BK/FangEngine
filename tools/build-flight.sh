@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the flight slice (fang + examples/flightlib + the binaries flightcheck and flightview) three ways, in Linux (WSL distro `rattle`):
+# Builds the flight slice (fang + world/flightlib + the binaries flightcheck and flightview) three ways, in Linux (WSL distro `rattle`):
 #   rustc   rustc -O -D warnings            -> build/flightcheck-rustc, build/flightview-rustc
 #   dev     the Rattle compiler, dev build  -> build/flightcheck,       build/flightview
 #   o3      the Rattle compiler, -O3        -> build/flightcheck-o3,    build/flightview-o3
@@ -13,13 +13,14 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 MODE=${1:-all}
 BINS=${BINS:-"flightcheck flightview"}
 mkdir -p "$P/build/flight"
+. "$P/tools/crates.sh"
 
 build_rustc() {
   cd "$P"
   rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fang -o build/flight/libfang.rlib fang/src/lib.rs
-  rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name flightlib -L dependency=build/flight --extern fang=build/flight/libfang.rlib -o build/flight/libflightlib.rlib examples/flightlib/src/lib.rs
+  rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name flightlib -L dependency=build/flight --extern fang=build/flight/libfang.rlib -o build/flight/libflightlib.rlib $(crate_dir flightlib)/src/lib.rs
   for ex in $BINS; do
-    rustc --edition 2021 -O -D warnings -L dependency=build/flight --extern fang=build/flight/libfang.rlib --extern flightlib=build/flight/libflightlib.rlib -o build/$ex-rustc examples/$ex/src/main.rs
+    rustc --edition 2021 -O -D warnings -L dependency=build/flight --extern fang=build/flight/libfang.rlib --extern flightlib=build/flight/libflightlib.rlib -o build/$ex-rustc $(crate_dir $ex)/src/main.rs
   done
 }
 
@@ -33,10 +34,8 @@ build_rattle() {   # $1 = output suffix, rest = extra rattle flags
   local W
   W=$(mktemp -d)
   trap 'rm -rf "$W"' RETURN
-  mkdir -p "$W/examples"
   cp -r "$P/fang" "$W/"
-  cp -r "$P/examples/flightlib" "$W/examples/"
-  for ex in $BINS; do cp -r "$P/examples/$ex" "$W/examples/"; done
+  copy_crates "$W/examples"   # and those of world/
   for ex in $BINS; do
     "$RATTLE" build --unproved --crate-name $ex --output "$W/$ex" \
       --library-crates core,os,access,heap,global,alloc,std "$@" \

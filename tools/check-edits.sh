@@ -1,15 +1,16 @@
 #!/bin/bash
-# The world's edit files: examples/editcheck's self-check and its report on examples/editcheck/start.txt (no warning), built with rustc,
+# The world's edit files: world/editcheck's self-check and its report on world/editcheck/start.txt (no warning), built with rustc,
 # Rattle and Rattle -O3: all pass, and print the same text.
-# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-edits.sh     about 40 s
+# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-edits.sh     about 70 s
 #   The outputs are left in build/edits-{rustc,rattle,o3}.txt.
 [ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 rm -f build/editcheck build/editcheck-o3 build/editcheck-rustc   # a build that fails must not pass on the last binary
 export EXAMPLES=editcheck
+. tools/crates.sh
 (bash tools/build-rustc.sh && bash tools/build.sh && OUT_SUFFIX=-o3 bash tools/build.sh -O3) > build/edits-build.txt 2>&1 || { tail -20 build/edits-build.txt; echo "FAIL build"; exit 1; }
 run() {   # NAME BINARY
-  { $2 && $2 check examples/editcheck/start.txt; } > build/edits-$1.txt 2>&1
+  { $2 && $2 check $(crate_dir editcheck)/start.txt; } > build/edits-$1.txt 2>&1
 }
 run rustc build/editcheck-rustc & a=$!
 run rattle build/editcheck & b=$!

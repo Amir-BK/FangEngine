@@ -6,6 +6,14 @@ use fang::host::Input;
 
 use crate::list::{Assets, DrawList};
 
+// What happened in the window since the last look at it, while the program stands still.
+pub struct Waiting {
+    pub typed: String,              // '\n' is Enter, '\u{8}' Backspace
+    pub cursor: Option<(i32, i32)>, // in the program's pixels, if it moved
+    pub escape: bool,               // it is down
+    pub closed: bool,
+}
+
 pub trait Backend {
     // Draws the list into `fb` (offscreen).
     fn render(&mut self, list: &DrawList, assets: &Assets, fb: &mut Framebuffer) -> Result<(), String>;
@@ -15,6 +23,23 @@ pub trait Backend {
     fn poll(&mut self) -> Result<Option<Input>, String>;
     // Draws the list into the window.
     fn present(&mut self, list: &DrawList, assets: &Assets) -> Result<(), String>;
+
+    // As present, and the picture that is shown then.
+    fn present_kept(&mut self, list: &DrawList, assets: &Assets, fb: &mut Framebuffer) -> Result<(), String> {
+        self.present(list, assets)?;
+        self.render(list, assets, fb)
+    }
+
+    // ---- reports (session.rs); a backend without a keyboard to type on keeps these ----
+
+    // F8 was pressed since the last poll.
+    fn report_key(&mut self) -> bool {
+        false
+    }
+    // None: there is nobody to ask.
+    fn wait(&mut self) -> Result<Option<Waiting>, String> {
+        Ok(None)
+    }
 
     // ---- sound, in a window; a backend without it keeps these ----
 

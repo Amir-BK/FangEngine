@@ -18,7 +18,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 
 - **Switch.** `FANG_SURVIVAL=1` in both binaries (`game.enable_survival()`). Off (the default) every frame and every text is byte for byte as before: no random draw of existing code may move. It turns
   on houses and cars by itself. The onslaught (O) stays as it is and is off limits while survival is on.
-- **Two layers.** *Rules* are in a new crate `examples/survival` (crate name `survival`; depends on `fang` for `rng` only; no world, no drawing, no floats where an integer will do): items, bag, needs, weapons,
+- **Two layers.** *Rules* are in a new crate `world/survival` (crate name `survival`; depends on `fang` for `rng` only; no world, no drawing, no floats where an integer will do): items, bag, needs, weapons,
   loot tables, zombie kinds and senses as pure functions of plain values. *Glue* is `worldlib/src/survive.rs` and files beside it (`survive_*.rs`): it owns the state (`Survival`), asks the world questions and calls the rules. Drawing is in
   `worldvk`. So the rules can be compared with the original (`tools/golden/survival.mjs`) and are covered by the automatic proof.
 - **Exact or fresh.** Tables and pure rules (weapons, foods, needs, kinds, senses, skills, recipes) are exact ports, compared value by value with the JavaScript by the golden script; a difference on purpose is written down
@@ -31,7 +31,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
   "can I reach that" all use it. It is tested against the walls the walker collides with.
 - **Aim.** Along the camera: the ray through the middle of the frame, from the figure's chest to what that ray first meets. Left button attacks, right button aims (closer camera, steadier). ZombieGame's flat aim cone becomes a cone round this ray; its ranges and spreads stay.
 - **Events.** `Survival::events: Vec<Event>` is cleared at the start of a step and filled during it (`Event { kind, x, y, z, amount }`: shot, swing, hit, hurt, zombie noticed, zombie died, door, search done, picked up, night falls, dawn, died ...). The screen, sound and checks read it; nothing else reaches into the rules for them.
-- **Text for checks.** `Survival::report(&self) -> String`, one line: time, health, food, water, stamina, weapon, rounds, zombies awake/alive, kills, place. `examples/survivalcheck` plays scripts through `Game` and prints it.
+- **Text for checks.** `Survival::report(&self) -> String`, one line: time, health, food, water, stamina, weapon, rounds, zombies awake/alive, kills, place. `world/survivalcheck` plays scripts through `Game` and prints it.
 
 ### Keys, survival on foot only (in the car and the plane the keys are as now)
 
@@ -40,10 +40,10 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | aim |
 | C | sneak on / off | R | reload |
-| E | use: search, pick up, door | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
-| M | map (second round) | Enter | after death: start again |
+| M | map (in the bag: move a stack) | Enter | after death: start again |
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
 
@@ -53,7 +53,7 @@ At the wheel the left button shoots out of the window, and the hotbar's keys wor
 
 Owns every shared file. A small game that runs end to end, with each rule in its simplest form behind the call that a later slice fills in:
 
-- the crate `survival` and `examples/survivalcheck`, in the tables of `build-rustc.sh`, `build-vk-rustc.sh`, `build-vk-win.sh`, `build-vk.sh`, `build.sh` and `prove.sh`;
+- the crate `survival` and `world/survivalcheck`, in the tables of `build-rustc.sh`, `build-vk-rustc.sh`, `build-vk-win.sh`, `build-vk.sh`, `build.sh` and `prove.sh`;
 - the keys, the clock, `sight_blocked`, `Figure` and `prepare_figures`, `Event`, `report`;
 - `Survival` in worldlib with `step(&mut self, input, world, cars, flight, ch, boom)`; the hooks in `game.rs`, `main.rs` (both), `screen.rs` and `console.rs`;
 - a stub file per slice with its types and signatures fixed and documented: `needs.rs`, `item.rs`, `bag.rs`, `weapon.rs`, `foe.rs`, `senses.rs`, `loot.rs`, `night.rs` in the crate; `survive_foes.rs`, `survive_fight.rs`, `survive_loot.rs`, `survive_night.rs` in worldlib; `survhud.rs`, `held.rs` in worldvk;
@@ -71,6 +71,8 @@ Owns every shared file. A small game that runs end to end, with each rule in its
 | **screen** | `survhud.rs` | health, food, water, stamina; the clock and day; weapon and rounds; hotbar; what E would do; the search bar; bag and container windows by mouse and keys; damage flash and direction; the death screen. Plain and white like `screen.rs` |
 
 Then the lead joins them, balances one night, and writes the scripted run.
+
+**On purpose unlike the original** (`senses.rs`): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 s (ZombieGame: 3 to 7 and 1.5 to 3), so that fewer are statues; `tools/golden/survival-foes.mjs` knows. How zombies move is in [motion-and-things.md](motion-and-things.md).
 
 ## Beside it, independent of survival
 
@@ -94,7 +96,7 @@ The rules of [round3.md](round3.md) hold (dialect, only our own work, no visible
 ## As built: wave 0
 
 The frame is in: `FANG_SURVIVAL=1` in `world` and `worldvk` puts the player on foot where the camera is (the start, or `FANG_VK_START`), with ten walkers in front who come one after another and bite;
-fists kill them; health, death, Enter for a new life. `examples/survivalcheck` checks the wiring (`bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, then run `build/survivalcheck-rustc` in the WSL distro), one file per slice: a slice adds its checks to its own.
+fists kill them; health, death, Enter for a new life. `world/survivalcheck` checks the wiring (`bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, then run `build/survivalcheck-rustc` in the WSL distro), one file per slice: a slice adds its checks to its own.
 It checks that the parts are connected, not the balance: ten walkers beat a player who only stands and swings (stamina gives out after eight blows).
 
 ### How it is put together
@@ -144,7 +146,7 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
 
 `worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `survhud_icons.rs` (12 x 12 things made in code). Only the richer look draws it; without it the report line stays. No change in fangvk.
 
-- On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them; the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
+- On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them (hidden, caution when one searches for you, spotted when one sees you); the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
   the cross-hair, a mark on a hit, the red edge towards a blow, a dark edge near death; what E would do and the search bar; "It is getting dark", "Night", "Dawn"; the keys for the first ten seconds of a life; the death screen. In the car and plane only health (top left) and the clock.
   F's prompt (screen.rs) moved over the hotbar in survival.
 - Windows: mouse pointer (relative motion), click marks, double click uses (a weapon: takes it in hand), drag moves, X drops, I and Escape close. Enter acts on the mark (takes the marked found thing, or uses the marked pocket); M picks a stack up and puts it down by keys; a click takes a found thing, the "take all" line takes all.
@@ -153,11 +155,11 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
   capture and quit logic, no daylight clock label in survival. `screen.rs`: `set_size`, the F prompt, survival's keys line left to survhud, `keys` is public.
 - To join: `// JOIN(fight)` in `survhud_draw.rs` (the cross-hair's spread). The night's objective line is joined.
 - Checks: `bash tools/check-survhud.sh` drives the windows with scripted mouse and keys and reads the program's log (`FANG_SURVHUD_LOG=1`). `FANG_SURVHUD_DEMO=found,search,low,die,carry` makes states a script cannot reach quickly (a searched container, a search under way).
-- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); no scripted run walks to a real cupboard and searches it (the window checks use the made container).
+- Not done or doubtful: the Linux X window moves the pointer only while the right button is held (it has no capture); the window checks use a made container; only bodies are searched.
 
 ## As built: needs and bag
 
-`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `examples/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
+`needs.rs`, `item.rs`, `bag.rs` (crate `survival`) and `world/survivalcheck/src/needs.rs`; the comparison is `tools/golden/survival-needs.mjs`, run as `node tools/golden/survival-needs.mjs -- <survivalcheck command>` (the printer is `survivalcheck golden-needs`; `main` runs only the printer then). It imports ZombieGame's modules (`--root`, default `D:/Repositories/ZombieGame`, read only) and calls the originals: `tickSurvival`, `tickStatuses`, `tickRegen`, `spendStamina`, `regenStamina`, `consumeItem`, `addToInventory`, `moveItem`, `dropItem`, `spendAmmo`, `resolveFood`, `applyStatus`. What the script writes itself is only the composition of one step (the order of `sim/players.js` and the stamina part of `predictStep`), a stand-in for `damagePlayer` (`hp = max(0, hp - amount)`, `lastHurtAt = now`), the hotbar's `press` and the swing's cost test.
 
 **Result** (`node tools/golden/survival-needs.mjs -- ...`, PASS): the constants (19), all 27 items of the first playable (the pistol has no original row), the food weights of the three contexts (1000 rolls each), and 2000 seeded sequences of 100 operations each (ticks with changing exertion and dt from 16 ms to 15 s, blows, bleeds, eating and drinking, adding, moving, dropping, spending ammunition, hotbar keys, swings). 6,209,235 numbers, all bit-identical. The sequences reach every event: starve 697, bleed 8270, regen 200, winded 2866, refused 11962, merge 105, swap 1862, ate 1048, drank 110, healed 346, death 1894, ammunition 634, drop 1508, add 9094, a hotbar key that did not help 189. The script fails if one of them is zero.
 
@@ -218,29 +220,34 @@ joined zombies and weapons. The sizes stay the original's halves.
 ## As built: joined
 
 - **In a car or plane** (`Player::in_reach`): while it stands or crawls (a car under 100 units a second, 11 km/h; a plane that could be left, or is wrecked) zombies get at the player through it, from 18 units farther off. Moving, nothing bites. The dead neither drive, fly nor get in.
-- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, searches cupboards until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
-  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put in front of each cupboard (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
+- **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, takes food and drink off the furniture until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
+  fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put before each thing (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** fuel and damage of cars, the map on M (M moves a stack between bag and container), saving.
+- **Not there yet:** fuel and damage of cars, saving.
 
 ## As built: loot
 
-Searching, the container window's state, things on the ground and the loot tables: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `survivalcheck` (its loot
-file) and `tools/golden/survival-loot.mjs` (`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls
-are equal to the JavaScript). One line in `survivalcheck/src/main.rs` answers `golden-loot`.
+The loot tables and bodies, things on the ground and in houses, and the openable furniture: `survival/src/loot.rs`, `worldlib/src/survive_loot.rs`, `worldlib/src/spots.rs`
+(where a thing lies), `worldlib/src/furniture.rs` (the hollow carcasses and fronts), `survivalcheck` (its loot file) and `tools/golden/survival-loot.mjs`
+(`survivalcheck golden-loot` printed to a file, then `--file`; tables, lists, search numbers, 2000 room rolls and 1000 body rolls are equal to the JavaScript).
+One line in `survivalcheck/src/main.rs` answers `golden-loot`.
 
 **How much.** The chances are per room, as in the original, whose houses have about 4 rooms; the world's have 6.9 on average, so a house here holds about 1.7 times as much.
 
-**Containers.** Every piece the original lists loot for: nightstand, wardrobe, dresser, desk, bookshelf, TV stand, table, counter, fridge, kitchen sink, basin, bathtub,
-toilet; and the shoe cabinet (ours). A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey
-and room; each thing goes into a piece that lists it, else into any piece of the room, else onto the floor. So the order of visits changes nothing. E starts a search
-(2.5 s, a body 1.5 s; twice as long and half as loud when sneaking; one noise of radius 220 a second), then the window's state (`loot.container`) opens. E with a window
-takes all, or closes an empty one. What has been searched, and what is left in it, outlives the house.
+**Where.** A room is rolled once as the original rolls it (zone `indoors.residential` and the room's row), from a seed of world, house, storey and room; each thing is
+rolled into a piece that lists it, else into any piece of the room, else onto the floor. `spots.rs` then lays it down: about seven in ten in the open (tables, counters,
+desks, beds, chairs, shelves, the floor; long things leaning on a wall), the rest behind the fronts of a wardrobe, fridge, cupboard, dresser, nightstand, TV stand or
+shoe cabinet. Its draws are its own, so the order of visits changes nothing. `E` takes the one thing looked at, else the nearest ahead.
 
-**Differences from the original, on purpose.** Furniture is searched for 2.5 s (the original opens it at once and only bodies take time); a blow ends a search (hunger and
-bleeding do not); one rolled thing in six lies on the floor of its room (the original: only in rooms without a container); a searched and empty piece offers nothing any more;
-a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat a few steps ahead.
-Not ported: the original's sure shotgun in the building nearest the start.
+**Opening.** Those eight kinds are hollow where doors work, with doors or drawers that move in 0.3 s; what is behind is drawn and taken only when open. `E` opens with one
+noise of radius 220 (half when sneaking) and shuts without one. Which stand open outlives the house; a new life shuts them. Nothing else is searched: the window is for
+bodies (1.5 s, twice as long and half as loud when sneaking, one noise a second).
+
+**Edits.** A piece removed or moved by an edit file takes what has not been taken with it; undone, it is back, and what was taken stays taken.
+
+**Differences from the original, on purpose.** Things lie about instead of being in containers; one rolled thing in six lies on the floor of its room (the original: only
+in rooms without a container); a bedroom has 8% for a pistol (the original's player always has one, so no table holds it); a life begins with a tin, a bottle and a bat
+a few steps ahead. Not ported: the original's sure shotgun in the building nearest the start.
 
 **No item yet, so nothing is given:** pot, potatoSeed, carrotSeed, tomatoSeed, ak, ammo762, ammo556, schoolBag, hikingPack, cap, beanie, jacket, workGloves,
 workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in the tables, so the other chances are the original's. Which food a "food" is comes from
@@ -249,7 +256,7 @@ workTrousers, workBoots, riotVisor, riotGloves, riotLegGuards. The rows stay in 
 **Bodies.** `Survival::bodies` (private) answers `loot.bodies`, which nothing fills: joining the foes' bodies means answering from `Foes::bodies` there (`BodyRef { id,
 kind, x, y, z }`, `id` never reused in a life).
 
-**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A search makes noise through `foes.noise`
+**For other slices.** `use_prompt` also says `Take all` or `Close` while a window is open; `close_container` also ends a search. A body search and an opening make noise through `foes.noise`
 from `loot_step`, which runs after `foes_step`: that must hear the list before clearing it (in wave 0 it clears at its start, so nothing would hear a rummage).
 
 ### Wildlife and local supplies
@@ -270,22 +277,49 @@ twine in wardrobes, dressers or counters. These four supplies stack in the bag a
 
 ### Public buildings and compounds
 
-`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), puts ten more kinds of place in the world,
+`Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), adds public spaces, buildings and compounds
 in the manner of a Soviet or Czech small town. Without it nothing changes. `tools/check-civic.sh` finds one of each on the first seed.
+Shops, diners, petrol stations, blocks of flats and the barns beside the farmhouses of an island's roads are described in
+[buildings.md](buildings.md).
 
 - **In towns** (`worldgen/src/civic.rs`), on ordinary lots, at most one of each per settlement and none in a hamlet: a police station
   near the centre, a school on a large lot half way out, a fire station on a through road, and a power station at the edge of towns only.
   Small villages have no police station and no power station.
+- **Public spaces** use two spare lots after the services choose theirs. The square favours a central street. Its monument honours
+  a foundry worker or space flight. Its fountain is dry, with stained tiers, a crown of idle nozzles or exposed pipes in an
+  octagonal pool. A public pump faces the street. The playground favours a quiet
+  street near the school. Its rocket slide, swings and roundabout are static scenery. Both lots stay open on the map and from the air.
+- **Water points** in the rich look include lever pumps and handwheel standpipes in gardens, clear of gates and drives.
+  Larger gardens sometimes have a roofed timber well or an open concrete one in the shed corner. These are static props.
+- **Signs** in the rich look carry a star above the Cyrillic town name. Blue street plates follow the grid lines. A red octagon
+  marks a stop line, a pedestrian sign marks an uncontrolled crossing, and organic streets have occasional 40 km/h signs. These
+  signs are visual cues for the driver.
 - **In the country** (`worldgen/src/outposts.rs`): at most one site in a tile of 240 m, on levelled ground clear of towns, roads, lots, lakes,
   airfields and mountains. Lookouts stand in woods, water towers near a settlement. The nuclear station has one candidate tile in every
   32 x 32, so there are 0 to 2 within 6 km of a start; bases, prisons and laboratories number about 1 to 9 of each there.
-  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `island_plant`).
+  On an island every site keeps inland of the beach, and there is exactly one nuclear station (`outposts.rs`: `given`).
+- **Sword memorial** is a single figure inspired by *The Motherland Calls*. The generator samples 48 sites near the start and
+  favours high, temperate clearings, leaving reserved compounds alone. The sword tip is 90 m above the plaza, including the plinth.
+- **The coast** (`worldgen/src/island.rs`): noise of four sizes, 6 km to 250 m, moves the shore in and out: bays, headlands, coves. A
+  slower noise gives each stretch its character: cliffs of 27 to 60 m with ledges (they belong to the mountain layer, so towns, roads and
+  sites keep off them), beaches, or a sand bar with a shallow lagoon behind it and inlets through it. The small wild islands are cliffs all
+  round; the ones with a base have beaches only. `far.frag` computes the same shore for the distant view: change the two together.
+- **The hills** (`worldgen/src/upland.rs`): valleys and plateaus up to 130 m high, some 1.5 km from one to the next, under towns, roads and
+  houses alike; `terrain::altitude_at` is the ground's base for all who ask, near and far. Towns look for gentle ground in their region, lots
+  on steep places stay empty, lakes lie on the valley floors only, and airfields where it is level with no hill beside the circuit. The
+  mountains (`relief.rs`) have spurs and side valleys. `survivalcheck` holds all that to four worlds. The small islands and the
+  endless continent have no such hills.
+- **Small islands** (`worldgen/src/island.rs`: `islet`): up to six round the main one, each there with a chance of 60 %, and one of them, a
+  large one, for certain. The large ones (about 3 km across) have a village, an airfield and a military base, the middle ones (about 1 km) a base, the small ones nothing. They are reached by
+  air: there is no boat and nobody swims.
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition, the odd pistol and a rarer submachine gun at the
   police, medicine at the laboratory, field rations, rifle rounds and the odd submachine gun at a base (`civiccheck` counts them).
-- **From afar** the buildings and the nuclear station have stand-ins (`farhouses.rs`). **Missing**: stand-ins for water towers, the compounds'
-  walls and the laboratory's tanks, which appear with their chunk; a road to a country site; more zombies there than elsewhere.
+- **From afar** the buildings have stand-ins (`farhouses.rs`), and everything else of a site (the memorial, water towers, walls, tanks, cooling
+  towers) is the chunks' own geometry out to 12 km (`outposts::pieces`, `worldvk/src/landmarks.rs`), each chunk's piece drawn while that chunk is not;
+  only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site; more zombies
+  there than elsewhere.
 
 ## As built: fight
 
@@ -310,7 +344,7 @@ Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `bu
 
 ## As built: dashboards
 
-`examples/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
+`world/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
 cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
 
 - **Car:** speedometer to 70 km/h (a sedan reaches it, a pickup 58; to 90 in a police car) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 15, 27 and 39 km/h in a sedan) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
@@ -338,7 +372,7 @@ checks in `survivalcheck/src/foes.rs`; `tools/golden/survival-foes.mjs` compares
 - **Noises** are answered by the first `foes_step` that sees them, then cleared, so one made later in a step (a shot, a search) is heard in the next.
 - **Eyes** look every 0.2 s, spread over the steps, range and cone before the ray.
 - One that makes no headway for 8 s gives up for 5 s (the night's pack never, and nobody while it sees the player).
-- **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways and the free ends of walls and stair rails, made once) and by the stair.
+- **Ways through houses** are not a general route finder: the outer door that makes the shortest way, round the corners to it, inside by a small graph per storey (the inner doorways, the free ends of walls and stair rails and the ends of the stairs, made once), by the stairs from storey to storey, and round the piece of furniture that is next in the way.
   Furniture is not in it. A hunter came from behind the house to the player inside in 11 of 13 houses in 30 s (the other two ended in his room, about 100 off, against furniture) and up the stair in 2 of 2.
 - **Nobody is a statue.** One that stops finishes its stride (`Zombie::legs`) and then stands about in `POSE_IDLE`, 40 shared poses of a sway made on top of the idle clip, whose own breath is too small to see. Those over 2000 units off
   notice nothing, as in the original, but stroll like the near ones (`foe_far`, with dice of its own, so that nobody else's change); those in houses stay put, their rooms may not be loaded.
@@ -372,6 +406,19 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
   (the plan has double ones), and the player cannot break a door.
 - **Not there:** boarding up windows, the player breaking a door, zombies that open one. Barring and nailing up again: see below.
 
+## As built: the map
+
+M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/worldmap.rs`: what is on it), on foot, in a car and in the air, in survival and without it, with the richer look. It began as the map of the town-names slice, which has the names.
+
+- **What it shows** is asked of the functions the world is made of, so it is true: the road lattice or the organic towns' plans, the houses, the lakes, the runways, woods, biomes and mountains, and the towns' names. It does not show police stations, bases and the like: those are for finding (or for a better map).
+- **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags.
+- **The world goes on.** One walks and drives with it open, but the mouse buttons and the wheel are the map's (`MapView::for_game` takes them out of the input before the game sees it). The bars, the red edge, the weapon and the plane's warnings stay on the screen. In a car or a plane the map is smaller and at the top, clear of the instruments. The bag takes its place, and the dead have none.
+- **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
+- **Cost.** A sheet half as large again as the view is made in counted steps over 30 to 130 frames; the runways are added after that at the pace the world places them. Measured on the endless continent, before the island, in two runs of 640 frames over all five zooms (rustc build, 1280x720): on average 0.3 to 2 ms a frame while a sheet is made, 95 of 100 frames under 6.3 ms, single frames up to 13 ms and one of 28 ms; nothing once it is done. Drawing it is 0.2 to 0.7 ms a frame on average, with single frames up to 14 ms. On the island with its islets the ground takes 2 to 3 ms a frame for its ten frames.
+- **Checks:** `bash tools/check-map.sh` (keys, mouse, bag, death, no map, no GPS, every zoom).
+- **The island.** The sea and the beach are in the ground's colours, the shore is a line through the cells of the ground with land and sea at their corners, so it follows bays, lagoons and islets; lots on the beach are left out as the world does it.
+- **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.
+- **Not there:** marks of one's own.
 ## Our own additions: more excitement
 
 None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill,lens}.rs`. The console's

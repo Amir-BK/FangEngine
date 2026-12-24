@@ -13,12 +13,13 @@
 //
 // Key mask bits 0..7: left, right, up, down, thrust, fire, restart, brake.
 // Bits 8..15 (what the first protocol sent as its second key byte): bit 8 camera/mode (C), 9 strafe left (Q), 10 strafe right (E),
-// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (organic towns, world
-// example), 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
+// 11 view distance down (- or [), 12 view distance up (+ or ]), 13 O (onslaught mode, world example), 14 T (free),
+// 15 Escape (the window path only: the bridge page never sends it, and `Input` does not carry it).
 // Bits 16..29 (new in v2): F board / leave a vehicle, G landing gear / spare, R, V camera view, B brakes, 1 2 3 4, Tab, PageUp,
 // PageDown, comma, period. Bit 30 (new, without renumbering anything): Ctrl (either one; throttle down aboard an aircraft). Bits 31 and 32: A and D, set
 // together with left and right, for a game where they do something else than the arrows (strafing). Bits 33..39: I, 5 6 7 8 9, M
-// (the survival game of the world example). Bits 40 and 41: F2 and Z (the world example's edit mode). Bits 42..63 are unassigned.
+// (the survival game of the world example). Bits 40 and 41: F2 and Z (the world example's edit mode). Bit 42: Alt (either one; held to look
+// around). Bits 43..63 are unassigned.
 
 use std::io::{Read, Write};
 
@@ -70,6 +71,7 @@ pub const KEY_9: u64 = 1 << 38;
 pub const KEY_M: u64 = 1 << 39;
 pub const KEY_F2: u64 = 1 << 40;
 pub const KEY_Z: u64 = 1 << 41;
+pub const KEY_ALT: u64 = 1 << 42;
 
 // The mouse button bits.
 pub const BUTTON_LEFT: u8 = 1;
@@ -140,10 +142,6 @@ impl Input {
     pub fn onslaught(&self) -> bool {
         self.keys & KEY_O != 0
     }
-    // T: organic towns on / off in the world example.
-    pub fn organic(&self) -> bool {
-        self.keys & KEY_T != 0
-    }
     // F: board / leave a vehicle.
     pub fn board(&self) -> bool {
         self.keys & KEY_F != 0
@@ -193,6 +191,10 @@ impl Input {
         self.keys & KEY_D != 0
     }
     // Ctrl (either one).
+    // Held: the mouse turns the camera only (the world example's freelook).
+    pub fn alt(&self) -> bool {
+        self.keys & KEY_ALT != 0
+    }
     pub fn ctrl(&self) -> bool {
         self.keys & KEY_CTRL != 0
     }

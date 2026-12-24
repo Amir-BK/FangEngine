@@ -1,4 +1,4 @@
-// houses.mjs - checks the Rust port of ZombieGame's house planner (examples/worldgen/src/house*.rs) against the ORIGINAL JavaScript
+// houses.mjs - checks the Rust port of ZombieGame's house planner (world/worldgen/src/house*.rs) against the ORIGINAL JavaScript
 // (public/floorplan.js planHouse, plus plan-walls.js planTemplate, stairs.js planStairs), plan for plan, as a text dump.
 //
 //   node tools/golden/houses.mjs [--root D:/Repositories/ZombieGame/public]          prints the JavaScript text

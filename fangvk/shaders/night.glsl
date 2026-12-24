@@ -20,6 +20,8 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 car;       // xyz: the middle of the car being driven (renderer units), w: its headlamps on
     vec4 car_dir;   // xyz: the way it faces, w: half its length; 0: not a car but a
                     // torch in somebody's hand, at `car` and shining along this
+    vec4 air;       // the weather (weather.glsl): how wet things are, how much snow lies, how much rain falls, clouds beyond a fair day's
+    vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height; w unused
     vec4 who;       // xyz: the player (renderer units), w: so wide round there the scenery before the player is thinned out; 0: not
     vec4 lamp[LK_LAMPS]; // xyz: place (renderer units), w: strength, below zero for a porch lamp
 } day;

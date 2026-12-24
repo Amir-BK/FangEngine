@@ -727,6 +727,7 @@ impl Gpu {
 
     // Ends the scene and whatever comes after it, up to the finished picture in the colour image (TRANSFER_SRC_OPTIMAL).
     pub(super) fn finish_picture(&mut self) {
+        self.water_flush(); // (cloud_pass has done it in any frame with something see-through)
         if !self.post.on {
             self.record_overlay();
             // SAFETY: recording, inside the render pass
@@ -859,6 +860,11 @@ impl Gpu {
         for i in 0..3 {
             self.post.verts.push(TextVertex { pos: [at[i][0] * sx - 1.0, at[i][1] * sy - 1.0], color: color[i] });
         }
+    }
+
+    // How many more vertices this frame's overlay takes with the look on (a rectangle is six): beyond that nothing more is drawn, silently.
+    pub fn hud_room(&self) -> usize {
+        TEXT_MAX_VERTICES - self.post.verts.len().min(TEXT_MAX_VERTICES)
     }
 
     // hud_rect with the look on.

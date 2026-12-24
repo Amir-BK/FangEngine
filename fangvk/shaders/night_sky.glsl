@@ -43,12 +43,12 @@ vec3 lk_sky_full(vec3 ray, vec3 l, vec3 at) {
     if (lk.vol.w <= 0.0 && ray.y > 0.015 && rise > 1.0) {
         vec2 p = at.xz + ray.xz * (rise / ray.y);
         float n = lk_cloud_field(p);
-        float a = smoothstep(0.52, 0.70, n);
+        float a = smoothstep(0.52, 0.70, lk_thick(n));
         float m = lk_cloud_field(p + l.xz * 60.0);
         float bright = clamp(0.80 + 2.2 * (n - m), 0.45, 1.15);
         vec3 c = lk_cloud_colour(bright) + day.key.rgb * 0.12 * pow(max(dot(ray, l), 0.0), 8.0);
         a *= smoothstep(0.015, 0.16, ray.y) * mix(0.92, 0.55, day.sun.w);
         col = mix(col, c, a);
     }
-    return col;
+    return wx_sky(col, ray, l);
 }

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Runs the whole check matrix for THIS checkout and prints one PASS or FAIL line per step, with the hashes the steps print.
 # Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick]        --quick skips the proofs
-# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the proofs, the three-way checks
-# (flight, air, survival, edits, civic), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
+# Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the three-way checks
+# (flight, air, survival, edits, civic, weather), the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
 # Only check-frames compares with hashes stored in the repository; the other hashes are for comparing runs.
@@ -43,11 +43,13 @@ lin() { bash tools/wsl.sh "$@"; }
 step build-vk ok lin tools/build-vk.sh
 step build-vk-O3 no_warnings lin tools/build-vk.sh -O3
 step check-vk-layout ok lin tools/check-vk-layout.sh
+step check-engine ok lin tools/check-engine.sh
 if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP prove (--quick)"; fi
 step check-flight ok lin tools/check-flight.sh
 step check-air ok lin tools/check-air.sh
 step check-survival ok lin tools/check-survival.sh
 step check-edits ok lin tools/check-edits.sh
+step check-weather ok lin tools/check-weather.sh
 step check-civic ok lin tools/check-civic.sh
 built=1
 step build-vk-rustc ok lin tools/build-vk-rustc.sh || built=0

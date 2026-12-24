@@ -1,0 +1,40 @@
+# The world
+
+The game made with Fang: an endless procedural world to walk, drive, fly and survive in. The engine is `fang/`, `fangvk/`, `fangsound/`,
+`fangsynth/` and `rattlib/`, and never uses anything from here (`tools/check-engine.sh` checks that). What the world does, its switches and
+how to run it are in the [main README](../README.md); the designs are in [docs/design](../docs/design).
+
+Each folder is one crate, built by name with the scripts in `tools/` (`bash tools/wsl.sh EXAMPLES=walkcheck tools/build-rustc.sh`). A program
+that uses a crate from here belongs here too, not in `examples/`.
+
+| Libraries | |
+|---|---|
+| `worldgen` | the world from its seed, as numbers: terrain, towns, roads, houses, furniture. No drawing |
+| `worldlib` | the game that does not draw: chunks and their geometry, the figure, cars, zombies, the state and its controls |
+| `flightlib` | the An-2: its mesh and flight model ([README](flightlib/README.md)) |
+| `survival` | the rules of the survival game: items, needs, weapons, zombies, loot |
+
+| Programs | |
+|---|---|
+| `world` | the world in the software renderer |
+| `worldvk` | the world on Vulkan, in a window or offscreen: the one to play |
+| `flightview` | the An-2 alone over a flat field |
+| `furnishview` | pictures of furnished floors and of single pieces |
+| `boatview` | pictures of the two boats from several sides |
+| `hear` | plays the patches of `sounds/` without a sound device, and measures them |
+| `tourscript` | writes the input script of the ground tour |
+| `worldbench` | the height-field benchmark |
+
+| Checks (headless, PASS or FAIL) | of |
+|---|---|
+| `worldcheck` | `worldgen` against the original JavaScript |
+| `flightcheck` `aircheck` | the flight model; the aeroplane in the world |
+| `survivalcheck` | the survival game, played from a script |
+| `editcheck` | the world's edit files |
+| `carcheck` `walkcheck` | driving; walking through houses |
+| `housecheck` `furnishcheck` | house plans; furniture |
+| `towncheck` `streetcheck` `civiccheck` | what stands in towns; streets; public buildings |
+| `namecheck` | the names of towns and their signs, the same from both compilers |
+| `plantcheck` `treecheck` `farhousecheck` | plants; distant trees and houses against the real ones |
+| `eztreecheck` | the shapes of the branching trees |
+| `reliefcheck` | mountains, and that nothing stands in a lake |

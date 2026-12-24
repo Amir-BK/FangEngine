@@ -55,7 +55,7 @@ washing line, a vegetable patch. Placed by rules from HouseSpec and the streets 
 ### As built
 
 worldlib/src/townprops.rs, one hook in chunk.rs, only with the look on. `list_props` is the rules (plain data, one chunk's props, the same from any neighbour's context); `add_props` turns the list into mesh and obstacles.
-The check is examples/towncheck (`bash tools/wsl.sh EXAMPLES=towncheck tools/build-rustc.sh`, then build/towncheck-rustc in WSL; `count` and `places` are its two tools). `carcheck look` runs the car check with the look on.
+The check is world/towncheck (`bash tools/wsl.sh EXAMPLES=towncheck tools/build-rustc.sh`, then build/towncheck-rustc in WSL; `count` and `places` are its two tools). `carcheck look` runs the car check with the look on.
 
 - One front style a street (picket, hedge, rail or none; about one house in five has its own), side and back fences a house. Lattice towns have poles with wires along most streets; organic ones have lamps only.
 - Verge things stand at least 152 from a lattice road's middle, so a parked car never meets one whether or not cars are on. Fences are a new obstacle kind, KIND_FENCE: low, and not a house.
@@ -76,7 +76,7 @@ PIECE_PARTS in furniture-models.js are ours to port): bed, wardrobe, nightstand,
 Joined to the walk-in houses (docs/design/houses.md). `worldgen::furnish::furnish(plan, width, depth, seed)` gives the pieces (units in the house frame: x along the plan's i,
 y along j, turn 0 faces +y, then +x, -y, -x), `worldlib::furniture::add_piece(batch, piece, &Place, &Pal)` their meshes, `piece_box(piece)`
 their boxes (heights from the ground floor); only pieces with `blocks` stop a walker (rugs, pictures, mirrors and the lamp on a nightstand
-do not). `examples/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `examples/furnishview` draws a floor
+do not). `world/furnishcheck` checks the rules over 1000 seeds of each house kind at three sizes; `world/furnishview` draws a floor
 from above or all kinds in rows. Neither is in the default list of `tools/build-rustc.sh`.
 
 - A room of the planner may be in two parts, each with its own door; the walking test holds for each part. In some houses the walls and
@@ -109,6 +109,11 @@ from above or all kinds in rows. Neither is in the default list of `tools/build-
 - **Ground cover is a layer of its own**, not part of the chunk mesh: `worldlib/src/groundcover.rs` places plants from what a chunk keeps after its mesh is uploaded (heights, road lift cells, ground colours, obstacles),
   `worldvk/src/plants.rs` makes the chunks near the camera two a frame, before they are close enough to see, and `fangvk/shaders/plant.vert` draws each kind instanced. A plant shrinks into its foot between about half of its
   range and the end of it (60 m on the ground, 84 m for leaves in the crowns), each at its own distance, so nothing pops. Above 4000 units nothing is made or drawn. Plants receive shadows and throw none.
+- **Turf** (`TURF`): between the tufts stand up to four patches of 16 thin blades a spot, out to 39 m, mown on lawns, thin under trees. `FANG_VK_GRASS=0` leaves them out. A chunk's plants are sorted by rank, and a chunk
+  some way off draws only those that still stand; the turf is cut into 4 x 4 tiles, each culled by itself. Cost, storm, 1920x1080, in a meadow: a quarter of a million triangles more in the picture (0.9 without the tiles).
+  Placing a chunk's plants takes 0.33 ms on average and 0.78 at the worst, one chunk a frame (it was two). Frame times on a machine busy with other work: three pairs with and without turf, before the tiles, 0.6 ms apart;
+  after them four rounds against the build before all of this lay within the noise (medians 11.2 before, 10.2 after). Not measured on a quiet machine. **Bushes** (`SHRUB`), waist high, stand at the edge of woods and here and there in them; they stop nobody.
+- **No occlusion on thin things** (`post_ao.frag`, `THIN`): to a depth buffer the ground before an upright blade is a wall, so every blade was a dark spike. What has nothing beside it within 5 cm is left light.
 - **Grass grows out of its ground:** a tuft has the ground's own colour at that spot, the same light and the same noise as the ground under it, darker at the foot and lighter at the tip.
 - **Trees** (`worldlib/src/foliage.rs`): the same spot, height, crown width, colour and obstacle as before. A broadleaf crown has the same four lumps plus three small ones, a pine five drooping tiers, both have roots.
   The sprays of leaves round them are near detail only, part of the ground cover's layer, so the far chunks and the stand-ins beyond them are untouched.

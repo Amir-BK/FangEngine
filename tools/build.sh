@@ -20,15 +20,17 @@ OUT_SUFFIX=${OUT_SUFFIX:-}
 # Compile from a copy on the Linux filesystem, which is much faster than a Windows mount under WSL.
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-cp -r "$P/fang" "$P/examples" "$W/"
+cp -r "$P/fang" "$W/"
+. "$P/tools/crates.sh"
+copy_crates "$W/examples"   # and those of world/
 mkdir -p "$P/build"
 for ex in $EXAMPLES; do
   DEPS=core,std,fang
   EXTRA=""
   case $ex in
     flightcheck|flightview) DEPS=core,std,fang,flightlib; EXTRA="flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang" ;;
-    world|aircheck|reliefcheck|carcheck|housecheck|walkcheck|survivalcheck|editcheck|civiccheck) DEPS=core,std,fang,worldgen,flightlib,survival,worldlib; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang survival=$W/examples/survival/src/lib.rs,core,std,fang worldlib=$W/examples/worldlib/src/lib.rs,core,std,fang,worldgen,flightlib,survival" ;;
-    world*) DEPS=core,std,fang,worldgen; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std" ;;
+    world|aircheck|reliefcheck|carcheck|housecheck|walkcheck|survivalcheck|editcheck|civiccheck|eztreecheck|namecheck|boatview) DEPS=core,std,fang,worldgen,flightlib,survival,worldlib; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std flightlib=$W/examples/flightlib/src/lib.rs,core,std,fang survival=$W/examples/survival/src/lib.rs,core,std,fang worldlib=$W/examples/worldlib/src/lib.rs,core,std,fang,worldgen,flightlib,survival" ;;
+    weathercheck|rivercheck|world*) DEPS=core,std,fang,worldgen; EXTRA="worldgen=$W/examples/worldgen/src/lib.rs,core,std" ;;
   esac
   "$RATTLE" build --unproved --crate-name $ex --output "$W/$ex" \
     --library-crates core,os,access,heap,global,alloc,std "$@" \

@@ -31,6 +31,8 @@ use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INST
 use crate::spv;
 use crate::sys::*;
 
+mod grove; // branching trees in great number
+pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
 pub use look::{DAY_FLOATS, DAY_HEAD, DAY_LAMPS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
@@ -56,7 +58,7 @@ const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window
 const HUD_VERTEX_BYTES: usize = 12;
 const HUD_MAX_VERTICES: usize = 60000;
 const MODULES: usize = 10;
-const FAR_PARAM_BYTES: usize = 288; // the uniform buffer of the far pass (Gpu::draw_far, 18 vec4s)
+const FAR_PARAM_BYTES: usize = 512; // the uniform buffer of the far pass (Gpu::draw_far, 32 vec4s)
 const BOUND_WORLD: u32 = 0; // the scenery pipelines, as bound_pipe says which one is bound
 const BOUND_HORDE: u32 = 1;
 const BOUND_BLEND: u32 = 2;
@@ -67,6 +69,7 @@ const BOUND_ROADS: u32 = 5; // the same for the distant road strips (slot 2), wh
 const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
+const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.
@@ -270,6 +273,7 @@ pub struct Gpu {
     pipe_blend: u64,
     pipe_trees: u64,
     pipe_roads: u64,
+    tree_edge: [f32; 3],     // where the branching trees' stand-ins fade in: up to how far from the camera, over how wide a ring (trees_edge)
     tree_mesh: [usize; 3],   // the shared shapes (uploaded meshes) the stand-ins are instances of: 0 the tree, 1 the house, 2 the road strip; usize::MAX before trees_shape
     tree_vp: [f32; 16],      // the view-projection matrix of the tree pass: the scenery's with a depth row that keeps its precision at kilometres (begin_frame)
     // textures and the far pass (see texture_create, far_set, draw_far)
@@ -288,11 +292,13 @@ pub struct Gpu {
     far_color: usize,
     far_height: usize,
     far_lakes: usize,
-    far_bound: bool, // far_set has been called: the descriptor set holds the three textures, or will at the next begin_frame
+    far_fine: usize,
+    far_bound: bool, // far_set has been called: the descriptor set holds the four textures, or will at the next begin_frame
     far_rebind: bool, // far_set's textures are not in the descriptor set yet
     far_drawn: bool, // draw_far has been called in this frame
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
+    grove: grove::GroveBuffer, // the frame's records of the branching trees
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
@@ -499,6 +505,7 @@ impl Gpu {
             pipe_blend: 0,
             pipe_trees: 0,
             pipe_roads: 0,
+            tree_edge: [0.0; 3],
             tree_mesh: [usize::MAX; 3],
             tree_vp: [0.0f32; 16],
             height_fmt: FORMAT_R8G8B8A8_UNORM,
@@ -516,11 +523,13 @@ impl Gpu {
             far_color: 0,
             far_height: 0,
             far_lakes: 0,
+            far_fine: 0,
             far_bound: false,
             far_rebind: false,
             far_drawn: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
+            grove: grove::GroveBuffer::off(),
             horde_buf: 0,
             horde_mem: 0,
             horde_ptr: std::ptr::null_mut(),
@@ -2002,8 +2011,14 @@ impl Gpu {
         self.cloud.anchor(x, z, time);
     }
 
+    // How far the weather closes the sky with clouds from now on, 0 (as it is without any) to 1. Before begin_frame.
+    pub fn close_sky(&mut self, closed: f32) {
+        self.cloud.close(closed);
+    }
+
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
     fn cloud_pass(&mut self) {
+        self.water_flush();
         if self.cloud.on && !self.cloud.done && self.in_frame {
             self.cloud.record(self.cmd);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
@@ -2019,8 +2034,8 @@ impl Gpu {
     // window resize leaves them alone.
     //
     // The far pass: one extra pipeline (shaders/sky.vert's screen-covering triangle and shaders/far.frag) with its own pipeline layout:
-    // the same push constants as the scenery layout and one descriptor set: bindings 0, 1 and 3 are combined image samplers (far_set
-    // picks the textures), binding 2 is a 288-byte uniform buffer (draw_far writes it).
+    // the same push constants as the scenery layout and one descriptor set: bindings 0, 1, 3 and 4 are combined image samplers (far_set
+    // picks the textures), binding 2 is a 512-byte uniform buffer (draw_far writes it).
 
     // The optimal-tiling features the device reports for a format.
     fn format_features(&self, format: u32) -> u32 {
@@ -2119,14 +2134,15 @@ impl Gpu {
         vk("vkCreateSampler", r)?;
         self.sampler = sampler;
 
-        // the descriptor set layout: three textures and the parameter block, all for the fragment stage
-        let bindings: [VkDescriptorSetLayoutBinding; 4] = [
+        // the descriptor set layout: four textures and the parameter block, all for the fragment stage
+        let bindings: [VkDescriptorSetLayoutBinding; 5] = [
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
+            VkDescriptorSetLayoutBinding { binding: 4, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 2, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
         ];
-        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 4, p_bindings: bindings.as_ptr() };
+        let sl_info = VkDescriptorSetLayoutCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, p_next: null(), flags: 0, binding_count: 5, p_bindings: bindings.as_ptr() };
         let mut set_layout: u64 = 0;
         // SAFETY: valid device; `bindings` outlives the call
         let r = unsafe { vkCreateDescriptorSetLayout(self.device, &sl_info, null(), &mut set_layout) };
@@ -2153,7 +2169,7 @@ impl Gpu {
 
         // the pool and the one set
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 3 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 },
             VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1 },
         ];
         let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
@@ -2415,7 +2431,7 @@ impl Gpu {
         if self.in_frame || id >= self.textures.len() || !self.textures[id].live {
             return false;
         }
-        if self.far_bound && (self.far_color == id || self.far_height == id || self.far_lakes == id) {
+        if self.far_bound && (self.far_color == id || self.far_height == id || self.far_lakes == id || self.far_fine == id) {
             return false;
         }
         if self.settle().is_err() {
@@ -2623,19 +2639,20 @@ impl Gpu {
         }
     }
 
-    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1) and the lake table (binding 3). May be called again
+    // Binds the far pass's textures: `color` (binding 0), `height` (binding 1), the lake table (binding 3) and the fine heights (binding 4). May be called again
     // with other textures, between frames (an Err inside one). Until it has been called, draw_far draws nothing. It does not wait for the GPU: the next
     // begin_frame puts the textures in the descriptor set, once the frame before it is done with the set.
-    pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId) -> Result<(), String> {
+    pub fn far_set(&mut self, color: TextureId, height: TextureId, lakes: TextureId, fine: TextureId) -> Result<(), String> {
         if self.in_frame {
             return Err("far_set called inside a frame".to_string());
         }
-        if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live || lakes >= self.textures.len() || !self.textures[lakes].live {
+        if color >= self.textures.len() || !self.textures[color].live || height >= self.textures.len() || !self.textures[height].live || lakes >= self.textures.len() || !self.textures[lakes].live || fine >= self.textures.len() || !self.textures[fine].live {
             return Err("far_set: not a texture".to_string());
         }
         self.far_color = color;
         self.far_height = height;
         self.far_lakes = lakes;
+        self.far_fine = fine;
         self.far_bound = true;
         self.far_rebind = true;
         Ok(())
@@ -2643,13 +2660,14 @@ impl Gpu {
 
     // Writes far_set's textures into the far pass's descriptor set. No submitted or recording frame may be using it (begin_frame).
     fn write_far_set(&mut self) {
-        let (color, height, lakes) = (self.far_color, self.far_height, self.far_lakes);
-        let infos: [VkDescriptorImageInfo; 3] = [
+        let (color, height, lakes, fine) = (self.far_color, self.far_height, self.far_lakes, self.far_fine);
+        let infos: [VkDescriptorImageInfo; 4] = [
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[height].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[lakes].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[fine].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
         ];
-        let writes: [VkWriteDescriptorSet; 3] = [
+        let writes: [VkWriteDescriptorSet; 4] = [
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
@@ -2686,16 +2704,28 @@ impl Gpu {
                 p_buffer_info: null(),
                 p_texel_buffer_view: null(),
             },
+            VkWriteDescriptorSet {
+                s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: null(),
+                dst_set: self.desc_set,
+                dst_binding: 4,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                p_image_info: &infos[3],
+                p_buffer_info: null(),
+                p_texel_buffer_view: null(),
+            },
         ];
         // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
-        unsafe { vkUpdateDescriptorSets(self.device, 3, writes.as_ptr(), 0, null()) };
+        unsafe { vkUpdateDescriptorSets(self.device, 4, writes.as_ptr(), 0, null()) };
         self.far_rebind = false;
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
-    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 288 bytes) become the
+    // the scenery, covers it). Call it right after begin_frame, before any scenery draw. `params` (at most 512 bytes) become the
     // far shader's uniform block (the rest of the block is zero); there is one block per frame, so a second call in the same frame
-    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 288 bytes or a second call.
+    // does nothing. Returns false (and draws nothing) outside a frame, before far_set, for more than 512 bytes or a second call.
     pub fn draw_far(&mut self, params: &[u8]) -> bool {
         if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
             return false;
@@ -2714,7 +2744,7 @@ impl Gpu {
             unsafe { std::ptr::copy_nonoverlapping(e.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 12) };
         }
         let sets: [u64; 1] = [self.desc_set];
-        // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds two textures
+        // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds its textures
         // (far_set) in SHADER_READ_ONLY_OPTIMAL and the uniform buffer
         unsafe {
             vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe);
@@ -3030,6 +3060,11 @@ impl Gpu {
         vk("vkResetFences", r)
     }
 
+    // A mesh's bounding sphere: its middle, in the mesh's own coordinates, and its radius.
+    pub fn mesh_sphere(&self, id: MeshId) -> (Vec3, f32) {
+        (self.meshes[id].center, self.meshes[id].radius)
+    }
+
     // Gives a mesh's range back to the pool. Safe to call between frames only (not between begin_frame and end_frame).
     pub fn release_mesh(&mut self, id: MeshId) {
         if id >= self.meshes.len() || !self.meshes[id].live {
@@ -3227,6 +3262,7 @@ impl Gpu {
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
+        self.grove.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
         self.dynamic_overflow = false;
@@ -3610,6 +3646,13 @@ impl Gpu {
         Ok(self.meshes.len() - 1)
     }
 
+    // Where the branching trees of the chunks give way to their stand-ins (docs/design/forest.md): the last real tree is gone at `end` from the
+    // camera along the ground, the first stand-in begins to grow `wide` nearer. For the trees of the slot 0 drawn with the richer look.
+    // `shift`: distances are taken from so far north of the camera (0; to measure popping).
+    pub fn trees_edge(&mut self, end: f32, wide: f32, shift: f32) {
+        self.tree_edge = [end, wide.max(0.01), shift];
+    }
+
     // Draws a batch of trees: the shape once for every instance, the batch placed by `offset` (renderer units). `ring` is the number
     // tree.vert reads to leave out the trees that the chunks' own trees stand for (see worldvk). False if nothing was drawn (outside
     // the view, no shape, an empty batch).
@@ -3631,6 +3674,30 @@ impl Gpu {
             self.stats.culled += 1;
             return false;
         }
+        self.draw_placed(slot, shape, id, offset, ring, first, count);
+        true
+    }
+
+    // Draws a mesh of the scenery's kind (a landmark: tree.vert's mode 3) that stands beyond the chunks, with the distant things' depth.
+    // `at` is a batch of one record (upload_trees): its first number how far the far ground is above the thing's floor, its third the floor. It throws its
+    // shadow like any mesh. False if it is outside the view.
+    pub fn draw_landmark(&mut self, mesh: MeshId, at: MeshId, offset: Vec3, ring: f32) -> bool {
+        if !self.in_frame || mesh >= self.meshes.len() || at >= self.meshes.len() || !self.meshes[mesh].live || !self.meshes[at].live || self.meshes[mesh].vertices == 0 || self.meshes[at].vertices != 1 {
+            return false;
+        }
+        let center = self.meshes[mesh].center + offset;
+        let radius = self.meshes[mesh].radius;
+        self.look_cast(self.meshes[mesh].buffer, self.meshes[mesh].offset, self.meshes[mesh].vertices, offset, center, radius);
+        if !self.visible(center, radius) {
+            self.stats.culled += 1;
+            return false;
+        }
+        self.draw_placed(3, mesh, at, offset, ring, 0, u32::MAX);
+        true
+    }
+
+    // The draw of both: every record of the batch `id` as the vertices of `shape` from `first` on.
+    fn draw_placed(&mut self, slot: usize, shape: MeshId, id: MeshId, offset: Vec3, ring: f32, first: u32, count: u32) {
         let instances = self.meshes[id].vertices;
         let first = first.min(self.meshes[shape].vertices);
         let verts = count.min(self.meshes[shape].vertices - first);
@@ -3645,6 +3712,12 @@ impl Gpu {
         pc[17] = offset.y;
         pc[18] = offset.z;
         pc[31] = ring + (slot as f32) * SHAPE_STEP; // tree.vert: the slot above the ring's 2^22
+        if slot == 0 && self.look.on {
+            // in the fog colour, which look.frag does not read
+            pc[28] = self.tree_edge[0];
+            pc[29] = self.tree_edge[1];
+            pc[30] = self.tree_edge[2];
+        }
         if slot == 2 {
             pc[17] = (self.height as f32) * 0.5; // the road strips measure their width in pixels (their offset has no height)
         }
@@ -3660,7 +3733,6 @@ impl Gpu {
         }
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * instances;
-        true
     }
 
     // ---- instances from a storage buffer (compute.rs) ---------------------------------------------------------------
@@ -4240,6 +4312,7 @@ impl Drop for Gpu {
             self.free_pending();
             self.destroy_post();
             self.destroy_look();
+            self.destroy_grove();
             self.destroy_sprites();
             self.compute.destroy();
             let blocks: Vec<Block> = std::mem::take(&mut self.blocks);

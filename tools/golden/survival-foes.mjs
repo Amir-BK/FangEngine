@@ -1,11 +1,13 @@
-// survival-foes.mjs - checks the Rust port of ZombieGame's zombie senses, minds and tables (examples/survival/src/senses.rs, foe.rs)
+// survival-foes.mjs - checks the Rust port of ZombieGame's zombie senses, minds and tables (world/survival/src/senses.rs, foe.rs)
 // against the ORIGINAL JavaScript (senses.js, public/enemy-types.js, public/zombie-attack.js, population.js, public/macro-biome.js,
 // public/structure-attack.js, public/damage-stage.js, public/door-reach.js, public/vehicles.js, sim/vehicles.js, sim/bodies.js, sim/knockdown.js).
 //
 //   node tools/golden/survival-foes.mjs [--root D:/Repositories/ZombieGame] --compare FILE     FILE: what `survivalcheck golden` prints
 //
 // Every line of FILE carries its inputs and the Rust answer; the answer is worked out again from the inputs by the original and the two
-// are compared. The lives of a zombie are replayed step by step through updateZombieSenses with the Rust's dice. Numbers must agree
+// are compared. The lives of a zombie are replayed step by step through updateZombieSenses with the Rust's dice. One difference is on
+// purpose (senses.rs): the undisturbed stand 1.5 to 4 s and stroll 3 to 7 (the original: 3 to 7 and 1.5 to 3); after each step of the
+// original the times it has just drawn are remapped from the same dice. Numbers must agree
 // exactly, but for a zombie's place after many steps (0.01 units: the Rust takes a stroll's direction with single precision).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -101,7 +103,7 @@ for (const line of readFileSync(file, 'utf8').split('\n')) {
     check(tag, js === flag(a[3]), line, js);
   } else if (tag === 'life') {
     const start = num(a[1]);
-    life = { time: 0, noise: 0, world: emptyWorld(), z: { x: 0, y: 0, angle: 0, kind: 'walker', speed: 75, state: 'idle', stateUntil: 3 + start * 4 }, broken: false };
+    life = { time: 0, noise: 0, world: emptyWorld(), z: { x: 0, y: 0, angle: 0, kind: 'walker', speed: 75, state: 'idle', stateUntil: 1.5 + start * 2.5 }, broken: false };
   } else if (tag === 'step') {
     if (life.broken) continue;
     const [px, py] = [num(a[0]), num(a[1])];
@@ -110,7 +112,11 @@ for (const line of readFileSync(file, 'utf8').split('\n')) {
     const dice = [roll1, roll2];
     const noises = nr > 0 ? [{ id: ++life.noise, x: nx, y: ny, radius: nr, expiresAt: life.time + 0.01 }] : [];
     const player = { id: 'p', x: px, y: py, hp: flag(a[2]) ? 100 : 0, sneaking: flag(a[3]) };
+    const stood = life.z.stateUntil, strolled = life.z.wanderUntil;
     const move = senses.updateZombieSenses(life.world, life.z, [player], noises, life.time, 0.125, () => dice.shift());
+    // ours stand and stroll for other times than the original, from the same dice
+    if (life.z.stateUntil !== stood) life.z.stateUntil = life.time + 1.5 + ((life.z.stateUntil - life.time - 3) / 4) * 2.5;
+    if (life.z.wanderUntil !== strolled && life.z.wanderUntil) life.z.wanderUntil = life.time + 3 + ((life.z.wanderUntil - life.time - 1.5) / 1.5) * 4;
     life.z.x += move.dx;
     life.z.y += move.dy;
     const mind = life.z.hunt ? 'hunt' : life.z.state;

@@ -1,0 +1,21 @@
+wait 1
+wait 6
+down 8
+left 24
+expect score 1
+expect length 4
+look
+print
+down 32
+right 40
+expect score 2
+expect length 5
+look
+print
+right 64
+look
+print
+expect score 2
+expect length 5
+expect dead true
+expect head_x 19

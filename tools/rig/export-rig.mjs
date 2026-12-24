@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // export-rig.mjs - reads Quaternius' "Universal Animation Library (Standard)" glTF binary (CC0 1.0) and writes the small
-// Rust source file examples/world/src/rigdata.rs: ~22 body bones (fingers dropped) with their rest pose, and a few clips
+// Rust source file world/worldlib/src/rigdata.rs: ~22 body bones (fingers dropped) with their rest pose, and a few clips
 // resampled at a fixed rate as local rotations per bone per frame plus the hips translation.
 //
 // Usage: node tools/rig/export-rig.mjs [path/to/AnimationLibrary_Godot_Standard.glb] [--out file.rs] [--quiet]
 //   the GLB defaults to build/rig-candidates/ual/Animation Library[Standard]/Godot/AnimationLibrary_Godot_Standard.glb
 //   no dependencies; the output is deterministic (same input -> same bytes).
 //
-// The generated file is committed (the data is CC0). The GLB itself is not (see examples/world/RIG-LICENSE.txt).
+// The generated file is committed (the data is CC0). The GLB itself is not (see world/world/RIG-LICENSE.txt).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -17,16 +17,32 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..');
 // build/ is git-ignored: put the pack there (or pass the path). Download: https://quaternius.com (Universal Animation Library, Standard).
 const DEFAULT_GLB = path.join(root, 'build', 'rig-candidates', 'ual', 'Animation Library[Standard]', 'Godot', 'AnimationLibrary_Godot_Standard.glb');
-const DEFAULT_OUT = path.join(root, 'examples', 'world', 'src', 'rigdata.rs');
+const DEFAULT_OUT = path.join(root, 'world', 'worldlib', 'src', 'rigdata.rs');
 
 // ---------------------------------------------------------------------------------------------------- configuration
 
-// The clips to export: [name in the GLB, name in the generated file]. Adding Jump or Crouch later is one line here.
+// The clips to export: [name in the GLB, name in the generated file, 'once' for one that is played through and not looped: it keeps its
+// last frame]. New ones go at the end: the first four keep their numbers and their data, and with them every picture made of them.
+// 'afloat': it loops, but no foot is planted (in the water, on a seat), so there is no ground speed or stride to measure: both are written as 0.
 const CLIPS = [
   ['Idle_Loop', 'IDLE'],
   ['Walk_Loop', 'WALK'],
   ['Jog_Fwd_Loop', 'JOG'],
   ['Sprint_Loop', 'SPRINT'],
+  ['Crouch_Idle_Loop', 'CROUCH_IDLE'],
+  ['Crouch_Fwd_Loop', 'CROUCH_WALK'],
+  ['Punch_Jab', 'JAB', 'once'],
+  ['Punch_Cross', 'CROSS', 'once'],
+  ['Sword_Attack', 'SWING', 'once'],
+  ['Hit_Chest', 'HIT_CHEST', 'once'],
+  ['Hit_Head', 'HIT_HEAD', 'once'],
+  ['Death01', 'DEATH', 'once'],
+  ['PickUp_Table', 'PICK_UP', 'once'],
+  ['Interact', 'INTERACT', 'once'],
+  ['Swim_Idle_Loop', 'SWIM_IDLE', 'afloat'],
+  ['Swim_Fwd_Loop', 'SWIM', 'afloat'],
+  ['Sitting_Idle_Loop', 'SIT', 'afloat'], // these two are for the boats
+  ['Driving_Loop', 'DRIVE', 'afloat'],
 ];
 const FPS = 30; // resampling rate (the library is authored at 30 fps, so this loses nothing)
 
@@ -194,7 +210,8 @@ function sampleChannel(times, values, n, interp, t) {
 }
 
 const clipData = [];
-for (const [glbName, outName] of CLIPS) {
+for (const [glbName, outName, kind] of CLIPS) {
+  const once = kind === 'once';
   const anim = gltf.animations.find((a) => a.name === glbName);
   if (!anim) throw new Error(`no animation ${glbName}`);
   let duration = 0;
@@ -223,8 +240,8 @@ for (const [glbName, outName] of CLIPS) {
     }
     chan.set(`${b}/${c.target.path}`, { times, values, interp: s.interpolation || 'LINEAR' });
   }
-  const frames = Math.round(duration * FPS);
-  if (Math.abs(duration * FPS - frames) > 0.02) say(`${glbName}: duration ${duration} s is not a whole number of ${FPS} fps frames`);
+  const frames = Math.round(duration * FPS) + (once ? 1 : 0);
+  if (Math.abs(duration * FPS - Math.round(duration * FPS)) > 0.02) say(`${glbName}: duration ${duration} s is not a whole number of ${FPS} fps frames`);
   // key times on the fps grid?
   let offGrid = 0;
   for (const ch of chan.values()) for (const t of ch.times) if (Math.abs(t * FPS - Math.round(t * FPS)) > 0.02) offGrid++;
@@ -249,7 +266,7 @@ for (const [glbName, outName] of CLIPS) {
     loopGap = Math.max(loopGap, 1 - Math.abs(qdot(a, z)));
   }
   say(`${glbName}: ${duration.toFixed(4)} s -> ${frames} frames; off-grid keys ${offGrid}; static translation dev ${maxStaticDev.toExponential(1)}; last-vs-first rotation gap ${loopGap.toExponential(1)}`);
-  if (loopGap > 1e-4) say(`  warning: the last key does not repeat the first; the loop may hitch`);
+  if (loopGap > 1e-4 && !once) say(`  warning: the last key does not repeat the first; the loop may hitch`);
 
   // resample frames 0 .. frames-1 (the repeated end frame of a closed loop is dropped)
   const rot = []; // [frame][bone] -> quat
@@ -273,7 +290,7 @@ for (const [glbName, outName] of CLIPS) {
     for (let f = 1; f < frames; f++) if (qdot(rot[f][b], rot[f - 1][b]) < 0) rot[f][b] = qneg(rot[f][b]);
     if (frames > 1 && qdot(rot[frames - 1][b], rot[0][b]) < 0) say(`  note: bone ${BONES[b][1]} flips sign over the loop wrap in ${glbName}`);
   }
-  clipData.push({ glbName, outName, frames, rot, hips });
+  clipData.push({ glbName, outName, once, feet: !kind, frames, rot, hips });
 }
 
 // ---------------------------------------------------------------------------------------------------- gait measurements (FK in the exporter)
@@ -305,6 +322,15 @@ for (const c of clipData) {
   const pos = c.rot.map((row, f) => fk(row, c.hips[f])); // [frame][bone] -> world position
   const n = c.frames;
   let sum = 0, cnt = 0, planted = 0;
+  if (c.once) { c.speed = 0; c.sync = 0; continue; } // no gait
+  if (!c.feet) {
+    // how high the head, the shoulders and the hips are on average: where the water stands on a swimmer (character.rs)
+    const mean = (role) => pos.reduce((s, p) => s + p[boneIdx(role)][1], 0) / n;
+    say(`  ${c.outName}: mean heights (m) head ${mean('Head').toFixed(3)}, neck ${mean('Neck').toFixed(3)}, shoulders ${mean('LeftArm').toFixed(3)} ${mean('RightArm').toFixed(3)}, hips ${mean('Hips').toFixed(3)}; forward (m) head ${(pos.reduce((s, p) => s + p[boneIdx('Head')][2], 0) / n).toFixed(3)}, hips ${(pos.reduce((s, p) => s + p[boneIdx('Hips')][2], 0) / n).toFixed(3)}`);
+    c.speed = 0;
+    c.sync = 0;
+    continue;
+  }
   for (let s = 0; s < 2; s++) {
     const tb = toeIdx[s];
     const ys = pos.map((p) => p[tb][1]);
@@ -345,11 +371,11 @@ const wrap = (items, perLine, indent) => {
 const sha = createHash('sha256').update(file).digest('hex');
 const totalFrames = clipData.reduce((s, c) => s + c.frames, 0);
 const o = [];
-o.push(`// rigdata - a humanoid skeleton and four locomotion clips, GENERATED by tools/rig/export-rig.mjs. Do not edit by hand.`);
+o.push(`// rigdata - a humanoid skeleton and its clips, GENERATED by tools/rig/export-rig.mjs. Do not edit by hand.`);
 o.push(`//`);
 o.push(`// Source:  "Universal Animation Library (Standard)" by Quaternius (https://quaternius.com), file ${path.basename(glbPath)}`);
 o.push(`//          sha-256 ${sha}`);
-o.push(`// Licence: CC0 1.0 Universal (public domain dedication); see examples/world/RIG-LICENSE.txt.`);
+o.push(`// Licence: CC0 1.0 Universal (public domain dedication); see world/world/RIG-LICENSE.txt.`);
 o.push(`// Content: ${BONES.length} body bones (fingers and the root dropped), the rest pose, and the clips ${CLIPS.map((c) => c[0]).join(', ')}`);
 o.push(`//          resampled at ${FPS} fps. Rotations are local unit quaternions (x, y, z, w) per bone per frame, glTF conventions: right-handed,`);
 o.push(`//          +Y up, the figure faces +Z, its left side is +X. Hips translation is per frame. Units are metres.`);
@@ -372,19 +398,44 @@ o.push(``);
 o.push(`pub const CLIPS: usize = ${CLIPS.length};`);
 o.push(`pub const CLIP_FPS: f32 = ${FPS}.0;`);
 CLIPS.forEach(([, name], i) => o.push(`pub const CLIP_${name}: usize = ${i};`));
-o.push(`// Frames per clip (loops: frame n wraps to frame 0) and where each clip starts in CLIP_ROT / CLIP_HIPS, in frames.`);
+o.push(`// Does the clip loop (frame n is frame 0 again), or is it played through once (Clip::sample_once; its last frame is the end)?`);
+o.push(`pub const CLIP_LOOPS: [bool; ${CLIPS.length}] = [${clipData.map((c) => !c.once).join(', ')}];`);
+o.push(`// Frames per clip and where each clip starts among all of them.`);
 o.push(`pub const CLIP_FRAMES: [usize; ${CLIPS.length}] = [${clipData.map((c) => c.frames).join(', ')}];`);
 let acc = 0;
 o.push(`pub const CLIP_START: [usize; ${CLIPS.length}] = [${clipData.map((c) => { const s = acc; acc += c.frames; return s; }).join(', ')}];`);
 o.push(`// Measured from the clips: the speed (m/s) the planted feet slide back at (0 for idle) and the cycle phase (0..1) at which the left foot passes back under the body.`);
 o.push(`pub const CLIP_SPEED: [f32; ${CLIPS.length}] = [${clipData.map((c) => c.speed.toFixed(3)).join(', ')}];`);
 o.push(`pub const CLIP_SYNC: [f32; ${CLIPS.length}] = [${clipData.map((c) => c.sync.toFixed(3)).join(', ')}];`);
-o.push(`// ${totalFrames} frames in all; each frame is ${BONES.length} quaternions (CLIP_ROT) and one hips translation (CLIP_HIPS).`);
-o.push(`pub static CLIP_ROT: [f32; ${totalFrames * BONES.length * 4}] = [`);
-for (const c of clipData) {
+o.push(`// ${totalFrames} frames in all; each frame is ${BONES.length} quaternions (clip_rot) and one hips translation (CLIP_HIPS).`);
+// Rattle proves nothing about a table of more than 65536 numbers, so the rotations are in parts, each of whole clips.
+const LONGEST_TABLE = 65536;
+const parts = []; // { first: its first clip, start: that clip's first frame, frames }
+clipData.forEach((c, i) => {
+  const p = parts[parts.length - 1];
+  if (p && (p.frames + c.frames) * BONES.length * 4 <= LONGEST_TABLE) p.frames += c.frames;
+  else parts.push({ first: i, start: p ? p.start + p.frames : 0, frames: c.frames });
+});
+if (totalFrames * 3 > LONGEST_TABLE || parts.some((p) => p.frames * BONES.length * 4 > LONGEST_TABLE)) throw new Error('a table is too long to be proved: split it');
+o.push(`// The rotations are in ${parts.length} tables of whole clips, because Rattle proves nothing about one of more than ${LONGEST_TABLE} numbers. These are those of clip c.`);
+o.push(`pub fn clip_rot(c: usize) -> &'static [f32] {`);
+o.push(`    let n = CLIP_FRAMES[c] * BONES * 4;`);
+for (let i = parts.length - 1; i > 0; i--) {
+  o.push(`    if c >= ${parts[i].first} {`);
+  o.push(`        let s = (CLIP_START[c] - ${parts[i].start}) * BONES * 4;`);
+  o.push(`        return &CLIP_ROT_${i}[s..s + n];`);
+  o.push(`    }`);
+}
+o.push(`    let s = CLIP_START[c] * BONES * 4;`);
+o.push(`    &CLIP_ROT_0[s..s + n]`);
+o.push(`}`);
+clipData.forEach((c, i) => {
+  const at = parts.findIndex((p) => p.first === i);
+  if (at > 0) o.push(`];`);
+  if (at >= 0) o.push(`static CLIP_ROT_${at}: [f32; ${parts[at].frames * BONES.length * 4}] = [`);
   o.push(`    // ${c.glbName}`);
   for (let f = 0; f < c.frames; f++) o.push(wrap(c.rot[f].flat().map(num), BONES.length * 4, '    '));
-}
+});
 o.push(`];`);
 o.push(`pub static CLIP_HIPS: [f32; ${totalFrames * 3}] = [`);
 for (const c of clipData) {
