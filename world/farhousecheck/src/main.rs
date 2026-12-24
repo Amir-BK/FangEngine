@@ -17,6 +17,14 @@
 // canopy, all of it from the two boxes the chunk has for them. A block of flats (worldlib::flats) is two, as its four storeys are of no
 // record's height, in its own colour.
 //
+// Then the real meshes beyond the chunk view (worldlib::farbuildings, what worldvk's housemesh.rs draws): on the island with its roads and
+// on the default continent, round towns, the airfield, a farm, a petrol station and blocks of flats, the far variant of every chunk is
+// built and so are its buildings alone. Every triangle of those must be one of the chunk's (place, colour and material to the bit), every
+// building the chunk owns must have triangles among them, and the chunk must have no triangle inside a building's walls, above its floor,
+// that they lack.
+//
+// `farhousecheck meshes` does this part alone (under a minute).
+//
 // The last line is a survey of a few hundred airfields: how near the tower's walls come to the dirt tracks (their edge), the parked
 // aircraft (wings of 9 m), the windsock's pole and the hangar.
 
@@ -27,11 +35,13 @@ use worldgen::roads::{floor_div, region_of, town_at, OMT};
 use worldgen::terrain::{Ctx, HOME_STOREY};
 use worldlib::airfield::{tower_paint, TOWER, TOWER_RISE, TOWER_ROOF};
 use worldlib::chunk;
+use worldlib::doors::Doors;
+use worldlib::farbuildings;
 use worldlib::farforest::{TreeInst, TILE_GU};
 use worldlib::farhouses::{build_tile, BIG_MIN, BIG_STEP, DIM_MIN, DIM_STEP, GAP_STEP, MARGIN_GU, POS_STEP, RISE_STEP};
 use worldlib::farmap::FarBaker;
 use worldlib::obstacle::{KIND_BOX, RIDGE_V};
-use worldlib::town::{grid_spec_of, house_centre, openable_lots, organic_spec_of};
+use worldlib::town::{grid_spec_of, house_centre, openable_lots, organic_spec_of, HouseSpec};
 use worldlib::world::World;
 
 const SIDE: i32 = 7; // chunks a side of the square looked at
@@ -292,8 +302,102 @@ fn station_near(world: &mut World, kind: u8) -> Option<(f64, f64)> {
     None
 }
 
+const PIECES: i32 = 9; // chunks a side of each square of the comparison of the far meshes
+
+// A triangle as the GPU gets it: its corners (bit by bit), colour and material.
+type Tri = ([u32; 9], [u8; 4]);
+
+fn tris(b: &fang::batch::Batch) -> Vec<Tri> {
+    (0..b.triangle_count())
+        .map(|t| {
+            let mut p = [0u32; 9];
+            for k in 0..3 {
+                let v = b.positions[b.indices[t * 3 + k] as usize];
+                p[k * 3] = v.x.to_bits();
+                p[k * 3 + 1] = v.y.to_bits();
+                p[k * 3 + 2] = v.z.to_bits();
+            }
+            let c = b.colors[t];
+            (p, [c.r, c.g, c.b, b.mats[t]])
+        })
+        .collect()
+}
+
+// Are all corners of triangle `t` within `margin` of the walls of `s`, a building of chunk `chunk`, and one of them above its floor?
+fn within_walls(t: &Tri, chunk: (i32, i32), s: &HouseSpec, margin: f64) -> bool {
+    let mut high = false;
+    for k in 0..3 {
+        let x = f32::from_bits(t.0[k * 3]) as f64 * 100.0 + chunk.0 as f64 * 1000.0 - s.lcx;
+        let y = f32::from_bits(t.0[k * 3 + 2]) as f64 * 100.0 + chunk.1 as f64 * 1000.0 - s.lcy;
+        let a = -x * s.fy + y * s.fx;
+        let f = x * s.fx + y * s.fy;
+        if (a - s.shift).abs() > s.w * 0.5 + margin || f > s.front_b + margin || f < s.front_b - s.d - margin {
+            return false;
+        }
+        high = high || f32::from_bits(t.0[k * 3 + 1]) as f64 * 100.0 > s.base + 40.0;
+    }
+    high
+}
+
+// The meshes beyond the chunk view against the chunks' own (see the header). `places`: a name and a point to look round.
+fn far_meshes(world: &mut World, name: &str, places: &[(&str, (f64, f64))]) {
+    let seed = world.seed;
+    let look = Look::new();
+    let doors = Doors::none();
+    for place in places.iter() {
+        let at = place.1;
+        let c0 = ((at.0 / 1000.0).floor() as i32 - PIECES / 2, (at.1 / 1000.0).floor() as i32 - PIECES / 2);
+        let (mut chunks, mut buildings, mut triangles, mut without, mut foreign, mut lacking) = (0u32, 0u32, 0usize, 0u32, 0usize, 0usize);
+        for cy in c0.1..(c0.1 + PIECES) {
+            for cx in c0.0..(c0.0 + PIECES) {
+                let ch = chunk::build_with(&seed, &mut world.cache, &look, &world.pal, cx, cy, false, true, false, &Vec::new(), &doors);
+                let far = farbuildings::of_chunk(&seed, &mut world.cache, &world.pal, cx, cy, true, &doors);
+                let mut own = tris(&ch.land);
+                own.sort();
+                let mine = tris(&far.batch);
+                foreign += mine.iter().filter(|t| own.binary_search(t).is_err()).count();
+                if far.lots.is_empty() {
+                    if !mine.is_empty() {
+                        println!("FAIL chunk ({}, {}): {} triangles and no building", cx, cy, mine.len());
+                    }
+                    continue;
+                }
+                chunks += 1;
+                buildings += far.lots.len() as u32;
+                triangles += mine.len();
+                let mut have = mine.clone();
+                have.sort();
+                for s in far.lots.iter() {
+                    if !mine.iter().any(|t| within_walls(t, (cx, cy), s, 60.0)) {
+                        without += 1;
+                        println!("  no triangles: chunk ({}, {}), a building of kind {} at ({:.0}, {:.0})", cx, cy, s.civic, s.lcx, s.lcy);
+                    }
+                    lacking += own.iter().filter(|t| within_walls(t, (cx, cy), s, -4.0) && have.binary_search(t).is_err()).count();
+                }
+            }
+        }
+        let bad = foreign > 0 || without > 0 || lacking > 0 || buildings == 0;
+        println!(
+            "{}far meshes, {} {}: {} chunks with {} buildings, {} triangles; {} not the chunk's, {} buildings without any, {} of the chunk's inside walls that they lack",
+            if bad { "FAIL " } else { "" },
+            name,
+            place.0,
+            chunks,
+            buildings,
+            triangles,
+            foreign,
+            without,
+            lacking
+        );
+    }
+}
+
 fn main() {
     let name = worldlib::game::SEEDS[0];
+    if std::env::args().any(|a| a == "meshes") {
+        meshes(name);
+        return;
+    }
     let mut world = World::new(name);
     world.set_relief(true);
     world.set_organic(false); // first
@@ -602,8 +706,50 @@ fn main() {
             println!("FAIL no petrol station was compared");
         }
     }
+    meshes(name);
     world = World::new(name);
     world.set_relief(true);
     world.set_organic(true);
     survey(&mut world);
+}
+
+// The meshes beyond the chunk view: round places of the island with its roads, then of the default continent.
+fn meshes(name: &str) {
+    // the town and the airfield that check-pop looks at
+    let town = (1614720.0, -275520.0);
+    let airfield = (1589222.0, -210554.0);
+    for island in [true, false] {
+        let mut world = World::new(name);
+        world.set_relief(true);
+        world.set_organic(true);
+        if island {
+            world.set_island(worldgen::island::DEFAULT_RADIUS);
+            world.set_roads(true);
+            let seed = world.seed;
+            world.cache.ready_isle(&seed);
+        }
+        world.seed.civic = true;
+        let seed = world.seed;
+        let mut list: Vec<(&str, (f64, f64))> = vec![("start", (0.0, 0.0))];
+        if island {
+            if let Some(l) = world.cache.laid(&seed).and_then(|net| net.lots.iter().find(|l| l.civic == BARN)) {
+                list.push(("farm", (l.x, l.y)));
+            }
+        } else {
+            list.push(("town", town));
+            list.push(("airfield", airfield));
+        }
+        let mut air = Vec::new();
+        world.cache.air.near(&seed, &mut world.cache.towns, &mut world.cache.lakes, -60000.0, -60000.0, 60000.0, 60000.0, &mut air);
+        if let Some(af) = air.iter().find(|af| af.fenced) {
+            let h = af.hangar();
+            list.push(("compound", af.world(h[0], h[1])));
+        }
+        for (what, kind) in [("station", FUEL), ("flats", FLATS)] {
+            if let Some(at) = station_near(&mut world, kind) {
+                list.push((what, at));
+            }
+        }
+        far_meshes(&mut world, if island { "island" } else { "continent" }, &list);
+    }
 }
