@@ -4,11 +4,10 @@
 use survival::bag::Stack;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
-use worldlib::walker;
 use worldlib::world::World;
 
 use crate::loot::{go, have, want};
-use crate::{bag_of, houses_near, open_all, way, Check, Client, Stage3, Task, OPEN, PLAYERS, SPOTS};
+use crate::{bag_of, houses_near, open_all, way, Check, Client, Stage3, Task, PLAYERS, SPOTS};
 
 // All that a client knows to lie there, in words, to compare.
 pub fn lying_of(c: &Client) -> String {
@@ -59,7 +58,7 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
         Some(l) => { let p = s.clients[one].place(); (l.id, (l.x - p[0]).hypot(l.y - p[1])) }
         None => (0, 1.0e9),
     };
-    let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack == stack) && s.clients[one].led.bag.slot(slot).is_none();
+    let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack.item == stack.item && l.stack.count == stack.count) && s.clients[one].led.bag.slot(slot).is_none();
     check.line(seen && whole && far < 30.0 && near.iter().all(|&k| lying_of(&s.clients[k]) == there), &format!("what one drops ({} of item {}) lies by its feet for all {} there", stack.count, stack.item, near.len()));
 
     let outside = PLAYERS - 1;
