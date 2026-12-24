@@ -4,7 +4,7 @@
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_RESTART};
 use fang::math::{atan2, cos, sin, PI};
 use survival::ballistics;
-use survival::foe;
+use survival::foe::{self, FoeKind};
 use survival::mode::{ARCADE, HARDCORE};
 use survival::senses::Mind;
 use survival::weapon;
@@ -84,22 +84,29 @@ fn hits(c: &mut Check, g: &mut Game, yaw: f32) {
     }
 }
 
-// Shots until a walker is dead, near by: as many as without ballistics.
+// Shots until a walker is dead, near by: as many as without ballistics (check_kills in fight.rs), but for the shotgun farther off.
 fn kills(c: &mut Check, g: &mut Game, yaw: f32) {
-    let cases: [(u8, f64, f64, u32, u32, &str); 8] = [
-        (weapon::PISTOL, 220.0, 34.0, 2, 2, "pistol: 2 to the body"),
-        (weapon::PISTOL, 220.0, 56.0, 1, 1, "pistol: 1 to the head"),
-        (weapon::PISTOL, 31.0, 34.0, 2, 2, "pistol against one that touches the player: 2"),
-        (weapon::SHOTGUN, 110.0, 34.0, 1, 1, "shotgun near by: 1"),
-        (weapon::MOSIN, 500.0, 34.0, 1, 1, "Mosin-Nagant: 1"),
-        (weapon::GARAND, 500.0, 34.0, 1, 1, "Garand: 1"),
-        (weapon::WINCHESTER, 500.0, 34.0, 1, 1, "Winchester: 1"),
-        (weapon::RIFLE, 500.0, 34.0, 1, 1, "hunting rifle: 1"),
+    let cases: [(u8, FoeKind, f64, f64, u32, &str); 15] = [
+        (weapon::PISTOL, foe::WALKER, 220.0, 34.0, 2, "pistol: 2 to the body"),
+        (weapon::PISTOL, foe::WALKER, 220.0, 56.0, 1, "pistol: 1 to the head"),
+        (weapon::PISTOL, foe::WALKER, 31.0, 34.0, 2, "pistol against one that touches the player: 2"),
+        (weapon::PISTOL, foe::POLICE, 220.0, 34.0, 7, "pistol against a police vest: 7"),
+        (weapon::PISTOL, foe::POLICE, 220.0, 56.0, 2, "and 2 to the head"),
+        (weapon::SMG, foe::WALKER, 220.0, 34.0, 3, "submachine gun: 3"),
+        (weapon::SMG, foe::FERAL, 220.0, 24.0, 2, "2 for a feral"),
+        (weapon::SMG, foe::POLICE, 220.0, 34.0, 9, "9 against a police vest"),
+        (weapon::SMG, foe::WALKER, 550.0, 34.0, 3, "submachine gun at 16 m: 3"),
+        (weapon::SHOTGUN, foe::WALKER, 110.0, 34.0, 1, "shotgun near by: 1"),
+        (weapon::SHOTGUN, foe::WALKER, 390.0, 34.0, 1, "shotgun at 12 m: 1, where without ballistics it takes 2: more of a round pattern gets there than of a flat fan"),
+        (weapon::MOSIN, foe::WALKER, 500.0, 34.0, 1, "Mosin-Nagant: 1"),
+        (weapon::GARAND, foe::WALKER, 500.0, 34.0, 1, "Garand: 1"),
+        (weapon::WINCHESTER, foe::WALKER, 500.0, 34.0, 1, "Winchester: 1"),
+        (weapon::RIFLE, foe::WALKER, 500.0, 34.0, 1, "hunting rifle: 1"),
     ];
     for k in 0..cases.len() {
-        let (w, far, high, least, most, what) = cases[k];
+        let (w, kind, far, high, want, what) = cases[k];
         arm(g, w);
-        put(g, foe::WALKER, yaw, far);
+        put(g, kind, yaw, far);
         g.boom.yaw = yaw;
         let mut n = 0;
         let mut head = 0;
@@ -113,10 +120,10 @@ fn kills(c: &mut Check, g: &mut Game, yaw: f32) {
                 wait(g, 1, 0, BUTTON_RIGHT);
             }
         }
-        if n < least || n > most {
+        if n != want {
             println!("      took {}, {:.1} left", n, zombie_hp(g));
         }
-        c.line(n >= least && n <= most && (head > 0) == (high == 56.0), what);
+        c.line(n == want && (head > 0) == (high == 56.0), what);
     }
 }
 
@@ -199,14 +206,14 @@ fn sent(g: &mut Game, w: u8, zero: u8, yaw: f32, frames: u32) -> ([f64; 3], f64)
 
 fn sights_and_wind(c: &mut Check, g: &mut Game, yaw: f32) {
     let w = weapon::PISTOL;
-    let (still, near) = sent(g, w, 0, yaw, 20);
+    let (still, near) = sent(g, w, 1, yaw, 20);
     let (_, far) = sent(g, w, 2, yaw, 20);
     let want = ballistics::lift(w, 50.0) - ballistics::lift(w, 25.0);
     c.line((far - near - want).abs() < 0.1 * want, "sights set to 50 m point the barrel higher than at 25 m");
     c.line(survival(g).zero_of(w) == 50.0 && survival(g).zero_of(weapon::RIFLE) == 75.0, "each gun has its own distance");
     g.skies = Skies::start(&g.world.seed, "storm");
     c.line(g.skies.is_some(), "a storm");
-    let (blown, _) = sent(g, w, 0, yaw, 20);
+    let (blown, _) = sent(g, w, 1, yaw, 20);
     let wind = survival(g).wind;
     let hard = (wind[0] * wind[0] + wind[1] * wind[1]).sqrt();
     let (dx, dy) = (blown[0] - still[0], blown[1] - still[1]);

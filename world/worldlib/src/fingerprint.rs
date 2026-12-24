@@ -181,6 +181,7 @@ impl Game {
                 m.long(s.steady.breath);
                 m.long(s.steady.held);
                 m.flag(s.steady.gasps);
+                m.flag(s.steady.key);
                 let b = &self.boom;
                 for v in [b.sway.0, b.sway.1, b.kick[0], b.kick[1], b.back[0], b.back[1]] {
                     m.real(v);

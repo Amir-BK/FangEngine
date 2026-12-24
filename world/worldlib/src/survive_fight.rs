@@ -9,6 +9,7 @@ use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::ballistics;
 use survival::foe;
 use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
@@ -110,7 +111,11 @@ impl Fight {
     }
 
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: [0; weapon::COUNT], rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        let mut zero = [0u8; weapon::COUNT];
+        for w in 0..weapon::COUNT {
+            zero[w] = ballistics::usual(w as u8) as u8;
+        }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -444,8 +449,8 @@ impl Survival {
         // down the sights what is left of the shaking counts half
         let sighted = boom.sights >= survive_sights::SWAP;
         let steady = if sighted { 0.5 } else { 1.0 };
-        // with ballistics only the sights are exact
-        let rough = if self.ballistics && self.player.aiming && !sighted { survive_steady::UNSIGHTED } else { 0.0 };
+        // with ballistics only the sights are exact (where there are any: FANG_SIGHTS)
+        let rough = if self.ballistics && self.sights.allowed && self.player.aiming && !sighted { survive_steady::UNSIGHTED } else { 0.0 };
         let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
         self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
         self.pose_hands(s, world, ch, boom, w, fire);

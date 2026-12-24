@@ -34,7 +34,7 @@ pub const GRAVITY: f64 = 330.0;
 
 pub struct Load { pub speed: f64, pub drag: f64, pub pellets: u8, pub damage: f64, pub pattern: f64, pub scatter: f64 }
 pub fn load(w: u8) -> Load;               // units/s here; dv/ds = -drag * v; damage of one pellet at the muzzle; half angles in radians
-pub fn zeros(w: u8) -> &'static [f64];    // the distances in metres its sights can be set to, the first one is how it is found
+pub fn zeros(w: u8) -> &'static [f64];    // the distances in metres its sights can be set to, `usual(w)` is the one it is found with
 pub fn lift(w: u8, zero: f64) -> f64;     // how far above the line of sight the barrel points, radians, so that the round crosses it at `zero` metres
 
 pub struct Round { pub weapon: u8, pub at: [f64; 3], pub v: [f64; 3], pub age: f64, pub muzzle: f64 }  // z is up
@@ -73,7 +73,7 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 - `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
   tracer of its last step. Out of a car window as well.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
-- `Z` sets the sights to the next distance; the screen says "Zero 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
+- `Z` sets the sights to the next distance; the screen says "sights 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
 - The muzzle climbs with a shot: the camera goes up and a little aside, and two thirds of it come back.
 
 ## As built
@@ -104,6 +104,8 @@ The join (`survive_rounds.rs`: rounds in the world; `survive_steady.rs`: what it
   2.2 times as much without stamina, 1.4 times with a pistol or submachine gun.
 - The breath costs 7 stamina a second, lasts 4 s, and needs as long to come back. When it runs out the key has to be let go first.
 - A shot throws the view up by the gun's `climb` (0.008 for a round of the submachine gun, 0.055 for the shotgun); a third of that stays.
+- Near by it takes as many hits as without ballistics. The shotgun is better at 12 m (one shell, not two): more of its round pattern gets there than of the flat fan.
+- Shift held since one stood is the breath's: a step aside with it does not run and leaves the sights up.
 - Out of a car window the sights count as set to the distance of whoever is aimed at: nobody can hold over while driving.
 - The keys of aiming are shown the first three times one aims: over the shoulder that a tap looks down the sights, there what else can be done.
 - Not there: rounds that go through things or off them, a fuller sound for the scope, a zero for the pad (its sprint button holds the breath).

@@ -37,6 +37,11 @@ fn there(mut r: Round, metres: f64, wind: [f64; 2]) -> Option<There> {
     None
 }
 
+// The distance the gun is found with.
+fn usual(w: u8) -> f64 {
+    ballistics::zeros(w)[ballistics::usual(w)]
+}
+
 fn zeroing(c: &mut Check) {
     for k in 0..GUNS.len() {
         let w = GUNS[k];
@@ -56,20 +61,20 @@ fn zeroing(c: &mut Check) {
 }
 
 fn table(c: &mut Check) {
-    println!("      gun, then at 25, 50 and 100 m: seconds, units under the line of sight (first zero), share of damage left");
+    println!("      gun, then at 25, 50 and 100 m: seconds, units under the line of sight (the usual zero), share of damage left");
     let at: [f64; 3] = [25.0, 50.0, 100.0];
     let mut falls = true;
     for k in 0..GUNS.len() {
         let w = GUNS[k];
-        let mut row = format!("      {}, zero {:.0} m:", weapon::def(w).name, ballistics::zeros(w)[0]);
+        let mut row = format!("      {}, zero {:.0} m:", weapon::def(w).name, usual(w));
         for i in 0..at.len() {
-            match there(shot(w, ballistics::zeros(w)[0]), at[i], STILL) {
+            match there(shot(w, usual(w)), at[i], STILL) {
                 Some(p) => {
                     // next to nothing is printed as 0.0, so that none shows as -0.0
                     let under = if p.height.abs() < 0.05 { 0.0 } else { 0.0 - p.height };
                     row.push_str(&format!("  {:.0} m {:.3} s {:.1} {:.2};", at[i], p.time, under, p.damage));
                     // past its zero it is under the line of sight
-                    if at[i] > ballistics::zeros(w)[0] {
+                    if at[i] > usual(w) {
                         falls = falls && under > 0.0;
                     }
                 }
@@ -114,7 +119,7 @@ fn flights(c: &mut Check) {
         let w = GUNS[k];
         let name = weapon::def(w).name;
         let load = ballistics::load(w);
-        let mut one = shot(w, ballistics::zeros(w)[0]);
+        let mut one = shot(w, usual(w));
         let mut many = one;
         let mut last = ballistics::damage(&one);
         let at_muzzle = (last - load.damage).abs() < 1.0e-5;

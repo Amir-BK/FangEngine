@@ -2517,12 +2517,13 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={} survival={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
             if game.world.relief { 1 } else { 0 },
-            if game.survival.is_some() { game.mode.key } else { "none" }
+            if game.survival.is_some() { game.mode.key } else { "none" },
+            if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 }
         );
     }
     let mut outcome = SessionOutcome::Quit;

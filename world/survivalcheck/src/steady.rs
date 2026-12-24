@@ -98,6 +98,18 @@ fn breathes(c: &mut Check) {
     survival_mut(&mut g).needs.winded = true;
     hold(&mut g, 5, KEY_THRUST, 0);
     c.line(survival(&g).steady.breath == 0.0, "out of breath it cannot be held");
+    // a step aside while the breath is held is no running; running up to it is
+    survival_mut(&mut g).needs.stamina = 100.0;
+    survival_mut(&mut g).needs.winded = false;
+    hold(&mut g, 60, 0, 0);
+    hold(&mut g, 20, KEY_THRUST, 0);
+    hold(&mut g, 30, KEY_THRUST | KEY_UP, 0);
+    let stays = up(&g);
+    hold(&mut g, 30, KEY_UP, 0);
+    hold(&mut g, 5, KEY_THRUST | KEY_UP, 0);
+    c.line(stays && !up(&g), "a step while the breath is held leaves the sights up, and running from a walk lowers them");
+    hold(&mut g, 60, 0, 0);
+    raise(&mut g);
     g.set_ballistics(Some(false));
     survival_mut(&mut g).needs.stamina = 100.0;
     survival_mut(&mut g).needs.winded = false;
@@ -112,18 +124,18 @@ fn zeroes(c: &mut Check) {
         hold(g, 1, 0, 0);
     };
     press(&mut g);
-    let kept = survival(&g).fight.zero[weapon::RIFLE as usize] == 0;
+    let kept = survival(&g).zero_of(weapon::RIFLE) == 75.0;
     g.set_ballistics(Some(true));
     let all = ballistics::zeros(weapon::RIFLE);
     let mut right = true;
     for k in 0..all.len() {
-        right = right && survival(&g).zero_of(weapon::RIFLE) == all[k];
+        right = right && survival(&g).zero_of(weapon::RIFLE) == all[(k + 1) % all.len()] && (k == 0 || all[k] > all[k - 1]);
         press(&mut g);
     }
-    right = right && survival(&g).zero_of(weapon::RIFLE) == all[0];
+    right = right && survival(&g).zero_of(weapon::RIFLE) == all[1];
     press(&mut g);
     c.line(kept && right, "Z sets the sights to the next distance and round again, with ballistics only");
-    c.line(survival(&g).zero_of(weapon::RIFLE) == all[1] && survival(&g).zero_of(weapon::MOSIN) == ballistics::zeros(weapon::MOSIN)[0], "of the gun in hand only");
+    c.line(survival(&g).zero_of(weapon::RIFLE) == all[2] && survival(&g).zero_of(weapon::MOSIN) == 50.0, "of the gun in hand only");
 }
 
 fn climbs(c: &mut Check) {
@@ -223,6 +235,10 @@ fn hits(c: &mut Check) {
     hold(&mut g, 2, 0, BUTTON_RIGHT);
     let before = survival(&g).fight.spread_now();
     c.line(!up(&g) && (shoulder - before - UNSIGHTED).abs() < 1.0e-9, "with ballistics a shot over the shoulder strays a little more, and the cross-hair says so");
+    g.set_ballistics(Some(true));
+    g.sights_on = false;
+    hold(&mut g, 2, 0, BUTTON_RIGHT);
+    c.line(survival(&g).fight.spread_now() == before, "not where there are no sights to look down");
 }
 
 pub fn run(c: &mut Check) {

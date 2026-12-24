@@ -58,12 +58,12 @@ pub fn load(w: u8) -> Load {
     }
 }
 
-const SHORT_ZEROS: [f64; 3] = [25.0, 15.0, 50.0];
+const SHORT_ZEROS: [f64; 3] = [15.0, 25.0, 50.0];
 const SHOT_ZEROS: [f64; 1] = [15.0];
-const IRON_ZEROS: [f64; 4] = [50.0, 25.0, 75.0, 100.0];
-const SCOPE_ZEROS: [f64; 4] = [75.0, 50.0, 100.0, 150.0];
+const IRON_ZEROS: [f64; 4] = [25.0, 50.0, 75.0, 100.0];
+const SCOPE_ZEROS: [f64; 4] = [50.0, 75.0, 100.0, 150.0];
 
-// The distances in metres its sights can be set to; the first is how the gun is found.
+// The distances in metres its sights can be set to.
 pub fn zeros(w: u8) -> &'static [f64] {
     match w {
         weapon::PISTOL => &SHORT_ZEROS,
@@ -74,6 +74,11 @@ pub fn zeros(w: u8) -> &'static [f64] {
         weapon::WINCHESTER => &IRON_ZEROS,
         _ => &SCOPE_ZEROS,
     }
+}
+
+// Which of them a gun is found with: the second, but for the shotgun's bead, which has one.
+pub fn usual(w: u8) -> usize {
+    1.min(zeros(w).len() - 1)
 }
 
 // How high over the start a round fired along x at `elevation` above level is when it has come `x` units, in still air. It is

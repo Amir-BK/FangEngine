@@ -21,6 +21,7 @@ pub struct Steady {
     pub breath: f64, // 0 breathing .. 1 held
     pub held: f64,   // seconds of breath used up; as many are needed to get them back
     pub gasps: bool, // it ran out: not again before the key is let go
+    pub key: bool,   // the key has been held since the shooter stood: a step aside is no running then (survive_sights.rs)
     walk: f64,       // 0 standing .. 1 walking
 }
 
@@ -30,7 +31,7 @@ fn towards(v: f64, to: f64, step: f64) -> f64 {
 
 impl Steady {
     pub fn new() -> Steady {
-        Steady { breath: 0.0, held: 0.0, gasps: false, walk: 0.0 }
+        Steady { breath: 0.0, held: 0.0, gasps: false, key: false, walk: 0.0 }
     }
 }
 
@@ -41,6 +42,7 @@ impl Survival {
             if self.ballistics {
                 self.steady.held = (self.steady.held - dt).max(0.0);
                 self.steady.breath = 0.0;
+                self.steady.key = false;
             }
             boom.sway = (0.0, 0.0);
             if !self.player.on_foot {
@@ -51,7 +53,8 @@ impl Survival {
         }
         let moving = self.player.moving;
         let mut st = self.steady;
-        let asked = key && !moving && self.sights.up;
+        st.key = key && self.sights.up && (st.key || !moving);
+        let asked = st.key && !moving;
         if !asked {
             st.gasps = false;
         } else if st.held >= BREATH_MOST || !self.needs.can_sprint() {
