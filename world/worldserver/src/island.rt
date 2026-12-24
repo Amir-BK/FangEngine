@@ -1,12 +1,15 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
 //! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so. What
-//! lies in the houses is in houses.rt.
+//! lies in the houses is in houses.rt, and what lies on the ground in ground.rt.
 
 use crate::dice::Dice;
+use crate::ground::{Ground, Rounds};
 use crate::houses::{marks_of, Houses};
 use areas::bag;
 use areas::book;
 use areas::goods::House;
+use areas::ground::{self, Thing};
+use areas::resets::Eye;
 use areas::save::{Bagged, Door, Folk, Kept, Save};
 use gate::pace::{Pace, SAVED_MOST};
 use wire::tell::{Own, Pocket};
@@ -61,6 +64,10 @@ pub enum Work {
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
     /// A stack of the bag into another pocket.
     Move { from: u8, to: u8 },
+    /// A stack out of the bag, to the ground.
+    Drop { from: u8 },
+    /// A thing from the ground, into the bag.
+    Pick { id: u32 },
 }
 
 /// An input with its number.
@@ -172,7 +179,13 @@ pub struct Island {
     pub book: Vec<Door>,
     /// Those that have changed since somebody last took them out of here.
     pub changed: Vec<Door>,
+    /// Those that have become as they were made since then: everybody has to hear of them, wherever they are.
+    pub shut: Vec<Door>,
     pub houses: Houses,
+    pub ground: Ground,
+    pub rounds: Rounds,
+    /// Something is as it was again, and that has yet to be saved.
+    pub renewed: bool,
 }
 
 /// Nothing in any pocket.
@@ -268,7 +281,7 @@ impl Island {
         let stamp = walker::stamp(&mut world);
         let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), houses: Houses::new() }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -486,7 +499,83 @@ impl Island {
                     }
                 }
             }
+            Work::Drop { from } => self.drop_down(at, from, now),
+            Work::Pick { id } => self.pick_up(at, id, now),
         }
+    }
+
+    /// The player at `at` lets go of what is in a pocket.
+    #[unconfined]
+    fn drop_down(&mut self, at: usize, from: u8, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        let _ = self.world.settle(c[0], c[1], walker::NEAR);
+        let id = self.ground.next;
+        let place = match walker::lay(&self.world, &feet, id, &mut self.near) {
+            Some(p) => p,
+            None => return,
+        };
+        let c = walker::lies_in(place);
+        let t = Thing { id, item: 0, count: 0, area_x: shifted(c[0]), area_y: shifted(c[1]), x: place[0], y: place[1], z: place[2], touched: now };
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        if ground::put(&mut p.bag, &mut self.ground.things, from, t) {
+            if let Some(t) = self.ground.things.last() {
+                self.ground.news.push(*t);
+            }
+            p.rebagged = true;
+            p.busy = HANDS;
+        }
+        self.ground.next = id.wrapping_add(1);
+    }
+
+    /// The player at `at` picks up what it can of a thing.
+    #[unconfined]
+    fn pick_up(&mut self, at: usize, id: u32, now: u64) {
+        let i = match ground::find(&self.ground.things, id) {
+            Some(i) => i,
+            None => return,
+        };
+        if at >= self.players.len() || i >= self.ground.things.len() {
+            return;
+        }
+        let t = self.ground.things[i];
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        let _ = self.world.settle(c[0], c[1], walker::NEAR);
+        if !walker::reaches_lying(&self.world, &feet, [t.x, t.y, t.z], &mut self.near) || at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        if let Some(left) = ground::pick(&mut p.bag, &mut self.ground.things, id, shelves::stack_of(t.item), now) {
+            self.ground.news.push(left);
+            p.rebagged = true;
+        }
+        p.busy = HANDS;
+    }
+
+    /// What nobody has been near for long enough becomes as it was, a little each step. Near is where a figure is, or a spot is looked for.
+    #[unconfined]
+    fn renew(&mut self, now: u64) {
+        let mut eyes: Vec<Eye> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && (p.placed || p.tries > 0) {
+                let c = p.feet.chunk();
+                eyes.push(Eye { area_x: shifted(c[0]), area_y: shifted(c[1]) });
+            }
+        }
+        if self.rounds.houses(&mut self.houses, &eyes, now) {
+            self.renewed = true;
+        }
+        if self.rounds.doors(&mut self.book, &mut self.world, &mut self.shut, &eyes, now) {
+            self.renewed = true;
+        }
+        self.rounds.things(&mut self.ground, &eyes, now);
     }
 
     /// Opens or shuts a door for the player at `at`, if it can.
@@ -641,6 +730,7 @@ impl Island {
             }
             at += 1;
         }
+        self.renew(now);
         gone
     }
 }

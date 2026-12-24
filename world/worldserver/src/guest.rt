@@ -2,6 +2,7 @@
 
 use crate::houses::News;
 use areas::book;
+use areas::ground::{self, Thing};
 use areas::save::Door;
 use gate::frames::{put_frame, BINARY};
 use gate::line::{Got, Line};
@@ -16,6 +17,9 @@ const UNSENT_MOST: usize = 262144;
 const KNOWS: u16 = 14;
 const EVERY: u16 = 4;
 const DOORS_A_STEP: u32 = 64;
+/// Of what lies on the ground it has all within so many chunks of the same place, and nothing else.
+const LIES_WITHIN: u16 = 8;
+const THINGS_A_STEP: u32 = 64;
 
 fn apart(a: u16, b: u16) -> u16 {
     if a < b { b - a } else { a - b }
@@ -23,6 +27,10 @@ fn apart(a: u16, b: u16) -> u16 {
 
 fn is_near(d: &Door, x: u16, y: u16) -> bool {
     apart(d.area_x, x) <= KNOWS && apart(d.area_y, y) <= KNOWS
+}
+
+fn is_by(t: &Thing, x: u16, y: u16) -> bool {
+    apart(t.area_x, x) <= LIES_WITHIN && apart(t.area_y, y) <= LIES_WITHIN
 }
 
 fn how_it_is(d: &Door) -> Tell
@@ -43,6 +51,8 @@ pub struct Guest {
     /// The chunk (island::shifted) round which it knows every door that is not as it was made, and those it is still to hear of.
     knows: Option<(u16, u16)>,
     doors: Vec<Door>,
+    /// How things lie on the ground that it is still to hear of, each only once; a count of 0: not there, or too far away now.
+    things: Vec<Thing>,
     /// Steps that have gone by before it was let in.
     pub waited: u32,
     /// It has shown the keeper's secret (keeper.rt).
@@ -61,7 +71,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), waited: 0, keeps: false, leaves: false, asks: 0 }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), things: Vec::new(), waited: 0, keeps: false, leaves: false, asks: 0 }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.
@@ -101,8 +111,8 @@ impl Guest {
         }
     }
 
-    /// Its player is in this chunk: every few chunks on its way it is to hear of the doors that have come near.
-    pub fn stands(&mut self, x: u16, y: u16, doors: &[Door]) {
+    /// Its player is in this chunk: every few chunks on its way it is to hear of the doors and things that have come near.
+    pub fn stands(&mut self, x: u16, y: u16, doors: &[Door], things: &[Thing]) {
         let before = self.knows;
         if let Some((a, b)) = before {
             if apart(a, x) < EVERY && apart(b, y) < EVERY {
@@ -120,6 +130,63 @@ impl Guest {
             if !had {
                 self.doors.push(*d);
             }
+        }
+        for t in things {
+            let had = match before {
+                Some((a, b)) => is_by(t, a, b),
+                None => false,
+            };
+            let has = is_by(t, x, y);
+            if has && !had {
+                self.note(*t);
+            } else if had && !has {
+                self.note(Thing { count: 0, ..*t });
+            }
+        }
+    }
+
+    /// So a thing lies now, for this one.
+    fn note(&mut self, t: Thing) {
+        match ground::find(&self.things, t.id) {
+            Some(i) => {
+                if i < self.things.len() {
+                    self.things[i] = t;
+                }
+            }
+            None => self.things.push(t),
+        }
+    }
+
+    /// A thing lies otherwise now, or is gone.
+    pub fn hears_thing(&mut self, t: &Thing) {
+        if let Some((x, y)) = self.knows {
+            if is_by(t, x, y) {
+                self.note(*t);
+            }
+        }
+    }
+
+    /// A door is as it was made again. It may have been told of it long ago, so how far away it is does not matter.
+    pub fn hears_shut(&mut self, d: &Door) {
+        if self.knows.is_none() {
+            return;
+        }
+        if book::find(&self.doors, d.lot_x, d.lot_y, d.n).is_some() {
+            let _ = book::put(&mut self.doors, *d);
+        } else {
+            self.tell(&how_it_is(d));
+        }
+    }
+
+    /// Some of the things that it is still to hear of.
+    pub fn tell_things(&mut self) {
+        let mut n: u32 = 0;
+        while n < THINGS_A_STEP {
+            match self.things.pop() {
+                Some(t) => self.tell(&Tell::Lies { id: t.id, item: t.item, count: t.count, x: t.x, y: t.y, z: t.z }),
+                None => return,
+            }
+            n += 1;
         }
     }
 

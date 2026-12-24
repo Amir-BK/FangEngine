@@ -246,6 +246,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("memory\t{}", memory()));
         line(guests, at, &format!("doors\t{}", isle.book.len()));
         line(guests, at, &format!("houses\t{}", isle.houses.list.len()));
+        line(guests, at, &format!("ground\t{}", isle.ground.things.len()));
         line(guests, at, &format!("saved\t{}", desk.saved));
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {
