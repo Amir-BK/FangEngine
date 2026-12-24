@@ -1,0 +1,80 @@
+# Aiming: down the sights, a scope that works, and bullets that fly
+
+Survival has guns that are aimed over the shoulder (right button held). This adds a view down the sights, makes the hunting rifle's scope work, and adds
+*advanced ballistics*: bullets that take time, drop, lose speed and drift. Ballistics is on by default in hardcore survival only.
+
+## Decisions
+
+- **Control: a tap.** Right button (pad: left trigger) **held**: over the shoulder, as before, from the first frame. **Tapped** (let go within 0.2 s): down the
+  sights, and they stay up without a button. Another press of it leaves them. So do running, another weapon, any window, water, a car, a wardrobe and death. A reload
+  lowers the view and it comes back by itself. Ctrl sneaks and the middle button is hard to hold on many mice; a tap also works on a pad's trigger.
+- **The scoped rifle is the hunting rifle.** Its model and its picture in the bag always had a scope that did nothing. No new item, no change to the loot.
+- **A tape keeps its game.** A quick right click meant something else in recorded sessions. The sights are a switch of the full game, `FANG_SIGHTS` (settings.rs, `FULL`): a
+  tape that does not have it is played without them.
+- **Off is exactly as before.** Without ballistics a shot is the old one, to the last random draw: `weapon::def`, `BULLET_SPEED`, `flight` and `AIM_RANGE` stay.
+- **Ballistics is stretched three times.** Zombies are in the world only to about 100 m, where a real rifle bullet has dropped 6 cm: nobody would notice. So a bullet flies at a third
+  of its real speed and loses speed three times as fast over the way (`STRETCH`). A shot at 100 m then drops, drifts and has to be led as one at 300 m does. Gravity and wind are the world's own.
+
+## Pieces
+
+| Piece | Where | What |
+|---|---|---|
+| Rules of flight | `survival/src/ballistics.rs`, checks in `survivalcheck/src/ballistics.rs` | pure: loads, a round's step, zeroing, what it meets, sway |
+| The view | `character.rs` (Boom), `game.rs`, `survive.rs` (Gait), `survive_sights.rs` (new), `survhud_draw.rs`, both binaries | tap, camera at the eye, field of view, the gun and hands before it, the scope |
+| The join | `survive_fight.rs`, `settings.rs`, `menu.rs`, `tape.rs`, `survival/src/mode.rs` | rounds in flight, wind, sway, breath, zero, recoil, the switch |
+
+A game unit is 3 cm; `METRE` = 1 / 0.03 units.
+
+## Rules of flight: `survival/src/ballistics.rs`
+
+```rust
+pub const STRETCH: f64 = 3.0;
+pub const METRE: f64 = 1.0 / 0.03;
+pub const GRAVITY: f64 = 330.0;
+
+pub struct Load { pub speed: f64, pub drag: f64, pub pellets: u8, pub damage: f64, pub pattern: f64, pub scatter: f64 }
+pub fn load(w: u8) -> Load;               // units/s here; dv/ds = -drag * v; damage of one pellet at the muzzle; half angles in radians
+pub fn zeros(w: u8) -> &'static [f64];    // the distances in metres its sights can be set to, the first one is how it is found
+pub fn lift(w: u8, zero: f64) -> f64;     // how far above the line of sight the barrel points, radians, so that the round crosses it at `zero` metres
+
+pub struct Round { pub weapon: u8, pub at: [f64; 3], pub v: [f64; 3], pub age: f64, pub muzzle: f64 }  // z is up
+pub fn fire(w: u8, from: [f64; 3], yaw: f64, pitch: f64, zero: f64, rolls: (f64, f64), cone: f64) -> Round;
+pub fn step(r: &mut Round, dt: f64, wind: [f64; 2]) -> ([f64; 3], [f64; 3]);  // the way of this step
+pub fn spent(r: &Round) -> bool;          // too slow or too old to count
+pub fn damage(r: &Round) -> f64;          // of a body hit now
+pub fn met(targets: &[Target], a: [f64; 3], b: [f64; 3]) -> Option<(usize, u8, f64)>;  // the first on the way: index, weapon::ZONE_HEAD or ZONE_BODY, share of the way
+
+pub struct Hold { pub crouch: f64, pub moving: bool, pub stamina: f64, pub breath: f64, pub heavy: bool }  // breath: 0 breathing .. 1 held
+pub fn sway(t: f64, h: Hold) -> (f64, f64);  // yaw and pitch the muzzle wanders, radians
+```
+
+Real numbers the loads are made from (speed m/s, share of speed lost a metre): 9 mm pistol 360, 0.0022; submachine gun 400, 0.0022; hunting rifle 840, 0.00087; Mosin 860, 0.00087; Garand
+853, 0.00087; Winchester 680, 0.0017; shotgun 400, 0.009. Here: speed / 0.03 / STRETCH and share * 0.03 * STRETCH.
+
+Damage at the muzzle is `weapon::def(w).damage`; it falls with the share of speed left to the power 1.3, never under 0.35 of it. The shotgun has 9 pellets of 0.62 in a round pattern of
+0.05 rad instead of the flat fan of 5. The drag acts on the speed through the air (velocity less wind), which is what makes a round drift.
+
+## The view
+
+- `Game.sights_on` (default false; `FANG_SIGHTS`) allows it. `Survival.sights: Sights { up: bool, pressed: f64, zoom: usize }` is the state; `Gait.sights` carries it to the camera.
+- `Boom.sights` 0..1 eases in 0.18 s. It is a third pose of the boom: the camera goes from where the boom has it to the eye, `(ch.x, ch.y, ch.z + 54 - 11 * crouch)`, kept out of walls by the same
+  `stand_off`. When the sights go up, yaw and tilt are set so that the cross-hair stays on what it was on. In them one may look up to 60 degrees.
+- `Game::fov()`: 60 degrees, exactly as before without sights; 46 down iron sights; the scope 4, 6 and 8 times (wheel). Both renderers set `camera.fov_y` from it, `survhud_draw.rs` uses it, and
+  the mouse and the pad turn slower by the ratio of the tangents.
+- The figure is not drawn in them. The gun is, placed so that its line of sight is the view's middle, with two hands and sleeves in the outfit's colours. `Fight::held` is that gun, so the
+  muzzle, the flash and the tracer follow. Rear and front sight are extra pieces drawn only in this view. Through the scope there is no gun: a black ring round a clear circle, and a reticle.
+- The cross-hair is not drawn in the sights.
+- One walks in them, not runs. The aim is as steady as over the shoulder; the bloom of a burst counts half as much again less.
+
+## The join
+
+- `Survival.ballistics: bool`. `FANG_BALLISTICS=0|1` wins, then the setting `ballistics=mode|on|off` (menu row "Ballistics"), then the mode.
+- `pellet()` branches: off, the old way. On, `shoot` puts rounds into `Fight.rounds`, each stepped once a step from the step it is fired in: walls (`sight_blocked`), ground, zombies. A round draws the
+  tracer of its last step. Out of a car window as well.
+- Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
+- `Z` sets the sights to the next distance; the screen says "Zero 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
+- The muzzle climbs with a shot: the camera goes up and a little aside, and two thirds of it come back.
+
+## As built
+
+(to be filled in)
