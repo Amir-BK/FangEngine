@@ -408,7 +408,7 @@ impl Groves {
                     let mut rec = t.rec;
                     rec.foot = [foot.x, foot.y, foot.z, tall * stay];
                     rec.form[2] *= height * wider / tall;
-                    rec.form[3] = keep;
+                    rec.form[3] = keep * t.rec.form[3]; // (dried trees have fewer leaves, dead ones none)
                     rec.leaf[3] = (whole * 255.0) as u8;
                     let l = &mut self.beyond[shape * 2 + if keep * blades > 1.2 * FEWEST { 1 } else { 0 }];
                     l.keep = l.keep.max(keep);
