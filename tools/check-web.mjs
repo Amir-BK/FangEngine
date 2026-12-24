@@ -26,9 +26,8 @@ const VIEWS = {
   sea: `${FAR} FANG_ISLAND=1 FANG_SEA=1 FANG_VK_CLOUDS=1 FANG_VK_START=311000,0,90,20,-12`, // the see-through water, the surf and the sheet on the sand (FANG_SEA=1)
   boat: `${FAR} FANG_SURVIVAL=1 FANG_RIVERS=1 FANG_SEA=1 FANG_VK_START=28671,-213459,600,337.7,-10`, // a boat at the shore, and the lid that keeps the water out of it
   roads: `${FAR} FANG_ISLAND=1 FANG_ROADS=1 FANG_VK_START=0,9000,3500,0,-20`, // the island's own roads, near and far, and a town on them
-  // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same);
-  // with the small plain trees
-  packed: `${FAR} FANG_VK_FOREST=0 FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
+  // on a device that cannot filter float textures: the heights are packed in RGBA8 (the native build is told to do the same)
+  packed: `${FAR} FANG_VK_START=1627130,-262805,12000,297,-8 FANG_VK_HEIGHTFMT=rgba8`,
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
   forest: `${FAR} FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
