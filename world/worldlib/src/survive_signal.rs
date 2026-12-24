@@ -112,6 +112,16 @@ impl Signal {
         self.full
     }
 
+    // How far from the tower's middle it is heard without a radio: at full power as far as the long night reaches, so that whoever held out there
+    // hears the answer.
+    pub fn carries(&self) -> f64 {
+        if self.full {
+            LONG_NIGHT
+        } else {
+            UNDER_TOWER
+        }
+    }
+
     // Is the buzz of the hum sounding?
     pub fn buzzing(&self) -> bool {
         self.station.is_some() && !self.sending && self.answer.is_none() && signal::buzz(self.t)
@@ -176,7 +186,7 @@ impl Survival {
             if car.is_some() && self.signal.radio {
                 source = CAR_RADIO;
                 quality = signal::reception(far / METRE);
-            } else if self.signal.in_hall || far < UNDER_TOWER && pz - at.tower.2 < TOWER_HIGH {
+            } else if self.signal.in_hall || far < self.signal.carries() && pz - at.tower.2 < TOWER_HIGH {
                 source = AT_TOWER;
                 quality = 1.0;
             }

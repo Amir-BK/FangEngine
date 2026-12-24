@@ -11,6 +11,7 @@ use survival::signal::{self, METRE};
 use worldgen::places::HALL;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
+use worldlib::survive_crate::Crate;
 use worldlib::survive_signal::{self, AT_TOWER, CAR_RADIO, SILENT};
 use worldlib::transmitter::SWITCH;
 
@@ -273,6 +274,13 @@ fn long_night(c: &mut Check, g: &mut Game) {
     };
     let off = ((d.x - g.ch.x) * (d.x - g.ch.x) + (d.y - g.ch.y) * (d.y - g.ch.y)).sqrt() / METRE;
     c.line(off > 990.0 && off < 1510.0 && !d.open, &format!("and after dawn the answer's crate, {:.0} m off", off));
+    // one more has come down beside the player: the screen points to that until the message has been heard, 150 m from the tower
+    let mut other: Crate = d;
+    other.n = 0;
+    other.x -= 300.0;
+    survival_mut(g).drops.lying = Some(other);
+    let small = survival(g).crate_ahead().map(|c| c.1) == Some(false);
+    put(g, (at.tower.0 + 150.0 * METRE, at.tower.1));
     let before = survival(g).signal.all_said();
     let mut read = String::new();
     let mut hummed = 0;
@@ -285,9 +293,10 @@ fn long_night(c: &mut Check, g: &mut Game) {
         read = survival(g).signal.line().unwrap_or("").to_string();
         steps += 1;
     }
-    println!("      heard at the tower: {}", read);
+    println!("      heard 150 m from the tower: {}", read);
     c.line(read.starts_with("WE HEAR YOU. LOOK ") && hummed == 0, "the hum stops and another answers");
-    c.line(!before && survival(g).signal.all_said(), "only then does the screen point to its crate");
+    c.line(small && !before && survival(g).crate_ahead().map(|c| c.0.n) == Some(d.n), "only then does the screen point to its crate, and until then to another one");
+    survival_mut(g).drops.lying = None;
     let mut hum = 0;
     for _f in 0..100 {
         step(g, 0);

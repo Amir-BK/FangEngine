@@ -90,7 +90,7 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
   falls due while the tower is at full power and the player is within 200 m of it brings all of its pulse. Everywhere else nothing changes.
 - **The answer.** Who was there for the second pulse and the last (the first comes as night falls), with the tower at full power, and lives to see the dawn, gets an answer: the hum stops for the first time, and Morse
   from somebody else: `WE HEAR YOU. LOOK` and the side of the sky and the distance. There a crate comes down, 1 to 1.5 km off, that holds about three times what others do, and is marked on
-  the map and named in the line under the clock once the message has been heard. The tower goes back to its hum. Another long night brings another crate.
+  the map; the line under the clock points to it once the message has been heard. The tower goes back to its hum. Another long night brings another crate.
 - It is a function of the game's clock and the seed like everything else, so a session replays. Online the switch does nothing yet, and says so.
 - Two of the notes found in drawers already point here: "Nobody is coming with the crates to help us…" and "They came all at once, from the river side. We thought it was
   singing." One more, in the operator's room, names the switch.
@@ -100,7 +100,8 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
 - T in a car is the radio (pad: X), for R reloads the gun one shoots out of the window with; on is kept from car to car, not into a new life. Without a tower (continent, no public buildings) it gives noise alone.
 - Morse at 12 words a minute; the longest message takes 49 s, so the 60 to 90 s are the hum *between* messages. The tower's own come in order as they
   are listened to (a message counts when half its letters could be read), then the last three over and over. The line stands under the notes' place.
-- Under the tower (42 m from its middle) and in the hall it is heard without a radio, clean.
+- Under the tower (42 m from its middle) and in the hall it is heard without a radio, clean; at full power within 200 m, as far as the long night
+  reaches, so that whoever held out there hears the answer.
 - The answer starts at dawn and is repeated until somebody has heard it or been at the crate. There is one such crate at a time: a later answer
   moves it. It holds what three crates do, has no guards of its own, and finds its exact place when one comes near.
 - The hall's note is in the first drawer opened in the hall, outside the other notes' order.

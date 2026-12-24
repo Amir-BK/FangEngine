@@ -237,9 +237,9 @@ fn radio<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, out: &mut V
                 // from the hut under its middle; it fades out at the edge of where it is heard
                 let (x, y, z) = station.tower;
                 at = from_camera(x, y, z + 100.0);
-                near = 30.0;
+                near = if s.full() { 60.0 } else { 30.0 };
                 let far = ((game.ch.x - x) * (game.ch.x - x) + (game.ch.y - y) * (game.ch.y - y)).sqrt();
-                gain = 0.55 * unit(((survive_signal::UNDER_TOWER - far) / 300.0) as f32);
+                gain = 0.55 * unit(((s.carries() - far) / 300.0) as f32);
             }
         }
     }

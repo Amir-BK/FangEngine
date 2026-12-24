@@ -672,14 +672,8 @@ fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
         return;
     }
     let mut line = String::new();
-    let lies = |c: &worldlib::survive_crate::Crate| !c.open;
-    if let Some(c) = s.drops.answer.filter(lies) {
-        // (the Morse says it first)
-        if s.signal.all_said() {
-            line = way_to(game, s, "big supply crate", c.x, c.y);
-        }
-    } else if let Some(c) = s.drops.lying.filter(lies) {
-        line = way_to(game, s, "supply crate", c.x, c.y);
+    if let Some((c, big)) = s.crate_ahead() {
+        line = way_to(game, s, if big { "big supply crate" } else { "supply crate" }, c.x, c.y);
     }
     // on foot in the street: the nearest front door,
     if s.player.on_foot && !s.player.indoors {

@@ -171,6 +171,20 @@ impl Survival {
         self.drops.answer = Some(c);
     }
 
+    // The crate that the screen points to, and whether it is the big one: the radio tower's answer once that has been heard (the Morse says it
+    // first), else the one that came down here.
+    pub fn crate_ahead(&self) -> Option<(Crate, bool)> {
+        if let Some(c) = self.drops.answer {
+            if !c.open && self.signal.all_said() {
+                return Some((c, true));
+            }
+        }
+        match self.drops.lying {
+            Some(c) if !c.open => Some((c, false)),
+            _ => None,
+        }
+    }
+
     fn crates_by_night(&self) -> bool {
         self.clock.hour >= DARK_FROM || self.clock.hour < DARK_UNTIL
     }
