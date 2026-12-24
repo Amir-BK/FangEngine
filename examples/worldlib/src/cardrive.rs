@@ -11,7 +11,7 @@ use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::chunk::WATER_Y;
 use crate::flight::Flight;
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_TRUNK};
 use crate::world::World;
 
 pub const ACCEL: f64 = 420.0;
@@ -197,6 +197,11 @@ pub const LAMP_FROM: f64 = 250.0;
 pub fn is_lamp(o: &Obstacle) -> bool {
     let high = o.top - o.z0;
     o.kind == KIND_POLE && o.hu < 5.5 && high > 160.0 && high < 180.0
+}
+
+// Trees and sheds take one as fast.
+pub fn is_heavy(o: &Obstacle) -> bool {
+    (o.kind == KIND_TRUNK && o.hu < 14.0) || (o.kind == KIND_FENCE && o.top - o.z0 >= 75.0 && o.hu < 60.0)
 }
 
 pub fn breaks(o: &Obstacle) -> bool {

@@ -746,14 +746,16 @@ impl Cars {
         let ahead = world_point(car, far, 0.0);
         let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
-        let mut at: Vec<(f64, f64)> = Vec::new();
+        let mut at: Vec<(f64, f64, u8)> = Vec::new();
         for i in 0..self.scratch.len() {
             let o = self.scratch[i];
-            let lamp = cardrive::is_lamp(&o) && (push || car.speed.abs() > cardrive::LAMP_FROM);
-            if (cardrive::breaks(&o) || lamp) && cardrive::hits_obstacle(&next, &o) {
-                at.push((o.x, o.y));
+            let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
+            let heavy = cardrive::is_heavy(&o) && fast;
+            let lamp = cardrive::is_lamp(&o) && fast;
+            if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
+                at.push((o.x, o.y, o.kind));
                 let round = !o.is_box();
-                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
+                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
             }
         }
         if at.is_empty() {

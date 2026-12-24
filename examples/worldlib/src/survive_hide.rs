@@ -19,6 +19,10 @@ const TURN: f32 = 0.75; // so far one can look to either side
 const SMELT_AFTER: f64 = 45.0; // seconds in it after which
 const SMELT: f64 = 260.0; // one this near finds the player
 const SEEN_FROM: f64 = 700.0; // one that chases the player and is this near has seen where they went
+const PASSES: [(f64, f64); 9] = [(2.6, -230.0), (3.5, -165.0), (4.5, -100.0), (5.6, -40.0), (8.6, 15.0), (12.5, 70.0), (13.4, 130.0), (14.2, 200.0), (24.0, -60.0)]; // seconds in it when
+// somebody treads behind the wall, and how far along it: past the wardrobe, where he stands a while
+const PASSES_BEHIND: f64 = 60.0;
+const PASSES_NEAR: f64 = 1100.0; // if there is anybody this near
 const LOST: f64 = 6.0; // seconds the others go on looking
 
 // The wardrobe one stands before, or is in.
@@ -103,6 +107,7 @@ impl Survival {
     pub fn hide_step(&mut self, world: &World, ch: &mut Character, pressed: bool, away: bool, dt: f64) {
         self.hide_at = None;
         if let Some(mut h) = self.hide {
+            let was = h.seconds;
             h.seconds += dt;
             if pressed || away {
                 self.hide = Some(h);
@@ -110,9 +115,18 @@ impl Survival {
                 return;
             }
             let mut smelt = false;
+            let mut about = false;
             for z in self.foes.list.iter() {
                 let d = ((z.x - h.x) * (z.x - h.x) + (z.y - h.y) * (z.y - h.y)).sqrt();
+                about = about || (z.alive() && d < PASSES_NEAR);
                 smelt = smelt || (z.alive() && z.knock <= 0.0 && d < SMELT && (z.z - h.z).abs() < 40.0);
+            }
+            for n in 0..PASSES.len() {
+                let (when, along) = PASSES[n];
+                if about && !h.found && was < when && h.seconds >= when {
+                    let (bx, by) = (sin(h.yaw) as f64, cos(h.yaw) as f64); // to the wall behind it
+                    self.event(EventKind::Creak, h.x + bx * PASSES_BEHIND + by * along, h.y + by * PASSES_BEHIND - bx * along, h.z, 0.0);
+                }
             }
             if h.seconds > SMELT_AFTER && smelt && !h.found {
                 h.found = true;

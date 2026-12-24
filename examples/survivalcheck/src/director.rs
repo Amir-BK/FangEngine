@@ -52,6 +52,7 @@ pub fn run(c: &mut Check) {
     survival_mut(&mut g).director.on = true;
     survival_mut(&mut g).drops.wait = 1.0e9; // no supply crate and its guards
     survival_mut(&mut g).director.opened = true;
+    survival_mut(&mut g).stalk.wait = 1.0e9; // nor the one that follows (thrill.rs), which would bite who stands still here
     let first = wait(&mut g, 40.0);
     println!("      the first band: {} after {:.1} s, {} away", first.count, first.after, first.near as u32);
     c.line(first.after > 13.0 && first.after < 25.0 && first.count == 1, "after a quarter of a minute of calm one walker comes");

@@ -14,7 +14,9 @@ use worldlib::survive::EventKind;
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
 
 // A car at speed goes through a fence, which is gone for good, also when its chunk is made again; the other cars of the street stay.
-fn smashing(c: &mut Check, lamp: bool) {
+fn smashing(c: &mut Check, what: usize) {
+    let lamp = what == 1;
+    let names = ["fence", "street lamp", "tree", "shed"];
     let mut g = new_game();
     g.world.set_rich(true); // the towns have no fences without it
     for _n in 0..120 {
@@ -27,14 +29,22 @@ fn smashing(c: &mut Check, lamp: bool) {
         for k in 0..g.world.slots[i].obs.len() {
             let o = g.world.slots[i].obs[k];
             let d = (o.x - g.ch.x) * (o.x - g.ch.x) + (o.y - g.ch.y) * (o.y - g.ch.y);
-            if d >= best || (lamp && !worldlib::cardrive::is_lamp(&o)) || (!lamp && (o.kind != worldlib::obstacle::KIND_FENCE || o.hu < 35.0)) {
+            let heavy = worldlib::cardrive::is_heavy(&o);
+            let trunk = o.kind == worldlib::obstacle::KIND_TRUNK;
+            let fits = match what {
+                0 => o.kind == worldlib::obstacle::KIND_FENCE && o.hu >= 35.0,
+                1 => worldlib::cardrive::is_lamp(&o),
+                2 => heavy && trunk,
+                _ => heavy && !trunk,
+            };
+            if d >= best || !fits {
                 continue;
             }
             for side in [1.0, -1.0] {
-                let (nx, ny) = if lamp { (side, 0.0) } else { (o.uy * side, -o.ux * side) };
+                let (nx, ny) = if lamp || what == 2 { (side, 0.0) } else { (o.uy * side, -o.ux * side) };
                 let at = |far: f64| worldlib::cardrive::CarState { x: o.x + nx * far, y: o.y + ny * far, angle: fang::math::atan2(-ny as f32, -nx as f32) as f64, speed: 0.0, steer: 0.0 };
                 let mut scratch = Vec::new();
-                if d < best && !worldlib::cardrive::blocked(&at(240.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(170.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(108.0), &g.world, None, &mut scratch) {
+                if d < best && !worldlib::cardrive::blocked(&at(240.0), &g.world, None, &mut scratch) && (what == 3 || !worldlib::cardrive::blocked(&at(170.0), &g.world, None, &mut scratch) && !worldlib::cardrive::blocked(&at(108.0), &g.world, None, &mut scratch)) {
                     best = d;
                     found = Some((o, at(240.0)));
                 }
@@ -44,7 +54,7 @@ fn smashing(c: &mut Check, lamp: bool) {
     let (o, car) = match found {
         Some(f) => f,
         None => {
-            c.line(false, "there is a fence to drive through");
+            c.line(false, &format!("there is a {} to drive through", names[what]));
             return;
         }
     };
@@ -75,8 +85,8 @@ fn smashing(c: &mut Check, lamp: bool) {
         }
     }
     let gone = !there(&g);
-    println!("      a {} {:.0} units off: {} things broken, {} pieces, speed after {:.0}, the slowest frame {:.1} ms", if lamp { "street lamp" } else { "fence" }, best.sqrt(), smashed, bits, speed, slowest);
-    c.line(before && smashed > 0 && bits >= 7 && gone && speed > 200.0, if lamp { "a fast car knocks a street lamp down" } else { "a car goes through a fence" });
+    println!("      a {} {:.0} units off: {} things broken, {} pieces, speed after {:.0}, the slowest frame {:.1} ms", names[what], best.sqrt(), smashed, bits, speed, slowest);
+    c.line(before && smashed > 0 && bits >= 7 && gone && speed > 200.0, ["a car goes through a fence", "a fast car knocks a street lamp down", "and a tree", "and drives through a shed"][what]);
     // the chunk is made anew when the player comes back
     let (x, y) = (g.ch.x, g.ch.y);
     g.teleport(x + 9000.0, y, 0.0);
@@ -85,7 +95,7 @@ fn smashing(c: &mut Check, lamp: bool) {
     for _n in 0..60 {
         frame(&mut g, &input(0, 0));
     }
-    c.line(!there(&g), "and the fence stays down");
+    c.line(!there(&g), &format!("and the {} stays down", names[what]));
 }
 
 // A car that something stands in, or that leans on a hydrant, gets away: by pushing it over or by being put on free ground.
@@ -337,6 +347,127 @@ fn burning(c: &mut Check) {
 }
 
 // B at a wardrobe: one that hunts and has not seen it comes and finds nobody; one that has seen it drags the player out.
+// The one that follows (survive_stalk.rs): comes from behind, slips away when it is looked at, comes for who looks away, and does not
+// keep the bands off.
+fn stalked(c: &mut Check) {
+    let mut g = new_game();
+    let s = survival_mut(&mut g);
+    s.director.on = true;
+    s.director.opened = true;
+    s.director.wait = 1.0e9;
+    s.drops.wait = 1.0e9;
+    s.stalk.wait = 0.0;
+    let mut far = 0.0;
+    let mut came = 0;
+    let mut bitten = false;
+    let mut slunk = false;
+    let mut after = 0.0;
+    for n in 0..3600 {
+        let s = survival_mut(&mut g);
+        s.foes.list.retain(|z| !z.resident);
+        s.needs.health = 100.0;
+        let before = s.stalk.who;
+        frame(&mut g, &input(0, 0));
+        let (px, py) = (g.ch.x, g.ch.y);
+        let s = survival(&g);
+        if before == 0 && s.stalk.who != 0 {
+            for z in s.foes.list.iter() {
+                if z.id == s.stalk.who {
+                    far = ((z.x - px) * (z.x - px) + (z.y - py) * (z.y - py)).sqrt();
+                }
+            }
+        }
+        if came == 0 && seen(&g, EventKind::StalkerComes) > 0 {
+            came = 1;
+            after = n as f64 / 60.0;
+        }
+        if s.needs.health < 100.0 {
+            bitten = true;
+        }
+        if bitten && s.stalk.mood == worldlib::survive_stalk::Mood::Slinks {
+            slunk = true;
+            break;
+        }
+    }
+    println!("      it appears {:.0} away, comes after {:.1} s", far, after);
+    c.line(far > 700.0, "the one that follows appears far off");
+    c.line(came == 1 && after > 5.0 && bitten && slunk, "it comes for who does not look round, bites and slips away");
+
+    // looked at: it stands, then goes
+    let mut stood = false;
+    let mut went = false;
+    for _n in 0..1800 {
+        let s = survival_mut(&mut g);
+        s.foes.list.retain(|z| !z.resident);
+        s.needs.health = 100.0;
+        let who = s.stalk.who;
+        let mut at = None;
+        for z in s.foes.list.iter() {
+            if z.id == who {
+                at = Some((z.x, z.y));
+            }
+        }
+        if let Some((x, y)) = at {
+            let yaw = fang::math::atan2((g.ch.x - x) as f32, (g.ch.y - y) as f32);
+            g.boom = Boom::new(yaw);
+        }
+        frame(&mut g, &input(0, 0));
+        if seen(&g, EventKind::Stalker) > 0 {
+            stood = true;
+        }
+        if stood && survival(&g).stalk.mood == worldlib::survive_stalk::Mood::Slinks {
+            went = true;
+            break;
+        }
+    }
+    c.line(stood && went, "seen, it stands and then slips away");
+
+    // the bands come all the same while it hunts
+    let mut band = false;
+    let s = survival_mut(&mut g);
+    s.director.wait = 5.0;
+    s.director.calm = 0.0;
+    for _n in 0..1800 {
+        let s = survival_mut(&mut g);
+        s.foes.list.retain(|z| !z.resident);
+        s.needs.health = 100.0;
+        let who = s.stalk.who;
+        for z in s.foes.list.iter_mut() {
+            if z.id == who {
+                z.mind = Mind::Hunt;
+                z.hunt = 10.0;
+            }
+        }
+        frame(&mut g, &input(0, 0));
+        if seen(&g, EventKind::Band) > 0 {
+            band = true;
+            break;
+        }
+    }
+    c.line(band && survival(&g).stalk.who != 0, "it does not keep the bands off");
+
+    // and it can be killed
+    let (px, py) = (g.ch.x, g.ch.y);
+    let who = survival(&g).stalk.who;
+    for i in 0..survival(&g).foes.list.len() {
+        if survival(&g).foes.list[i].id == who {
+            if let Some(s) = &mut g.survival {
+                s.hurt_zombie(&g.world, i, 100.0, false, px, py, 0.0, 0.0);
+            }
+        }
+    }
+    let mut kits = 0;
+    for _n in 0..3 {
+        frame(&mut g, &input(0, 0));
+    }
+    for q in survival(&g).loot.ground.iter() {
+        if q.stack.item == item::MEDKIT {
+            kits += 1;
+        }
+    }
+    c.line(who != 0 && survival(&g).stalk.who == 0 && survival(&g).stalk.wait > 60.0 && kits == 1, "killed, it leaves a medkit, and the next is a while off");
+}
+
 fn hiding(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).director.on = false;
@@ -530,11 +661,13 @@ pub fn run(c: &mut Check) {
 
     supplies(c);
     hiding(c);
+    stalked(c);
     burning(c);
     haunted(c, false);
     haunted(c, true);
-    smashing(c, false);
-    smashing(c, true);
+    for what in 0..4 {
+        smashing(c, what);
+    }
     shoving(c);
     stuck(c);
 

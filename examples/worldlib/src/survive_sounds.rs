@@ -150,6 +150,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Throws => "throws",
         EventKind::Bursts => "bursts",
         EventKind::Decoy => "decoy",
+        EventKind::Stalker => "stalker",
+        EventKind::StalkerComes => "stalker comes",
+        EventKind::StalkerDied => "stalker died",
         EventKind::TooFast => "too fast",
         EventKind::Spoils => "spoils",
         EventKind::Hides => "hides",
@@ -440,7 +443,16 @@ impl Once {
             EventKind::Bursts => {
                 self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
             }
-            EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Stalker => {
+                // a breath, low and near
+                let i = self.ring(game, "voice", "feral_moan", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::StalkerComes => {
+                let i = self.ring(game, "voice", "feral_alert", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
                 self.rings[i].inside = None;

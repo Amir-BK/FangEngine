@@ -364,6 +364,18 @@ impl SurvHud {
                 self.say("Stop the car first: Space");
             } else if e.kind == EventKind::Spoils {
                 self.say(if s.streak / 10 % 2 == 1 { "From the bonnet: 15 rounds and a bandage" } else { "From the bonnet: 15 rounds" });
+            } else if e.kind == EventKind::Stalker {
+                self.say(if e.amount < 2.0 {
+                    "Something stands there and looks at you"
+                } else if e.amount < 3.0 {
+                    "It is still there"
+                } else if e.amount < 4.0 {
+                    "It does not leave you"
+                } else {
+                    "It has stopped hiding"
+                });
+            } else if e.kind == EventKind::StalkerDied {
+                self.say("What followed you is dead. It had a medkit");
             } else if e.kind == EventKind::Decoy {
                 self.say("The siren keeps them busy. Get away from it");
             } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::FIRE_BOTTLE && s.bag.count(item::FIRE_BOTTLE) == 1 {

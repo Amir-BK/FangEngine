@@ -16,7 +16,7 @@ use crate::chunk::{build_with, surf, Chunk, LIFT_N};
 use crate::doors::Doors;
 use crate::gfx::Pal;
 use crate::housewalk::{self, PlanSlot};
-use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
+use crate::obstacle::{Obstacle, KIND_TRUNK};
 use crate::town;
 
 pub const R_MIN: i32 = 2;
@@ -93,7 +93,7 @@ fn changed(a: &[Mark], b: &[Mark], out: &mut Vec<[f64; 4]>) {
 }
 
 // What a car can knock down, as removals.
-const BREAKS: [u8; 10] = [edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
+const BREAKS: [u8; 11] = [edits::SHED, edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
 const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
 pub struct World {
@@ -215,7 +215,7 @@ impl World {
     // The fences, hedges, benches and small posts whose own places are `at` are knocked down (a car in survival): out of what stops
     // one at once, and out of the picture when their chunk is made again, by a removal like the editor's. False if the edits are
     // another world's, or too many.
-    pub fn break_things(&mut self, at: &Vec<(f64, f64)>) -> bool {
+    pub fn break_things(&mut self, at: &Vec<(f64, f64, u8)>) -> bool {
         let mut e = self.edits.clone();
         let mut name = String::new();
         for i in 0..self.seed.len {
@@ -229,13 +229,17 @@ impl World {
             return false;
         }
         for i in 0..at.len() {
+            if at[i].2 == KIND_TRUNK {
+                e.removals.push(edits::Removal { kind: edits::TREE, x: at[i].0, y: at[i].1, r: 1.5, line: 0 });
+                continue;
+            }
             for k in 0..BREAKS.len() {
                 e.removals.push(edits::Removal { kind: BREAKS[k], x: at[i].0, y: at[i].1, r: if BREAKS[k] == edits::WASHING { WASHING_R } else { 1.5 }, line: 0 });
             }
         }
         for i in 0..self.slots.len() {
             if self.slots[i].live {
-                self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && (o.kind == KIND_FENCE || o.kind == KIND_POLE)));
+                self.slots[i].obs.retain(|o| !at.iter().any(|p| (o.x - p.0).abs() < 0.01 && (o.y - p.1).abs() < 0.01 && o.kind == p.2));
             }
         }
         self.change_edits(e);

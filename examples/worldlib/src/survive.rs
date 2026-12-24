@@ -27,6 +27,7 @@ use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
 use crate::survive_fire::Fires;
+use crate::survive_stalk::Stalk;
 use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
 use crate::survive_doors::{Barring, DoorUse, Slip};
@@ -86,6 +87,9 @@ pub enum EventKind {
     Bursts,       // and it breaks and burns there
     TooFast,      // F in a car that rolls
     Spoils,       // so many rounds from the bonnet, for a row of road kills
+    Stalker,      // the player sees the one that follows, for the `amount`-th time
+    StalkerComes, // it comes for the player
+    StalkerDied,
     Decoy,        // the player has got out of the police car with its siren on
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
@@ -234,6 +238,7 @@ pub struct Survival {
     pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
     pub director: Director,
+    pub stalk: Stalk,
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub shove_wait: f64, // seconds until the next shove
@@ -243,6 +248,7 @@ pub struct Survival {
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched
     pub note_left: f64,  // and seconds the screen still shows it
+    pub note_read: bool, // with the window of what was found open
     pub heard: f64,      // how far off the player was just heard, game units,
     heard_left: f64,     // and for how long that is told
     pub police: bool,    // the player drives a police car,
@@ -315,6 +321,7 @@ impl Survival {
             door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
+            stalk: Stalk::new(seed ^ 0x57a1c),
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             shove_wait: 0.0,
@@ -324,6 +331,7 @@ impl Survival {
             note: 0,
             drawers: 0,
             note_left: 0.0,
+            note_read: false,
             heard: 0.0,
             heard_left: 0.0,
             police: false,
@@ -468,6 +476,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
+        self.stalk_step(&s, world);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
         self.hide_dragged(ch);
@@ -897,6 +906,10 @@ impl Survival {
         if word == "crate" {
             self.drops.called = true;
             return Some("a crate is on its way".to_string());
+        }
+        if word == "stalker" {
+            self.stalk.wait = 0.0;
+            return Some("something follows you".to_string());
         }
         if word == "band" || word == "brute" || word == "horde" {
             self.director_calls(word);

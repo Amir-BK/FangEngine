@@ -9,7 +9,7 @@
 use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::Input;
-use fang::math::{cos, sin, Vec3, PI};
+use fang::math::{cos, exp2, log2, sin, Vec3, PI};
 use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_LAMPS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
@@ -30,6 +30,8 @@ const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world
 const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
 const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
 const PORCH_REACH: f32 = 36.0;
+const MIST_FROM: f32 = 5.0; // where the mist of the night begins, renderer units of 3 m,
+const MIST_TO: f32 = 62.0; // and where nothing is seen through it
 const FIRE_FLAMES: usize = 34; // of one fire
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
@@ -41,12 +43,14 @@ const PORCH_LIGHT: f32 = 2.8;
 const CONE: f32 = 1.7; // the tangent of the half angle round the view direction that holds the whole picture
 const FIXTURE: f32 = 40.0; // porch lanterns are drawn this near
 // survival's nights: how much of the moon's light, the sky's colour and the light from all sides is gone at the darkest
-const DARK_MOON: f32 = 0.45;
-const DARK_SKY: f32 = 0.45;
-const DARK_AIR: f32 = 0.62;
+const DARK_MOON: f32 = 0.62;
+const DARK_SKY: f32 = 0.66;
+const DARK_AIR: f32 = 0.78;
 const GREY_SUN: f32 = 0.34; // of the sun's light, of the sky and of the light in the air, by day in survival
 const GREY_SKY: f32 = 0.62;
 const GREY_AIR: f32 = 0.86;
+const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
+const USED_MOST: f32 = 2.2;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
 const TORCH_BY_DAY: f32 = 0.75;
 const THROUGH_UP: f32 = 0.42; // the player's chest, renderer units
@@ -212,6 +216,7 @@ pub struct Daylight {
     prev_key: bool,
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
+    used: f32, // how used the eyes are to the dark, 0 to 1
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -258,6 +263,7 @@ impl Daylight {
             prev_key: false,
             label: 0.0,
             inside: 0.0,
+            used: 0.0,
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -391,6 +397,12 @@ impl Daylight {
         let (maz, mel) = moon_at(h);
         let sun = direction(saz, sel);
         let moon = direction(maz, mel);
+        if let Some(s) = &game.survival {
+            // without the torch the eyes get used to the dark, more so behind the slats of a wardrobe
+            let goal = if s.hide.is_some() { 1.0 } else if s.torch || !s.player.on_foot { 0.0 } else { 0.45 };
+            self.used += (goal * k[24] - self.used) * USED_EASE;
+            k[23] *= 1.0 + USED_MOST * self.used;
+        }
         let (exposure, night, stars, lamps, windows) = (k[23], k[24], k[25], k[26], k[27]);
         let street = if game.survival.is_some() { 0.0 } else { lamps };
         for i in 0..self.block.len() {
@@ -462,6 +474,7 @@ impl Daylight {
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count);
+        self.eyes(game, camera_at, night);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
             self.flash(game, camera_at, night, count);
@@ -469,6 +482,12 @@ impl Daylight {
 
         env.light_dir = light_direction(h);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
+        if game.survival.is_some() {
+            // mist: thick at night and in the first hours of the morning, thinner by day
+            let much = (0.35 + 0.65 * night).max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
+            env.fog_start *= exp2(log2(MIST_FROM / env.fog_start.max(MIST_FROM)) * much);
+            env.fog_end *= exp2(log2(MIST_TO / env.fog_end.max(MIST_TO)) * much);
+        }
         env.sky_top = finished(k[5], k[6], k[7], exposure);
         env.sun_glow *= 1.0 - night;
         gpu.look_day(Some(&self.block))
@@ -510,6 +529,35 @@ impl Daylight {
         self.block[o + 2] = foot.z;
         self.block[o + 3] = 2.0 + night * (0.78 + 0.14 * sin(s.seconds as f32 * 17.0) + 0.08 * sin(s.seconds as f32 * 29.0));
         n + 1
+    }
+
+    // The eyes of the one that follows (worldlib's survive_stalk.rs): red points in the dark, when it looks this way.
+    fn eyes(&mut self, game: &Game, eye: Vec3, night: f32) {
+        let s = match &game.survival {
+            Some(s) => s,
+            None => return,
+        };
+        if s.stalk.who == 0 || night < 0.25 && !s.player.indoors {
+            return;
+        }
+        for z in s.foes.list.iter() {
+            if z.id != s.stalk.who || !z.alive() {
+                continue;
+            }
+            let (fx, fy) = (-sin(z.yaw), -cos(z.yaw));
+            let tall = survival::foe::def(z.kind).scale as f32;
+            let head = Vec3::new(((z.x - game.ox) * 0.01) as f32 + fx * 0.075, (z.z * 0.01) as f32 + 0.69 * tall, ((z.y - game.oy) * 0.01) as f32 + fy * 0.075);
+            let to = eye - head;
+            let far = to.length_sq().sqrt().max(0.1);
+            if (to.x * fx + to.z * fy) / far < 0.3 {
+                continue;
+            }
+            for k in 0..2 {
+                let side = (if k == 0 { 0.021f32 } else { -0.021 }) * (1.0f32).max(far * 0.12);
+                let at = head + Vec3::new(fy * side, 0.0, -fx * side) + to * (0.22 / far);
+                point(&mut self.extra, at, to * (-1.0 / far), 0.0085f32.max(far * 0.0023), Color::rgb(255, 60, 26));
+            }
+        }
     }
 
     // Burning petrol (worldlib's survive_fire.rs) and who walks about in flames. Each fire lights what is round it, day and night.

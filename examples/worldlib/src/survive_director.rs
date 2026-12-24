@@ -153,8 +153,8 @@ impl Survival {
         let mut hunted = 0;
         for i in 0..self.foes.list.len() {
             let z = &self.foes.list[i];
-            // a brute is long on its way, and others come meanwhile
-            let after = (z.mind == Mind::Chase || z.mind == Mind::Hunt) && z.kind != foe::BRUTE;
+            // a brute is long on its way, and others come meanwhile; the one that follows is always about
+            let after = (z.mind == Mind::Chase || z.mind == Mind::Hunt) && z.kind != foe::BRUTE && z.id != self.stalk.who;
             let coming = packs && z.pack && (z.x - self.player.x).abs() < PACK_AFTER && (z.y - self.player.y).abs() < PACK_AFTER;
             if after && z.alive() && (coming || (z.x - self.player.x).abs() < near && (z.y - self.player.y).abs() < near) {
                 hunted += 1;

@@ -44,10 +44,19 @@ const NOTES: [(&str, &str); 16] = [
     ("If the house is quiet, ask yourself why.", ""),
 ];
 
+const LINGERS: f64 = 1.5; // seconds a note stays when the window has been shut
+
 impl Survival {
     // A search that has just ended may have turned up a note.
     pub fn note_step(&mut self, world: &World, dt: f64) {
         self.note_left = (self.note_left - dt).max(0.0);
+        // who shuts the window has read it
+        if self.ui_open() {
+            self.note_read = self.note_left > 0.0;
+        } else if self.note_read {
+            self.note_read = false;
+            self.note_left = self.note_left.min(LINGERS);
+        }
         let done = self.events.iter().any(|e| e.kind == EventKind::SearchDone);
         if !done || !self.player.indoors || !self.searched_furniture() {
             return;
