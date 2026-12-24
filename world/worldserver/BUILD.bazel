@@ -4,6 +4,7 @@ rattle_binary(
     name = "worldserver",
     o3 = True,
     deps = [
+        "//world/areas",
         "//world/gate",
         "//world/wire",
         "//examples/worldlib",

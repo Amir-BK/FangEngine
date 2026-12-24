@@ -15,6 +15,7 @@ const GONE_AFTER: f64 = 30.0; // steps without a word: out of sight
 pub struct Fellow {
     pub who: u16,
     pub name: String,
+    pub looks: Vec<u8>, // people.rs's Outfit::to_bytes
     past: Vec<(f64, Seen)>, // the step of the report, and where it was
     legs: f32,
 }
@@ -32,14 +33,15 @@ impl Company {
         Company { list: Vec::new(), front: 0.0, known: false, uneven: 0.0, at: 0.0 }
     }
 
-    pub fn came(&mut self, who: u16, name: String) {
+    pub fn came(&mut self, who: u16, name: String, looks: Vec<u8>) {
         for f in self.list.iter_mut() {
             if f.who == who {
                 f.name = name;
+                f.looks = looks;
                 return;
             }
         }
-        self.list.push(Fellow { who: who, name: name, past: Vec::new(), legs: 0.0 });
+        self.list.push(Fellow { who: who, name: name, looks: looks, past: Vec::new(), legs: 0.0 });
     }
 
     pub fn left(&mut self, who: u16) {

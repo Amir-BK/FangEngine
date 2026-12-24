@@ -39,7 +39,7 @@ fn walk() -> [Bind; 19] {
 fn dead() -> [Bind; 2] {
     [key(PAD_SOUTH, KEY_RESTART), key(PAD_START, KEY_ESCAPE)]
 }
-// In survival with the bag or a container open.
+// In survival (and in a shared world) with the bag or a container open.
 fn bag() -> [Bind; 15] {
     [
         key(PAD_START, KEY_ESCAPE),
@@ -162,6 +162,9 @@ impl Hands {
             if s.ui_open() {
                 return self.keys.step(pad, 2, &bag(), 0.0, dt);
             }
+        }
+        if let Some(l) = &game.led {
+            return if l.bag_open { self.keys.step(pad, 2, &bag(), 0.0, dt) } else { self.keys.step(pad, 6, &walk(), look, dt) };
         }
         if game.aboard() {
             let mut a = self.keys.step(pad, 4, &air(), 0.0, dt);

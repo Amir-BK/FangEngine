@@ -1,0 +1,170 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from native.List use get_elem?
+from Rattle.areas.crate.given use
+    bag-add-given, book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
+    save-bags-given, save-doors-given, save-folks-given, save-houses-given, save-marks-given, save-pockets-given, save-put_bags-given,
+    save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given
+from Rattle.areas.crate.proofs.Bag use Adding, Below, Every, FullStack, NotEmpty
+from Rattle.areas.crate.proofs.Lists use Going
+from Rattle.areas.specs use
+    OfLot, Unnamed, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
+    saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, marked_in, sum_from, sum_of,
+    within, without
+from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk
+from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
+
+abbrev pub save-put_folks {𝓁} : save-put_folks-given {𝓁, _}
+save-put_folks = record {
+  loop-f = λ now. (now.out.old ++ each_bytes folk_bytes now.f-iterator ≡ now.args.out.old ++ each_bytes folk_bytes now.them.now)
+    × all_of folk_short now.f-iterator
+    × (all_of folk_fits now.f-iterator → all_of folk_fits now.them.now);
+}
+
+abbrev pub save-put_doors {𝓁} : save-put_doors-given {𝓁, _}
+save-put_doors = record {
+  loop-d = λ now. (now.out.old ++ each_bytes door_bytes now.d-iterator ≡ now.args.out.old ++ each_bytes door_bytes now.them.now)
+    × (all_of door_fits now.d-iterator → all_of door_fits now.them.now);
+}
+
+abbrev pub save-folks {𝓁} : save-folks-given {𝓁, _}
+save-folks = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes folk_bytes now.out ++ now.r.old)
+    × all_of folk_fits now.out
+    × ((all : List Folk) (rest : List ℕ) → all_of folk_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes folk_bytes all ++ rest →
+        Going folk_bytes folk_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-doors {𝓁} : save-doors-given {𝓁, _}
+save-doors = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes door_bytes now.out ++ now.r.old)
+    × all_of door_fits now.out
+    × ((all : List Door) (rest : List ℕ) → all_of door_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes door_bytes all ++ rest →
+        Going door_bytes door_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-sum {𝓁} : save-sum-given {𝓁, _}
+save-sum = record {
+  loop-b = λ now. sum_from now.h now.b-iterator ≡ sum_of now.bytes.now;
+}
+
+abbrev pub book-find {𝓁} : book-find-given {𝓁, _}
+book-find = record {
+  loop-i = λ now. Unnamed now.doors.now now.i now.lot_x now.lot_y now.n;
+  loop-i-measure = λ now. length now.doors - now.i;
+}
+
+abbrev pub book-near {𝓁} : book-near-given {𝓁, _}
+book-near = record {
+  loop-d = λ now. now.out.old ++ within now.x now.y now.r now.d-iterator ≡ now.args.out.old ++ within now.x now.y now.r now.doors.now;
+}
+
+-- Putting into a bag. While something is left, the pockets that were passed take no more.
+abbrev pub bag-add {𝓁} : bag-add-given {𝓁, _}
+bag-add = record {
+  onto = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
+    × (0 < now.left → Below (FullStack now.item now.stack) now.i now.bag.old);
+  onto-measure = λ now. length now.bag - now.i;
+  empty = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
+    × (0 < now.left → Every (FullStack now.item now.stack) now.bag.old)
+    × (0 < now.left → Below (NotEmpty now.stack) now.j now.bag.old);
+  empty-measure = λ now. length now.bag - now.j;
+}
+
+abbrev pub goods-find {𝓁} : goods-find-given {𝓁, _}
+goods-find = record {
+  loop-i = λ now. (j : ℕ) (h : House) → j < now.i → get_elem? now.houses.now j ≡ Some h → OfLot h now.lot_x now.lot_y → ⊥;
+  loop-i-measure = λ now. length now.houses - now.i;
+}
+
+abbrev pub goods-marked {𝓁} : goods-marked-given {𝓁, _}
+goods-marked = record {
+  loop-m = λ now. marked_in now.id now.m-iterator ≡ marked_in now.id now.marks.now;
+}
+
+abbrev pub goods-place {𝓁} : goods-place-given {𝓁, _}
+goods-place = record {
+  loop-i = λ now. (j : ℕ) (m : Mark) → j < now.i → get_elem? now.marks.now j ≡ Some m → m.id ≡ now.id → ⊥;
+  loop-i-measure = λ now. length now.marks - now.i;
+}
+
+abbrev pub goods-without {𝓁} : goods-without-given {𝓁, _}
+goods-without = record {
+  loop-m = λ now. now.kept ++ without now.id now.m-iterator ≡ without now.id now.marks.now;
+}
+
+-- Writing the lists of format 2.
+
+abbrev pub save-put_pockets {𝓁} : save-put_pockets-given {𝓁, _}
+save-put_pockets = record {
+  loop-p = λ now. (now.out.old ++ each_bytes saved_pocket_bytes now.p-iterator ≡ now.args.out.old ++ each_bytes saved_pocket_bytes now.them.now)
+    × (all_of saved_pocket_fits now.p-iterator → all_of saved_pocket_fits now.them.now);
+}
+
+abbrev pub save-put_marks {𝓁} : save-put_marks-given {𝓁, _}
+save-put_marks = record {
+  loop-m = λ now. (now.out.old ++ each_bytes saved_mark_bytes now.m-iterator ≡ now.args.out.old ++ each_bytes saved_mark_bytes now.them.now)
+    × (all_of saved_mark_fits now.m-iterator → all_of saved_mark_fits now.them.now);
+}
+
+abbrev pub save-put_bags {𝓁} : save-put_bags-given {𝓁, _}
+save-put_bags = record {
+  loop-b = λ now. (now.out.old ++ each_bytes bagged_bytes now.b-iterator ≡ now.args.out.old ++ each_bytes bagged_bytes now.them.now)
+    × all_of bagged_short now.b-iterator
+    × (all_of bagged_fits now.b-iterator → all_of bagged_fits now.them.now);
+}
+
+abbrev pub save-put_houses {𝓁} : save-put_houses-given {𝓁, _}
+save-put_houses = record {
+  loop-h = λ now. (now.out.old ++ each_bytes house_bytes now.h-iterator ≡ now.args.out.old ++ each_bytes house_bytes now.them.now)
+    × all_of house_short now.h-iterator
+    × (all_of house_fits now.h-iterator → all_of house_fits now.them.now);
+}
+
+-- Reading them, like the folk and the doors.
+
+abbrev pub save-pockets {𝓁} : save-pockets-given {𝓁, _}
+save-pockets = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes saved_pocket_bytes now.out ++ now.r.old)
+    × all_of saved_pocket_fits now.out
+    × ((all : List Pocket) (rest : List ℕ) → all_of saved_pocket_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes saved_pocket_bytes all ++ rest →
+        Going saved_pocket_bytes saved_pocket_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-marks {𝓁} : save-marks-given {𝓁, _}
+save-marks = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes saved_mark_bytes now.out ++ now.r.old)
+    × all_of saved_mark_fits now.out
+    × ((all : List Mark) (rest : List ℕ) → all_of saved_mark_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes saved_mark_bytes all ++ rest →
+        Going saved_mark_bytes saved_mark_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-bags {𝓁} : save-bags-given {𝓁, _}
+save-bags = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes bagged_bytes now.out ++ now.r.old)
+    × all_of bagged_fits now.out
+    × ((all : List Bagged) (rest : List ℕ) → all_of bagged_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes bagged_bytes all ++ rest →
+        Going bagged_bytes bagged_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-houses {𝓁} : save-houses-given {𝓁, _}
+save-houses = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes house_bytes now.out ++ now.r.old)
+    × all_of house_fits now.out
+    × ((all : List House) (rest : List ℕ) → all_of house_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes house_bytes all ++ rest →
+        Going house_bytes house_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}

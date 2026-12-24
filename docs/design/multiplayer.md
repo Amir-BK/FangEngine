@@ -4,8 +4,11 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
-stand open, and nothing is remembered once the server ends. On staging since 24 December 2026. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b, 2, 3a and 3b are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
+them and the players when it is started again. What lies in the houses can be taken into a bag, once; nothing can be done with it yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
+
+**Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
+server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging, and so did 5 (slice 3b).
 
 ## What the owner asked for
 
@@ -88,14 +91,34 @@ Measured 2026-12-24, on the owner's PC where nothing else is said. How to join a
 | Three inputs sent for every step | no farther than an honest player |
 
 - **Walking needs no correction at all** as long as nothing stands in the way that only the server knows. That is because client and server run the same code on the same bits. It will not stay at 0 with zombies and with doors that others shut.
-- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places, and one whose world differs is refused. Nobody has to remember to count a number up.
+- **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places and of the island's whole plan, and one whose world differs is refused. Nobody has to remember to count a number up.
 - **The game's frames are not the clock.** The game evens its frame times out, and their sum ran some percent ahead of the time. So a page sent its inputs too soon, they queued at the server, and the player's delay grew by up to a third of
   a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
 - **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
 - **Not tried:** players far from the server or on a poor line, other than scripted ones; more than two pages at once; any browser but Chrome. No check of the repository has a certificate, so `wss` is tried only on staging, by hand.
-- **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it;
-  spaces before or after an invitation word count, and should not.
+- **Left for later on purpose:** no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+
+## What slice 3a showed
+
+Measured 2026-12-24 on the owner's PC, while other checks ran.
+
+| | |
+|---|---|
+| Killed (`SIGKILL`) while it saved, a hundred times, on ten worlds | every time a whole world with every player. 94 of the kills came between the writing and the new name |
+| 512 players with the longest names and 5,000 doors | 242 KB, 0.3 ms to put together, 0.4 ms to read |
+| Doors opened and shut by eight scripted players, 100 ms each way and 40 more or less | no correction, neither for the one who opens it nor for those who watch |
+| Two browsers in a house, the server started again | the same players, within 5 cm of where they stood, and the doors as they were |
+| 32 players walking for a minute with doors that work, in the container | 0.7 to 1.1 ms a step on average, as without them; 92 MB |
+
+- **The order in the step does it.** First every player walks, then the doors are worked, then comes the report, then the news of the doors. A client that hears of a door walks its unanswered inputs again, and so arrives where the server does. The
+  design had expected a correction for whoever walks through at that moment.
+- **Nobody is shut in a door**, and no door moves for somebody who cannot reach it. A walker stands in a doorway and asks for it to be shut; all eight ask for doors behind walls and far away. Both checks were tried with the rule taken
+  out of the server, and both fail then.
+- **`--check` looks at a file**, and does not ask a running server for its health, as was planned. The console and the list of servers do that.
+- **More than twelve inputs at once cost a correction**, since the server lets the oldest go. Two runs of the two-browser check on a very busy PC had one, with 16 and 18 inputs unanswered and nobody at a door. What stood still then
+  is not known; the check now has the pages log their own pauses. Both protocols, twice each in turn on the same busy PC: 3 to 5 unanswered 19 of 20 times, 6 at most, no pause, no correction.
+- **Not tried:** a full disk, and a machine that loses its power.
 
 ## Plain Rattle
 
@@ -236,8 +259,8 @@ The rule is that a client can only ask. What follows from it, and what does not:
 
 ## Running it
 
-- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. With slice 3: a volume that holds the saves, an end by `SIGTERM`, and `worldserver --check`, which asks
-  a running one for its health.
+- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. A volume holds the saves (`-v fang-world:/world`, `--save /world/world`), and `docker stop` ends it by `SIGTERM`,
+  so that it saves first.
 - Caddy (its live file, which has more in it than the copy in ZombieGame's repository) gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
 - Page and server go up together, since their versions must agree. **Only when the owner asks**, each time, as for the browser build.
 - A line a minute: players, zombies, areas with a record, mean and worst step, bytes out. A step over 33 ms is logged with what took it.
@@ -251,12 +274,56 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
-| 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 3a (done) | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
+| 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
+
+### Slice 3, cut in three
+
+Looked up in the code on 24 December 2026, before any of it was written:
+
+- **Doors that work are another world.** `walker::dress` has `doors.worked` off; on, the houses have other cuts and hollow furniture (`HouseWalk::new`). So the world's stamp changes, all four builds with it, and page and server go up
+  together. It is a protocol of its own (4), not a part of 3.
+- **A door is an input of the step.** Whether it is shut decides where a figure ends, and both ends must agree on when it was. The server works a door between two of its steps and says after which; the client has it from then on. A player who
+  walks through at that moment is corrected once: `check-together.sh` has to say how often and how far. One's own door is not guessed ahead at first.
+- **A door is named** by its lot (the bits of its two numbers) and its number in the house, as `DoorRecord` has it. Never by `DoorAt`, which is good only until the chunk is built again.
+- **`areas` has the book, `World::doors` a copy** that the walls are made from. What counts (points, planks) is a whole number in `areas`.
+- **No survival runs online yet** (`Game::update_horde` returns at once), so there is no bag, no list of pockets and nothing that E does. 3a needs only the door in front of one (`find_door`); 3b brings the bag and its windows, with zombies,
+  hunger and blows left out until slices 4 and 5.
+- **Loot goes over the line as one number a house.** `lay_house` makes all that lies in a house from a seed, and only `Survival::house_loot_seed` makes that seed. Online the server says it, for houses within 3 chunks: a hash of a secret of its own, the
+  lot and `round`. Then come only the things taken and the fronts that stand open. Nobody can know a house's loot from afar, and a reset is a `round` more. The server lays the same house to know what thing it is and where; the sizes that takes
+  (`item_meshes`) are made without a screen.
+- **`Signals::wait` blocks.** It needs a thread of its own that tells the loop, and has to be made before any other thread.
+- The keeper's password and who was sent off are saved from 3a on, too.
+
+### Slice 3b: loot for many
+
+Written on 24 December 2026, before any of it. The aim is small: E opens a cupboard and takes a thing, everybody sees it open and the thing gone, and what was taken is in one bag and nowhere else, also after a restart. Not in it: dropping things
+(3c), eating, wearing and holding them (with hunger and blows, slices 4 and 5), bodies and crates.
+
+- **A house has marks.** What is not as the seed has it is a list of (id, count) per house. A thing's id is `Thing::id`, its count how many were taken; a front's id is its `piece_key` with bit 62, its count 1 while it stands open. So one
+  message says a change (`Tell::Mark`), and one says a house (`Tell::House`: its seed and all its marks, in place of what the client had).
+- **A client asks for a house** (`Ask::House`, its lot) when it has its rooms round the player, at most two a step. The server answers for a lot within 3 chunks of the figure and is silent for others. It keeps nothing about who asked: a change
+  goes to everybody within the reach that doors have (14 chunks), and a client lets go of what it has not asked for. A client forgets a house long before it is that far away, so it misses nothing.
+- **The seed** is the first four bytes of SHA-256 over a secret of the world (16 random bytes, in the save), the lot and `round`.
+- **E is a wish** (`Ask::Take` with the id; for a front whether it is to be open), worked between steps like a door, with the same four that wait and the same six steps from one to the next. The server lays the house as the client does (`lay_house`), so it knows
+  what the thing is and where. It asks: is it there and not taken, is its piece open, is it within reach with nothing between (the client's rule and 25 units more).
+- **The bag is the server's.** After a change the player hears all of it (`Tell::Bag`, 20 pockets at most). `Ask::Move` moves a stack. The client guesses nothing ahead.
+- **Proved in `areas`:** for `add`, what is in the bag of an item afterwards is what was there and what it answers, of every other item what was there; no pocket holds more than its item's stack; `move_slot` changes no item's count. Of a
+  house's marks: a thing is marked with what was marked and what went into the bag, never more than there was. The save is format 2 with bags, secret, houses; a file of format 1 is still read, by the reader there is now, which stays as it is (nobody has a bag then).
+- **Another number for the tables.** Client and server must roll the same things, or an apple is a can. But the save compares `walker::stamp`, and with the tables in it every change of one would forget doors and places. So the walls' stamp stays as it is for the save,
+  and what Hello and Here say is that number mixed with a sum over the rolls, the stack sizes and the laid houses of a few seeds (`rules`). The save keeps the sum it was made with: under another one the houses' marks are dropped, bags stay.
+- **The four builds lay a house alike**, although `spots::lay` goes by f32 sines and the bounds of meshes: 14,190 things in 226 houses, 3,704 of them behind fronts, the same in Rattle's build and `rustc`'s for Linux, Windows and the browser, places to the last bit
+  (`stepcheck`, 24 December 2026). Laying one takes 0.9 ms, so the server keeps the last few.
+- **The stack size comes from `item.rs`**, which nothing proves: what is proved of the bag holds for any size, 0 too.
+- **One set of rules for what E would do.** `survive_loot.rs` has it inside `Survival`. What asks only for the houses (keeping, fronts, the search for the target, drawing) moves into `shelves.rs` with the `Seeker` of doors, and both games use it. Single player
+  must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
+- **Bags of the window.** I opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

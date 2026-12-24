@@ -1,7 +1,8 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
-// launcher with real key presses (mode, name, invitation word), the second by its address, and both walk into one house, steered by key and mouse
-// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. Then a page loaded again and an exe
-// started again are the same players, and when the server is started again the pages find back to it by themselves.
+// launcher with real key presses (mode, name, the server of the list, its
+// password), the second by its address, and both walk into one house, steered by key and mouse
+// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there. Then a page loaded again and an exe
+// started again are the same players, and when the server is started again the pages find back to it by themselves, and to where they stood.
 // Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
@@ -11,7 +12,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 7).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -21,7 +22,20 @@ const SERVER = `ws://127.0.0.1:${PORT}/`;
 const METRE = 1 / 0.03; // in the game's units
 const VK = { Enter: 13, ArrowRight: 39, ArrowDown: 40 };
 mkdirSync(OUT, { recursive: true });
-for (const f of ['cid-settings.txt', 'fang-online.txt']) rmSync(`${OUT}/${f}`, { force: true }); // what the exe of the last run kept
+rmSync(`${OUT}/fang-online.txt`, { force: true }); // what the exe of the last run kept
+
+// what each has chosen to wear: the lines of a settings file, and the words that a log has for it (Outfit::summary)
+const people = readFileSync('world/worldlib/src/people.rs', 'utf8');
+const names = (list) => [...new RegExp(`const ${list}_NAMES[^=]*= \\[([^\\]]*)\\]`).exec(people)[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+function outfit(top, color, pants, pack, hat, hair, hairColor, skin) {
+  const n = (list, i) => names(list)[i];
+  return {
+    settings: `outfit_top=${top}\noutfit_color=${color}\noutfit_pants=${pants}\noutfit_pack=${pack}\noutfit_hat=${hat}\noutfit_hair=${hair}\noutfit_hair_color=${hairColor}\noutfit_skin=${skin}\n`,
+    words: `${n('TOP_COLOR', color)} ${n('TOP', top)}  ${n('PANTS', pants)}  pack: ${n('PACK', pack)}  hat: ${n('HAT', hat)}  hair: ${n('HAIR_COLOR', hairColor)} ${n('HAIR', hair)}  skin: ${n('SKIN', skin)}`,
+  };
+}
+const WEARS = { Ann: outfit(1, 6, 4, 3, 2, 1, 2, 1), Bob: outfit(2, 7, 2, 0, 3, 4, 1, 4), Cid: outfit(3, 3, 5, 1, 0, 2, 3, 2) };
+writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
 const linux = here.replace(/^([A-Za-z]):/, (_, d) => `/mnt/${d.toLowerCase()}`);
@@ -54,23 +68,49 @@ async function until(what, most, f) {
 
 // how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
 function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) others((?: \d+:\S+)*)/.exec(line ?? '');
+  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)/.exec(line ?? '');
   if (!m) return null;
-  const others = new Map([...m[8].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), others };
+  const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others };
 }
-const last = (lines) => standing(lines.findLast((l) => l.includes('worldvk: online: ')));
+const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
+
+// How often a player was put right without a reason. There is one: when the page stands still for a moment, it then sends more inputs at once than the
+// twelve that the server lets wait, and that one drops the oldest. Only a pause that the page has measured itself just before counts.
+function unexplained(lines) {
+  let was = null, pause = -1e9, n = 0;
+  lines.forEach((l, i) => {
+    if (l.includes('check: pause ')) pause = i;
+    const s = standing(l);
+    if (s?.stage !== 'here') return;
+    if (was !== null && s.corrected > was && i - pause > 40) n++;
+    was = s.corrected;
+  });
+  return n;
+}
+// Runs in the page from its start: it says when it has stood still
+const PAUSES = `{ let was = performance.now(); const look = () => { const now = performance.now(); if (now - was > 250) console.warn('check: pause ' + Math.round(now - was) + ' ms'); was = now; requestAnimationFrame(look); }; requestAnimationFrame(look); }`;
+const pausesOf = (lines) => lines.slice(lines.findIndex((l) => standing(l)?.stage === 'here')).filter((l) => l.includes('check: pause ')).map((l) => / pause (\d+)/.exec(l)[1]);
 
 // Runs in the page: walks along `way`, looking at every line of the log; window.arrived when it is there.
 function steer(way) {
   const input = window.fang.input;
   window.arrived = false;
+  let pressed = 0; // when E was last pressed
+  window.opened = 0;
   const real = console.warn;
   console.warn = (...a) => {
     real(...a);
     const m = /online: here who \d+ at (\S+) facing (\S+)/.exec(a.join(' '));
     if (!m || window.arrived) return;
     const [x, y] = m[1].split(',').map(Number);
+    // a shut door in front is opened
+    if (/ door shut /.test(a.join(' ')) && Date.now() - pressed > 1500) {
+      pressed = Date.now();
+      window.opened++;
+      input.keyDown('KeyE');
+      setTimeout(() => input.keyUp('KeyE'), 120);
+    }
     while (way.length > 0 && Math.hypot(way[0][0] - x, way[0][1] - y) < 14) way.shift();
     if (way.length === 0) {
       input.keyUp('KeyW');
@@ -89,20 +129,27 @@ function steer(way) {
 
 const site = await serve('build/web', Number(process.env.PORT || 8796));
 let pages = [];
+const servers = [];
 const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
-  const serve = () => wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`);
+  const serve = () => {
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`));
+    return servers.at(-1);
+  };
   let server = serve();
   pages = await Promise.all(['build/web-profile', 'build/web-profile-2'].map((keep) => openBrowser(960, 540, { keep })));
+  for (const p of pages) await p.send('Page.addScriptToEvaluateOnNewDocument', { source: PAUSES });
   const [ann, bob] = pages;
   await until('the server', 30, () => server.text.includes('worldserver: protocol'));
-  const query = `FANG_MENU_LOG=1&FANG_ONLINE_LOG=30&FANG_SERVER=${encodeURIComponent(SERVER)}`;
+  const query = `FANG_MENU_LOG=1&FANG_ONLINE_LOG=30&FANG_SURVHUD_LOG=1&FANG_SERVER=${encodeURIComponent(SERVER)}`;
   // nothing kept from the last run
   for (const p of pages) {
     await p.goto(`${site.url}/files.json`);
     await p.evaluate('localStorage.clear()');
   }
+  // (as the page keeps its files, web/main.mjs)
+  for (const [p, who] of [[ann, 'Ann'], [bob, 'Bob']]) await p.evaluate(`localStorage.setItem('fang/fang-settings.txt', btoa(${JSON.stringify(WEARS[who].settings)}))`);
 
   // ---- the first through the launcher
   const press = async (code) => {
@@ -124,22 +171,26 @@ try {
     await sleep(150);
     return ann.log.some((l) => l.includes('Game Mode -> Online'));
   });
-  for (const word of ['ann', WORD]) {
-    await press('ArrowDown');
-    await press('Enter');
-    await type(word);
-    await press('Enter');
-    await sleep(150);
-  }
-  const launcher = await ann.send('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(`${OUT}/launcher.png`, Buffer.from(launcher.data, 'base64'));
+  // the name; then the page of servers: the one the page knows is found, chosen, and its password typed
+  await press('ArrowDown');
+  await press('Enter');
+  await type('ann');
+  await press('Enter');
+  await sleep(150);
   for (let i = 0; i < 4; i++) await press('ArrowDown');
   await press('Enter');
+  await until('the server in the list', 20, () => ann.log.some((l) => l.includes('menu: server 0 there Check 0/32')));
+  await press('Enter');
+  await type(WORD);
+  await sleep(300);
+  const launcher = await ann.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(`${OUT}/launcher.png`, Buffer.from(launcher.data, 'base64'));
+  await press('Enter'); // and in
   const a0 = await until('the first player', Number(process.env.WAIT || 60), () => {
     const s = last(ann.log);
     return s?.stage === 'here' && s;
   });
-  check('through the launcher, name and word typed, onto the island', true);
+  check('through the launcher, name typed, the server chosen and its password typed, onto the island', true);
 
   // ---- the second by its address, the third in the Windows exe
   await bob.goto(`${site.url}/index.html?FANG_VK_LAUNCHER=0&FANG_ONLINE=1&FANG_NAME=Bob&FANG_WORD=${WORD}&${query}`);
@@ -147,7 +198,7 @@ try {
     windowsHide: true,
     env: {
       // (with what tools/play.cmd sets: the island is the server's all the same)
-      ...process.env, FANG_RIVERS: '1', FANG_ROADS: '1', FANG_SEA: '1', FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
+      ...process.env, FANG_REPORT: '0', FANG_ONLINE: '1', FANG_ONLINE_LOG: '10', FANG_SERVER: SERVER, FANG_SETTINGS: `${OUT}/cid-settings.txt`, FANG_VK_HEADLESS: '1', FANG_VK_SOUND: '0',
       FANG_VK_SIZE: '960x540', ...more,
     },
   }));
@@ -155,7 +206,7 @@ try {
     const s = last(bob.log);
     return s?.stage === 'here' && s;
   });
-  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[4000,20],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
+  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
   check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
@@ -174,20 +225,90 @@ try {
   await until('the mouse', 10, async () => (await Promise.all(pages.map((p) => p.evaluate('fang.input.captured')))).every(Boolean));
   const setOut = Date.now();
   await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
+  // (a picture of the first door that one of them comes to)
+  const atDoor = until('a door', 60, async () => {
+    for (const p of pages) if (last(p.log)?.door === 'shut') return p;
+  }).then((p) => p.send('Page.captureScreenshot', { format: 'png' })).then((shot) => writeFileSync(`${OUT}/door.png`, Buffer.from(shot.data, 'base64')), () => {});
   await until('both to be in the house', 70, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
+  await atDoor;
   await sleep(1200);
-  const [a1, b1] = pages.map((p) => last(p.log));
+  let [a1, b1] = pages.map((p) => last(p.log));
   const gone = [[a0, a1], [b0, b1]].map(([p, q]) => Math.hypot(p.at[0] - q.at[0], p.at[1] - q.at[1]) / METRE);
   console.log(`     they went ${gone.map((g) => g.toFixed(0)).join(' and ')} m in ${((Date.now() - setOut) / 1000).toFixed(0)} s, and stand ${(Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) / METRE).toFixed(1)} m apart`);
   check('two browsers in one house', a1.indoors && b1.indoors && Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) < 15 * METRE, [a1, b1]);
   const off = [[a1, b1], [b1, a1]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
   check('each draws the other where that one stands', off.every((d) => d < 0.05), off);
-  check('no step was corrected', a1.corrected === 0 && b1.corrected === 0, [a1.corrected, b1.corrected]);
+  const opened = await Promise.all(pages.map((p) => p.evaluate('window.opened')));
+  check('the doors on the way were shut, and E opened them', opened[0] + opened[1] > 0 && opened[0] + opened[1] < 12, opened);
+  console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);
+  check('no step was corrected without such a pause', pages.every((p) => unexplained(p.log) === 0), [a1.corrected, b1.corrected]);
   // (the server is on this computer: an input is answered within some frames, and a queue of them is a player's own delay)
   const waits = pages.map((p) => p.log.map(standing).filter((q) => q?.stage === 'here').map((q) => q.waiting).sort((x, y) => x - y));
   const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.95)]);
-  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most`);
+  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${waits.map((w) => w.at(-1)).join(' and ')} ever`);
   check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
+
+  // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: until there is something
+  const wants = wsl(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
+  await wants.over;
+  const face = async (p, [x, y]) => {
+    const s = last(p.log);
+    const want = Math.atan2(s.at[0] - x, s.at[1] - y);
+    await p.evaluate(`fang.input.move(${Math.round(-Math.atan2(Math.sin(want - s.facing), Math.cos(want - s.facing)) / 0.0025)}, 0)`);
+  };
+  const tap = async (p, key) => {
+    await p.evaluate(`fang.input.keyDown('${key}')`);
+    await sleep(110);
+    await p.evaluate(`fang.input.keyUp('${key}')`);
+    await sleep(420);
+  };
+  const hands = () => pages.map((p) => last(p.log).hand);
+  let looked = 0, full = null;
+  for (const line of wants.text.trim().split('\n').filter((l) => l.includes(' | '))) {
+    const [front, ...ways] = line.split('|').map((w) => w.split(' ').filter(Boolean).map((p) => p.split(',').map(Number))); // (a way may be none: already there)
+    looked++;
+    await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
+    await until('both to be at a cupboard', 30, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
+    await sleep(500);
+    for (const p of pages) await face(p, front[0]);
+    await sleep(700);
+    // (something may lie on top: that is not what is wanted here)
+    if (!hands().every((h) => h.startsWith('Open_'))) continue;
+    await tap(ann, 'KeyE');
+    await sleep(600);
+    if (hands().every((h) => h.startsWith('Take_'))) { full = front[0]; break; }
+    if (looked === 1) check('one opens a cupboard, and it stands open for the other', hands().every((h) => h.startsWith('Close_') || h.startsWith('Take_')), hands());
+  }
+  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.text.slice(0, 200)}`);
+  if (full) {
+    const shot = await bob.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/cupboard.png`, Buffer.from(shot.data, 'base64'));
+    let taps = 0;
+    while (hands()[0].startsWith('Take_') && taps++ < 9) await tap(ann, 'KeyE');
+    await sleep(300);
+    const [x, y] = pages.map((p) => last(p.log));
+    check('the first takes it all, and it is gone for the second', x.bag !== 'empty' && y.bag === 'empty' && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
+    console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
+    // the bag's window: a stack goes into another pocket, by keys
+    const was = x.bag.split(',')[0];
+    const map = () => /map open (\w+)/.exec(ann.log.findLast((l) => l.includes('map open ')) ?? '')?.[1];
+    await tap(ann, 'KeyM');
+    const shown = map();
+    await tap(ann, 'KeyI');
+    const maps = [shown, map()];
+    await tap(ann, 'KeyM');
+    maps.push(map());
+    await tap(ann, 'ArrowLeft');
+    const open = await ann.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/bag.png`, Buffer.from(open.data, 'base64'));
+    await tap(ann, 'KeyM');
+    await tap(ann, 'KeyI');
+    const now = last(ann.log).bag;
+    check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
+    check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+  }
+  [a1, b1] = pages.map((p) => last(p.log));
+
   // they look at each other
   for (const [p, me, you] of [[ann, a1, b1], [bob, b1, a1]]) {
     const want = Math.atan2(me.at[0] - you.at[0], me.at[1] - you.at[1]);
@@ -205,9 +326,16 @@ try {
   writeFileSync(`${OUT}/cid-1.txt`, exe.text);
   const lines = exe.text.split(/\r?\n/);
   const c = last(lines), c0 = standing(lines.find((l) => l.includes('online: here')));
-  check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && Math.hypot(c.at[0] - c0.at[0], c.at[1] - c0.at[1]) > 5 * METRE && c.corrected === 0, c ?? lines.slice(-5).join(' | '));
+  // (on and then to the side: it may have arrived right before a wall)
+  const far = Math.max(...lines.map(standing).filter((s) => s?.stage === 'here').map((s) => Math.hypot(s.at[0] - c0.at[0], s.at[1] - c0.at[1]))) / METRE;
+  check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && far > 5 && c.corrected === 0, c ? { ...c, far, others: [...c.others.keys()] } : lines.slice(-5).join(' | '));
   const seen = ann.log.map(standing).findLast((s) => s?.others.has(c.who));
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
+
+  // ---- what they wear is what each has chosen
+  const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
+  const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
+  check('each is seen in the clothes it has chosen', seenWearing.every(([who, log]) => sees(log, who) === WEARS[who].words), seenWearing.map(([who, log]) => [WEARS[who].words, sees(log, who)]));
 
   // ---- the exe and a page again, without name and word: these and the key are kept
   const again = play({ FANG_VK_SECONDS: '12' });
@@ -227,7 +355,8 @@ try {
   const c2 = last(again.text.split(/\r?\n/));
   check('the exe started again is the same player, where it stood', c2?.stage === 'here' && c2.who === c.who && Math.hypot(c2.at[0] - c.at[0], c2.at[1] - c.at[1]) < 2, [c, c2]);
 
-  // ---- the server started again, which knows nobody any more, while the pages play on
+  // ---- the server started again, from what it has saved, while the pages play on
+  const [a4, b4] = pages.map((p) => last(p.log));
   const marks = pages.map((p) => p.log.length);
   await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
   await server.over;
@@ -238,7 +367,11 @@ try {
   const [a3, b3] = pages.map((p) => last(p.log));
   const off3 = [[a3, b3], [b3, a3]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
   check('the server started again: both find back by themselves and see each other', off3.every((d) => d < 0.05), off3);
-  check('and are not corrected', a3.corrected === a1.corrected && b3.corrected === 0, [a3, b3]);
+  const back = [[a3, a4], [b3, b4]].map(([p, q]) => Math.hypot(...p.at.map((v, k) => v - q.at[k])) / METRE);
+  check('as the same players, where they stood', a3.who === a4.who && b3.who === b4.who && back.every((d) => d < 0.05), back);
+  check('with the same in their bags', a3.bag === a4.bag && b3.bag === b4.bag, [a4.bag, a3.bag, b4.bag, b3.bag]);
+  check('with the doors as they were', / [1-9]\d* doors and [1-9]\d* houses from /.test(server.text), server.text.split('\n').slice(-3));
+  check('and are not corrected without a pause', pages.every((p, i) => unexplained(p.log.slice(marks[i])) === 0), [a3, b3]);
 
   const wrong = (await Promise.all(pages.map((p) => p.evaluate('window.fang.gpu.errors')))).flat().concat(pages.flatMap((p) => p.log.filter((l) => /^(exception|error)/.test(l))));
   check('no errors in the pages', wrong.length === 0, wrong.slice(0, 3));
@@ -252,9 +385,11 @@ try {
   }
 } finally {
   pages.forEach((p, i) => writeFileSync(`${OUT}/page-${i + 1}.txt`, p.log.join('\n')));
+  writeFileSync(`${OUT}/server.txt`, servers.map((c) => c.text).join('\n'));
+  for (const l of servers.flatMap((c) => c.text.split('\n')).filter((l) => l.startsWith('step '))) console.log(`     ${l}`);
   await Promise.all(pages.map((p) => p.close()));
   site.close();
-  await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
+  await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
   for (const c of children) if (c.exitCode === null) c.kill();
 }
 console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);

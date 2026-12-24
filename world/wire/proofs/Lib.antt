@@ -2,17 +2,21 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use Some, [], ◌++◌, ◌∷◌, ◌≡◌
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use drop_left, elements, length-take_of_le, lengths, take-append-drop, take_left
 from Rattle.wire.crate.needs use
     bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal, tell-own-returns-clause-only-goal, tell-others-each-init-goal, tell-others-each-preserved-goal,
     tell-others-returns-clause-whole-goal, tell-others-returns-in_err-o-clause-whole-goal,
-    tell-others-returns-then-not-done-clause-whole-goal
+    tell-others-returns-then-not-done-clause-whole-goal,
+    tell-marks-each-preserved-goal, tell-marks-returns-in_err-m-clause-whole-goal,
+    tell-pockets-each-preserved-goal, tell-pockets-returns-in_err-p-clause-whole-goal
+from Rattle.wire.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there as item-there, on as item-on
 from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
-from Rattle.wire.specs use other_bytes, others_bytes
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, pocket_bytes, pocket_fits
 
+pub mod Lists
 pub mod Others
 
 pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, take_left, drop_left, take-append-drop)
@@ -64,3 +68,51 @@ tell-others-returns-then-not-done-clause-whole known v fit long is =
 pub tell-others-returns-clause-whole {𝓁} : tell-others-returns-clause-whole-goal {𝓁}
 tell-others-returns-clause-whole known v fit long is =
   ap Some (sym (ended known.each.out known.each.r known.each.left v known.each-test.is (known.each.invariant.2 v fit long is)).0)
+
+pub tell-marks-each-preserved {𝓁} : tell-marks-each-preserved-goal {𝓁}
+tell-marks-each-preserved known =
+  let o = known.in_ok-m.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.mark-m.ensures.only o known.in_ok-m.is in
+  let more : each_bytes mark_bytes known.borrow-push.new ≡ each_bytes mark_bytes known.each.out ++ mark_bytes o =
+    ap (each_bytes mark_bytes) pushed ∙ each_bytes-one-more mark_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes mark_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes mark_bytes known.each.out) (mark_bytes o) known.borrow-mark.new)
+      ∙ ap (λ l. l ++ known.borrow-mark.new) (sym more)
+  , subst (all_of mark_fits) (sym pushed) (all_of-one-more mark_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all fit long is.
+      let next = item-on mark_bytes mark_fits known.each.out known.each.r known.borrow-mark.new known.each.left all o
+        (λ a rest fits at. let read = known.mark-m.ensures.whole a rest fits at in (sym known.in_ok-m.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-marks-returns-in_err-m-clause-whole {𝓁} : tell-marks-returns-in_err-m-clause-whole-goal {𝓁}
+tell-marks-returns-in_err-m-clause-whole known v fit long is =
+  let there = item-there mark_bytes mark_fits known.each.out known.each.r known.each.left v known.mark-m.result
+    (λ a rest fits at. (known.mark-m.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+  grind (there.1, known.in_err-m.is)
+
+pub tell-pockets-each-preserved {𝓁} : tell-pockets-each-preserved-goal {𝓁}
+tell-pockets-each-preserved known =
+  let o = known.in_ok-p.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.pocket-p.ensures.only o known.in_ok-p.is in
+  let more : each_bytes pocket_bytes known.borrow-push.new ≡ each_bytes pocket_bytes known.each.out ++ pocket_bytes o =
+    ap (each_bytes pocket_bytes) pushed ∙ each_bytes-one-more pocket_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes pocket_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes pocket_bytes known.each.out) (pocket_bytes o) known.borrow-pocket.new)
+      ∙ ap (λ l. l ++ known.borrow-pocket.new) (sym more)
+  , subst (all_of pocket_fits) (sym pushed) (all_of-one-more pocket_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all fit long is.
+      let next = item-on pocket_bytes pocket_fits known.each.out known.each.r known.borrow-pocket.new known.each.left all o
+        (λ a rest fits at. let read = known.pocket-p.ensures.whole a rest fits at in (sym known.in_ok-p.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-pockets-returns-in_err-p-clause-whole {𝓁} : tell-pockets-returns-in_err-p-clause-whole-goal {𝓁}
+tell-pockets-returns-in_err-p-clause-whole known v fit long is =
+  let there = item-there pocket_bytes pocket_fits known.each.out known.each.r known.each.left v known.pocket-p.result
+    (λ a rest fits at. (known.pocket-p.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+  grind (there.1, known.in_err-p.is)

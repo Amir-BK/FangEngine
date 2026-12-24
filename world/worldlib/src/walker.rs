@@ -4,13 +4,16 @@
 // for NEAR chunks round the figure before each step, or the two ends might meet different walls.
 
 use fang::math::{cos, sin, TWO_PI};
+use worldgen::civic::LODGE;
 use worldgen::island;
-use worldgen::isleroads::towns_of;
+use worldgen::isleroads::{towns_of, IsleRoads};
 use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
 
 use crate::character::{wrap_angle, Character, BODY_RADIUS};
+use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
 use crate::obstacle::Obstacle;
+use crate::survive_loot;
 use crate::world::World;
 
 pub const STEPS: u32 = 30; // a second
@@ -117,6 +120,12 @@ impl Feet {
 
     pub fn heading(&self) -> f32 {
         f32::from_bits(self.yaw)
+    }
+
+    // Metres east and south of the map's middle, for people to read.
+    pub fn metres(&self) -> [i32; 2] {
+        let p = self.place();
+        [(p[0] * 0.03).floor() as i32, (p[1] * 0.03).floor() as i32]
     }
 
     pub fn chunk(&self) -> [i32; 2] {
@@ -228,16 +237,23 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
     }
     body.collide(ox, oy, world, near);
     body.keep_swimming(ox, oy, world, STEP);
+    if !body.swimming && body.speed > 1.0 {
+        if let Some((x, y)) = doorways::guide(world, (ox, oy), (body.x, body.y), body.z, STEP as f64, near) {
+            body.x = x;
+            body.y = y;
+        }
+    }
     body.ground(world);
 }
 
 // The settings of the shared world, in the order that makes the caches only once more than needed: the game's island with everything on it that
-// stops a walker, and every door open (doors that work come with the world that remembers).
+// stops a walker, and doors that work, shut until somebody opens them.
 pub fn dress(world: &mut World) {
     world.collide = true;
     world.set_airfield(true);
     world.seed.civic = true;
-    world.doors.worked = false;
+    world.doors.worked = true;
+    world.doors.full = survival::door::HP;
     world.set_rich(true);
     world.set_forest(true);
     world.set_relief(true);
@@ -245,6 +261,29 @@ pub fn dress(world: &mut World) {
     world.set_sea(true);
     world.set_roads(true);
     world.set_houses(true);
+}
+
+// A figure works a door. `others`: where everybody stands, the figure too; nobody has a door shut on them. How it is then; None: it cannot, or is so already.
+pub fn work_door(world: &mut World, feet: &Feet, name: &DoorName, open: bool, others: &[Feet], near: &mut Vec<Obstacle>) -> Option<DoorLeft> {
+    let at = world.door_named(name)?;
+    let was = world.door_left(at);
+    if (was.state & OPEN != 0) == open || was.state & doorways::BARRED != 0 {
+        return None;
+    }
+    let p = feet.place();
+    if !world.reaches_door(at, p[0], p[1], p[2], near) {
+        return None;
+    }
+    if !open {
+        for o in others.iter() {
+            let q = o.place();
+            if doorways::in_door(world, at, q[0], q[1], q[2], BODY_RADIUS - 1.0) {
+                return None;
+            }
+        }
+    }
+    world.set_door(at, open);
+    Some(world.door_left(at))
 }
 
 // Can a figure be put at a place (its x and y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.
@@ -326,27 +365,106 @@ pub fn landing(world: &World) -> (f64, f64) {
     (best.1, best.2)
 }
 
-// The world in one number: the ground, the water and all that stops a walker, walls of rooms included, in a few chunks near the start and
-// one at the landing. A client with another number has another generator. Builds those chunks; with a world for many its eyes are left there.
+// The world in one number: the ground, the water and all that stops a walker, walls of rooms included, in a few chunks near the start, at the ski
+// lodge and at the landing; and the plan of the whole island, for what stands or lies elsewhere. A client with another number has another
+// generator. Builds those chunks; with a world for many its eyes are left there.
 pub fn stamp(world: &mut World) -> u32 {
     let (x, y) = landing(world);
-    let places = [[0, 0], [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]];
     let mut m = Mix::new();
-    for p in places {
-        if world.many {
-            world.set_eyes(&[p]);
+    mix_place(&mut m, world, 0.0, 0.0);
+    // (the plan is there once the first chunk is)
+    let mut lodge = None;
+    match world.cache.laid(&world.seed) {
+        Some(net) => {
+            mix_plan(&mut m, net);
+            lodge = net.lots.iter().find(|l| l.civic == LODGE).map(|l| (l.x, l.y));
         }
-        world.settle(p[0], p[1], 1);
-        for dy in -1..2 {
-            for dx in -1..2 {
-                if let Some(i) = world.get(p[0] + dx, p[1] + dy) {
-                    mix_chunk(&mut m, world, i);
-                }
+        None => m.word(0),
+    }
+    if let Some((x, y)) = lodge {
+        mix_place(&mut m, world, x, y);
+    }
+    // (the landing last: `rules` finds its chunks here)
+    mix_place(&mut m, world, x, y);
+    let h = m.get();
+    (h ^ (h >> 32)) as u32
+}
+
+// What is the same here as on the server when both have the same rules for what lies in the houses (survive_loot.rs). Right after `stamp`, whose last place
+// is still there. A save compares only the stamp, so that a new table does not cost the doors.
+pub fn rules(world: &World) -> u32 {
+    let (x, y) = landing(world);
+    survive_loot::rules(world, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32)
+}
+
+// Both in one number, for the handshake.
+pub fn sign(stamp: u32, rules: u32) -> u32 {
+    stamp ^ rules.rotate_left(16)
+}
+
+// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, and the cable car. (The houses in the towns are not in it: their plans are made
+// when somebody comes near.)
+fn mix_plan(m: &mut Mix, net: &IsleRoads) {
+    m.word(net.pieces.len() as u64);
+    for p in net.pieces.iter() {
+        for v in [p.x1, p.y1, p.x2, p.y2, p.hw, p.d0, p.d1] {
+            m.long(v);
+        }
+    }
+    m.word(net.nodes.len() as u64);
+    m.word(net.fields.len() as u64);
+    for f in net.fields.iter() {
+        m.flag(f.ok);
+        for v in [f.cx, f.cy, f.dx, f.dy, f.alt, f.side, f.end] {
+            m.long(v);
+        }
+    }
+    m.word(net.sites.len() as u64);
+    for s in net.sites.iter() {
+        m.word(s.2.kind as u64);
+        for v in [s.2.x, s.2.y, s.2.z, s.2.half] {
+            m.long(v);
+        }
+    }
+    m.word(net.lots.len() as u64);
+    for l in net.lots.iter() {
+        m.word(l.civic as u64);
+        m.flag(l.through);
+        for v in [l.x, l.y, l.fx, l.fy, l.w, l.d, l.front_b, l.shift, l.alt, l.px, l.py, l.phw, l.phd] {
+            m.long(v);
+        }
+    }
+    for list in [net.standing(), if net.civic { net.places.decks() } else { Vec::new() }] {
+        m.word(list.len() as u64);
+        for p in list.iter() {
+            for v in p.iter() {
+                m.long(*v);
             }
         }
     }
-    let h = m.get();
-    (h ^ (h >> 32)) as u32
+    if let Some(lift) = &net.lift {
+        m.word(lift.stands.len() as u64);
+        for s in lift.stands.iter() {
+            for v in [s.x, s.y, s.z, s.rope] {
+                m.long(v);
+            }
+        }
+    }
+}
+
+fn mix_place(m: &mut Mix, world: &mut World, x: f64, y: f64) {
+    let p = [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32];
+    if world.many {
+        world.set_eyes(&[p]);
+    }
+    world.settle(p[0], p[1], 1);
+    for dy in -1..2 {
+        for dx in -1..2 {
+            if let Some(i) = world.get(p[0] + dx, p[1] + dy) {
+                mix_chunk(m, world, i);
+            }
+        }
+    }
 }
 
 fn mix_chunk(m: &mut Mix, world: &World, i: usize) {

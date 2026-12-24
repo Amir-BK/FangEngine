@@ -229,6 +229,20 @@ impl Outfit {
         }
     }
 
+    // As the multiplayer server passes it on. A field more goes behind these.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin]
+    }
+
+    // Whatever comes is something one can wear; None: too little of it.
+    pub fn from_bytes(b: &[u8]) -> Option<Outfit> {
+        if b.len() < 8 {
+            return None;
+        }
+        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7] };
+        Some(o.clamped())
+    }
+
     pub fn random(seed: u32) -> Outfit {
         let mut h = seed.wrapping_add(0x9e3779b9).wrapping_mul(0x85ebca6b);
         h = (h ^ (h >> 13)).wrapping_mul(0xc2b2ae35);

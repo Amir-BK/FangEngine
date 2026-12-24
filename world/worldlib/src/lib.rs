@@ -39,6 +39,7 @@ pub mod tower;
 pub mod transmitter;
 pub mod wharf;
 pub mod doors;
+pub mod doorways; // the door in front, and the way through it
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
@@ -98,6 +99,7 @@ pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;
 pub mod survive_held;
+pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
 pub mod survive_director;
 pub mod survive_crate;

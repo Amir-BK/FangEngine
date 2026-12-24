@@ -1,0 +1,35 @@
+-- The book after a record was put: the new one is the first of its name, and the others are where they were.
+
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from RattleGenerated.Prelude use List, Some, ℕ, [], length, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌
+from native.Decide use ℕ_discrete
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set_other, at_set_same
+from Rattle.areas.specs use Absent, First, Named, Unnamed
+from Rattle.areas.types use save-Door as Door
+
+pub set_first : (doors : List Door) (i : ℕ) (d : Door) → i < length doors → Unnamed doors i d.lot_x d.lot_y d.n →
+  First (set doors i d) i d.lot_x d.lot_y d.n
+set_first doors i d below before =
+  ( (d, at_set_same doors i d below, (refl, refl, refl))
+  , λ j e less found named.
+      let other : j ≢ i = λ same. absurd omega in
+      before j e less (sym (at_set_other doors i j d other) ∙ found) named )
+
+pub set_kept : (doors : List Door) (i : ℕ) (d old : Door) → get_elem? doors i ≡ Some old → Named old d.lot_x d.lot_y d.n →
+  (j : ℕ) (e : Door) → get_elem? doors j ≡ Some e → (Named e d.lot_x d.lot_y d.n → ⊥) → get_elem? (set doors i d) j ≡ Some e
+set_kept doors i d old there named j e found other = elim (ℕ_discrete j i) [
+  | yes same ↦
+      let both : Some old ≡ Some e = sym there ∙ ap (get_elem? doors) (sym same) ∙ found in
+      let one : old ≡ e = grind (both) in
+      absurd (other (subst (λ a. Named a d.lot_x d.lot_y d.n) one named))
+  | no differs ↦ at_set_other doors i j d differs ∙ found
+]
+
+pub append_first : (doors : List Door) (d : Door) → Absent doors d.lot_x d.lot_y d.n → First (doors ++ [ d ]) (length doors) d.lot_x d.lot_y d.n
+append_first doors d none =
+  ( (d, at_end doors d, (refl, refl, refl))
+  , λ j e less found named. none j e (sym (at_front doors [ d ] j less) ∙ found) named )
+
+pub append_kept : (doors : List Door) (d e : Door) (j : ℕ) → get_elem? doors j ≡ Some e → get_elem? (doors ++ [ d ]) j ≡ Some e
+append_kept doors d e j found = at_front doors [ d ] j (at_bound doors j found) ∙ found
