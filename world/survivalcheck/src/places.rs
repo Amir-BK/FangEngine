@@ -12,6 +12,7 @@ use worldlib::boats;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
 use worldlib::obstacle::{KIND_ROCK, KIND_TRUNK};
+use worldlib::survive_haunt::Haunt;
 
 use crate::harness::{frame, set_all_doors, survival_mut, Check};
 
@@ -157,7 +158,17 @@ fn built(c: &mut Check, g: &mut Game, port: &Quay, village: &Quay) {
     for (a, o, name) in [(-950.0, -760.0, "a fish rack"), (-1520.0, 425.0, "a line of nets"), (-1120.0, -720.0, "a barrel"), (-720.0, -300.0, "a turned boat"), (1825.0, 0.0, "the lamp post on the jetty's end")] {
         solid(c, g, village.at.at(a, o), name);
     }
-    // in the hold, a while: somebody is there
+    // the hull reaches past the lot at both ends, and is as hard there
+    solid(c, g, port.at.at(-30.0, 2270.0), "the wreck's bow, past its lot,");
+    solid(c, g, port.at.at(-1010.0, 2270.0), "the wreck's stern, past its lot,");
+    // in the hold, a while: somebody is there, though this is not the first house of the life
+    // (and with dice whose first throw, above survive_haunt's 0.6, would leave another house empty)
+    let mut seed = 1u32;
+    while fang::rng::Rng::new(seed).next_f32() < 0.6 {
+        seed += 2;
+    }
+    survival_mut(g).haunt = Haunt::new(seed);
+    survival_mut(g).haunt.count = 1;
     put(g, wreck);
     for _ in 0..60 {
         frame(g, &keys(0));

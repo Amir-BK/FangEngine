@@ -196,7 +196,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
         }
     }
     let heading = fang::math::atan2(fr.fy as f32, fr.fx as f32) as f64;
-    crate::fishers::boat(b, (seed % 4) as u8, fr.at(mid, along, floor + 23.0), heading, false, false);
+    crate::fishers::boat(b, (seed % 4) as u8, fr.at(mid, along, floor + 23.0), heading, false, true);
     // oars on pegs along one wall
     b.mat = MAT_WOOD | MAT_INDOOR;
     let oar = pal.hex(0xa08a66);

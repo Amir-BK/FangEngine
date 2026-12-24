@@ -261,6 +261,10 @@ fn barrels(p: &mut Patch, q: &Quay) {
 
 // Two boats pulled up and turned keel up, their gunwales on a pair of logs.
 fn turned(p: &mut Patch, q: &Quay) {
+    // (a boat is two thousand vertices and a speck from afar)
+    if p.far {
+        return;
+    }
     let fr = frame(p, q);
     let post = p.pal.hex(POST);
     for (paint, a, o, swing) in [(1u8, -720.0, -300.0, 0.12), (2u8, -730.0, -450.0, -0.2)] {
