@@ -131,8 +131,8 @@ impl SurvHud {
             if !map {
                 clock(gpu, s, &l);
                 crate_line(gpu, game, s, &l);
+                self.line(gpu, s, &l);
             }
-            self.line(gpu, s, &l);
             let gun = weapon::def(s.weapon()).gun;
             if gun {
                 armed(gpu, s, &l);
@@ -157,13 +157,15 @@ impl SurvHud {
             self.edges(gpu, game, s, &l);
             if !map {
                 clock(gpu, s, &l);
+                self.line(gpu, s, &l);
             }
-            self.line(gpu, s, &l);
             prompt(gpu, l.h - (PROMPT * l.u) as i32, l.u, "B", "get out");
             return;
         }
         self.edges(gpu, game, s, &l);
-        self.line(gpu, s, &l);
+        if !map {
+            self.line(gpu, s, &l);
+        }
         bars(gpu, s, &l);
         armed(gpu, s, &l);
         if map {
@@ -245,7 +247,7 @@ impl SurvHud {
         }
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
-            if l.w >= 1000 {
+            if l.w >= 1220 {
                 keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"]);
             } else {
                 // a narrow window: the ones to start with, large enough to read
