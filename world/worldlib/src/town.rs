@@ -437,6 +437,9 @@ fn house_corners(s: &HouseSpec, cxs: &mut [f64; 4], cys: &mut [f64; 4]) {
 
 // The height of the roof ridge above the top of the walls (a pitched roof rises to a ridge; a flat one is a slab 6 units up).
 fn roof_rise(s: &HouseSpec) -> f64 {
+    if crate::lodge::is(s.civic) {
+        return crate::lodge::rise(s);
+    }
     (if s.ridge_lat { s.d } else { s.w }) * 0.32
 }
 
@@ -505,7 +508,7 @@ pub(crate) fn house_obstacle(s: &HouseSpec) -> Obstacle {
 // What the walls of a house are made of, from its own look numbers (a brick house has the warm wall colours' tint in the pattern).
 pub fn wall_material(s: &HouseSpec) -> u8 {
     if s.civic != 0 {
-        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH || s.civic == worldgen::civic::BARN { MAT_SIDING } else { MAT_PLASTER };
+        return if s.civic == worldgen::civic::POWER { MAT_BRICK } else if s.civic == worldgen::outposts::WATCH || s.civic == worldgen::civic::BARN || crate::lodge::is(s.civic) { MAT_SIDING } else { MAT_PLASTER };
     }
     let k = (s.wi * 5 + s.ri * 3 + (s.storeys as usize)) % 7;
     if k < 3 {
@@ -655,7 +658,7 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
                 quad_pts(b, at(0.0, u, top + rh - 4.0), at(v, u, low - 4.0), at(v, u, low + thick), at(0.0, u, top + rh + thick), mid, trim);
             }
         }
-        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) {
+        if (s.wi + s.storeys as usize) % 3 != 0 && !crate::barn::is(s.civic) && !crate::lodge::is(s.civic) {
             // a chimney near one end of the ridge, a little down the slope
             let cu = (len - 18.0) * 0.55 * (if s.ri % 2 == 0 { 1.0 } else { -1.0 });
             let cv = span * 0.22;
@@ -800,6 +803,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     let mut walk = HouseWalk::new(ctx, s, &slot.plan, floor_y, pal.rich, doors);
     walk.add_pieces(&slot.pieces);
     crate::barn::fit(&mut walk);
+    crate::lodge::fit(&mut walk);
     if pal.rich {
         light_doors(&mut walk, &slot.plan);
     }
@@ -810,6 +814,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     draw_pieces(b, pal, &walk, &slot.pieces, ox, oy);
     if crate::barn::is(s.civic) {
         crate::barn::inside(b, &fr, pal, &walk, doors.worked);
+    }
+    if crate::lodge::is(s.civic) {
+        crate::lodge::inside(b, &fr, pal, s);
     }
     if pal.rich {
         nightlights::mark_rooms(b, before, &walk, &slot.plan, ox, oy); // the rooms with somebody at home
@@ -1091,6 +1098,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);
         crate::flats::collision(&spec, obs);
+        crate::lodge::collision(&spec, obs);
         let mut o = house_obstacle(&spec);
         o.own_cx = (px / 1000.0).floor() as i32;
         o.own_cy = (py / 1000.0).floor() as i32;

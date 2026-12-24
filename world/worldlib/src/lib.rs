@@ -4,6 +4,7 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
 pub mod body;
@@ -64,6 +65,7 @@ pub mod rigdata;
 pub mod scatter;
 pub mod shapes;
 pub mod skies;
+pub mod skilift;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;

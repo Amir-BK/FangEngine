@@ -703,6 +703,13 @@ impl TileGround {
                     g.add_pad(lot_pad(&net.lots[m]));
                 }
             }
+            if let Some(lift) = &net.lift {
+                for p in lift.pads() {
+                    if p[0] > ox - 1000.0 && p[0] < x1 + 1000.0 && p[1] > oy - 1000.0 && p[1] < y1 + 1000.0 {
+                        g.add_pad(p);
+                    }
+                }
+            }
         }
         g
     }

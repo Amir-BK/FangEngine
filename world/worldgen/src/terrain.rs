@@ -1115,6 +1115,13 @@ impl Ctx {
                 self.rpads.push(lot_pad(&l));
             }
         }
+        if let Some(lift) = &net.lift {
+            for p in lift.pads() {
+                if (p[0] - x0 - 500.0).abs().max((p[1] - y0 - 500.0).abs()) < 2000.0 {
+                    self.rpads.push(p);
+                }
+            }
+        }
     }
 
     // Is (x, y) farther than `clear` from every runway, apron and airfield track near this chunk? (No lot, tree or rock there.)
