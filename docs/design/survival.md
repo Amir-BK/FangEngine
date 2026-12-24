@@ -278,7 +278,7 @@ twine in wardrobes, dressers or counters. These four supplies stack in the bag a
 `Seed::civic`, which the survival game turns on (`FANG_CIVIC=1` turns it on without the game), adds public spaces, buildings and compounds
 in the manner of a Soviet or Czech small town. Without it nothing changes. `tools/check-civic.sh` finds one of each on the first seed.
 Shops, diners, petrol stations, blocks of flats and the barns beside the farmhouses of an island's roads are described in
-[buildings.md](buildings.md).
+[buildings.md](buildings.md), the ski lodge in the mountains and its dead cable car in [mountains.md](mountains.md).
 
 - **In towns** (`worldgen/src/civic.rs`), on ordinary lots, at most one of each per settlement and none in a hamlet: a police station
   near the centre, a school on a large lot half way out, a fire station on a through road, and a power station at the edge of towns only.
