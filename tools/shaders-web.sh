@@ -65,7 +65,7 @@ for e in $LIST; do
   IFS=: read -r f def name <<< "$e"
   name=${name:-$(echo "$f" | tr 'a-z.' 'A-Z_')}
   # derivatives are taken where not every pixel of a quad goes: fine in Vulkan and harmless here (no texture has mip levels)
-  printf '  { name: "%s", code: `diagnostic(off, derivative_uniformity);\n%s` },\n' "$name" "$(sed -E 's/^ +//; s/@location\(7\) fang_mask/@builtin(sample_mask) fang_mask/' "$T/out/$name.wgsl")" >> "$T/shaders.mjs"
+  printf '  { name: "%s", code: `diagnostic(off, derivative_uniformity);\n%s` },\n' "$name" "$(sed -E 's/^ +//; s/@location\(7\) (\w+: u32)/@builtin(sample_mask) \1/' "$T/out/$name.wgsl")" >> "$T/shaders.mjs"
   echo "pub static $name: [u32; 1] = [$i];" >> "$T/spv_web.rs"
   i=$((i + 1))
 done
