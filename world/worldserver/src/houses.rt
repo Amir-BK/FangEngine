@@ -7,7 +7,7 @@ use gate::digest::sha256;
 use wire::tell::{Mark, Pocket, Tell, MARKS_MOST};
 use worldlib::doorways::DoorName;
 use worldlib::obstacle::Obstacle;
-use worldlib::shelves::{self, Stocks};
+use worldlib::shelves::{self, Stocks, Thing};
 use worldlib::walker::Feet;
 use worldlib::world::World;
 
@@ -112,43 +112,49 @@ impl Houses {
             return false;
         }
         let thing = stock.thing(id);
-        let at = match goods::find(&self.list, lot_x, lot_y) {
-            Some(i) => i,
+        let (at, new) = match goods::find(&self.list, lot_x, lot_y) {
+            Some(i) => (i, false),
             None => {
                 if self.list.len() >= goods::HOUSES_MOST {
                     return false;
                 }
                 self.list.push(House { lot_x, lot_y, area_x: shifted(area[0]), area_y: shifted(area[1]), round: 0, touched: now, marks: Vec::new() });
-                self.list.len() - 1
+                (self.list.len() - 1, true)
             }
         };
         if at >= self.list.len() {
             return false;
         }
         let h = &mut self.list[at];
-        let mut bagged = false;
-        if is_front(id) {
-            let to: u16 = if want == 1 { 1 } else { 0 };
-            if goods::marked(&h.marks, id) == to || !goods::mark(&mut h.marks, id, to) {
-                return false;
-            }
-        } else {
-            let t = match thing {
-                Some(t) => t,
-                None => return false,
-            };
-            if let Some(front) = t.behind() {
-                if goods::marked(&h.marks, front) == 0 {
-                    return false;
-                }
-            }
-            if goods::take(&mut h.marks, bag, id, t.stack.item, t.stack.count, shelves::stack_of(t.stack.item)) == 0 {
-                return false;
-            }
-            bagged = true;
+        let done = if is_front(id) { front(h, id, want) } else { get(h, bag, id, thing) };
+        if done {
+            h.touched = now;
+            self.news.push(News { lot_x, lot_y, area_x: h.area_x, area_y: h.area_y, id, count: goods::marked(&h.marks, id) });
+        } else if new {
+            // (nothing has come of it: no record of a house in which nothing has changed)
+            let _ = self.list.pop();
         }
-        h.touched = now;
-        self.news.push(News { lot_x, lot_y, area_x: h.area_x, area_y: h.area_y, id, count: goods::marked(&h.marks, id) });
-        bagged
+        done && !is_front(id)
     }
+}
+
+/// Opens or shuts a front. False: it stands so already.
+fn front(h: &mut House, id: u64, want: u8) -> bool {
+    let to: u16 = if want == 1 { 1 } else { 0 };
+    goods::marked(&h.marks, id) != to && goods::mark(&mut h.marks, id, to)
+}
+
+/// Puts what is left of a thing into the bag, as much as fits. False: nothing.
+#[unconfined]
+fn get(h: &mut House, bag: &mut Vec<Pocket>, id: u64, thing: Option<Thing>) -> bool {
+    let t = match thing {
+        Some(t) => t,
+        None => return false,
+    };
+    if let Some(f) = t.behind() {
+        if goods::marked(&h.marks, f) == 0 {
+            return false;
+        }
+    }
+    goods::take(&mut h.marks, bag, id, t.stack.item, t.stack.count, shelves::stack_of(t.stack.item)) > 0
 }

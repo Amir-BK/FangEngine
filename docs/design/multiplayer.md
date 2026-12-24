@@ -4,11 +4,11 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a, 1b, 2 and 3a are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
-them and the players when it is started again. There is nothing else on that island yet: no zombies and no loot. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b, 2, 3a and 3b are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
+them and the players when it is started again. What lies in the houses can be taken into a bag, once; nothing can be done with it yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
 
 **Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
-server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging.
+server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging, and so did 5 (slice 3b).
 
 ## What the owner asked for
 
@@ -275,7 +275,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3a (done) | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
-| 3b | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
+| 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
 | 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
@@ -323,7 +323,7 @@ Written on 24 December 2026, before any of it. The aim is small: E opens a cupbo
 - **The stack size comes from `item.rs`**, which nothing proves: what is proved of the bag holds for any size, 0 too.
 - **One set of rules for what E would do.** `survive_loot.rs` has it inside `Survival`. What asks only for the houses (keeping, fronts, the search for the target, drawing) moves into `shelves.rs` with the `Seeker` of doors, and both games use it. Single player
   must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
-- **Bags of the window.** Tab opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
+- **Bags of the window.** I opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

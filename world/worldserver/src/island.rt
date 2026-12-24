@@ -546,26 +546,26 @@ impl Island {
         ensures { areas_kept_short result }
     {
         let mut folk: Vec<Folk> = Vec::new();
-        for p in self.players.iter() {
+        'folk: for p in self.players.iter() {
             if folk.len() < 65535 {
                 folk.push(folk_of(p));
             }
         }
         let mut bags: Vec<Bagged> = Vec::new();
-        for p in self.players.iter() {
+        'bags: for p in self.players.iter() {
             if bags.len() < 65535 {
                 bags.push(Bagged { who: p.who, pockets: pockets_of(&p.bag) });
             }
         }
         let mut houses: Vec<House> = Vec::new();
-        for h in self.houses.list.iter() {
+        'houses: for h in self.houses.list.iter() {
             // (one without a mark that was never filled again is as its seed has it)
             if houses.len() < 65535 && (h.marks.len() > 0 || h.round > 0) {
                 houses.push(House { lot_x: h.lot_x, lot_y: h.lot_y, area_x: h.area_x, area_y: h.area_y, round: h.round, touched: h.touched, marks: marks_of(&h.marks) });
             }
         }
         let mut doors: Vec<Door> = Vec::new();
-        for d in self.book.iter() {
+        'doors: for d in self.book.iter() {
             if doors.len() < 65535 {
                 doors.push(*d);
             }
