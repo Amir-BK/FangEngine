@@ -76,7 +76,7 @@ fn mid(u: [f64; 3], w: [f64; 3], t: f64) -> [f64; 3] {
 fn figure(p: &mut Patch, park: &Park, m: &Man, j: &[[f64; 3]; 11], with: u8) {
     let pal = p.pal;
     let stone = pal.hex(0xbcb6a6);
-    let shade = pal.hex(0xa19b8c);
+    let shade = stone; // (the limbs go through each other: two tones would flicker where their faces nearly agree)
     let (hips, chest, head) = (j[0], j[1], j[2]);
     p.b.mat = MAT_CONCRETE;
     if !p.detail {

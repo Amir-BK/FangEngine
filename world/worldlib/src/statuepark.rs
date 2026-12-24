@@ -614,7 +614,7 @@ fn pool(p: &mut Patch, park: &Park) {
                 continue;
             }
             let r = 7.0 + 5.0 * jit(54, i);
-            let h = z + 14.0 + 0.01 * (i as f64);
+            let h = z + 14.0 + 0.6 * ((i % 3 / 2) as f64); // (a height for each colour)
             face(p, park, [[a - r, o, h], [a, o - r * 0.7, h], [a + r * 1.3, o, h], [a, o + r * 0.7, h]], [a, o, z - 100.0], weed[(i % 3 / 2) as usize]);
         }
     }

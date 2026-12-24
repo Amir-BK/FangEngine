@@ -9,7 +9,7 @@ use worldgen::places::{Park, Places, Quay, FERRY, FERRY_ISLE, FISHERS, PARK, POR
 use worldlib::boatmodel::MOTOR;
 use worldlib::boats;
 use worldlib::chunk::LIFT_N;
-use worldlib::game::Game;
+use worldlib::game::{Game, SEEDS};
 use worldlib::landmarks;
 use worldlib::obstacle::{KIND_ROCK, KIND_TRUNK};
 
@@ -242,6 +242,21 @@ pub fn run(c: &mut Check) {
     c.line(places.tower.is_some() && places.park.is_some() && places.quays.len() == 4 && places.crossing > 0.0, "the island has a radio tower, a park, a port, a jetty and a ferry's two landings");
     if let Some(p) = &places.park {
         park(c, &mut g, &places, p);
+    }
+    // the same way on another island's ground
+    let mut other = Game::with_options(6, true, true, true);
+    other.set_island(worldgen::island::DEFAULT_RADIUS);
+    other.set_sea(true);
+    other.set_roads(true);
+    other.world.set_seed(SEEDS[1], 1);
+    other.enable_survival();
+    frame(&mut other, &keys(0));
+    let found = other.world.cache.laid(&other.world.seed).map(|n| n.places.clone());
+    if let Some(places) = found {
+        if let Some(p) = &places.park {
+            println!("      {}: the statue at {:.0} {:.0}, its park along {:.3} {:.3}", SEEDS[1], p.at.x, p.at.y, p.at.ux, p.at.uy);
+            park(c, &mut other, &places, p);
+        }
     }
     for (kind, name) in [(PORT, "port"), (FISHERS, "fishermen"), (FERRY, "ferry"), (FERRY_ISLE, "ferry across")] {
         if let Some(q) = places.quay(kind) {

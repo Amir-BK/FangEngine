@@ -141,7 +141,14 @@ fn shell(p: &mut Patch, park: &Park, z: f64) {
             let mut t = u + 0.07;
             for word in 0..2 {
                 let long = 0.36 + 0.07 * jit(63, (k * 40 + row * 4 + word) as u32);
-                drum(p, park, INNER - 1.5, t, t + long, h, h + 4.0, -1.0, name);
+                // on the flat of the wall, just before it
+                let (from, to) = (round(INNER, u), round(INNER, w));
+                let on = |s: f64| {
+                    let c = (from.0 + (to.0 - from.0) * (s - u), from.1 + (to.1 - from.1) * (s - u));
+                    (c.0 + (HALL_A - c.0) * 1.5 / INNER, c.1 - c.1 * 1.5 / INNER)
+                };
+                let (l, r) = (on(t), on(t + long));
+                face(p, park, [at(l, h), at(r, h), at(r, h + 4.0), at(l, h + 4.0)], [m.0, m.1, h], name);
                 t += long + 0.09;
             }
         }
@@ -270,7 +277,7 @@ fn left_behind(p: &mut Patch, park: &Park, z: f64) {
         let r = INNER - 4.0 - 26.0 * jit(72, i).abs();
         let c = round(r, turn);
         if holds(p, park, c.0, c.1) {
-            let h = z + PAVE + 1.4 + 0.02 * (i as f64);
+            let h = z + PAVE + 1.4 + 0.6 * ((i % 3) as f64); // (a height for each colour)
             let q = [v(p, park, c.0 + 6.0 * jit(73, i), c.1 + 4.0, h), v(p, park, c.0 - 4.0, c.1 + 6.0 * jit(74, i), h), v(p, park, c.0 - 2.0, c.1 - 6.0, h)];
             let under = v(p, park, c.0, c.1, z - 50.0);
             tri_pts(p.b, q[0], q[1], q[2], under, brown[(i % 3) as usize]);
