@@ -14,6 +14,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `flightlib` | the An-2: its mesh and flight model ([README](flightlib/README.md)) |
 | `survival` | the rules of the survival game: items, needs, weapons, zombies, loot |
 | `gate` `wire` | plain Rattle, proved: the multiplayer server's connections, and its messages ([README](worldserver/README.md)) |
+| `areas` | plain Rattle, proved: what a server's world remembers, as a file, and the book of doors |
 | `wire_rs` | `wire` for `rustc`, written by `tools/strip.sh` |
 
 | Programs | |
