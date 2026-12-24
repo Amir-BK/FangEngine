@@ -117,8 +117,8 @@ boxes, for this kind only), `editcheck` (removed by its canopy).
 - **Supplies.** Half of the flats have been cleared out (`flats::EMPTY_SHARE` 50), with nothing in any room. A block holds 25.2
   things on the average where a house of three storeys holds 15.8 (1.6 times).
 - **Zombies** live in a block as in a house (by the lot, not the storeys), and on any of its storeys. An organic lot is drawn by the chunk of its
-  middle, which for a house as deep as a block may be the next one to its lot's; `survive_foes` looks for a block there too. (Houses are left as they
-  were: the residents of one that lies so stay outside.)
+  middle, often the next one to its lot's own; `survive_foes::drawn_in` finds that chunk from the building's box, for every building. (Until
+  2026-12-24 residents looked in the lot's own chunk only, so those of a house that lay so stayed outside.)
 - **Night.** The windows light by flat and by storey; the stair hall on its own.
 - **From afar** a flat record with walls of 328 and on it the real one. No balconies or bay there.
 - **Collision.** Balconies, the roof over the door and the roof hut are `rooftop` boxes: walkers and cars go under, the camera, aircraft and shots do not go through.
