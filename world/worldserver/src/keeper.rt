@@ -215,9 +215,7 @@ fn off(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, who: u16) ->
     isle.players[i].goes();
     for g in guests.iter_mut() {
         if g.who == who {
-            g.tell(&Tell::No { why: SENT_OFF });
-            g.who = 0;
-            g.leaves = true;
+            g.dismiss(SENT_OFF);
         }
     }
     desk.note(format!("{} was sent off", name_of(&isle.players[i].name)));

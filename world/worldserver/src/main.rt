@@ -267,9 +267,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
     // the newest line has the player: the one before it is let go
     for g in guests.iter_mut() {
         if g.who == who {
-            g.tell(&Tell::No { why: ELSEWHERE });
-            g.who = 0;
-            g.leaves = true;
+            g.dismiss(ELSEWHERE);
         }
     }
     match old {
@@ -595,7 +593,7 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
     // the lines that go: their players' figures stand on for a while
     let mut at = 0;
     while at < guests.len() {
-        if !guests[at].leaves {
+        if !guests[at].leaves || guests[at].lingering() {
             at += 1;
             continue;
         }

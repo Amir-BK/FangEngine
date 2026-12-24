@@ -20,6 +20,8 @@ const DOORS_A_STEP: u32 = 64;
 /// Of what lies on the ground it has all within so many chunks of the same place, and nothing else.
 const LIES_WITHIN: u16 = 8;
 const THINGS_A_STEP: u32 = 64;
+/// Steps (a second) that a line is kept after its last word.
+const LINGERS: u32 = 30;
 
 fn apart(a: u16, b: u16) -> u16 {
     if a < b { b - a } else { a - b }
@@ -58,6 +60,8 @@ pub struct Guest {
     /// It has shown the keeper's secret (keeper.rt).
     pub keeps: bool,
     pub leaves: bool,
+    /// So many steps it is kept on after that, for its last word to arrive: a line that is closed while something it sent is unread may lose that.
+    pub lingers: u32,
     /// Houses it has asked for in this step.
     pub asks: u8,
 }
@@ -71,7 +75,7 @@ pub enum Next {
 
 impl Guest {
     pub fn new(socket: TcpStream) -> Guest {
-        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), things: Vec::new(), waited: 0, keeps: false, leaves: false, asks: 0 }
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, knows: None, doors: Vec::new(), things: Vec::new(), waited: 0, keeps: false, leaves: false, lingers: 0, asks: 0 }
     }
 
     /// A step has begun: takes what has come, as far as there is room. False: hang up.
@@ -96,6 +100,28 @@ impl Guest {
                 self.line.take(&buffer[..n]);
                 true
             }
+            Err(e) => e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::Interrupted,
+        }
+    }
+
+    /// Tells its player why it has to go, and lets it go.
+    pub fn dismiss(&mut self, why: u8) {
+        self.tell(&Tell::No { why });
+        self.who = 0;
+        self.leaves = true;
+        self.lingers = LINGERS;
+    }
+
+    /// A step of one that lingers: what still comes is read and forgotten. False: nothing more to wait for.
+    #[unconfined]
+    pub fn lingering(&mut self) -> bool {
+        if self.lingers == 0 {
+            return false;
+        }
+        self.lingers -= 1;
+        let mut buffer = [0u8; 4096];
+        match self.socket.read(&mut buffer) {
+            Ok(n) => n > 0,
             Err(e) => e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::Interrupted,
         }
     }

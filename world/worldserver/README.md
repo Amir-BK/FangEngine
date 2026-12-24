@@ -108,6 +108,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
   has never seen are new players who keep that key.
 - **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
+- **Being sent away:** a line whose key comes on another line, or whose player the keeper sends off, is told why and kept for a second more, in which nothing it says counts. Closed at once it could lose that word (4 of 20 did), and the game would come back by itself.
 - **Others are told of** within 1 km, 15 times a second.
 
 ## Doors

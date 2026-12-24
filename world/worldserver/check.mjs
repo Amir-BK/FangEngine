@@ -182,6 +182,28 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   late.ws.close(); c.ws.close();
 }
 
+// ---- one key on twenty lines, one after another, each sending all the while: every one hears why it has to go, or its game would come back by itself
+{
+  let line = client(hello({ name: 'Relay' }));
+  const key = (await line.until(c => c.last('welcome'))).key;
+  let told = 0;
+  for (let i = 0; i < 20; i++) {
+    const old = line;
+    let seq = 0;
+    const sends = setInterval(() => { if (old.ws.readyState === 1) old.ws.send(step(++seq)); }, 4);
+    await wait(50);
+    line = client(hello({ name: 'Relay', key }));
+    await line.until(c => c.last('welcome'));
+    await old.until(c => c.last('no') || c.closed);
+    await wait(20);
+    clearInterval(sends);
+    if (old.last('no')?.why === 5) told++;
+    old.ws.close();
+  }
+  check(told === 20, `a line that has to go while its player still walks hears why (${told} of 20)`);
+  line.ws.close();
+}
+
 // ---- houses and bags. (That two get what is in a cupboard once is for netwalk and check-online: they know where one is.)
 {
   const c = client(hello({ name: 'Finder' }));
