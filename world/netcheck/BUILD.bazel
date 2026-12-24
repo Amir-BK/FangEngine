@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "netcheck",
+    o3 = True,
+    deps = [
+        "//world/gate",
+        "//world/wire",
+        "@rattle//library/std",
+    ],
+)

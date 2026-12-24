@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use List, [], ℕ, length, ◌∷◌, ◌++◌, ◌≤◌, ◌<◌, ◌^◌, ⊤
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.wire.types use ask-Ask as Ask, tell-Own as Own, tell-Other as Other, tell-Tell as Tell
+from Rattle.wire.types.ask-Ask use Hello, Step
+from Rattle.wire.types.tell-Tell use Welcome, No, Came, Left, Now
+
+abbrev pub text_bytes : List ℕ → List ℕ
+text_bytes t = length t ∷ t
+
+abbrev pub hello_bytes : ℕ → ℕ → List ℕ → List ℕ → List ℕ → List ℕ
+hello_bytes protocol world key name word =
+  little_endian 2 protocol ++ little_endian 4 world ++ text_bytes key ++ text_bytes name ++ text_bytes word
+
+abbrev pub step_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+step_bytes seq ahead aside held yaw pitch =
+  little_endian 4 seq ++ ahead ∷ aside ∷ little_endian 2 held ++ little_endian 2 yaw ++ little_endian 2 pitch
+
+abbrev pub ask_bytes : Ask → List ℕ
+ask_bytes (Hello protocol world key name word) = 1 ∷ hello_bytes protocol world key name word
+ask_bytes (Step seq ahead aside held yaw pitch) = 2 ∷ step_bytes seq ahead aside held yaw pitch
+
+abbrev pub ask_fits : Ask → Type 0
+ask_fits (Hello protocol world key name word) =
+  (protocol < 65536) × (world < 4294967296) × (length key ≤ 16) × (length name ≤ 24) × (length word ≤ 32)
+ask_fits (Step seq _ _ held yaw pitch) = (seq < 4294967296) × (held < 65536) × (yaw < 65536) × (pitch < 65536)
+
+abbrev pub own_bytes : Own → List ℕ
+own_bytes o =
+  little_endian 8 o.x ++ little_endian 8 o.y ++ little_endian 8 o.z ++ little_endian 8 o.road ++ little_endian 4 o.yaw
+    ++ little_endian 4 o.speed ++ little_endian 4 o.aside ++ little_endian 4 o.legs ++ little_endian 2 o.state
+
+abbrev pub own_fits : Own → Type 0
+own_fits o =
+  (o.x < 2 ^ 64) × (o.y < 2 ^ 64) × (o.z < 2 ^ 64) × (o.road < 2 ^ 64) × (o.yaw < 2 ^ 32) × (o.speed < 2 ^ 32)
+    × (o.aside < 2 ^ 32) × (o.legs < 2 ^ 32) × (o.state < 2 ^ 16)
+
+abbrev pub other_bytes : Other → List ℕ
+other_bytes o =
+  little_endian 2 o.who ++ little_endian 4 o.x ++ little_endian 4 o.y ++ little_endian 4 o.z ++ little_endian 2 o.yaw
+    ++ little_endian 2 o.speed ++ o.aside ∷ o.state ∷ []
+
+abbrev pub other_fits : Other → Type 0
+other_fits o =
+  (o.who < 2 ^ 16) × (o.x < 2 ^ 32) × (o.y < 2 ^ 32) × (o.z < 2 ^ 32) × (o.yaw < 2 ^ 16) × (o.speed < 2 ^ 16)
+
+abbrev pub others_bytes : List Other → List ℕ
+others_bytes [] = []
+others_bytes (o ∷ rest) = other_bytes o ++ others_bytes rest
+
+abbrev pub others_fit : List Other → Type 0
+others_fit [] = ⊤
+others_fit (o ∷ rest) = other_fits o × others_fit rest
+
+abbrev pub welcome_bytes : ℕ → ℕ → List ℕ → List ℕ → ℕ → ℕ → List ℕ
+welcome_bytes who step key seed island options =
+  little_endian 2 who ++ little_endian 4 step ++ text_bytes key ++ text_bytes seed ++ little_endian 4 island ++ little_endian 2 options
+
+abbrev pub now_bytes : ℕ → ℕ → Own → List Other → List ℕ
+now_bytes step answered own others =
+  little_endian 4 step ++ little_endian 4 answered ++ own_bytes own ++ length others ∷ others_bytes others
+
+abbrev pub tell_bytes : Tell → List ℕ
+tell_bytes (Welcome who step key seed island options) = 1 ∷ welcome_bytes who step key seed island options
+tell_bytes (No why) = 2 ∷ why ∷ []
+tell_bytes (Came who name) = 3 ∷ little_endian 2 who ++ text_bytes name
+tell_bytes (Left who) = 4 ∷ little_endian 2 who
+tell_bytes (Now step answered own others) = 5 ∷ now_bytes step answered own others
+
+abbrev pub tell_fits : Tell → Type 0
+tell_fits (Welcome who step key seed island options) =
+  (who < 2 ^ 16) × (step < 2 ^ 32) × (length key ≤ 16) × (length seed ≤ 32) × (island < 2 ^ 32) × (options < 2 ^ 16)
+tell_fits (No _) = ⊤
+tell_fits (Came who name) = (who < 2 ^ 16) × (length name ≤ 24)
+tell_fits (Left who) = who < 2 ^ 16
+tell_fits (Now step answered own others) =
+  (step < 2 ^ 32) × (answered < 2 ^ 32) × own_fits own × (length others ≤ 63) × others_fit others
+
+-- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
+abbrev pub ask_short : Ask → Type 0
+ask_short (Hello _ _ key name word) = (length key ≤ 16) × (length name ≤ 24) × (length word ≤ 32)
+ask_short (Step _ _ _ _ _ _) = ⊤
+
+abbrev pub tell_short : Tell → Type 0
+tell_short (Welcome _ _ key seed _ _) = (length key ≤ 16) × (length seed ≤ 32)
+tell_short (No _) = ⊤
+tell_short (Came _ name) = length name ≤ 24
+tell_short (Left _) = ⊤
+tell_short (Now _ _ _ others) = length others ≤ 63

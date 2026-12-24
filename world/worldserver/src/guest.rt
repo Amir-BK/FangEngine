@@ -1,0 +1,108 @@
+//! One client: its socket, its line, and what is still to be sent to it.
+
+use gate::frames::{put_frame, BINARY};
+use gate::line::{Got, Line};
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
+use wire::tell::{self, Tell};
+
+/// A client that is so far behind is let go.
+const UNSENT_MOST: usize = 262144;
+
+#[derive(Drop)]
+pub struct Guest {
+    socket: TcpStream,
+    pub line: Line,
+    unsent: Vec<u8>,
+    /// Whether the socket did not take all of it the last time: then only news goes in, and no report until it has gone.
+    pub behind: bool,
+    /// The guest's number, 0 until it has been let in.
+    pub who: u16,
+    pub name: Vec<u8>,
+    /// The number of its last input that has been used.
+    pub answered: u32,
+    /// Steps that have gone by before it was let in.
+    pub waited: u32,
+    pub leaves: bool,
+}
+
+#[derive(Drop)]
+pub enum Next {
+    Nothing,
+    Bye,
+    Message(Vec<u8>),
+}
+
+impl Guest {
+    pub fn new(socket: TcpStream) -> Guest {
+        Guest { socket, line: Line::new(), unsent: Vec::new(), behind: false, who: 0, name: Vec::new(), answered: 0, waited: 0, leaves: false }
+    }
+
+    /// A step has begun: takes what has come, as far as there is room. False: hang up.
+    #[unconfined]
+    pub fn hear(&mut self) -> bool {
+        if !self.line.step() {
+            return false;
+        }
+        let mut buffer = [0u8; 4096];
+        let room = self.line.room();
+        let most = if room < 4096 { room } else { 4096 };
+        if most == 0 {
+            return true;
+        }
+        match self.socket.read(&mut buffer[..most]) {
+            Ok(0) => false,
+            Ok(n) => {
+                if n > most {
+                    return false;
+                }
+                self.line.take(&buffer[..n]);
+                true
+            }
+            Err(e) => e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::Interrupted,
+        }
+    }
+
+    pub fn next(&mut self) -> Next {
+        loop {
+            match self.line.next(&mut self.unsent) {
+                Got::Nothing => return Next::Nothing,
+                Got::Bye => return Next::Bye,
+                Got::Message(m) => return Next::Message(m),
+                Got::Done => {}
+            }
+        }
+    }
+
+    pub fn tell(&mut self, t: &Tell)
+        requires { specs.tell_short t.now }
+    {
+        put_frame(&mut self.unsent, BINARY, &tell::write(t));
+    }
+
+    /// Sends what the socket takes. False: hang up.
+    #[unconfined]
+    pub fn send(&mut self) -> bool {
+        self.behind = false;
+        while self.unsent.len() > 0 {
+            match self.socket.write(&self.unsent) {
+                Ok(0) => return false,
+                Ok(n) => {
+                    if n >= self.unsent.len() {
+                        self.unsent.clear();
+                    } else {
+                        self.unsent = self.unsent.split_off(n);
+                    }
+                }
+                Err(e) => {
+                    if e.kind() == ErrorKind::Interrupted {
+                        continue;
+                    }
+                    self.behind = true;
+                    return e.kind() == ErrorKind::WouldBlock && self.unsent.len() <= UNSENT_MOST;
+                }
+            }
+        }
+        true
+    }
+}

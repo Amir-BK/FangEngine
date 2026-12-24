@@ -1,6 +1,7 @@
 # Spike: a proved server in plain Rattle
 
-Throwaway code behind [docs/design/multiplayer.md](../../docs/design/multiplayer.md), which has what it showed. The game does not use it.
+Throwaway code behind [docs/design/multiplayer.md](../../docs/design/multiplayer.md), which has what it showed. The game does not use it. `door/`, `server/` and `strip.py` have grown into
+`world/gate`, `world/wire`, `world/worldserver` and `tools/strip.sh`; look there, not here.
 
 | | |
 |---|---|

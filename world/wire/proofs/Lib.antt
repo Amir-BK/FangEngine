@@ -1,0 +1,53 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, [], ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from std.List use append-nil, append_assoc
+from native.List use drop_left, elements, length-take_of_le, lengths, take-append-drop, take_left
+from Rattle.wire.crate.needs use
+    bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal, tell-others-each-init-goal, tell-others-each-preserved-goal,
+    tell-others-returns-clause-whole-goal, tell-others-returns-in_err-o-clause-whole-goal,
+    tell-others-returns-then-not-done-clause-whole-goal
+from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
+from Rattle.wire.specs use other_bytes, others_bytes
+
+pub mod Others
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, take_left, drop_left, take-append-drop)
+
+pub bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole {𝓁} : bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole-goal {𝓁}
+bytes-impl-Rest-a-last_text-returns-in_err-v-clause-whole known v fits is = grind (known.text-v.ensures.whole v [], append-nil v)
+
+pub tell-others-each-init {𝓁} : tell-others-each-init-goal {𝓁}
+tell-others-each-init known = (grind, grind, λ all fit long is. (all, grind, is, fit, long))
+
+pub tell-others-each-preserved {𝓁} : tell-others-each-preserved-goal {𝓁}
+tell-others-each-preserved known =
+  let o = known.in_ok-o.field-0 in
+  let pushed = known.push.ensures.value in
+  let bytes : others_bytes known.borrow-push.new ≡ others_bytes known.each.out ++ other_bytes o =
+    ap others_bytes pushed ∙ others_bytes-append known.each.out [ o ] ∙ ap (λ l. others_bytes known.each.out ++ l) (append-nil (other_bytes o)) in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , grind (append_assoc, bytes, known.each.invariant.1, known.other-o.ensures.only o known.in_ok-o.is)
+  , λ all fit long is.
+      let next = on known.each.out known.each.r known.borrow-other.new known.each.left all o
+        (λ a rest fits at. let got = known.other-o.ensures.whole a rest fits at in (sym known.in_ok-o.is ∙ got.0, got.1))
+        known.each-test.is (known.each.invariant.2 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-others-returns-in_err-o-clause-whole {𝓁} : tell-others-returns-in_err-o-clause-whole-goal {𝓁}
+tell-others-returns-in_err-o-clause-whole known v fit long is =
+  let there = more-there known.each.out known.each.r known.each.left v known.other-o.result
+    (λ a rest fits at. (known.other-o.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.2 v fit long is) in
+  grind (there.1, known.in_err-o.is)
+
+pub tell-others-returns-then-not-done-clause-whole {𝓁} : tell-others-returns-then-not-done-clause-whole-goal {𝓁}
+tell-others-returns-then-not-done-clause-whole known v fit long is =
+  let end = ended known.each.out known.each.r known.each.left v known.each-test.is (known.each.invariant.2 v fit long is) in
+  grind (end.1, known.done.ensures.value, known.if-not-done.is)
+
+pub tell-others-returns-clause-whole {𝓁} : tell-others-returns-clause-whole-goal {𝓁}
+tell-others-returns-clause-whole known v fit long is =
+  ap Some (sym (ended known.each.out known.each.r known.each.left v known.each-test.is (known.each.invariant.2 v fit long is)).0)

@@ -1,0 +1,97 @@
+//! netcheck - what tools/check-server.sh compares: messages made up, written, read and spoilt; and hashes of texts of many lengths.
+//!   netcheck messages N     N messages each way and N of random bytes, for four seeds
+//!   netcheck digests        a line for each length: length, SHA-1, SHA-256, base64 of the text
+//!   netcheck frames         a line for each length on both sides of a longer head: length, SHA-256 of the WebSocket frame
+
+#![targets("x86_64-linux")]
+
+mod wires;
+
+use gate::digest::{base64, sha1, sha256};
+use gate::frames::{put_frame, BINARY};
+use std::env;
+
+#[unconfined]
+fn messages(n: u32) {
+    for seed in 1..5u64 {
+        let (t, sum) = wires::round(seed.wrapping_mul(0x9e3779b97f4a7c15), n);
+        for i in 0..3usize {
+            println!("{} {} {} {} {}", seed, i, t[i].back, t[i].taken, t[i].cut);
+        }
+        println!("{} sum {:016x}", seed, sum);
+    }
+}
+
+#[unconfined]
+fn hex(bytes: &[u8]) {
+    for b in bytes {
+        print!("{:02x}", b);
+    }
+}
+
+/// The text of length n is the bytes (n + 7 i) mod 256.
+fn text(n: usize) -> Vec<u8> {
+    let mut text: Vec<u8> = Vec::new();
+    let mut b = (n % 256) as u8;
+    for _ in 0..n {
+        text.push(b);
+        b = b.wrapping_add(7);
+    }
+    text
+}
+
+#[unconfined]
+fn frames() {
+    for n in [0usize, 1, 125, 126, 127, 255, 256, 1320, 4096, 65000] {
+        let mut out: Vec<u8> = Vec::new();
+        put_frame(&mut out, BINARY, &text(n));
+        if out.len() <= 65536 {
+            print!("{} ", n);
+            hex(&sha256(&out));
+            println!("");
+        }
+    }
+}
+
+#[unconfined]
+fn digests() {
+    for n in 0..300usize {
+        let text = text(n);
+        if text.len() <= 65536 {
+            print!("{} ", n);
+            hex(&sha1(&text));
+            print!(" ");
+            hex(&sha256(&text));
+            print!(" ");
+            for c in base64(&text) {
+                print!("{}", c as char);
+            }
+            println!("");
+        }
+    }
+}
+
+#[unconfined]
+fn main() {
+    let mut args = env::args();
+    let _ = args.next();
+    let what = args.next();
+    let n = args.next();
+    match (what, n) {
+        (Some(w), Some(n)) => {
+            if w == "messages" {
+                if let Ok(n) = n.parse::<u32>() {
+                    messages(n);
+                }
+            }
+        }
+        (Some(w), None) => {
+            if w == "digests" {
+                digests();
+            } else if w == "frames" {
+                frames();
+            }
+        }
+        _ => println!("usage: netcheck messages N | digests | frames"),
+    }
+}
