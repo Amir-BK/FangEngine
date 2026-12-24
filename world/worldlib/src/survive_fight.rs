@@ -19,6 +19,7 @@ use crate::onslaught::Tracer;
 use crate::strikes;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
+use crate::survive_rounds::Flying;
 use crate::world::World;
 
 const TRACER_LIFE: f32 = 0.08;
@@ -71,6 +72,8 @@ pub struct Fight {
     pub swung: f64, // seconds since the last blow (for the hand's drawing)
     pub shot: f64,  // seconds since the last shot (for the muzzle flash)
     pub tracers: Vec<Tracer>,
+    pub rounds: Vec<Flying>, // in the air (survive_rounds.rs; with ballistics only),
+    pub zero: [u8; weapon::COUNT], // and which of its distances each gun's sights are set to
     pub rng: Rng,
     pub reloading: u8, // the gun the reload under way is for
     pub bloom: f64,    // recoil bloom after the last shot (weapon::bloom_*)
@@ -105,7 +108,7 @@ impl Fight {
     }
 
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: [0; weapon::COUNT], rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -113,7 +116,7 @@ impl Fight {
         self.spread
     }
 
-    fn mark(&mut self, at: [f64; 3], flesh: bool) {
+    pub(crate) fn mark(&mut self, at: [f64; 3], flesh: bool) {
         if self.marks.len() >= MARKS {
             self.marks.remove(0);
         }
@@ -325,6 +328,10 @@ impl Survival {
         let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * WINDOW_SHAKE;
         // out of the window on that side
         let muzzle = [px + (cos(yaw as f32) as f64) * 48.0, py + (sin(yaw as f32) as f64) * 48.0, from[2] - 8.0];
+        if self.ballistics {
+            self.send_at(w, from, d, off, at.is_some(), muzzle);
+            return;
+        }
         for k in 0..def.pellets {
             let a = (yaw + weapon::pellet_offset(w, k) + off) as f32;
             let b = weapon::Bullet { px: px, py: py, x: from[0], y: from[1], z: from[2], ux: cos(a) as f64, uy: sin(a) as f64, slope: slope };
@@ -524,6 +531,11 @@ impl Survival {
         let round = self.fight.rng.next_f32() * TWO_PI;
         let turn = off * cos(round) as f64;
         let tip = off * sin(round) as f64;
+        if self.ballistics {
+            let zero = self.zero_of(w);
+            self.send_off(w, origin, yaw + turn, pitch + tip, zero, muzzle);
+            return;
+        }
         for k in 0..def.pellets {
             let a = (yaw + weapon::pellet_offset(w, k) + turn) as f32;
             let p = (pitch + tip).max(-1.5).min(1.5) as f32;

@@ -163,6 +163,7 @@ pub struct Settings {
     pub dash: bool,
     pub debug_hud: bool,
     pub time_preset: usize,
+    pub ballistics: Option<bool>, // on or off; None: as the way to play has it (survival's mode.rs)
     pub from_launcher: bool,
     pub outfit: Outfit,
     file: Vec<String>,  // the lines the settings file holds (the launcher's default where it has none)
@@ -275,6 +276,7 @@ impl Settings {
             dash: true,
             debug_hud: false,
             time_preset: 0,
+            ballistics: None,
             from_launcher: true,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -334,6 +336,7 @@ impl Settings {
             dash: true,
             debug_hud: false,
             time_preset: 0,
+            ballistics: None,
             from_launcher: false,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -359,6 +362,7 @@ impl Settings {
                 s.bloom = loaded.bloom;
                 s.grade = loaded.grade;
                 s.debug_hud = loaded.debug_hud;
+                s.ballistics = loaded.ballistics;
                 s.outfit = loaded.outfit;
             }
         }
@@ -535,6 +539,12 @@ impl Settings {
                         self.time_preset = n;
                     }
                 }
+            } else if key == "ballistics" {
+                if val == "mode" {
+                    self.ballistics = None;
+                } else if let Some(b) = parse_bool(val) {
+                    self.ballistics = Some(b);
+                }
             } else if key == "outfit_top" {
                 if let Ok(n) = val.parse::<u8>() {
                     self.outfit.top = n;
@@ -598,6 +608,11 @@ impl Settings {
             format!("dash={}", if self.dash { 1 } else { 0 }),
             format!("debug_hud={}", if self.debug_hud { 1 } else { 0 }),
             format!("time_preset={}", self.time_preset),
+            format!("ballistics={}", match self.ballistics {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "mode",
+            }),
             format!("outfit_top={}", self.outfit.top),
             format!("outfit_color={}", self.outfit.top_color),
             format!("outfit_pants={}", self.outfit.pants),
@@ -723,6 +738,27 @@ impl Settings {
         let n = TIME_PRESETS.len() as i32;
         let next = (((self.time_preset as i32) + dir) % n + n) % n;
         self.time_preset = next as usize;
+    }
+
+    pub fn step_ballistics(&mut self, dir: i32) {
+        let at = match self.ballistics {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        };
+        self.ballistics = match (at + dir + 3) % 3 {
+            0 => None,
+            1 => Some(true),
+            _ => Some(false),
+        };
+    }
+
+    // What this session has: FANG_BALLISTICS=0|1, else the setting; None: as the mode has it.
+    pub fn ballistics_now(&self) -> Option<bool> {
+        match std::env::var("FANG_BALLISTICS") {
+            Ok(v) => parse_bool(&v).or(self.ballistics),
+            Err(_) => self.ballistics,
+        }
     }
 
     pub fn time_preset_value(&self) -> &'static str {

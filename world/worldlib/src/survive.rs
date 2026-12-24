@@ -223,6 +223,8 @@ impl Gait {
 
 pub struct Survival {
     pub mode: Mode, // arcade or hardcore (set_mode)
+    pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
+    pub wind: [f64; 2],   // in this wind, units a second
     pub needs: Needs,
     pub bag: Bag,
     pub hand: usize,     // the pocket in hand
@@ -322,6 +324,8 @@ impl Survival {
         let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
             mode: mode::ARCADE,
+            ballistics: mode::ARCADE.ballistics,
+            wind: [0.0, 0.0],
             needs: Needs::new(),
             bag: Bag::new(),
             hand: 0,
@@ -404,6 +408,7 @@ impl Survival {
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.foes.fast = mode.fast;
+        self.ballistics = mode.ballistics;
     }
 
     // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
@@ -612,6 +617,7 @@ impl Survival {
                 self.event(EventKind::PlayerDied, x, y, z, kills);
             }
         }
+        self.rounds_step(dt, world);
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
         // what the figure is seen to do about it (motion.rs)

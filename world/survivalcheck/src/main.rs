@@ -23,6 +23,7 @@ mod pads;
 mod played;
 mod rivers;
 mod roads;
+mod rounds;
 mod sea;
 mod sight;
 mod thrill;
@@ -56,6 +57,7 @@ fn main() {
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
     if part("ballistics") { ballistics::run(&mut c); }
+    if part("rounds") { rounds::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }

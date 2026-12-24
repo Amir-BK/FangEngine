@@ -51,7 +51,8 @@ pub fn sway(t: f64, h: Hold) -> (f64, f64);  // yaw and pitch the muzzle wanders
 Real numbers the loads are made from (speed m/s, share of speed lost a metre): 9 mm pistol 360, 0.0022; submachine gun 400, 0.0022; hunting rifle 840, 0.00087; Mosin 860, 0.00087; Garand
 853, 0.00087; Winchester 680, 0.0017; shotgun 400, 0.009. Here: speed / 0.03 / STRETCH and share * 0.03 * STRETCH.
 
-Damage at the muzzle is `weapon::def(w).damage`; it falls with the share of speed left to the power 1.3, never under 0.35 of it. The shotgun has 9 pellets of 0.62 in a round pattern of
+Damage at the muzzle is `weapon::def(w).damage`; a round has all of it while it has 0.92 of its speed (a pistol's for 12 m, a rifle's for 32 m), then it
+falls with the share of that speed left to the power 1.3, never under 0.35. The shotgun has 9 pellets of 0.62 in a round pattern of
 0.05 rad instead of the flat fan of 5. The drag acts on the speed through the air (velocity less wind), which is what makes a round drift.
 
 ## The view

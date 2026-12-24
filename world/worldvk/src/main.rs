@@ -1430,6 +1430,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
+        game.ballistics = match settings {
+            Some(st) => st.ballistics_now(),
+            None => std::env::var("FANG_BALLISTICS").ok().and_then(|v| settings::parse_bool(&v)),
+        };
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
@@ -2041,6 +2046,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
+    game.set_ballistics(s.ballistics_now());
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
 }

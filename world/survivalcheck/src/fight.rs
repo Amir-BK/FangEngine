@@ -28,7 +28,7 @@ fn give(g: &mut Game, what: &str, count: &str) {
 }
 
 // Fresh hands, a fresh body and nobody about; the weapon in hand, a gun loaded.
-fn arm(g: &mut Game, w: u8) {
+pub fn arm(g: &mut Game, w: u8) {
     let s = survival_mut(g);
     s.bag.clear();
     s.hand = 0;
@@ -53,7 +53,7 @@ fn arm(g: &mut Game, w: u8) {
     }
 }
 
-fn wait(g: &mut Game, frames: u32, keys: u64, buttons: u8) {
+pub fn wait(g: &mut Game, frames: u32, keys: u64, buttons: u8) {
     for _f in 0..frames {
         hold_still(g);
         frame(g, &input(keys, buttons));
@@ -71,7 +71,7 @@ fn come_round(g: &mut Game, w: u8) -> bool {
 }
 
 // The zombies stand where they were put (a stagger, which damage does not ask about).
-fn hold_still(g: &mut Game) {
+pub fn hold_still(g: &mut Game) {
     let s = survival_mut(g);
     for i in 0..s.foes.list.len() {
         s.foes.list[i].stagger = 1.0;
@@ -79,7 +79,7 @@ fn hold_still(g: &mut Game) {
 }
 
 // A way from the player along which the next `far` units are free and level.
-fn clear_way(g: &mut Game, far: f64) -> f32 {
+pub fn clear_way(g: &mut Game, far: f64) -> f32 {
     let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
     let mut scratch: Vec<Obstacle> = Vec::new();
     for k in 0..16 {
@@ -108,7 +108,7 @@ fn clear_way(g: &mut Game, far: f64) -> f32 {
 }
 
 // One walker `far` units along `yaw`.
-fn put(g: &mut Game, kind: FoeKind, yaw: f32, far: f64) {
+pub fn put(g: &mut Game, kind: FoeKind, yaw: f32, far: f64) {
     let x = g.ch.x - (sin(yaw) as f64) * far;
     let y = g.ch.y - (cos(yaw) as f64) * far;
     let z = g.world.footing(x, y);
@@ -116,7 +116,7 @@ fn put(g: &mut Game, kind: FoeKind, yaw: f32, far: f64) {
 }
 
 // Turns and tilts the camera until the cross-hair is `high` above the feet of the zombie, holding the buttons (aim).
-fn aim_at(g: &mut Game, high: f64, buttons: u8) {
+pub fn aim_at(g: &mut Game, high: f64, buttons: u8) {
     for _f in 0..45 {
         if survival(g).foes.list.is_empty() {
             return;
@@ -140,7 +140,7 @@ fn aim_at(g: &mut Game, high: f64, buttons: u8) {
     }
 }
 
-fn zombie_hp(g: &Game) -> f64 {
+pub fn zombie_hp(g: &Game) -> f64 {
     let s = survival(g);
     if s.foes.list.is_empty() {
         return 0.0;
@@ -564,7 +564,7 @@ fn in_house(h: &HouseWalk, along_i: bool, u: f64, v: f64) -> (f64, f64) {
 }
 
 // A place just outside an outer wall and one just inside it, where the wall has no hole: (outside, inside, floor).
-fn wall_places(g: &mut Game) -> Option<((f64, f64), (f64, f64), f64)> {
+pub fn wall_places(g: &mut Game) -> Option<((f64, f64), (f64, f64), f64)> {
     let mut scratch: Vec<Obstacle> = Vec::new();
     let mut near_misses = 0;
     for i in 0..g.world.slots.len() {

@@ -165,6 +165,20 @@ impl Game {
             m.int(f.reloading as i64);
             m.int(f.swings as i64);
             m.word(f.rng.state as u64);
+            if s.ballistics {
+                // (only then, so that older tapes agree)
+                m.int(f.rounds.len() as i64);
+                for r in f.rounds.iter() {
+                    m.int(r.round.weapon as i64);
+                    for k in 0..3 {
+                        m.long(r.round.at[k]);
+                        m.long(r.round.v[k]);
+                    }
+                }
+                for z in f.zero.iter() {
+                    m.int(*z as i64);
+                }
+            }
             out[4] = m.get();
 
             let mut m = Mix::new();

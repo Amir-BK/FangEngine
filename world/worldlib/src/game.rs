@@ -55,6 +55,7 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
+use crate::survive_rounds;
 use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
@@ -147,6 +148,7 @@ pub struct Game {
     pub char_mode: bool,
     pub onslaught: Onslaught,
     pub mode: Mode, // how survival is played: set it before enable_survival; every life has it
+    pub ballistics: Option<bool>, // whether its rounds fly, whatever the mode says (set_ballistics)
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
@@ -215,6 +217,7 @@ impl Game {
             char_mode: true,
             onslaught: Onslaught::new(),
             mode: mode::ARCADE,
+            ballistics: None,
             survival: None,
             led: None,
             flight: flight,
@@ -438,6 +441,7 @@ impl Game {
         let mut s = Survival::again(&self.world, self.life);
         s.newcomer = self.life == 0 && self.newcomers;
         s.set_mode(self.mode);
+        s.ballistics = self.ballistics.unwrap_or(self.mode.ballistics);
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
@@ -460,6 +464,14 @@ impl Game {
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
         self.survival = Some(s);
         self.ch.motion.survival = true;
+    }
+
+    // Rounds that fly, on or off, or as the mode has it (None): for the life that goes on too.
+    pub fn set_ballistics(&mut self, on: Option<bool>) {
+        self.ballistics = on;
+        if let Some(s) = self.survival.as_mut() {
+            s.ballistics = on.unwrap_or(s.mode.ballistics);
+        }
     }
 
     // The console's `fly` in survival: free-fly and back (C is sneak there).
@@ -1716,6 +1728,10 @@ impl Game {
             s.senses = match &self.skies {
                 Some(k) => k.senses(),
                 None => (1.0, 1.0),
+            };
+            s.wind = match &self.skies {
+                Some(k) => survive_rounds::wind_of(k.wind.dir, k.blow),
+                None => [0.0, 0.0],
             };
         }
     }

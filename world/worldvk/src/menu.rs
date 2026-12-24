@@ -45,6 +45,7 @@ enum RowId {
     Bloom,
     Grade,
     TimePreset,
+    Ballistics,
     Dash,
     DebugHud,
     BtnLaunch,
@@ -151,12 +152,13 @@ const LAUNCHER_GFX: [RowId; 9] = [
     RowId::Grade,
 ];
 
-const LAUNCHER_AUDIO: [RowId; 8] = [
+const LAUNCHER_AUDIO: [RowId; 9] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
     RowId::Dash,
     RowId::DebugHud,
+    RowId::Ballistics,
     RowId::BtnSave,
     RowId::BtnReset,
     RowId::BtnCharacter,
@@ -186,12 +188,13 @@ const PAUSE_GFX: [RowId; 9] = [
     RowId::Clouds,
 ];
 
-const PAUSE_AUDIO: [RowId; 8] = [
+const PAUSE_AUDIO: [RowId; 9] = [
     RowId::Sound,
     RowId::Volume,
     RowId::Sensitivity,
     RowId::Dash,
     RowId::DebugHud,
+    RowId::Ballistics,
     RowId::BtnSave,
     RowId::BtnReset,
     RowId::BtnCharacter,
@@ -451,6 +454,7 @@ impl Menu {
             RowId::TimePreset => "Start Time",
             RowId::Dash => "HUD Instruments",
             RowId::DebugHud => "Debug Overlay",
+            RowId::Ballistics => "Advanced Ballistics",
             RowId::BtnLaunch => "LAUNCH GAME",
             RowId::BtnResume => "RESUME GAME",
             RowId::BtnSave => "SAVE SETTINGS",
@@ -493,6 +497,10 @@ impl Menu {
             RowId::TimePreset => s.time_preset_label().to_string(),
             RowId::Dash => on_off(s.dash),
             RowId::DebugHud => on_off(s.debug_hud),
+            RowId::Ballistics => match s.ballistics {
+                Some(on) => on_off(on),
+                None => "In Hardcore".to_string(),
+            },
             RowId::CharTop => people::TOP_NAMES[o.top as usize].to_string(),
             RowId::CharTopColor => people::TOP_COLOR_NAMES[o.top_color as usize].to_string(),
             RowId::CharPants => people::PANTS_NAMES[o.pants as usize].to_string(),
@@ -613,6 +621,7 @@ impl Menu {
             }
             RowId::Dash => s.dash = !s.dash,
             RowId::DebugHud => s.debug_hud = !s.debug_hud,
+            RowId::Ballistics => s.step_ballistics(dir),
             RowId::CharTop => s.outfit.step_field("top", dir),
             RowId::CharTopColor => s.outfit.step_field("color", dir),
             RowId::CharPants => s.outfit.step_field("pants", dir),

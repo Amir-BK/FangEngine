@@ -16,7 +16,8 @@ const STEP: f64 = 1.0 / 60.0; // the game's step, which zeroing counts on
 const PART: f64 = 1.0 / 240.0; // the longest piece a step is followed in
 const MAX_AGE: f64 = 3.0;
 const SPENT_SHARE: f64 = 0.25; // of the muzzle speed
-const FALL_POWER: f32 = 1.3; // damage goes with the share of speed left to this power ...
+const FULL_SHARE: f64 = 0.92; // with this much of its speed a round still does all its damage: a pistol's for 12 m, a rifle's for 32 m;
+const FALL_POWER: f32 = 1.3; // slower, damage goes with the share of that speed left to this power ...
 const LEAST_DAMAGE: f64 = 0.35; // ... but never under this share of the muzzle's
 
 const SHOT_PELLETS: u8 = 9;
@@ -99,6 +100,21 @@ pub fn lift(w: u8, zero: f64) -> f64 {
     first - height_at(w, first, x) / x
 }
 
+// How far a shot throws the muzzle up, radians. The shooter brings most of it back (KEPT is what stays), and has to do the rest.
+pub const KEPT: f64 = 1.0 / 3.0;
+
+pub fn climb(w: u8) -> f64 {
+    match w {
+        weapon::PISTOL => 0.022,
+        weapon::SMG => 0.008,
+        weapon::SHOTGUN => 0.055,
+        weapon::MOSIN => 0.045,
+        weapon::GARAND => 0.034,
+        weapon::WINCHESTER => 0.038,
+        _ => 0.042,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Round {
     pub weapon: u8,
@@ -158,7 +174,7 @@ pub fn spent(r: &Round) -> bool {
 
 // What a body hit by it now takes.
 pub fn damage(r: &Round) -> f64 {
-    let share = (length(r.v) / r.muzzle).min(1.0);
+    let share = (length(r.v) / r.muzzle / FULL_SHARE).min(1.0);
     let left = if share < 1.0 { exp2(FALL_POWER * log2(share as f32)) as f64 } else { 1.0 };
     load(r.weapon).damage * left.max(LEAST_DAMAGE).min(1.0)
 }

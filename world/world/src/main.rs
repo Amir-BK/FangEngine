@@ -113,6 +113,10 @@ fn main() {
         if env_on("FANG_HARDCORE") {
             game.mode = survival::mode::HARDCORE;
         }
+        // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode says
+        if std::env::var("FANG_BALLISTICS").is_ok() {
+            game.ballistics = Some(env_on("FANG_BALLISTICS"));
+        }
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {

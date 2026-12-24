@@ -12,11 +12,12 @@ pub struct Mode {
     pub rewards: bool, // kills give breath and health back, and rounds for a row of them; the screen counts them
     pub mercy: bool,   // softer bites at the start and when nearly dead, and a gun, a bat and bandages for the life after a death
     pub guides: bool,  // the screen says where the nearest door, car and crowd are
+    pub ballistics: bool, // bullets take time, drop and drift (ballistics.rs); a player may choose otherwise
     pub fast: bool,    // zombies are faster than ZombieGame's, and more of them are ferals (foe.rs)
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, fast: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, fast: false };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false };
 
 pub const ALL: [Mode; 2] = [ARCADE, HARDCORE];
 
