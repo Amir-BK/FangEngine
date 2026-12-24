@@ -43,6 +43,14 @@ pub(crate) fn boat(b: &mut Batch, paint: u8, at: Vec3, angle: f64, over: bool, f
     }
 }
 
+// A cord, as a flat strip seen from both its sides: `wide` across it, `face` the way one of the sides looks. (A round link would be four
+// times the vertices, and there are hundreds.)
+fn cord_strip(b: &mut Batch, p: Vec3, q: Vec3, wide: Vec3, face: Vec3, col: Color) {
+    for way in [-1.0f32, 1.0] {
+        quad_pts(b, p - wide, q - wide, q + wide, p + wide, (p + q) * 0.5 - face * way, col);
+    }
+}
+
 // The place's frame as a house's: `at(a, -o, height)`.
 fn frame(p: &Patch, q: &Quay) -> Frame {
     Frame { x: q.at.x - p.ox(), y: q.at.y - p.oy(), fx: q.at.uy, fy: -q.at.ux }
@@ -128,15 +136,18 @@ fn nets(p: &mut Patch, q: &Quay) {
                 fr.at(a + 3.0 + 3.0 * (i as f64), -(u + (v - u) * t), z + 90.0 - 17.0 * (i as f64) - sag)
             };
             p.b.mat = MAT_PLAIN;
+            let up = Vec3::new(0.0, 0.008, 0.0);
+            let along = fr.at(a, -1.0, 0.0) - fr.at(a, 0.0, 0.0);
+            let face = fr.at(a + 1.0, 0.0, 0.0) - fr.at(a, 0.0, 0.0);
             for i in 0..4 {
-                for j in 0..6 {
-                    link(p.b, cord(i, (j as f64) / 6.0), cord(i, (j as f64 + 1.0) / 6.0), 0.7, 0.7, net);
+                for j in 0..4 {
+                    cord_strip(p.b, cord(i, (j as f64) / 4.0), cord(i, (j as f64 + 1.0) / 4.0), up, face, net);
                 }
             }
-            for j in 0..13 {
-                let t = (j as f64) / 12.0;
+            for j in 0..10 {
+                let t = (j as f64) / 9.0;
                 for i in 0..3 {
-                    link(p.b, cord(i, t), cord(i + 1, t), 0.5, 0.5, net);
+                    cord_strip(p.b, cord(i, t), cord(i + 1, t), along * 0.6, face, net);
                 }
                 if j % 3 == 1 && mix(line, (k * 20 + j) as u32) % 3 != 0 {
                     let c = cord(3, t);
@@ -209,19 +220,18 @@ fn pots(p: &mut Patch, q: &Quay) {
             let (u, f) = (a + (k as f64) * 3.0, -o);
             p.b.mat = MAT_WOOD;
             fr.cuboid(p.b, u - 21.0, u + 21.0, f - 14.0, f + 14.0, y, y + 2.5, wood.scaled(0.8));
+            let along = fr.at(u + 1.0, f, y) - fr.at(u, f, y);
             for v in [u - 20.0, u, u + 20.0] {
-                for g in [f - 13.0, f + 13.0] {
-                    link(p.b, fr.at(v, g, y + 2.0), fr.at(v, g * 1.0, y + 12.0), 1.2, 1.2, wood);
-                    link(p.b, fr.at(v, g, y + 12.0), fr.at(v, f + (g - f) * 0.45, y + 17.0), 1.2, 1.2, wood);
+                let hoop = [(f - 13.0, y + 2.0), (f - 13.0, y + 12.0), (f - 6.0, y + 17.0), (f + 6.0, y + 17.0), (f + 13.0, y + 12.0), (f + 13.0, y + 2.0)];
+                for n in 0..5 {
+                    cord_strip(p.b, fr.at(v, hoop[n].0, hoop[n].1), fr.at(v, hoop[n + 1].0, hoop[n + 1].1), along * 1.3, along, wood);
                 }
-                link(p.b, fr.at(v, f - 6.0, y + 17.0), fr.at(v, f + 6.0, y + 17.0), 1.2, 1.2, wood);
             }
             p.b.mat = MAT_PLAIN;
-            for g in [f - 6.0, f + 6.0] {
-                link(p.b, fr.at(u - 20.0, g, y + 17.0), fr.at(u + 20.0, g, y + 17.0), 1.0, 1.0, wood);
-            }
-            for g in [f - 13.5, f + 13.5] {
-                link(p.b, fr.at(u - 20.0, g, y + 8.0), fr.at(u + 20.0, g, y + 8.0), 0.6, 0.6, net);
+            let up = Vec3::new(0.0, 0.01, 0.0);
+            let out = fr.at(u, f + 1.0, y) - fr.at(u, f, y);
+            for (g, high, col) in [(f - 6.0, 17.0, wood), (f + 6.0, 17.0, wood), (f - 13.5, 8.0, net), (f + 13.5, 8.0, net)] {
+                cord_strip(p.b, fr.at(u - 20.0, g, y + high), fr.at(u + 20.0, g, y + high), up, out, col);
             }
         }
         stop(p, q, KIND_FENCE, a, o, 23.0, 15.0, z - 10.0, z + 19.0 * (high as f64));
@@ -260,7 +270,7 @@ fn turned(p: &mut Patch, q: &Quay) {
         };
         let heading = fang::math::atan2(q.at.uy as f32, q.at.ux as f32) as f64 + swing;
         let (x, y) = q.at.at(a, o);
-        boat(p.b, paint, crate::shapes::pt(x - p.ox(), z + 19.0, y - p.oy()), heading, true, p.far);
+        boat(p.b, paint, crate::shapes::pt(x - p.ox(), z + 19.0, y - p.oy()), heading, true, true);
         p.b.mat = MAT_WOOD;
         for u in [a - 36.0, a + 36.0] {
             link(p.b, fr.at(u, -o - 30.0, z + 1.0), fr.at(u, -o + 30.0, z + 1.0), 5.0, 5.0, post);
