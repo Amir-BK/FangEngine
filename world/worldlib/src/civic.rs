@@ -2,12 +2,13 @@
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
-use worldgen::civic::{DINER, FIRE, FUEL, POLICE, POWER, SCHOOL, SHOP};
+use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 use crate::doors::FRONT_HALF;
+use crate::flats;
 use crate::gfx::Pal;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
 use crate::premises;
@@ -19,6 +20,9 @@ pub const SERVICE: u8 = 10; // room kind, plus the building code. The lobby itse
 pub fn spec(mut s: HouseSpec) -> HouseSpec {
     if premises::is(s.civic) {
         return premises::spec(s);
+    }
+    if flats::is(s.civic) {
+        return flats::spec(s);
     }
     if s.civic != 0 {
         s.storeys = if s.civic == WATCH { 5 } else if s.civic == BASE { 1 } else { 2 };
@@ -45,6 +49,7 @@ pub fn wall_colour(pal: &Pal, s: &HouseSpec) -> Color {
         BASE | crate::sites::GATEHOUSE => pal.hex(0xc3c1a2),
         crate::sites::STORE => pal.hex(0x80877c),
         SHOP | DINER | FUEL => premises::wall_colour(pal, s),
+        FLATS => flats::wall_colour(pal, s),
         _ => pal.walls[s.wi],
     }
 }
@@ -56,6 +61,9 @@ fn opening(f: &mut Floor, kind: u8, along: bool, at: f64, mid: f64, hw: f64, a: 
 pub fn plan(s: &HouseSpec) -> HousePlan {
     if premises::is(s.civic) {
         return premises::plan(s);
+    }
+    if flats::is(s.civic) {
+        return flats::plan(s);
     }
     let watch = s.civic == WATCH;
     let mut p = HousePlan { cw: if watch { 12 } else { 24 }, ch: 16, floors: Vec::new() };
@@ -171,6 +179,10 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
 pub fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, ajar: bool) {
     if premises::is(s.civic) {
         premises::closed(b, fr, pal, s, near, ajar);
+        return;
+    }
+    if flats::is(s.civic) {
+        flats::closed(b, fr, pal, s, near, ajar);
         return;
     }
     let p = plan(s);
@@ -290,6 +302,10 @@ pub fn rooftop_collision(s: &HouseSpec, obs: &mut Vec<Obstacle>) {
 pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool) {
     if premises::is(s.civic) {
         premises::exterior(b, fr, pal, s, near);
+        return;
+    }
+    if flats::is(s.civic) {
+        flats::exterior(b, fr, pal, s, near);
         return;
     }
     let paint = match s.civic {

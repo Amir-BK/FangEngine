@@ -26,7 +26,7 @@ use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::survive::{Action, Aim, EventKind};
-use worldlib::survive_loot::{item_meshes, lay_house, place_vertex, room_things, BodyRef, Thing, NO_KEY};
+use worldlib::survive_loot::{item_meshes, lay_house, place_vertex, things_in, BodyRef, Thing, NO_KEY};
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
@@ -1194,7 +1194,7 @@ fn census(c: &mut Check) {
                 for i in 0..names.len() {
                     hoped[i] += expected(kind, names[i]);
                 }
-                room_things(house, &slot.pieces, floor, room, kind, &mut rolled);
+                things_in(s.civic, house, &slot.pieces, floor, room, kind, &mut rolled);
                 for i in 0..rolled.len() {
                     let id = rolled[i].stack.item;
                     pieces_of[id as usize] += 1.0;
@@ -1220,7 +1220,7 @@ fn census(c: &mut Check) {
         let mut want = [0i32; item::COUNT];
         for floor in 0..(s.storeys as usize) {
             for room in 0..slot.plan.floors[floor].rooms.len() {
-                room_things(house, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut rolled);
+                things_in(s.civic, house, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut rolled);
                 for r in rolled.iter() {
                     want[r.stack.item as usize] += 1;
                 }

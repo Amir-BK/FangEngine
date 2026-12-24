@@ -1415,16 +1415,20 @@ fn plan(world: &World, cx: i32, cy: i32, sx: f64, sy: f64, out: &mut Vec<Zombie>
     }
 }
 
-// A free spot on the ground floor of an open house for one of its residents, the same one for the same resident.
+// A free spot on the ground floor of an open house for one of its residents, the same one for the same resident. In a block of flats
+// it may be on any storey.
 fn spot_in_house(h: &HouseWalk, id: u32) -> Option<(f64, f64, f64)> {
     let lot = (h.spec.lcx.floor() as i64 as u32).wrapping_mul(2654435761) ^ (h.spec.lcy.floor() as i64 as u32).wrapping_mul(40503);
     let mut rng = Rng::new((id ^ lot) | 1);
-    let z = h.floor_z(0);
+    let block = crate::flats::is(h.spec.civic);
+    let storey = if block { ((rng.next_f32() * h.storeys as f32) as usize).min(h.storeys - 1) } else { 0 };
+    let z = h.floor_z(storey);
     for _n in 0..60 {
         let a = h.a0 + 24.0 + (rng.next_f32() as f64) * (h.a1 - h.a0 - 48.0);
         let f = h.f0 + 24.0 + (rng.next_f32() as f64) * (h.f1 - h.f0 - 48.0);
         let (mut x, mut y) = to_world(&h.spec, a, f);
-        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) {
+        // (upstairs the well of the stair has no floor)
+        if !h.push(&mut x, &mut y, 15.0, z) && h.indoors(x, y, z + 30.0) && (!block || h.surface(x, y, z).map_or(false, |s| (s.0 - z).abs() < 0.5)) {
             return Some((x, y, z));
         }
     }

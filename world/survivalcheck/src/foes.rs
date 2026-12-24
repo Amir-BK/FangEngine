@@ -16,6 +16,7 @@ use survival::night;
 use survival::senses::{self, Brain, Mind};
 use worldgen::island;
 use worldlib::character::SWIM_IN;
+use worldlib::flats;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_local, to_world, HouseWalk};
 use worldlib::obstacle::KIND_BOX;
@@ -1785,6 +1786,69 @@ fn check_look(c: &mut Check) {
     c.line(at_fall < 3.0 && easing < 17.0, &said);
 }
 
+// The same over the four storeys of a block of flats (worldlib::flats): from the ground floor to the top one, or down.
+fn check_block(c: &mut Check, down: bool) {
+    let mut g = quiet();
+    let mut block = None;
+    for ring in 0..16 {
+        for cy in -ring..ring + 1 {
+            for cx in -ring..ring + 1 {
+                let (icx, icy): (i32, i32) = (cx, cy);
+                if block.is_some() || icx.abs().max(icy.abs()) != ring {
+                    continue;
+                }
+                g.world.stream(icx, icy, 0, 0);
+                if let Some(i) = g.world.get(icx, icy) {
+                    block = g.world.slots[i].lots.iter().find(|s| flats::is(s.civic)).copied();
+                }
+            }
+        }
+    }
+    let spec = match block {
+        Some(s) => s,
+        None => return c.line(false, "there is a block of flats near the spawn"),
+    };
+    let street = to_world(&spec, spec.shift, spec.front_b + 200.0);
+    g.teleport(street.0, street.1, 0.0);
+    idle(&mut g, 900);
+    let mut pair = None;
+    for i in 0..g.world.slots.len() {
+        let chunk = &g.world.slots[i];
+        for k in 0..chunk.open.len() {
+            let h = &chunk.open[k];
+            if chunk.live && h.spec.lcx == spec.lcx && h.spec.lcy == spec.lcy {
+                pair = two_floors(h, 3);
+            }
+        }
+    }
+    let got = match pair {
+        Some(floors) => {
+            let (from, to) = if down { (floors.1, floors.0) } else { floors };
+            survival_mut(&mut g).foes.list.clear();
+            g.ch.x = to.0;
+            g.ch.y = to.1;
+            g.ch.z = to.2;
+            let id = spawn(&mut g, from.0, from.1, 0.0, Mind::Hunt, true);
+            survival_mut(&mut g).foes.list[0].z = from.2;
+            let mut got = false;
+            let mut frames = 0;
+            // three flights, and the doors of two flats to break down
+            while !got && frames < 9000 {
+                frame(&mut g, &input(0, 0));
+                survival_mut(&mut g).needs = Needs::new();
+                survival_mut(&mut g).dead = false;
+                let z = get(&g, id);
+                got = (z.z - g.ch.z).abs() < 30.0 && flat(z.x, z.y, g.ch.x, g.ch.y) < 80.0;
+                frames += 1;
+            }
+            let z = get(&g, id);
+            println!("      a block of flats, {} from {:.0} to {:.0}: {} after {} frames, at {:.0} {:.0} {:.0}", if down { "down" } else { "up" }, from.2, to.2, if got { "there" } else { "not there" }, frames, z.x, z.y, z.z);
+            got
+        }
+        None => false,
+    };
+    c.line(got, if down { "a hunter on the top storey of a block of flats comes down to somebody on the ground floor" } else { "a hunter climbs a block of flats to somebody on its top storey" });
+}
 pub fn run(c: &mut Check) {
     check_life(c);
     check_senses(c);
@@ -1798,6 +1862,8 @@ pub fn run(c: &mut Check) {
     check_stairs(c, 1, true);
     check_stairs(c, 2, false);
     check_stairs(c, 2, true);
+    check_block(c, false);
+    check_block(c, true);
     check_indoors(c);
     check_walls(c);
     check_population(c);

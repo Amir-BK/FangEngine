@@ -25,7 +25,12 @@ pub fn at_home(s: &HouseSpec, storey: usize, a: f64, f: f64) -> bool {
         return s.civic == crate::sites::CONTROL; // the tower's cab is lit by night, also seen from afar
     }
     // (a shop's and a diner's front room has windows on both halves: there the front and the back are the only parts)
-    let part = (if a > s.shift && !crate::premises::is(s.civic) { 1 } else { 0 }) + (if f > s.front_b - s.d * 0.5 { 2 } else { 0 });
+    let part = if crate::flats::is(s.civic) {
+        // a block's by flat: a flat to each side of the stairwell, and the stairwell
+        if (a - s.shift).abs() < crate::flats::hall_half(s) { 2 } else if a > s.shift { 1 } else { 0 }
+    } else {
+        (if a > s.shift && !crate::premises::is(s.civic) { 1 } else { 0 }) + (if f > s.front_b - s.d * 0.5 { 2 } else { 0 })
+    };
     hash2(s.lcx.floor() as i32, s.lcy.floor() as i32, 700 + (storey as i32) * 4 + part) < LIT_SHARE
 }
 

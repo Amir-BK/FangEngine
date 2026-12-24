@@ -13,6 +13,7 @@ use worldgen::terrain::Ctx;
 use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
+use crate::flats;
 use crate::furniture::piece_box;
 use crate::premises;
 use crate::sites;
@@ -339,6 +340,8 @@ pub fn quarter(s: &HouseSpec, degrees: f64) -> u8 {
 fn furnish_one(plan: &HousePlan, s: &HouseSpec, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
     if sites::of_sites(s.civic) {
         sites::furnish(s, seed, k, r, out);
+    } else if flats::is(s.civic) {
+        flats::furnish(plan, s, seed, k, r, out);
     } else if !worldgen::civic::planned(s.civic) {
         crate::civic::furnish(s, seed, k, r, out);
     } else {
@@ -455,7 +458,7 @@ impl PlanSlot {
         let (x, y) = (a - s.shift + s.w * 0.5, f - s.front_b + s.d);
         let turn = quarter(&s, line.turn);
         let (hx, hy) = if turn % 2 == 0 { (line.wide * 0.5, line.deep * 0.5) } else { (line.deep * 0.5, line.wide * 0.5) };
-        let planned = worldgen::civic::planned(s.civic);
+        let planned = worldgen::civic::homes(s.civic);
         let room = furnish::room_of(&self.plan, s.w, s.d, self.over(k), planned, self.well(k), k, x, y);
         let tint = match line.look {
             Some(t) => t,
@@ -498,7 +501,7 @@ impl PlanSlot {
 
     // What is wrong with `p` where it stands in this house (furnish::trouble); `me` is its place in the list, or past the end.
     pub fn trouble(&self, me: usize, p: Piece) -> Vec<Trouble> {
-        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), worldgen::civic::planned(self.spec.civic), self.well(p.floor), &self.pieces, me, p)
+        furnish::trouble(&self.plan, self.spec.w, self.spec.d, self.over(p.floor), worldgen::civic::homes(self.spec.civic), self.well(p.floor), &self.pieces, me, p)
     }
 
     // Furnishes one more room.

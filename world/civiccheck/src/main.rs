@@ -6,7 +6,9 @@
 // 60 to each inner door. The open house's windows and outer doors must be where the plan, which the closed house is drawn from, has them.
 // On four seeds every town's kinds are given out with and without the shops, the diner and the station: nothing that stood before moves,
 // and each class of town gets what it should. And before every station found, nothing stands between the street and the pumps.
-use worldgen::civic::{grid_sites, organic_sites, DINER, FIRE, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
+// The block of flats (worldlib::flats) is laid out on lots of every size too, storey by storey, and held against the houses of three
+// storeys for what there is to find in it; on the four seeds only towns have any, one to three, and nothing else moves for them.
+use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
 use worldgen::roads::{HAMLET, OMT_F, TOWN, VILLAGE};
 use worldgen::furnish::{floor_geo, rect, FloorGeo, Piece, Rect};
 use worldgen::hash::Seed;
@@ -19,12 +21,13 @@ use worldlib::chunk;
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
 use worldlib::doors::Doors;
+use worldlib::flats;
 use worldlib::housewalk::{fits, HouseWalk, PlanSlot};
 use worldlib::outposts;
 use worldlib::obstacle::KIND_STAND;
 use worldlib::parkedcars::parked_cars;
 use worldlib::premises;
-use worldlib::survive_loot::room_things;
+use worldlib::survive_loot::things_in;
 use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 
 // What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
@@ -60,7 +63,7 @@ fn supplies(slot: &PlanSlot, civic: u8) -> bool {
         let mut n = 0;
         for floor in 0..slot.plan.floors.len() {
             for room in 0..slot.plan.floors[floor].rooms.len() {
-                room_things(house * 7919 + 1, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
+                things_in(civic, house * 7919 + 1, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
                 n += out.len();
             }
         }
@@ -140,21 +143,22 @@ fn reached(walls: &Vec<Rect>, pieces: &Vec<Piece>, w: f64, d: f64, body: f64, x:
     out
 }
 
-// The open house's holes in its outer walls against the plan's openings, which worldlib::premises draws the closed house from.
+// The open house's holes in its outer walls against the plan's openings, which worldlib draws the closed house from.
 fn holes(walk: &HouseWalk, plan: &HousePlan) -> String {
     let s = &walk.spec;
     let mut outer = 0;
-    for o in plan.floors[0].openings.iter() {
+    for (k, o) in (0..plan.floors.len()).flat_map(|k| plan.floors[k].openings.iter().map(move |o| (k, *o))) {
         if o.kind == OPEN_INNER {
             continue;
         }
         outer += 1;
         let (start, scale) = if o.along_i { (s.shift - s.w * 0.5, s.w / plan.cw as f64) } else { (s.front_b - s.d, s.d / plan.ch as f64) };
         let (lo, hi) = (start + o.from * scale, start + o.to * scale);
-        let street = o.along_i && o.at > 0.0;
-        let (low, top) = if !street { (44.0, 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else if s.civic == DINER { (44.0, 102.0) } else { (40.0, 100.0) };
+        let street = o.along_i && o.at > 0.0 && s.civic != FLATS;
+        let up = s.level(k as i32) - s.base;
+        let (low, top) = if !street { (up + 44.0, up + 82.0) } else if s.civic == SHOP { (40.0, 108.0) } else if s.civic == DINER { (44.0, 102.0) } else { (40.0, 100.0) };
         let found = walk.cuts.iter().any(|c| {
-            if c.along_i != o.along_i || c.side < 0 {
+            if c.floor != k || c.along_i != o.along_i || c.side < 0 {
                 return false;
             }
             if o.kind == OPEN_WINDOW {
@@ -249,6 +253,117 @@ fn layouts(seed: &Seed) -> bool {
     ok
 }
 
+// The block of flats on lots of every size a town has, in several of the forms its flats take: on every storey every room is got to
+// from the stair's front landing, no piece is in a wall, a doorway or before a window, what holds things can be got at, and the closed
+// block's windows are the open one's.
+fn flat_layouts(seed: &Seed) -> bool {
+    let mut cache = Cache::new();
+    let ctx = Ctx::new(seed, &mut cache, 0, 0);
+    let (mut lots, mut bad, mut fewest, mut most) = (0, 0, 10000, 0);
+    for w in [512.0, 560.0, 620.0, 680.0, 740.0, 800.0] {
+        for d in [360.0, 400.0, 460.0, 520.0, 580.0, 620.0] {
+            for variant in 0..3 {
+                let s = flats::spec(HouseSpec { civic: FLATS, lcx: variant as f64 * 960.0, lcy: 0.0, fx: 0.0, fy: 1.0, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: 1, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: 0.0, door_side: 0 });
+                let mut slot = PlanSlot::new(seed, &s, 0, 0);
+                while !slot.ready() {
+                    slot.furnish_next(seed, &s);
+                }
+                lots += 1;
+                fewest = fewest.min(slot.pieces.len());
+                most = most.max(slot.pieces.len());
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new() });
+                let mut wrong = holes(&walk, &slot.plan);
+                if !fits(&s, &slot.plan) || walk.stairs.len() != 3 || walk.stairs.iter().filter(|f| f.hung).count() != 2 {
+                    wrong = format!("{} flights, or the plan does not fit", walk.stairs.len());
+                }
+                for k in 0..slot.plan.floors.len() {
+                    let geo = floor_geo(&slot.plan, w, d, k);
+                    let mut walls = solid(&geo);
+                    walls.extend(geo.stairs.iter().map(|f| f.r));
+                    let here: Vec<Piece> = slot.pieces.iter().filter(|p| p.floor == k).copied().collect();
+                    for i in 0..slot.pieces.len() {
+                        let p = slot.pieces[i];
+                        if p.floor != k {
+                            continue;
+                        }
+                        let said = slot.trouble(i, p);
+                        if !said.is_empty() {
+                            wrong = format!("storey {}: piece of kind {} at {:.0} {:.0}: trouble {}", k, p.kind, p.x, p.y, said[0].code);
+                        }
+                        for h in geo.holes.iter() {
+                            let z = if h.along_x { rect(h.lo, h.t0 - 28.0, h.hi, h.t1 + 28.0) } else { rect(h.t0 - 28.0, h.lo, h.t1 + 28.0, h.hi) };
+                            if h.door && z.hits(&p.rect()) {
+                                wrong = format!("storey {}: piece of kind {} at {:.0} {:.0} is before a door", k, p.kind, p.x, p.y);
+                            }
+                        }
+                    }
+                    let walked = reached(&walls, &here, w, d, 14.0, w * 0.5, d - 42.0);
+                    for r in 0..slot.plan.floors[k].rooms.len() {
+                        if !walked.iter().any(|p| slot.plan.floors[k].room_at(p.0 * slot.plan.cw as f64 / w, p.1 * slot.plan.ch as f64 / d, slot.plan.cw, slot.plan.ch) == r as i32) {
+                            wrong = format!("storey {}: room {} cannot be got to", k, r);
+                        }
+                    }
+                    // and past the well to the back landing, where the flight from below ends
+                    if !walked.iter().any(|p| (p.0 - w * 0.5).abs() < 30.0 && p.1 < 60.0) {
+                        wrong = format!("storey {}: no way to the back landing", k);
+                    }
+                    // (as near as a hand goes: a nightstand is taken from across its bed)
+                    for p in here.iter() {
+                        if survival::loot::searchable(p.kind) && !walked.iter().any(|q| away(&p.rect(), q.0, q.1) < survival::loot::REACH - 8.0) {
+                            wrong = format!("storey {}: piece of kind {} at {:.0} {:.0} cannot be got at", k, p.kind, p.x, p.y);
+                        }
+                    }
+                }
+                if !wrong.is_empty() {
+                    if bad < 6 {
+                        println!("  flats {} by {} form {}: {}", w, d, variant, wrong);
+                    }
+                    bad += 1;
+                }
+            }
+        }
+    }
+    println!("flats laid out on {} lots, {} to {} pieces: {} wrong", lots, fewest, most, bad);
+    bad == 0
+}
+
+// What there is to find, on the average: in a house of three storeys and in a block of flats.
+fn loot(seed: &Seed) -> bool {
+    let count = |slot: &PlanSlot, house: u32, civic: u8| {
+        let mut n = 0;
+        let mut out = Vec::new();
+        for floor in 0..slot.plan.floors.len() {
+            for room in 0..slot.plan.floors[floor].rooms.len() {
+                things_in(civic, house, &slot.pieces, floor, room, slot.plan.floors[floor].rooms[room].kind, &mut out);
+                n += out.len();
+            }
+        }
+        n
+    };
+    let mut all = [0usize; 2];
+    let houses = 120;
+    for n in 0..houses {
+        for civic in [0, FLATS] {
+            let w = 520.0 + (n % 8) as f64 * 40.0;
+            let d = 400.0 + (n % 7) as f64 * 36.0;
+            let mut s = HouseSpec { civic: civic, lcx: n as f64 * 977.0, lcy: 0.0, fx: 0.0, fy: 1.0, w: w, d: d, front_b: d * 0.5, shift: 0.0, storeys: 3, wi: 0, ri: 0, pitched: false, ridge_lat: false, base: 0.0, door_side: 0 };
+            if civic == FLATS {
+                s = flats::spec(s);
+            }
+            let mut slot = PlanSlot::new(seed, &s, 0, 0);
+            while !slot.ready() {
+                slot.furnish_next(seed, &s);
+            }
+            for house in 0..4u32 {
+                all[(civic == FLATS) as usize] += count(&slot, (n * 4) as u32 * 7919 + house * 104729 + 1, civic);
+            }
+        }
+    }
+    let (house, block) = (all[0] as f64 / (4 * houses) as f64, all[1] as f64 / (4 * houses) as f64);
+    println!("supplies: {:.1} things in a house of three storeys on the average, {:.1} in a block of flats ({:.2} times)", house, block, block / house);
+    block / house > 1.4 && block / house < 2.1
+}
+
 // Every town of four seeds, its lots given out as before the shops, the diner and the station came, and as now.
 fn kinds() -> bool {
     let mut ok = true;
@@ -263,6 +378,7 @@ fn kinds() -> bool {
             cache.towns.organic = organic;
             let mut towns = [0; 3]; // by class
             let mut given = [0; 3]; // shops, diners, stations
+            let (mut blocks, mut large, mut closest) = ([0; 4], 0, 1.0e9f64); // towns by how many blocks they have; blocks on large lots; the two nearest of one town
             // a grid town's station by its lot's place, an organic one's from the plan's own lot
             let mut stations: Vec<(f64, f64)> = Vec::new();
             let mut planned: Vec<HouseSpec> = Vec::new();
@@ -273,17 +389,34 @@ fn kinds() -> bool {
                     if !t.ok {
                         continue;
                     }
-                    let (old, new) = if organic {
+                    let (old, unflatted, new) = if organic {
                         let i = cache.org.slot(&seed, &mut cache.lakes, &t);
                         let lots = &cache.org.slots[i].lots;
                         let new = organic_sites(&t, lots, &ORDER);
                         // (the plan's own lots say the same as a second giving out)
                         wrong += (0..lots.len()).filter(|k| lots[*k].civic != new[*k].kind).count();
                         planned.extend((0..lots.len()).filter(|k| new[*k].kind == FUEL).map(|k| organic_spec_of(&seed, &lots[k])));
-                        (organic_sites(&t, lots, &ORDER[..OLDER]), new)
+                        (organic_sites(&t, lots, &ORDER[..OLDER]), organic_sites(&t, lots, &ORDER[..UNFLATTED]), new)
                     } else {
-                        (grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER[..OLDER]), grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER))
+                        (grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER[..OLDER]), grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER[..UNFLATTED]), grid_sites(&seed, &mut cache.towns, tx, ty, &ORDER))
                     };
+                    // the blocks: only in towns, as many as the size says where there are lots for them, and nothing else moves
+                    let flats: Vec<usize> = (0..new.len()).filter(|k| new[*k].kind == FLATS).collect();
+                    moved += (0..new.len()).filter(|k| unflatted[*k].kind != new[*k].kind && !(unflatted[*k].kind == 0 && new[*k].kind == FLATS)).count() as i32;
+                    let free = (0..new.len()).filter(|k| unflatted[*k].kind == 0 && unflatted[*k].d >= 360.0).count();
+                    if flats.len() != blocks_of_flats(t.class, t.size).min(free) {
+                        println!("FAIL kinds: town ({}, {}) class {} size {} has {} blocks of flats", tx, ty, t.class, t.size, flats.len());
+                        ok = false;
+                    }
+                    if t.class == TOWN {
+                        blocks[flats.len().min(3)] += 1;
+                    }
+                    for (n, k) in flats.iter().enumerate() {
+                        large += (new[*k].w >= FLATS_WIDE && new[*k].d >= FLATS_DEEP) as i32;
+                        for j in flats[n + 1..].iter() {
+                            closest = closest.min(((new[*k].px - new[*j].px).powi(2) + (new[*k].py - new[*j].py).powi(2)).sqrt());
+                        }
+                    }
                     towns[t.class as usize] += 1;
                     let mut count = [0; 3];
                     let mut spare = 0;
@@ -294,13 +427,13 @@ fn kinds() -> bool {
                         if [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND].contains(&o.kind) {
                             old_kinds += 1;
                         }
-                        if o.kind != s.kind && !(o.kind == 0 && (s.kind == SHOP || s.kind == DINER || s.kind == FUEL)) {
+                        if o.kind != s.kind && !(o.kind == 0 && (s.kind == SHOP || s.kind == DINER || s.kind == FUEL || s.kind == FLATS)) {
                             moved += 1;
                         }
                         if o.kind == 0 && o.d >= 360.0 {
                             spare += 1;
                         }
-                        if o.kind == 0 && (s.kind == 0 || s.kind == FUEL) && s.d >= FUEL_DEEP && s.radius >= FUEL_OUT {
+                        if o.kind == 0 && (s.kind == 0 || s.kind == FUEL || s.kind == FLATS) && s.d >= FUEL_DEEP && s.radius >= FUEL_OUT {
                             eligible += 1;
                             on_through = on_through || s.through;
                         }
@@ -357,6 +490,10 @@ fn kinds() -> bool {
             }
             for l in planned.iter() {
                 clear += forecourt(&seed, &mut cache, l, false) as usize;
+            }
+            println!("     towns with 0, 1, 2, 3 blocks of flats: {:?}; {} blocks on large lots; two of a town {:.0} apart or more", blocks, large, closest);
+            if blocks[1] + blocks[2] + blocks[3] == 0 || closest < 900.0 {
+                ok = false;
             }
             let all = stations.len() + planned.len();
             println!("     {} of {} forecourts clear and paved", clear, all);
@@ -586,6 +723,8 @@ fn main() {
     seed.relief = true;
     let mut ok = density();
     ok = layouts(&seed) && ok;
+    ok = flat_layouts(&seed) && ok;
+    ok = loot(&seed) && ok;
     ok = kinds() && ok;
     for organic in [false, true] {
         seed.grown = organic; // as the game has them
@@ -595,6 +734,7 @@ fn main() {
         let mut counts = [0; 7];
         let mut premises_found = [0; 3]; // shops, diners and stations
         let mut signs = [0; 7];
+        let mut flats_found = 0;
         let mut water = [0; 4];
         for y in -13..14 {
             for x in -13..14 {
@@ -649,6 +789,13 @@ fn main() {
                             ok = false;
                         }
                     }
+                    if lots[i].civic == FLATS {
+                        flats_found += 1;
+                        if !check(&seed, &mut cache, &lots[i], x, y) {
+                            println!("FAIL the block of flats at {} {}", lots[i].lcx, lots[i].lcy);
+                            ok = false;
+                        }
+                    }
                     if k > 0 && k < 5 {
                         counts[k] += 1;
                         if !check(&seed, &mut cache, &lots[i], x, y) {
@@ -660,6 +807,11 @@ fn main() {
         }
         println!("organic {} counts {:?} signs {:?}", organic, counts, signs);
         println!("organic {} shops {} diners {} stations {}", organic, premises_found[0], premises_found[1], premises_found[2]);
+        println!("organic {} blocks of flats {}", organic, flats_found);
+        if flats_found < 1 {
+            println!("FAIL no block of flats");
+            ok = false;
+        }
         if premises_found.iter().any(|n| *n < 1) {
             println!("FAIL no shop, no diner or no station");
             ok = false;

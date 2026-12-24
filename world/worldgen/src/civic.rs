@@ -19,11 +19,33 @@ pub const PLAYGROUND: u8 = 15;
 pub const SHOP: u8 = 20;
 pub const DINER: u8 = 21;
 pub const FUEL: u8 = 22; // a petrol station: a kiosk at the back of its lot, and before it a canopy over two pumps
+pub const FLATS: u8 = 23; // a block of flats of four storeys (worldlib::flats)
 
 // The order a town gives its kinds out in. The first OLDER stood before the shops, the diner and the station; those choose after them,
-// so that no kind that stood before moves (civiccheck gives a town out both ways and compares).
-pub const ORDER: [u8; 10] = [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP, FUEL];
+// and the blocks of flats after those, so that no kind that stood before moves (civiccheck gives a town out both ways and compares).
+pub const ORDER: [u8; 13] = [POLICE, SCHOOL, FIRE, POWER, SQUARE, PLAYGROUND, SHOP, DINER, SHOP, FUEL, FLATS, FLATS, FLATS];
 pub const OLDER: usize = 6;
+pub const UNFLATTED: usize = 10; // the entries before the blocks of flats
+
+// What a block of flats likes: a lot this wide and deep, this far from the centre in town radii, and this far from another block.
+pub const FLATS_WIDE: f64 = 600.0;
+pub const FLATS_DEEP: f64 = 440.0;
+pub const FLATS_OUT: f64 = 0.55;
+pub const FLATS_APART: f64 = 2.0 * OMT_F;
+
+// How many blocks of flats a town has: the smallest towns (size 7) one, the largest three.
+pub fn blocks_of_flats(class: i32, size: i32) -> usize {
+    if class == TOWN {
+        (size - 6).max(1).min(3) as usize
+    } else {
+        0
+    }
+}
+
+// Are a lot's rooms a home's: a house's, or a flat's?
+pub fn homes(kind: u8) -> bool {
+    planned(kind) || kind == FLATS
+}
 
 // What the station asks of a lot: this deep, and this far from the centre in town radii.
 pub const FUEL_DEEP: f64 = 480.0;
@@ -78,6 +100,7 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
     }
     let mut school = (0.0, 0.0);
     let mut shop = false;
+    let mut blocks: Vec<(f64, f64)> = Vec::new(); // where the blocks of flats given out so far are
     // Only take spare plots after all essential services have chosen theirs. The shops, the diner and the station choose last, so that
     // no kind that stood before them moves.
     for k in 0..kinds.len() {
@@ -85,6 +108,9 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
         // Small villages share a district police station and power plant with town, and have one shop and no diner; the smallest
         // have no petrol station either.
         if t.class != TOWN && (kind == POWER || kind == DINER || (kind == SHOP && shop) || ((kind == POLICE || kind == FUEL) && t.size < 6)) {
+            continue;
+        }
+        if kind == FLATS && blocks.len() >= blocks_of_flats(t.class, t.size) {
             continue;
         }
         let mut best = sites.len();
@@ -113,6 +139,12 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
                     }
                     road * 10.0 + s.radius
                 }
+                FLATS => {
+                    // a large lot in the middle ring, away from the other blocks
+                    let large = if s.w >= FLATS_WIDE && s.d >= FLATS_DEEP { 4.0 } else { 0.0 };
+                    let near = blocks.iter().any(|b| (b.0 - s.px) * (b.0 - s.px) + (b.1 - s.py) * (b.1 - s.py) < FLATS_APART * FLATS_APART);
+                    large - (s.radius - FLATS_OUT).abs() * 3.0 - road * 0.1 - if near { 6.0 } else { 0.0 }
+                }
                 _ => {
                     if s.radius < 0.62 {
                         continue;
@@ -128,6 +160,9 @@ fn assign(t: &Town, sites: &mut Vec<Site>, kinds: &[u8]) {
         if best < sites.len() {
             sites[best].kind = kind;
             shop = shop || kind == SHOP;
+            if kind == FLATS {
+                blocks.push((sites[best].px, sites[best].py));
+            }
             if kind == SCHOOL {
                 school = (sites[best].px, sites[best].py);
             }

@@ -17,7 +17,7 @@ mod sites;
 use fang::batch::Batch;
 use fang::host::{Input, KEY_A, KEY_D, KEY_DOWN, KEY_LEFT, KEY_O, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::atan2;
-use worldgen::civic::{DINER, FUEL, SHOP};
+use worldgen::civic::{DINER, FLATS, FUEL, SHOP};
 use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_WINDOW};
 use worldlib::character::{wrap_angle, Boom};
 use worldlib::game::{Game, HudText, MOUSE_SENS};
@@ -769,16 +769,16 @@ fn civic_game(organic: bool) -> Game {
     g
 }
 
-// The first shop, diner and petrol station of the chunks round the spawn, grid towns and then organic ones.
+// The first shop, diner, petrol station and block of flats of the chunks round the spawn, grid towns and then organic ones.
 fn pick_premises(out: &mut Vec<Pick>) {
     for organic in [false, true] {
         let mut g = civic_game(organic);
-        let mut had = [false; 3];
+        let mut had = [false; 4];
         for ring in 0..16 {
             for cy in -ring..ring + 1 {
                 for cx in -ring..ring + 1 {
                     let (icx, icy): (i32, i32) = (cx, cy);
-                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1] && had[2]) {
+                    if icx.abs().max(icy.abs()) != ring || (had[0] && had[1] && had[2] && had[3]) {
                         continue;
                     }
                     g.world.stream(icx, icy, 0, 0);
@@ -788,8 +788,8 @@ fn pick_premises(out: &mut Vec<Pick>) {
                     };
                     for n in 0..g.world.slots[slot].lots.len() {
                         let s = g.world.slots[slot].lots[n];
-                        for k in 0..3 {
-                            if !had[k] && s.civic == [SHOP, DINER, FUEL][k] {
+                        for k in 0..4 {
+                            if !had[k] && s.civic == [SHOP, DINER, FUEL, FLATS][k] {
                                 had[k] = true;
                                 out.push(Pick { organic: organic, spec: s });
                             }
@@ -1132,7 +1132,9 @@ fn check_house(rep: &mut Report, p: &Pick) {
     }
 // the largest houses of three storeys have about 35000, half of them furniture; the frame that makes a chunk with one takes 4.7 ms in the
     // middle and one of two storeys 3.4 (walkcheck time, rustc, the whole update)
-    rep.line(tris.unwrap_or(0) < 40000, "triangles of the house's inside are bounded (under 40000)");
+    // (a block of flats has four storeys and eight flats: it has 50000)
+    let most = if p.spec.civic == FLATS { 50000 } else { 40000 };
+    rep.line(tris.unwrap_or(0) < most, &format!("triangles of the house's inside are bounded (under {})", most));
     wait(&mut g, 10, &mut t, &mut script);
     let res = tour(&mut g, &geo, &mut t, &mut script, 0);
     rep.line(res.ok, &format!("in at the front door, round and out again{}{}", if res.ok { "" } else { ": " }, res.why));
@@ -1279,6 +1281,8 @@ fn kind_name(civic: u8) -> &'static str {
         "shop"
     } else if civic == DINER {
         "diner"
+    } else if civic == FLATS {
+        "block of flats"
     } else {
         "petrol station"
     }
@@ -1413,7 +1417,7 @@ fn run_checks() -> bool {
     }
     let mut premises: Vec<Pick> = Vec::new();
     pick_premises(&mut premises);
-    rep.line(premises.len() == 6, &format!("a shop, a diner and a petrol station found in grid and in organic towns ({} of 6)", premises.len()));
+    rep.line(premises.len() == 8, &format!("a shop, a diner, a petrol station and a block of flats found in grid and in organic towns ({} of 8)", premises.len()));
     for p in premises.iter() {
         println!("-- the {} below", kind_name(p.spec.civic));
         check_house(&mut rep, p);

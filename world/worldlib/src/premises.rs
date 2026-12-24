@@ -518,11 +518,34 @@ pub fn far_height(s: &HouseSpec) -> f64 {
     }
 }
 
+// A door of a closed house whose open one has its door at `u`: the front one or the back one, with its frame and the step before it.
+pub(crate) fn closed_door(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, kind: u8, u: f64, near: bool, ajar: bool) {
+    let sill = s.base + GROUND_UP;
+    let (f, way) = if kind == OPEN_BACK { (s.front_b - s.d, -1.0) } else { (s.front_b, 1.0) };
+    let dim = ajar && kind == OPEN_FRONT;
+    let hw = FRONT_HALF - 1.0;
+    let top = s.base + 17.0 + s.door_h();
+    b.mat = if dim { MAT_PLAIN } else { MAT_WOOD };
+    fr.cuboid(b, u - hw, u + hw, f - 3.0, f + 3.0, sill + 0.5, top, if dim { pal.hex(0x252524) } else { pal.door });
+    b.mat = MAT_PLAIN;
+    for q in [u - hw - 6.0, u + hw] {
+        fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.marker);
+    }
+    fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.marker);
+    if near {
+        if !dim {
+            fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
+        }
+        b.mat = MAT_CONCRETE;
+        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
+        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 30.0 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
+    }
+}
+
 // The walls' doors and windows of the closed house, where the open one has its holes.
 pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool, ajar: bool) {
     let p = plan(s);
     let holes = &p.floors[0].openings;
-    let sill = s.base + GROUND_UP;
     for n in 0..holes.len() {
         let o = holes[n];
         if o.kind == OPEN_INNER {
@@ -548,26 +571,7 @@ pub(crate) fn closed(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: 
             }
             continue;
         }
-        // a door: the front one or the back one, with its frame and the step before it
-        let (f, way) = if o.kind == OPEN_BACK { (s.front_b - s.d, -1.0) } else { (s.front_b, 1.0) };
-        let dim = ajar && o.kind == OPEN_FRONT;
-        let hw = FRONT_HALF - 1.0;
-        let top = s.base + 17.0 + s.door_h();
-        b.mat = if dim { MAT_PLAIN } else { MAT_WOOD };
-        fr.cuboid(b, u - hw, u + hw, f - 3.0, f + 3.0, sill + 0.5, top, if dim { pal.hex(0x252524) } else { pal.door });
-        b.mat = MAT_PLAIN;
-        for q in [u - hw - 6.0, u + hw] {
-            fr.cuboid(b, q, q + 6.0, f - 1.0, f + 6.0 * way, sill, top + 6.0, pal.marker);
-        }
-        fr.cuboid(b, u - hw, u + hw, f - 1.0, f + 6.0 * way, top, top + 6.0, pal.marker);
-        if near {
-            if !dim {
-                fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
-            }
-            b.mat = MAT_CONCRETE;
-            fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
-            fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 30.0 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
-        }
+        closed_door(b, fr, pal, s, o.kind, u, near, ajar);
     }
     b.mat = MAT_PLAIN;
 }

@@ -364,6 +364,14 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
     }
 }
 
+// The same for a room of the building `civic`: nothing in a flat that has been cleared out (flats.rs).
+pub fn things_in(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
+    room_things(house, pieces, floor, room, kind, out);
+    if crate::flats::is(civic) && crate::flats::cleared(house, floor, room) {
+        out.clear();
+    }
+}
+
 // What a piece a file placed holds, as `at` 0: by its house, storey, kind and place alone, so that no other line changes it. `kind`
 // is the houseplan kind of its room, as if it were the only piece there.
 pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
@@ -373,7 +381,7 @@ pub fn placed_things(house: u32, p: &Piece, kind: u8, out: &mut Vec<Rolled>) {
 // The houseplan kind a piece a file placed is rolled as: a public building's by the building, wherever in it it stands; a house's by
 // its room's kind, a hall's if it is in none.
 pub fn placed_room_kind(spec: &HouseSpec, plan: &HousePlan, p: &Piece) -> u8 {
-    if !worldgen::civic::planned(spec.civic) {
+    if !worldgen::civic::homes(spec.civic) {
         crate::civic::SERVICE + spec.civic
     } else if p.room == NO_ROOM {
         ROOM_HALL
@@ -754,7 +762,7 @@ fn draw_thing(out: &mut Batch, mesh: &Batch, q: &Bounds, t: &Thing, ox: f64, oy:
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
-    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::planned(s.civic), pieces: pieces };
+    let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::homes(s.civic), pieces: pieces };
     let lit = nightlights::lit_rooms(h, plan);
     let mut rolled: Vec<Rolled> = Vec::new();
     let mut things: Vec<(item::ItemId, usize)> = Vec::new();
@@ -791,7 +799,7 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
     };
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
-            room_things(house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
+            things_in(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));

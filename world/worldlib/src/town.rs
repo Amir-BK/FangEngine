@@ -1079,6 +1079,7 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
         }
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);
+        crate::flats::collision(&spec, obs);
         let mut o = house_obstacle(&spec);
         o.own_cx = (px / 1000.0).floor() as i32;
         o.own_cy = (py / 1000.0).floor() as i32;
