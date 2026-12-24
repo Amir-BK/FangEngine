@@ -51,7 +51,7 @@ things up in its docs instead of guessing.
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
-| A world kept for several eyes (`World::for_many`, a server's chunks) | `bash tools/check-many.sh` | 3 min |
+| A world kept for several eyes (`World::for_many`, a server's chunks) | `bash tools/check-many.sh` | 2 min |
 | The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.

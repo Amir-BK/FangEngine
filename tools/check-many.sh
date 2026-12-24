@@ -3,7 +3,7 @@
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). manycheck keeps a world
 # for several eyes (World::for_many: a server's chunks) with the survival game's settings and compares it with the ring made for one:
 # the same walls, doors, heights and water, nothing built twice, doors left as they were, and chunks and caches within bounds. The texts
-# are build/many/check-{rustc,dev,o3}.txt. About a minute after the builds.
+# are build/many/check-{rustc,dev,o3}.txt. About two minutes, builds included.
 #   bash tools/check-many.sh            build and check
 #   bash tools/check-many.sh --rustc    the rustc build only (an agent does not run the Rattle compiler)
 #   bash tools/check-many.sh --no-build check the binaries already in build/

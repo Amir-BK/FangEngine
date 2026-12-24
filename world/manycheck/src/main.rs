@@ -144,7 +144,8 @@ fn doors_of(w: &World, i: usize, mut h: u64) -> u64 {
 fn inside(w: &World, i: usize) -> u64 {
     let c = &w.slots[i];
     let mut h = outside(w, i);
-    // (a chunk with no house and no shed to open says `inner` by where it was built from, which nothing reads)
+    // (of a chunk with no house and no shed to open, `inner` only says from how near it was last built: the game asks it of the chunk
+    // that draws a house (survive_foes.rs), and no two ways of getting here need agree)
     let inner = c.inner && (c.lots.len() > 0 || c.sheds > 0 || c.open.len() > 0);
     for v in [c.detail as u64, inner as u64, c.sheds as u64, c.ajar as u64, c.lots.len() as u64, c.open.len() as u64] {
         h = mix(h, v);
@@ -522,6 +523,42 @@ fn doors_stay(c: &mut Check, m: &mut World, town: [i32; 2]) {
     c.line(index, "doors: the index stays in step with the slots");
 }
 
+// A server's tick: a few chunks and one step of a house's plan. The plans have to last from one tick to the next, those round every
+// eye at once.
+fn ticks(c: &mut Check, m: &mut World, s: &mut World, a: [i32; 2], b: [i32; 2]) {
+    fresh(m, "");
+    m.set_eyes(&[a, b]);
+    let mut quiet = 0;
+    let mut n = 0;
+    let mut index = true;
+    while quiet < 20 && n < 6000 {
+        let was = progress(m);
+        let built = m.stream_many(NEAR, 2);
+        m.prefetch_house_many(1);
+        index = index && m.places_agree();
+        quiet = if built == 0 && progress(m) == was { quiet + 1 } else { 0 };
+        n += 1;
+    }
+    c.line(quiet == 20 && index, "ticks of 2 chunks and 1 step of a plan: two eyes come to an end, the index in step");
+    let mut bad = 0;
+    let mut open = [0, 0];
+    for (k, e) in [a, b].into_iter().enumerate() {
+        fresh(s, "");
+        let mut tally = Tally::new();
+        s.set_eyes(&[e]);
+        settle(s, &mut tally);
+        bad += differences(m, s, e[0], e[1]);
+        for dy in -INNER_R..(INNER_R + 1) {
+            for dx in -INNER_R..(INNER_R + 1) {
+                if let Some(i) = m.get(e[0] + dx, e[1] + dy) {
+                    open[k] += m.slots[i].open.len();
+                }
+            }
+        }
+    }
+    c.line(open[0] > 0 && open[1] > 0 && bad == 0, &format!("ticks: {} and {} houses open round the eyes, the same as round one eye alone ({} chunks differ)", open[0], open[1], bad));
+}
+
 // The live chunks and the plans are all near an eye.
 fn all_near(w: &World, eyes: &Vec<[i32; 2]>) -> (bool, bool) {
     let near = |cx: i32, cy: i32, rad: i32| eyes.iter().any(|e| (cx - e[0]).abs() <= rad && (cy - e[1]).abs() <= rad);
@@ -781,6 +818,7 @@ fn run() -> u32 {
         two_eyes(&mut c, &mut m, &mut s, &mut t, &mut r, spawn, [spawn[0] - gap, spawn[1]], &format!("two eyes {} chunks apart", gap));
     }
     two_eyes(&mut c, &mut m, &mut s, &mut t, &mut r, west, east, "two eyes at the island's ends");
+    ticks(&mut c, &mut m, &mut s, spawn, west);
     doors_stay(&mut c, &mut m, spawn);
     crowd(&mut c, &mut m);
     order(&mut c, &mut m, &mut s, spawn);
@@ -817,9 +855,11 @@ fn times() {
     let mut w = many();
     let places = scattered(&w);
     for _turn in 0..2 {
+        let other = [places[0][0] - 256, places[0][1]];
         let one = walk_ms(&mut w, &vec![places[0]]);
-        let two = walk_ms(&mut w, &vec![places[0], [places[0][0] - 256, places[0][1]]]);
-        eprintln!("a chunk built: {:.2} ms with one eye walking, {:.2} ms with two 256 chunks apart", one, two);
+        let second = walk_ms(&mut w, &vec![other]);
+        let two = walk_ms(&mut w, &vec![places[0], other]);
+        eprintln!("a chunk built: {:.2} ms with one eye walking, {:.2} ms with the other alone, {:.2} ms with both (256 chunks apart)", one, second, two);
     }
     fresh(&mut w, "");
     w.pictures = false;
