@@ -60,6 +60,7 @@ fn end_of(kind: usize) -> f32 {
 pub struct PlantField {
     shapes: [MeshId; KINDS],
     slots: Vec<Resident>, // by world slot
+    live: Vec<usize>,     // indices into `slots` that are currently live
     list: Vec<Plant>,
     records: Vec<TreeInstance>,
     ranked: Vec<Vec<TreeInstance>>, // the same by rank, on their way there
@@ -98,7 +99,7 @@ impl PlantField {
             Ok(v) => v.trim() != "0",
             Err(_) => true,
         };
-        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES], turf: turf })
+        Ok(PlantField { shapes: shapes, slots: vec![empty; game.world.slots.len()], live: Vec::new(), list: Vec::new(), records: Vec::new(), ranked: vec![Vec::new(); RANKS * TILES], turf: turf })
     }
 
     fn release(&mut self, gpu: &mut Gpu, i: usize) {
@@ -108,7 +109,12 @@ impl PlantField {
                 self.slots[i].batch[k] = None;
             }
         }
-        self.slots[i].live = false;
+        if self.slots[i].live {
+            self.slots[i].live = false;
+            if let Some(pos) = self.live.iter().position(|&x| x == i) {
+                self.live.swap_remove(pos);
+            }
+        }
     }
 
     // Before begin_frame: drops the plants of chunks that are gone or far, and makes those of the nearest chunks that lack them.
@@ -117,14 +123,15 @@ impl PlantField {
         let y = game.oy + (game.cam_pos.z as f64) * 100.0;
         let above = (game.cam_pos.y as f64) * 100.0 - game.world.surface(x, y);
         let far = (END_CROWN as f64) * 100.0 + AHEAD;
-        for i in 0..self.slots.len() {
+        let mut idx = 0;
+        while idx < self.live.len() {
+            let i = self.live[idx];
             let r = self.slots[i];
-            if !r.live {
-                continue;
-            }
             let s = &game.world.slots[i];
             if !s.live || s.cx != r.cx || s.cy != r.cy || !s.detail || r.epoch != game.world.epoch || reach(x, y, r.cx, r.cy) > far + 1000.0 {
                 self.release(gpu, i);
+            } else {
+                idx += 1;
             }
         }
         if above > HIGH {
@@ -164,6 +171,7 @@ impl PlantField {
         groundcover::cover(&game.world.seed, &game.world.pal, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
         self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
+        self.live.push(i);
         for k in 0..KINDS {
             self.records.clear();
             if k == TURF && !self.turf {
@@ -221,11 +229,8 @@ impl PlantField {
             return;
         }
         let time = (game.seconds - (game.seconds / 3600.0).floor() * 3600.0) as f32; // the wind's clock
-        for i in 0..self.slots.len() {
+        for &i in self.live.iter() {
             let r = &self.slots[i];
-            if !r.live {
-                continue;
-            }
             let d = reach(x, y, r.cx, r.cy);
             let offset = Vec3::new(((r.cx - game.ccx) * 10) as f32, 0.0, ((r.cy - game.ccy) * 10) as f32);
             for k in 0..KINDS {

@@ -61,8 +61,10 @@ function stopped(error) {
 }
 
 function fit() {
-  const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
-  const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
+  const asked = Number(new URLSearchParams(location.search).get('FANG_DPR'));
+  const raw = Number.isFinite(asked) && asked > 0 ? asked : Math.min(devicePixelRatio || 1, 1.5);
+  const width = Math.max(1, Math.round(canvas.clientWidth * raw));
+  const height = Math.max(1, Math.round(canvas.clientHeight * raw));
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
 }

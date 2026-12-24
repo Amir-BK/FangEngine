@@ -920,3 +920,18 @@ unsafe extern "C" fn vkAcquireNextImageKHR(_device: VkDevice, _swapchain: u64, _
 extern "C" fn vkQueuePresentKHR(_queue: VkQueue, _info: *const VkPresentInfoKHR) -> i32 {
     SUCCESS
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vkCreatePipelineCache(_device: VkDevice, _info: *const VkPipelineCacheCreateInfo, _alloc: *const u8, out: *mut u64) -> i32 {
+    unsafe { *out = 0 };
+    SUCCESS
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkDestroyPipelineCache(_device: VkDevice, _cache: u64, _alloc: *const u8) {}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn vkGetPipelineCacheData(_device: VkDevice, _cache: u64, size: *mut usize, _data: *mut u8) -> i32 {
+    unsafe { *size = 0 };
+    SUCCESS
+}

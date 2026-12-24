@@ -69,6 +69,7 @@ pub const STRUCTURE_TYPE_BUFFER_CREATE_INFO: u32 = 12;
 pub const STRUCTURE_TYPE_IMAGE_CREATE_INFO: u32 = 14;
 pub const STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO: u32 = 15;
 pub const STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO: u32 = 16;
+pub const STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO: u32 = 17;
 pub const STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO: u32 = 18;
 pub const STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO: u32 = 19;
 pub const STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO: u32 = 20;
@@ -1202,6 +1203,16 @@ pub struct VkDebugUtilsMessengerCreateInfoEXT {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct VkPipelineCacheCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub initial_data_size: usize,
+    pub p_initial_data: *const u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct VkComputePipelineCreateInfo {
     pub s_type: u32,
     pub p_next: *const u8,
@@ -1265,6 +1276,9 @@ unsafe extern "C" {
     pub fn vkDestroyShaderModule(device: VkDevice, module: u64, alloc: *const u8);
     pub fn vkCreatePipelineLayout(device: VkDevice, info: *const VkPipelineLayoutCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroyPipelineLayout(device: VkDevice, layout: u64, alloc: *const u8);
+    pub fn vkCreatePipelineCache(device: VkDevice, info: *const VkPipelineCacheCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroyPipelineCache(device: VkDevice, cache: u64, alloc: *const u8);
+    pub fn vkGetPipelineCacheData(device: VkDevice, cache: u64, size: *mut usize, data: *mut u8) -> i32;
     pub fn vkCreateGraphicsPipelines(device: VkDevice, cache: u64, count: u32, infos: *const VkGraphicsPipelineCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroyPipeline(device: VkDevice, pipeline: u64, alloc: *const u8);
     pub fn vkCreateComputePipelines(device: VkDevice, cache: u64, count: u32, infos: *const VkComputePipelineCreateInfo, alloc: *const u8, out: *mut u64) -> i32;

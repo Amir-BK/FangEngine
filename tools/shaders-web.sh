@@ -34,14 +34,14 @@ for f in "$P"/fangvk/shaders/*.{vert,frag,comp,glsl}; do
     -e 's/\) writeonly buffer/) buffer/' \
     -e 's/gl_SampleMask\[0\]/fang_mask/g' > "$T/src/$(basename "$f")"
 done
-# naga cannot read gl_SampleMask: it is written to an ordinary output, which becomes the builtin in the WGSL
-for f in $(grep -l fang_mask "$T"/src/*); do sed -i -E 's/^layout\(location = 0\) out vec4 out_color;/&\nlayout(location = 7) out uint fang_mask;/' "$f"; done
+# naga cannot read gl_SampleMask: it is written to an ordinary output, which becomes the builtin in the WGSL (only when SAMPLE_MASK is set)
+for f in $(grep -l fang_mask "$T"/src/*); do sed -i -E 's/^layout\(location = 0\) out vec4 out_color;/&\n#ifdef SAMPLE_MASK\nlayout(location = 7) out uint fang_mask;\n#endif/' "$f"; done
 one() {
   IFS=: read -r f def name <<< "$1"
   name=${name:-$(echo "$f" | tr 'a-z.' 'A-Z_')}
   flags=()
   for d in ${def//,/ }; do flags+=("-D$d=1"); done
-  if ! { glslangValidator -V --target-env vulkan1.0 -I"$T/src" "${flags[@]}" -o "$T/out/$name.spv" "$T/src/$f" && naga "$T/out/$name.spv" "$T/out/$name.wgsl"; } > "$T/out/$name.log" 2>&1; then
+  if ! { glslangValidator -V --target-env vulkan1.0 -I"$T/src" "${flags[@]}" -o "$T/out/$name.spv" "$T/src/$f" && spirv-opt --ssa-rewrite --eliminate-dead-branches --eliminate-dead-code-aggressive --eliminate-dead-const --eliminate-dead-functions --eliminate-local-single-block --eliminate-local-single-store --ccp --simplify-instructions --redundancy-elimination "$T/out/$name.spv" -o "$T/out/$name.opt.spv" && naga "$T/out/$name.opt.spv" "$T/out/$name.wgsl"; } > "$T/out/$name.log" 2>&1; then
     echo "$name: $(grep -v -E '^$|Unknown decoration' "$T/out/$name.log" | head -8)" >> "$T/failed"
   fi
 }
