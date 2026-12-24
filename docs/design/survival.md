@@ -313,7 +313,7 @@ Shops, diners, petrol stations, blocks of flats and the barns beside the farmhou
   endless continent have no such hills.
 - **Small islands** (`worldgen/src/island.rs`: `islet`): up to six round the main one, each there with a chance of 60 %, and one of them, a
   large one, for certain. The large ones (about 3 km across) have a village, an airfield and a military base, the middle ones (about 1 km) a base, the small ones nothing. They are reached by
-  air: there is no boat and nobody swims.
+  air or by boat ("Boats" in water.md), and the large one that is always there by its ferry (landmarks.md).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition, the odd pistol and a rarer submachine gun at the

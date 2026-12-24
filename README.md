@@ -82,7 +82,8 @@ What you run depends on the compiler that built it:
 - **A survival game** ([Survival](#survival)): search houses by day and hold out by night, with food, water, a bag, guns,
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
-  boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
+  boats lie at the shore ([docs/design/water.md](docs/design/water.md)). Every island has a radio tower that still transmits, a port, a fishing
+  village and a ferry to its largest islet ([docs/design/landmarks.md](docs/design/landmarks.md)).
 - **Together on one island, a beginning:** in the launcher's mode "Online" players from browsers and from Windows walk about on one server, see each other and meet in houses. There is nothing to fight or to find there yet
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
@@ -614,7 +615,8 @@ with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up 
 gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). `FANG_ROADS`
 (`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). An island's summits
-are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
+are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
+memorial, a port, a fishing village and a ferry, one of each ([docs/design/landmarks.md](docs/design/landmarks.md)). Design, keys and what is missing: [docs/design/survival.md](docs/design/survival.md).
 
 ### Gamepad
 

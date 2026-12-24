@@ -53,7 +53,7 @@ const S_COMPOSE: usize = 7;
 const BINDINGS: usize = 4;
 const POST_PUSH_BYTES: u32 = 48; // cam, size, v (see the shaders)
 const TEXT_VERTEX_BYTES: usize = 12;
-const TEXT_MAX_VERTICES: usize = 120000;
+const TEXT_MAX_VERTICES: usize = 150000;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

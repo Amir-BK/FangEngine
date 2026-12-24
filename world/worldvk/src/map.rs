@@ -16,11 +16,12 @@ use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldlib::game::{Game, SEEDS};
-use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
+use worldlib::worldmap::{Baker, Sheet, Strip, GRID, LANDMARK, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
 
 const FIRST_ZOOM: usize = 1;
 const HAMLETS_TO: usize = 2; // the widest zoom with the hamlets' names ...
 const VILLAGES_TO: usize = 3; // ... and with the villages', and with the hamlets' marks
+const MARKS: usize = 6000; // of those the landmarks' names may have
 const KEEP: usize = 25000; // vertices of the overlay the names leave to what is drawn after them (one name is some 800)
 
 const BACK: Color = Color { r: 16, g: 20, b: 18 };
@@ -37,6 +38,7 @@ const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
 const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
+const LANDMARK_NAME: Color = Color { r: 244, g: 158, b: 128 };
 const PLAYER: Color = Color { r: 235, g: 64, b: 56 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 205, g: 210, b: 205 };
@@ -239,24 +241,26 @@ impl MapView {
                 // near by the streets are the mark
                 r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
                 gpu.hud_panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
-                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, if p.class >= TOWN { TOWN_NAME } else { WHITE }, 1.0);
+                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, name_colour(p.class), 1.0);
             }
             seen.push([i as i32, x, y, r]);
         }
-        // over all the marks
+        // over all the marks; the few landmarks before the towns, whose names may use up what room there is
+        seen.sort_by_key(|q| sheet.places[q[0] as usize].class != LANDMARK);
         for n in 0..seen.len() {
             let q = seen[n];
             let (i, x, y, r) = (q[0], q[1], q[2], q[3]);
             let p = &sheet.places[i as usize];
-            let colour = if p.class >= TOWN { TOWN_NAME } else { WHITE };
+            let colour = name_colour(p.class);
             let unnamed = (p.class == HAMLET && self.zoom > HAMLETS_TO) || (p.class == VILLAGE && self.zoom > VILLAGES_TO);
-            if unnamed || gpu.hud_room() < KEEP {
+            if unnamed || gpu.hud_room() < if p.class == LANDMARK { KEEP - MARKS } else { KEEP } {
                 continue;
             }
             let w = gpu.hud_label_width(v.text, &p.name);
             let h = 7 * v.text;
             let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
-            let ly = (y - r - h - 4).max(v.y0 + 3);
+            // (a landmark's under its mark, for a town's is often over the same spot)
+            let ly = if p.class == LANDMARK { (y + r + 4).min(v.y0 + v.side - h - 3) } else { (y - r - h - 4).max(v.y0 + 3) };
             let mut free = true;
             for k in 0..taken.len() {
                 let t = taken[k];
@@ -473,6 +477,16 @@ fn scale_bar(gpu: &mut Gpu, v: &View, zoom: usize) {
     gpu.hud_label(x + 6, y - h - 4, v.text, WHITE, 1.0, &name);
 }
 
+fn name_colour(class: i32) -> Color {
+    if class == LANDMARK {
+        LANDMARK_NAME
+    } else if class >= TOWN {
+        TOWN_NAME
+    } else {
+        WHITE
+    }
+}
+
 // The town the player is in or nearest to.
 fn nearest(sheet: &Sheet, game: &Game) -> String {
     let (px, py, _) = game.at();
@@ -481,7 +495,7 @@ fn nearest(sheet: &Sheet, game: &Game) -> String {
     for i in 0..sheet.places.len() {
         let p = &sheet.places[i];
         let d = (p.x - px) * (p.x - px) + (p.y - py) * (p.y - py);
-        if d < best {
+        if d < best && p.class != LANDMARK {
             best = d;
             found = i;
         }
