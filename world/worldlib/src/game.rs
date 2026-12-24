@@ -57,6 +57,8 @@ use crate::traffic::{PlayerAt, Traffic, TrafficView};
 use crate::world::{self, World};
 
 pub const SEEDS: [&str; 6] = ["dead-signal", "ashfall", "mirelands", "cinder-fork", "salt-flats", "greenwater"];
+const CHEST: f64 = 42.0; // above the feet, game units; with the camera nearer to it than this, indoors, the figure is not drawn (look.frag)
+const SQUEEZED: f64 = 52.0;
 const EYE: f64 = 60.0; // game units
 pub const FOG: Color = Color { r: 223, g: 233, b: 255 };
 pub const SKY_TOP: Color = Color { r: 120, g: 168, b: 226 };
@@ -1475,6 +1477,10 @@ impl Game {
                 self.cam.alt = alt;
                 self.cam.yaw = yaw;
                 self.cam.pitch = -0.04;
+            }
+            if let Some(s) = self.survival.as_mut() {
+                let (dx, dy, dz) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y, self.cam.alt - self.ch.z - CHEST);
+                s.fight.unseen = s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
         } else {

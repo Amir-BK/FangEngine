@@ -29,6 +29,8 @@ pub const KILL: f32 = 1.6; // and of the word after a kill
 pub const MESSAGE: f32 = 4.0; // seconds a line about dusk, night or dawn stays ...
 pub const KEYS_SECONDS: f32 = 10.0; // the keys, after a new life
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
+const SEEN: &str = "They have seen you";
+const TAKE_BAT: &str = "They have seen you. Take the bat"; // until it is taken
 const DOUBLE_CLICK: f32 = 0.35;
 pub const COLUMNS: usize = 5;
 
@@ -402,7 +404,9 @@ impl SurvHud {
                 self.say("The brute is down. It dropped a gun");
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::Opening {
-                self.say("They have seen you. Take the bat");
+                self.say(if s.bag.count(item::BAT) > 0 { SEEN } else { TAKE_BAT });
+            } else if e.kind == EventKind::PickedUp && e.amount as u8 == item::BAT && self.message == TAKE_BAT {
+                self.message_left = 0.0;
             } else if e.kind == EventKind::HordeBroken {
                 self.say("The horde is broken");
                 self.message_left *= 1.6;

@@ -46,7 +46,11 @@ fn door_side(game: &Game, s: &Survival) -> (&'static str, bool) {
     if let Some(u) = s.door {
         if let Some(c) = game.world.door_corners(u.at) {
             let (x, y) = ((c[0][0] + c[3][0]) * 0.5, (c[0][1] + c[3][1]) * 0.5);
-            return match side_of(game.cam.yaw, x - s.player.x, y - s.player.y) {
+            let side = side_of(game.cam.yaw, x - s.player.x, y - s.player.y);
+            // (one right before the view is ahead, though the player stands at its edge)
+            let (vx, vy) = (x - game.cam.x, y - game.cam.y);
+            let (fwd, off) = (-vx * (sin(game.cam.yaw) as f64) - vy * (cos(game.cam.yaw) as f64), vx * (cos(game.cam.yaw) as f64) - vy * (sin(game.cam.yaw) as f64));
+            return match if side != 1 && off.abs() < fwd * 0.3 { 0 } else { side } {
                 0 => (" ahead", true),
                 1 => (" behind you", false),
                 2 => (" to the left", false),
@@ -211,7 +215,7 @@ impl SurvHud {
                 let (open, worn) = s.door.map(|u| (u.open, u.worn)).unwrap_or((false, false));
                 let mut words = (if open && s.player.indoors { "shut and bar " } else if open { "get in and bar " } else if worn { "nail up " } else { "bar " }).to_string();
                 words.push_str(if front { "the front door" } else { "the door" });
-                words.push_str(if s.door.map(|u| u.own).unwrap_or(false) { " you stand in" } else { side });
+                words.push_str(if s.door.map(|u| u.own).unwrap_or(false) { " you stand in" } else { "" });
                 prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", &words);
             }
         } else if s.player.swimming && s.needs.stamina <= 0.0 {
