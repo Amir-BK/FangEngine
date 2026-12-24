@@ -206,7 +206,7 @@ try {
     const s = last(bob.log);
     return s?.stage === 'here' && s;
   });
-  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[4000,20],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
+  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
   check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
@@ -259,7 +259,9 @@ try {
   writeFileSync(`${OUT}/cid-1.txt`, exe.text);
   const lines = exe.text.split(/\r?\n/);
   const c = last(lines), c0 = standing(lines.find((l) => l.includes('online: here')));
-  check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && Math.hypot(c.at[0] - c0.at[0], c.at[1] - c0.at[1]) > 5 * METRE && c.corrected === 0, c ?? lines.slice(-5).join(' | '));
+  // (on and then to the side: it may have arrived right before a wall)
+  const far = Math.max(...lines.map(standing).filter((s) => s?.stage === 'here').map((s) => Math.hypot(s.at[0] - c0.at[0], s.at[1] - c0.at[1]))) / METRE;
+  check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && far > 5 && c.corrected === 0, c ? { ...c, far, others: [...c.others.keys()] } : lines.slice(-5).join(' | '));
   const seen = ann.log.map(standing).findLast((s) => s?.others.has(c.who));
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
 
