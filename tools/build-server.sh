@@ -26,8 +26,11 @@ if [ ! -f MODULE.bazel ]; then
   touch BUILD.bazel
 fi
 for c in $CRATES; do rm -rf "world/$c" && cp -r "$P/world/$c" "world/$c"; done
-# a proof that is not one: said in the crates' own files, so that a verdict cannot rest on it
-if grep -rnE 'proved *= *False|unproved *=|axioms *=' world/*/BUILD.bazel; then echo "FAIL: a crate of the server is not to be proved (above)" >&2; exit 1; fi
+# What a verdict may leave out or assume has to be listed in a crate's Bazel file (the compiler refuses an axiom that is not), so nothing of
+# the kind may stand there: no `proved`, `unproved`, `axioms`, and no foreign code, which comes with axioms.
+for c in $CRATES; do
+  if grep -HnE 'proved|axioms|cc_deps|rust_deps' "world/$c/BUILD.bazel"; then echo "FAIL: the server is proved whole, with nothing assumed; a crate's file asks for something else (above)" >&2; exit 1; fi
+done
 START=$(date +%s)
 STATUS=0
 if [ "$MODE" = dev ]; then
@@ -41,7 +44,8 @@ else
   for b in worldserver netcheck; do
     rm -f "$P/build/$b"
     [ $STATUS = 0 ] || continue
-    if [ -s "bazel-bin/world/$b/$b.verdict.axioms" ]; then echo "FAIL $b rests on axioms:"; cat "bazel-bin/world/$b/$b.verdict.axioms"; STATUS=1; continue; fi
+    # only the verdict step writes NAME.verdict: an unproved build would give another file
+    cmp "bazel-bin/world/$b/$b" "bazel-bin/world/$b/$b.verdict" || { echo "FAIL $b is not what the verdict gave"; STATUS=1; continue; }
     cp -f "bazel-bin/world/$b/$b" "$P/build/$b" && chmod 755 "$P/build/$b" && echo "PROVED build/$b, $(stat -c %s "$P/build/$b") bytes, no axioms"
   done
 fi

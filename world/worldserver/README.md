@@ -45,6 +45,8 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 ## Limits
 
+Only the proxy in front (Caddy) may reach the port: the server believes what `X-Forwarded-For` says last, and a line without it counts for no address.
+
 | | |
 |---|---|
 | Lines | 96, 32 of them players; 8 from one address, as the proxy in front tells it |

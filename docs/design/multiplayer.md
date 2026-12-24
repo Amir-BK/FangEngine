@@ -65,7 +65,8 @@ Measured 2026-12-24 on the owner's PC. Staging is slower and still not measured.
 
 - **The game itself is as it was:** the same pictures and check texts to the byte, the same frame times. One camera still has its ring.
 - **A server calls** `set_eyes`, `stream_many` and `prefetch_house_many` every step. The last one also forgets the plans of houses that nobody is near.
-- **Grows without end:** `World::log` and `house_log`, by an entry or more for each change of the edits. Slice 3 has to trim them, since every barricade is such a change.
+- **Grows without end:** `World::log` and `house_log`, by an entry or more for each change of the edits. Slice 3 has to trim them, since every barricade is such a change. The generator's `levels` gets an entry for each
+  house that an edit places. (Read in the code, not measured. So is that an island of 24 km, the largest, may be too much for the 256 places of the organic towns' cache; ours has 10 km and 84 towns.)
 - **The network layer** is 1,110 lines of plain Rattle in `gate` and `wire`, with 300 of specs and proofs; proof and build of the whole server take 15 s to 3 min. The prover refused thirteen of thirteen planted bugs. A step costs 0.2 to 0.4 ms with
   a minute of random bytes on 8 lines at a time (10 MB), and nobody waited half a second for a report.
 - **What the prover did not find,** clients did: reports that stopped while news of others kept coming, and a line that could keep its place with pings alone. Proofs hold what they are asked, so `tools/check-server.sh` stays.
