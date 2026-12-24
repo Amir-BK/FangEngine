@@ -55,7 +55,10 @@ impl Probe {
     }
 
     fn fail(&mut self, why: String) {
-        let answered = matches!(self.found, Found::There(_));
+        let answered = match self.found {
+            Found::There(_) => true,
+            _ => false,
+        };
         let asked = self.asked.is_some();
         self.socket = None;
         self.asked = None;

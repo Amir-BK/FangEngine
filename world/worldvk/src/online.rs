@@ -175,7 +175,8 @@ impl Wishes {
                 list.push(url.clone());
             }
         }
-        if !cfg!(target_arch = "wasm32") {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
             let home = home();
             if (list.is_empty() || self.local && list.len() < SERVERS_MOST) && !list.contains(&home) {
                 list.push(home);
