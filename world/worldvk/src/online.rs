@@ -1,0 +1,338 @@
+// online - a world shared with others (docs/design/multiplayer.md): who one is and where the server is (Wishes, kept in a file of its own), the line to
+// the server (netplay), and the other players on the screen, dressed and with their names over them.
+
+use fang::camera::Camera;
+use fang::color::Color;
+use fang::math::{tan, Vec3};
+use fangvk::gpu::Gpu;
+use fangvk::mesh::VERTEX_BYTES;
+use netplay::line::Line;
+use netplay::{reason, Player, Session, Stage};
+use worldlib::character::{Character, PLAYER_HEIGHT};
+use worldlib::game::Game;
+use worldlib::led::Led;
+use worldlib::people::Outfit;
+
+use crate::figures::Figures;
+use crate::screen;
+
+pub const FILE: &str = "fang-online.txt";
+const HOME: &str = "ws://127.0.0.1:34500/"; // a server on this machine
+pub const NAME_MOST: usize = 24; // bytes, as the server has them
+pub const WORD_MOST: usize = 32;
+pub const SERVER_MOST: usize = 120;
+
+const DRAWN: f64 = 14000.0; // game units (420 m): a figure farther off is a pixel or two
+const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
+const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
+const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+const GREY: Color = Color { r: 200, g: 200, b: 200 };
+
+// What a server has been told and has given: the word to be let in, and the key, which is the player. They are sent to no other server, whoever
+// may ask for them (a page's address can name one).
+#[derive(Clone)]
+struct Known {
+    url: String,
+    word: String,
+    key: Vec<u8>,
+}
+
+#[derive(Clone)]
+pub struct Wishes {
+    pub name: String,
+    pub server: String,
+    known: Vec<Known>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::new();
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn bytes_of(hex: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let h = hex.as_bytes();
+    for i in 0..h.len() / 2 {
+        match u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16) {
+            Ok(b) => out.push(b),
+            Err(_) => return Vec::new(),
+        }
+    }
+    out
+}
+
+// The file beside the settings'.
+fn beside(settings: &str) -> String {
+    match settings.rfind(|c: char| c == '/' || c == '\\') {
+        Some(i) => format!("{}{}", &settings[..i + 1], FILE),
+        None => FILE.to_string(),
+    }
+}
+
+impl Wishes {
+    pub fn new() -> Wishes {
+        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new() }
+    }
+
+    pub fn load(&mut self, settings: &str) {
+        if let Ok(text) = std::fs::read_to_string(beside(settings)) {
+            for line in text.lines() {
+                let (what, value) = match line.find('=') {
+                    Some(i) => (&line[..i], &line[i + 1..]),
+                    None => continue,
+                };
+                if what == "name" {
+                    self.name = value.to_string();
+                } else if what == "server" {
+                    self.server = value.to_string();
+                } else if what == "at" {
+                    self.known.push(Known { url: value.to_string(), word: String::new(), key: Vec::new() });
+                } else if let Some(k) = self.known.last_mut() {
+                    if what == "word" {
+                        k.word = value.to_string();
+                    } else if what == "key" && value.is_ascii() {
+                        k.key = bytes_of(value);
+                    }
+                }
+            }
+        }
+    }
+
+    // FANG_SERVER, FANG_NAME, FANG_WORD: a browser's page says where its server is
+    pub fn from_env(&mut self) {
+        if let Ok(v) = std::env::var("FANG_SERVER") {
+            self.server = v.trim().to_string();
+        }
+        if let Ok(v) = std::env::var("FANG_NAME") {
+            self.name = v.trim().to_string();
+        }
+        if let Ok(v) = std::env::var("FANG_WORD") {
+            self.set_word(v.trim());
+        }
+    }
+
+    pub fn save(&self, settings: &str) -> Result<(), String> {
+        if self.name.is_empty() && self.known.is_empty() && self.server == HOME {
+            return Ok(());
+        }
+        let mut s = format!("# FangEngine: playing with others. Whoever has the key of a server is this player there.\nname={}\n", self.name);
+        if std::env::var("FANG_SERVER").is_err() {
+            s.push_str(&format!("server={}\n", self.server));
+        }
+        for k in self.known.iter() {
+            s.push_str(&format!("at={}\nword={}\nkey={}\n", k.url, k.word, hex(&k.key)));
+        }
+        let path = beside(settings);
+        match std::fs::write(&path, s) {
+            Ok(()) => Ok(()),
+            Err(e) => Err(format!("cannot write {}: {}", path, e)),
+        }
+    }
+
+    fn here(&mut self) -> &mut Known {
+        let at = match self.known.iter().position(|k| k.url == self.server) {
+            Some(i) => i,
+            None => {
+                self.known.push(Known { url: self.server.clone(), word: String::new(), key: Vec::new() });
+                self.known.len() - 1
+            }
+        };
+        &mut self.known[at]
+    }
+
+    pub fn word(&self) -> &str {
+        match self.known.iter().find(|k| k.url == self.server) {
+            Some(k) => &k.word,
+            None => "",
+        }
+    }
+
+    pub fn set_word(&mut self, word: &str) {
+        self.here().word = word.to_string();
+    }
+
+    fn player(&mut self) -> Player {
+        let name = if self.name.trim().is_empty() { "Survivor".to_string() } else { self.name.trim().to_string() };
+        let k = self.here();
+        Player { name: name, word: k.word.clone(), key: k.key.clone() }
+    }
+}
+
+struct Body {
+    who: u16,
+    ch: Character,
+    seen: bool, // it is somewhere in this frame
+    far: f64,   // game units from the eye
+}
+
+pub struct Online {
+    session: Session,
+    line: Line,
+    bodies: Vec<Body>,
+    since: f32, // seconds on the island
+    log: bool,  // FANG_ONLINE_LOG=1: once a second how things stand, for the checks
+    logged: f32,
+}
+
+impl Online {
+    pub fn new(wishes: &mut Wishes, stamp: u32) -> Online {
+        let log = match std::env::var("FANG_ONLINE_LOG") {
+            Ok(v) => v.trim() == "1",
+            Err(_) => false,
+        };
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0 }
+    }
+
+    // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
+    pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
+        if let Some(led) = game.led.as_mut() {
+            self.line.hear(&mut self.session, led, &mut game.world, &mut game.ch, dt);
+        }
+        if self.session.new_key {
+            self.session.new_key = false;
+            wishes.here().key = self.session.player.key.clone();
+            if let Some(p) = save {
+                if let Err(e) = wishes.save(p) {
+                    eprintln!("worldvk: online: {}", e);
+                }
+            }
+        }
+    }
+
+    // After it: what the player does goes out, and the others go on.
+    pub fn say(&mut self, game: &mut Game, dt: f32) {
+        if let Some(led) = game.led.as_mut() {
+            self.line.say(&mut self.session, led, dt);
+            self.write_log(led, dt);
+        }
+        self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
+        let company = &mut self.session.company;
+        self.bodies.retain(|b| company.list.iter().any(|f| f.who == b.who));
+        for i in 0..company.list.len() {
+            let who = company.list[i].who;
+            let shown = company.shown(i, dt);
+            let at = match self.bodies.iter().position(|b| b.who == who) {
+                Some(k) => k,
+                None => {
+                    let mut ch = Character::new();
+                    let mut seed: u32 = 2166136261; // what one wears follows from the name: everybody sees the same
+                    for c in company.list[i].name.bytes() {
+                        seed = (seed ^ (c as u32)).wrapping_mul(16777619);
+                    }
+                    ch.set_outfit(Outfit::random(seed));
+                    ch.set_rich(true);
+                    self.bodies.push(Body { who: who, ch: ch, seen: false, far: 0.0 });
+                    self.bodies.len() - 1
+                }
+            };
+            let b = &mut self.bodies[at];
+            b.seen = shown.is_some();
+            if let Some(s) = shown {
+                let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
+                b.far = (dx * dx + dy * dy).sqrt();
+                b.ch.show_as(&s, &game.world);
+                if b.far < DRAWN {
+                    b.ch.animate(dt);
+                    b.ch.float(&game.world, game.seconds, dt);
+                    b.ch.settle(&game.world, dt);
+                }
+            }
+        }
+        self.bodies.sort_by(|a, b| a.far.partial_cmp(&b.far).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    fn write_log(&mut self, led: &Led, dt: f32) {
+        self.logged += dt;
+        if !self.log || self.logged < 1.0 {
+            return;
+        }
+        self.logged = 0.0;
+        let p = led.shown().at;
+        let mut others = String::new();
+        for b in self.bodies.iter() {
+            if b.seen {
+                others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
+            }
+        }
+        let stage = match self.session.stage {
+            Stage::Away => "away",
+            Stage::Greeted => "greeted",
+            Stage::Welcome => "welcome",
+            Stage::Here => "here",
+            Stage::Refused(_) => "refused",
+        };
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} corrected {} waiting {} others{} {}", stage, self.session.who, p[0], p[1], p[2], led.corrected, led.waiting(), others, self.line.trouble);
+    }
+
+    // The others' figures, the nearest first, as far as there is room for them.
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+        for b in self.bodies.iter_mut() {
+            let size = match b.ch.dressed() {
+                Some(m) => m.indices.len() * VERTEX_BYTES,
+                None => 0,
+            };
+            if !b.seen || b.far > DRAWN || size + KEPT_FREE > gpu.dynamic_free() {
+                continue;
+            }
+            let at = place(game, b.ch.x, b.ch.y, b.ch.z);
+            if (at - camera.position).dot(camera.forward()) < -1.5 {
+                continue;
+            }
+            let model = b.ch.pose(game.ox, game.oy);
+            figures.player(gpu, &b.ch, &model, scratch);
+        }
+    }
+
+    // Their names, and how things stand with the server.
+    pub fn hud(&self, gpu: &mut Gpu, game: &Game, camera: &Camera, map_open: bool) {
+        let (w, h) = (gpu.width(), gpu.height());
+        let u = ((h as f32) / 720.0).max(0.7);
+        let small = screen::size(12.0 * u);
+        if !map_open {
+            let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
+            let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
+            for b in self.bodies.iter() {
+                if !b.seen || b.far > NAMED {
+                    continue;
+                }
+                let v = place(game, b.ch.x, b.ch.y, b.ch.z + (PLAYER_HEIGHT as f64) * 1.2) - camera.position;
+                let d = v.dot(forward);
+                if d < 0.3 {
+                    continue;
+                }
+                let name = match self.session.company.list.iter().find(|f| f.who == b.who) {
+                    Some(f) => &f.name,
+                    None => continue,
+                };
+                let text = if b.far > 1500.0 { format!("{}  {} m", name, (b.far * 0.03) as i32) } else { name.clone() };
+                let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(small, &text) as f32);
+                let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (small as f32);
+                if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
+                    gpu.hud_label(x as i32, y as i32, small, WHITE, if b.far > 1500.0 { 0.6 } else { 0.9 }, &text);
+                }
+            }
+        }
+        let middle = 0.5 * (h as f32) - 40.0 * u;
+        let (large, less) = match self.session.stage {
+            Stage::Here => {
+                let n = self.session.company.list.len();
+                let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
+                gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                return;
+            }
+            Stage::Refused(why) => (reason(why).to_string(), "Esc opens the menu".to_string()),
+            Stage::Welcome => ("Looking for a place to arrive".to_string(), String::new()),
+            _ if self.line.tries > 1 => ("There is no line to the server. Trying again".to_string(), self.line.trouble.clone()),
+            _ => ("Asking the server to let you in".to_string(), String::new()),
+        };
+        screen::banner(gpu, middle, 24.0 * u, WHITE, &large);
+        screen::banner(gpu, middle + 30.0 * u, 14.0 * u, GREY, &less);
+    }
+}
+
+fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32)
+}

@@ -36,6 +36,7 @@ pub struct Shown {
 }
 
 pub struct Led {
+    pub stamp: u32,   // of the world here (walker::stamp), for the hello
     pub placed: bool, // the server has said where the figure is
     pub feet: Feet,   // after the last input taken
     before: Feet,     // one step earlier: the picture is between the two
@@ -47,6 +48,8 @@ pub struct Led {
     off: [f64; 3], // what is left to ease away
     pub corrected: u32, // answers that were not what was walked here,
     pub worst: f64,     // and the largest difference so far, game units
+    pub jumped: bool, // it is somewhere else all at once: the camera goes with it (whoever sees to that puts this back)
+    pub sneaks: bool, // the key that turns sneaking on and off
     pub slow: bool, // the clock goes slower now
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
@@ -59,7 +62,7 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
 impl Led {
     pub fn new() -> Led {
         let n = Feet::nowhere();
-        Led { placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, slow: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -122,6 +125,8 @@ impl Led {
     pub fn answer(&mut self, world: &mut World, body: &mut Character, answered: u32, feet: &Feet) {
         if !self.placed {
             self.placed = true;
+            self.jumped = true;
+            self.off = [0.0; 3];
             self.feet = *feet;
             self.before = *feet;
             self.since = 0.0;
@@ -157,6 +162,7 @@ impl Led {
             self.off[i] = was[i] - now[i];
         }
         if self.off[0].abs() + self.off[1].abs() + self.off[2].abs() > JUMP {
+            self.jumped = true;
             self.off = [0.0; 3];
         }
     }

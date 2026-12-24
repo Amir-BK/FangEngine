@@ -42,6 +42,7 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod shared; // the game in a world shared with others
 pub mod led; // the own figure when a server decides where it is
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
