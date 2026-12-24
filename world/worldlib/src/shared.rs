@@ -1,5 +1,6 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
-// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front, a cupboard or a thing in a house: the server is asked, and does it.
+// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
+// a thing in a house or one on the ground: the server is asked, and does it.
 
 use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
@@ -7,7 +8,7 @@ use fang::math::PI;
 use crate::doorways::Seeker;
 use crate::game::Game;
 use crate::led::{Led, Wish};
-use crate::shelves::Target;
+use crate::shelves::{Target, ON_GROUND};
 use crate::survive::{Aim, Gait};
 use crate::survive_loot::DOOR_FIRST;
 use crate::walker::{self, Press, FACE, SNEAK, SPRINT};
@@ -152,8 +153,12 @@ impl Game {
         if e && !led.pressed {
             if let Some((name, open)) = led.door {
                 led.wishes.push(Wish::Door { name: name, open: !open });
-            } else if let Some((lot_x, lot_y, id, want)) = led.target.and_then(|t| led.shelves.wish(&t)) {
-                led.wishes.push(Wish::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want });
+            } else if let Some(t) = led.target {
+                if t.key.what == ON_GROUND {
+                    led.wishes.push(Wish::Pick { id: t.key.n as u32 });
+                } else if let Some((lot_x, lot_y, id, want)) = led.shelves.wish(&t) {
+                    led.wishes.push(Wish::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want });
+                }
             }
         }
         led.pressed = e;

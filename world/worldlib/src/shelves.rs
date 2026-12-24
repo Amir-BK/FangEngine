@@ -5,6 +5,7 @@ use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use survival::bag::Stack;
+use survival::item;
 use survival::loot;
 use worldgen::furnish::{front_of, Piece, REMOVED};
 use worldgen::houseplan::HousePlan;
@@ -21,6 +22,7 @@ use crate::spots::{Bounds, LEAN};
 use crate::survive::Aim;
 use crate::survive_loot::{house_seed, item_meshes, lay_house, mix, piece_key, place_hash, word};
 use crate::town::HouseSpec;
+use crate::walker;
 use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
@@ -222,6 +224,16 @@ pub struct Gone {
     pub count: u16,
 }
 
+// A thing that lies on the ground in a shared world, where the server has it.
+#[derive(Clone, Copy)]
+pub struct Lying {
+    pub id: u32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub stack: Stack,
+}
+
 // What a server has said of a house: what its things are laid out from.
 #[derive(Clone, Copy)]
 struct Told {
@@ -240,6 +252,7 @@ pub struct Shelves {
     pub houses: Vec<HouseThings>, // the things of the open houses round the player
     pub gone: Vec<Gone>, // what was taken out of them
     pub opened: Vec<(i64, i64, u32)>, // the pieces that stand open, by house and piece_key
+    pub lying: Vec<Lying>, // what lies on the ground in a shared world (the game for one has its own: survive_loot.rs)
     pub meshes: Vec<Batch>, // of every item, as shape() makes it at the origin
     pub bounds: Vec<Bounds>, // and what each takes up
 }
@@ -247,7 +260,7 @@ pub struct Shelves {
 impl Shelves {
     pub fn new(seed: u32) -> Shelves {
         let (meshes, bounds) = item_meshes();
-        Shelves { seed: seed, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), meshes: meshes, bounds: bounds }
+        Shelves { seed: seed, shared: false, told: Vec::new(), asked: Vec::new(), ask: Vec::new(), houses: Vec::new(), gone: Vec::new(), opened: Vec::new(), lying: Vec::new(), meshes: meshes, bounds: bounds }
     }
 
     fn gone_of(&self, hx: i64, hy: i64, id: u64) -> u16 {
@@ -381,6 +394,27 @@ impl Shelves {
         self.houses.clear();
         self.gone.clear();
         self.opened.clear();
+        self.lying.clear();
+    }
+
+    // How a thing on the ground lies from now on, at `at` in 256ths (walker.rs, lies_at); with a count of 0 it is gone.
+    pub fn lies(&mut self, id: u32, item: u8, count: u16, at: [u32; 3]) {
+        let had = self.lying.iter().position(|l| l.id == id);
+        if count == 0 {
+            if let Some(i) = had {
+                self.lying.remove(i);
+            }
+            return;
+        }
+        if item as usize >= item::COUNT {
+            return; // (this game has no such thing)
+        }
+        let (x, y, z) = walker::lies_at(at);
+        let l = Lying { id: id, x: x, y: y, z: z, stack: Stack { item: item, count: count } };
+        match had {
+            Some(i) => self.lying[i] = l,
+            None => self.lying.push(l),
+        }
     }
 
     fn forget(&mut self, hx: i64, hy: i64, lot: (u64, u64)) {
@@ -479,11 +513,11 @@ impl Shelves {
         t.key.what == IN_HOUSE
     }
 
-    // In words, for a prompt; None for what is not of a house.
+    // In words, for a prompt; None for what is neither of a house nor on the ground.
     pub fn words(&self, t: &Target) -> Option<String> {
         if t.key.what == ON_FRONT {
             Some(format!("{} {}", if self.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close" } else { "Open" }, piece_word(t.thing)))
-        } else if t.key.what == IN_HOUSE {
+        } else if t.key.what == IN_HOUSE || t.key.what == ON_GROUND {
             Some(format!("Take {}", word(t.thing)))
         } else {
             None
@@ -529,8 +563,24 @@ impl Shelves {
         Some(if t.inside { t.out(open) } else { (t.x, t.y) })
     }
 
-    // The things and fronts, as seen from (x, y), about (ox, oy); `marked`: what E would act on.
+    // A thing on the ground, if it is near enough to (px, py) to be seen.
+    pub fn draw_lying(&self, x: f64, y: f64, z: f64, stack: Stack, px: f64, py: f64, ox: f64, oy: f64, marked: bool, out: &mut Batch) {
+        if (x - px).abs() > DRAW_RANGE || (y - py).abs() > DRAW_RANGE {
+            return;
+        }
+        // each lies its own way, from where it is
+        let turn = ((mix((x.floor() as i64) as u32, (y.floor() as i64) as u32) % 628) as f32) * 0.01;
+        let q = &self.bounds[stack.item as usize];
+        let t = Thing { x: x, y: y, z: z + 0.3, turn: turn, scale: 1.0, lean: false, tall: q.z1 - q.z0, lit: false, piece: NO_KEY, id: 0, stack: stack, inside: false, slide: (0.0, 0.0), front: (x, y) };
+        draw_thing(out, &self.meshes[stack.item as usize], q, &t, ox, oy, 0, marked);
+    }
+
+    // The things and fronts, and what lies on the ground, as seen from (x, y), about (ox, oy); `marked`: what E would act on.
     pub fn draw(&self, x: f64, y: f64, ox: f64, oy: f64, marked: Option<&Target>, out: &mut Batch) {
+        for l in self.lying.iter() {
+            let aimed = marked.map_or(false, |m| m.key.what == ON_GROUND && m.key.n == l.id as u64);
+            self.draw_lying(l.x, l.y, l.z, l.stack, x, y, ox, oy, aimed, out);
+        }
         for h in self.houses.iter() {
             let far = INDOOR_RANGE + h.reach;
             let off = (h.mid_x - x).abs().max((h.mid_y - y).abs());
@@ -564,9 +614,17 @@ impl Shelves {
         }
     }
 
-    // Every thing of the houses within an arm of somebody.
+    // Every thing of the houses, and of those on the ground of a shared world, within an arm of somebody.
     pub fn near_things(&self, who: &Seeker, out: &mut Vec<(Target, f64)>) {
         let (px, py, pz) = (who.x, who.y, who.z);
+        for i in 0..self.lying.len() {
+            let l = self.lying[i];
+            if (l.x - px).abs() > loot::GROUND_REACH || (l.y - py).abs() > loot::GROUND_REACH {
+                continue;
+            }
+            let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: l.id as u64 };
+            out.push((Target { key: key, thing: l.stack.item, index: i, x: l.x, y: l.y, z: l.z, rx: l.x, ry: l.y }, 6.0));
+        }
         for h in self.houses.iter() {
             if (h.mid_x - px).abs() > h.reach + loot::REACH || (h.mid_y - py).abs() > h.reach + loot::REACH {
                 continue;

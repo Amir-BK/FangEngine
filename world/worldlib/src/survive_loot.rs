@@ -28,7 +28,7 @@ use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, HouseWalk};
 use crate::nightlights;
 use crate::shapes::{prism, pt, quad_pts};
-use crate::shelves::{distance_to, draw_thing, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
+use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Target, Thing, IN_CRATE, IN_HOUSE, NO_KEY, ON_BODY, ON_FRONT, ON_GROUND};
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
@@ -37,7 +37,6 @@ use crate::world::World;
 
 pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
-const DRAW_RANGE: f64 = 1500.0; // things on the ground
 #[derive(Clone, Copy)]
 pub struct Ground {
     pub x: f64,
@@ -1009,9 +1008,6 @@ impl Survival {
         let mut words = String::new();
         if let Some(w) = self.loot.shelves.words(&t) {
             words = w;
-        } else if t.key.what == ON_GROUND {
-            words.push_str("Take ");
-            words.push_str(word(t.thing));
         } else {
             words.push_str(if self.loot.stored_at(t.key).is_some() { "Open " } else { "Search " });
             words.push_str(source_name(t.key.what));
@@ -1161,15 +1157,8 @@ impl Survival {
         let marked = self.loot.target;
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
-            if (g.x - self.player.x).abs() > DRAW_RANGE || (g.y - self.player.y).abs() > DRAW_RANGE {
-                continue;
-            }
-            // each lies its own way, from where it is
-            let turn = ((mix((g.x.floor() as i64) as u32, (g.y.floor() as i64) as u32) % 628) as f32) * 0.01;
-            let q = &self.loot.shelves.bounds[g.stack.item as usize];
-            let t = Thing { x: g.x, y: g.y, z: g.z + 0.3, turn: turn, scale: 1.0, lean: false, tall: q.z1 - q.z0, lit: false, piece: NO_KEY, id: 0, stack: g.stack, inside: false, slide: (0.0, 0.0), front: (g.x, g.y) };
             let aimed = marked.map_or(false, |m| m.key.what == ON_GROUND && m.index == i);
-            draw_thing(out, &self.loot.shelves.meshes[g.stack.item as usize], q, &t, ox, oy, 0, aimed);
+            self.loot.shelves.draw_lying(g.x, g.y, g.z, g.stack, self.player.x, self.player.y, ox, oy, aimed, out);
         }
         self.loot.shelves.draw(self.player.x, self.player.y, ox, oy, marked.as_ref(), out);
     }
