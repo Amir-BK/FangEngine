@@ -571,6 +571,25 @@ impl Cars {
         best
     }
 
+    // Where the standing car nearest to (x, y) is, of those round here.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let mut best = 1.0e30;
+        let mut found = None;
+        for g in self.groups.iter() {
+            if !g.live {
+                continue;
+            }
+            for c in g.cars.iter() {
+                let d = (c.state.x - x) * (c.state.x - x) + (c.state.y - y) * (c.state.y - y);
+                if d < best {
+                    best = d;
+                    found = Some((c.state.x, c.state.y));
+                }
+            }
+        }
+        found
+    }
+
     // Gets into car k of group i. `yaw`, (cx, cy, alt) are the camera as it is, so that the chase camera eases from there.
     pub fn board(&mut self, world: &mut World, i: usize, k: usize, yaw: f32, camera: (f64, f64, f64)) {
         if i >= self.groups.len() || k >= self.groups[i].cars.len() {

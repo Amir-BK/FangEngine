@@ -1,6 +1,7 @@
 // survive_doors - the doors of the survival game: E opens and shuts the one in front of the player, and zombies that hunt somebody
 // behind a shut one beat it down. Rules: survival::door; the doors themselves: doors.rs. A door does not shut on anybody.
 
+use fang::math::{cos, sin};
 use survival::door;
 use survival::senses::Mind;
 
@@ -23,6 +24,8 @@ const GUIDE_FASTEST: f64 = 500.0;
 const LOOK_COST: f64 = 60.0; // of two doors in reach the one looked at goes first: game units for a quarter turn away from it
 const TOLD: f64 = 500.0; // the screen tells of blows on a door this near
 const BURST: f64 = 260.0; // when a door breaks, those who hunt somebody this near it
+const SLIP_PACE: f64 = 190.0; // game units a second out of the doorway,
+const SLIP_OUT: f64 = 34.0; // so far from the middle of the wall
 const BURST_HUNT: f64 = 30.0; // still know for so many seconds where the player is
 
 // A door being barred: which, where the player stood when it began, and for how long.
@@ -32,6 +35,16 @@ pub struct Barring {
     pub x: f64,
     pub y: f64,
     pub done: f64,
+}
+
+// The player stands in the doorway and wants it shut: a step to (x, y) first, then it is, and barred if `bar`.
+#[derive(Clone, Copy)]
+pub struct Slip {
+    pub at: DoorAt,
+    pub x: f64,
+    pub y: f64,
+    pub left: f64, // seconds it may take
+    pub bar: bool,
 }
 
 // What E would do to a door.
@@ -79,14 +92,14 @@ impl Survival {
                         let b = hole(&h.cuts[d.cut]);
                         let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
                         let whole = ((ma - a) * (ma - a) + (mf - f) * (mf - f)).sqrt();
-                        if d.hp <= 0.0 || whole > door::REACH || pz + HEAD < b.z0 || pz > b.z0 + HEAD || b.has(a, f) {
+                        if d.hp <= 0.0 || whole > door::REACH || pz + HEAD < b.z0 || pz > b.z0 + HEAD || (!d.open && b.has(a, f)) {
                             continue;
                         }
                         let (qa, qf) = (a.max(b.a0).min(b.a1), f.max(b.f0).min(b.f1));
                         let gap = ((qa - a) * (qa - a) + (qf - f) * (qf - f)).sqrt();
                         let q = to_world(&h.spec, qa, qf);
                         let m = to_world(&h.spec, ma, mf);
-                        let to_near = self.facing(q.0 - px, q.1 - py, gap.max(1.0));
+                        let to_near = if gap < 1.0 { 1.0 } else { self.facing(q.0 - px, q.1 - py, gap) }; // in the doorway: whichever way
                         let to_mid = self.facing(m.0 - px, m.1 - py, whole.max(1.0));
                         let s = match crate::survive_loot::score_of(gap, to_near.max(to_mid)) {
                             Some(s) => s,
@@ -206,6 +219,9 @@ impl Survival {
     // E on a door.
     pub fn use_door(&mut self, world: &mut World, u: DoorUse) {
         if u.occupied {
+            if u.own {
+                self.begin_slip(world, u.at, false);
+            }
             return;
         }
         let (x, y, z) = world.door_place(u.at);
@@ -218,6 +234,58 @@ impl Survival {
         self.event(EventKind::Door, x, y, z, if u.open { 0.0 } else { 1.0 });
     }
 
+    // Out of the doorway: into the house from an outer door if it is to be barred, else to the side one looks at.
+    fn begin_slip(&mut self, world: &World, at: DoorAt, bar: bool) {
+        let h = &world.slots[at.slot].open[at.house];
+        let cut = &h.cuts[h.doors[at.n].cut];
+        let b = hole(cut);
+        let (ma, mf) = ((b.a0 + b.a1) * 0.5, (b.f0 + b.f1) * 0.5);
+        let (a, f) = to_local(&h.spec, self.player.x, self.player.y);
+        let (gx, gy) = (self.player.x - (sin(self.gaze) as f64) * 10.0, self.player.y - (cos(self.gaze) as f64) * 10.0);
+        let (ga, gf) = to_local(&h.spec, gx, gy);
+        let outer = cut.side >= 0;
+        let into = if cut.along_i { (h.f0 + h.f1) * 0.5 - mf } else { (h.a0 + h.a1) * 0.5 - ma };
+        let looks = if cut.along_i { gf - f } else { ga - a };
+        let way = if if outer && bar { into > 0.0 } else { looks > 0.0 } { SLIP_OUT } else { -SLIP_OUT };
+        let free = |lo: f64, hi: f64, v: f64| v.max(lo + 8.0).min(hi - 8.0);
+        let (x, y) = if cut.along_i { to_world(&h.spec, free(b.a0, b.a1, a), mf + way) } else { to_world(&h.spec, ma + way, free(b.f0, b.f1, f)) };
+        self.slip = Some(Slip { at: at, x: x, y: y, left: 0.6, bar: bar });
+    }
+
+    // The step, and at its end the door.
+    pub fn slip_step(&mut self, world: &mut World, ch: &mut Character, dt: f64) {
+        let mut s = match self.slip {
+            Some(s) => s,
+            None => return,
+        };
+        let (dx, dy) = (s.x - ch.x, s.y - ch.y);
+        let d = (dx * dx + dy * dy).sqrt();
+        let step = (SLIP_PACE * dt).min(d);
+        if d > 0.01 {
+            ch.x += dx / d * step;
+            ch.y += dy / d * step;
+            world.push_houses(&mut ch.x, &mut ch.y, BODY, ch.z);
+        }
+        self.guide_from = (ch.x, ch.y);
+        self.player.x = ch.x;
+        self.player.y = ch.y;
+        s.left -= dt;
+        self.slip = Some(s);
+        if d - step > 2.0 && s.left > 0.0 {
+            return;
+        }
+        self.slip = None;
+        if self.occupied(world, s.at) {
+            return;
+        }
+        let (x, y, z) = world.door_place(s.at);
+        world.set_door(s.at, false);
+        self.event(EventKind::Door, x, y, z, 0.0);
+        if s.bar && !world.door_barred(s.at) {
+            self.barring = Some(Barring { at: s.at, x: ch.x, y: ch.y, done: 0.0 });
+        }
+    }
+
     // B at a shut door, and the seconds after it: barring takes a while of standing still, and a blow or a step ends it.
     pub fn bar_step(&mut self, world: &mut World, pressed: bool, dt: f64) {
         self.door_told = (self.door_told - dt).max(0.0);
@@ -227,9 +295,21 @@ impl Survival {
             _ => None,
         };
         let (px, py) = (self.player.x, self.player.y);
+        let here = match self.barring {
+            Some(b) if !struck && !self.ui_open() && self.loot.search.is_none() && self.player.indoors && (px - b.x).abs() + (py - b.y).abs() < 6.0 => {
+                let d = &world.slots[b.at.slot].open[b.at.house].doors[b.at.n];
+                if d.open || d.hp <= 0.0 { None } else { Some(b.at) }
+            }
+            Some(_) => None,
+            None => here,
+        };
         // an open one is shut first, by the same key
         if pressed && self.bar_prompt() && !self.ui_open() && self.loot.search.is_none() {
             if let Some(u) = self.door {
+                if u.open && u.own {
+                    self.begin_slip(world, u.at, true);
+                    return;
+                }
                 if u.open {
                     self.use_door(world, u);
                     self.barring = Some(Barring { at: u.at, x: px, y: py, done: 0.0 });
@@ -273,7 +353,7 @@ impl Survival {
     // Would B bar the door in front of the player?
     pub fn bar_prompt(&self) -> bool {
         match &self.door {
-            Some(u) => (u.bare || u.worn) && !u.occupied && self.player.indoors && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
+            Some(u) => (u.bare || u.worn) && (!u.occupied || u.own) && (self.player.indoors || u.own) && self.barring.is_none() && self.loot.container.is_none() && !self.dead && self.player.on_foot,
             None => false,
         }
     }

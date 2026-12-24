@@ -172,7 +172,7 @@ fn shoving(c: &mut Check) {
 }
 
 // A house that looks empty is not: somebody waits out of sight, then stirs and comes. Once for each house.
-fn haunted(c: &mut Check) {
+fn haunted(c: &mut Check, lies: bool) {
     let mut g = new_game();
     for _n in 0..240 {
         frame(&mut g, &input(0, 0));
@@ -206,6 +206,10 @@ fn haunted(c: &mut Check) {
     survival_mut(&mut g).director.wait = 1.0e9;
     survival_mut(&mut g).drops.wait = 1.0e9;
     let mut at = 0;
+    survival_mut(&mut g).haunt.chance = if lies { 1.0 } else { 0.0 };
+    let mut lay = false;
+    let mut rose = 0;
+    let mut went = 0;
     let mut stirred = 0;
     let mut hidden = true;
     let mut came = false;
@@ -229,9 +233,37 @@ fn haunted(c: &mut Check) {
         if seen(&g, EventKind::Stirs) > 0 {
             stirred = n;
         }
+        if seen(&g, EventKind::Rises) > 0 {
+            rose = n;
+            stirred = n;
+        }
+        if lies && at > 0 && n == at + 240 {
+            // it lies still; the player goes and stands by it
+            let who = survival(&g).haunt.who;
+            let body = survival(&g).foes.list.iter().find(|z| Some(z.id) == who).map(|z| (z.x, z.y, z.z, z.knock));
+            if let Some((x, y, z, knock)) = body {
+                lay = knock > 1000.0;
+                for k in 0..16 {
+                    let a = k as f32 * 0.3927;
+                    let (qx, qy) = (x + 70.0 * fang::math::cos(a) as f64, y + 70.0 * fang::math::sin(a) as f64);
+                    let mut scratch = Vec::new();
+                    let clear = g.world.sight_blocked([qx, qy, z + 45.0], [x, y, z + 20.0], &mut scratch).is_none();
+                    if went == 0 && clear && g.world.indoors(qx, qy, z + 30.0) {
+                        g.ch.place(qx, qy, 0.0);
+                        g.ch.z = z;
+                        went = n;
+                    }
+                }
+            }
+        }
         for z in &survival(&g).foes.list {
             came = came || (stirred > 0 && z.alive() && (z.x - g.ch.x).abs() < 60.0 && (z.y - g.ch.y).abs() < 60.0 && (z.z - g.ch.z).abs() < 30.0);
         }
+    }
+    if lies {
+        println!("      one that plays dead: lay {}, stood by after {:.1} s, up after {:.1} s, came {}", lay, went as f32 / 60.0, rose as f32 / 60.0, came);
+        c.line(lay && went > 0 && rose > went && rose < went + 240 && came, "a body in a house gets up when the player has been near it");
+        return;
     }
     println!("      indoors {}, somebody after {:.1} s, stirs after {:.1} s, came {}", survival(&g).player.indoors, at as f32 / 60.0, stirred as f32 / 60.0, came);
     c.line(survival(&g).haunt.count == 1 && at > 0 && at < 360 && hidden, "somebody is in a house that looked empty, out of sight");
@@ -355,7 +387,8 @@ pub fn run(c: &mut Check) {
     c.line(loot::left_over(true, 99) == Some(item::MEDKIT) && loot::in_pocket(39) == Some(item::CHOCOLATE) && loot::in_pocket(40).is_none(), "the ends of the tables");
 
     supplies(c);
-    haunted(c);
+    haunted(c, false);
+    haunted(c, true);
     smashing(c, false);
     smashing(c, true);
     shoving(c);

@@ -26,7 +26,7 @@ use crate::survive_crate::Drops;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
-use crate::survive_doors::{Barring, DoorUse};
+use crate::survive_doors::{Barring, DoorUse, Slip};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -40,6 +40,7 @@ pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one count
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
 const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+const HEARD_TOLD: f64 = 1.6; // seconds
 const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
 const SIREN_HEARD: f64 = 2600.0;
 const WIND_EVERY: u32 = 3;
@@ -72,6 +73,7 @@ pub enum EventKind {
     HordeBroken,  // and most of them are down
     SecondWind,   // for `amount` kills one soon after the other
     Creak,        // somebody shifts his feet in the house
+    Rises,        // what lay there like a dead one gets up
     Siren,        // one wail of the police car's
     Reward,       // a crate for `amount` kills one soon after the other
     Shove,        // `amount` zombies pushed back
@@ -202,6 +204,7 @@ pub struct Survival {
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
     pub barring: Option<Barring>, // the one being barred
+    pub slip: Option<Slip>,       // the step out of the doorway before it is shut
     pub gaze: f32, // which way the camera looks
     pub torch: bool, // Q: it shines by night, and is seen
     pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
@@ -218,6 +221,8 @@ pub struct Survival {
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched
     pub note_left: f64,  // and seconds the screen still shows it
+    pub heard: f64,      // how far off the player was just heard, game units,
+    heard_left: f64,     // and for how long that is told
     pub police: bool,    // the player drives a police car,
     pub siren: bool,     // and its siren is on,
     siren_t: f64,        // seconds until it wails again
@@ -265,6 +270,7 @@ impl Survival {
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             barring: None,
+            slip: None,
             gaze: 0.0,
             torch: true,
             door_left: 1.0,
@@ -281,6 +287,8 @@ impl Survival {
             note: 0,
             drawers: 0,
             note_left: 0.0,
+            heard: 0.0,
+            heard_left: 0.0,
             police: false,
             siren: false,
             siren_t: 0.0,
@@ -364,6 +372,7 @@ impl Survival {
         self.player.moving = on_foot && ch.speed > 1.0;
         if on_foot && !self.dead {
             self.door_guide(world, ch, dt);
+            self.slip_step(world, ch, dt);
             self.player.x = ch.x;
             self.player.y = ch.y;
         }
@@ -426,6 +435,10 @@ impl Survival {
             self.crate_step(&s, world);
             self.haunt_step(&s, world);
             self.streak_step(dt, world);
+            self.heard_left -= dt;
+            if self.heard_left <= 0.0 {
+                self.heard = 0.0;
+            }
             self.beset = on_foot && self.crowded(world);
             self.note_step(world, dt);
             self.crate_solid(ch);
@@ -476,6 +489,16 @@ impl Survival {
                     }
                 }
             }
+        }
+    }
+
+    // A noise the player makes. The loudest of the last seconds is told on the screen.
+    pub fn loud(&mut self, radius: f64) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.foes.noise(x, y, z, radius);
+        if radius >= self.heard || self.heard_left <= 0.0 {
+            self.heard = radius;
+            self.heard_left = HEARD_TOLD;
         }
     }
 

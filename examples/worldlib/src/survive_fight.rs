@@ -356,8 +356,8 @@ impl Survival {
     // The trigger pull: the noise, then each pellet, all off the same hand by the same error (attack-rules.js shotAngles).
     fn shoot(&mut self, s: &Step, world: &mut World, ch: &Character, w: u8, cone: f64) {
         let def = weapon::def(w);
-        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-        self.foes.noise(px, py, pz, NOISE_SHOT * def.noise);
+        let (px, py) = (self.player.x, self.player.y);
+        self.loud(NOISE_SHOT * def.noise);
         let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
@@ -454,7 +454,7 @@ impl Survival {
     fn strike(&mut self, world: &mut World, yaw: f32, w: u8) {
         let def = weapon::def(w);
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-        self.foes.noise(px, py, pz, NOISE_MELEE);
+        self.loud(NOISE_MELEE);
         let fx = -(sin(yaw) as f64);
         let fy = -(cos(yaw) as f64);
         let mut best: Option<usize> = None;

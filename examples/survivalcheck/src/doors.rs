@@ -317,6 +317,29 @@ fn check_bars(c: &mut Check, g: &mut Game, spec: &HouseSpec) {
     println!("      a barred door struck for 5 and nailed up again, four times: {:?}", held);
     let whole = door::HP + door::BARS;
     c.line(worn && held == [whole - 1.0, whole - 2.0, whole - 3.0, whole - 8.0], "B nails a struck door up again, three times");
+    // from the doorway itself, looking out and looking in
+    let mut good = 0;
+    for (n, key) in [(0, KEY_B), (1, KEY_B), (0, KEY_E), (1, KEY_E)] {
+        g.world.reset_doors();
+        g.world.set_door(at, true);
+        stand(g, spec, -5.0);
+        if n == 1 {
+            let yaw = g.ch.yaw + 3.14159;
+            g.boom = Boom::new(yaw);
+            g.ch.yaw = yaw;
+        }
+        quiet(g, 0, 30);
+        quiet(g, key, 1);
+        quiet(g, 0, 150);
+        let d = house(g, at).doors[at.n];
+        let inside = before(g, spec) < -20.0;
+        if !d.open && (key == KEY_E || (d.barred && inside)) {
+            good += 1;
+        } else {
+            println!("      from the doorway, way {} key {}: open {} barred {} at {:.0}", n, key == KEY_B, d.open, d.barred, before(g, spec));
+        }
+    }
+    c.line(good == 4, "E and B in the doorway step out of it first");
     g.world.reset_doors();
 }
 

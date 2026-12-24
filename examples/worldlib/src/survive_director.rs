@@ -15,7 +15,7 @@ use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
 use survival::bag::Stack;
 use survival::item;
-use survival::senses::Mind;
+use survival::senses::{self, Mind};
 use survival::weapon;
 
 use crate::survive::{EventKind, Step, Survival};
@@ -56,13 +56,12 @@ const HORDE_SPREAD: f64 = 350.0; // or up to this much farther
 const HORDE_SIZE: usize = 10; // and two more for every night and every horde before,
 const HORDE_MOST: usize = 20; // up to this
 const HORDE_LEAST: usize = 6; // fewer than that are a band
-const HORDE_HUNT: f64 = 60.0; // seconds they know where the player is
+const HUNT_SPARE: f64 = 2.0; // whom the director sends knows where the player is for as long as the way takes, and so many seconds more,
+const HUNT_MOST: f64 = 26.0; // but no longer than that
 const BROKEN_HEALTH: f64 = 25.0; // for breaking one
-const HORDE_HUNT_INDOORS: f64 = 20.0;
 const PACK_AFTER: f64 = 2200.0;
 const BRUTE_EVERY: u32 = 3; // bands
-const BRUTE_HUNT: f64 = 90.0; // seconds
-const BRUTE_HUNT_INDOORS: f64 = 35.0;
+const BRUTE_HUNT: f64 = 6.0; // seconds more than the others
 const BRUTE_DROPS: [(item::ItemId, item::ItemId, u16); 3] = [(item::SHOTGUN, item::SHELLS, 12), (item::SMG, item::AMMO_9, 60), (item::GARAND, item::AMMO_308, 24)];
 const HORDE_EVERY: u32 = 4; // the last of so many bands, by day
 const HORDE_NIGHT_WAIT: f64 = 0.35; // times the wait, until the one of the night
@@ -101,6 +100,11 @@ impl Director {
     pub fn new(seed: u32) -> Director {
         Director { on: true, calm: 0.0, wait: FIRST_WAIT, bands: 0, coming: 0, came: 0, at: (0.0, 0.0), angle: 0.0, since: 0.0, turned: 0.0, pause: 0.0, rng: Rng::new(seed | 1), dark: 0.0, opened: false, called: false, brute: false, brutes: Vec::new(), fallen_brutes: 0, horde: false, hordes: 0, horde_night: 0, small: 0, members: Vec::new(), size: 0, felled: 0 }
     }
+}
+
+// Seconds one that is so fast needs for `far` game units, and a little more.
+fn way_there(far: f64, speed: f64) -> f64 {
+    (far / speed.max(1.0) + HUNT_SPARE).max(senses::HUNT_MEMORY).min(HUNT_MOST)
 }
 
 impl Survival {
@@ -215,7 +219,7 @@ impl Survival {
             let id = self.foes.spawn(foe::WALKER, x, y, z, yaw, Mind::Hunt, false);
             for q in self.foes.list.iter_mut() {
                 if q.id == id {
-                    q.hunt = HORDE_HUNT;
+                    q.hunt = way_there(far, q.speed);
                 }
             }
             self.director.at = (x, y);
@@ -366,22 +370,17 @@ impl Survival {
             let z = world.footing(x, y);
             let yaw = atan2((x - self.player.x) as f32, (y - self.player.y) as f32); // facing the player
             let id = self.foes.spawn(kind, x, y, z, yaw, Mind::Hunt, false);
+            for q in self.foes.list.iter_mut() {
+                if q.id == id {
+                    q.hunt = way_there(far, q.speed) + if big { BRUTE_HUNT } else { 0.0 };
+                }
+            }
             if self.director.horde {
                 self.director.members.push(id);
-                for q in self.foes.list.iter_mut() {
-                    if q.id == id {
-                        q.hunt = if self.player.indoors { HORDE_HUNT_INDOORS } else { HORDE_HUNT };
-                    }
-                }
             }
             if big {
                 self.director.brute = false;
                 self.director.brutes.push(id);
-                for q in self.foes.list.iter_mut() {
-                    if q.id == id {
-                        q.hunt = if self.player.indoors { BRUTE_HUNT_INDOORS } else { BRUTE_HUNT };
-                    }
-                }
                 self.event(EventKind::Brute, x, y, z, 1.0);
             }
             self.director.at = (x, y);

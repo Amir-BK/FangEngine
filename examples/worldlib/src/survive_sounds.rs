@@ -137,6 +137,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::CrateLanded => "crate landed",
         EventKind::Smash => "smash",
         EventKind::Shove => "shove",
+        EventKind::Rises => "rises",
         EventKind::Siren => "siren",
         EventKind::Reward => "reward",
         EventKind::Horde => "horde",
@@ -415,6 +416,9 @@ impl Once {
             }
             EventKind::Brute => {
                 self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
+            }
+            EventKind::Rises => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + 20.0), 16.0, 1.0);
             }
             EventKind::Siren => {
                 self.ring(game, "siren", "wail", chest, 14.0, 0.8);

@@ -421,6 +421,15 @@ impl Daylight {
             let goal = if s.player.indoors { 1.0 } else { 0.0 };
             self.inside += (goal - self.inside) * TORCH_EASE;
             let lamps = lamps.max(if self.inside < 0.02 { 0.0 } else { self.inside * TORCH_BY_DAY });
+            // something is near, and the torch knows
+            let uneasy = s.unease() as f32;
+            let lamps = if uneasy > 0.0 {
+                let t = s.seconds as f32;
+                let dips = sin(t * 31.0) * sin(t * 17.3) + 0.6 * sin(t * 47.0) * sin(t * 5.1);
+                if dips > 0.75 - 0.8 * uneasy { lamps * (1.0 - 0.9 * uneasy.max(0.5)) } else { lamps }
+            } else {
+                lamps
+            };
             if s.torch && !s.dead && s.player.on_foot && lamps > 0.0 {
                 let at = Vec3::new(((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + TORCH_UP, ((game.ch.y - game.oy) * 0.01) as f32);
                 let from = at + forward * TORCH_AHEAD;
@@ -433,7 +442,7 @@ impl Daylight {
         if let Some(s) = &game.survival {
             // what stands between the camera and the player, or the car, is seen through
             if s.player.on_foot && !s.dead {
-                let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, THROUGH];
+                let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, if !s.player.indoors { THROUGH } else if s.player.aiming { 0.15 } else { 0.1 }];
                 for i in 0..4 {
                     self.block[44 + i] = who[i];
                 }

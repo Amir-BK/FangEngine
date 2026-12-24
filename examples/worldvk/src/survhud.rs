@@ -231,6 +231,8 @@ fn from_where(yaw: f32, dx: f64, dy: f64, horde: bool) -> &'static str {
     }
 }
 
+const ANOTHER: &str = "Another survivor. Night is close";
+
 impl SurvHud {
     pub fn new() -> SurvHud {
         SurvHud {
@@ -302,7 +304,7 @@ impl SurvHud {
             let later = s.clock.hour > 18.5;
             *self = fresh;
             if later {
-                self.say("Another survivor. Night is close");
+                self.say(ANOTHER);
                 self.message_left *= 1.6;
             }
         }
@@ -340,7 +342,9 @@ impl SurvHud {
             } else if e.kind == EventKind::Headshot {
                 self.head = true;
             } else if e.kind == EventKind::NightWarning {
-                self.say("It is getting dark");
+                if self.message_left <= 0.0 || self.message != ANOTHER {
+                    self.say("It is getting dark");
+                }
             } else if e.kind == EventKind::NightFalls {
                 self.say("Night");
             } else if e.kind == EventKind::Dawn {
@@ -364,6 +368,8 @@ impl SurvHud {
                 self.message_left *= 1.6;
             } else if e.kind == EventKind::SecondWind {
                 self.say("Second wind");
+            } else if e.kind == EventKind::Rises {
+                self.say("It was not dead");
             } else if e.kind == EventKind::Reward {
                 self.say(if e.amount < 20.0 { "Ten in a row. A crate for you" } else { "What a run. A crate for you" });
                 self.message_left *= 1.6;

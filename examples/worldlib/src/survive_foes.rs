@@ -1133,7 +1133,7 @@ impl Survival {
         // the player's own steps
         self.foes.step_t -= dt;
         if p.moving && p.on_foot && !self.dead && self.foes.step_t <= 0.0 {
-            self.foes.noise(p.x, p.y, p.z, senses::footstep_radius(p.sneaking, p.sprinting));
+            self.loud(senses::footstep_radius(p.sneaking, p.sprinting));
             self.foes.step_t = senses::STEP_EVERY;
         }
         self.foes_bury(dt);
@@ -1627,8 +1627,8 @@ impl Survival {
         }
         // ---- mind
         // (dawn ends the pack: what it knew for ever it now forgets like anyone)
-        if !z.pack {
-            z.hunt = z.hunt.min(senses::HUNT_MEMORY);
+        if !z.pack && z.hunt > LONGEST_HUNT {
+            z.hunt = senses::HUNT_MEMORY;
         }
         if z.pack && prey.alive && z.mind != Mind::Chase {
             z.mind = Mind::Hunt;
@@ -2071,6 +2071,7 @@ impl Survival {
 }
 
 const BRUTE_REELS: f64 = 0.3; // of the time another would
+const LONGEST_HUNT: f64 = 120.0; // seconds: whom the director sends knows for so long at most
 const DOOR_BACK: f64 = 17.0; // game units
 const DOOR_EASE: f64 = 50.0; // units a second
 

@@ -97,8 +97,10 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
             let front = s.door.map(|u| u.front).unwrap_or(false);
-            if p == "Doorway blocked" {
-                word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.own).unwrap_or(false) { "step out of the doorway to shut it" } else { "somebody stands in the doorway" }, GREY, 1.0);
+            if p == "Doorway blocked" && s.door.map(|u| u.own).unwrap_or(false) {
+                prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
+            } else if p == "Doorway blocked" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
             } else {
                 prompt(gpu, base, l.u, "E", &if front { p.replace(" door", " front door") } else { p });
             }
@@ -515,13 +517,42 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
 
 // Where the supply crate is, as long as nobody has opened it.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
-    let c = match &s.drops.lying {
-        Some(c) if !c.open && !s.dead => c,
-        _ => return,
-    };
+    if s.dead {
+        return;
+    }
+    let mut line = String::new();
+    if let Some(c) = &s.drops.lying {
+        if !c.open {
+            line = way_to(game, s, "supply crate", c.x, c.y);
+        }
+    }
+    // on foot in the street: the nearest car, until one stands beside it
+    if s.player.on_foot && !s.player.indoors {
+        if let Some(cars) = &game.cars {
+            if let Some((x, y)) = cars.nearest(s.player.x, s.player.y) {
+                let d = ((x - s.player.x) * (x - s.player.x) + (y - s.player.y) * (y - s.player.y)).sqrt();
+                if d > CAR_BESIDE && d < CAR_FAR {
+                    if !line.is_empty() {
+                        line.push_str(",  ");
+                    }
+                    line.push_str(&way_to(game, s, "car", x, y));
+                }
+            }
+        }
+    }
+    if !line.is_empty() {
+        word(gpu, l, l.w / 2, (22.0 * l.u) as i32 + 24 * l.text, &line, WHITE, 0.9);
+    }
+}
+
+const CAR_BESIDE: f64 = 230.0; // game units: a car nearer than that needs no pointing out,
+const CAR_FAR: f64 = 4000.0; // one farther than that is no help
+
+// "what N m to the left".
+fn way_to(game: &Game, s: &Survival, what: &str, x: f64, y: f64) -> String {
     let yaw = game.cam.yaw;
-    let dx = c.x - s.player.x;
-    let dy = c.y - s.player.y;
+    let dx = x - s.player.x;
+    let dy = y - s.player.y;
     let ahead = -(dx * (sin(yaw) as f64) + dy * (cos(yaw) as f64));
     let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
     let right = side > 0.0;
@@ -535,7 +566,7 @@ fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
         "ahead"
     };
     let far = ((dx * dx + dy * dy).sqrt() * 0.03).round() as i64;
-    word(gpu, l, l.w / 2, (22.0 * l.u) as i32 + 24 * l.text, &format!("supply crate {} m {}", far, way), WHITE, 0.9);
+    format!("{} {} m {}", what, far, way)
 }
 
 fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
@@ -593,6 +624,12 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     }
     if s.torch && (survival::night::is_night(s.clock.hour) || s.player.indoors) {
         gpu.hud_label(x, over, l.text, GREY, 0.9, "torch on");
+        over -= row_high(l);
+    }
+    if s.heard > 0.0 {
+        // how far off that was heard
+        let far = (s.heard * 0.03 + 0.5) as i32;
+        gpu.hud_label(x, over, l.text, if far >= 25 { RED } else { GREY }, 0.9, &format!("heard {} m away", far));
     }
 }
 

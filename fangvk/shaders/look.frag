@@ -161,8 +161,23 @@ void main() {
     bool shines = mat >= LIT; // nothing glows yet: the light of the night is docs/design/round3.md part 4
     mat = shines ? mat - LIT : mat;
 #if defined(LK_TIME) && !defined(ROAD)
+    // a head right before the camera, and indoors (who.w 0.1, with the aim 0.15) one's own back while one aims
+    if (day.who.w > 0.0 && day.who.w < 0.5 && mat >= SKIN && mat <= SHEEN) {
+        vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
+        float far = length(q);
+        float t = dot(v_rel, q) / max(far, 1.0e-3);
+        float gone = 0.85 * (1.0 - smoothstep(0.45, 0.6, t / max(far, 1.0e-3)));
+        if (day.who.w > 0.12 && day.who.w < 0.2 && length(v_rel.xz - q.xz) < 0.24) {
+            gone = 0.6;
+        }
+        ivec2 d = ivec2(gl_FragCoord.xy) & 3;
+        int b = ((d.x ^ d.y) & 1) * 8 + (d.y & 1) * 4 + (((d.x ^ d.y) >> 1) & 1) * 2 + ((d.y >> 1) & 1);
+        if (gone * 16.0 > float(b) + 0.5) {
+            discard;
+        }
+    }
     // a post, a cupboard or a roof between the camera and the player is a sieve there; people and the ground are not
-    if (day.who.w > 0.0 && !(mat >= SKIN && mat <= SHEEN) && mat != GROUND && mat != ASPHALT && mat < STREET) {
+    if (day.who.w > 0.2 && !(mat >= SKIN && mat <= SHEEN) && mat != GROUND && mat != ASPHALT && mat < STREET) {
         vec3 q = day.who.xyz - pc.cam_fog_end.xyz;
         float far = length(q);
         float t = dot(v_rel, q) / max(far, 1.0e-3);

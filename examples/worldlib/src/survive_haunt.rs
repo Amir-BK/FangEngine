@@ -10,6 +10,7 @@ use survival::senses::{self, Mind};
 
 use crate::housewalk::{self, HouseWalk};
 use crate::survive::{EventKind, Step, Survival};
+use crate::survive_foes::Zombie;
 use crate::world::World;
 
 const SETTLED: f64 = 3.0; // seconds in a house after which it is looked at
@@ -18,7 +19,15 @@ const STIRS: f64 = 9.0; // seconds until it comes,
 const STIRS_SPREAD: f64 = 14.0; // or up to so many more
 const CREAKS: [f64; 4] = [8.0, 7.4, 3.2, 2.7]; // seconds before that it is heard to shift its feet
 const PATIENCE: f64 = 60.0; // seconds it goes on looking for the player
+const LIES: f32 = 0.5; // so many of them lie there like a dead one, and get up when the player has come near and turns away
+const LIES_LONGER: f64 = 22.0; // seconds more until such a one comes by itself
+const LIES_NEAR: f64 = 105.0; // the player this near has seen it;
+const LIES_TOUCH: f64 = 42.0; // this near it wakes at once,
+const LIES_STAYS: f64 = 2.6; // and after so many seconds in any case
 const NEAREST: f64 = 170.0; // it is no nearer than this, on the same storey
+const LYING: f64 = 1.0e6;
+const UNEASY: f64 = 3.5; // seconds before it comes the torch begins to flicker,
+const BRUTE_UNEASY: f64 = 700.0; // and with a brute this near
 const TRIES: usize = 8; // places looked at in a step
 const GIVE_UP: u32 = 60; // steps after which the house is left empty
 
@@ -30,13 +39,17 @@ pub struct Haunt {
     pub who: Option<u32>,  // the one that waits
     wait: f64,             // until it stirs; below zero: since
     stirred: bool,
+    pub chance: f32, // of one that plays dead
+    pub lies: bool, // it plays dead,
+    close: f64,     // the player has been near it for so long,
+    nearest: f64,   // and as near as this
     pub count: u32,
     rng: Rng,
 }
 
 impl Haunt {
     pub fn new(seed: u32) -> Haunt {
-        Haunt { house: None, seconds: 0.0, seen: Vec::new(), looking: 0, who: None, wait: 0.0, stirred: false, count: 0, rng: Rng::new(seed | 1) }
+        Haunt { house: None, seconds: 0.0, seen: Vec::new(), looking: 0, who: None, wait: 0.0, stirred: false, chance: LIES, lies: false, close: 0.0, nearest: 1.0e9, count: 0, rng: Rng::new(seed | 1) }
     }
 }
 
@@ -64,7 +77,7 @@ impl Survival {
         if !self.director.on || self.dead {
             return;
         }
-        self.haunt_stirs(s);
+        self.haunt_stirs(s, world);
         let at = if self.player.on_foot && self.player.indoors { house_of(world, self.player.x, self.player.y, self.player.z) } else { None };
         let (slot, k) = match at {
             Some(at) => at,
@@ -105,7 +118,7 @@ impl Survival {
     }
 
     // It has waited long enough: something falls over, and it comes.
-    fn haunt_stirs(&mut self, s: &Step) {
+    fn haunt_stirs(&mut self, s: &Step, world: &World) {
         let id = match self.haunt.who {
             Some(id) => id,
             None => return,
@@ -120,6 +133,21 @@ impl Survival {
             let mut z = self.foes.list[i];
             if z.id != id || !z.alive() {
                 continue;
+            }
+            if self.haunt.lies {
+                if self.lies_still(s, world, &z) {
+                    z.knock = LYING;
+                    self.foes.list[i] = z;
+                    return;
+                }
+                self.haunt.lies = false;
+                self.haunt.stirred = self.haunt.wait > 0.0;
+                self.haunt.wait = self.haunt.wait.min(0.0);
+                z.knock = foe::GET_UP_SECONDS + s.dt;
+                self.foes.list[i] = z;
+                if self.haunt.stirred {
+                    self.event(EventKind::Rises, z.x, z.y, z.z, 0.0);
+                }
             }
             if self.haunt.wait > 0.0 && (z.mind == Mind::Chase || z.mind == Mind::Hunt) {
                 self.haunt.who = None; // it has noticed the player by itself
@@ -149,6 +177,38 @@ impl Survival {
             return;
         }
         self.haunt.who = None;
+    }
+
+    // Does the one that plays dead go on lying there?
+    fn lies_still(&mut self, s: &Step, world: &World, z: &Zombie) -> bool {
+        if self.haunt.wait <= 0.0 || z.mind == Mind::Hunt || z.mind == Mind::Chase {
+            return false;
+        }
+        let (dx, dy) = (z.x - self.player.x, z.y - self.player.y);
+        let d = (dx * dx + dy * dy).sqrt();
+        let from = [self.player.x, self.player.y, self.player.z + 45.0];
+        let near = d < LIES_NEAR && (z.z - self.player.z).abs() < 40.0 && world.sight_blocked(from, [z.x, z.y, z.z + 20.0], &mut self.scratch).is_none();
+        if near {
+            self.haunt.close += s.dt;
+            self.haunt.nearest = self.haunt.nearest.min(d);
+        }
+        let leaves = self.haunt.close > 0.0 && d > self.haunt.nearest + 25.0;
+        !(leaves || self.haunt.close > LIES_STAYS || (near && d < LIES_TOUCH))
+    }
+
+    // How uneasy the torch is, 0 to 1: the one in the house is about to come, or a brute is near.
+    pub fn unease(&self) -> f64 {
+        let mut most = 0.0f64;
+        if self.haunt.who.is_some() && self.player.indoors && self.haunt.wait < UNEASY {
+            most = if self.haunt.wait > -2.0 { 1.0 } else { 0.0 };
+        }
+        for z in self.foes.list.iter() {
+            if z.kind == foe::BRUTE && z.alive() {
+                let d = ((z.x - self.player.x) * (z.x - self.player.x) + (z.y - self.player.y) * (z.y - self.player.y)).sqrt();
+                most = most.max((1.0 - d / BRUTE_UNEASY).max(0.0));
+            }
+        }
+        most
     }
 
     // Looks for a free spot out of sight in the house, any storey, and puts somebody there.
@@ -181,6 +241,17 @@ impl Survival {
             self.haunt.stirred = false;
             self.haunt.wait = STIRS + STIRS_SPREAD * (self.haunt.rng.next_f32() as f64);
             self.haunt.count += 1;
+            self.haunt.lies = self.haunt.rng.next_f32() < self.haunt.chance;
+            self.haunt.close = 0.0;
+            self.haunt.nearest = 1.0e9;
+            if self.haunt.lies {
+                self.haunt.wait += LIES_LONGER;
+                let last = self.foes.list.len() - 1;
+                if self.foes.list[last].id == id {
+                    self.topple(last, x + 20.0, y);
+                    self.foes.list[last].knock = LYING;
+                }
+            }
             return true;
         }
         false
