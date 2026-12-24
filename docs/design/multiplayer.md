@@ -90,8 +90,9 @@ Measured 2026-12-24 on the owner's PC. How to join and how it behaves is in [the
 - **A world's stamp instead of a version.** The client says a hash of the walls and heights at chosen places, and one whose world differs is refused. Nobody has to remember to count a number up.
 - **The game's frames are not the clock.** The game evens its frame times out, and their sum ran some percent ahead of the time. So a page sent its inputs too soon, they queued at the server, and the player's delay grew by up to a third of
   a second. `netplay/src/clock.rs` keeps the steps to the real time. The scripted players had not shown it, since they had no such frames; one of them has now.
+- **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
-- **Not tried:** a real line over the internet; `wss://` from the Windows exe (WinHTTP does the TLS, and no check has a certificate); more than two pages at once; any browser but Chrome.
+- **Not tried:** a real line over the internet; Caddy in between, and so `wss://` from a page or from the Windows exe (WinHTTP does the TLS, and no check has a certificate); more than two pages at once; any browser but Chrome.
 - **Left for later on purpose:** what the others wear follows from their name, since the messages carry no clothes; no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
 
 ## Plain Rattle
