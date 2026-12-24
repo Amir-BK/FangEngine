@@ -497,9 +497,13 @@ impl Survival {
                 (dx * ahead_x + dy * ahead_y) / l
             }
         };
-        let facing = toward(qx, qy).max(toward(t.x, t.y));
+        let mut facing = toward(qx, qy).max(toward(t.x, t.y));
+        let at_feet = t.key.what == ON_GROUND && d <= AT_FEET;
+        if at_feet {
+            facing = facing.max(FACING); // one need not turn round for what one stands on
+        }
         let mut s = score_of(d, facing)?;
-        if t.key.what == ON_GROUND && d <= AT_FEET {
+        if at_feet {
             s -= AT_FEET;
         }
         if s >= best {
@@ -633,6 +637,8 @@ impl Survival {
             }
             self.loot.container = Some(Container { title: title, items: items });
             self.loot.source = Some(t);
+            // the container's window shows the bag as well: one opened during the search goes into it, and closes with it
+            self.bag_open = false;
         }
     }
 

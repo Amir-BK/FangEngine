@@ -492,6 +492,69 @@ fn check_crash(r: &mut Report) {
     r.check("c0b", f.placed && !f.plane.crashed() && !f.aboard, "F after a crash puts a fresh plane on the apron", &format!("{} m from the parking spot", fx((off.0 * off.0 + off.1 * off.1).sqrt(), 2)));
 }
 
+// A helicopter that is flown into the hangar from the side, above the ground, crashes and drops; one that is stopped over a roof
+// comes down on the roof.
+fn check_wreck(r: &mut Report) {
+    for over in 0..2 {
+        let mut g = new_game(0);
+        g.select_aircraft(true);
+        g.update(&input(0));
+        let af = home(fl(&g));
+        let hg = af.hangar();
+        let hc = af.world(hg[0], hg[1]);
+        let ground = (g.world.footing(hc.0, hc.1) / GU) as f32;
+        let mut roof = 0.0f64;
+        let mut obs = Vec::new();
+        g.world.obstacles_near(hc.0, hc.1, 10.0, &mut obs);
+        for k in 0..obs.len() {
+            if obs[k].is_box() {
+                roof = roof.max((obs[k].top + obs[k].rise) / GU);
+            }
+        }
+        {
+            let f = fl_mut(&mut g);
+            let d = af.park_dir();
+            let (tx, tz) = (-(d.0 as f32), -(d.1 as f32));
+            let away = if over == 1 { 0.0 } else { 40.0 };
+            let (px, pz) = f.rebase_at(hc.0 - (tx as f64) * away * GU, hc.1 - (tz as f64) * away * GU);
+            f.plane.pos = Vec3::new(px, if over == 1 { roof as f32 + 12.0 } else { ground + 5.0 }, pz);
+            f.plane.set_attitude(fang::math::atan2(tx, -tz), 0.0, 0.0);
+            f.plane.rpm = flightlib::helicopter::NOMINAL_RPM;
+            f.plane.vel = Vec3::new(tx, 0.0, tz) * if over == 1 { 0.0 } else { 20.0 };
+            f.board();
+            f.placed = true;
+            if over == 1 {
+                f.plane.crash_into(Crash::Obstacle);
+            }
+        }
+        let mut reason = "";
+        let mut up = 0.0f32;
+        let mut drop = 0.0f32;
+        let mut last = 0.0f32;
+        for _i in 0..900 {
+            g.update(&input(0));
+            let f = fl(&g);
+            let (x, y, z) = f.pos_game();
+            let low = ((z - g.world.footing(x, y)) / GU) as f32 - f.plane.wreck_height();
+            if f.plane.crashed() {
+                if reason == "" {
+                    reason = f.plane.crash_reason().name();
+                    up = low;
+                    last = low;
+                }
+                drop = drop.max(last - low);
+                last = low;
+            }
+        }
+        let words = format!("{}: from {} m to {} m above the ground, at most {} m in a frame", reason, fx(up, 1), fx(last, 2), fx(drop, 2));
+        if over == 1 {
+            r.check("c2b", reason == Crash::Obstacle.name() && last > 2.0 && (last - (roof as f32 - ground)).abs() < 1.0, "a wreck over a roof lies on the roof", &words);
+        } else {
+            r.check("c2a", reason == Crash::Obstacle.name() && up > 1.0 && last.abs() < 0.1 && drop < 1.0, "a helicopter that hits a building in the air drops to the ground", &words);
+        }
+    }
+}
+
 // The control tower: a level flight at its cab, from the runway's side and from 25 m up, is a crash by an obstacle there.
 fn check_tower(r: &mut Report) {
     let mut g = new_game(0);
@@ -537,6 +600,15 @@ fn check_tower(r: &mut Report) {
             break;
         }
     }
+    // the wreck does not stay up there
+    let mut resting = 0.0f32;
+    for _i in 0..600 {
+        g.update(&input(0));
+        let f = fl(&g);
+        let (x, y, z) = f.pos_game();
+        resting = ((z - g.world.footing(x, y)) / GU) as f32 - f.plane.wreck_height();
+    }
+    r.check("c1b", resting.abs() < 0.1, "and the wreck comes down to the ground", &format!("its lowest point is {} m above the ground", fx(resting, 2)));
     r.check("c1", reason == Crash::Obstacle.name() && far < 20.0 && up > 10.0, "flying into the control tower is a crash by an obstacle", &format!("{} {} m from its middle, {} m above the apron", reason, fx(far, 1), fx(up, 1)));
 }
 
@@ -1162,6 +1234,7 @@ fn main() {
         check_circuit(&mut r, k);
     }
     check_crash(&mut r);
+    check_wreck(&mut r);
     check_tower(&mut r);
     for k in 0..KEY_SEEDS {
         check_keys_taxi(&mut r, k);

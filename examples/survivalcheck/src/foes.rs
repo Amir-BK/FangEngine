@@ -984,6 +984,44 @@ fn check_ragdoll(c: &mut Check) {
     c.line(there, "and is searched where its body lies");
 }
 
+// The player who dies goes down and lies there; the next life stands.
+fn check_death(c: &mut Check) {
+    let mut g = quiet();
+    let (ux, uy) = lane(&mut g, 300.0);
+    let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
+    idle(&mut g, 2);
+    let stood = g.ch.fallen.is_none();
+    survival_mut(&mut g).hurt_player(1000.0, px + ux * 30.0, py + uy * 30.0, pz, false);
+    idle(&mut g, 1);
+    let mut whole = survival(&g).dead && g.ch.fallen.is_some();
+    // the picture of the first frame is the standing figure's
+    let mut leap = 100.0;
+    if let Some(d) = &g.ch.fallen {
+        leap = flat(d.x, d.y, px, py) + (d.z - pz - 32.0).abs();
+    }
+    for _i in 0..600 {
+        frame(&mut g, &input(0, 0));
+        if let Some(d) = &g.ch.fallen {
+            if d.awake {
+                let (joint, deep) = d.faults(&g.world);
+                whole = whole && joint < 0.2 && deep < 1.0;
+            }
+        }
+    }
+    let mut low = false;
+    let mut away = false;
+    if let Some(d) = &g.ch.fallen {
+        println!("      the player: hips {:.1} above the ground, {:.0} from where it stood", d.z - pz, flat(d.x, d.y, px, py));
+        low = d.z - pz < 14.0 && !d.awake && flat(d.x, d.y, px, py) < 90.0;
+        away = (d.x - px) * ux + (d.y - py) * uy < 5.0;
+    }
+    c.line(stood && whole && leap < 14.0, "the player who dies falls from where it stands, in one piece");
+    c.line(low && away, "away from the blow, and lies on the ground");
+    frame(&mut g, &input(KEY_RESTART, 0));
+    frame(&mut g, &input(0, 0));
+    c.line(!survival(&g).dead && g.ch.fallen.is_none(), "and stands again in the next life");
+}
+
 // Those far off are not statues: they stand about and stroll.
 fn check_far(c: &mut Check) {
     let mut g = quiet();
@@ -1136,6 +1174,7 @@ pub fn run(c: &mut Check) {
     check_population(c);
     check_car(c);
     check_ragdoll(c);
+    check_death(c);
     check_far(c);
 }
 

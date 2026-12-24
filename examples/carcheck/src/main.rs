@@ -18,6 +18,7 @@ use worldgen::terrain::{Cache, Ctx};
 use worldlib::cardrive::{self, blocked, step_free, step_tuned, world_point, CarState, Tune, HALF_LENGTH, HALF_WIDTH};
 use worldlib::carmodel::{car_parts, PICKUP, POLICE, SEDAN, STYLES};
 use worldlib::cars::{tune_of, Car, Cars};
+use worldlib::character::Boom;
 use worldlib::chunk::WATER_Y;
 use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
@@ -1138,6 +1139,55 @@ fn route(drive: u32, style: Option<u8>, rich: bool) {
     println!("{}", out);
 }
 
+// The camera of a figure beside a parked car, all the way round, level, from above and aiming, is never in the car.
+fn check_camera(rep: &mut Report) {
+    let mut g = new_game(false, false);
+    let mut spots = 0;
+    let mut inside = 0;
+    let mut near = 0;
+    let mut looks = 0;
+    let mut obs: Vec<Obstacle> = Vec::new();
+    if g.teleport_car() {
+        step(&mut g, 0);
+        g.world.obstacles_near(g.ch.x, g.ch.y, 200.0, &mut obs);
+        let mut car = Obstacle::new(KIND_BOX);
+        for o in obs.iter() {
+            if o.kind == KIND_CAR {
+                car = *o;
+            }
+        }
+        if car.kind == KIND_CAR {
+            for side in 0..4 {
+                let (u, v) = [(0.0, car.hv + 14.0), (0.0, -car.hv - 14.0), (car.hu + 14.0, 0.0), (-car.hu - 14.0, 0.0)][side];
+                spots += 1;
+                g.ch.x = car.x + car.ux * u - car.uy * v;
+                g.ch.y = car.y + car.uy * u + car.ux * v;
+                g.ch.z = g.world.footing(g.ch.x, g.ch.y);
+                for zoom in 0..2 {
+                    for tilt in 0..3 {
+                        let mut boom = Boom::new(0.0);
+                        boom.shoulder = true;
+                        boom.look(0.0, [0.0, 0.3, -0.35][tilt]);
+                        boom.zoom = zoom as f32;
+                        for k in 0..720 {
+                            boom.yaw = PI * (k as f32) / 180.0;
+                            let view = boom.update(&g.world, &g.ch, 0.0, zoom == 1, 1.0 / 60.0, false, &mut obs);
+                            looks += 1;
+                            if car.sphere_hit(view.x, view.y, view.alt, 9.0).is_some() {
+                                inside += 1;
+                            }
+                            if car.sphere_hit(view.x, view.y, view.alt, 60.0).is_some() {
+                                near += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rep.check("v.camera", spots == 4 && inside == 0 && near > 100, "the camera beside a parked car is never in it", &format!("{} of {} views in the car, {} near it", inside, looks, near));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut rich = false;
@@ -1171,6 +1221,9 @@ fn main() {
         }
         check_police(&mut rep);
         check_tunes(&mut rep, rich);
+    }
+    if !rich {
+        check_camera(&mut rep);
     }
     check_drive(&mut rep, rich);
     check_crashes(&mut rep, rich);
