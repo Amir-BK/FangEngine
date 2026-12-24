@@ -345,6 +345,9 @@ try {
       }
       await sleep(400);
     }
+    // (a picture of it, looking down)
+    await bob.evaluate('fang.input.move(0, 260)');
+    await sleep(700);
     const ground = await bob.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/ground.png`, Buffer.from(ground.data, 'base64'));
     await tap(bob, 'KeyE');
