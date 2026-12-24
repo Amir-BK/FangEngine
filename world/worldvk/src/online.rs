@@ -7,6 +7,7 @@ use fang::math::{tan, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::VERTEX_BYTES;
 use netplay::line::Line;
+use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
@@ -17,6 +18,8 @@ use crate::figures::Figures;
 use crate::screen;
 
 pub const FILE: &str = "fang-online.txt";
+pub const SERVERS_FILE: &str = "fang-servers.txt"; // beside it: an address a line, # for a comment
+pub const SERVERS_MOST: usize = 8;
 const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine
 pub const NAME_MOST: usize = 24; // bytes, as the server has them
 pub const WORD_MOST: usize = 32;
@@ -41,8 +44,11 @@ struct Known {
 #[derive(Clone)]
 pub struct Wishes {
     pub name: String,
-    pub server: String,
+    pub server: String, // the chosen one
     known: Vec<Known>,
+    given: String,       // FANG_SERVER, or nothing
+    listed: Vec<String>, // SERVERS_FILE's
+    added: Vec<String>,  // the player's own
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -65,21 +71,33 @@ fn bytes_of(hex: &str) -> Vec<u8> {
     out
 }
 
-// The file beside the settings'.
-fn beside(settings: &str) -> String {
+// A file beside the settings'.
+fn beside(settings: &str, file: &str) -> String {
     match settings.rfind(|c: char| c == '/' || c == '\\') {
-        Some(i) => format!("{}{}", &settings[..i + 1], FILE),
-        None => FILE.to_string(),
+        Some(i) => format!("{}{}", &settings[..i + 1], file),
+        None => file.to_string(),
     }
+}
+
+fn is_server(url: &str) -> bool {
+    url.len() <= SERVER_MOST && probe::is_address(url)
 }
 
 impl Wishes {
     pub fn new() -> Wishes {
-        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new() }
+        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new(), given: String::new(), listed: Vec::new(), added: Vec::new() }
     }
 
     pub fn load(&mut self, settings: &str) {
-        if let Ok(text) = std::fs::read_to_string(beside(settings)) {
+        if let Ok(text) = std::fs::read_to_string(beside(settings, SERVERS_FILE)) {
+            for line in text.lines() {
+                let url = line.split('#').next().unwrap_or("").trim();
+                if is_server(url) {
+                    self.listed.push(url.to_string());
+                }
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(beside(settings, FILE)) {
             for line in text.lines() {
                 let (what, value) = match line.find('=') {
                     Some(i) => (&line[..i], &line[i + 1..]),
@@ -89,6 +107,8 @@ impl Wishes {
                     self.name = value.to_string();
                 } else if what == "server" {
                     self.server = value.to_string();
+                } else if what == "added" {
+                    self.added.push(value.to_string());
                 } else if what == "at" {
                     self.known.push(Known { url: value.to_string(), word: String::new(), key: Vec::new() });
                 } else if let Some(k) = self.known.last_mut() {
@@ -106,6 +126,7 @@ impl Wishes {
     pub fn from_env(&mut self) {
         if let Ok(v) = std::env::var("FANG_SERVER") {
             self.server = v.trim().to_string();
+            self.given = self.server.clone();
         }
         if let Ok(v) = std::env::var("FANG_NAME") {
             self.name = v.trim().to_string();
@@ -116,21 +137,65 @@ impl Wishes {
     }
 
     pub fn save(&self, settings: &str) -> Result<(), String> {
-        if self.name.is_empty() && self.known.is_empty() && self.server == HOME {
+        if self.name.is_empty() && self.known.is_empty() && self.added.is_empty() && self.server == HOME {
             return Ok(());
         }
         let mut s = format!("# FangEngine: playing with others. Whoever has the key of a server is this player there.\nname={}\n", self.name);
         if std::env::var("FANG_SERVER").is_err() {
             s.push_str(&format!("server={}\n", self.server));
         }
+        for url in self.added.iter() {
+            s.push_str(&format!("added={}\n", url));
+        }
         for k in self.known.iter() {
             s.push_str(&format!("at={}\nword={}\nkey={}\n", k.url, k.word, hex(&k.key)));
         }
-        let path = beside(settings);
+        let path = beside(settings, FILE);
         match std::fs::write(&path, s) {
             Ok(()) => Ok(()),
             Err(e) => Err(format!("cannot write {}: {}", path, e)),
         }
+    }
+
+    // The list of servers: FANG_SERVER's, the file's, the player's own; and if there is none, one on this machine (a page knows its server).
+    pub fn servers(&self) -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
+        for url in Some(&self.given).into_iter().chain(self.listed.iter()).chain(self.added.iter()) {
+            if !url.is_empty() && list.len() < SERVERS_MOST && !list.contains(url) {
+                list.push(url.clone());
+            }
+        }
+        if list.is_empty() && !cfg!(target_arch = "wasm32") {
+            list.push(HOME.to_string());
+        }
+        list
+    }
+
+    // Puts an address on the list, if it is not there, and says where it is.
+    pub fn add(&mut self, url: &str) -> Result<usize, &'static str> {
+        if !is_server(url) {
+            return Err("Not an address: ws:// or wss://");
+        }
+        if let Some(i) = self.servers().iter().position(|u| u == url) {
+            return Ok(i);
+        }
+        self.added.push(url.to_string());
+        match self.servers().iter().position(|u| u == url) {
+            Some(i) => Ok(i),
+            None => {
+                self.added.pop();
+                Err("The list is full")
+            }
+        }
+    }
+
+    // Takes one of the player's own off the list; false for the others.
+    pub fn remove(&mut self, url: &str) -> bool {
+        if self.given == url || self.listed.iter().any(|u| u == url) || !self.added.iter().any(|u| u == url) {
+            return false;
+        }
+        self.added.retain(|u| u != url);
+        true
     }
 
     fn here(&mut self) -> &mut Known {
