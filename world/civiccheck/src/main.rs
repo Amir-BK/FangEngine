@@ -774,6 +774,8 @@ fn farms() -> bool {
             }
         }
         let mut fields = 0;
+        let mut levels: Vec<f64> = Vec::new();
+        let mut steep = 0;
         let mut farthest: f64 = 0.0;
         for k in houses..lots.len() {
             let l = lots[k];
@@ -783,7 +785,7 @@ fn farms() -> bool {
                 continue;
             }
             let house = lots[(l.ty / 4) as usize];
-            if (l.alt - house.alt).abs() >= 100.0 || l.fx != house.fx || l.fy != house.fy || (l.x - house.x).hypot(l.y - house.y) > 1500.0 {
+            if (l.alt - house.alt).abs() > 24.01 || l.fx != house.fx || l.fy != house.fy || (l.x - house.x).hypot(l.y - house.y) > 1500.0 {
                 wrong.push(say("not by its farmhouse"));
             }
             farthest = farthest.max((l.x - house.x).hypot(l.y - house.y));
@@ -847,6 +849,39 @@ fn farms() -> bool {
             if l.ty % 4 != 0 {
                 fields += 1;
             }
+            levels.push((l.alt - house.alt).abs());
+            // the ground under its farmhouse is as without the barn
+            for i in 0..5 {
+                for j in 0..5 {
+                    let (a, f) = ((i as f64 / 4.0 - 0.5) * (house.w + 40.0), (j as f64 / 4.0 - 0.5) * (house.d + 40.0));
+                    let (x, y) = (house.x - house.fy * a + house.fx * f, house.y + house.fx * a + house.fy * f);
+                    let here = Ctx::new(&seed, &mut cache, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+                    if (here.ground(x, y) - house.alt).abs() > 0.5 {
+                        wrong.push(say(&format!("the ground under its farmhouse is {:.1} off", here.ground(x, y) - house.alt)));
+                    }
+                }
+            }
+            // the yard from before the house's door to before the barn's: nowhere too steep for a walker
+            let dx = house.x - l.x;
+            let dy = house.y - l.y;
+            let (ha, hf) = (dx * lx + dy * ly, dx * l.fx + dy * l.fy + house.d * 0.5);
+            let across = hf + 75.0;
+            let n = (ha.abs() / 20.0).ceil() as i32;
+            let mut last = None;
+            let mut climbs = false;
+            for k in 0..n + 1 {
+                let (x, y) = at(ha * k as f64 / n as f64, across);
+                let here = Ctx::new(&seed, &mut cache, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+                let z = here.ground(x, y);
+                if let Some(q) = last {
+                    climbs = climbs || (z - q as f64).abs() > 9.0;
+                }
+                last = Some(z);
+            }
+            if climbs {
+                steep += 1;
+                wrong.push(say("the yard between the two doors climbs"));
+            }
         }
         // a barn as the game builds it, with its door and its supplies
         let mut built = 0;
@@ -871,7 +906,10 @@ fn farms() -> bool {
         let barns = lots.len() - houses;
         all_houses += houses;
         all_barns += barns;
+        levels.sort_by(|a, b| a.total_cmp(b));
+        let of = |q: f64| levels.get(((levels.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
         println!("{}: {} farmhouses, {} barns ({:.0} %), {} with a field, the farthest {:.0} from its house: {} wrong", name, houses, barns, 100.0 * barns as f64 / houses as f64, fields, farthest, wrong.len());
+        println!("  barn over or under its house: median {:.0}, nine in ten within {:.0}, at most {:.0}; {} yards climb", of(0.5), of(0.9), of(1.0), steep);
         for w in wrong.iter().take(5) {
             println!("  {}", w);
         }
