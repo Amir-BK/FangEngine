@@ -374,6 +374,8 @@ impl SurvHud {
                 } else {
                     "It has stopped hiding"
                 });
+            } else if e.kind == EventKind::Lands && e.amount > 0.0 {
+                self.say("You come down hard");
             } else if e.kind == EventKind::StalkerDied {
                 self.say("What followed you is dead. It had a medkit");
             } else if e.kind == EventKind::Decoy {

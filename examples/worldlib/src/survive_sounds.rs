@@ -153,6 +153,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Stalker => "stalker",
         EventKind::StalkerComes => "stalker comes",
         EventKind::StalkerDied => "stalker died",
+        EventKind::Lands => "lands",
         EventKind::TooFast => "too fast",
         EventKind::Spoils => "spoils",
         EventKind::Hides => "hides",
@@ -451,6 +452,9 @@ impl Once {
             EventKind::StalkerComes => {
                 let i = self.ring(game, "voice", "feral_alert", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
                 self.rings[i].inside = None;
+            }
+            EventKind::Lands => {
+                self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
             }
             EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {

@@ -239,7 +239,7 @@ pub struct Foes {
     pub car_drag: f64,      // what the driven car keeps of its speed after this step's hits (Game::update_horde applies it)
     next_id: u32,
     rng: Rng,
-    bite_wait: f64, // until the next bite may land
+    pub bite_wait: f64, // until the next bite may land
     records: Vec<Rec>, // by (cy, cx)
     start_x: f64,      // where this life began
     start_y: f64,

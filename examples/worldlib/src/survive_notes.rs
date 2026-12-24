@@ -25,7 +25,7 @@ const MISHA: [(&str, &str); 8] = [
     ("I found you, Papa. You are slow now.", "I hold your hand so you do not get lost. - Misha"),
 ];
 
-const NOTES: [(&str, &str); 16] = [
+const NOTES: [(&str, &str); 19] = [
     ("Marta, we could not wait. The bridge is closed.", "Bar the door and stay upstairs. - Dad"),
     ("They do not see well. They HEAR.", "Walk softly, and keep the light off."),
     ("Day 3. Grandmother is in the back room.", "She has stopped knocking."),
@@ -42,6 +42,9 @@ const NOTES: [(&str, &str); 16] = [
     ("The fast ones are the young ones.", "God forgive me, I knew his name."),
     ("Barred both doors. Forgot the cellar.", ""),
     ("If the house is quiet, ask yourself why.", ""),
+    ("It stands at the end of the street. Red eyes.", "It only comes when I look away."),
+    ("They took the stairs, so I took the window.", "My ankle will heal. Better than Petya."),
+    ("I sat in the wardrobe and held my breath.", "It walked past. It smelt of the river."),
 ];
 
 const LINGERS: f64 = 1.5; // seconds a note stays when the window has been shut

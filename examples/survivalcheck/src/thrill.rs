@@ -347,6 +347,117 @@ fn burning(c: &mut Check) {
 }
 
 // B at a wardrobe: one that hunts and has not seen it comes and finds nobody; one that has seen it drags the player out.
+// Bitten until nearly dead one gets a moment to run, but only one: who stands still dies all the same.
+fn gasping(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    survival_mut(&mut g).seconds = 200.0;
+    let (px, py) = (g.ch.x, g.ch.y);
+    survival_mut(&mut g).foes.list.clear();
+    for k in 0..3 {
+        let a = k as f64 * 2.1;
+        let (x, y) = (px + 60.0 * fang::math::cos(a as f32) as f64, py + 60.0 * fang::math::sin(a as f32) as f64);
+        let z = g.world.footing(x, y);
+        survival_mut(&mut g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Hunt, true);
+    }
+    let mut last = -1.0;
+    let mut longest = 0.0f64;
+    let mut bites = 0;
+    let mut died = -1.0;
+    for n in 0..1800 {
+        survival_mut(&mut g).foes.list.retain(|z| !z.resident);
+        frame(&mut g, &input(0, 0));
+        let now = n as f64 / 60.0;
+        for e in survival(&g).events.iter() {
+            if e.kind == EventKind::Hurt && e.amount > 5.0 {
+                bites += 1;
+                if last >= 0.0 {
+                    longest = longest.max(now - last);
+                }
+                last = now;
+            }
+        }
+        if survival(&g).dead {
+            died = now;
+            break;
+        }
+    }
+    println!("      three walkers: dead after {:.1} s and {} bites, the longest pause {:.1} s", died, bites, longest);
+    c.line(longest > 2.0 && died > 0.0 && died < 20.0 && bites >= 5, "nearly dead, one gets a moment to run, once");
+}
+
+// Out of every window near the start that one can stand before: one lands outside, on the ground, and from upstairs it hurts.
+fn leaping(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    g.world.set_rich(true);
+    for _n in 0..240 {
+        frame(&mut g, &input(0, 0));
+    }
+    let mut places = Vec::new();
+    for slot in g.world.slots.iter() {
+        for h in slot.open.iter() {
+            for q in h.cuts.iter() {
+                if q.door || q.side < 0 {
+                    continue;
+                }
+                let out = if q.side == 0 || q.side == 2 { -1.0 } else { 1.0 };
+                let v = if out < 0.0 { q.t1 + 26.0 } else { q.t0 - 26.0 };
+                let u = (q.lo + q.hi) * 0.5;
+                let local = |v: f64| if q.along_i { (u, v) } else { (v, u) };
+                let (a, f) = local(v);
+                let (oa, of) = local(v + out * 50.0);
+                let (x, y) = worldlib::housewalk::to_world(&h.spec, a, f);
+                let (ox, oy) = worldlib::housewalk::to_world(&h.spec, oa, of);
+                if places.len() < 60 {
+                    places.push((x, y, h.floor_z(q.floor), ox - x, oy - y, q.floor));
+                }
+            }
+        }
+    }
+    let mut asked = 0;
+    let mut out = 0;
+    let mut upstairs = 0;
+    let mut wrong = 0;
+    for n in 0..places.len() {
+        let (x, y, z, dx, dy, floor) = places[n];
+        survival_mut(&mut g).needs = needs::Needs::new();
+        survival_mut(&mut g).foes.list.clear();
+        let yaw = fang::math::atan2(-dx as f32, -dy as f32);
+        g.ch.place(x, y, yaw);
+        g.ch.z = z;
+        g.boom = Boom::new(yaw);
+        for _k in 0..3 {
+            survival_mut(&mut g).foes.list.clear();
+            frame(&mut g, &input(0, 0));
+        }
+        let at = match survival(&g).leap_at {
+            Some(l) => l,
+            None => continue,
+        };
+        asked += 1;
+        frame(&mut g, &input(KEY_B, 0));
+        for _k in 0..50 {
+            survival_mut(&mut g).foes.list.clear();
+            frame(&mut g, &input(0, 0));
+        }
+        let s = survival(&g);
+        let lost = 100.0 - s.needs.health;
+        let ground = (g.ch.z - g.world.footing(g.ch.x, g.ch.y)).abs() < 12.0;
+        if s.leap.is_none() && !s.player.indoors && ground && !s.dead {
+            out += 1;
+        }
+        if floor > 0 {
+            upstairs += 1;
+        }
+        if (at.high() > 75.0) != (lost > 0.5) || lost > 40.0 {
+            wrong += 1;
+        }
+    }
+    println!("      {} windows, {} to get out of, {} of them upstairs; {} times out, {} times the wrong price", places.len(), asked, upstairs, out, wrong);
+    c.line(asked > 10 && upstairs > 3 && out == asked && wrong == 0, "out of a window and onto the ground, at a price from upstairs");
+}
+
 // The one that follows (survive_stalk.rs): comes from behind, slips away when it is looked at, comes for who looks away, and does not
 // keep the bands off.
 fn stalked(c: &mut Check) {
@@ -662,6 +773,8 @@ pub fn run(c: &mut Check) {
     supplies(c);
     hiding(c);
     stalked(c);
+    leaping(c);
+    gasping(c);
     burning(c);
     haunted(c, false);
     haunted(c, true);

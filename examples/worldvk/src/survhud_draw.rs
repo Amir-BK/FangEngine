@@ -126,6 +126,8 @@ impl SurvHud {
         }
         if s.hide_at.is_some() {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
+        } else if let Some(w) = s.leap_at {
+            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
         }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", "shove them off");

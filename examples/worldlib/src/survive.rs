@@ -28,6 +28,7 @@ use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
 use crate::survive_fire::Fires;
 use crate::survive_stalk::Stalk;
+use crate::survive_window::Leap;
 use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
 use crate::survive_doors::{Barring, DoorUse, Slip};
@@ -46,6 +47,10 @@ const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
 const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
 const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
 const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
+const NEARLY: f64 = 32.0; // health below which bites do less,
+const NEARLY_BITES: f64 = 0.7;
+const GASP: f64 = 2.2; // and the first that takes one below it is not followed by another for so many seconds:
+const GASP_AGAIN: f64 = 40.0; // time to get away, once in so many
 const FIRST_BITES: f64 = 0.6; // a bite does only so much
 const HEARD_TOLD: f64 = 1.6; // seconds
 const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
@@ -90,6 +95,7 @@ pub enum EventKind {
     Stalker,      // the player sees the one that follows, for the `amount`-th time
     StalkerComes, // it comes for the player
     StalkerDied,
+    Lands,        // out of a window, on the ground: what it cost
     Decoy,        // the player has got out of the police car with its siren on
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
@@ -239,6 +245,9 @@ pub struct Survival {
     pub night: Night,
     pub director: Director,
     pub stalk: Stalk,
+    gasped: f64,          // when the player last got a moment to get away
+    pub leap: Option<Leap>,    // out of a window,
+    pub leap_at: Option<Leap>, // and the one B would take
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub shove_wait: f64, // seconds until the next shove
@@ -322,6 +331,9 @@ impl Survival {
             night: Night::new(seed ^ 0x2167),
             director: Director::new(seed ^ 0xd12ec),
             stalk: Stalk::new(seed ^ 0x57a1c),
+            gasped: -1.0e9,
+            leap: None,
+            leap_at: None,
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             shove_wait: 0.0,
@@ -429,6 +441,8 @@ impl Survival {
             let was_hidden = self.hide.is_some();
             self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
             self.hid = was_hidden || self.hide.is_some();
+            self.window_step(world, ch, pressed & KEY_B != 0, dt);
+            self.hid = self.hid || self.leap.is_some();
         }
         if !self.dead {
             self.apply_actions();
@@ -780,6 +794,12 @@ impl Survival {
         let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
         // who has only just begun is reading what the keys do
         let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
+        // nearly dead one gets a chance to run
+        let damage = if self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
+        if self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
+            self.gasped = self.seconds;
+            self.foes.bite_wait = GASP;
+        }
         self.needs.hurt(damage);
         if bleed {
             self.needs.bleed();
