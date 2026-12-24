@@ -2,11 +2,10 @@
 // what is in the bags is what is gone from the house. What lies where is by chance (the server's secret), so the cupboard is looked for.
 
 use survival::bag::Stack;
-use worldlib::doorways::DoorLeft;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
 
-use crate::{open_all, way, Check, Stage3, Task, PLAYERS};
+use crate::{open_all, put_back, way, Check, Stage3, Task, PLAYERS};
 
 pub type Lot = (u64, u64);
 
@@ -148,8 +147,7 @@ fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usi
     let p = s.clients[a].place();
     let mut near = Vec::new();
     // (the ways lead through doors that somebody has shut: whoever goes them opens those)
-    let doors = names(s);
-    open_all(&mut s.world);
+    let doors = open_all(&mut s.world);
     let mut found = None;
     let h = s.clients[a].led.shelves.houses.iter().find(|h| h.lot() == lot)?;
     let ground = h.openings.iter().fold(1.0e9f64, |z, o| z.min(o.z)); // (upstairs a way over the ground would end under it)
@@ -172,9 +170,7 @@ fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usi
             break;
         }
     }
-    for (name, left) in doors.iter() {
-        s.world.leave_door(name, left);
-    }
+    put_back(&mut s.world, doors);
     let (id, front, stack, v, w) = found?;
     been.push(front);
     s.last = s.now();
@@ -194,18 +190,4 @@ fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usi
         return go(s, stocks, lot, seed, who, been);
     }
     Some((id, front, stack))
-}
-
-// Every door as it is.
-pub fn names(s: &Stage3) -> Vec<(worldlib::doorways::DoorName, DoorLeft)> {
-    let mut v = Vec::new();
-    for i in 0..s.world.slots.len() {
-        for k in 0..s.world.slots[i].open.len() {
-            for n in 0..s.world.slots[i].open[k].doors.len() {
-                let at = worldlib::doors::DoorAt { slot: i, house: k, n: n };
-                v.push((s.world.door_name(at), s.world.door_left(at)));
-            }
-        }
-    }
-    v
 }

@@ -142,7 +142,7 @@ try {
   for (const p of pages) await p.send('Page.addScriptToEvaluateOnNewDocument', { source: PAUSES });
   const [ann, bob] = pages;
   await until('the server', 30, () => server.text.includes('worldserver: protocol'));
-  const query = `FANG_MENU_LOG=1&FANG_ONLINE_LOG=30&FANG_SERVER=${encodeURIComponent(SERVER)}`;
+  const query = `FANG_MENU_LOG=1&FANG_ONLINE_LOG=30&FANG_SURVHUD_LOG=1&FANG_SERVER=${encodeURIComponent(SERVER)}`;
   // nothing kept from the last run
   for (const p of pages) {
     await p.goto(`${site.url}/files.json`);
@@ -265,7 +265,7 @@ try {
   const hands = () => pages.map((p) => last(p.log).hand);
   let looked = 0, full = null;
   for (const line of wants.text.trim().split('\n').filter((l) => l.includes(' | '))) {
-    const [front, ...ways] = line.split(' | ').map((w) => w.split(' ').map((p) => p.split(',').map(Number)));
+    const [front, ...ways] = line.split('|').map((w) => w.split(' ').filter(Boolean).map((p) => p.split(',').map(Number))); // (a way may be none: already there)
     looked++;
     await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
     await until('both to be at a cupboard', 30, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
@@ -291,14 +291,20 @@ try {
     console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
     // the bag's window: a stack goes into another pocket, by keys
     const was = x.bag.split(',')[0];
-    await tap(ann, 'KeyI');
+    const map = () => /map open (\w+)/.exec(ann.log.findLast((l) => l.includes('map open ')) ?? '')?.[1];
     await tap(ann, 'KeyM');
+    const shown = map();
+    await tap(ann, 'KeyI');
+    const maps = [shown, map()];
+    await tap(ann, 'KeyM');
+    maps.push(map());
     await tap(ann, 'ArrowLeft');
     const open = await ann.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/bag.png`, Buffer.from(open.data, 'base64'));
     await tap(ann, 'KeyM');
     await tap(ann, 'KeyI');
     const now = last(ann.log).bag;
+    check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
     check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
   }
   [a1, b1] = pages.map((p) => last(p.log));

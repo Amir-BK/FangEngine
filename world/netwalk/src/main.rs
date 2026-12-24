@@ -19,6 +19,7 @@ use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
 use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
 use worldlib::doors::DoorAt;
+use worldlib::doors::DoorRecord;
 use worldlib::doorways::{in_door, DoorLeft, DoorName, Seeker, OPEN};
 use worldlib::game::SEEDS;
 use worldlib::housewalk::to_world;
@@ -614,8 +615,7 @@ fn in_doorway(s: &mut Stage3) -> Option<(bool, bool)> {
         c.task = Task::Stand;
     }
     s.run(1.0, false);
-    let as_is = loot::names(s);
-    open_all(&mut s.world);
+    let as_is = open_all(&mut s.world);
     let mut found = None;
     'who: for k in 0..PLAYERS {
         let p = s.clients[k].place();
@@ -646,9 +646,7 @@ fn in_doorway(s: &mut Stage3) -> Option<(bool, bool)> {
             }
         }
     }
-    for (name, left) in as_is.iter() {
-        s.world.leave_door(name, left);
-    }
+    put_back(&mut s.world, as_is);
     let (k, from, name, to, mut w) = found?;
     w.push_back(to);
     s.last = s.now();
@@ -685,21 +683,31 @@ fn in_doorway(s: &mut Stage3) -> Option<(bool, bool)> {
     Some((stays, shuts))
 }
 
-fn open_all(world: &mut World) {
-    let mut names = Vec::new();
+// Every door open, only to find ways; put_back leaves them as they were, and the list of those that are not as they were made.
+type Doors = (Vec<(DoorName, DoorLeft)>, Vec<DoorRecord>);
+
+fn open_all(world: &mut World) -> Doors {
+    let mut were = Vec::new();
     for i in 0..world.slots.len() {
         for k in 0..world.slots[i].open.len() {
             for n in 0..world.slots[i].open[k].doors.len() {
-                names.push(world.door_name(DoorAt { slot: i, house: k, n: n }));
+                let at = DoorAt { slot: i, house: k, n: n };
+                were.push((world.door_name(at), world.door_left(at)));
             }
         }
     }
-    for name in names.iter() {
-        if let Some(at) = world.door_named(name) {
-            let was = world.door_left(at);
-            world.leave_door(name, &DoorLeft { state: was.state | OPEN, ..was });
-        }
+    let list = world.doors.list.clone();
+    for (name, was) in were.iter() {
+        world.leave_door(name, &DoorLeft { state: was.state | OPEN, ..*was });
     }
+    (were, list)
+}
+
+fn put_back(world: &mut World, (were, list): Doors) {
+    for (name, was) in were.iter() {
+        world.leave_door(name, was);
+    }
+    world.doors.list = list;
 }
 
 // In words, to compare: a bag, and what is known of a house.

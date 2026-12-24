@@ -98,6 +98,9 @@ impl MapView {
             may = may && s.map && !s.dead && !s.ui_open();
             self.gps = s.gps;
         }
+        if let Some(l) = &game.led {
+            may = may && !l.bag_open; // (M carries a stack there)
+        }
         if may && pressed & KEY_M != 0 {
             self.toggle();
         }
