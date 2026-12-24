@@ -19,9 +19,11 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 amb_side;  // rgb, w: the moon
     vec4 amb_below; // rgb, w: number of lamps below
     vec4 car;       // xyz: the middle of the car being driven (renderer units), w: its headlamps on
-    vec4 car_dir;   // xyz: the way it faces, w: half its length
+    vec4 car_dir;   // xyz: the way it faces, w: half its length; 0: not a car but a
+                    // torch in somebody's hand, at `car` and shining along this
     vec4 air;       // the weather (weather.glsl): how wet things are, how much snow lies, how much rain falls, clouds beyond a fair day's
     vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height (always set); w unused
+    vec4 who;       // xyz: the player (renderer units), w: so wide round there the scenery before the player is thinned out; 0: not
     vec4 lamp[LK_LAMPS]; // xyz: place (renderer units), w: strength, below zero for a porch lamp
     vec4 heaven;    // x: how much the moon's lit side faces us (-1 new, 1 full), y: its light (0 to 1), zw: cosine and sine of the stars' turn
     vec4 star[LK_STARS]; // the brightest stars. xyz: towards one, w: its brightness (0 to 1), plus 2 for a red one, 4 for a blue one
@@ -39,7 +41,11 @@ vec3 lk_ambient(vec3 n) {
 vec3 lk_room(vec3 n) {
     float side = 0.74 + 0.16 * abs(n.x) + 0.05 * n.z;
     float k = n.y > 0.0 ? mix(side, 0.92, n.y) : mix(side, 1.02, -n.y);
-    return mix(vec3(1.00, 0.94, 0.85), vec3(0.165, 0.165, 0.22), day.sun.w) * k;
+    // the power is out (windows below zero): what gets in at the windows does not get far
+    bool dead = day.glow.w < 0.0;
+    vec3 bright = dead ? vec3(0.135, 0.142, 0.165) : vec3(1.00, 0.94, 0.85);
+    vec3 dark = dead ? vec3(0.015, 0.016, 0.027) : vec3(0.165, 0.165, 0.22) * min(day.amb_side.b / 0.215, 1.0);
+    return mix(bright, dark, day.sun.w) * k;
 }
 
 // The length of a way through the air as the air at the ground would have it: `y` is how steeply it goes up from the eye.

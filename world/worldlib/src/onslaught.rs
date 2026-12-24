@@ -69,6 +69,7 @@ const WADE_FACTOR: f32 = 0.55;
 const SEP_SPEED: f32 = 90.0;
 const SEP_NEIGHBOURS: usize = 8;
 const ATTACK_REACH: f32 = 22.0; // beyond the zombie's radius
+const BLOW_RISE: f64 = 40.0; // no blow from another storey, as in survival
 const WINDUP: f32 = 0.25;
 const STAGGER: f32 = 0.15;
 const STAGGER_GAP: f32 = 0.5;
@@ -233,6 +234,7 @@ pub struct Onslaught {
     pub time: f32,
     pub hp: f32,
     pub safe: bool, // the player cannot be hurt (set by the game while the aeroplane is high above the ground)
+    pub lift: f64,  // how far cz is above the player's feet (set by the game aboard the aeroplane, whose cz is its middle)
     pub level: i32,
     pub xp: i32,
     pub kills: i32,
@@ -280,6 +282,7 @@ pub struct Onslaught {
     pub poses_used: i32,
     pub slid: u32, // zombies that were pushed out of a building, tree or rock in the last frame (world.collide)
     obs_scratch: Vec<Obstacle>,
+    in_range: Vec<(f32, usize)>, // nearest_seen's working space: the zombies in range not yet looked at, (distance squared, index)
 }
 
 // The number alive the director aims for after `t` seconds of the run, and how fast that number is growing.
@@ -499,6 +502,7 @@ impl Onslaught {
             time: 0.0,
             hp: PLAYER_HP,
             safe: false,
+            lift: 0.0,
             level: 1,
             xp: 0,
             kills: 0,
@@ -544,6 +548,7 @@ impl Onslaught {
             poses_used: 0,
             slid: 0,
             obs_scratch: Vec::new(),
+            in_range: Vec::new(),
         }
     }
 
@@ -831,6 +836,18 @@ impl Onslaught {
         true
     }
 
+    // For the checks: one zombie of a kind with its feet at a chosen place. False where there is no land loaded.
+    pub fn put_zombie(&mut self, world: &World, kind: usize, x: f64, y: f64, z: f64) -> bool {
+        if !self.spawn_at(world, x, y, x, y) {
+            return false;
+        }
+        let last = self.zs.len() - 1;
+        self.zs[last].kind = kind as u8;
+        self.zs[last].hp = KIND_HP[kind];
+        self.zs[last].z = z;
+        true
+    }
+
     // A zombie on the spawn ring around the character (a few tries to find land).
     fn spawn_on_ring(&mut self, world: &World, cx: f64, cy: f64) {
         for _t in 0..4 {
@@ -866,9 +883,9 @@ impl Onslaught {
             self.time += dt;
         }
         self.direct(world, cx, cy, dt);
-        self.move_zombies(world, cx, cy, dt);
+        self.move_zombies(world, cx, cy, cz - self.lift, dt);
         if self.state == STATE_RUNNING {
-            self.shoot(cx, cy, cz, dt);
+            self.shoot(world, cx, cy, cz, dt);
         }
         self.age(dt);
     }
@@ -902,7 +919,8 @@ impl Onslaught {
         }
     }
 
-    fn move_zombies(&mut self, world: &World, cx: f64, cy: f64, dt: f32) {
+    // (cx, cy) is the player, pz the height of the feet.
+    fn move_zombies(&mut self, world: &World, cx: f64, cy: f64, pz: f64, dt: f32) {
         // zombies left far behind go back to the spawn ring
         let mut i = 0;
         while i < self.zs.len() {
@@ -1023,7 +1041,13 @@ impl Onslaught {
             let max_turn = TURN_RATE * dt;
             z.yaw = wrap_angle(z.yaw + clampf(diff, -max_turn, max_turn));
             // the blow
-            let in_reach = dist < KIND_RADIUS[kind] + ATTACK_REACH;
+            let mut in_reach = dist < KIND_RADIUS[kind] + ATTACK_REACH;
+            // not through a wall or a floor: about the same level, and nothing between the chests (the dearest test last, for the
+            // few that are near). One that is kept off is not in reach: it walks on. Without collision there are no walls.
+            if in_reach && world.collide {
+                let chest = [z.x, z.y, z.z + (CHEST * KIND_SCALE[kind]) as f64];
+                in_reach = (pz - z.z).abs() < BLOW_RISE && world.sight_blocked(chest, [cx, cy, pz + (CHEST as f64)], &mut self.obs_scratch).is_none();
+            }
             if in_reach && !over {
                 if !z.engaged {
                     z.engaged = true;
@@ -1137,13 +1161,13 @@ impl Onslaught {
         self.zs.pop();
     }
 
-    // The automatic weapon: aims at the nearest zombie in range and fires its shots for this frame.
-    fn shoot(&mut self, cx: f64, cy: f64, cz: f64, dt: f32) {
+    // The automatic weapon: aims at the nearest zombie in range that can be seen and fires its shots for this frame.
+    fn shoot(&mut self, world: &World, cx: f64, cy: f64, cz: f64, dt: f32) {
         let w = self.weapon;
         self.fire_cd -= dt;
         let mut shots = 0;
         while self.fire_cd <= 0.0 && shots < 3 {
-            if !self.fire(cx, cy, cz, w) {
+            if !self.fire(world, cx, cy, cz, w) {
                 self.fire_cd = 0.0;
                 break;
             }
@@ -1152,25 +1176,55 @@ impl Onslaught {
         }
     }
 
-    // One shot at the nearest zombie in range, hitscan: the ray goes on through up to `pierce` zombies, nearest first.
-    // False if there was nothing to shoot at.
-    fn fire(&mut self, cx: f64, cy: f64, cz: f64, w: usize) -> bool {
-        let n = self.zs.len();
-        let range = WEAPON_RANGE[w];
-        let mut best = n;
-        let mut best_d2 = range * range;
-        for i in 0..n {
+    // Is there a free line from the player's chest to zombie i's? Without collision there are no walls.
+    fn in_sight(&mut self, world: &World, i: usize, cx: f64, cy: f64, cz: f64) -> bool {
+        if !world.collide {
+            return true;
+        }
+        let z = self.zs[i];
+        let chest = [z.x, z.y, z.z + (CHEST * KIND_SCALE[z.kind as usize]) as f64];
+        world.sight_blocked([cx, cy, cz + (CHEST as f64)], chest, &mut self.obs_scratch).is_none()
+    }
+
+    // The nearest zombie in range that can be seen: its distance squared and its index.
+    fn nearest_seen(&mut self, world: &World, cx: f64, cy: f64, cz: f64, range: f32) -> Option<(f32, usize)> {
+        self.in_range.clear();
+        for i in 0..self.zs.len() {
             let dx = (self.zs[i].x - cx) as f32;
             let dy = (self.zs[i].y - cy) as f32;
             let d2 = dx * dx + dy * dy;
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best = i;
+            if d2 < range * range {
+                self.in_range.push((d2, i));
             }
         }
-        if best == n {
-            return false;
+        // the sight test is the dear part: nearest first, until one passes
+        while self.in_range.len() > 0 {
+            let mut k = 0;
+            for j in 1..self.in_range.len() {
+                if self.in_range[j].0 < self.in_range[k].0 {
+                    k = j;
+                }
+            }
+            let (d2, i) = self.in_range[k];
+            if self.in_sight(world, i, cx, cy, cz) {
+                return Some((d2, i));
+            }
+            let last = self.in_range.len() - 1;
+            self.in_range[k] = self.in_range[last];
+            self.in_range.pop();
         }
+        None
+    }
+
+    // One shot at the nearest zombie in range that can be seen, hitscan: the ray goes on through up to `pierce` zombies, nearest
+    // first, but not through a wall or a floor. False if there was nothing to shoot at.
+    fn fire(&mut self, world: &World, cx: f64, cy: f64, cz: f64, w: usize) -> bool {
+        let n = self.zs.len();
+        let range = WEAPON_RANGE[w];
+        let (best_d2, best) = match self.nearest_seen(world, cx, cy, cz, range) {
+            Some(x) => x,
+            None => return false,
+        };
         let d = best_d2.sqrt().max(0.001);
         let tx = ((self.zs[best].x - cx) as f32) / d;
         let ty = ((self.zs[best].y - cy) as f32) / d;
@@ -1191,7 +1245,7 @@ impl Onslaught {
                     continue;
                 }
                 let perp = (rx * ty - ry * tx).abs();
-                if perp < KIND_RADIUS[self.zs[j].kind as usize] {
+                if perp < KIND_RADIUS[self.zs[j].kind as usize] && (j == best || self.in_sight(world, j, cx, cy, cz)) {
                     pick = j;
                     pick_t = t;
                 }

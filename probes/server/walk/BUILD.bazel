@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "walk",
+    deps = ["@rattle//library/std", "//fang", "//examples/worldgen", "//examples/survival", "//examples/flightlib", "//examples/worldlib"],
+    o3 = True,
+)

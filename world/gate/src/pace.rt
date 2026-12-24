@@ -1,0 +1,59 @@
+//! How many of a client's inputs become steps of its figure: one for each step of the server, and a few that were late.
+
+/// How many steps a client may be behind and still take them all at once.
+pub const SAVED_MOST: u8 = 3;
+
+#[derive(Drop)]
+pub struct Pace {
+    saved: u8,
+    ghost most: { saved ≤ 3 },
+}
+
+impl Pace {
+    pub fn new() -> Pace
+        ensures { result.saved ≡ 3 }
+    {
+        Pace { saved: SAVED_MOST }
+    }
+
+    /// A step of the server has begun.
+    pub fn tick(&mut self)
+        ensures { self.new.saved ≤ self.old.saved + 1 }
+    {
+        if self.saved < SAVED_MOST {
+            self.saved += 1;
+        }
+    }
+
+    /// May the figure take a step now? If so it has been counted.
+    pub fn take(&mut self) -> bool
+        ensures yes { result ≡ true → self.old.saved ≡ self.new.saved + 1 }
+        ensures no { result ≡ false → self.new ≡ self.old }
+    {
+        if self.saved == 0 {
+            return false;
+        }
+        self.saved -= 1;
+        true
+    }
+}
+
+/// The promise of this file: whatever a client sends and when, in n steps of the server its figure takes n + 3 at most. `asks` is any row of
+/// events, true where the client wants a step and false where the server begins one; the answer is how many the client got.
+pub fn granted(asks: &[bool]) -> usize
+    requires { length asks.now ≤ 4294967295 }
+    ensures { result ≤ specs.begun asks.now + 3 }
+{
+    let mut pace = Pace::new();
+    let mut got: usize = 0;
+    for &ask in asks {
+        if ask {
+            if pace.take() {
+                got += 1;
+            }
+        } else {
+            pace.tick();
+        }
+    }
+    got
+}

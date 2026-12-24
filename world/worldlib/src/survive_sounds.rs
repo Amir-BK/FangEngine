@@ -4,6 +4,7 @@
 
 use fang::rng::Rng;
 use survival::foe;
+use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
 use survival::weapon;
 
@@ -17,12 +18,14 @@ use crate::survive_foes::Zombie;
 const PLANTS: f32 = 0.02; // the phase of the walk, the jog and the sprint at which the left foot lands; the right one half a cycle later
 const STEP_GAP: f32 = 0.16; // seconds: no two steps of one figure are nearer (a change of clip can pass a landing twice)
 const FEET_FAR: f64 = 500.0; // game units: a zombie's steps are heard this near,
+const FEET_FAR_BRUTE: f64 = 280.0; // a brute's from five times this,
 const FEET_MOST: usize = 4; // of so many of them, the nearest
 const VOICE_FAR: f64 = 2000.0; // and its voice this near
-const MOANS_MOST: usize = 4; // so many moan at once,
+const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
 const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
+const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
 
 // Why a sound may end before it is over.
@@ -67,6 +70,7 @@ pub struct Once {
     next: u32,
     foot: bool, // which half of the cycle the player's feet are in
     since: f32, // the player's last step
+    beat: f32, // until the next beat of a heart near death
     swam: bool, // the player was swimming a frame ago
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
     lived: f64, // Survival::seconds a frame ago
@@ -83,6 +87,7 @@ fn shot_of(w: u8) -> &'static str {
     match w {
         weapon::PISTOL => "pistol",
         weapon::SHOTGUN => "shotgun",
+        weapon::SMG => "smg",
         weapon::MOSIN => "mosin",
         weapon::GARAND => "garand",
         weapon::WINCHESTER => "winchester",
@@ -102,7 +107,10 @@ fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
 fn voice_of(kind: foe::FoeKind, what: usize) -> &'static str {
     const WALKER: [&str; 4] = ["walker_moan", "walker_alert", "walker_attack", "walker_death"];
     const FERAL: [&str; 4] = ["feral_moan", "feral_alert", "feral_attack", "feral_death"];
-    if kind == foe::FERAL {
+    const BRUTE: [&str; 4] = ["brute_moan", "brute_alert", "brute_attack", "brute_death"];
+    if kind == foe::BRUTE {
+        BRUTE[what]
+    } else if kind == foe::FERAL {
         FERAL[what]
     } else {
         WALKER[what]
@@ -121,9 +129,42 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Noticed => "noticed",
         EventKind::Attack => "attack",
         EventKind::ZombieDied => "zombie died",
+        EventKind::Headshot => "headshot",
         EventKind::Door => "door",
         EventKind::DoorHit => "door hit",
         EventKind::DoorBroken => "door broken",
+        EventKind::Barred => "barred",
+        EventKind::Crash => "crash",
+        EventKind::Torch => "torch",
+        EventKind::CrateComes => "crate comes",
+        EventKind::CrateLanded => "crate landed",
+        EventKind::Smash => "smash",
+        EventKind::Shove => "shove",
+        EventKind::Rises => "rises",
+        EventKind::Siren => "siren",
+        EventKind::Reward => "reward",
+        EventKind::Horde => "horde",
+        EventKind::Brute => "brute",
+        EventKind::BruteDown => "brute down",
+        EventKind::Opening => "opening",
+        EventKind::HordeBroken => "horde broken",
+        EventKind::SecondWind => "second wind",
+        EventKind::Charge => "charge",
+        EventKind::Throws => "throws",
+        EventKind::Bursts => "bursts",
+        EventKind::Decoy => "decoy",
+        EventKind::Stalker => "stalker",
+        EventKind::StalkerComes => "stalker comes",
+        EventKind::StalkerDied => "stalker died",
+        EventKind::Lands => "lands",
+        EventKind::TooFast => "too fast",
+        EventKind::Spoils => "spoils",
+        EventKind::Hides => "hides",
+        EventKind::Smelt => "smelt",
+        EventKind::Dragged => "dragged",
+        EventKind::Prowls => "prowls",
+        EventKind::Creak => "creak",
+        EventKind::Stirs => "stirs",
         EventKind::SearchStarted => "search started",
         EventKind::SearchDone => "search done",
         EventKind::Opened => "opened",
@@ -133,6 +174,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::NightWarning => "night warning",
         EventKind::NightFalls => "night falls",
         EventKind::Pack => "pack",
+        EventKind::Band => "band",
         EventKind::Dawn => "dawn",
         EventKind::PlayerDied => "player died",
     }
@@ -140,7 +182,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, swam: false, strokes: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -173,6 +215,7 @@ impl Once {
                 self.event(game, s, s.events[i], i);
             }
             self.zombies(game, s, dt);
+            self.heart(game, s, dt);
         }
         self.feet(game, dt);
     }
@@ -190,6 +233,10 @@ impl Once {
         let mut k = 0;
         while k < self.rings.len() {
             let r = &mut self.rings[k];
+            if r.patch == "siren" {
+                r.x = s.siren_at.0; // it rides along
+                r.y = s.siren_at.1;
+            }
             if loaded && r.until == Until::ReloadStops {
                 r.until = Until::Over; // it went through
             }
@@ -251,7 +298,7 @@ impl Once {
             self.quiet.push((if what == 1 { EventKind::Noticed } else { EventKind::Attack }, "enough of them call out"));
             return;
         }
-        let near = if what == 0 { 3.0 } else { 4.5 };
+        let near = if z.kind == foe::BRUTE { 9.0 } else if what == 0 { 3.0 } else { 4.5 };
         let i = self.ring(game, "voice", voice_of(z.kind, what), (z.x, z.y, z.z + HEAD * foe::def(z.kind).scale), near, 1.0);
         self.rings[i].who = z.id;
         self.rings[i].age = -later;
@@ -329,6 +376,8 @@ impl Once {
                         Some(w) if blade(w.amount as u8) => "hit_blade",
                         Some(_) => "hit_blunt",
                         None if driving => "hit_car",
+                        // a heavy weapon's lands some steps after its swing began
+                        None if blade(s.weapon()) => "hit_blade",
                         None => "hit_blunt",
                     }
                 };
@@ -366,9 +415,99 @@ impl Once {
                 let i = self.ring(game, "blow", "falls", at, 4.0, 1.0);
                 self.rings[i].age = -0.5; // it takes that long to go down
             }
+            EventKind::Headshot => {
+                self.ring(game, "blow", "hit_blade", chest, 7.0, 1.0);
+            }
             EventKind::Door => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "open" } else { "close" }, chest, 5.0, 1.0);
                 self.rings[i].inside = None;
+            }
+            EventKind::CrateLanded => {
+                self.ring(game, "blow", "hit_car", at, 60.0, 1.0);
+            }
+            EventKind::CrateComes => {}
+            EventKind::Opening => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 24.0, 1.0);
+            }
+            EventKind::Horde => {
+                // three howls side by side, heard from far
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 34.0, 1.0);
+                self.ring(game, "voice", "howl", (e.x + 260.0, e.y, e.z + HEAD), 22.0, 1.0);
+                self.ring(game, "voice", "walker_alert", (e.x, e.y + 260.0, e.z + HEAD), 26.0, 1.0);
+            }
+            EventKind::Brute | EventKind::Charge => {
+                self.ring(game, "voice", "brute_alert", (e.x, e.y, e.z + HEAD), 30.0, 1.0);
+            }
+            EventKind::Rises => {
+                self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + 20.0), 16.0, 1.0);
+            }
+            EventKind::Siren => {
+                self.ring(game, "siren", "wail", chest, 14.0, 0.8);
+            }
+            EventKind::Reward | EventKind::HordeBroken | EventKind::SecondWind | EventKind::BruteDown => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Throws => {
+                self.ring(game, "blow", "swing_bat", chest, 5.0, 0.8);
+            }
+            EventKind::Bursts => {
+                self.ring(game, "fire", "bottle", chest, 12.0, 1.0);
+            }
+            EventKind::Stalker => {
+                // a breath, low and near
+                let i = self.ring(game, "voice", "feral_moan", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::StalkerComes => {
+                let i = self.ring(game, "voice", "feral_alert", (e.x, e.y, e.z + 38.0), 16.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Lands => {
+                self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
+            }
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::Hides => {
+                let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
+                self.rings[i].inside = None;
+            }
+            EventKind::Smelt | EventKind::Dragged => {
+                let i = self.ring(game, "voice", "walker_alert", chest, 12.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Prowls => {
+                // feet in the grass, a hand along the wall, and it tries what it finds
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 13.0, 1.0);
+                self.rings[i].inside = None;
+                if e.amount > 0.0 {
+                    let i = self.ring(game, "door", "struck", chest, 4.0, 0.5);
+                    self.rings[i].inside = None;
+                }
+                if e.amount > 2.0 {
+                    let i = self.ring(game, "voice", "walker_alert", (e.x, e.y, e.z + HEAD), 9.0, 0.8);
+                    self.rings[i].inside = None;
+                }
+            }
+            EventKind::Creak => {
+                let i = self.ring(game, "step", "walker", (e.x, e.y, e.z + 2.0), 11.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Shove => {
+                self.ring(game, "blow", if e.amount > 0.0 { "hit_blunt" } else { "swing_fists" }, chest, 5.0, 1.0);
+            }
+            EventKind::Smash => {
+                self.ring(game, "door", "broken", chest, 12.0, 1.0);
+            }
+            EventKind::Stirs => {
+                // muffled by nothing: it is meant to be heard all over the house
+                let i = self.ring(game, "door", "struck", chest, 14.0, 1.0);
+                self.rings[i].inside = None;
+            }
+            EventKind::Torch => {
+                self.ring(game, "handling", "dry", chest, 5.0, 0.5);
+            }
+            EventKind::Crash => {
+                self.ring(game, "blow", "hit_car", chest, 8.0, 1.0);
+            }
+            EventKind::Barred => {
+                self.ring(game, "blow", "hit_blunt", chest, 5.0, 1.0);
             }
             // the blow that breaks it is one sound, not two
             EventKind::DoorHit if of(EventKind::DoorBroken).is_none() => {
@@ -390,7 +529,9 @@ impl Once {
                 self.ring(game, "handling", "pick_up", at, 5.0, 1.0);
             }
             EventKind::Used => {
-                self.ring(game, "handling", "eat", chest, 5.0, 1.0);
+                // a bandage is cloth, not food
+                let heals = item::def(e.amount as ItemId).kind == Kind::Heal;
+                self.ring(game, "handling", if heals { "search" } else { "eat" }, chest, 5.0, 1.0);
             }
             EventKind::Dropped => {
                 self.ring(game, "handling", "put_down", at, 5.0, 1.0);
@@ -399,11 +540,29 @@ impl Once {
             EventKind::Hurt => {}
             EventKind::SearchDone => self.quiet.push((e.kind, "the window shows it")),
             EventKind::Pack => self.quiet.push((e.kind, "its zombies are heard")),
+            // a howl from where they come, loud enough to turn the head
+            EventKind::Band => {
+                self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
+            }
             EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
         }
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
+    // Near death one hears one's own heart, the faster the nearer.
+    fn heart(&mut self, game: &Game, s: &Survival, dt: f32) {
+        let left = (s.needs.health / HEART_FROM) as f32;
+        if s.dead || left >= 1.0 {
+            self.beat = 0.0;
+            return;
+        }
+        self.beat -= dt;
+        if self.beat <= 0.0 {
+            self.beat = 0.5 + 0.5 * left;
+            self.ring(game, "blow", "heart", (s.player.x, s.player.y, s.player.z + 30.0), 5.0, 1.0);
+        }
+    }
+
     fn zombies(&mut self, game: &Game, s: &Survival, dt: f32) {
         for n in self.near.iter_mut() {
             n.kept = false;
@@ -424,7 +583,7 @@ impl Once {
                 }
             }
             if at == self.near.len() {
-                let wait = 9.0 * self.rng.next_f32();
+                let wait = 24.0 * self.rng.next_f32();
                 self.near.push(Near { id: z.id, wait: wait, foot: half(z.phase), since: 1.0, kept: true });
             }
             self.near[at].kept = true;
@@ -434,12 +593,15 @@ impl Once {
             self.near[at].wait = if after { wait.min(6.0) } else { wait };
             if self.near[at].wait <= 0.0 {
                 let r = self.rng.next_f32();
-                self.near[at].wait = if after { 2.5 + 3.5 * r } else { 7.0 + 10.0 * r };
+                self.near[at].wait = if after { 3.0 + 4.0 * r } else { 18.0 + 24.0 * r }; // a moan ought to mean something
                 if z.knock <= 0.0 && self.voices(true) < MOANS_MOST {
                     self.say(game, &z, 0, 0.0);
                 }
             }
-            if d < FEET_FAR && !z.standing && z.knock <= 0.0 {
+            // a brute's steps are heard from far, and before anyone else's
+            let far = if z.kind == foe::BRUTE { FEET_FAR_BRUTE } else { FEET_FAR };
+            let d = if z.kind == foe::BRUTE { d * 0.2 } else { d };
+            if d < far && !z.standing && z.knock <= 0.0 {
                 let mut k = 0;
                 while k < walkers.len() && walkers[k].0 <= d {
                     k += 1;
@@ -469,6 +631,10 @@ impl Once {
                 }
             }
             if lands {
+                if z.kind == foe::BRUTE {
+                    self.tread(game, "brute", (z.x, z.y, z.z), 1.0, 12.0, false);
+                    continue;
+                }
                 let feral = z.kind == foe::FERAL;
                 let hurry = ((z.speed / 150.0) as f32).max(0.3).min(1.0);
                 let force = if z.mind == Mind::Chase || z.mind == Mind::Hunt { hurry } else { 0.3 };

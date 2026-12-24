@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "server",
+    deps = ["@rattle//library/std", "//door"],
+    o3 = True,
+)

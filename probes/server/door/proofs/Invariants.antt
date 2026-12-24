@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ℕ, length, ⊤, ◌-◌, ◌+◌, ◌≤◌, ◌<◌, ◌≡◌, ◌%◌
+from Rattle.door.crate.given use unmask-given, frame-given
+from Rattle.door.crate.given use hello-stir-given, hello-sha1-given, hello-base64-given
+
+abbrev pub unmask {𝓁} : unmask-given {𝓁, _}
+unmask = record {
+  loop-i = λ now. (now.i ≤ length now.payload.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.payload - now.i;
+}
+
+abbrev pub hello-stir {𝓁} : hello-stir-given {𝓁, _}
+hello-stir = record {
+  load = λ now. (now.i ≤ 16) × (length now.w ≡ now.i);
+  load-measure = λ now. 16 - now.i;
+  grow = λ now. (16 ≤ now.k) × (now.k ≤ 80) × (length now.w ≡ now.k);
+  grow-measure = λ now. 80 - now.k;
+  mix = λ now. (now.t ≤ 80) × (length now.w ≡ 80);
+  mix-measure = λ now. 80 - now.t;
+}
+
+abbrev pub hello-sha1 {𝓁} : hello-sha1-given {𝓁, _}
+hello-sha1 = record {
+  copy = λ now. (now.n ≤ length now.message.now) × (length now.m ≡ now.n);
+  copy-measure = λ now. length now.message - now.n;
+  pad = λ now. length now.m + now.left ≤ 4200;
+  pad-measure = λ now. now.left;
+  blocks = λ now. now.at ≤ length now.m;
+  blocks-measure = λ now. length now.m - now.at;
+  loop-x = λ now. ⊤;
+}
+
+abbrev pub hello-base64 {𝓁} : hello-base64-given {𝓁, _}
+hello-base64 = record {
+  threes = λ now. now.i ≤ length now.bytes.now;
+  threes-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub frame {𝓁} : frame-given {𝓁, _}
+frame = record { loop-b = λ now. ⊤ }

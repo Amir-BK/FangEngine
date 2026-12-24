@@ -71,6 +71,21 @@ pub fn run(c: &mut Check) {
     frame(&mut g, &input(KEY_1, 0));
     let s = survival(&g);
     c.line(s.bag.count(item::BANDAGE) == 1 && s.needs.bleeding == 0, "a bandage stops the bleeding and is used up");
+
+    // clothes do for a bandage, only while there is a wound, and mend nothing
+    let mut g = new_game();
+    survival_mut(&mut g).foes.list.clear();
+    survival_mut(&mut g).bag.add(item::DIRTY_CLOTHES, 2);
+    frame(&mut g, &input(KEY_1, 0));
+    let kept = survival(&g).bag.count(item::DIRTY_CLOTHES) == 2;
+    frame(&mut g, &input(0, 0));
+    survival_mut(&mut g).needs.health = 50.0;
+    survival_mut(&mut g).needs.bleed();
+    let told = survival(&g).objective();
+    frame(&mut g, &input(KEY_1, 0));
+    let s = survival(&g);
+    println!("      {}, health {:.1}", told, s.needs.health);
+    c.line(kept && told.starts_with("Bleeding") && s.bag.count(item::DIRTY_CLOTHES) == 1 && s.needs.bleeding == 0 && s.needs.health < 51.0, "clothes stop the bleeding for want of a bandage");
     report(&g);
 
     // the rules on their own

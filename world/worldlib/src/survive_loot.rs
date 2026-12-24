@@ -15,6 +15,7 @@ use survival::bag::Stack;
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
+use survival::weapon;
 use worldgen::furnish::front_of;
 use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
@@ -36,8 +37,11 @@ use crate::town::HouseSpec;
 use crate::world::World;
 
 const EYE: f64 = 40.0; // what one sees from, above the feet
+const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
+const BODY_LESS: f64 = 0.25; // what the camera looks at goes before what the figure faces
 const FACING: f64 = 0.4; // the cosine of how far to the side a thing may be and still be "in front"
 const TURN_COST: f64 = 40.0; // so much farther counts a thing that far to the side as one ahead
+const BESIDE: f64 = 56.0; // and this near one need only not have it behind one
 const AT_FEET: f64 = 30.0; // a thing on the ground this near comes before the cupboard beside it
 const HAND_LOW: f64 = -14.0; // how far below and above the feet a hand reaches
 const HAND_HIGH: f64 = 70.0;
@@ -55,6 +59,7 @@ const ON_GROUND: u8 = 0;
 const IN_HOUSE: u8 = 1;
 const ON_BODY: u8 = 2;
 const ON_FRONT: u8 = 3; // a piece that opens (Key::n is its piece_key)
+const IN_CRATE: u8 = 4; // survive_crate.rs
 pub const NO_KEY: u32 = u32::MAX; // Thing::piece of one on the floor
 
 #[derive(Clone, Copy)]
@@ -422,15 +427,15 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
     use crate::premises::{BACKROOM, DINING, KIOSK, KITCHEN, LAVATORY, OFFICE, SALES, STOREROOM};
     let (least, more, list): (u32, u32, &[item::ItemId]) = match kind {
         SALES => (2, 2, &[item::BEANS, item::SOUP, item::CRACKERS, item::CHIPS, item::CHOCOLATE, item::CEREAL, item::PEANUT_BUTTER, item::WATER, item::WATER, item::SODA, item::SODA, item::SOAP, item::BATTERIES, item::TAPE]),
-        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE]),
+        STOREROOM => (1, 2, &[item::BEANS, item::SOUP, item::RATION_BAR, item::WATER, item::SOAP, item::BATTERIES, item::TAPE, item::FIRE_BOTTLE]),
         OFFICE => (0, 2, &[item::BATTERIES, item::TAPE, item::CHOCOLATE]),
         DINING => (1, 1, &[item::WATER, item::SODA, item::BREAD, item::APPLE]),
         KITCHEN => (1, 2, &[item::BREAD, item::SOUP, item::BEANS, item::CHEESE, item::JAM, item::WATER, item::KNIFE]),
         LAVATORY => (0, 2, &[item::SOAP]),
         KIOSK => (1, 2, &[item::TAPE, item::BATTERIES, item::CHOCOLATE, item::CHIPS, item::CRACKERS, item::WATER, item::SODA]),
-        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER]),
+        BACKROOM => (1, 2, &[item::SCRAP, item::SCRAP, item::TAPE, item::BATTERIES, item::WATER, item::FIRE_BOTTLE]),
         // a barn's: what a farm mends things with, and a hatchet now and then
-        HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::HATCHET]),
+        HALL => (2, 3, &[item::TWINE, item::TWINE, item::TWINE, item::SCRAP, item::SCRAP, item::SCRAP, item::TAPE, item::TAPE, item::CLOTH, item::CLOTH, item::CLOTH, item::FIRE_BOTTLE, item::HATCHET]),
         _ => return false,
     };
     let mut on: Vec<usize> = Vec::new();
@@ -466,7 +471,7 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
             return;
         }
         let pick = match kind - crate::civic::SERVICE {
-            POLICE => if roll < 6 { item::PISTOL } else if roll < 40 { item::AMMO_9 } else { item::BANDAGE },
+            POLICE => if roll < 6 { item::PISTOL } else if roll < 40 { item::AMMO_9 } else if roll < 45 { item::SMG } else { item::BANDAGE },
             FIRE => if roll < 12 { item::HATCHET } else if roll < 22 { item::MEDKIT } else { item::BANDAGE },
             SCHOOL => if roll < 20 { item::TAPE } else if roll < 42 { item::WATER } else { item::CRACKERS },
             POWER | NUCLEAR => if roll < 25 { item::BATTERIES } else if roll < 42 { item::TAPE } else { item::SCRAP },
@@ -478,6 +483,8 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
                 if roll < 7 { item::TACTICAL_PACK } else { item::BOONIE }
             } else if roll < 31 {
                 item::AMMO_308
+            } else if roll < 39 {
+                item::SMG
             } else {
                 item::MRE
             },
@@ -567,7 +574,7 @@ fn piece_word(kind: u8) -> &'static str {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -579,9 +586,18 @@ fn house_key(s: &HouseSpec) -> (i64, i64) {
     (s.lcx.floor() as i64, s.lcy.floor() as i64)
 }
 
+// The word for what is searched.
+fn source_name(what: u8) -> &'static str {
+    if what == IN_CRATE { "supply crate" } else { "body" }
+}
+
 fn reach_of(what: u8) -> f64 {
     if what == ON_BODY {
         loot::BODY_REACH
+    } else if what == IN_CRATE {
+        loot::CRATE_REACH
+    } else if what == ON_GROUND {
+        loot::GROUND_REACH
     } else {
         loot::REACH
     }
@@ -601,7 +617,7 @@ pub fn score_of(d: f64, facing: f64) -> Option<f64> {
 }
 
 // A box lying at (x, y) with its bottom at z: `len` along the direction `turn`, `wide` across, `high` up.
-fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64, wide: f64, high: f64, col: Color) {
+pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len: f64, wide: f64, high: f64, col: Color) {
     let ux = cos(turn) as f64;
     let uy = sin(turn) as f64;
     let cx = x + ux * along;
@@ -623,13 +639,17 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     let steel = Color::rgb(120, 126, 134);
     let wood = Color::rgb(146, 100, 56);
     let pale = Color::rgb(232, 230, 222);
-    if id >= item::BREAD && (id as usize) < item::COUNT {
+    if id >= item::BREAD && id <= item::SOAP {
         crate::provisions::draw(out, x, y, z, turn, id);
     } else if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER {
         let label = if id == item::BEANS { Color::rgb(214, 150, 60) } else if id == item::SOUP { Color::rgb(184, 72, 52) } else if id == item::SODA { Color::rgb(206, 46, 46) } else { Color::rgb(170, 112, 54) };
         prism(out, x, y, z, 3.4, 2.0, 8, false, steel);
         prism(out, x, y, z + 2.0, 3.5, 4.5, 8, false, label);
         prism(out, x, y, z + 6.5, 3.4, 1.5, 8, true, pale);
+    } else if id == item::FIRE_BOTTLE {
+        prism(out, x, y, z, 3.0, 8.0, 8, true, Color::rgb(64, 112, 58));
+        prism(out, x, y, z + 8.0, 1.4, 3.0, 6, false, Color::rgb(80, 132, 72));
+        slab(out, x, y, z + 10.5, turn, 1.2, 3.6, 2.2, 4.0, Color::rgb(226, 88, 40));
     } else if id == item::WATER {
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));
@@ -645,7 +665,7 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
-    } else if survival::weapon::classic(item::def(id).weapon) {
+    } else if id == item::SMG || survival::weapon::classic(item::def(id).weapon) {
         let axis = Vec3::new(cos(turn), 0.0, sin(turn));
         let up = Vec3::new(sin(turn), 0.0, -cos(turn));
         crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + 1.0, y) - axis * 0.08, axis, up);
@@ -900,10 +920,11 @@ impl Survival {
     // Food, water and a bat a few steps ahead, once in a life.
     fn start_things(&mut self, world: &World) {
         let mut rng = Rng::new(mix(self.seed, 0x57a27));
-        let what = [item::random_food(false, rng.next_f32() as f64), item::WATER, item::BAT];
+        // the bat nearest: somebody is on the way (survive_director.rs, opening)
+        let what = [item::BAT, item::WATER, item::random_food(false, rng.next_f32() as f64), item::BANDAGE, item::FIRE_BOTTLE];
         for i in 0..what.len() {
-            let turn = self.player.yaw + ((i as f32) - 1.0) * 0.45 + 0.17;
-            let far = 90.0 + 35.0 * (i as f64);
+            let turn = self.player.yaw + [-0.10, 0.52, -0.62, 0.18, -0.24][i];
+            let far = if i == 4 { 140.0 } else { 90.0 + 35.0 * (i as f64) };
             let mut x = self.player.x - (sin(turn) as f64) * far;
             let mut y = self.player.y - (cos(turn) as f64) * far;
             let z = world.footing(x, y);
@@ -1056,11 +1077,13 @@ impl Survival {
         if d > reach_of(t.key.what) {
             return None;
         }
-        let ahead_x = -(sin(self.player.yaw) as f64);
-        let ahead_y = -(cos(self.player.yaw) as f64);
-        let facing = if d < 12.0 { 1.0 } else { ((t.x - px) * ahead_x + (t.y - py) * ahead_y) / d };
+        let mut facing = if d < 12.0 { 1.0 } else { self.facing(t.x - px, t.y - py, d) };
+        let at_feet = t.key.what != ON_BODY && d <= AT_FEET && rise < 8.0;
+        if at_feet || (t.key.what == ON_GROUND && d <= BESIDE && facing > 0.0) {
+            facing = facing.max(FACING); // one need not turn round for what one stands on
+        }
         let mut s = score_of(d, facing)?;
-        if t.key.what != ON_BODY && d <= AT_FEET && rise < 8.0 {
+        if at_feet {
             s -= AT_FEET;
         }
         if s >= best || !self.reaches(world, t.key.what, t.rx, t.ry, t.z, (tall * 0.6).max(4.0)) {
@@ -1090,7 +1113,7 @@ impl Survival {
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
-            if (g.x - px).abs() > loot::REACH || (g.y - py).abs() > loot::REACH {
+            if (g.x - px).abs() > loot::GROUND_REACH || (g.y - py).abs() > loot::GROUND_REACH {
                 continue;
             }
             let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u64 };
@@ -1204,6 +1227,12 @@ impl Survival {
     fn find_target(&mut self, world: &World, aim: &Aim) -> (Option<Target>, f64) {
         let mut things: Vec<(Target, f64)> = Vec::new();
         self.near_things(&mut things);
+        if let Some(c) = self.drops.lying {
+            let key = Key { what: IN_CRATE, hx: 0, hy: 0, n: c.n as u64 };
+            if c.high <= 0.0 && !self.emptied(key) {
+                things.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
+            }
+        }
         let mut best: Option<Target> = None;
         let mut near = 1.0e12;
         for i in 0..things.len() {
@@ -1253,6 +1282,11 @@ impl Survival {
         (best, near)
     }
 
+    // Has supply crate `n` been opened?
+    pub fn crate_searched(&self, n: u32) -> bool {
+        self.loot.stored_at(Key { what: IN_CRATE, hx: 0, hy: 0, n: n as u64 }).is_some()
+    }
+
     // For the check's timing of what E would act on.
     #[doc(hidden)]
     pub fn find_probe(&mut self, world: &World, aim: &Aim) -> bool {
@@ -1270,7 +1304,17 @@ impl Survival {
     // What a search of a body will find.
     fn roll_source(&self, t: &Target) -> Vec<Stack> {
         let mut out: Vec<Stack> = Vec::new();
-        loot::body_contents(mix(mix(self.seed, 0xb0d7), t.key.n as u32), t.thing, &mut out);
+        let n = t.key.n as u32;
+        if t.key.what == IN_CRATE {
+            loot::crate_contents(n, &mut out);
+            return out;
+        }
+        loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, &mut out);
+        if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES) {
+            if let Some(id) = loot::in_pocket(mix(mix(self.seed, 0x90c7), n) % 100) {
+                loot::put_in(&mut out, Stack { item: id, count: item::def(id).pickup });
+            }
+        }
         out
     }
 
@@ -1281,8 +1325,10 @@ impl Survival {
             for k in 0..self.loot.stored[i].items.len() {
                 items.push(self.loot.stored[i].items[k]);
             }
-            self.loot.container = Some(Container { title: "body", items: items });
+            self.loot.container = Some(Container { title: source_name(t.key.what), items: items });
             self.loot.source = Some(t);
+            // the container's window shows the bag as well: one opened during the search goes into it, and closes with it
+            self.bag_open = false;
         }
     }
 
@@ -1317,7 +1363,7 @@ impl Survival {
         let whole = done.min(need).floor() as u32;
         while self.loot.noises < whole {
             self.loot.noises += 1;
-            let quiet = if need > loot::BODY_SECONDS { loot::SNEAK_NOISE } else { 1.0 };
+            let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
             let z = self.player.z;
             self.foes.noise(px, py, z, loot::NOISE_RADIUS * quiet);
         }
@@ -1329,11 +1375,22 @@ impl Survival {
         let mut items: Vec<Stack> = Vec::new();
         for i in 0..self.loot.pending.len() {
             items.push(self.loot.pending[i]);
+            self.not_empty(self.loot.pending[i].item);
         }
         let n = items.len() as f64;
         self.loot.stored.push(Stored { key: t.key, items: items });
         self.event(EventKind::SearchDone, t.x, t.y, t.z, n);
         self.open_window(t);
+    }
+
+    // A gun that is found has some rounds in it.
+    pub fn not_empty(&mut self, what: item::ItemId) {
+        let w = item::def(what).weapon;
+        let holds = weapon::def(w).magazine;
+        if holds > 0 {
+            let some = (holds + 1) / 2;
+            self.fight.loaded[w as usize] = self.fight.loaded[w as usize].max(some);
+        }
     }
 
     // E on what is in front: pick it up, open a searched body again, or begin to search one.
@@ -1364,7 +1421,7 @@ impl Survival {
             self.open_window(t);
             return;
         }
-        let need = loot::BODY_SECONDS * if self.sneaking { loot::SNEAK_TIME } else { 1.0 };
+        let need = if t.key.what == IN_CRATE { loot::CRATE_SECONDS } else { loot::BODY_SECONDS } * if self.sneaking { loot::SNEAK_TIME } else { 1.0 };
         self.loot.pending = self.roll_source(&t);
         self.loot.search = Some(Search { done: 0.0, need: need });
         self.loot.source = Some(t);
@@ -1372,6 +1429,14 @@ impl Survival {
         self.loot.from_y = self.player.y;
         self.loot.noises = 0;
         self.event(EventKind::SearchStarted, t.x, t.y, t.z, 0.0);
+    }
+
+    // How far in front something (dx, dy) and so `l` away is, a cosine: in front of the camera, or a little less so of the figure, which
+    // does not turn round with the camera while it stands.
+    pub fn facing(&self, dx: f64, dy: f64, l: f64) -> f64 {
+        let look = -((sin(self.gaze) as f64) * dx + (cos(self.gaze) as f64) * dy) / l;
+        let body = -((sin(self.player.yaw) as f64) * dx + (cos(self.player.yaw) as f64) * dy) / l;
+        look.max(body - BODY_LESS)
     }
 
     // E on a piece that opens. Opening it makes one noise; shutting it none.
@@ -1384,6 +1449,10 @@ impl Survival {
             }
             None => {
                 self.loot.opened.push(at);
+                if !self.drawers_seen.contains(&at) {
+                    self.drawers_seen.push(at);
+                    self.drawer_new = true;
+                }
                 true
             }
         };
@@ -1410,6 +1479,7 @@ impl Survival {
         if got == 0 {
             return;
         }
+        self.not_empty(t.stack.item);
         match self.loot.gone.iter().position(|g| g.hx == hx && g.hy == hy && g.id == id) {
             Some(k) => self.loot.gone[k].count += got,
             None => self.loot.gone.push(Gone { hx: hx, hy: hy, id: id, count: got }),
@@ -1424,7 +1494,8 @@ impl Survival {
         self.event(EventKind::PickedUp, x, y, t.z, t.stack.item as f64);
     }
 
-    pub fn loot_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
+    pub fn loot_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, boom: &mut Boom) {
+        self.gaze = boom.yaw;
         if !self.loot.started {
             self.loot.started = true;
             self.start_things(world);
@@ -1440,7 +1511,9 @@ impl Survival {
                 Some(t) => distance_to(t.x, t.y, self.player.x, self.player.y) > reach_of(t.key.what),
                 None => false,
             };
-            if far || s.keys.attack || (s.keys.interact && empty) {
+            // nor does one go on rummaging while being bitten
+            let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
+            if far || struck || s.keys.attack || (s.keys.interact && empty) {
                 self.close_container();
             } else if s.keys.interact {
                 self.take_all();
@@ -1450,7 +1523,10 @@ impl Survival {
         } else if !self.bag_open {
             let (target, score) = self.find_target(world, &s.aim);
             self.loot.target = target;
-            self.door = self.find_door(world, score); // a door that is nearer than that
+            // a door that is nearer than that, or not much farther: bodies lie in doorways, and the door is what matters then (what one
+            // looks straight at goes before any door)
+            let score = if score < 0.0 { score } else { score + DOOR_FIRST };
+            self.door = self.find_door(world, score);
             if s.keys.interact && !self.loot.closed {
                 if let Some(u) = self.door {
                     self.use_door(world, u);
@@ -1476,18 +1552,19 @@ impl Survival {
             return None;
         }
         if let Some(u) = &self.door {
-            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else { "Open door".to_string() });
+            return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
         }
         let t = self.loot.target?;
         let mut words = String::new();
         if t.key.what == ON_FRONT {
             words.push_str(if self.loot.is_open(t.key.hx, t.key.hy, t.key.n as u32) { "Close " } else { "Open " });
             words.push_str(piece_word(t.thing));
-        } else if t.key.what != ON_BODY {
+        } else if t.key.what == ON_GROUND || t.key.what == IN_HOUSE {
             words.push_str("Take ");
             words.push_str(word(t.thing));
         } else {
-            words.push_str(if self.loot.stored_at(t.key).is_some() { "Open body" } else { "Search body" });
+            words.push_str(if self.loot.stored_at(t.key).is_some() { "Open " } else { "Search " });
+            words.push_str(source_name(t.key.what));
         }
         Some(words)
     }

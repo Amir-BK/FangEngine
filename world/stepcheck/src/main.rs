@@ -1,0 +1,282 @@
+// stepcheck - the step on foot that the multiplayer server and its clients share (worldlib's walker.rs), taken by both kinds of world: the one that
+// keeps chunks for many (the server's) and the ring round one eye (a client's). Figures start in towns, in houses, on the coast and in the sea and are
+// pressed about by dice. After every step the two have to agree to the last bit, and so does a third, which walks on without ever being put
+// into bits and back. The text is the same from every build (tools/check-step.sh compares four), since a client's step has to be the server's.
+//   stepcheck          PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
+//   stepcheck times    also what a step costs (stderr)
+
+use std::time::Instant;
+
+use worldlib::character::Character;
+use worldlib::fingerprint::Mix;
+use worldlib::game::SEEDS;
+use worldlib::housewalk::to_world;
+use worldlib::obstacle::Obstacle;
+use worldlib::walker::{self, Feet, Press};
+use worldlib::world::World;
+
+const VIEW: i32 = 4;
+
+struct Dice {
+    s: u64,
+}
+
+impl Dice {
+    fn next(&mut self) -> u32 {
+        self.s = self.s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.s >> 33) as u32
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+}
+
+struct Check {
+    failures: u32,
+}
+
+impl Check {
+    fn line(&mut self, ok: bool, what: &str) {
+        println!("{}  {}", if ok { "PASS" } else { "FAIL" }, what);
+        if !ok {
+            self.failures += 1;
+        }
+    }
+}
+
+struct Three {
+    many: World,
+    ring: World,
+    server: Character,
+    client: Character,
+    straight: Character,
+    near: Vec<Obstacle>,
+    micros: u64,
+    steps: u64,
+}
+
+// What the figures met on a tour.
+struct Tour {
+    hash: u64,
+    apart: u32, // steps after which the two worlds did not agree
+    bent: u32,  // steps after which the one that is never put into bits was elsewhere
+    lost: u32,
+    indoors: u32,
+    swum: u32,
+    waded: u32,
+    chunks: u32,
+    way: f64,
+}
+
+impl Tour {
+    fn new() -> Tour {
+        Tour { hash: 0, apart: 0, bent: 0, lost: 0, indoors: 0, swum: 0, waded: 0, chunks: 0, way: 0.0 }
+    }
+}
+
+fn settle(t: &mut Three, at: &Feet) {
+    let c = at.chunk();
+    t.many.set_eyes(&[c]);
+    t.many.settle(c[0], c[1], walker::NEAR);
+    t.ring.settle(c[0], c[1], walker::NEAR);
+}
+
+fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, tour: &mut Tour) {
+    let mut a = start;
+    let mut b = start;
+    let mut m = Mix::new();
+    m.word(tour.hash);
+    settle(t, &a);
+    t.straight.stand_as(&start, &t.ring);
+    let mut press = Press { ahead: 255, aside: 128, held: 0, yaw: walker::turn_of(start.heading()), pitch: 16384 };
+    let mut left = 20;
+    let mut swing: i32 = 0;
+    for _s in 0..steps {
+        if left == 0 {
+            left = 5 + dice.below(60);
+            swing = (dice.below(1200) as i32) - 600;
+            press.ahead = [255, 255, 255, 255, 200, 128, 0, 60][dice.below(8) as usize];
+            press.aside = [128, 128, 128, 128, 255, 0, 170, 90][dice.below(8) as usize];
+            press.held = [0, 0, walker::SPRINT, walker::SPRINT, walker::SNEAK, walker::FACE, walker::SPRINT | walker::FACE, 0xffff][dice.below(8) as usize];
+            press.pitch = dice.below(65536) as u16;
+            if dice.below(4) == 0 {
+                press.yaw = dice.below(65536) as u16;
+            }
+        }
+        left -= 1;
+        press.yaw = ((press.yaw as i32) + swing) as u32 as u16;
+        let was = a;
+        settle(t, &a);
+        let t0 = Instant::now();
+        let ok = walker::walk(&t.many, &mut t.server, &mut a, &press, &mut t.near);
+        t.micros += t0.elapsed().as_nanos() as u64 / 100;
+        t.steps += 1;
+        let ok2 = walker::walk(&t.ring, &mut t.client, &mut b, &press, &mut t.near);
+        walker::go(&t.ring, &mut t.straight, &press, &mut t.near);
+        if a != b {
+            tour.apart += 1;
+            b = a;
+        }
+        if t.straight.feet() != a {
+            tour.bent += 1;
+            t.straight.stand_as(&a, &t.ring);
+        }
+        if !ok || !ok2 {
+            tour.lost += 1;
+        }
+        let (p, q) = (was.place(), a.place());
+        tour.way += ((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1])).sqrt();
+        if a.chunk() != was.chunk() {
+            tour.chunks += 1;
+        }
+        if a.state & walker::SWIMS != 0 {
+            tour.swum += 1;
+        }
+        if a.state & walker::WADES != 0 {
+            tour.waded += 1;
+        }
+        if t.many.indoors(q[0], q[1], q[2] + 1.0) {
+            tour.indoors += 1;
+        }
+        for v in [a.x, a.y, a.z, a.road, a.depth, a.yaw as u64, a.speed as u64, a.aside as u64, a.legs as u64, a.state as u64] {
+            m.word(v);
+        }
+        let s = a.seen();
+        for v in [s.x as u64, s.y as u64, s.z as u64, s.yaw as u64, s.speed as u64, s.aside as u64, s.state as u64] {
+            m.word(v);
+        }
+    }
+    tour.hash = m.get();
+}
+
+fn report(check: &mut Check, name: &str, n: u32, t: &Tour) {
+    println!(
+        "      {}: {} tours, {:.0} m, {} chunk borders, steps in houses {}, wading {}, swimming {}, hash {:016x}",
+        name,
+        n,
+        t.way * 0.03,
+        t.chunks,
+        t.indoors,
+        t.waded,
+        t.swum,
+        t.hash
+    );
+    check.line(n > 0 && t.apart == 0, &format!("{}: the server's world and a client's agree on every step ({} apart)", name, t.apart));
+    check.line(t.bent == 0, &format!("{}: a figure put into bits and back walks as one that never was ({} apart)", name, t.bent));
+    check.line(t.lost == 0, &format!("{}: every step ends in a place", name));
+}
+
+// The figure stood at (x, y) as it comes, whatever is there.
+fn dropped(t: &mut Three, x: f64, y: f64, yaw: f32) -> Feet {
+    let mut f = Feet::nowhere();
+    f.x = x.to_bits();
+    f.y = y.to_bits();
+    settle(t, &f);
+    t.server.place(x, y, yaw);
+    t.server.z = t.many.footing(x, y);
+    t.server.ground(&t.many);
+    t.server.ground(&t.many);
+    t.server.feet()
+}
+
+fn main() {
+    let times = std::env::args().nth(1).unwrap_or_default() == "times";
+    let mut check = Check { failures: 0 };
+    let mut many = World::for_many(SEEDS[walker::SEED], VIEW);
+    many.pictures = false;
+    walker::dress(&mut many);
+    let mut ring = World::with_max(SEEDS[walker::SEED], VIEW);
+    ring.radius = VIEW;
+    walker::dress(&mut ring);
+    let (s1, s2) = (walker::stamp(&mut many), walker::stamp(&mut ring));
+    check.line(s1 == s2, &format!("the world's stamp: {:08x} for many, {:08x} for one", s1, s2));
+    let mut t = Three { many: many, ring: ring, server: Character::new(), client: Character::new(), straight: Character::new(), near: Vec::new(), micros: 0, steps: 0 };
+    let mut dice = Dice { s: 20261224 };
+
+    // the first arrivals: round the landing, and round the island's middle
+    let land = walker::landing(&t.many);
+    println!("      the landing: {:.0} {:.0}", land.0, land.1);
+    let mut walks = Tour::new();
+    let mut n = 0;
+    for k in 0..60 {
+        let c = if k % 2 == 0 { land } else { (0.0, 0.0) };
+        let x = c.0 + (dice.below(6000) as f64) - 3000.0;
+        let y = c.1 + (dice.below(6000) as f64) - 3000.0;
+        let mut at = Feet::nowhere();
+        at.x = x.to_bits();
+        at.y = y.to_bits();
+        settle(&mut t, &at);
+        if let Some(f) = walker::arrive(&t.many, &mut t.server, &at, dice.below(65536) as u16, &mut t.near) {
+            tour(&mut t, f, &mut dice, 900, &mut walks);
+            n += 1;
+        }
+    }
+    check.line(n >= 20, &format!("of 60 places tried {} are fit to arrive at", n));
+    report(&mut check, "streets", n, &walks);
+
+    // from the middle of every house round there, both floors' worth of furniture and stairs in the way
+    let mut rooms = Tour::new();
+    let mut n = 0;
+    for c in [[0, 0], [(land.0 / 1000.0).floor() as i32, (land.1 / 1000.0).floor() as i32], [2, 1], [-2, -1]] {
+        let mut at = Feet::nowhere();
+        at.x = ((c[0] as f64 + 0.5) * 1000.0).to_bits();
+        at.y = ((c[1] as f64 + 0.5) * 1000.0).to_bits();
+        settle(&mut t, &at);
+        let mut starts: Vec<(f64, f64, f32)> = Vec::new();
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = t.many.get(c[0] + dx, c[1] + dy) {
+                    for h in t.many.slots[i].open.iter() {
+                        let p = to_world(&h.spec, h.spec.shift, h.spec.front_b - h.spec.d * 0.5);
+                        starts.push((p.0, p.1, (dice.below(6283) as f32) * 0.001));
+                    }
+                }
+            }
+        }
+        for s in starts.iter().take(12) {
+            let f = dropped(&mut t, s.0, s.1, s.2);
+            tour(&mut t, f, &mut dice, 600, &mut rooms);
+            n += 1;
+        }
+    }
+    report(&mut check, "houses", n, &rooms);
+    check.line(rooms.indoors > 3000, "and they were in them");
+
+    // the beach and the sea: out from the landing until it is deep
+    let mut sea = Tour::new();
+    let mut n = 0;
+    let (mut x, mut y) = land;
+    for _k in 0..400 {
+        let up = worldgen::island::inland(&t.many.seed, x, y);
+        x -= up.0 * 100.0;
+        y -= up.1 * 100.0;
+        let deep = worldgen::island::sea_depth(&t.many.seed, x, y);
+        if deep < 0.0 {
+            continue;
+        }
+        if n == 24 {
+            break;
+        }
+        let f = dropped(&mut t, x, y, dice.below(6283) as f32 * 0.001);
+        tour(&mut t, f, &mut dice, 900, &mut sea);
+        n += 1;
+    }
+    report(&mut check, "coast", n, &sea);
+    check.line(sea.swum > 300 && sea.waded > 100, "and they swam and waded");
+
+    // no numbers: a step from there is not taken
+    let mut bad = Feet::nowhere();
+    bad.x = f64::NAN.to_bits();
+    let kept = bad;
+    let press = Press { ahead: 255, aside: 128, held: 0, yaw: 0, pitch: 0 };
+    check.line(!walker::walk(&t.many, &mut t.server, &mut bad, &press, &mut t.near) && bad == kept, "a step from no number is not taken");
+    if times {
+        eprintln!("a step: {:.1} us over {} steps", t.micros as f64 / 10.0 / (t.steps as f64), t.steps);
+    }
+    if check.failures == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", check.failures);
+        std::process::exit(1);
+    }
+}

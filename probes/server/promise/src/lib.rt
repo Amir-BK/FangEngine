@@ -1,0 +1,10 @@
+//! Spike: may a function that does IO still promise something about what it gives back?
+#![targets("x86_64-linux")]
+
+#[unconfined]
+pub fn said(n: u32) -> u32
+    ensures { result ≤ 10 }
+{
+    println!("{}", n);
+    if n > 10 { 10 } else { n }
+}

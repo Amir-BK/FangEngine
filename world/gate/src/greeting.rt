@@ -1,0 +1,147 @@
+//! The request that opens a WebSocket (RFC 6455, 4.2) and its answer.
+
+use crate::digest::{base64, sha1};
+
+/// The longest request, in bytes. A browser's has less than 1000, but for cookies, which a page of ours has none of.
+pub const REQUEST_MOST: usize = 4096;
+/// The longest address, in bytes: an IPv6 one with an IPv4 one in it has 45.
+pub const ADDRESS_MOST: usize = 45;
+
+#[derive(Drop)]
+pub enum Request {
+    /// The end is not there yet.
+    More,
+    /// Not a request for a WebSocket.
+    Bad,
+    /// How many bytes it has, WebSocket's key, and the address that the proxy in front says it comes from (empty without a proxy).
+    Good { len: usize, key: Vec<u8>, from: Vec<u8> },
+}
+
+/// How many bytes there are up to the first empty line, with it.
+fn end_of(bytes: &[u8]) -> Option<usize>
+    ensures { (n : ℕ) → result ≡ Some n → (n ≤ length bytes.now) × (4 ≤ n) }
+{
+    let mut i: usize = 4;
+    'find: while i <= bytes.len() {
+        if bytes[i - 4] == 13 && bytes[i - 3] == 10 && bytes[i - 2] == 13 && bytes[i - 1] == 10 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn small(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { c + 32 } else { c }
+}
+
+/// Whether `bytes` has `word` at `at`, whatever its case; `word` is in small letters.
+fn is_at(bytes: &[u8], at: usize, word: &[u8]) -> bool
+    ensures { result ≡ true → at + length word.now ≤ length bytes.now }
+{
+    if bytes.len() < word.len() || at > bytes.len() - word.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    'each: while i < word.len() {
+        if small(bytes[at + i]) != word[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What stands behind `name` (in small letters, with its colon) in a line of its own, without the spaces round it. The last one, if
+/// there are several.
+fn field(bytes: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    let mut found = None;
+    let mut i: usize = 1;
+    'lines: while i < bytes.len() {
+        if bytes[i - 1] == 10 && is_at(bytes, i, name) {
+            let mut from = i + name.len();
+            'spaces: while from < bytes.len() && bytes[from] == 32 {
+                from += 1;
+            }
+            let mut to = from;
+            'value: while to < bytes.len() && bytes[to] != 13 && bytes[to] != 10 {
+                to += 1;
+            }
+            'behind: while to > from && bytes[to - 1] == 32 {
+                to -= 1;
+            }
+            let mut v: Vec<u8> = Vec::new();
+            v.extend_from_slice(&bytes[from..to]);
+            found = Some(v);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The last of the addresses that commas part: the one that the nearest proxy wrote.
+fn last_of(list: &[u8]) -> Vec<u8>
+{
+    let mut from = list.len();
+    'back: while from > 0 && list[from - 1] != 44 && list[from - 1] != 32 {
+        from -= 1;
+    }
+    let mut v: Vec<u8> = Vec::new();
+    v.extend_from_slice(&list[from..]);
+    v
+}
+
+pub fn request(bytes: &[u8]) -> Request
+    ensures inside { (len : ℕ) (key from : List ℕ) → result ≡ types.greeting-Request.Good len key from → (len ≤ length bytes.now) × (0 < len) }
+    ensures short { (len : ℕ) (key from : List ℕ) → result ≡ types.greeting-Request.Good len key from → (length key ≤ 64) × (length from ≤ 45) }
+    ensures more { result ≡ types.greeting-Request.More → length bytes.now < 4096 }
+{
+    let len = match end_of(bytes) {
+        Some(n) => n,
+        None => return if bytes.len() < REQUEST_MOST { Request::More } else { Request::Bad },
+    };
+    let all = &bytes[..len];
+    if !is_at(all, 0, b"get ") {
+        return Request::Bad;
+    }
+    let upgrade = match field(all, b"upgrade:") {
+        Some(v) => v,
+        None => return Request::Bad,
+    };
+    let version = match field(all, b"sec-websocket-version:") {
+        Some(v) => v,
+        None => return Request::Bad,
+    };
+    let key = match field(all, b"sec-websocket-key:") {
+        Some(v) => v,
+        None => return Request::Bad,
+    };
+    if upgrade.len() != 9 || !is_at(&upgrade, 0, b"websocket") || version.len() != 2 || !is_at(&version, 0, b"13") {
+        return Request::Bad;
+    }
+    if key.len() < 16 || key.len() > 64 {
+        return Request::Bad;
+    }
+    let from = match field(all, b"x-forwarded-for:") {
+        Some(v) => last_of(&v),
+        None => Vec::new(),
+    };
+    if from.len() > ADDRESS_MOST {
+        return Request::Bad;
+    }
+    Request::Good { len, key, from }
+}
+
+/// The server's answer to a request with this key.
+pub fn answer(key: &[u8]) -> Vec<u8>
+    requires { length key.now ≤ 64 }
+{
+    let mut text: Vec<u8> = Vec::new();
+    text.extend_from_slice(key);
+    text.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+    out.extend_from_slice(&base64(&sha1(&text)));
+    out.extend_from_slice(b"\r\n\r\n");
+    out
+}

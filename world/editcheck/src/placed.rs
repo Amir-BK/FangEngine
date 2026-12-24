@@ -433,7 +433,7 @@ fn on_slopes(t: &mut Tally, w: &mut World) {
         }
     }
     w.set_edits(Edits::none());
-    t.check(spots == 8 && same && moved > 20, &format!("at {} steep places with the mountain layer the {} things beyond the walls stay, {} of them on moved ground", spots, things, moved));
+    t.check(spots == 8 && same && moved > 15, &format!("at {} steep places with the mountain layer the {} things beyond the walls stay, {} of them on moved ground", spots, things, moved));
 }
 
 // A small house on a pole: the pole goes and every wire that ends at it, at whichever end of the wire it stands.

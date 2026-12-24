@@ -1,0 +1,527 @@
+// posecheck - the player's figure with something in its hands (worldlib's rig.rs, strikes.rs, survive_held.rs), headless.
+//   posecheck [WEAPON]              checks every weapon, way of looking, gait and moment of a blow against the limits below
+//   posecheck sheet WEAPON [WHAT]   a picture (FANG v2 frames, bridge/snapshot.mjs): the figure from behind, a front quarter, its right and
+//                                   above. WEAPON: bat hatchet knife fists pistol shotgun rifle. WHAT: blow (default), blow2 (the second
+//                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak)
+//   FANG_KEYS=FILE                  a blow's keys from a file in place of strikes.rs's (18 numbers a line, as there; # a comment); the last one is held ready
+
+use fang::batch::Batch;
+use fang::color::Color;
+use fang::host::Host;
+use fang::math::{Mat4, Quat, Vec3, PI};
+use fang::render::Renderer;
+use survival::weapon;
+use worldlib::character::Character;
+use worldlib::rig;
+use worldlib::rigdata;
+use worldlib::strikes;
+use worldlib::survive_held::{self, Holding, StanceBlend, PALM};
+
+const DT: f32 = 1.0 / 60.0;
+const W: i32 = 1600;
+const H: i32 = 1000;
+const NAMES: [&str; 11] = ["fists", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "mosin", "garand", "winchester", "smg"];
+
+const CHEST: usize = 3;
+const NECK: usize = 4;
+const HEAD: usize = 5;
+const LEFT: [usize; 3] = [7, 8, 9];
+const RIGHT: [usize; 3] = [11, 12, 13];
+
+// What the figure does while it is looked at.
+#[derive(Clone, Copy)]
+struct Doing {
+    pace: u8, // 0 stands, 1 walks, 2 runs, 3 sprints
+    sneak: bool,
+    aside: f32,
+    rise: f32,
+    raised: bool,
+    reload: f32,
+    met: bool,
+}
+
+const STANDING: Doing = Doing { pace: 0, sneak: false, aside: 0.0, rise: 0.0, raised: false, reload: -1.0, met: false };
+
+struct Figure {
+    ch: Character,
+    blend: StanceBlend,
+    time: f32,
+    swung: f32,
+    swings: u32,
+    keys: Vec<[f32; rig::NUMBERS]>,
+}
+
+// The weapon as it is drawn: the middle of the right fist, its x and its y, model space.
+#[derive(Clone, Copy)]
+struct Held {
+    grip: Vec3,
+    x: Vec3,
+    y: Vec3,
+}
+
+fn between(ch: &Character, bone: usize) -> (Vec3, Vec3) {
+    let m = ch.bones()[bone];
+    (m.transform_point(Vec3::ZERO), m.transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized())
+}
+
+fn fist(ch: &Character, bone: usize) -> Vec3 {
+    let (at, along) = between(ch, bone);
+    at + along * PALM
+}
+
+impl Figure {
+    fn new(keys: Vec<[f32; rig::NUMBERS]>) -> Figure {
+        let mut ch = Character::new();
+        ch.motion.survival = true;
+        ch.place(0.0, 0.0, PI);
+        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, keys: keys }
+    }
+
+    // One step as the game has it (survive_fight.rs, pose_hands).
+    fn step(&mut self, w: u8, d: &Doing) -> (Mat4, Held) {
+        self.time += DT;
+        self.swung += DT;
+        let ahead = (-fang::math::sin(self.ch.yaw), -fang::math::cos(self.ch.yaw));
+        self.ch.sneaking = d.sneak;
+        self.ch.step(DT, if d.pace > 0 { Some(ahead) } else { None }, None, d.pace == 1, d.pace == 3);
+        self.ch.animate(DT);
+        let def = weapon::def(w);
+        let h = Holding {
+            weapon: w,
+            aim: Vec3::new(0.0, 0.0, 1.0),
+            raised: d.raised && def.gun,
+            reload: if def.gun { d.reload } else { -1.0 },
+            swung: self.swung,
+            swings: self.swings,
+            met: d.met,
+            shot: 10.0,
+            upm: self.ch.units_per_metre(),
+            speed: self.ch.speed,
+            sprint: d.pace == 3,
+            crouch: self.ch.crouch,
+            phase: self.ch.stride().unwrap_or(0.0),
+            time: self.time,
+        };
+        let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
+        if !self.keys.is_empty() {
+            let t = strikes::clock(w, h.swung + DT, h.met).min(self.keys[self.keys.len() - 1][0]);
+            stance.arms.key = Some(rig::moment(&self.keys, t));
+        }
+        self.ch.motion.arms_at(w, self.swung, self.swings, 10.0);
+        self.ch.arms = stance.arms;
+        let (x, y) = (self.ch.x, self.ch.y);
+        let m = self.ch.pose(x, y);
+        let (hx, hy) = match self.ch.held {
+            Some(h) if !def.gun => (h.haft, h.top),
+            _ => (stance.forward, stance.up),
+        };
+        (m, Held { grip: fist(&self.ch, RIGHT[2]), x: hx.normalized(), y: hy })
+    }
+
+    fn strike(&mut self) {
+        self.swung = -DT;
+        self.swings += 1;
+    }
+}
+
+fn degrees(cosine: f32) -> f32 {
+    let c = cosine.max(-1.0).min(1.0);
+    fang::math::atan2((1.0 - c * c).max(0.0).sqrt(), c) * 57.29578
+}
+
+// ---- the checks -------------------------------------------------------------------------------------------------------------
+
+const FAULTS: usize = 7;
+const JOINT: f32 = 25.0;
+const JOINT_BLOW: f32 = 60.0; // as survivalcheck's motion has it for a blow
+const WHAT: [&str; FAULTS] = [
+    "an arm is in the trunk, cm",
+    "a hand is off the weapon, cm",
+    "a wrist bends, degrees",
+    "a hand is rolled on its forearm, degrees",
+    "an upper arm lies across the chest, degrees past straight ahead",
+    "the head is turned on the chest, degrees",
+    "the weapon is in the head or the trunk, cm",
+];
+const LIMIT: [f32; FAULTS] = [3.0, 2.0, 72.0, 48.0, 62.0, 75.0, 3.0];
+
+// How deep a point is in the trunk: an upright ellipse about the spine, from the hips to below the shoulders; metres.
+fn in_trunk(ch: &Character, p: Vec3, slim: f32) -> f32 {
+    let low = between(ch, 0).0;
+    let high = (between(ch, LEFT[0]).0 + between(ch, RIGHT[0]).0) * 0.5;
+    let t = (p.y - low.y) / (high.y - low.y).max(0.1);
+    if t < 0.0 || t > 0.86 {
+        return 0.0;
+    }
+    let chest = between(ch, CHEST).0;
+    let middle = if p.y < chest.y { low.lerp(chest, ((p.y - low.y) / (chest.y - low.y).max(0.05)).max(0.0).min(1.0)) } else { chest.lerp(high, ((p.y - chest.y) / (high.y - chest.y).max(0.05)).min(1.0)) };
+    let across = between(ch, LEFT[0]).0 - between(ch, RIGHT[0]).0;
+    let across = Vec3::new(across.x, 0.0, across.z).normalized();
+    let front = across.cross(Vec3::new(0.0, 1.0, 0.0));
+    let v = p - middle;
+    let (a, b) = (v.dot(across) / (0.165 * slim), v.dot(front) / (0.125 * slim));
+    let d = (a * a + b * b).sqrt();
+    if d >= 1.0 { 0.0 } else { (1.0 - d) * 0.125 * slim }
+}
+
+fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
+    let ch = &f.ch;
+    let gun = weapon::def(w).gun;
+    let mut out = [0.0f32; FAULTS];
+    let armed = [strikes::two_handed(w) || (gun && w != weapon::PISTOL) || (gun && (d.raised || d.reload >= 0.0)), true];
+    let across = (between(ch, LEFT[0]).0 - between(ch, RIGHT[0]).0).normalized();
+    for n in 0..2 {
+        if !armed[n] {
+            continue;
+        }
+        let bones = if n == 0 { LEFT } else { RIGHT };
+        let (shoulder, elbow, wrist) = (between(ch, bones[0]).0, between(ch, bones[1]).0, between(ch, bones[2]).0);
+        let palm = fist(ch, bones[2]);
+        // the forearm and the fist whole, the upper arm from its middle on
+        for k in 0..5 {
+            let s = k as f32 / 4.0;
+            out[0] = out[0].max(in_trunk(ch, elbow.lerp(wrist, s), 1.0));
+        }
+        out[0] = out[0].max(in_trunk(ch, palm, 1.0)).max(in_trunk(ch, shoulder.lerp(elbow, 0.75), 0.8));
+        if n == 0 && !gun {
+            // on the haft: how far the left fist is from its line
+            let v = palm - h.grip;
+            out[1] = (v - h.x * v.dot(h.x)).length().max((v.length() - rig::FISTS_APART).abs());
+        }
+        let bend = degrees(between(ch, bones[1]).1.dot(between(ch, bones[2]).1));
+        out[2] = out[2].max(bend);
+        // the roll of the hand's palm about the forearm, against how the two rest
+        out[3] = out[3].max(rig_roll(ch, bones));
+        let own = if n == 0 { across } else { -across };
+        out[4] = out[4].max(degrees((elbow - shoulder).normalized().dot(own)) - 90.0);
+    }
+    let (c, e) = (ch.bones()[CHEST], ch.bones()[HEAD]);
+    let front = |m: &Mat4| { let v = m.transform_dir(Vec3::new(0.0, 0.0, 1.0)); Vec3::new(v.x, 0.0, v.z).normalized() };
+    out[5] = degrees(front(&c).dot(front(&e)));
+    // the haft, from past the fists to its head (13 cm steps; a gun's stock is meant to touch)
+    if !gun && w != weapon::FISTS {
+        let long = if w == weapon::BAT { 0.7 } else if w == weapon::HATCHET { 0.33 } else { 0.22 };
+        let skull = between(ch, NECK).0.lerp(between(ch, HEAD).0 + between(ch, HEAD).1 * 0.13, 0.75);
+        for k in 1..9 {
+            let p = h.grip + h.x * (long * k as f32 / 8.0);
+            out[6] = out[6].max(in_trunk(ch, p, 1.0)).max(0.12 - (p - skull).length());
+        }
+    }
+    out[0] *= 100.0;
+    out[1] *= 100.0;
+    out[6] *= 100.0;
+    out
+}
+
+// The roll of a hand about its forearm, from its rest, degrees.
+fn rig_roll(ch: &Character, bones: [usize; 3]) -> f32 {
+    let mats = ch.bones();
+    let (f, h) = (mats[bones[1]], mats[bones[2]]);
+    // at rest hand and forearm have nearly the same axes (rigdata::REST_ROT): the side axis of one seen in the other
+    let along = f.transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+    let a = f.transform_dir(Vec3::new(1.0, 0.0, 0.0)).normalized();
+    let hand_along = h.transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+    let b = h.transform_dir(Vec3::new(1.0, 0.0, 0.0)).normalized();
+    // the bend taken off
+    let axis = hand_along.cross(along);
+    let b = if axis.length() > 0.001 { Quat::from_axis_angle(axis.normalized(), degrees(hand_along.dot(along)) / 57.29578).rotate(b) } else { b };
+    degrees(a.dot(b))
+}
+
+struct Worst {
+    v: [f32; FAULTS],
+    at: [String; FAULTS],
+    turn: f32, // the most the drawn weapon turns in a step, degrees,
+    was: Option<Held>,
+    joint: f32, // the most an arm's or the trunk's bone turns about its parent in a step, degrees
+    joint_at: String,
+    bones: Vec<Mat4>,
+}
+
+impl Worst {
+    fn new() -> Worst {
+        Worst { v: [0.0; FAULTS], at: Default::default(), turn: 0.0, was: None, joint: 0.0, joint_at: String::new(), bones: Vec::new() }
+    }
+
+    fn take(&mut self, f: &Figure, w: u8, d: &Doing, h: Held, at: &dyn Fn() -> String) {
+        let v = faults(f, w, d, &h);
+        for i in 0..FAULTS {
+            if v[i] > self.v[i] {
+                self.v[i] = v[i];
+                self.at[i] = at();
+            }
+        }
+        let mats = f.ch.bones();
+        let mut local = Vec::new();
+        for i in 0..14 {
+            local.push(if i == 0 { mats[0] } else { mats[rigdata::PARENTS[i] as usize].inverse_rigid().mul(&mats[i]) });
+        }
+        if self.was.is_some() {
+            for i in 1..14 {
+                let t = self.bones[i].inverse_rigid().mul(&local[i]);
+                let a = degrees((t.m[0] + t.m[5] + t.m[10] - 1.0) * 0.5);
+                if a > self.joint {
+                    self.joint = a;
+                    self.joint_at = format!("{}, {}", rigdata::BONE_NAMES[i], at());
+                }
+            }
+        }
+        self.bones = local;
+        if let Some(o) = self.was {
+            self.turn = self.turn.max(degrees(o.x.dot(h.x)));
+        }
+        self.was = Some(h);
+    }
+
+    fn line(&self, name: &str, quick: bool) -> u32 {
+        let mut bad = 0;
+        let limit = if quick { JOINT_BLOW } else { JOINT };
+        if self.joint > limit {
+            bad += 1;
+            println!("FAIL  {}: a joint turns {} degrees in a step (at most {}): {}", name, self.joint.round() as i32, limit as i32, self.joint_at);
+        }
+        for i in 0..FAULTS {
+            if self.v[i] > LIMIT[i] {
+                bad += 1;
+                println!("FAIL  {}: {}: {} (at most {}) {}", name, WHAT[i], self.v[i].round() as i32, LIMIT[i] as i32, self.at[i]);
+            }
+        }
+        let n: Vec<String> = self.v.iter().map(|v| format!("{}", v.round() as i32)).collect();
+        println!("{}  {}: {}; a step turns the weapon {}, a joint {}", if bad == 0 { "PASS" } else { "    " }, name, n.join(" "), self.turn.round() as i32, self.joint.round() as i32);
+        bad
+    }
+}
+
+const PACES: [&str; 4] = ["standing", "walking", "running", "sprinting"];
+
+fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
+    println!("      in the trunk cm, off the weapon cm, wrist, roll, arm across, head, weapon in the body cm");
+    let mut bad = 0;
+    for w in 1..weapon::COUNT as u8 {
+        let gun = weapon::def(w).gun;
+        if only != "" && only != NAMES[w as usize] {
+            continue;
+        }
+        // held ready: the camera all the way round, slowly, both ways, at every pace
+        let mut worst = Worst::new();
+        for pace in 0..4u8 {
+            for sneak in 0..(if pace < 3 { 2 } else { 1 }) {
+                let mut f = Figure::new(keys.clone());
+                let mut d = STANDING;
+                d.pace = pace;
+                d.sneak = sneak == 1;
+                for _i in 0..60 {
+                    f.step(w, &d);
+                }
+                worst.was = None;
+                for i in 0..480 {
+                    let a = i as f32 / 480.0 * 4.0 * PI;
+                    d.aside = if a < 2.0 * PI { wrapped(a) } else { wrapped(-a) };
+                    let (_, h) = f.step(w, &d);
+                    worst.take(&f, w, &d, h, &|| format!("{}{}, looking {} degrees aside", PACES[pace as usize], if d.sneak { " bent" } else { "" }, (d.aside * 57.29578).round() as i32));
+                }
+            }
+        }
+        bad += worst.line(&format!("{} held", NAMES[w as usize]), false);
+        if gun {
+            // aimed: up and down, and to the side as far as the feet lag behind; and loaded
+            let mut worst = Worst::new();
+            for sneak in 0..2 {
+                for j in 0..5 {
+                    let mut f = Figure::new(keys.clone());
+                    let mut d = STANDING;
+                    d.sneak = sneak == 1;
+                    d.raised = true;
+                    d.aside = (j as f32 - 2.0) * 0.3;
+                    for i in 0..160 {
+                        d.rise = if i < 40 { 0.0 } else { 0.7 * fang::math::sin((i - 40) as f32 / 120.0 * 2.0 * PI) };
+                        let (_, h) = f.step(w, &d);
+                        if i >= 40 {
+                            worst.take(&f, w, &d, h, &|| format!("aimed {} aside, {} up{}", (d.aside * 57.29578).round() as i32, (d.rise * 57.29578).round() as i32, if d.sneak { ", bent" } else { "" }));
+                        }
+                    }
+                    worst.was = None;
+                }
+            }
+            bad += worst.line(&format!("{} aimed", NAMES[w as usize]), false);
+            let mut worst = Worst::new();
+            let mut f = Figure::new(keys.clone());
+            let mut d = STANDING;
+            for i in 0..170 {
+                d.reload = if i < 20 { 0.0 } else { (i - 20) as f32 / 150.0 };
+                let (_, h) = f.step(w, &d);
+                if i >= 20 {
+                    worst.take(&f, w, &d, h, &|| format!("{} of the way through loading", (d.reload * 100.0).round() as i32));
+                }
+            }
+            bad += worst.line(&format!("{} loaded", NAMES[w as usize]), false);
+        } else {
+            for met in 0..2 {
+                let mut worst = Worst::new();
+                for pace in 0..4u8 {
+                    for sneak in 0..(if pace < 3 { 2 } else { 1 }) {
+                        let mut f = Figure::new(keys.clone());
+                        let mut d = STANDING;
+                        d.pace = pace;
+                        d.sneak = sneak == 1;
+                        d.met = met == 1;
+                        for _i in 0..60 {
+                            f.step(w, &d);
+                        }
+                        for n in 0..2 {
+                            f.strike();
+                            for i in 0..((weapon::def(w).cooldown * 60.0) as i32) {
+                                let (_, h) = f.step(w, &d);
+                                worst.take(&f, w, &d, h, &|| format!("{}{}, blow {}, step {}", PACES[pace as usize], if d.sneak { " bent" } else { "" }, n + 1, i));
+                            }
+                        }
+                        worst.was = None;
+                    }
+                }
+                bad += worst.line(&format!("{} swung{}", NAMES[w as usize], if met == 1 { " and met" } else { "" }), true);
+            }
+        }
+    }
+    bad
+}
+
+fn wrapped(a: f32) -> f32 {
+    worldlib::character::wrap_angle(a)
+}
+
+// ---- the pictures -----------------------------------------------------------------------------------------------------------
+
+fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
+    let columns = 8;
+    let mut r = Renderer::new(W, H);
+    r.light_dir = Vec3::new(-0.35, 0.8, 0.5);
+    r.ambient = 0.5;
+    r.fog_color = Color::rgb(186, 200, 214);
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let pitch = 12.0f32 * PI / 180.0;
+    r.camera.fov_y = 20.0 * PI / 180.0;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    let dist = 14.0f32;
+    r.camera.position = Vec3::new(0.0, fang::math::sin(pitch), fang::math::cos(pitch)) * dist;
+    let up = Vec3::new(0.0, fang::math::cos(pitch), -fang::math::sin(pitch));
+    let tall = 2.0 * dist * fang::math::tan(r.camera.fov_y * 0.5);
+    let wide = tall * W as f32 / H as f32;
+    let scale = tall / 4.0 / 0.82;
+    // the steps after the click that are shown
+    let steps: [i32; 8] = if weapon::wind_up(w) > 0.0 { [-1, 2, 4, 6, 7, 10, 16, 27] } else { [-1, 0, 2, 4, 7, 12, 20, 32] };
+    let mut host = Host::new(W, H);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(186, 200, 214));
+        for c in 0..columns {
+            let mut f = Figure::new(keys.clone());
+            let mut d = STANDING;
+            d.met = what == "met";
+            let mut last = None;
+            if what == "look" {
+                d.aside = wrapped((c as f32) * PI / 4.0);
+            }
+            if what == "hold" {
+                d.pace = [0, 1, 1, 2, 2, 3, 3, 0][c];
+                d.sneak = c == 7;
+            }
+            if what == "aim" {
+                d.raised = true;
+                d.rise = (c as f32 - 3.5) * 0.18;
+            }
+            if what == "load" {
+                d.reload = (c as f32) / 7.0;
+            }
+            let settle = 70 + if what == "hold" { (c as i32 % 2) * 17 } else { 0 };
+            for _i in 0..settle {
+                last = Some(f.step(w, &d));
+            }
+            if what == "blow" || what == "blow2" || what == "met" {
+                if what == "blow2" {
+                    f.strike();
+                    for _i in 0..48 {
+                        last = Some(f.step(w, &d));
+                    }
+                }
+                if steps[c] >= 0 {
+                    f.strike();
+                    for _i in 0..(steps[c] + 1) {
+                        last = Some(f.step(w, &d));
+                    }
+                }
+            }
+            let (_, h) = match last {
+                Some(l) => l,
+                None => return,
+            };
+            let k = 0.01 * f.ch.units_per_metre();
+            for row in 0..4 {
+                // the model faces +Z, towards this camera: turned to show its back (as in the game), its front left, its right and its top
+                let turn = [PI - 0.25, -0.6, PI * 0.5, PI][row];
+                let at = Vec3::new(((c as f32) + 0.5) / columns as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.96) / 4.0));
+                let mut m = Mat4::translation(at + if row == 3 { up * (tall * 0.11) } else { Vec3::ZERO });
+                if row == 3 {
+                    m = m.mul(&Mat4::rotation_x(PI * 0.5 - pitch));
+                }
+                let m = m.mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale));
+                r.draw_skinned(f.ch.mesh(), f.ch.bones(), &m.mul(&Mat4::scaling(k)));
+                if w != weapon::FISTS {
+                    let grip = m.transform_point(h.grip * k);
+                    let mut o = Batch::new();
+                    survive_held::build_scaled(&mut o, w, grip, m.transform_dir(h.x).normalized(), m.transform_dir(h.y).normalized(), scale);
+                    o.finish();
+                    r.draw_batch(&o, Vec3::ZERO);
+                }
+            }
+        }
+        host.present(&r.fb);
+    }
+}
+
+fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
+    let mut out = Vec::new();
+    let path = match std::env::var("FANG_KEYS") {
+        Ok(p) => p,
+        Err(_) => return out,
+    };
+    let text = std::fs::read_to_string(&path).expect("the file of FANG_KEYS");
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").replace(',', " ");
+        let n: Vec<f32> = line.split_whitespace().map(|s| s.parse().expect("a number")).collect();
+        if n.is_empty() {
+            continue;
+        }
+        if n.len() != rig::NUMBERS {
+            eprintln!("{} numbers in a line of {}, not {}: {}", n.len(), path, rig::NUMBERS, line);
+            std::process::exit(2);
+        }
+        let mut k = [0.0; rig::NUMBERS];
+        for i in 0..rig::NUMBERS {
+            k[i] = n[i];
+        }
+        out.push(k);
+    }
+    out
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "sheet" {
+        for w in 0..NAMES.len() {
+            if NAMES[w] == args[2] {
+                sheet(w as u8, if args.len() > 3 { &args[3] } else { "blow" }, read_keys());
+                return;
+            }
+        }
+        eprintln!("no weapon called {}", args[2]);
+        std::process::exit(2);
+    }
+    let bad = check(if args.len() > 1 { &args[1] } else { "" }, &read_keys());
+    if bad > 0 {
+        println!("{} FAILED", bad);
+        std::process::exit(1);
+    }
+    println!("ALL PASS");
+}

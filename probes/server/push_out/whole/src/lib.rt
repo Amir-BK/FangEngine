@@ -1,0 +1,57 @@
+//! The same in whole numbers: 1/256 of a game unit, places within 2^28 of the middle (31 km; the island's radius is 10 km).
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub struct Disc { pub x: i64, pub y: i64, pub r: i64 }
+
+/// The whole part of the square root, by halving.
+pub fn root(n: u64) -> u64
+    requires { n < 1099511627776 }
+    ensures below { result * result ≤ n }
+    ensures small { result ≤ 1048576 }
+{
+    let mut low: u64 = 0;
+    let mut high: u64 = 1048577;
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        if mid * mid <= n {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+fn far(v: i64, w: i64) -> i64
+    requires { (pos 0 -ℤ pos 268435456 ≤ℤ v × v ≤ℤ pos 268435456) × (pos 0 -ℤ pos 268435456 ≤ℤ w × w ≤ℤ pos 268435456) }
+    ensures { result ≡ v -ℤ w }
+{
+    v - w
+}
+
+/// Pushes (dx, dy), measured from the trunk's middle, out to `reach`.
+pub fn push_out(dx: i64, dy: i64, reach: i64) -> (i64, i64)
+    requires { (pos 0 -ℤ pos 65536 ≤ℤ dx × dx ≤ℤ pos 65536) × (pos 0 -ℤ pos 65536 ≤ℤ dy × dy ≤ℤ pos 65536) × (pos 0 ≤ℤ reach × reach ≤ℤ pos 65536) }
+{
+    let q = dx * dx + dy * dy;
+    if q >= reach * reach || q <= 0 {
+        return (dx, dy);
+    }
+    let len = root(q as u64) as i64;
+    if len <= 0 {
+        return (dx, dy);
+    }
+    (share(dx, reach, len), share(dy, reach, len))
+}
+
+/// v * reach / len, towards zero: worked out without its sign, which is what the prover's division rules are about.
+fn share(v: i64, reach: i64, len: i64) -> i64
+    requires { (pos 0 -ℤ pos 65536 ≤ℤ v × v ≤ℤ pos 65536) × (pos 0 ≤ℤ reach × reach ≤ℤ pos 65536) × (pos 0 <ℤ len) }
+{
+    let plain = if v < 0 { -v } else { v };
+    let size = plain as u64;
+    let out = (size * (reach as u64) / (len as u64)) as i64;
+    if v < 0 { -out } else { out }
+}
