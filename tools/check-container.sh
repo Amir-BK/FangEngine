@@ -15,12 +15,13 @@ IMAGE=fang-worldserver-check-$N
 trap 'docker rm -f $IMAGE-clients $IMAGE-walkers > /dev/null 2>&1; docker image rm $IMAGE > /dev/null 2>&1' EXIT
 docker build -q -f world/worldserver/Dockerfile -t $IMAGE build > "$O/build.txt" 2>&1 || { cat "$O/build.txt" >&2; exit 1; }
 echo "     image: $(docker image inspect -f '{{.Size}}' $IMAGE) bytes"
+KEEPER=$(printf %s "only for the check" | sha256sum | cut -c1-64)
 # play NAME PORT SECONDS: a container, and world/worldserver/NAME.mjs against it
 play() {
   local c=$IMAGE-$1 script=$1
   [ "$1" = clients ] && script=check
   docker run -d --name $c --restart unless-stopped --memory 256m --cpus 1 --read-only --cap-drop ALL --security-opt no-new-privileges \
-    -p 127.0.0.1:$2:3020 $IMAGE --word sesame > /dev/null || return 1
+    -p 127.0.0.1:$2:3020 $IMAGE --word sesame --title Check --keeper "$KEEPER" > /dev/null || return 1
   for _ in $(seq 100); do docker logs $c > "$O/$1-server.txt" 2>&1; grep -q '^worldserver:' "$O/$1-server.txt" && break; sleep 0.2; done
   node world/worldserver/$script.mjs $2 sesame $3 "$(sed -n 's/^worldserver:.* world \([0-9a-f]*\) .*/\1/p' "$O/$1-server.txt")" > "$O/$1.txt" 2>&1
   local rc=$?

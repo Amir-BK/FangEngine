@@ -22,7 +22,20 @@ const SERVER = `ws://127.0.0.1:${PORT}/`;
 const METRE = 1 / 0.03; // in the game's units
 const VK = { Enter: 13, ArrowRight: 39, ArrowDown: 40 };
 mkdirSync(OUT, { recursive: true });
-for (const f of ['cid-settings.txt', 'fang-online.txt']) rmSync(`${OUT}/${f}`, { force: true }); // what the exe of the last run kept
+rmSync(`${OUT}/fang-online.txt`, { force: true }); // what the exe of the last run kept
+
+// what each has chosen to wear: the lines of a settings file, and the words that a log has for it (Outfit::summary)
+const people = readFileSync('world/worldlib/src/people.rs', 'utf8');
+const names = (list) => [...new RegExp(`const ${list}_NAMES[^=]*= \\[([^\\]]*)\\]`).exec(people)[1].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+function outfit(top, color, pants, pack, hat, hair, hairColor, skin) {
+  const n = (list, i) => names(list)[i];
+  return {
+    settings: `outfit_top=${top}\noutfit_color=${color}\noutfit_pants=${pants}\noutfit_pack=${pack}\noutfit_hat=${hat}\noutfit_hair=${hair}\noutfit_hair_color=${hairColor}\noutfit_skin=${skin}\n`,
+    words: `${n('TOP_COLOR', color)} ${n('TOP', top)}  ${n('PANTS', pants)}  pack: ${n('PACK', pack)}  hat: ${n('HAT', hat)}  hair: ${n('HAIR_COLOR', hairColor)} ${n('HAIR', hair)}  skin: ${n('SKIN', skin)}`,
+  };
+}
+const WEARS = { Ann: outfit(1, 6, 4, 3, 2, 1, 2, 1), Bob: outfit(2, 7, 2, 0, 3, 4, 1, 4), Cid: outfit(3, 3, 5, 1, 0, 2, 3, 2) };
+writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
 const linux = here.replace(/^([A-Za-z]):/, (_, d) => `/mnt/${d.toLowerCase()}`);
@@ -104,6 +117,8 @@ try {
     await p.goto(`${site.url}/files.json`);
     await p.evaluate('localStorage.clear()');
   }
+  // (as the page keeps its files, web/main.mjs)
+  for (const [p, who] of [[ann, 'Ann'], [bob, 'Bob']]) await p.evaluate(`localStorage.setItem('fang/fang-settings.txt', btoa(${JSON.stringify(WEARS[who].settings)}))`);
 
   // ---- the first through the launcher
   const press = async (code) => {
@@ -213,6 +228,11 @@ try {
   check('the Windows exe joins, walks and sees both', c?.stage === 'here' && c.others.has(a0.who) && c.others.has(b0.who) && Math.hypot(c.at[0] - c0.at[0], c.at[1] - c0.at[1]) > 5 * METRE && c.corrected === 0, c ?? lines.slice(-5).join(' | '));
   const seen = ann.log.map(standing).findLast((s) => s?.others.has(c.who));
   check('and is seen where it is', seen && Math.hypot(...seen.others.get(c.who).map((v, k) => v - c.at[k])) < 0.05 * METRE, seen);
+
+  // ---- what they wear is what each has chosen
+  const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
+  const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
+  check('each is seen in the clothes it has chosen', seenWearing.every(([who, log]) => sees(log, who) === WEARS[who].words), seenWearing.map(([who, log]) => [WEARS[who].words, sees(log, who)]));
 
   // ---- the exe and a page again, without name and word: these and the key are kept
   const again = play({ FANG_VK_SECONDS: '12' });

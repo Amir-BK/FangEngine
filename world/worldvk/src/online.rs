@@ -20,7 +20,7 @@ use crate::screen;
 pub const FILE: &str = "fang-online.txt";
 pub const SERVERS_FILE: &str = "fang-servers.txt"; // beside it: an address a line, # for a comment
 pub const SERVERS_MOST: usize = 8;
-const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine
+const HOME: &str = "ws://127.0.0.1:3020/"; // a server on this machine (tools/server.cmd starts one)
 pub const NAME_MOST: usize = 24; // bytes, as the server has them
 pub const WORD_MOST: usize = 32;
 pub const SERVER_MOST: usize = 120;
@@ -49,6 +49,7 @@ pub struct Wishes {
     given: String,       // FANG_SERVER, or nothing
     listed: Vec<String>, // SERVERS_FILE's
     added: Vec<String>,  // the player's own
+    pub local: bool,     // a server on this machine has answered, one that nobody has put on the list (menu.rs looks for it)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -79,13 +80,21 @@ fn beside(settings: &str, file: &str) -> String {
     }
 }
 
+// Where a server on this machine would be. FANG_HOME is another place for it, for the checks.
+pub fn home() -> String {
+    match std::env::var("FANG_HOME") {
+        Ok(v) => v.trim().to_string(),
+        Err(_) => HOME.to_string(),
+    }
+}
+
 fn is_server(url: &str) -> bool {
     url.len() <= SERVER_MOST && probe::is_address(url)
 }
 
 impl Wishes {
     pub fn new() -> Wishes {
-        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new(), given: String::new(), listed: Vec::new(), added: Vec::new() }
+        Wishes { name: String::new(), server: HOME.to_string(), known: Vec::new(), given: String::new(), listed: Vec::new(), added: Vec::new(), local: false }
     }
 
     pub fn load(&mut self, settings: &str) {
@@ -157,7 +166,8 @@ impl Wishes {
         }
     }
 
-    // The list of servers: FANG_SERVER's, the file's, the player's own; and if there is none, one on this machine (a page knows its server).
+    // The list of servers: FANG_SERVER's, the file's, the player's own; and one on this machine if it is there, or if there is no other (a page
+    // knows its server).
     pub fn servers(&self) -> Vec<String> {
         let mut list: Vec<String> = Vec::new();
         for url in Some(&self.given).into_iter().chain(self.listed.iter()).chain(self.added.iter()) {
@@ -165,8 +175,11 @@ impl Wishes {
                 list.push(url.clone());
             }
         }
-        if list.is_empty() && !cfg!(target_arch = "wasm32") {
-            list.push(HOME.to_string());
+        if !cfg!(target_arch = "wasm32") {
+            let home = home();
+            if (list.is_empty() || self.local && list.len() < SERVERS_MOST) && !list.contains(&home) {
+                list.push(home);
+            }
         }
         list
     }

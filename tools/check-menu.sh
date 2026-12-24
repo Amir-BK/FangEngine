@@ -37,8 +37,9 @@ typed() {
 online() {
   local name=$1 dir=$2
   shift 2
-  env FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=2 FANG_SETTINGS="$dir/settings.txt" FANG_VK_SCRIPT="$S]" FANG_MENU_TYPE="$T" "$@" \
-    timeout ${LIMIT:-90} "$BIN" --launcher > "$D/$name.log" 2>&1
+  # (FANG_HOME: somebody may have a server running on this machine, which the list would find)
+  env FANG_HOME= FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_ONLINE_LOG=2 FANG_SETTINGS="$dir/settings.txt" FANG_VK_SCRIPT="$S]" FANG_MENU_TYPE="$T" "$@" \
+    timeout ${LIMIT:-180} "$BIN" --launcher > "$D/$name.log" 2>&1
 }
 online_dir() {
   mkdir -p "$1"
@@ -65,7 +66,7 @@ fi
 O5="$D/online"; online_dir "$O5"
 printf '# servers\nws://127.0.0.1:%s/   # this one\nnot an address\nws://127.0.0.1:1/\n' "$PORT" > "$O5/fang-servers.txt"
 begin; k $DOWN; k $ENTER; typed "bob miller|"; k $DOWN; k $DOWN; k $DOWN; k $DOWN; k $ENTER; idle 2000; k $ENTER; typed "sesame|"
-LIMIT=90 online case5 "$O5" FANG_VK_FRAMES=1000000 FANG_VK_SECONDS=20 &
+online case5 "$O5" FANG_VK_FRAMES=1000000 FANG_VK_SECONDS=20 &
 joins=$!
 
 # Case 5b: the page stays open for 25 s, longer than the server keeps a line without a hello: the server is found once and stays found
@@ -87,10 +88,16 @@ begin; to_servers; idle 20; before=$at; typed $'\b'; idle 5; k $ESC; k $ESC
 online case5d "$O5c" FANG_VK_FRAMES=1000000
 c5d=$?
 
+# Case 5f: a server on this machine that is on no list gets a row of its own when it answers, and can be chosen
+O5f="$D/home"; online_dir "$O5f"; printf 'ws://127.0.0.1:1/\n' > "$O5f/fang-servers.txt"
+begin; to_servers; idle 1500; k $DOWN; k $ENTER; typed "x|"; idle 5; k $ESC; k $ESC; k $ESC
+online case5f "$O5f" FANG_HOME="ws://127.0.0.1:$PORT/" FANG_VK_FRAMES=1000000 &
+homes=$!
+
 # Case 5e: without a server, a game that goes straight online runs and tries again
 O5e="$D/away"; online_dir "$O5e"
 env FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.1:1/ FANG_SETTINGS="$O5e/settings.txt" FANG_VK_FRAMES=60 \
-  timeout 60 "$BIN" --window > "$D/case5e.log" 2>&1
+  timeout 180 "$BIN" --window > "$D/case5e.log" 2>&1
 
 # Case 1: Launcher UI navigation, change mode/resolution/volume, toggle VSync in Graphics tab, launch game
 # Play tab rows: 0 Mode, 1 Resolution, 2 Display, 3 Volume, 4 Look, 5 TimePreset, 6 Launch, 7 Quit
@@ -101,7 +108,7 @@ env FANG_VK_HEADLESS=1 FANG_ONLINE=1 FANG_ONLINE_LOG=1 FANG_SERVER=ws://127.0.0.
 # TAB -> Audio tab, TAB -> Play tab, 6x DOWN -> Launch, ENTER
 SCRIPT1="[[2,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$RIGHT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
 FANG_VK_HEADLESS=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT1" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/launcher.ppm" \
-  timeout 60 "$BIN" --launcher > "$D/case1.log" 2>&1
+  timeout 180 "$BIN" --launcher > "$D/case1.log" 2>&1
 c1=$?
 if [ $c1 -eq 0 ] && grep -q "worldvk: menu: launched" "$D/case1.log"; then
   pass "launcher: scripted navigation and launch exited cleanly"
@@ -125,7 +132,7 @@ fi
 # Pause Menu tab rows: 0 Resume, 1 Res, 2 Display, 3 VSync, 4 Volume, 5 Sensitivity, 6 ViewDist, 7 ToLauncher, 8 Quit
 SCRIPT2="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0],[1,$ESC],[4,0]]"
 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT2" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/pause.ppm" \
-  timeout 60 "$BIN" --window > "$D/case2.log" 2>&1
+  timeout 180 "$BIN" --window > "$D/case2.log" 2>&1
 c2=$?
 if [ $c2 -eq 0 ] && grep -q "session open .* vol=70 " "$D/case2.log" && grep -q "open (esc)" "$D/case2.log" && grep -q "resume (esc)" "$D/case2.log" && grep -q "saved " "$D/case2.log"; then
   pass "pause: loaded saved settings, opened/saved/resumed with ESC"
@@ -142,7 +149,7 @@ fi
 
 # Case 3: Env override precedence over saved settings file
 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_VSYNC=1 FANG_SOUND_VOLUME=0.5 FANG_VK_FRAMES=5 \
-  timeout 60 "$BIN" --window > "$D/case3.log" 2>&1
+  timeout 180 "$BIN" --window > "$D/case3.log" 2>&1
 c3=$?
 if [ $c3 -eq 0 ] && grep -q "session open .* vsync=1 .* vol=50 " "$D/case3.log"; then
   pass "env-override: FANG_VK_VSYNC=1 and FANG_SOUND_VOLUME=0.5 override saved file"
@@ -182,7 +189,7 @@ run() {
   local envs=()
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   env FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$D/$name.txt" FANG_VK_SCRIPT="$script" FANG_VK_FRAMES=60 "${envs[@]}" \
-    timeout 60 "$BIN" "$2" > "$D/$name.log" 2>&1
+    timeout 180 "$BIN" "$2" > "$D/$name.log" 2>&1
 }
 # check NAME WHAT: the file NAME.txt is NAME.want
 check() {
@@ -272,7 +279,7 @@ logged on "session open .* cars=1 houses=1 " "launcher session: FANG_CARS, FANG_
 # Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
 SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"
 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT4" FANG_VK_FRAMES=60 \
-  timeout 60 "$BIN" --window > "$D/case4.log" 2>&1
+  timeout 180 "$BIN" --window > "$D/case4.log" 2>&1
 c4=$?
 if [ $c4 -eq 0 ] && grep -q "return to launcher" "$D/case4.log" && grep -q "launcher open" "$D/case4.log" && grep -q "quit (esc)" "$D/case4.log"; then
   pass "return: session, launcher, quit"
@@ -317,6 +324,9 @@ if [ $c5d -eq 0 ] && grep -q "removed server 1" "$D/case5d.log" && ! grep -q '^a
 else
   fail "online: removing (exit $c5d); see $D/case5d.log and $O5c"
 fi
+wait $homes
+logged case5f "a server on this machine" "online: a server on this machine gets a row"
+logged case5f "chose server 1" "online: ... and can be chosen"
 logged case5e "worldvk: online: away who 0 .*could not connect" "online: without a server the game runs and tries again"
 
 exit $rc

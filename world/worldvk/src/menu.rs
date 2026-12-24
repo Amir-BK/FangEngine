@@ -11,7 +11,7 @@ use fangvk::typing;
 use netplay::probe::{Found, Probe};
 use worldlib::people::{self, Outfit};
 
-use crate::online::{NAME_MOST, SERVER_MOST, WORD_MOST};
+use crate::online::{self, NAME_MOST, SERVER_MOST, WORD_MOST};
 use crate::settings::{GameMode, Settings, TIME_PRESETS};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -390,6 +390,7 @@ pub struct Menu {
     pub char_page: bool,
     servers_page: bool,
     probes: Vec<(Probe, String)>, // one a server while the page is open, and what was last logged of it
+    home: Option<Probe>,          // looks for a server on this machine, as long as the list has none there
     adding: String,               // the address being typed
     entered: Option<RowId>,       // a typed row that Enter has just ended
     rand_seed: u32,
@@ -420,6 +421,7 @@ impl Menu {
             char_page: false,
             servers_page: false,
             probes: Vec::new(),
+            home: None,
             adding: String::new(),
             entered: None,
             rand_seed: 1337,
@@ -498,7 +500,8 @@ impl Menu {
     }
 
     // Once a frame while the page of servers is open: a probe for each on the list, and no other.
-    fn look(&mut self, dt: f32, s: &Settings) {
+    fn look(&mut self, dt: f32, s: &mut Settings) {
+        self.look_at_home(dt, s);
         let list = s.online.servers();
         self.probes.retain(|p| list.contains(&p.0.url));
         for i in 0..list.len() {
@@ -524,7 +527,36 @@ impl Menu {
         }
     }
 
+    // A server on this machine gets a row when it answers.
+    #[cfg(target_arch = "wasm32")]
+    fn look_at_home(&mut self, _dt: f32, _s: &mut Settings) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn look_at_home(&mut self, dt: f32, s: &mut Settings) {
+        let home = online::home();
+        let list = s.online.servers();
+        if home.is_empty() || list.contains(&home) {
+            self.home = None;
+            return;
+        }
+        let probe = self.home.get_or_insert_with(|| Probe::new(&home));
+        probe.frame(dt);
+        if !matches!(probe.found, Found::There(_) | Found::Other) {
+            return;
+        }
+        s.online.local = true;
+        if s.online.servers().len() > list.len() {
+            if self.selected >= list.len() {
+                self.selected += 1; // the rows below move down
+            }
+            if let Some(p) = self.home.take() {
+                self.probes.push((p, String::new()));
+            }
+            self.log_msg("a server on this machine");
+        }
+    }
+
     fn open_servers(&mut self, s: &mut Settings) {
+        s.online.local = s.online.server == online::home() && s.online.local;
         let list = s.online.servers();
         if !list.contains(&s.online.server) && !list.is_empty() {
             s.online.server = list[0].clone();
@@ -539,6 +571,7 @@ impl Menu {
     fn close_servers(&mut self) {
         self.servers_page = false;
         self.probes.clear();
+        self.home = None;
         self.writing = None;
         self.entered = None;
         self.status_ttl = 0.0;
@@ -586,6 +619,7 @@ impl Menu {
         }
         self.servers_page = false;
         self.probes.clear();
+        self.home = None;
         self.launch(s, save_path)
     }
 
