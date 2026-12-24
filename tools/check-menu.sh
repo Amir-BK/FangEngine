@@ -279,17 +279,18 @@ run on "$(keys $LAUNCH)" -- --launcher
 logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
 # Case 11b: survival is two modes: one step to the right of arcade is hardcore, kept under a name of its own; which one a session plays is what was
-# picked, whatever FANG_HARDCORE says, and without the launcher that switch decides
+# picked, whatever FANG_HARDCORE says, and without the launcher that switch decides (three sessions side by side)
 write_settings "$D/hard.txt"
 write_settings "$D/hard.want" mode=hardcore
-run hard "$(keys $RIGHT $LAUNCH)" -- --launcher
+write_settings "$D/arcade.txt"
+run hard "$(keys $RIGHT $LAUNCH)" -- --launcher & one=$!
+run arcade "$(keys $LAUNCH)" FANG_HARDCORE=1 -- --launcher & two=$!
+run hardenv "$(keys)" FANG_SURVIVAL=1 FANG_HARDCORE=1 -- --window & three=$!
+wait $one $two $three
 logged hard "changed Game Mode -> Hardcore Survival" "launcher: hardcore survival is beside arcade"
 logged hard "session open mode=hardcore .* survival=hardcore" "launcher session: hardcore"
 check hard "launcher: hardcore is kept"
-write_settings "$D/arcade.txt"
-run arcade "$(keys $LAUNCH)" FANG_HARDCORE=1 -- --launcher
 logged arcade "session open mode=survival .* survival=arcade" "launcher session: a kept mode=survival is arcade, whatever the switch says"
-run hardenv "$(keys)" FANG_SURVIVAL=1 FANG_HARDCORE=1 -- --window
 logged hardenv "session open .* survival=hardcore" "window: FANG_HARDCORE=1 is hardcore"
 
 # Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
