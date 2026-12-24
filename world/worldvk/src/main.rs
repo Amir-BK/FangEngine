@@ -156,7 +156,7 @@ fn micros(t: Instant) -> u64 {
 
 // What the light does and where the fog runs (renderer units). `far` is the radius of the far pass, or 0 when it is off: then the fog
 // ends a little short of the chunk view, as ever; with the pass on it runs out to the far terrain's distance instead. `light` is the
-// direction towards the sun (FANG_VK_SUN, or the usual one).
+// direction towards the sun.
 fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
     let mut fog_start = (reach - 2.0) * 0.586;
     let mut fog_end = reach - 2.0;
@@ -175,8 +175,7 @@ fn environment(reach: f32, far: f32, light: Vec3) -> Environment {
     }
 }
 
-// FANG_VK_SUN=azimuth,elevation (degrees; azimuth 0 is north, 90 east): where the sun is, for the pictures that want long shadows. Unset: the
-// usual light, about 56 degrees up, which no mountain of this world shadows anything with; with the distant terrain on (`far`) the sun is
+// Where the sun is without the richer look. The usual light is about 56 degrees up, which no mountain of this world shadows anything with; with the distant terrain on (`far`) the sun is
 // FAR_SUN_ELEVATION degrees up in the west-south-west, so that the ranges stand in light and shade.
 fn sun_direction(far: bool) -> Vec3 {
     let mut usual = Vec3::new(0.45, 0.85, 0.35);

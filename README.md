@@ -443,8 +443,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   a ray through that height field for every pixel, with sun shadows cast by the mountains (faded in
   outside the chunk view, where nothing casts them), the chunks' own ground patches near the join, a
   second, finer height map for the mountains within 2.6 km (7.5 m texels, `world/worldlib/src/fardetail.rs`:
-  60 m texels cut up to 19 m off a crest, which grew when its chunks came) with their strata, a little fine noise, the same fog as the chunks and a fade into the sky at 42 km. Unless
-  `FANG_VK_SUN` says otherwise, the pass turns the sun down to 27 degrees above the horizon in the
+  60 m texels cut up to 19 m off a crest, which grew when its chunks came) with their strata, a little fine noise, the same fog as the chunks and a fade into the sky at 42 km. The pass
+  turns the sun down to 27 degrees above the horizon in the
   west-south-west, so that the ranges have a lit and a shaded side and cast shadows (with the pass
   off the light is the usual one). When the camera has moved an eighth of the map's width from its
   centre, the next map is baked in the background, four rows a frame (2.1 ms on average, 3 ms at
