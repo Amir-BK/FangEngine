@@ -45,8 +45,8 @@ pub const STROKE_SECONDS: f64 = 1.8;
 const ROW_PULL: f64 = 120.0; // the hardest push of a stroke
 const MOTOR_PUSH: f64 = 167.0; // the drag at MOTOR_SPEED
 // The ferry: heavy, so slow to gather way and to stop, and wide in her turns.
-pub const FERRY_SPEED: f64 = 260.0;
-const FERRY_PUSH: f64 = 55.5; // the drag at FERRY_SPEED
+pub const FERRY_SPEED: f64 = 300.0;
+const FERRY_PUSH: f64 = 67.0; // the drag at FERRY_SPEED
 const FERRY_SLOWING: f64 = 120.0; // how fast she eases onto a shore ahead
 const FERRY_REACH: f64 = 100.0; // F takes her wheel from farther: from the walkway beside her berth too
 const FERRY_SWELL: f64 = 0.2; // of the swell she follows
@@ -111,6 +111,9 @@ pub const AT_START: u8 = 2;
 pub const AT_LAKE: u8 = 3;
 pub const AT_ISLET: u8 = 4;
 pub const AT_FERRY: u8 = 5; // the ferry at the main island's landing
+pub const AT_QUAY: u8 = 6; // a boat made fast beside a pier: its number in MOORED is Berth::of
+// Those: the quay (worldgen::places), what kind, where its middle lies in the quay's frame, and its paint. Their bows look out to sea.
+pub const MOORED: [(u8, u8, f64, f64, u8); 3] = [(places::PORT, MOTOR, 2320.0, 1404.0, 0), (places::FISHERS, MOTOR, 1250.0, -122.0, 1), (places::FISHERS, ROW, 860.0, 112.0, 2)];
 // Where she lies there, in the landing's frame: her bow to the end of the ramp, the walkway along her port side.
 pub const FERRY_BERTH_A: f64 = 1318.0; // her bow
 pub const FERRY_BERTH_O: f64 = 230.0; // her middle line
@@ -832,6 +835,9 @@ fn settle(world: &mut World, g: &mut Ground, kind: u8, paint: u8, s: &Spot) -> O
     if island::cliff_share(&world.seed, s.x, s.y) > 0.0 {
         return None;
     }
+    if by_quay(world, s.x, s.y) {
+        return None;
+    }
     let h = hull(kind);
     let angle = js_atan2(s.iy, s.ix); // the bow up the land
     let draught = h.draught as f64;
@@ -1087,7 +1093,41 @@ pub fn survey(world: &World, start: (f64, f64)) -> Vec<Berth> {
     survey_islets(world, &mut out);
     survey_lakes(world, &mut out);
     survey_ferry(world, &mut out); // last: the numbers of the other berths stay as they were
+    survey_quays(world, &mut out);
     out
+}
+
+// The boats made fast at the piers.
+fn survey_quays(world: &World, out: &mut Vec<Berth>) {
+    let net = match world.cache.laid(&world.seed) {
+        Some(n) if n.civic => n,
+        _ => return,
+    };
+    for i in 0..MOORED.len() {
+        if let Some(q) = net.places.quay(MOORED[i].0) {
+            let (x, y) = q.at.at(MOORED[i].2, MOORED[i].3);
+            out.push(Berth { what: AT_QUAY, of: i as u32, x: x, y: y, want: 1, spots: vec![Spot { x: x, y: y, ix: q.at.ux, iy: q.at.uy }], settled: false });
+        }
+    }
+}
+
+// Is (x, y) on one of the quays' floors (deck.rs) or so near one that a boat on the beach there would touch it? The ground that a berth is
+// looked for on does not have them.
+fn by_quay(world: &World, x: f64, y: f64) -> bool {
+    const CLEAR: f64 = 420.0; // (a boat is settled up to 200 inland and 900 out from its spot, along the shore's slope)
+    let net = match world.cache.laid(&world.seed) {
+        Some(n) if n.civic => n,
+        _ => return false,
+    };
+    for q in net.places.quays.iter() {
+        let (a, o) = q.at.of(x, y);
+        for d in q.decks.iter() {
+            if a > d.a0 - CLEAR && a < d.a1 + CLEAR && o > d.o0 - CLEAR && o < d.o1 + CLEAR {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 // The ferry's berth at the main island's landing, where the landings are built (with public buildings, as deck.rs's floors).
@@ -1190,11 +1230,12 @@ impl Boats {
                 break;
             }
             let s = self.berths[i].spots[k];
-            if what == AT_FERRY {
-                // she lies where the landing was built for her, with nothing to try
+            if what == AT_FERRY || what == AT_QUAY {
+                // they lie where the landing or the pier was built for them, with nothing to try
+                let (kind, paint) = if what == AT_FERRY { (FERRY, 0) } else { (MOORED[self.berths[i].of as usize].1, MOORED[self.berths[i].of as usize].4) };
                 let angle = js_atan2(s.iy, s.ix);
                 let pose = Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 };
-                self.launch(Boat { kind: FERRY, paint: 0, x: s.x, y: s.y, angle: angle, pose: pose }, i as u32);
+                self.launch(Boat { kind: kind, paint: paint, x: s.x, y: s.y, angle: angle, pose: pose }, i as u32);
                 break;
             }
             let mut close = false;
@@ -1242,8 +1283,8 @@ impl Boats {
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
         let mut out: Vec<(f64, f64, f32)> = Vec::new();
         for (_, i) in order.iter().take(8) {
-            if self.berths[*i].what == AT_FERRY {
-                continue; // there is no beach before her bow
+            if self.berths[*i].what == AT_FERRY || self.berths[*i].what == AT_QUAY {
+                continue; // there is no beach before their bows
             }
             if !self.berths[*i].settled {
                 self.settle_berth(world, *i);

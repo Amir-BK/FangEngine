@@ -4,7 +4,7 @@
 use fang::host::{KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use worldgen::island;
 use worldlib::boatmodel::{self, boat_mesh, hull, MOTOR, ROW};
-use worldlib::boats::{self, grounding, hull_point, level_at, survey, Boat, Boats, AT_FERRY, AT_ISLET, AT_LAKE, AT_START, AT_VILLAGE};
+use worldlib::boats::{self, grounding, hull_point, level_at, survey, Boat, Boats, AT_FERRY, AT_ISLET, AT_LAKE, AT_QUAY, AT_START, AT_VILLAGE};
 use worldlib::carbody;
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOAT, KIND_BOX};
@@ -46,8 +46,8 @@ fn draughts(kind: u8) -> f64 {
 
 // Is every boat that was settled afloat at the stern, on the sand at the bow, off the roads and clear of what stands?
 fn all_lie_well(c: &mut Check, g: &mut Game, fleet: &Boats) {
-    // (the ferry lies at her quay, not on the sand: ferry.rs)
-    let all: Vec<(usize, Boat)> = fleet.berthed().into_iter().filter(|a| fleet.berths[a.0].what != AT_FERRY).collect();
+    // (the ferry and what is made fast at a pier do not lie on the sand: ferry.rs)
+    let all: Vec<(usize, Boat)> = fleet.berthed().into_iter().filter(|a| fleet.berths[a.0].what != AT_FERRY && fleet.berths[a.0].what != AT_QUAY).collect();
     let (mut afloat, mut aground, mut free, mut off_road, mut floor_dry) = (0, 0, 0, 0, 0);
     let mut scratch: Vec<Obstacle> = Vec::new();
     for i in 0..all.len() {
@@ -102,7 +102,7 @@ fn placement(c: &mut Check, g: &mut Game, idx: usize) -> Boats {
     let mut fleet = Boats::new();
     fleet.set_start(start);
     fleet.settle_all(&mut g.world);
-    let all: Vec<(usize, Boat)> = fleet.berthed().into_iter().filter(|a| fleet.berths[a.0].what != AT_FERRY).collect();
+    let all: Vec<(usize, Boat)> = fleet.berthed().into_iter().filter(|a| fleet.berths[a.0].what != AT_FERRY && fleet.berths[a.0].what != AT_QUAY).collect();
     let mut count = [0usize; 5];
     let mut motor = 0;
     for i in 0..all.len() {

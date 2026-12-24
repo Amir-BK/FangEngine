@@ -4,9 +4,9 @@
 use fang::host::{Input, KEY_DOWN, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI};
 use worldgen::organic_rng::js_atan2;
-use worldgen::places::{Spot, FERRY, FERRY_ISLE};
+use worldgen::places::{Spot, FERRY, FERRY_ISLE, FISHERS, PORT};
 use worldlib::boatmodel::{hull, FERRY as BOAT_FERRY};
-use worldlib::boats::{self, grounding, hull_point, AT_FERRY, FERRY_BERTH_A, FERRY_BERTH_O, FERRY_SPEED};
+use worldlib::boats::{self, grounding, hull_point, AT_FERRY, AT_QUAY, FERRY_BERTH_A, FERRY_BERTH_O, FERRY_SPEED};
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOAT};
 use worldlib::parkedcars::CAR_GAP;
@@ -311,9 +311,51 @@ fn press_f_at_wheel(g: &mut Game) {
     press_f(g);
 }
 
+// The boats made fast at the port's pier and at the fishermen's jetty: afloat, clear of it, and one gets in from it and back on to it.
+fn moored(c: &mut Check, g: &mut Game, name: &str) {
+    let quays: Vec<(u8, Spot, f64, f64)> = match g.world.cache.laid(&g.world.seed) {
+        Some(n) => n.places.quays.iter().filter(|q| q.kind == PORT || q.kind == FISHERS).map(|q| (q.kind, q.at, if q.kind == PORT { 2320.0 } else { 1250.0 }, if q.kind == PORT { 1480.0 } else { -40.0 })).collect(),
+        None => Vec::new(),
+    };
+    for (kind, at, a, o) in quays {
+        let what = if kind == PORT { "the port's pier" } else { "the jetty" };
+        let went = put(g, at.at(a, o));
+        for _ in 0..30 {
+            tick(g, 0);
+        }
+        let (mut lie, mut well) = (0, 0);
+        if let Some(b) = &g.boats {
+            for (i, boat) in b.berthed() {
+                if b.berths[i].what == AT_QUAY && at.of(boat.x, boat.y).0.abs() < 4000.0 && at.of(boat.x, boat.y).1.abs() < 4000.0 {
+                    lie += 1;
+                    well += (grounding(&g.world, boat.kind, boat.x, boat.y, boat.angle) == 0.0) as i32;
+                }
+            }
+        }
+        let prompt = g.boat_prompt();
+        press_f(g);
+        let in_it = g.boating();
+        for _ in 0..40 {
+            tick(g, KEY_UP);
+        }
+        let gone = g.boats.as_ref().and_then(|b| b.driven.as_ref().map(|d| at.of(d.state.x, d.state.y).0 - a)).unwrap_or(0.0);
+        for _ in 0..200 {
+            tick(g, 0);
+        }
+        press_f(g);
+        let dry = !g.boating() && !g.ch.swimming && g.ch.z > at.z - 4.0;
+        c.line(went && lie == (if kind == PORT { 1 } else { 2 }) && well == lie && prompt == Some("DRIVE BOAT") && in_it && gone > 60.0 && dry, &format!("{}: {} boats made fast at {}, {} afloat; F from it ({:?}), {:.0} along it, and back on it (dry: {})", name, lie, what, well, prompt, gone, dry));
+    }
+}
+
 pub fn run(c: &mut Check) {
     for idx in 0..2 {
         seed(c, idx);
+    }
+    for idx in 0..SEEDS.len() {
+        if let Some((mut g, _, _)) = open(c, idx) {
+            moored(c, &mut g, SEEDS[idx]);
+        }
     }
     // the landings alone on the other seeds
     for idx in 2..SEEDS.len() {
