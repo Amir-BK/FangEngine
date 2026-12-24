@@ -30,12 +30,13 @@ use fang::batch::{Batch, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
 use fang::color::Color;
 use fang::math::{atan2, Vec3, PI};
 use worldgen::hash::hash2;
-use worldgen::organic::{band_of, GRAVEL, MAJOR, ONode, PAVED, STREET};
+use worldgen::organic::{band_of, GRAVEL, MAJOR, ONode, OPiece, PAVED, STREET};
 use worldgen::roads::KIND_STREET;
 use worldgen::terrain::Ctx;
 
 use crate::chunk::{surf, NODES};
 use crate::gfx::Pal;
+use crate::paving::{self, Paving, Rank};
 use crate::shapes::{pt, tri_pts};
 use crate::town::{self, road_quad, road_slope, CURB_IN, HALF, LIFT_ASPHALT, LIFT_DASH, LIFT_KERB, LIFT_O_ASPHALT, LIFT_O_SHOULDER, SHOULDER};
 
@@ -60,7 +61,6 @@ const LIFT_EARTH: f64 = 4.0;
 const LOW_GRAVEL: f64 = 1.7; // and elsewhere nearly on the ground, which shows between their stones and ruts
 const LOW_EARTH: f64 = 1.2;
 const RAMP: f64 = 80.0; // they come up to it over this far
-const MAJOR_OVER: f64 = 0.06; // a highway lies on the roads that join it
 const LOOSE_EDGE: f64 = 22.0; // a loose road starts to fall to the ground this far inside its half width
 const TAPER: f64 = 220.0; // a road comes to the street's width over this far before a town's gate
 const NOSE: f64 = 110.0; // and the pavement comes to its full width over this far after it
@@ -504,6 +504,17 @@ pub fn junction_kerbs(b: &mut Batch, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f6
 
 // ---------------------------------------------------------------- organic streets
 
+// The place of a piece, and of a node's disc or wedge, among the surfaces of a layer (paving.rs).
+fn rank_of(p: &OPiece) -> Rank {
+    Rank { class: if p.road == MAJOR { paving::HIGHWAY } else { paving::PIECE }, at: [p.x1, p.y1, p.x2, p.y2] }
+}
+
+fn node_rank(n: &ONode) -> Rank {
+    Rank { class: if n.road == STREET { paving::PATCH_OVER } else { paving::PATCH_UNDER }, at: [n.x, n.y, 0.0, 0.0] }
+}
+
+const RISER_UNDER: f64 = 0.03; // the face under an edge of asphalt ends this far below it: where another road goes on over it, it must not show
+
 const MITRE_MIN: f64 = -0.2; // the cosine of the sharpest bend that is mitred (about 100 degrees)
 
 // At the end (ex, ey) of a piece whose arm leaves it along (wx, wy): where a bend carries the street on, the unit normal of the
@@ -659,7 +670,7 @@ fn on_deck(ctx: &Ctx, lx: f64, ly: f64) -> f64 {
 
 // A stretch of an asphalt road outside the towns, from s0 along the piece (half width w0 there) to s1 (w1): the asphalt, and with
 // `detail` its gravel shoulders. `m0`, `m1`: the mitres at its two ends.
-fn paved_stretch(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, s0: f64, w0: f64, s1: f64, w1: f64, m0: Option<(f64, f64)>, m1: Option<(f64, f64)>, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
+fn paved_stretch(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, s0: f64, w0: f64, s1: f64, w1: f64, m0: Option<(f64, f64)>, m1: Option<(f64, f64)>, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
     if s1 - s0 < 0.5 {
         return;
     }
@@ -672,7 +683,6 @@ fn paved_stretch(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
     let nx = -uy;
     let ny = ux;
     let lim = len * 0.5;
-    let hair = ((k % 4) as f64) * 0.015 + if p.road == MAJOR { MAJOR_OVER } else { 0.0 };
     // the point t along and o across
     let at_t = |t: f64, o: f64| (p.x1 + ux * t + nx * o, p.y1 + uy * t + ny * o);
     let mut poly: Vec<(f64, f64)> = Vec::new();
@@ -683,10 +693,12 @@ fn paved_stretch(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
         let q = at_t(t, o);
         poly.push((q.0 - ox, q.1 - oy));
     }
-    let mut none: Vec<u8> = Vec::new();
     let at = start(b);
     b.mat = MAT_STREET;
-    road_slope(b, hn, &mut none, &poly, LIFT_O_ASPHALT + hair, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, p.road), false);
+    pv.lay(b, hn, 1, rank_of(&p), &poly, LIFT_O_ASPHALT, surface_colour(pal, p.road));
+    if pv.gathering {
+        return;
+    }
     let run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     data_road(b, at, ox, oy, &run, junctions);
     let gate = gate_near(ctx, p.x1, p.y1, p.x2, p.y2, TAPER);
@@ -726,7 +738,7 @@ fn paved_stretch(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
         let ext0 = t0 - (s0 + slide(m0, ux, uy, (w0 + band) * s, lim));
         let ext1 = s1 + slide(m1, ux, uy, (w1 + band) * s, lim) - t1;
         let from = start(b);
-        verge(b, hn, ox, oy, a.0, a.1, c.0, c.1, mx, my, band, LIFT_O_ASPHALT + hair - 0.15, ext0, ext1, pal.apron);
+        verge(b, hn, ox, oy, a.0, a.1, c.0, c.1, mx, my, band, LIFT_O_ASPHALT - 0.15, ext0, ext1, pal.apron);
         shoulder_data(b, from, ctx, p.road);
     }
 }
@@ -745,7 +757,7 @@ fn shoulder_data(b: &mut Batch, at: (usize, usize), ctx: &Ctx, road: u8) {
 }
 
 // A highway or a country road outside the towns. Before a town's gate it comes to the width of the street that begins there.
-fn paved_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
+fn paved_piece(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
     let p = ctx.opieces[k];
     let dx = p.x2 - p.x1;
     let dy = p.y2 - p.y1;
@@ -758,7 +770,7 @@ fn paved_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     let n = match gate {
         Some(n) => n,
         None => {
-            paved_stretch(b, ctx, pal, hn, ox, oy, k, 0.0, p.hw, len, p.hw, m0, m1, junctions, detail);
+            paved_stretch(b, pv, ctx, pal, hn, ox, oy, k, 0.0, p.hw, len, p.hw, m0, m1, junctions, detail);
             return;
         }
     };
@@ -773,7 +785,7 @@ fn paved_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     for c in 1..cuts.len() {
         let t0 = cuts[c - 1];
         let t1 = cuts[c];
-        paved_stretch(b, ctx, pal, hn, ox, oy, k, t0, width(t0), t1, width(t1), if c == 1 { m0 } else { None }, if c + 1 == cuts.len() { m1 } else { None }, junctions, detail);
+        paved_stretch(b, pv, ctx, pal, hn, ox, oy, k, t0, width(t0), t1, width(t1), if c == 1 { m0 } else { None }, if c + 1 == cuts.len() { m1 } else { None }, junctions, detail);
     }
 }
 
@@ -964,7 +976,7 @@ fn narrows_at(ctx: &Ctx, x: f64, y: f64, hw: f64) -> Option<f64> {
 // A street of an island with roads that does not keep its shape from end to end. Within NOSE of a town's gate the pavement and its
 // gravel widen from nothing beside the asphalt; where the next piece is narrower (n0 at its start, n1 at its end) it comes to that
 // width over STEP_OVER.
-fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, gate: Option<ONode>, n0: Option<f64>, n1: Option<f64>, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
+fn shaped_street(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, k: usize, gate: Option<ONode>, n0: Option<f64>, n1: Option<f64>, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
     let p = ctx.opieces[k];
     let dx = p.x2 - p.x1;
     let dy = p.y2 - p.y1;
@@ -974,7 +986,6 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
     let nx = -uy;
     let ny = ux;
     let lim = len * 0.5;
-    let hair = ((k % 4) as f64) * 0.015;
     let mut m0 = mitre_at(ctx, p.x1, p.y1, ux, uy);
     let mut m1 = mitre_at(ctx, p.x2, p.y2, -ux, -uy);
     if m0.is_none() {
@@ -1020,7 +1031,6 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
         }
         h
     };
-    let mut none: Vec<u8> = Vec::new();
     for c in 1..cuts.len() {
         let t0 = cuts[c - 1];
         let t1 = cuts[c];
@@ -1049,8 +1059,11 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
             }
             let at = start(b);
             b.mat = if layer == 0 { MAT_KERB } else { MAT_STREET };
-            let lift = hair + if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
-            road_slope(b, hn, &mut none, &poly, lift, 0.0, 0.0, 0.0, 0.0, if layer == 0 { pal.kerb } else { pal.asphalt }, false);
+            let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
+            pv.lay(b, hn, layer, rank_of(&p), &poly, lift, if layer == 0 { pal.kerb } else { pal.asphalt });
+            if pv.gathering {
+                continue;
+            }
             if layer == 0 {
                 data_kerb(b, at, ox, oy, &run, KERB_BAND);
             } else {
@@ -1064,14 +1077,14 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
                 }
             }
         }
-        if !detail {
+        if !detail || pv.gathering {
             continue;
         }
         for side in 0..2 {
             let s = if side == 0 { 1.0 } else { -1.0 };
             let a = at_t(t0 + slide(from, ux, uy, h0 * s, lim), h0 * s);
             let e = at_t(t1 + slide(to, ux, uy, h1 * s, lim), h1 * s);
-            riser(b, hn, ox, oy, a.0, a.1, e.0, e.1, nx * s, ny * s, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT + hair, ROAD_RISER, pal.asphalt);
+            riser(b, hn, ox, oy, a.0, a.1, e.0, e.1, nx * s, ny * s, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT - RISER_UNDER, ROAD_RISER, pal.asphalt);
             let q0 = t0 + slide(from, ux, uy, wide0 * s, lim);
             let q1 = t1 + slide(to, ux, uy, wide1 * s, lim);
             let a = at_t(q0, wide0 * s);
@@ -1086,7 +1099,7 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
             let my = ex / el * s;
             let ext0 = q0 - (t0 + slide(from, ux, uy, (wide0 + VERGE_W_ORG) * s, lim));
             let ext1 = t1 + slide(to, ux, uy, (wide1 + VERGE_W_ORG) * s, lim) - q1;
-            verge(b, hn, ox, oy, a.0, a.1, e.0, e.1, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER + hair, ext0, ext1, pal.kerb);
+            verge(b, hn, ox, oy, a.0, a.1, e.0, e.1, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER, ext0, ext1, pal.kerb);
         }
     }
 }
@@ -1094,7 +1107,7 @@ fn shaped_street(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, 
 // Piece k of the organic streets in the richer look: the pavement band and the asphalt, their ends mitred where the street carries
 // on, the face at the asphalt's edge and the gravel beside the pavement. Lift is marked by the plain shapes, as without the look.
 // A road outside the towns is drawn by paved_piece or loose_piece.
-pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
+pub fn organic_piece(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, junctions: &Vec<(f64, f64, f64)>, detail: bool) {
     let p = ctx.opieces[k];
     let dx = p.x2 - p.x1;
     let dy = p.y2 - p.y1;
@@ -1107,38 +1120,40 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
     let nx = -uy;
     let ny = ux;
     let band = band_of(p.road);
-    if detail && p.road <= PAVED {
+    if pv.gathering && p.road > PAVED {
+        return;
+    }
+    if !pv.gathering && detail && p.road <= PAVED {
         town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw + band, ox, oy)), LIFT_O_SHOULDER);
     }
-    town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw, ox, oy)), town::lift_of(p.road));
+    if !pv.gathering {
+        town::mark_poly(lifts, &town::clip_chunk(&town::strip(p.x1, p.y1, p.x2, p.y2, p.hw, ox, oy)), town::lift_of(p.road));
+    }
     if p.road > PAVED {
         loose_piece(b, ctx, pal, hn, ox, oy, k, junctions);
         return;
     }
     if p.road != STREET {
-        paved_piece(b, ctx, pal, hn, ox, oy, k, junctions, detail);
+        paved_piece(b, pv, ctx, pal, hn, ox, oy, k, junctions, detail);
         return;
     }
     let gate = gate_near(ctx, p.x1, p.y1, p.x2, p.y2, NOSE);
     let n0 = narrows_at(ctx, p.x1, p.y1, p.hw);
     let n1 = narrows_at(ctx, p.x2, p.y2, p.hw);
     if gate.is_some() || n0.is_some() || n1.is_some() {
-        shaped_street(b, ctx, pal, hn, ox, oy, k, gate, n0, n1, junctions, detail);
+        shaped_street(b, pv, ctx, pal, hn, ox, oy, k, gate, n0, n1, junctions, detail);
         return;
     }
     let m0 = mitre_at(ctx, p.x1, p.y1, ux, uy);
     let m1 = mitre_at(ctx, p.x2, p.y2, -ux, -uy);
     let lim = len * 0.5;
-    // where the pieces overlap anyway, at a junction, one of them lies a hair above, so that they do not flicker
-    let hair = ((k % 4) as f64) * 0.015;
-    let mut none: Vec<u8> = Vec::new();
     let mut run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     for layer in 0..2 {
         if layer == 0 && !detail {
             continue;
         }
         let w = if layer == 0 { p.hw + band } else { p.hw };
-        let lift = hair + if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
+        let lift = if layer == 0 { LIFT_O_SHOULDER } else { LIFT_O_ASPHALT };
         let mut poly: Vec<(f64, f64)> = Vec::new();
         for c in 0..4 {
             let o = if c == 0 || c == 1 { w } else { -w };
@@ -1147,7 +1162,10 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         }
         let at = start(b);
         b.mat = if layer == 0 { MAT_KERB } else { MAT_STREET };
-        road_slope(b, hn, &mut none, &poly, lift, 0.0, 0.0, 0.0, 0.0, if layer == 1 { surface_colour(pal, p.road) } else { pal.kerb }, false);
+        pv.lay(b, hn, layer, rank_of(&p), &poly, lift, if layer == 1 { surface_colour(pal, p.road) } else { pal.kerb });
+        if pv.gathering {
+            continue;
+        }
         if layer == 0 {
             data_kerb(b, at, ox, oy, &run, KERB_BAND);
         } else {
@@ -1155,7 +1173,7 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             data_road(b, at, ox, oy, &run, junctions);
         }
     }
-    if !detail {
+    if !detail || pv.gathering {
         return;
     }
     for side in 0..2 {
@@ -1166,7 +1184,7 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         let o = p.hw * s;
         let t0 = slide(m0, ux, uy, o, lim);
         let t1 = len + slide(m1, ux, uy, o, lim);
-        riser(b, hn, ox, oy, p.x1 + ux * t0 + nx * o, p.y1 + uy * t0 + ny * o, p.x1 + ux * t1 + nx * o, p.y1 + uy * t1 + ny * o, mx, my, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT + hair, ROAD_RISER, pal.asphalt);
+        riser(b, hn, ox, oy, p.x1 + ux * t0 + nx * o, p.y1 + uy * t0 + ny * o, p.x1 + ux * t1 + nx * o, p.y1 + uy * t1 + ny * o, mx, my, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT - RISER_UNDER, ROAD_RISER, pal.asphalt);
         // the gravel outside the pavement
         let o = (p.hw + SHOULDER) * s;
         let oo = (p.hw + SHOULDER + VERGE_W_ORG) * s;
@@ -1174,16 +1192,19 @@ pub fn organic_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
         let t1 = len + slide(m1, ux, uy, o, lim);
         let ext0 = t0 - slide(m0, ux, uy, oo, lim);
         let ext1 = len + slide(m1, ux, uy, oo, lim) - t1;
-        verge(b, hn, ox, oy, p.x1 + ux * t0 + nx * o, p.y1 + uy * t0 + ny * o, p.x1 + ux * t1 + nx * o, p.y1 + uy * t1 + ny * o, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER + hair, ext0, ext1, pal.kerb);
+        verge(b, hn, ox, oy, p.x1 + ux * t0 + nx * o, p.y1 + uy * t0 + ny * o, p.x1 + ux * t1 + nx * o, p.y1 + uy * t1 + ny * o, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER, ext0, ext1, pal.kerb);
     }
 }
 
-// A disc or a wedge of a node outside the towns, one layer of it. Its asphalt lies just under the roads that reach it, so that they
-// cover it where they go on; round a disc a gravel shoulder. A loose one is a patch wider than the road, ragged at its rim.
-fn outer_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, n: &ONode, poly: &Vec<(f64, f64)>, layer: i32) {
+// A disc or a wedge of a node outside the towns, one layer of it. Its asphalt is laid only where no road that reaches it goes on
+// (paving.rs); round a disc a gravel shoulder. A loose one is a patch wider than the road, ragged at its rim.
+fn outer_node(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64, n: &ONode, poly: &Vec<(f64, f64)>, layer: i32) {
     let loose = n.road > PAVED;
     let band = band_of(n.road);
     let mut none: Vec<u8> = Vec::new();
+    if pv.gathering && (loose || layer == 0) {
+        return;
+    }
     if layer == 0 {
         if n.kind != 2 {
             return;
@@ -1217,11 +1238,15 @@ fn outer_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy:
     for q in 0..poly.len() {
         shape.push((n.x - ox + (poly[q].0 - (n.x - ox)) * grow, n.y - oy + (poly[q].1 - (n.y - oy)) * grow));
     }
-    let lift = if n.road > GRAVEL { LIFT_EARTH - 0.2 } else if loose { LIFT_GRAVEL - 0.2 } else { LIFT_O_ASPHALT - 0.05 };
+    let lift = if n.road > GRAVEL { LIFT_EARTH - 0.2 } else if loose { LIFT_GRAVEL - 0.2 } else { LIFT_O_ASPHALT };
     let at = start(b);
     b.mat = MAT_STREET;
-    road_slope(b, hn, &mut none, &shape, lift, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, n.road), false);
-    if !in_step(b, at) {
+    if loose {
+        road_slope(b, hn, &mut none, &shape, lift, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, n.road), false);
+    } else {
+        pv.lay(b, hn, 1, node_rank(n), &shape, lift, surface_colour(pal, n.road));
+    }
+    if pv.gathering || !in_step(b, at) {
         return;
     }
     let code = if n.road == GRAVEL { CODE_DISC_GRAVEL } else if loose { CODE_DISC_TRACK } else { n.road };
@@ -1241,22 +1266,26 @@ fn outer_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy:
 }
 
 // A disc (or a wedge) of a node, one layer of it, in the richer look: `poly` is the shape the plain look draws, chunk-local.
-pub fn organic_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, poly: &Vec<(f64, f64)>, layer: i32) {
+pub fn organic_node(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, ox: f64, oy: f64, k: usize, poly: &Vec<(f64, f64)>, layer: i32) {
     let n = ctx.onodes[k];
     let lift = if layer == 0 { LIFT_O_SHOULDER } else { town::lift_of(n.road) };
-    town::mark_poly(lifts, &town::clip_chunk(poly), lift);
+    if !pv.gathering {
+        town::mark_poly(lifts, &town::clip_chunk(poly), lift);
+    }
     // (nor where a road of the island comes in at a town's gate: the two arms are mitred there)
     if mitred(ctx, k) || n.gate && ctx.seed.laid() && n.ax * n.bx + n.ay * n.by >= MITRE_MIN {
         return;
     }
-    let mut none: Vec<u8> = Vec::new();
     let at = start(b);
     if n.road != STREET {
-        outer_node(b, ctx, pal, hn, ox, oy, &n, poly, layer);
+        outer_node(b, pv, ctx, pal, hn, ox, oy, &n, poly, layer);
         return;
     }
     b.mat = if layer == 0 { MAT_KERB } else { MAT_STREET };
-    road_slope(b, hn, &mut none, poly, lift + 0.07, 0.0, 0.0, 0.0, 0.0, if layer == 0 { pal.kerb } else { pal.asphalt }, false);
+    pv.lay(b, hn, layer as usize, node_rank(&n), poly, lift, if layer == 0 { pal.kerb } else { pal.asphalt });
+    if pv.gathering {
+        return;
+    }
     if layer == 0 {
         data_disc(b, at, ox, oy, n.x, n.y, n.hw);
     } else {
@@ -1282,9 +1311,9 @@ pub fn organic_node(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts:
             // (half the outer edge's extra length: the gravel of two neighbouring sides meets)
             let e = VERGE_W_ORG * 0.199;
             // p0 to p1 runs with the angle, so outward is on its right
-            verge(b, hn, ox, oy, p0.0, p0.1, p1.0, p1.1, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER + 0.07, e, e, pal.kerb);
+            verge(b, hn, ox, oy, p0.0, p0.1, p1.0, p1.1, mx, my, VERGE_W_ORG, LIFT_O_SHOULDER, e, e, pal.kerb);
         } else {
-            riser(b, hn, ox, oy, p0.0, p0.1, p1.0, p1.1, mx, my, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT + 0.07, ROAD_RISER, pal.asphalt);
+            riser(b, hn, ox, oy, p0.0, p0.1, p1.0, p1.1, mx, my, LIFT_O_SHOULDER - 0.2, LIFT_O_ASPHALT - RISER_UNDER, ROAD_RISER, pal.asphalt);
         }
     }
 }

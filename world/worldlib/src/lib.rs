@@ -52,6 +52,7 @@ pub mod padkeys;
 pub mod parkedcars;
 pub mod parks;
 mod waterpoints;
+pub mod paving;
 pub mod people; // the dressed figures of the richer look
 pub mod premises;
 pub mod pointed;
