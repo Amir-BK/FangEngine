@@ -318,7 +318,7 @@ pub fn run(c: &mut Check) {
             s.events.clear();
             s.hurt_player(20.0, x + ux * 30.0, y + uy * 30.0, z, false);
             let events = s.events.clone();
-            g.ch.notice(&events, x, y);
+            g.ch.notice(&events, x, y, true);
             said = true;
         }
         still(&mut g, 0, 0);
@@ -361,7 +361,7 @@ pub fn run(c: &mut Check) {
     s.events.clear();
     s.event(EventKind::Opened, at.0, at.1, z + 30.0, 1.0);
     let events = s.events.clone();
-    g.ch.notice(&events, x, y);
+    g.ch.notice(&events, x, y, true);
     let mut ahead = 0.0f32;
     for _f in 0..45 {
         play(&mut g, &mut r, 1, 0, 0);
@@ -371,7 +371,7 @@ pub fn run(c: &mut Check) {
     s.events.clear();
     s.event(EventKind::Used, x, y, z, survival::item::WATER as f64);
     let events = s.events.clone();
-    g.ch.notice(&events, x, y);
+    g.ch.notice(&events, x, y, true);
     let mut near = 9.0f32;
     for _f in 0..90 {
         play(&mut g, &mut r, 1, 0, 0);

@@ -319,6 +319,36 @@ fn add_sock(b: &mut Batch, af: &Airfield, pal: &Pal, x: f64, y: f64, base: f64) 
     }
 }
 
+// The tower, if the chunk at (x_lo, y_lo) draws it.
+fn tower_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, t: &[f64; 4], pal: &Pal, x_lo: f64, y_lo: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let c = af.world(t[0], t[1]);
+    if in_chunk(c.0, c.1, x_lo, y_lo) {
+        add_tower(b, ctx, af, t, pal, x_lo, y_lo, ask, open);
+    }
+}
+
+// The hangar, the same way.
+fn hangar_here(b: &mut Batch, ctx: &Ctx, af: &Airfield, pal: &Pal, x_lo: f64, y_lo: f64, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let h = af.hangar();
+    let c = af.world(h[0], h[1]);
+    if in_chunk(c.0, c.1, x_lo, y_lo) {
+        add_hangar(b, ctx, af, pal, x_lo, y_lo, ask, open);
+    }
+}
+
+// The airfields' buildings that chunk (cx, cy) draws, without their surfaces, fences and yard things (farbuildings.rs).
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, cx: i32, cy: i32, ask: &Ask, open: &mut Vec<HouseWalk>) {
+    let (x_lo, y_lo) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+    for k in 0..ctx.air.len() {
+        let af = ctx.air[k];
+        if let Some(t) = af.tower(&ctx.air) {
+            tower_here(b, ctx, &af, &t, pal, x_lo, y_lo, ask, open);
+        }
+        hangar_here(b, ctx, &af, pal, x_lo, y_lo, ask, open);
+        crate::airbase::add_huts(b, ctx, &af, pal, x_lo, y_lo, ask, open);
+    }
+}
+
 // Adds what the airfields near the chunk put in it: surfaces, markings, buildings; `obs` gets the hangar, the tower and the pole of every
 // airfield within reach (so that the chunk's collision knows what overhangs it from the next chunk).
 pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts: &mut Vec<u8>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, ask: &Ask, open: &mut Vec<HouseWalk>) {
@@ -347,9 +377,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
                 }
                 obs.push(o);
             }
-            if in_chunk(c.0, c.1, x_lo, y_lo) {
-                add_tower(b, ctx, &af, &t, pal, x_lo, y_lo, ask, open);
-            }
+            tower_here(b, ctx, &af, &t, pal, x_lo, y_lo, ask, open);
         }
         let pole = af.pole_pos();
         if near_chunk(pole.0, pole.1, x_lo, y_lo, 100.0) {
@@ -404,9 +432,7 @@ pub fn add_airfields(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], lifts
             }
         }
         // the hangar and the windsock
-        if in_chunk(hgc.0, hgc.1, x_lo, y_lo) {
-            add_hangar(b, ctx, &af, pal, x_lo, y_lo, ask, open);
-        }
+        hangar_here(b, ctx, &af, pal, x_lo, y_lo, ask, open);
         if in_chunk(pole.0, pole.1, x_lo, y_lo) {
             add_sock(b, &af, pal, pole.0 - x_lo, pole.1 - y_lo, af.alt);
         }

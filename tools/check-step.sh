@@ -22,7 +22,7 @@ if [ "${1:-}" = parts ]; then # the Linux half, called by this script
       F="--edition 2021 -O -D warnings -L dependency=$T"
       out="$O/stepcheck-$2"
       case $2 in
-        web) F="$F --target wasm32-wasip1"; out="$O/stepcheck.wasm" ;;
+        web) F="$F --target wasm32-wasip1"; out="$O/stepcheck-web.wasm" ;; # (a name of its own: rustc names its temporary files after it, beside those of stepcheck.exe)
         windows) F="$F --target x86_64-pc-windows-gnu -C target-feature=+crt-static"; out="$O/stepcheck.exe" ;;
       esac
       E=""
@@ -52,7 +52,7 @@ rm -f $O/rattle.txt $O/rustc.txt $O/web.txt $O/windows.txt
 pids=""
 for b in $BUILDS; do
   case $b in
-    web) node tools/run-wasm.mjs "$O/stepcheck.wasm" > "$O/web.txt" & ;;
+    web) node tools/run-wasm.mjs "$O/stepcheck-web.wasm" > "$O/web.txt" & ;;
     windows) "$O/stepcheck.exe" | tr -d '\r' > "$O/windows.txt" & ;;
     *) lin parts run $b & ;;
   esac

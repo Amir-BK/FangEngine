@@ -22,7 +22,8 @@ const TILE: i32 = MAP_SIDE / 2;
 pub(super) const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
-const BLOCK_BYTES: usize = (BLOCK_WAKE + 4 + WAKE_POINTS * 4) * 4;
+const BLOCK_JOIN: usize = BLOCK_WAKE + 4 + WAKE_POINTS * 4; // and where the chunks' ground thins out
+const BLOCK_BYTES: usize = (BLOCK_JOIN + 4) * 4;
 const LOOK_MODULES: usize = 18;
 const LOOK_PIPES: usize = 17;
 // the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
@@ -93,6 +94,7 @@ pub struct Look {
     sea: f32,                    // 0, or 1 + the wind with a sea (Gpu::look_sea)
     swell: [f32; 4],             // the phases of its waves
     wake: [f32; 4 + WAKE_POINTS * 4], // as the block has it (Gpu::look_wake)
+    join: [f32; 2],              // from where to where the chunks' ground thins out (Gpu::look_join)
     waters: Vec<(f32, MeshId, Vec3)>, // the see-through water of the frame being recorded (how far off, squared), drawn after everything opaque
     lids: Vec<(u64, u32)>, // where in the dynamic buffer the triangles are that keep it out of the boats, and how many corners
     // the time of day: the block's content, its buffer, and the twins that read it (made at the first look_day)
@@ -144,6 +146,7 @@ impl Look {
             casters: Vec::new(),
             sea: 0.0,
             swell: [0.0; 4],
+            join: [0.0; 2],
             wake: [0.0; 4 + WAKE_POINTS * 4],
             waters: Vec::new(),
             lids: Vec::new(),
@@ -205,6 +208,12 @@ impl Gpu {
     pub fn look_origin(&mut self, x: f64, z: f64) {
         let p = 4096.0f64;
         self.look.origin = [(x - (x / p).floor() * p) as f32, (z - (z / p).floor() * p) as f32];
+    }
+
+    // The ground of the chunks gives way to the far pass's from `near` to `far` units from the eye (0, 0: it does not). The far pass has to be
+    // told the same (far.frag's v[31].w). Call before begin_frame.
+    pub fn look_join(&mut self, near: f32, far: f32) {
+        self.look.join = [near, far];
     }
 
     // The wind of the weather for what grows (shaders/wind.glsl): its direction (x and z) times its strength, about 1 in a storm's gusts, and
@@ -1100,6 +1109,8 @@ impl Gpu {
         for i in 0..self.look.wake.len() {
             block[BLOCK_WAKE + i] = self.look.wake[i];
         }
+        block[BLOCK_JOIN] = self.look.join[0];
+        block[BLOCK_JOIN + 1] = self.look.join[1];
         if self.cloud.on {
             let v = self.cloud.for_look(self.look.origin);
             for i in 0..4 {

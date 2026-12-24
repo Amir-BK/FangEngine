@@ -59,7 +59,7 @@ fn bag() -> [Bind; 15] {
         key(PAD_BACK, KEY_I),
     ]
 }
-fn car() -> [Bind; 7] {
+fn car() -> [Bind; 11] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_RT, KEY_UP),
@@ -68,10 +68,14 @@ fn car() -> [Bind; 7] {
         key(PAD_STICK_RIGHT, KEY_RIGHT),
         key(PAD_SOUTH, KEY_FIRE), // the handbrake
         key(PAD_NORTH, KEY_F),
+        key(PAD_UP, KEY_1), // in survival: eat and drink
+        key(PAD_RIGHT, KEY_2),
+        key(PAD_DOWN, KEY_3),
+        key(PAD_LEFT, KEY_4),
     ]
 }
 // The plane or the helicopter: its stick follows the left one (Hands::fly).
-fn air() -> [Bind; 10] {
+fn air() -> [Bind; 14] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_RT, KEY_THRUST), // power; a helicopter: up
@@ -83,6 +87,10 @@ fn air() -> [Bind; 10] {
         key(PAD_EAST, KEY_B),     // the assist
         key(PAD_NORTH, KEY_F),
         key(PAD_R3, KEY_V), // the view
+        key(PAD_UP, KEY_1), // in survival: eat and drink
+        key(PAD_RIGHT, KEY_2),
+        key(PAD_DOWN, KEY_3),
+        key(PAD_LEFT, KEY_4),
     ]
 }
 // The world without survival, on foot and as the free camera.
