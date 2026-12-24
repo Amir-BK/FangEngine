@@ -428,7 +428,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 - **The director** (`survive_director.rs`) counts the seconds in which nobody is after the player and then sends a band from out of sight, with a howl and a line that says from which side: one walker first, later up
   to seven, at night at most three beside the pack. In a car larger ones come from ahead. Before a band reaches a house somebody is heard to walk round it. Whom it sends knows where the player is for the way there.
-- **A horde** once a night and after every few bands by day. **A brute** with every third band and at the head of every horde but the first: it cannot be shoved, runs at the player from some way off and is winded after it.
+- **A horde** once a night and after every few bands by day; the one of the night is 0.6 of the size, since the pack comes as well. **A brute** with every third band and at the head of every horde but the first: it cannot be shoved, runs at the player from some way off and is winded after it.
 - **The one that follows** (`survive_stalk.rs`): a single feral that keeps about 14 m off, stands still when it is looked at, slips away, and comes when the player's back has been turned for some ten seconds. Four times seen it stops
   hiding. Its eyes glow in the dark. It leaves a medkit. It does not count as somebody after the player, or it would keep the bands off.
 - **Houses** (`survive_haunt.rs`): somebody may be out of sight in one that looks empty, shifts his feet, and comes after a while; some play dead. Two are on duty in every police station.

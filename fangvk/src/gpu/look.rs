@@ -25,10 +25,12 @@ const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the bl
 const BLOCK_BYTES: usize = (BLOCK_WAKE + 4 + WAKE_POINTS * 4) * 4;
 const LOOK_MODULES: usize = 18;
 const LOOK_PIPES: usize = 17;
-// the block of the time of day (shaders/night.glsl): 14 vectors and the lamps
+// the block of the time of day (shaders/night.glsl): 14 vectors, the lamps, and the night sky
 pub const DAY_LAMPS: usize = 48;
 pub const DAY_HEAD: usize = 14;
-pub const DAY_FLOATS: usize = (DAY_HEAD + DAY_LAMPS) * 4;
+pub const DAY_STARS: usize = 64; // the brightest stars, after one vector for the moon and the turn of the sky
+pub const DAY_HEAVEN: usize = DAY_HEAD + DAY_LAMPS;
+pub const DAY_FLOATS: usize = (DAY_HEAVEN + 1 + DAY_STARS) * 4;
 
 const P_SKY: usize = 0;
 const P_WORLD: usize = 1;

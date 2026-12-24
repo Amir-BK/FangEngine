@@ -355,7 +355,7 @@ fn horde(c: &mut Check) {
     }
     let one = (side.0 * side.0 + side.1 * side.1).sqrt() / (ids.len().max(1) as f64);
     println!("      the night's horde: {} after {:.1} s, the nearest {:.0} away, {:.2} of one mind about the side", ids.len(), after, near, one);
-    c.line(after > 0.0 && ids.len() >= 8 && near > 700.0 && one > 0.6, "a night has a horde, from one side");
+    c.line(after > 0.0 && ids.len() >= 6 && ids.len() < 10 && near > 700.0 && one > 0.6, "a night has a horde, smaller than one by day, from one side");
     // they come, all by themselves
     for _f in 0..600 {
         survival_mut(&mut g).foes.list.retain(|z| !z.resident && !z.pack);
