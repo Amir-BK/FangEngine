@@ -83,7 +83,7 @@ What you run depends on the compiler that built it:
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
   boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
-- **Together on one island, a beginning:** in the launcher's mode "Online" one picks a server from a list, and players from browsers and from Windows walk about on one server, see each other and meet in houses. There is nothing to fight or to find there yet
+- **Together on one island, a beginning:** in the launcher's mode "Online" one picks a server from a list, and players from browsers and from Windows walk about on one server, see each other in the clothes each has chosen, open doors and meet in houses. The server remembers players and doors. There is nothing to fight or to find there yet
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,

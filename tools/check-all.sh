@@ -50,6 +50,7 @@ if [ $QUICK = 0 ]; then step check-server ok bash tools/check-server.sh 10; else
 if [ $QUICK = 0 ]; then
   step check-step ok bash tools/check-step.sh
   step check-together ok lin tools/check-together.sh
+  step check-saves ok lin tools/check-saves.sh
   step check-many ok bash tools/check-many.sh
 fi
 step check-flight ok lin tools/check-flight.sh

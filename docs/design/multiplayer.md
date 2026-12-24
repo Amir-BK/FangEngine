@@ -4,11 +4,11 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a, 1b and 2 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. There is nothing else on that island yet: no zombies, no loot, doors that
-stand open, and nothing is remembered once the server ends. On staging since 24 December 2026. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b, 2 and 3a are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
+them and the players when it is started again. There is nothing else on that island yet: no zombies and no loot. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
 
 **Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
-server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself.
+server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging.
 
 ## What the owner asked for
 
@@ -98,6 +98,25 @@ Measured 2026-12-24, on the owner's PC where nothing else is said. How to join a
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
 - **Not tried:** players far from the server or on a poor line, other than scripted ones; more than two pages at once; any browser but Chrome. No check of the repository has a certificate, so `wss` is tried only on staging, by hand.
 - **Left for later on purpose:** no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+
+## What slice 3a showed
+
+Measured 2026-12-24 on the owner's PC, while other checks ran.
+
+| | |
+|---|---|
+| Killed (`SIGKILL`) while it saved, a hundred times, on ten worlds | every time a whole world with every player. 94 of the kills came between the writing and the new name |
+| 512 players with the longest names and 5,000 doors | 242 KB, 0.3 ms to put together, 0.4 ms to read |
+| Doors opened and shut by eight scripted players, 100 ms each way and 40 more or less | no correction, neither for the one who opens it nor for those who watch |
+| Two browsers in a house, the server started again | the same players, within 5 cm of where they stood, and the doors as they were |
+| 32 players walking for a minute with doors that work, in the container | 0.7 to 1.1 ms a step on average, as without them; 92 MB |
+
+- **The order in the step does it.** First every player walks, then the doors are worked, then comes the report, then the news of the doors. A client that hears of a door walks its unanswered inputs again, and so arrives where the server does. The
+  design had expected a correction for whoever walks through at that moment.
+- **Nobody is shut in a door.** A walker who asks for the door to be shut while it stands in it is not heard.
+- **`--check` looks at a file**, and does not ask a running server for its health, as was planned. The console and the list of servers do that.
+- **A client that pauses for half a second is corrected once**: it sends more inputs at once than the twelve that the server lets wait. That was so in slice 2, but only a busy computer showed it.
+- **Not tried:** a full disk, and a machine that loses its power.
 
 ## Plain Rattle
 
@@ -238,8 +257,8 @@ The rule is that a client can only ask. What follows from it, and what does not:
 
 ## Running it
 
-- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. With slice 3: a volume that holds the saves, an end by `SIGTERM`, and `worldserver --check`, which asks
-  a running one for its health.
+- A `FROM scratch` image with the one file (`world/worldserver/Dockerfile`, tried by `tools/check-container.sh`). `--memory 256m`, restarts by itself, listens on `127.0.0.1:3020`. A volume holds the saves (`-v fang-world:/world`, `--save /world/world`), and `docker stop` ends it by `SIGTERM`,
+  so that it saves first.
 - Caddy (its live file, which has more in it than the copy in ZombieGame's repository) gets one route, `/FangSurvival/ws`, before the catch-all, like `@hordes_coop`.
 - Page and server go up together, since their versions must agree. **Only when the owner asks**, each time, as for the browser build.
 - A line a minute: players, zombies, areas with a record, mean and worst step, bytes out. A step over 33 ms is logged with what took it.
@@ -253,7 +272,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
-| 3a | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
+| 3a (done) | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
 | 3b | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
 | 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |

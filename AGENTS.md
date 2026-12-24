@@ -49,6 +49,7 @@ things up in its docs instead of guessing.
 | A rattlib program's own checks; its sessions and reports | `bash tools/check-rattlib.sh` (`--vk --rattle`); `bash tools/check-rattlib-report.sh`, after the builds it names | 1 min (3 min); 40 s |
 | Which commit broke it, what of a session matters, before and after | `bash tools/report.sh search R3`, `shorten R3`, `clip R3` (`--help`); checks: `bash tools/wsl.sh tools/check-search.sh`, `bash tools/check-clip.sh` | 1 to 5 min; 30 s, 15 s |
 | The multiplayer server, proved and played against (`world/worldserver/README.md`) | `bash tools/check-server.sh`; only the proofs of one crate: `bash tools/wsl.sh tools/build-server.sh dev wire` | 1 min (cold 3 min); 10 s |
+| What the server keeps: killed while it saves, torn saves | `bash tools/wsl.sh tools/check-saves.sh`, after the server's build | 60 to 90 s |
 | Playing together: scripted players with a bad line; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 70 s, 30 s, 10 s |
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 80 s, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
