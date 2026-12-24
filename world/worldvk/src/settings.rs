@@ -6,6 +6,8 @@ use fangvk::gpu::GpuOptions;
 use worldlib::people::Outfit;
 use worldlib::world;
 
+use crate::online::Wishes;
+
 pub const DEFAULT_SETTINGS_FILE: &str = "fang-settings.txt";
 pub const WINDOW_MOUSE_SENS: f32 = 0.0025; // base radians per window pixel at 100% sensitivity
 
@@ -36,9 +38,10 @@ pub enum GameMode {
     Flight,
     Sandbox,
     Onslaught,
+    Online,
 }
 
-pub const MODE_COUNT: i32 = 5;
+pub const MODE_COUNT: i32 = 6;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
@@ -48,6 +51,7 @@ impl GameMode {
             GameMode::Flight => 2,
             GameMode::Sandbox => 3,
             GameMode::Onslaught => 4,
+            GameMode::Online => 5,
         }
     }
 
@@ -58,7 +62,8 @@ impl GameMode {
             1 => GameMode::Airlift,
             2 => GameMode::Flight,
             3 => GameMode::Sandbox,
-            _ => GameMode::Onslaught,
+            4 => GameMode::Onslaught,
+            _ => GameMode::Online,
         }
     }
 
@@ -73,6 +78,7 @@ impl GameMode {
             GameMode::Flight => "Flight",
             GameMode::Sandbox => "Sandbox",
             GameMode::Onslaught => "Onslaught",
+            GameMode::Online => "Online",
         }
     }
 
@@ -83,6 +89,7 @@ impl GameMode {
             GameMode::Flight => "Airfield start beside the An-2 with air traffic",
             GameMode::Sandbox => "Open procedural world with cars, houses, and birds",
             GameMode::Onslaught => "Endless zombie horde instancing arena",
+            GameMode::Online => "Walk the island together with other players",
         }
     }
 
@@ -93,6 +100,7 @@ impl GameMode {
             GameMode::Flight => "flight",
             GameMode::Sandbox => "sandbox",
             GameMode::Onslaught => "onslaught",
+            GameMode::Online => "online",
         }
     }
 
@@ -108,6 +116,8 @@ impl GameMode {
             Some(GameMode::Sandbox)
         } else if t == "onslaught" {
             Some(GameMode::Onslaught)
+        } else if t == "online" {
+            Some(GameMode::Online)
         } else {
             None
         }
@@ -138,6 +148,7 @@ pub struct Settings {
     pub time_preset: usize,
     pub from_launcher: bool,
     pub outfit: Outfit,
+    pub online: Wishes, // in a file of its own, and not in line(): a tape or a report must not have the player's key
 }
 
 fn env_is_one(name: &str) -> bool {
@@ -233,6 +244,7 @@ impl Settings {
             time_preset: 0,
             from_launcher: true,
             outfit: Outfit::default(),
+            online: Wishes::new(),
         }
     }
 
@@ -244,6 +256,17 @@ impl Settings {
         s.from_launcher = true;
         s.apply_env_overrides(false);
         s
+    }
+
+    // Straight into a shared world, with what the launcher would have (FANG_ONLINE=1).
+    pub fn for_online(interactive: bool) -> Settings {
+        let mut s = Settings::for_launcher(interactive);
+        s.mode = GameMode::Online;
+        s
+    }
+
+    pub fn shared(&self) -> bool {
+        self.from_launcher && self.mode == GameMode::Online
     }
 
     pub fn for_window(width: i32, height: i32, explicit_size: bool, interactive: bool) -> Settings {
@@ -271,6 +294,7 @@ impl Settings {
             time_preset: 0,
             from_launcher: false,
             outfit: Outfit::default(),
+            online: Wishes::new(),
         };
         if let Some(path) = settings_path(interactive) {
             let mut loaded = s.clone();
@@ -298,6 +322,7 @@ impl Settings {
     }
 
     pub fn apply_env_overrides(&mut self, explicit_size: bool) {
+        self.online.from_env();
         if explicit_size || std::env::var("FANG_VK_SIZE").is_ok() {
             if let Ok(v) = std::env::var("FANG_VK_SIZE") {
                 if let Some((w, h)) = parse_resolution(&v) {
@@ -379,8 +404,12 @@ impl Settings {
     pub fn load(&mut self, path: &str) -> bool {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(_) => return false,
+            Err(_) => {
+                self.online.load(path);
+                return false;
+            }
         };
+        self.online.load(path);
         self.read(&text);
         true
     }
@@ -561,7 +590,7 @@ impl Settings {
 
     pub fn save(&self, path: &str) -> Result<(), String> {
         match std::fs::write(path, format!("# FangEngine settings\n{}", self.text())) {
-            Ok(()) => Ok(()),
+            Ok(()) => self.online.save(path),
             Err(e) => Err(format!("cannot write {}: {}", path, e)),
         }
     }

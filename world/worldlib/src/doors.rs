@@ -10,7 +10,6 @@ use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 
 use crate::barn;
-use crate::chunk::Chunk;
 use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
 use crate::shapes::quad_pts;
@@ -304,8 +303,7 @@ impl World {
         self.doors.list.clear();
         for i in 0..self.slots.len() {
             if self.slots[i].live && self.slots[i].ajar > 0 {
-                self.slots[i] = Chunk::empty();
-                self.live -= 1;
+                self.empty_slot(i);
             }
             for k in 0..self.slots[i].open.len() {
                 let doors = &mut self.slots[i].open[k].doors;

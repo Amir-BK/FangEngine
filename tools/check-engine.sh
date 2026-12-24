@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/.."
 . tools/crates.sh
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
-ENGINE="fang fangvk fangsound fangsynth rattlib rattlib-vk"
+ENGINE="fang fangvk fangsound fangsynth fangnet rattlib rattlib-vk"
 mkdir -p build
 rc=0
 pass() { echo "PASS $1"; }

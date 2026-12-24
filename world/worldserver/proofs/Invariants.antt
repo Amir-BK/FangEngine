@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌≤◌
+from Rattle.worldserver.crate.given use others-given
+
+abbrev pub others {𝓁} : others-given {𝓁, _}
+others = record {
+  loop-i = λ now. length now.out ≤ 63;
+}

@@ -1,0 +1,128 @@
+//! Spike: a 20 Hz server for browsers. It owns where everybody is; a client only says which way it pushes.
+#![targets("x86_64-linux")]
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
+
+use door::hello::{base64, sha1};
+use door::{frame, head, read_move, unmask, Head, Move, Place};
+
+#[derive(Drop)]
+struct Guest {
+    id: u32,
+    socket: TcpStream,
+    inbox: Vec<u8>,
+    greeted: bool,
+    gone: bool,
+    at: Place,
+    push: Move,
+}
+
+/// The key of the upgrade request, if the whole of it is there.
+fn key_of(text: &str) -> Option<String> {
+    if !text.ends_with("\r\n\r\n") {
+        return None;
+    }
+    for line in text.split("\r\n") {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("sec-websocket-key") && value.len() < 100 {
+                return Some(String::from(value.trim()));
+            }
+        }
+    }
+    None
+}
+
+#[unconfined]
+fn greet(g: &mut Guest) {
+    let key = match std::str::from_utf8(&g.inbox) {
+        Ok(text) => key_of(text),
+        Err(_) => { g.gone = true; None }
+    };
+    if g.inbox.len() > 4000 {
+        g.gone = true;
+    }
+    if let Some(mut key) = key {
+        key.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        if key.len() <= 4096 {
+            let answer = base64(&sha1(key.as_bytes()));
+            let mut out: Vec<u8> = Vec::new();
+            out.extend_from_slice(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ");
+            out.extend_from_slice(&answer);
+            out.extend_from_slice(b"\r\n\r\n");
+            g.gone = g.socket.write_all(&out).is_err();
+            g.greeted = true;
+            g.inbox = Vec::new();
+        }
+    }
+}
+
+#[unconfined]
+fn hear(g: &mut Guest) {
+    let mut buffer = [0u8; 2048];
+    match g.socket.read(&mut buffer) {
+        Ok(0) => g.gone = true,
+        Ok(n) => {
+            if let Some(got) = buffer.get(..n) {
+                g.inbox.extend_from_slice(got);
+            }
+        }
+        Err(e) => if e.kind() != ErrorKind::WouldBlock { g.gone = true; },
+    }
+    if !g.greeted {
+        greet(g);
+        return;
+    }
+    // at most 32 messages a tick from anybody
+    for _ in 0..32 {
+        match head(&g.inbox) {
+            Head::More => break,
+            Head::Bad => { g.gone = true; break; }
+            Head::Frame { opcode, start, len, mask } => {
+                if opcode == 8 { g.gone = true; break; }
+                let end = start + len;
+                let body = unmask(&g.inbox[start..end], mask);
+                if let Some(m) = read_move(&body) { g.push = m; }
+                g.inbox = g.inbox.split_off(end);
+            }
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let listener = TcpListener::bind("0.0.0.0:3020")?;
+    listener.set_nonblocking(true)?;
+    println!("listening on 3020");
+    let mut guests: Vec<Guest> = Vec::new();
+    let mut next: u32 = 1;
+    loop {
+        if let Ok((socket, _)) = listener.accept() {
+            if guests.len() < 32 && socket.set_nonblocking(true).is_ok() && socket.set_nodelay(true).is_ok() {
+                guests.push(Guest { id: next, socket: socket, inbox: Vec::new(), greeted: false, gone: false, at: Place::start(), push: Move { seq: 0, dx: 0, dy: 0 } });
+                next = next.wrapping_add(1);
+            }
+        }
+        for g in guests.iter_mut() {
+            hear(g);
+            g.at = g.at.walk(g.push.dx, g.push.dy);
+        }
+        guests.retain(|g| !g.gone);
+        let mut body: Vec<u8> = Vec::new();
+        for g in guests.iter() {
+            body.extend_from_slice(&g.id.to_le_bytes());
+            body.extend_from_slice(&g.at.x.to_le_bytes());
+            body.extend_from_slice(&g.at.y.to_le_bytes());
+            body.extend_from_slice(&g.push.seq.to_le_bytes());
+        }
+        if body.len() <= 60000 {
+            let out = frame(&body);
+            for g in guests.iter_mut() {
+                if g.greeted && g.socket.write_all(&out).is_err() { g.gone = true; }
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}

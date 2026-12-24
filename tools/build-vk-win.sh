@@ -56,9 +56,12 @@ rustc $F -A dead_code -D warnings --crate-type rlib --crate-name survival --exte
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldlib --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib -o $O/libworldlib.rlib $(crate_dir worldlib)/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangvk --extern fang=$O/libfang.rlib -o $O/libfangvk.rlib fangvk/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsound -o $O/libfangsound.rlib fangsound/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangnet -o $O/libfangnet.rlib fangnet/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsynth --extern fang=$O/libfang.rlib -o $O/libfangsynth.rlib fangsynth/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name wire_rs -o $O/libwire_rs.rlib $(crate_dir wire_rs)/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name netplay --extern worldlib=$O/libworldlib.rlib --extern wire_rs=$O/libwire_rs.rlib --extern fangnet=$O/libfangnet.rlib -o $O/libnetplay.rlib $(crate_dir netplay)/src/lib.rs
 # the program is linked to the loader by hand, as on Linux: nothing in the sources names the library
-rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib --extern fangsound=$O/libfangsound.rlib --extern fangsynth=$O/libfangsynth.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new $(crate_dir worldvk)/src/main.rs
+rustc $F -D warnings --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern worldlib=$O/libworldlib.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib --extern fangvk=$O/libfangvk.rlib --extern fangsound=$O/libfangsound.rlib --extern netplay=$O/libnetplay.rlib --extern fangsynth=$O/libfangsynth.rlib -C link-arg=-L$O -C link-arg=-lvulkan-1 -o $O/worldvk.exe.new $(crate_dir worldvk)/src/main.rs
 mv -f $O/worldvk.exe.new build/worldvk.exe  # the old file may be running
 bash tools/build-stamp.sh > build/worldvk.build  # what a tape says it was recorded with (worldvk's tape.rs)
 ls -l build/worldvk.exe

@@ -1,0 +1,18 @@
+//! A walker of radius r is pushed out of a trunk: floats, as worldlib's collide.rs has it.
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub struct Disc { pub x: f64, pub y: f64, pub r: f64 }
+
+pub fn push_out(x: f64, y: f64, r: f64, d: Disc) -> (f64, f64) {
+    let dx = x - d.x;
+    let dy = y - d.y;
+    let reach = r + d.r;
+    let q = dx * dx + dy * dy;
+    if q >= reach * reach || q == 0.0 {
+        return (x, y);
+    }
+    let far = q.sqrt();
+    (d.x + dx / far * reach, d.y + dy / far * reach)
+}

@@ -1,27 +1,34 @@
-// world - the ring of streamed chunks around the camera. A chunk lives in the slot (cx mod W, cy mod W), W = 2 * rmax + 1 for the
-// largest view distance the host asked for (the software renderer 14, the Vulkan one up to 64); the nearest missing one is generated,
-// a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
+// world - the streamed chunks around the camera, kept in one of two ways, chosen when the world is made. A world for one eye (new,
+// with_max) is a ring: a chunk lives in the slot (cx mod W, cy mod W), W = 2 * rmax + 1 for the largest view distance the host asked
+// for (the software renderer 14, the Vulkan one up to 64); the nearest missing one is generated, a few per frame, so crossing into new country costs about the same every frame. Chunks farther than `detail` chunks from the camera
 // are built as the far variant (chunk::build): when the camera moves they are rebuilt in the other variant, with a margin of
 // DETAIL_HYST chunks so that a chunk on the edge does not flap. A chunk that an edit has touched since (change_edits) is stale: it is
 // built again where it stands, and the old one serves until then. A chunk whose houses have rooms has them from its new build on: the
 // plans it lacks are made at once there, so that no house of it shuts.
+// A world for several eyes (for_many, manyeyes.rs; a server) finds a chunk by its place instead, in slots that are as many as are
+// needed, measures from the nearest eye and lets go of what is far from all of them. It is streamed with set_eyes, stream_many and
+// prefetch_house_many. Its generator caches are sized for the whole island.
 
 use worldgen::airfield::Airfield;
 use worldgen::edits::{self, Edits};
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
-use worldgen::roads::{floor_div, town_at, Town, OMT_F, TOWN_REGION};
+use worldgen::roads::{floor_div, town_at, Town, TownCache, OMT_F, TOWN_REGION};
 use worldgen::terrain::{Cache, Ctx, STOREY};
+use worldgen::zones::{LakeCache, REGION};
 
 use crate::airfield;
 use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
+use crate::grove::Grove;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
 use crate::housewalk::{self, PlanSlot};
+use crate::manyeyes::Places;
 use crate::obstacle::Obstacle;
 use crate::sites;
 use crate::town;
+use fang::batch::Batch;
 
 pub const R_MIN: i32 = 2;
 pub const R_DEFAULT: i32 = 6;
@@ -172,8 +179,10 @@ pub struct World {
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
-    pub eye_cx: i32, // the chunk the camera was in when the streaming last ran
-    pub eye_cy: i32,
+    pub(crate) eyes: Vec<[i32; 2]>, // the chunks the eyes were in when the streaming last ran; for one eye, the camera's alone
+    pub(crate) many: bool,          // chunks are kept for several eyes (for_many): found by `places`, not in a ring
+    pub(crate) places: Places,
+    pub pictures: bool, // chunks keep what only drawing needs; off, one built from then on drops it (a server)
     pub plans_made: u32, // counters for walkcheck
     pub interiors_built: u32,
     pub house_tris_built: u32, // triangles of house interiors made by chunk builds
@@ -197,20 +206,33 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eye_cx: 0, eye_cy: 0, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world
     }
 
+    // The slot chunk (cx, cy) has in the ring. In a world for several eyes: the one it is in, `slots.len()` when it is not there.
     pub fn slot_of(&self, cx: i32, cy: i32) -> usize {
+        if self.many {
+            return self.places.find(&self.slots, cx, cy).unwrap_or(self.slots.len());
+        }
         let a = ((cx % self.w) + self.w) % self.w;
         let b = ((cy % self.w) + self.w) % self.w;
         (b * self.w + a) as usize
     }
 
-    fn fresh_cache(&self) -> Cache {
+    pub(crate) fn fresh_cache(&self) -> Cache {
         let mut c = Cache::new();
+        // Players anywhere on the island must not push each other's towns, lakes and sites out. (Without an island the land has no
+        // end: players in far more places than these sizes hold make some of them again.)
+        if self.many {
+            let towns = if self.island > 0 { 2 * ((self.island as f64 / (TOWN_REGION as f64 * OMT_F)) as i32) + 7 } else { 32 };
+            let lakes = if self.island > 0 { 2 * ((self.island as f64 / REGION) as i32) + 12 } else { 96 };
+            c.towns = TownCache::of(towns, towns);
+            c.lakes = LakeCache::of(lakes);
+            c.sites_kept = 4096;
+        }
         c.towns.organic = self.organic;
         c.air.on = self.airfield;
         c
@@ -228,11 +250,21 @@ impl World {
         self.cache.ready_isle(&self.seed);
     }
 
+    // The one place where a slot is emptied.
+    pub(crate) fn empty_slot(&mut self, i: usize) {
+        if self.slots[i].live {
+            if self.many {
+                self.places.remove(&self.slots, i);
+            }
+            self.live -= 1;
+        }
+        self.slots[i] = Chunk::empty();
+    }
+
     fn drop_all(&mut self) {
         for i in 0..self.slots.len() {
-            self.slots[i] = Chunk::empty();
+            self.empty_slot(i);
         }
-        self.live = 0;
         self.epoch = self.epoch.wrapping_add(1);
         self.plans.clear();
         self.cache.levels.clear();
@@ -362,7 +394,7 @@ impl World {
         let rad = self.radius;
         for i in 0..self.slots.len() {
             let s = &self.slots[i];
-            if s.live && s.stale && (s.cx - self.eye_cx).abs() <= rad && (s.cy - self.eye_cy).abs() <= rad {
+            if s.live && s.stale && self.seen_within(s.cx, s.cy, rad) {
                 return true;
             }
         }
@@ -578,11 +610,13 @@ impl World {
     }
 
     pub fn has(&self, cx: i32, cy: i32) -> bool {
-        let s = &self.slots[self.slot_of(cx, cy)];
-        s.live && s.cx == cx && s.cy == cy
+        self.get(cx, cy).is_some()
     }
 
     pub fn get(&self, cx: i32, cy: i32) -> Option<usize> {
+        if self.many {
+            return self.places.find(&self.slots, cx, cy);
+        }
         let i = self.slot_of(cx, cy);
         let s = &self.slots[i];
         if s.live && s.cx == cx && s.cy == cy {
@@ -593,7 +627,7 @@ impl World {
 
     // Which variant a chunk at squared distance d2 (in chunks) from the camera should be: new chunks by the radius, built ones keep
     // theirs while they are within DETAIL_HYST chunks of it.
-    fn want_detail(&self, d2: i32, current: Option<bool>) -> bool {
+    pub(crate) fn want_detail(&self, d2: i32, current: Option<bool>) -> bool {
         let r = self.detail;
         match current {
             Some(true) => d2 <= (r + DETAIL_HYST) * (r + DETAIL_HYST),
@@ -602,10 +636,8 @@ impl World {
         }
     }
 
-    fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
-        let dx = cx - self.eye_cx;
-        let dy = cy - self.eye_cy;
-        let mut inner = self.houses && dx * dx + dy * dy <= INNER_R * INNER_R;
+    pub(crate) fn build_at(&mut self, cx: i32, cy: i32, detail: bool) {
+        let mut inner = self.houses && self.eye_d2(cx, cy) <= INNER_R * INNER_R;
         if let Some(i) = self.get(cx, cy) {
             // built again for an edit: a house does not close, or open, because of one beside it
             if self.slots[i].stale {
@@ -631,16 +663,37 @@ impl World {
                 self.house_tris_built = self.house_tris_built.wrapping_add(ch.open[k].tris);
             }
         }
-        let i = self.slot_of(cx, cy);
-        if !self.slots[i].live {
-            self.live += 1;
+        if !self.pictures {
+            // (new ones, so that the memory goes too)
+            ch.land = Batch::new();
+            ch.water = Batch::new();
+            ch.grove = Grove::empty();
+            ch.gcol = Vec::new();
+            ch.lamps = Vec::new();
         }
+        let i = match self.get(cx, cy) {
+            Some(i) => i,
+            None => {
+                if self.many {
+                    self.places.take(&mut self.slots)
+                } else {
+                    self.slot_of(cx, cy)
+                }
+            }
+        };
+        let came = !self.slots[i].live;
         if detail {
             self.built_detail += 1;
         } else {
             self.built_far += 1;
         }
         self.slots[i] = ch;
+        if came {
+            self.live += 1;
+            if self.many {
+                self.places.add(&self.slots, i);
+            }
+        }
     }
 
     // Before the stale chunk in slot i is built again with rooms.
@@ -715,43 +768,24 @@ impl World {
     // within the detail radius is built again with everything; a detailed one that fell out of it, with the margin, in the far
     // variant, but only when nothing else is waiting). (cx, cy, detail).
     pub fn next_job(&self, ccx: i32, ccy: i32) -> Option<(i32, i32, bool)> {
+        self.job_in(ccx, ccy).map(|j| (j.1, j.2, j.3))
+    }
+
+    // The same with its priority in front: of the view round (ccx, ccy), the lowest, ties by row and then column.
+    pub(crate) fn job_in(&self, ccx: i32, ccy: i32) -> Option<(i32, i32, i32, bool)> {
         let rad = self.radius;
         let mut best = 1 << 28;
         let mut job = (0, 0, true);
         for dy in -rad..(rad + 1) {
             for dx in -rad..(rad + 1) {
-                let d = dx * dx + dy * dy;
+                let d = if self.many { self.eye_d2(ccx + dx, ccy + dy) } else { dx * dx + dy * dy };
                 if d >= best {
                     continue;
                 }
-                match self.get(ccx + dx, ccy + dy) {
-                    None => {
-                        best = d;
-                        job = (ccx + dx, ccy + dy, self.want_detail(d, None));
-                    }
-                    Some(i) => {
-                        let cur = self.slots[i].detail;
-                        if self.slots[i].stale {
-                            best = d;
-                            job = (ccx + dx, ccy + dy, cur);
-                            continue;
-                        }
-                        let want = self.want_detail(d, Some(cur));
-                        if self.houses && cur && want == cur {
-                            let prio = self.rooms_due(i, d);
-                            if prio < best {
-                                best = prio;
-                                job = (ccx + dx, ccy + dy, true);
-                            }
-                        }
-                        if want != cur {
-                            // a downgrade is only an optimisation: after everything else
-                            let prio = if want { d } else { d + (1 << 20) };
-                            if prio < best {
-                                best = prio;
-                                job = (ccx + dx, ccy + dy, want);
-                            }
-                        }
+                if let Some((prio, detail)) = self.job_for(ccx + dx, ccy + dy, d) {
+                    if prio < best {
+                        best = prio;
+                        job = (ccx + dx, ccy + dy, detail);
                     }
                 }
             }
@@ -759,7 +793,31 @@ impl World {
         if best == (1 << 28) {
             return None;
         }
-        Some(job)
+        Some((best, job.0, job.1, job.2))
+    }
+
+    // What chunk (cx, cy), at squared distance d from the eye, is waiting for: (priority, detail).
+    fn job_for(&self, cx: i32, cy: i32, d: i32) -> Option<(i32, bool)> {
+        let i = match self.get(cx, cy) {
+            Some(i) => i,
+            None => return Some((d, self.want_detail(d, None))),
+        };
+        let cur = self.slots[i].detail;
+        if self.slots[i].stale {
+            return Some((d, cur));
+        }
+        let want = self.want_detail(d, Some(cur));
+        if want != cur {
+            // a downgrade is only an optimisation: after everything else
+            return Some((if want { d } else { d + (1 << 20) }, want));
+        }
+        if self.houses && cur {
+            let prio = self.rooms_due(i, d);
+            if prio < (1 << 28) {
+                return Some((prio, true));
+            }
+        }
+        None
     }
 
     // Walk-in houses: is the chunk in slot i, at squared distance d from the camera's, to be built again with rooms in its houses, or
@@ -785,16 +843,8 @@ impl World {
         if !self.houses {
             return;
         }
-        self.eye_cx = ccx;
-        self.eye_cy = ccy;
-        let mut k = 0;
-        while k < self.plans.len() {
-            if (self.plans[k].cx - ccx).abs() > INNER_KEEP + 1 || (self.plans[k].cy - ccy).abs() > INNER_KEEP + 1 {
-                self.plans.swap_remove(k);
-            } else {
-                k += 1;
-            }
-        }
+        self.set_eye(ccx, ccy);
+        self.forget_plans();
         let mut best = INNER_R * INNER_R + 1;
         let mut slot = 0;
         let mut lot = 0;
@@ -805,37 +855,121 @@ impl World {
                     continue;
                 }
                 if let Some(i) = self.get(ccx + dx, ccy + dy) {
-                    // (a stale chunk still lists its houses as they were)
-                    if self.slots[i].inner || self.slots[i].stale {
-                        continue;
-                    }
-                    for n in 0..self.slots[i].lots.len() {
-                        let done = match housewalk::find_plan(&self.plans, &self.slots[i].lots[n]) {
-                            Some(p) => self.plans[p].ready(),
-                            None => false,
-                        };
-                        if !done {
-                            best = d;
-                            slot = i;
-                            lot = n;
-                            break;
-                        }
+                    if let Some(n) = self.wanting(i) {
+                        best = d;
+                        slot = i;
+                        lot = n;
                     }
                 }
             }
         }
         if best <= INNER_R * INNER_R {
-            let s = self.slots[slot].lots[lot];
-            match housewalk::find_plan(&self.plans, &s) {
-                Some(p) => {
-                    self.plans[p].furnish_next(&self.seed, &s);
-                    self.apply_to_plan(p);
+            self.house_step(slot, lot);
+        }
+    }
+
+    pub(crate) fn forget_plans(&mut self) {
+        let mut k = 0;
+        while k < self.plans.len() {
+            if !self.seen_within(self.plans[k].cx, self.plans[k].cy, INNER_KEEP + 1) {
+                self.plans.swap_remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    // The first house of the chunk in slot i whose plan is not ready, if the chunk is one that is to be built with rooms.
+    pub(crate) fn wanting(&self, i: usize) -> Option<usize> {
+        // (a stale chunk still lists its houses as they were)
+        if self.slots[i].inner || self.slots[i].stale {
+            return None;
+        }
+        for n in 0..self.slots[i].lots.len() {
+            let done = match housewalk::find_plan(&self.plans, &self.slots[i].lots[n]) {
+                Some(p) => self.plans[p].ready(),
+                None => false,
+            };
+            if !done {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    // Everything that can stop or carry a walker within `near` chunks (INNER_R - 1 at most) of chunk (cx, cy) is there, as it will stay: built in
+    // detail, with the edits' changes, and with rooms in its houses. Whatever it costs, in time: streaming does the same ahead of a walker,
+    // and then there is nothing left to do here. Returns how many chunks it had to build. (In a world for many, one of its eyes is to be there.)
+    pub fn settle(&mut self, cx: i32, cy: i32, near: i32) -> u32 {
+        if !self.many {
+            self.set_eye(cx, cy);
+        }
+        let mut built = 0;
+        for y in (cy - near)..(cy + near + 1) {
+            for x in (cx - near)..(cx + near + 1) {
+                let there = match self.get(x, y) {
+                    Some(i) => self.slots[i].detail && !self.slots[i].stale,
+                    None => false,
+                };
+                if !there {
+                    self.build_at(x, y, true);
+                    built += 1;
                 }
-                None => {
-                    let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
-                    self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));
-                    self.plans_made = self.plans_made.wrapping_add(1);
+                if self.closed(x, y) {
+                    while let Some((slot, lot)) = self.unplanned(x, y) {
+                        self.house_step(slot, lot);
+                    }
+                    self.build_at(x, y, true);
+                    built += 1;
                 }
+            }
+        }
+        built
+    }
+
+    // Has the chunk houses that are to be opened yet?
+    fn closed(&self, cx: i32, cy: i32) -> bool {
+        match self.get(cx, cy) {
+            Some(i) => self.houses && !self.slots[i].inner && (self.slots[i].lots.len() > 0 || self.slots[i].sheds > 0),
+            None => false,
+        }
+    }
+
+    fn unplanned(&self, cx: i32, cy: i32) -> Option<(usize, usize)> {
+        let slot = self.get(cx, cy)?;
+        let lot = self.wanting(slot)?;
+        Some((slot, lot))
+    }
+
+    // Is all of it there (settle)?
+    pub fn settled(&self, cx: i32, cy: i32, near: i32) -> bool {
+        for y in (cy - near)..(cy + near + 1) {
+            for x in (cx - near)..(cx + near + 1) {
+                match self.get(x, y) {
+                    Some(i) => {
+                        if !self.slots[i].detail || self.slots[i].stale || self.closed(x, y) {
+                            return false;
+                        }
+                    }
+                    None => return false,
+                }
+            }
+        }
+        true
+    }
+
+    // The plan of house `lot` of the chunk in `slot`, or one more room of it.
+    pub(crate) fn house_step(&mut self, slot: usize, lot: usize) {
+        let s = self.slots[slot].lots[lot];
+        match housewalk::find_plan(&self.plans, &s) {
+            Some(p) => {
+                self.plans[p].furnish_next(&self.seed, &s);
+                self.apply_to_plan(p);
+            }
+            None => {
+                let (cx, cy) = (self.slots[slot].cx, self.slots[slot].cy);
+                self.plans.push(PlanSlot::new(&self.seed, &s, cx, cy));
+                self.plans_made = self.plans_made.wrapping_add(1);
             }
         }
     }
@@ -1029,10 +1163,15 @@ impl World {
         ((best as f64).sqrt(), plain)
     }
 
+    // The camera's chunk as the only eye.
+    fn set_eye(&mut self, ccx: i32, ccy: i32) {
+        self.eyes.clear();
+        self.eyes.push([ccx, ccy]);
+    }
+
     // Builds the next chunk that next_job names. False if there is nothing to build.
     pub fn build_next(&mut self, ccx: i32, ccy: i32) -> bool {
-        self.eye_cx = ccx;
-        self.eye_cy = ccy;
+        self.set_eye(ccx, ccy);
         match self.next_job(ccx, ccy) {
             Some((cx, cy, detail)) => {
                 self.build_at(cx, cy, detail);
@@ -1046,8 +1185,7 @@ impl World {
     // here stands on them, and some callers never ask for more), then builds up to `budget` more, nearest first, inside the loaded
     // square. Returns how many were built.
     pub fn stream(&mut self, ccx: i32, ccy: i32, near: i32, budget: i32) -> i32 {
-        self.eye_cx = ccx;
-        self.eye_cy = ccy;
+        self.set_eye(ccx, ccy);
         let mut built = 0;
         for dy in -near..(near + 1) {
             for dx in -near..(near + 1) {

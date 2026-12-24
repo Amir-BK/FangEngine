@@ -82,7 +82,7 @@ pub fn site(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) -> Option<Site> {
         }
     }
     let value = choose(seed, cache, tx, ty);
-    if cache.sites.len() >= 256 {
+    if cache.sites.len() >= cache.sites_kept {
         cache.sites.remove(0);
     }
     cache.sites.push(Entry { tx: tx, ty: ty, sh: seed.sh, relief: seed.relief, island: seed.island, organic: cache.towns.organic, air: cache.air.on, value: value });
