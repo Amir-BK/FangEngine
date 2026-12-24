@@ -12,8 +12,8 @@ bash tools/check-container.sh                 # the container of Dockerfile, wit
 build/worldserver --listen 127.0.0.1:3020 --word sesame
 ```
 
-The game joins with the launcher's mode "Online" (your name, the invitation word, `ws://127.0.0.1:3020/`), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
-in a browser asks for the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
+The game joins with the launcher's mode "Online" (your name, then "Choose a server": a list, the server's password, "Join"), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
+in a browser lists the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
 
 | Crate | What it is | What is proved, for every input |
 |---|---|---|
