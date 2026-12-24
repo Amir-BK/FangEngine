@@ -85,14 +85,15 @@ Its plan, furniture, kiosk and forecourt are in `premises.rs`, its paving in `to
   are masts and chimneys over walls it cannot pass anyway). No car is parked in the station's approach.
 - **From afar** the stand-in is kiosk and canopy as one box (as wide as the canopy, from the kiosk's back to the canopy's front, top at 160), two records like a
   shop's. So beyond the chunks the space under the canopy looks solid. The map shows the kiosk alone.
-- **Editor.** A click on the canopy is a click on the station; the forecourt goes and comes with the house.
+- **Editor.** A click on the canopy is a click on the station. Removing it takes the kiosk, canopy, posts, pumps and board; the paving stays,
+  as before every public building.
 
-Where it differs from the plan above: the clear height is 140 (the plan asked for 130 at least), and the price board stands by the canopy, not at the pavement's
-edge (at the first grid station 166 units behind it). The towns' paving, as before every public building, is drawn in near chunks only; a far
-chunk has one slab for it from the kiosk to the board, and the strip from there to the street appears as the camera comes near. The canopy's ceiling is lit as a room's is, since lit by the sky a face that looks down takes the ground's
-colour.
+Where it differs from the plan above: the clear height is 140 (the plan asked for 130 at least), and the price board stands by the canopy, not at the
+pavement's edge (at the first grid station 166 units behind it). The towns' paving, as before every public building, is drawn in near chunks only; a far
+chunk has one slab for it from the kiosk to the board, and the strip from there to the street appears as the camera comes near. The canopy's ceiling is
+lit as a room's is, since lit by the sky a face that looks down takes the ground's colour.
 
-Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot sizes, supplies; over four seeds, how many of each new kind every village,
-hamlet and town has, that no older kind's lot moved, and that every station's forecourt is clear and paved), `walkcheck` (in, both rooms, across under the
-canopy, shots and a zombie there), `carcheck` (under
-the canopy and out again, and into a pump), `farhousecheck` (the union of the two boxes, for this kind only), `editcheck` (removed by its canopy).
+Checks: `civiccheck` (found on the first seed in grid and organic towns, 42 lot sizes, supplies; over four seeds, how many of each new kind every
+village, hamlet and town has, that no older kind's lot moved, and that every station's forecourt is clear and paved), `walkcheck` (in, both rooms,
+across under the canopy, shots and a zombie there), `carcheck` (under the canopy and out again, and into a pump), `farhousecheck` (the union of the two
+boxes, for this kind only), `editcheck` (removed by its canopy).
