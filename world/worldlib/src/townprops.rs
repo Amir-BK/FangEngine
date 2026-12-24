@@ -917,26 +917,11 @@ fn forecourt_half(p: &Plot) -> f64 {
 // in narrow ones.
 fn forecourt(ctx: &Ctx, sc: &mut Scene, own: usize, a0: f64, a1: f64) {
     let p = sc.plots[own];
-    // the coordinate that runs along `a`: its value at a = 0 and which way it goes
-    let along_x = p.fx.abs() < 1.0e-6;
-    let along_y = p.fy.abs() < 1.0e-6;
     let mut a = a0;
     while a < a1 - 0.5 {
-        let mut end = a1;
         // (a station's is wide and deep, and follows its street in parts)
         let station = p.civic == worldgen::civic::FUEL;
-        if station {
-            end = end.min(a + 64.0);
-        }
-        if along_x || along_y {
-            let base = if along_x { p.x } else { p.y };
-            let way = if along_x { -p.fy } else { p.fx };
-            let here = (base + (a + 0.01) * way) / CHUNK;
-            let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
-            end = end.min((next * CHUNK - base) / way);
-        } else {
-            end = end.min(a + 32.0);
-        }
+        let end = part_end(&p, a, if station { a1.min(a + 64.0) } else { a1 });
         let mid = (a + end) * 0.5;
         let mut edge = p.edge;
         if station && !p.grid && p.kerbed {
@@ -967,11 +952,36 @@ fn corner(a0: f64, a1: f64, sg: f64, half: f64) -> f64 {
     }
 }
 
-// Strips of kind `kind` over a0..a1 by f0..f1 of plot `own`, in parts narrow enough to meet at a chunk's edge (as a forecourt's).
+// Where a part of paving that starts at `a` ends, so that the parts meet at a chunk's edge (a strip belongs to the one chunk its
+// middle line is in and is cut off at that chunk's edge): at the edge, or on a slanting lot, which the edge crosses at an angle, narrow.
+fn part_end(p: &Plot, a: f64, a1: f64) -> f64 {
+    let along_x = p.fx.abs() < 1.0e-6;
+    let along_y = p.fy.abs() < 1.0e-6;
+    if along_x || along_y {
+        let base = if along_x { p.x } else { p.y };
+        let way = if along_x { -p.fy } else { p.fx };
+        let here = (base + (a + 0.01) * way) / CHUNK;
+        let next = if way > 0.0 { here.floor() + 1.0 } else { here.ceil() - 1.0 };
+        a1.min((next * CHUNK - base) / way)
+    } else {
+        a1.min(a + 32.0)
+    }
+}
+
+// Strips of kind `kind` over a0..a1 by f0..f1 of plot `own`. On a slanting lot they are narrow only where a chunk's edge crosses them.
 fn area(sc: &mut Scene, own: usize, kind: u8, a0: f64, a1: f64, f0: f64, f1: f64) {
+    let p = sc.plots[own];
+    let slant = p.fx.abs() >= 1.0e-6 && p.fy.abs() >= 1.0e-6;
+    let chunk = |q: (f64, f64)| ((q.0 / CHUNK).floor(), (q.1 / CHUNK).floor());
     let mut a = a0;
     while a < a1 - 0.5 {
-        let end = a1.min(a + 60.0);
+        let end = if slant {
+            let wide = a1.min(a + 60.0);
+            let here = chunk(p.at(a, f0));
+            if chunk(p.at(a, f1)) == here && chunk(p.at(wide, f0)) == here && chunk(p.at(wide, f1)) == here { wide } else { a1.min(a + 12.0) }
+        } else {
+            part_end(&p, a, a1)
+        };
         strip(sc, own, kind, (a + end) * 0.5, f0, f1, end - a);
         a = end;
     }
@@ -985,8 +995,9 @@ fn farm_yard(ctx: &Ctx, sc: &mut Scene, k: usize) {
         return;
     }
     let (hw, front) = (p.w * 0.5, p.front_b);
-    area(sc, k, PROP_YARD, -YARD_HW, YARD_HW, front, p.edge);
+    // (no strip over another: they would flicker)
     area(sc, k, PROP_YARD, -hw, hw, front - 12.0, front + YARD_DEEP);
+    area(sc, k, PROP_YARD, -YARD_HW, YARD_HW, front + YARD_DEEP, p.edge);
     for j in 0..ctx.olots.len() {
         let lot = ctx.olots[j];
         if lot.tx != FARM || lot.civic != 0 || lot.idx != p.tie / 4 {
@@ -994,7 +1005,18 @@ fn farm_yard(ctx: &Ctx, sc: &mut Scene, k: usize) {
         }
         let (a, f) = p.local(lot.x, lot.y);
         let before = f + lot.d * 0.5; // the house's front
-        area(sc, k, PROP_YARD, a.min(0.0), a.max(0.0), before + 20.0, (before + 130.0).min(p.edge - 10.0));
+        let (f0, mut f1) = (before + 20.0, (before + 130.0).min(p.edge - 10.0));
+        // to the side of the yard, or where the house stands farther forward than it reaches, to the way
+        let mut from = YARD_HW;
+        if f0 < front + YARD_DEEP {
+            f1 = f1.min(front + YARD_DEEP);
+            from = hw;
+        }
+        if a < 0.0 {
+            area(sc, k, PROP_YARD, a, -from, f0, f1);
+        } else {
+            area(sc, k, PROP_YARD, from, a, f0, f1);
+        }
     }
     let side = if p.tie % 4 == 1 { 1.0 } else if p.tie % 4 == 2 { -1.0 } else { return };
     let (near, far) = (side * (hw + YARD_GAP), side * (hw + YARD_GAP + YARD_W));
