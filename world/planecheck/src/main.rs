@@ -2,7 +2,8 @@
 // with where the eye is (they flicker, or one spot of a road shows another surface from every side).
 //   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn: no such pair within GAP_PIECE
 //   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
-//              houses with their rooms. No such pair within GAP_ROAD, however the roads meet
+//              houses with their rooms. No such pair within GAP_ROAD, however the roads meet, but for sides that
+//              cross (BAND)
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
 // names (furniture, lattice, ...) check only those parts.
@@ -15,7 +16,10 @@ use worldlib::world::World;
 
 const GAP_PIECE: f64 = 0.04; // game units
 const GAP_ROAD: f64 = 0.10;
-const CROSSING: f64 = 0.01; // faces that pass through each other at this slope or more meet in a line that stays where it is, less than 2 units wide
+// Faces that pass through each other (the falling sides of two loose roads) meet in a line that stays where it is. They may, where the band
+// along it in which they are within TIE is no wider than BAND; flatter than that they count like any others.
+const TIE: f64 = 0.045;
+const BAND: f64 = 8.0;
 const AREA_PIECE: f64 = 0.05; // square units that must overlap
 const AREA_ROAD: f64 = 4.0;
 const AREA_ROOM: f64 = 3.0; // (the knob of an open door may touch the leaf of another)
@@ -98,7 +102,7 @@ fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
         dot(b.n, at) - b.d
     };
     let across = (1.0 - dot(a.n, b.n) * dot(a.n, b.n)).max(0.0).sqrt();
-    if across >= CROSSING && poly.iter().any(|q| apart(*q) > 0.0) && poly.iter().any(|q| apart(*q) < 0.0) {
+    if 2.0 * TIE <= across * BAND && poly.iter().any(|q| apart(*q) > 0.0) && poly.iter().any(|q| apart(*q) < 0.0) {
         return None;
     }
     for s in [1.0, -1.0] {
