@@ -1,4 +1,4 @@
-// map - the map on M (also the console's `map`, and FANG_MAP=1: open at the start), with the richer look. What is on it comes from
+// map - the map on M (also the console's `map`), with the richer look. What is on it comes from
 // worldlib's worldmap.rs; here are its keys and its drawing.
 //
 // The world goes on while it is open, and one can walk, drive and fly with it. The mouse is the map's: the wheel and - / + zoom, the left
@@ -60,11 +60,7 @@ pub struct MapView {
 
 impl MapView {
     pub fn new() -> MapView {
-        let open = match std::env::var("FANG_MAP") {
-            Ok(v) => v == "1",
-            Err(_) => false,
-        };
-        MapView { open: open, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+        MapView { open: false, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
     }
 
     pub fn toggle(&mut self) {

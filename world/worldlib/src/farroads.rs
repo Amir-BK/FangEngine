@@ -1,4 +1,4 @@
-// farroads - roads, runways and aprons beyond the chunks: the flat strips that lie on the distant ground (worldvk's FANG_VK_TREES=1, drawn as
+// farroads - roads, runways and aprons beyond the chunks: the flat strips that lie on the distant ground (worldvk's FANG_VK_FAR, drawn as
 // instances of one flat quad by the same pipeline as the distant trees and houses, in tree.vert's third mode). No drawing and no Vulkan in here,
 // and no clock: a tile's strips are a pure function of the seed, the tile, the towns option, the far map and the `roads` switch.
 //

@@ -32,8 +32,7 @@ A sheet is seen from below and from above, passes in front of or behind the othe
 A month is eight days of the game, so that every night differs from the last. The moon goes round as the real one does: a new moon is up by day, a
 full one all night, the first quarter sets about midnight. Its light on the ground follows its phase and its height; without it there is starlight, which is
 darker but enough to walk by. In survival, whose nights are
-much darker as it is, a night never has less than 0.6 of a full moon's light (`DARK_LEAST`). No rule of the game reads any of it. The first night has a moon just short of full. `FANG_MOON=0..1` sets the phase at
-the start (0 new, 0.5 full).
+much darker as it is, a night never has less than 0.6 of a full moon's light (`DARK_LEAST`). No rule of the game reads any of it. The first night has a moon just short of full.
 
 ## What it costs
 

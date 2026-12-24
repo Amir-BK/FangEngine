@@ -1,6 +1,6 @@
 // sound - the world heard (FANG_VK_SOUND=1; off by default): every frame worldlib's sounding.rs lists what makes a sound, and here the
 // list is given its patches and places and goes to fangsynth's mixer. The patches are read from sounds/ in the folder the program is
-// started in, or from FANG_VK_SOUNDS=folder. Without them the world is silent, and one line says so.
+// started in. Without them the world is silent, and one line says so.
 //
 // In a window the mixer and the device (fangsound) live in a thread of their own: it keeps about 60 ms ahead of the loudspeaker
 // whatever the frames do, and while a frame is late everything goes on as it last was. Nothing comes back from it. Offscreen there is
@@ -69,16 +69,15 @@ fn on(name: &str) -> bool {
 fn read(file: &str) -> Result<String, String> {
     match std::fs::read_to_string(file) {
         Ok(t) => Ok(t),
-        Err(_) => Err(format!("cannot read {} (start the program in the folder that has sounds/, or set FANG_VK_SOUNDS)", file)),
+        Err(_) => Err(format!("cannot read {} (start the program in the folder that has sounds/)", file)),
     }
 }
 
 fn load(mixer: &mut Mixer, names: &mut Vec<Names>) -> Result<(), String> {
-    let folder = std::env::var("FANG_VK_SOUNDS").unwrap_or("sounds".to_string());
     for i in 0..PATCHES.len() {
-        let file = format!("{}/{}.patch", folder, PATCHES[i]);
+        let file = format!("sounds/{}.patch", PATCHES[i]);
         let patch = parse_patch(&file, &read(&file)?)?;
-        let file = format!("{}/{}.presets", folder, PATCHES[i]);
+        let file = format!("sounds/{}.presets", PATCHES[i]);
         let presets = parse_presets(&file, &read(&file)?, &patch)?;
         let mut n = Names { presets: Vec::new(), inputs: Vec::new(), once: patch.once };
         for p in &presets {

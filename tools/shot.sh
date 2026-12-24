@@ -3,7 +3,7 @@
 # Usage (Git Bash): bash tools/shot.sh NAME X Y ALT HEADING PITCH [NAME=value ...]     writes build/shots/NAME.png and prints its sha1
 #   X, Y, ALT in game units (3 cm; ALT above zero), HEADING in compass degrees (0 north, 90 east), PITCH in degrees above the horizon.
 #   FRAMES=n (environment) frames to run before the picture, default 900 (the view of 24 chunks is full after about 720).
-#   The far switches are on (FANG_RELIEF, FANG_VK_FAR, FANG_VK_TREES); extra NAME=value pairs go to the program, e.g. FANG_VK_VIEW=44.
+#   It has all that the game has (0 turns a part off, e.g. FANG_VK_CLOUDS=0; fangvk/README.md, "The full game"); extra NAME=value pairs go to the program, e.g. FANG_VK_VIEW=44.
 #   Viewpoints on the default seed: 1627130 -262805 12000 297 -8 (town, airfield, roads to the horizon); 1595953 -112432 9000 180 -4.
 [ "$1" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -e
@@ -17,5 +17,5 @@ echo "[[${FRAMES:-900},0]]" > build/shots/$n.json
 export MSYS_NO_PATHCONV=1
 node bridge/snapshot.mjs --script build/shots/$n.json --out build/shots/$n.png -- wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  FANG_RELIEF=1 FANG_VK_FAR=1 FANG_VK_TREES=1 FANG_VK_SIZE=${SIZE:-1280x720} FANG_VK_START=$x,$y,$a,$h,$p "$@" "$W/build/worldvk-rustc" 2>&1 | grep -E "^wrote|error" || true
+  FANG_VK_SIZE=${SIZE:-1280x720} FANG_VK_START=$x,$y,$a,$h,$p "$@" "$W/build/worldvk-rustc" 2>&1 | grep -E "^wrote|error" || true
 sha1sum build/shots/$n.png

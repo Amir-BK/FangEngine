@@ -49,7 +49,7 @@ const FLIGHTS = {
     script: [[500, 0, 0], [300, 0, 1], [300, 0, -1], [200, THRUST, 0], [200, BRAKE, 1], [300, 0, 0]],
   },
   // --null: the circuit itself without anything that switches: no stand-ins, every chunk detailed and built at once, the view's edge in full fog
-  'null-circuit': { env: { ...CIRCUIT, FANG_VK_FILL: '1', FANG_VK_DETAIL: '4000', FANG_VK_VIEW: '32', FANG_VK_FAR: '0', FANG_VK_TREES: '0' }, script: [[3000, 0, 0]] },
+  'null-circuit': { env: { ...CIRCUIT, FANG_VK_FILL: '1', FANG_VK_DETAIL: '4000', FANG_VK_VIEW: '32', FANG_VK_FAR: '0' }, script: [[3000, 0, 0]] },
 };
 
 function wslPath(p) {
@@ -318,7 +318,7 @@ function keep(worst, ev, make) {
 async function fly(name, flight, opt) {
   const env = {
     VK_ICD_FILENAMES: '/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', LD_LIBRARY_PATH: '/usr/lib/wsl/lib',
-    FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_TREES: '1', FANG_VK_PREFILL: String(PREFILL), ...flight.env, ...opt.env,
+    FANG_PLAIN: '1', FANG_RELIEF: '1', FANG_VK_FAR: '1', FANG_VK_PREFILL: String(PREFILL), ...flight.env, ...opt.env,
     FANG_VK_SIZE: SIZE, FANG_VK_HUD: '0', FANG_VK_POSE: '1', FANG_VK_RANGE: 'alpha',
   };
   const script = [];

@@ -1,4 +1,4 @@
-// worldvk::trees - the distant forest (FANG_VK_TREES=1, with FANG_VK_FAR=1): stand-in trees beyond the chunks, one small shape drawn as
+// worldvk::trees - the distant forest (with the far ground, FANG_VK_FAR): stand-in trees beyond the chunks, one small shape drawn as
 // instances (fangvk's draw_trees) on top of the far terrain. worldlib's farforest decides where the trees stand (a pure function of the seed,
 // the tile and the far map); this file keeps the tiles: which are built, which are on the GPU, which are drawn.
 //
@@ -46,8 +46,7 @@
 // lines; such a cell is left out only once every chunk it reaches into is drawn, so it overlaps the chunks' tarmac a little instead of
 // leaving a gap to the ground between them. Their copies at the chunks' height (farroads::is_level) are only for the edge of the chunks: a
 // tile has them while a chunk of it, or one beside it, is drawn (far off they would only make the runway darker). The kind has two radii: the tiles of the houses' radius are
-// built, but those beyond FANG_VK_ROADS_KM (default 6, at most the houses') get only the airfields' surfaces (their "band" is 1, 0 within).
-// FANG_VK_ROADS=0 leaves the kind out (main.rs), and with it the airfield clearance the forest keeps.
+// built, but those beyond 6 km (at most the houses') get only the airfields' surfaces (their "band" is 1, 0 within).
 
 use std::time::Instant;
 
@@ -81,8 +80,7 @@ const GROUP: i32 = 4; // the forest's tiles that share a buffer and a draw call:
 const GROUP_GU: f64 = (GROUP as f64) * TILE_GU;
 const FAR_MESH_KM: f64 = 3.0; // a block whose nearest point is beyond this is drawn with the light shape
 const SWAP: [f32; 2] = [880.0, 1120.0]; // and the branching trees' change to it one by one from here to here (tree_forest.glsl), renderer units
-const LEAF_KM: f64 = 1.5; // so far the trees beyond the chunks have their leaves (FANG_VK_LEAF_KM)
-const LEAF_MOST_KM: f64 = 2.3; // the tiles list them no farther (farforest.rs: WOODS_BAND)
+const LEAF_KM: f64 = 1.5; // so far the trees beyond the chunks have their leaves
 const LEAF_WIDE: f32 = 0.30; // the share of that over which they give way to the smooth shape
 
 #[derive(Clone, Copy)]
@@ -220,17 +218,9 @@ fn land_km() -> f64 {
     km
 }
 
-// The radius of the ordinary roads in kilometres: FANG_VK_ROADS_KM (default 6, 0.5 to the radius of the houses).
+// The radius of the ordinary roads in kilometres: 6, at most the radius of the houses.
 pub fn roads_km() -> f64 {
-    let top = land_km();
-    let mut km = DEFAULT_ROADS_KM.min(top);
-    if let Ok(v) = std::env::var("FANG_VK_ROADS_KM") {
-        match v.trim().parse::<f64>() {
-            Ok(n) => km = n.max(0.5).min(top),
-            Err(_) => eprintln!("worldvk: ignoring FANG_VK_ROADS_KM={} (want kilometres)", v),
-        }
-    }
-    km
+    DEFAULT_ROADS_KM.min(land_km())
 }
 
 // The far plane the camera needs for the trees (renderer units): one plane for the chunks, the trees and the far ground.
@@ -273,13 +263,7 @@ impl TreeField {
         if let Err(e) = gpu.trees_shape(kind, &shape) {
             fail("trees_shape", e);
         }
-        let mut leaf_km = LEAF_KM;
-        if let Ok(v) = std::env::var("FANG_VK_LEAF_KM") {
-            if let Ok(n) = v.trim().parse::<f64>() {
-                leaf_km = n.max(0.0).min(LEAF_MOST_KM);
-            }
-        }
-        let leaf_end = if kind == 0 && game.world.pal.forest { (leaf_km * 1000.0 / 3.0) as f32 } else { 0.0 };
+        let leaf_end = if kind == 0 && game.world.pal.forest { (LEAF_KM * 1000.0 / 3.0) as f32 } else { 0.0 };
         let radius = km * 1000.0 / 0.03;
         let rkm = roads_km();
         let reach = (radius / TILE_GU).ceil() as i32 + 1;
