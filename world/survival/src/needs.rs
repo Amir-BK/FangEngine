@@ -33,6 +33,17 @@ pub const DROWN_DAMAGE: f64 = 3.0; // and what each second after that costs
 // hurt_at before any damage (the original's lastHurtAt undefined): quiet for ever
 const NEVER: f64 = -1.0e300;
 
+// What the player died of (the death screen says it). `Alive`: of nothing yet.
+#[derive(Clone, Copy, PartialEq)]
+pub enum End {
+    Alive,
+    Thirst,
+    Hunger,
+    Bleeding,
+    Drowned,
+    Killed,
+}
+
 #[derive(Clone, Copy)]
 pub struct Needs {
     pub health: f64,
@@ -53,6 +64,7 @@ pub struct Needs {
     pub regen_at: f64, // the clock at which stamina may come back (staminaRegenAt)
     pub hurt_at: f64,  // the clock at the last damage (lastHurtAt)
     pub drown_tick: f64, // seconds spent swimming with no stamina, less those paid for as damage
+    pub end: End,
 }
 
 // What the player did during a step.
@@ -90,6 +102,7 @@ impl Needs {
             regen_at: 0.0,
             hurt_at: NEVER,
             drown_tick: 0.0,
+            end: End::Alive,
         }
     }
 
@@ -117,6 +130,7 @@ impl Needs {
         if damage > 0.0 {
             self.hurt(damage);
             if self.dead() {
+                self.end = if self.water <= 0.0 { End::Thirst } else { End::Hunger };
                 return damage;
             }
         }
@@ -141,6 +155,7 @@ impl Needs {
             self.hurt(bleed);
             damage += bleed;
             if self.dead() {
+                self.end = End::Bleeding;
                 return damage;
             }
         }
@@ -216,6 +231,9 @@ impl Needs {
         }
         self.drown_tick -= 1.0;
         self.hurt(DROWN_DAMAGE);
+        if self.dead() {
+            self.end = End::Drowned;
+        }
         DROWN_DAMAGE
     }
 

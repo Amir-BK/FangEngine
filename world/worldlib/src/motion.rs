@@ -527,8 +527,9 @@ impl Character {
         self.motion.fall_tilt = if rise.abs() < 30.0 { atan2(rise, 42.0).max(-0.5).min(0.5) } else { 0.0 };
     }
 
-    // What happened in a step of survival, the player then at (px, py).
-    pub fn notice(&mut self, events: &[Event], px: f64, py: f64) {
+    // What happened in a step of survival, the player then at (px, py). `on_foot`: not in a car, a boat or an aircraft, where eating is not
+    // acted (the gesture would wait and be made after getting out).
+    pub fn notice(&mut self, events: &[Event], px: f64, py: f64, on_foot: bool) {
         self.motion.survival = true;
         for i in 0..events.len() {
             let e = events[i];
@@ -559,7 +560,7 @@ impl Character {
                 }
                 EventKind::Door => self.motion.begin(Gesture::Work, [e.x, e.y, self.z + 34.0]),
                 EventKind::Opened => self.motion.begin(Gesture::Work, [e.x, e.y, e.z]),
-                EventKind::Used => {
+                EventKind::Used if on_foot => {
                     let what = e.amount as u8;
                     match item::def(what).kind {
                         item::Kind::Food | item::Kind::Drink => self.motion.begin(Gesture::Eat, [e.x, e.y, e.z]),

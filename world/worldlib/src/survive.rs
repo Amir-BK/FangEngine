@@ -11,7 +11,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, K
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
-use survival::needs::{Consumed, Exertion, Needs};
+use survival::needs::{Consumed, End, Exertion, Needs};
 use survival::senses;
 use survival::weapon;
 use worldgen::edits::Edits;
@@ -328,6 +328,8 @@ impl Survival {
             self.apply_actions(ch);
             if on_foot {
                 self.own_keys(pressed, ch);
+            } else {
+                self.keys_aboard(pressed);
             }
         }
         let held = self.gait(input);
@@ -400,7 +402,7 @@ impl Survival {
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
         // what the figure is seen to do about it (motion.rs)
-        ch.notice(&self.events, self.player.x, self.player.y);
+        ch.notice(&self.events, self.player.x, self.player.y, on_foot);
         if self.dead {
             self.dead_for += dt;
         }
@@ -493,6 +495,40 @@ impl Survival {
                 }
             }
         }
+    }
+
+    // In a car, a boat or an aircraft 1 to 9 still eat, drink and bandage; nothing is taken in hand there.
+    fn keys_aboard(&mut self, pressed: u64) {
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] == 0 {
+                continue;
+            }
+            let held = match self.bag.hotbar(n) {
+                Some(i) => self.bag.slot(i),
+                None => None,
+            };
+            if let Some(s) = held {
+                let kind = item::def(s.item).kind;
+                let usable = kind == item::Kind::Food || kind == item::Kind::Drink || kind == item::Kind::Heal;
+                if usable && self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
+                    self.used(s.item);
+                }
+            }
+        }
+    }
+
+    // The hotbar key (1 to 9) of the first thing of this kind.
+    pub fn key_of(&self, kind: item::Kind) -> Option<usize> {
+        for n in 0..HOTBAR_KEYS.len() {
+            if let Some(i) = self.bag.hotbar(n) {
+                if let Some(s) = self.bag.slot(i) {
+                    if item::def(s.item).kind == kind {
+                        return Some(n + 1);
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
@@ -649,6 +685,9 @@ impl Survival {
             return;
         }
         self.needs.hurt(damage);
+        if self.needs.dead() {
+            self.needs.end = End::Killed;
+        }
         if bleed {
             self.needs.bleed();
         }
