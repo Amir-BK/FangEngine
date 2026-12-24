@@ -9,7 +9,7 @@ ZombieGame's survival is about 14,000 lines of server rules and more on the clie
    houses to search; a bag; night with a horde that comes for you; death and a new start.
 2. **Second round.** Doors that open and close (done, see "Doors"), boarding up, the beacon and nights survived, crafting, skills, saving, fuel and car damage, zombies that find their way
    through houses, more zombie kinds, weather and warmth.
-3. **Later or never.** Co-op, chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
+3. **Later or never.** Co-op (designed since: [multiplayer.md](multiplayer.md)), chat, quests and camps, animals, farming, caves and labs, basements, extraction raids, turrets.
 
 **Done, for the first playable:** one scripted headless run with the same text from `rustc`, Rattle and Rattle `-O3`: search a house, eat and drink, arm yourself, fire a shot that draws
 zombies, kill them, live through one night's pack, then die and start again. And a person who starts `build\worldvk.exe` understands what to do without a manual.
@@ -44,8 +44,10 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
+| Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
+| B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
 
-Free-fly, seed change, G, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+At the wheel the left button shoots out of the window, and the hotbar's keys work for bandages. Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
 ## Wave 0: the frame (one builder, before everything else that is survival)
 
@@ -312,8 +314,8 @@ Shops, diners, petrol stations, blocks of flats and the barns beside the farmhou
   air: there is no boat and nobody swims.
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
-- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition and the odd pistol at the
-  police, medicine at the laboratory, field rations and rifle rounds at a base.
+- **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition, the odd pistol and a rarer submachine gun at the
+  police, medicine at the laboratory, field rations, rifle rounds and the odd submachine gun at a base (`civiccheck` counts them).
 - **From afar** the buildings have stand-ins (`farhouses.rs`), and everything else of a site (the memorial, water towers, walls, tanks, cooling
   towers) is the chunks' own geometry out to 12 km (`outposts::pieces`, `worldvk/src/landmarks.rs`), each chunk's piece drawn while that chunk is not;
   only rods and wires under 30 cm are left out. **Missing**: far versions of a town square's monument; a road to a country site; more zombies
@@ -330,7 +332,9 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 - Spread: the shotgun's fan is the original's (flat, 0.30), the rifle's 0.10 from the hip is the original's. Ours: 0.02 from the hip for the pistol and shotgun, 0.04 more walking, 0.10 more sprinting, all halved aimed;
   aimed, standing and rested a shot goes exactly where the cross-hair is. The recoil bloom (the original's numbers, there on automatics only) is on all three guns, and its clock starts when the gun is ready again.
   `Fight::spread_now()` is the cone's half angle in radians, for the screen's cross-hair.
-- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the automatics, the bows).
+- The submachine gun is ours: 0.75 a round (the pistol 1.05), every 0.09 s, 30 rounds in 2.2 s, 660 units, 0.05 from the hip, on the pistol's 9 mm. It kills a walker in 0.18 s where the pistol takes 0.23,
+  but with three rounds for two. Held down, the bloom opens it to 0.08 aimed and 0.21 from the hip within a dozen rounds, so bursts pay. Its magazine leaves the gun with the hand during a reload.
+- Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the original's automatics, the bows).
 - Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
   (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
 - From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.
@@ -343,7 +347,7 @@ Checks: `bash tools/wsl.sh EXAMPLES=survivalcheck tools/build-rustc.sh`, run `bu
 `world/worldvk/src/dash.rs`, drawn by `screen.rs` in place of the speed (and height) numbers, only with the look on. Dark see-through dials in the two bottom corners, sized by the frame's height; the middle of the view stays free in the chase and cockpit
 cameras. `FANG_VK_DASH=0` brings the numbers back; the look off, or `FANG_VK_DASH=0`, gives the same pictures byte for byte as before. Tab's text and the STALL, parking brake and CRASHED words are as they were.
 
-- **Car:** speedometer to 70 km/h (the car reaches 65) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 14, 28 and 45 km/h) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
+- **Car:** speedometer to 70 km/h (a sedan reaches it, a pickup 58; to 90 in a police car) with needle and number; rev gauge with a made-up gear (R, N, 1 to 4, changed up at 15, 27 and 39 km/h in a sedan) and revs from speed and pedal; lamps for the handbrake and the head lamps (lit when `daylight.rs` has its lamps on,
   so only with a time of day set). `Dash::gauges { fuel, damage }` are `Option<f32>` (0 to 1); each small gauge is drawn only when it has a value.
 - **Plane:** airspeed with its arcs, artificial horizon, height above ground (long hand 1000 m a turn, short 10 000), climb, heading card, revs, throttle lever, flaps with the chosen setting marked, STALL lamp and a BRAKE lamp (parking or wheel brakes).
 - **Airspeed arcs:** white between the 1 g stalls with full flaps (73 km/h) and with flaps up (83), green to about the top level speed (240; flightcheck's check d), yellow to 300, red above; a red mark at the stall for the flaps as they are. The stall speeds come from the model
@@ -400,7 +404,7 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
   (the plan has double ones), and the player cannot break a door.
-- **Not there:** mending and boarding up, the player breaking a door, zombies that open one.
+- **Not there:** boarding up windows, the player breaking a door, zombies that open one. Barring and nailing up again: see below.
 
 ## As built: the map
 
@@ -415,3 +419,45 @@ M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/wor
 - **The island.** The sea and the beach are in the ground's colours, the shore is a line through the cells of the ground with land and sea at their corners, so it follows bays, lagoons and islets; lots on the beach are left out as the world does it.
 - **Edit mode** (F2) rests while the map is open, as it does with the console: the mouse is the map's.
 - **Not there:** marks of one's own.
+## Our own additions: more excitement
+
+None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill,lens}.rs`. The console's
+`band`, `brute`, `horde`, `crate`, `stalker` and `tp wardrobe` bring each thing about at once.
+
+**Who comes**
+
+- **The director** (`survive_director.rs`) counts the seconds in which nobody is after the player and then sends a band from out of sight, with a howl and a line that says from which side: one walker first, later up
+  to seven, at night at most three beside the pack. In a car larger ones come from ahead. Before a band reaches a house somebody is heard to walk round it. Whom it sends knows where the player is for the way there.
+- **A horde** once a night and after every few bands by day. **A brute** with every third band and at the head of every horde but the first: it cannot be shoved, runs at the player from some way off and is winded after it.
+- **The one that follows** (`survive_stalk.rs`): a single feral that keeps about 14 m off, stands still when it is looked at, slips away, and comes when the player's back has been turned for some ten seconds. Four times seen it stops
+  hiding. Its eyes glow in the dark. It leaves a medkit. It does not count as somebody after the player, or it would keep the bands off.
+- **Houses** (`survive_haunt.rs`): somebody may be out of sight in one that looks empty, shifts his feet, and comes after a while; some play dead. Two are on duty in every police station.
+- Zombies are faster than the original's (walkers 98 plus or minus 22, ferals 172), more of them are ferals, and the cry of one that notices the player brings those near by.
+
+**What the player can do about it**
+
+- **Doors:** B bars a shut one from the inside in 2 s (9 points more than its 6) and nails it up again three times (4 points each). The screen tells which door is being beaten and how long it holds. The door E and B are about has four white corners round it, and the words say on which side it is; of two in reach the one being beaten comes first, unless one looks straight at the other.
+- **Windows** (`survive_window.rs`): B goes out through one. More than 2 m down costs health, never the last of it; the glass is heard 19 m off. Not on the ground floor of a police station.
+- **Wardrobes** (`survive_hide.rs`): B hides in one. Hunters lose the trail unless they saw it; after 45 s one that stands close smells the player.
+- **V** shoves: the nearest falls, the others reel. It costs stamina.
+- **Fire bottles** (`survive_fire.rs`): a fire of 14 s, and whoever is touched by it burns on for 5 s.
+- **Police cars:** Q is the siren, which calls everybody; left on, it draws them for 25 s more. Cars go through fences, benches and posts, and above 250 units a second through street lamps, trees and sheds
+  (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
+- **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
+
+**What there is to gain**
+
+- **Supply crates** (`survive_crate.rs`) come down in front of the player with a red flare, by day and between 21:30 and 03:00; ten kills in a row bring one, ten road kills in a row rounds from the bonnet, every third kill in a row a second wind.
+- Every life finds other things. **Notes** (`survive_notes.rs`) in furniture that is opened; every other one goes on with the story of Misha, from life to life.
+- The line under the clock points to a crate, the nearest front door, the nearest car and, from a police car, the thickest crowd.
+
+**How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
+
+- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Overcast days; mist at night, until half past ten in the morning and, thinly, all day
+  (where the weather of `weather.md` is on, that decides the sky and the haze instead).
+- Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
+  (3.2 times a second) for the sake of people whom flashes harm; keep it so.
+- What stands between the camera and the player is seen through; a zombie right before the lens is not drawn; when the camera is squeezed against the player's back the player is not drawn.
+
+**How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets
+marks that differ by about 1, so only large differences mean something. `tools/survival-balance.sh` plays whole nights by itself and says how many are lived through.

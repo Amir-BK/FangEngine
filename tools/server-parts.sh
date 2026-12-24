@@ -1,0 +1,42 @@
+#!/bin/bash
+# The Linux half of tools/check-server.sh, which calls it; not for use by itself.
+#   server-parts.sh OUT                     messages, digests and frames by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
+#   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped
+#   server-parts.sh OUT stop PORT           stops that server
+[ "${1:-}" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
+set -euo pipefail
+cd "$(dirname "$0")/.."
+O=$1
+if [ $# = 3 ] && [ "$2" = stop ]; then
+  [ -s "$O/server-$3.pid" ] && kill "$(cat "$O/server-$3.pid")" 2>/dev/null || true
+  rm -f "$O/server-$3.pid"
+elif [ $# = 4 ]; then
+  build/worldserver --listen "0.0.0.0:$2" --word "$3" --steps "$4" &
+  echo $! > "$O/server-$2.pid"
+  wait $! || true
+else
+  export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
+  T=$(mktemp -d)
+  trap 'rm -rf "$T"' EXIT
+  rustc --edition 2021 -O -D warnings --crate-type rlib --crate-name wire_rs -o "$T/libwire_rs.rlib" world/wire_rs/src/lib.rs
+  cp "$O/wires.rs" "$T/wires.rs"
+  { sed -n '/^mod wires;/p; /^fn messages/,/^}/p' world/netcheck/src/main.rt; echo 'fn main() { messages(20000); }'; } > "$T/main.rs"
+  rustc --edition 2021 -O -D warnings -C overflow-checks=on --extern wire="$T/libwire_rs.rlib" -o "$T/netcheck-rustc" "$T/main.rs"
+  # and by Rattle's own Rust dialect, as our Linux client would be
+  REPO=${RATTLE_REPO:-/root/rattle}
+  L=$REPO/rattle/library
+  RATTLE=${RATTLE:-$REPO/rattle/build/rattle}
+  [ -x "$RATTLE" ] || RATTLE=$REPO/rattle/build/stage2/rattle
+  cp -r world/wire_rs/src "$T/wire"
+  "$RATTLE" build --unproved --crate-name netcheck --output "$T/netcheck-dialect" --library-crates core,os,access,heap,global,alloc,std \
+    core=$L/core/src/lib.rt os=$L/os/src/lib.rt,core access=$L/access/src/lib.rt,core,os \
+    heap=$L/heap/src/lib.rt,core,access,os global=$L/global/src/lib.rt,core \
+    alloc=$L/alloc/src/lib.rt,core,global std=$L/std/src/lib.rt,core,access,alloc,global,heap,os \
+    wire="$T/wire/lib.rs",core,std netcheck="$T/main.rs",core,std,wire
+  "$T/netcheck-dialect" > "$O/messages-dialect.txt" &
+  build/netcheck messages 20000 > "$O/messages-proved.txt" &
+  "$T/netcheck-rustc" > "$O/messages-rustc.txt"
+  wait
+  build/netcheck digests > "$O/digests.txt"
+  build/netcheck frames > "$O/frames.txt"
+fi

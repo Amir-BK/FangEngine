@@ -1,0 +1,145 @@
+// netplay - a client's side of the multiplayer server (docs/design/multiplayer.md): what it says and what it makes of what it hears. It has no socket:
+// whole messages go in (Session::hear) and come out (Session::post); line.rs carries them, and world/netwalk with a delay of its own making.
+// The player's own figure is worldlib's Led, which the game has, since it is drawn and followed there; the others are in here (Company).
+
+pub mod clock;
+pub mod line;
+
+use wire_rs::ask::{self, Ask};
+use wire_rs::tell::{self, Tell};
+use worldlib::character::Character;
+use worldlib::company::Company;
+use worldlib::led::Led;
+use worldlib::walker::{Feet, Press, Seen};
+use worldlib::world::World;
+
+pub const PROTOCOL: u16 = 2;
+
+// Who wants to play: `key` is what the server gave this player at the first time, or nothing.
+#[derive(Clone)]
+pub struct Player {
+    pub name: String,
+    pub word: String,
+    pub key: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stage {
+    Away,         // no line, or nothing said yet
+    Greeted,      // hello has been said
+    Welcome,      // let in: the server looks for a spot to stand on
+    Here,         // on the island
+    Refused(u8),  // told no, and why
+}
+
+pub struct Session {
+    pub stage: Stage,
+    pub player: Player,
+    pub new_key: bool, // the server has given a key: to be kept, or the figure is lost with this session
+    pub who: u16,
+    pub company: Company,
+    pub silent: f32, // seconds since the server was last heard
+    pub reports: u32,
+    stamp: u32,
+    out: Vec<Vec<u8>>,
+}
+
+// Why the server says no, for the player to read.
+pub fn reason(why: u8) -> &'static str {
+    match why {
+        1 => "This game and the server are of different versions.",
+        2 => "The server asks for another invitation word.",
+        3 => "The server does not take this name.",
+        4 => "The server is full.",
+        5 => "You have joined from somewhere else.",
+        _ => "The server said no.",
+    }
+}
+
+impl Session {
+    // `stamp` is walker::stamp of the world here: with another one than the server's one would walk through its walls.
+    pub fn new(player: Player, stamp: u32) -> Session {
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), silent: 0.0, reports: 0, stamp: stamp, out: Vec::new() }
+    }
+
+    // A line is open.
+    pub fn greet(&mut self) {
+        let p = &self.player;
+        self.out.clear();
+        self.out.push(ask::write(&Ask::Hello { protocol: PROTOCOL, world: self.stamp, key: p.key.clone(), name: p.name.as_bytes().to_vec(), word: p.word.as_bytes().to_vec() }));
+        self.stage = Stage::Greeted;
+        self.silent = 0.0;
+    }
+
+    // The line is gone. The figure stands where it is, and the others are out of sight.
+    pub fn lost(&mut self, led: &mut Led) {
+        if let Stage::Refused(_) = self.stage {
+            return;
+        }
+        self.stage = Stage::Away;
+        self.company = Company::new();
+        self.out.clear();
+        led.restart();
+    }
+
+    // A message has come. False: it is none that one understands, and the line is no use.
+    pub fn hear(&mut self, message: &[u8], led: &mut Led, world: &mut World, body: &mut Character) -> bool {
+        let t = match tell::read(message) {
+            Some(t) => t,
+            None => return false,
+        };
+        self.silent = 0.0;
+        match t {
+            Tell::Welcome { who, key, .. } => {
+                self.who = who;
+                if key.len() > 0 {
+                    self.player.key = key;
+                    self.new_key = true;
+                }
+                self.company = Company::new();
+                self.stage = Stage::Welcome;
+                led.restart();
+            }
+            Tell::No { why } => self.stage = Stage::Refused(why),
+            Tell::Came { who, name } => self.company.came(who, String::from_utf8_lossy(&name).into_owned()),
+            Tell::Left { who } => self.company.left(who),
+            Tell::Now { step, answered, waiting, own, others } => {
+                if self.stage != Stage::Welcome && self.stage != Stage::Here {
+                    return false;
+                }
+                self.stage = Stage::Here;
+                self.reports += 1;
+                let feet = Feet { x: own.x, y: own.y, z: own.z, road: own.road, depth: own.depth, yaw: own.yaw, speed: own.speed, aside: own.aside, legs: own.legs, state: own.state };
+                if !feet.sound() {
+                    return false;
+                }
+                led.answer(world, body, answered, &feet);
+                led.queued(waiting);
+                self.company.report(step);
+                for o in others.iter() {
+                    self.company.seen(step, o.who, Seen { x: o.x, y: o.y, z: o.z, yaw: o.yaw, speed: o.speed, aside: o.aside, state: o.state });
+                }
+            }
+        }
+        true
+    }
+
+    // Time goes by. (The own figure's goes by in Led::advance, before this.)
+    pub fn advance(&mut self, led: &mut Led, dt: f32) {
+        self.silent += dt;
+        self.company.advance(dt);
+        for (seq, press) in led.out.drain(..) {
+            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
+        }
+    }
+
+    // The messages to be sent now, oldest first.
+    pub fn post(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.out)
+    }
+}
+
+// An input that asks for nothing, looking the way of `yaw` and `pitch`.
+pub fn still(yaw: u16, pitch: u16) -> Press {
+    Press { ahead: 128, aside: 128, held: 0, yaw: yaw, pitch: pitch }
+}

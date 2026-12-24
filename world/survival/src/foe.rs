@@ -1,6 +1,9 @@
 // foe - the zombie kinds and their attack. Ported from ZombieGame's public/enemy-types.js and sim/zombie-attack.js, the numbers
 // per chunk from public/population.js. Owner: the foes slice.
 // Health is in "hits": a fist does 0.7 of a walker's 2.1. Lengths are game units, times seconds.
+// Ours, not the original's (75 +- 10, ferals 145 and 8 in a hundred): they are a little faster, no two walkers alike, and more of them
+// are ferals. The player walks at 48, runs at 185 and sprints at 290. The brute is faster than the original's 50, and less tall than its
+// 1.58, so that it fits under our ceilings; only the director puts one into the world (survive_director.rs).
 
 pub type FoeKind = u8;
 
@@ -43,7 +46,7 @@ pub struct FoeDef {
     pub attack: Attack,
 }
 
-pub const BITE_GAP: f64 = 0.4; // between two bites on one player, seconds
+pub const BITE_GAP: f64 = 0.7; // between two bites on one player, seconds
 pub const INTERRUPT_DELAY: f64 = 0.4;
 
 const GRUNT: Attack = Attack { start_range: 85.0, windup: 0.45, lunge_distance: 75.0, lunge_time: 0.28, hit_delay: 0.09, recover_hit: 0.7, recover_miss: 1.0, interruptible: true };
@@ -51,11 +54,11 @@ const QUICK: Attack = Attack { start_range: 105.0, windup: 0.32, lunge_distance:
 const HEAVY: Attack = Attack { start_range: 95.0, windup: 0.65, lunge_distance: 75.0, lunge_time: 0.34, hit_delay: 0.10, recover_hit: 0.9, recover_miss: 1.3, interruptible: false };
 
 const FOES: [FoeDef; COUNT] = [
-    FoeDef { name: "walker", hp: 2.1, bullet_factor: 1.0, radius: 19.0, scale: 1.0, damage: 20.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "feral", hp: 1.05, bullet_factor: 1.0, radius: 13.0, scale: 0.68, damage: 12.0, speed: 145.0, speed_spread: 0.0, bleed: 0.12, figure: FIGURE_RUNNER, attack: QUICK },
-    FoeDef { name: "police", hp: 3.36, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 20.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "soldier", hp: 2.9, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 22.0, speed: 75.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
-    FoeDef { name: "brute", hp: 6.3, bullet_factor: 1.0, radius: 30.0, scale: 1.58, damage: 30.0, speed: 50.0, speed_spread: 0.0, bleed: 0.33, figure: FIGURE_BRUTE, attack: HEAVY },
+    FoeDef { name: "walker", hp: 2.1, bullet_factor: 1.0, radius: 19.0, scale: 1.0, damage: 20.0, speed: 98.0, speed_spread: 44.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "feral", hp: 1.05, bullet_factor: 1.0, radius: 13.0, scale: 0.68, damage: 12.0, speed: 172.0, speed_spread: 0.0, bleed: 0.12, figure: FIGURE_RUNNER, attack: QUICK },
+    FoeDef { name: "police", hp: 3.36, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 20.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "soldier", hp: 2.9, bullet_factor: 0.5, radius: 19.0, scale: 1.0, damage: 22.0, speed: 92.0, speed_spread: 20.0, bleed: 0.12, figure: FIGURE_WALKER, attack: GRUNT },
+    FoeDef { name: "brute", hp: 6.3, bullet_factor: 1.0, radius: 30.0, scale: 1.36, damage: 26.0, speed: 80.0, speed_spread: 0.0, bleed: 0.33, figure: FIGURE_BRUTE, attack: HEAVY },
 ];
 
 pub fn def(kind: FoeKind) -> FoeDef {
@@ -73,11 +76,11 @@ pub fn live_kind(kind: FoeKind) -> FoeKind {
 
 // population.js rollZombieKind, `roll` in [0, 1).
 pub fn roll_kind(roll: f64) -> FoeKind {
-    if roll < 0.08 {
+    if roll < 0.14 {
         FERAL
-    } else if roll < 0.12 {
+    } else if roll < 0.18 {
         BRUTE
-    } else if roll < 0.135 {
+    } else if roll < 0.195 {
         POLICE
     } else {
         WALKER
@@ -111,6 +114,8 @@ pub const BODY_STAYS: f64 = 120.0; // each this long, seconds
 pub const START_CLEAR: f64 = 600.0; // nobody this near the place a life begins
 pub const INDOOR_SHARE: f64 = 0.5; // of a built chunk's residents, those that go indoors
 pub const OCCUPIED_CHANCE: f64 = 0.7; // of a house having anyone at all
+pub const ON_DUTY: [FoeKind; 2] = [POLICE, WALKER]; // ours: who is always in a police station,
+pub const DUTY_CLEAR: f64 = 250.0; // if it is not this near the place a life begins
 pub const PER_HOUSE: usize = 2; // residents in one house at most (the original: two a room)
 
 // The habitat of a chunk from whether it lies in a town and the front doors in the 3x3 chunks round it (chunkHabitat). Lakes have

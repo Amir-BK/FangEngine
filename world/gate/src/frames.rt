@@ -1,0 +1,103 @@
+//! WebSocket's frames (RFC 6455, 5.2).
+
+/// The longest payload that is taken from a client. (Ours sends 40 bytes and less, but for the greeting.)
+pub const PAYLOAD_MOST: usize = 4096;
+
+pub const BINARY: u8 = 2;
+pub const CLOSE: u8 = 8;
+pub const PING: u8 = 9;
+pub const PONG: u8 = 10;
+
+/// What the bytes received so far begin with.
+#[derive(Drop)]
+pub enum Head {
+    /// Not a whole frame yet.
+    More,
+    /// Nothing that a client of ours sends: hang up.
+    Bad,
+    /// A whole frame: its opcode, where its payload starts, how long that is, and its mask.
+    Frame { opcode: u8, start: usize, len: usize, mask: [u8; 4] },
+}
+
+/// Reads a client's frame. Texts, fragments, extensions, unmasked frames, long payloads and long control frames are Bad.
+pub fn head(bytes: &[u8]) -> Head
+    ensures inside { (opcode start len : ℕ) (mask : List ℕ) → result ≡ types.frames-Head.Frame opcode start len mask → start + len ≤ length bytes.now }
+    ensures short { (opcode start len : ℕ) (mask : List ℕ) → result ≡ types.frames-Head.Frame opcode start len mask → (len ≤ 4096) × (6 ≤ start) }
+    ensures more { result ≡ types.frames-Head.More → length bytes.now < 4104 }
+{
+    if bytes.len() < 1 {
+        return Head::More;
+    }
+    let opcode = match bytes[0] {
+        130 => BINARY,
+        136 => CLOSE,
+        137 => PING,
+        138 => PONG,
+        _ => return Head::Bad,
+    };
+    if bytes.len() < 6 {
+        return Head::More;
+    }
+    if bytes[1] < 128 {
+        return Head::Bad;
+    }
+    let short = (bytes[1] - 128) as usize;
+    if short < 126 {
+        let mask = [bytes[2], bytes[3], bytes[4], bytes[5]];
+        if bytes.len() - 6 < short {
+            return Head::More;
+        }
+        return Head::Frame { opcode: opcode, start: 6, len: short, mask: mask };
+    }
+    if short > 126 || opcode != BINARY {
+        return Head::Bad;
+    }
+    let len = (bytes[2] as usize) * 256 + (bytes[3] as usize);
+    if len > PAYLOAD_MOST {
+        return Head::Bad;
+    }
+    if bytes.len() < 8 {
+        return Head::More;
+    }
+    let mask = [bytes[4], bytes[5], bytes[6], bytes[7]];
+    if bytes.len() - 8 < len {
+        return Head::More;
+    }
+    Head::Frame { opcode: opcode, start: 8, len: len, mask: mask }
+}
+
+/// The payload without its mask.
+pub fn unmask(payload: &[u8], mask: [u8; 4]) -> Vec<u8>
+    ensures { length result ≡ length payload.now }
+{
+    let mut out = Vec::new();
+    let mut i: usize = 0;
+    'each: while i < payload.len() {
+        let k = match i % 4 {
+            0 => mask[0],
+            1 => mask[1],
+            2 => mask[2],
+            _ => mask[3],
+        };
+        out.push(payload[i] ^ k);
+        i += 1;
+    }
+    out
+}
+
+/// A server's frame, which has no mask, put behind what is to be sent.
+pub fn put_frame(out: &mut Vec<u8>, opcode: u8, body: &[u8])
+    requires { opcode < 16 }
+{
+    out.push(128 + opcode);
+    if body.len() < 126 {
+        out.push(body.len() as u8);
+    } else if body.len() < 65536 {
+        out.push(126);
+        out.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(body.len() as u64).to_be_bytes());
+    }
+    out.extend_from_slice(body);
+}

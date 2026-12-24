@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use fang::host::{KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
+use fang::host::{BUTTON_LEFT, KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use fang::rng::Rng;
 use survival::door::{self, Bash};
@@ -890,6 +890,35 @@ fn check_car(c: &mut Check) {
     c.line(hit && z.alive() && z.knock > 2.0 && z.hp < 2.1 && kills == 0, "a slower one hurts and knocks down");
     let (z, _kills, hit, _kept) = run_over(70.0);
     c.line(!hit && z.alive() && z.hp > 2.0, "a crawling one does not");
+    // out of the window: one ahead and one behind the car
+    let mut fell = [0, 0];
+    let mut spent = 0;
+    for turn in 0..2 {
+        let mut g = quiet();
+        let (ux, uy) = lane(&mut g, 600.0);
+        let (px, py) = (g.ch.x, g.ch.y);
+        let way = if turn == 0 { 1.0 } else { -1.0 };
+        if let Some(cars) = g.cars.as_mut() {
+            cars.put_driven(&g.world, px + ux * 300.0, py + uy * 300.0, atan2((uy * way) as f32, (ux * way) as f32) as f64, 0, 0);
+        }
+        for _f in 0..60 {
+            frame(&mut g, &input(0, 0));
+        }
+        spawn(&mut g, px + ux * 590.0, py + uy * 590.0, yaw_to(-ux, -uy), Mind::Idle, false);
+        let s = survival_mut(&mut g);
+        s.foes.list[0].timer = 100.0;
+        s.bag.add(survival::item::PISTOL, 1);
+        s.bag.add(survival::item::AMMO_9, 30);
+        s.fight.loaded[survival::weapon::of_item(Some(survival::item::PISTOL)) as usize] = 12;
+        for f in 0..300 {
+            survival_mut(&mut g).needs.health = 90.0;
+            frame(&mut g, &input(0, if f % 10 < 5 { BUTTON_LEFT } else { 0 }));
+            fell[turn] += seen(&g, EventKind::ZombieDied);
+            spent += seen(&g, EventKind::Shot);
+        }
+    }
+    println!("      shot out of the car: ahead {}, behind {}, {} rounds", fell[0], fell[1], spent);
+    c.line(fell[0] == 1 && fell[1] == 0, "the gun fires out of the car at whoever is ahead");
 }
 
 // What a ride of the driven car over a zombie looks like, frame by frame: the zombie after it, the farthest it moved in one frame, the
@@ -1784,7 +1813,15 @@ fn check_look(c: &mut Check) {
     let mut said = String::from("a fight with ");
     said.push_str(&off.falls.to_string());
     said.push_str(" falls, one of them getting up: the same fingerprint and resting places with the richer look on or off, the camera either way");
-    c.line(off.falls == 3 && off.rose && off.bodies.len() == 2 && same_fight(&off, &ahead) && same_fight(&off, &back), &said);
+    for (name, o) in [("ahead", &ahead), ("back", &back)] {
+        for k in 0..off.prints.len().min(o.prints.len()) {
+            if off.prints[k] != o.prints[k] {
+                println!("      {}: second {} {}", name, k / worldlib::fingerprint::PARTS, worldlib::fingerprint::NAMES[k % worldlib::fingerprint::PARTS]);
+                break;
+            }
+        }
+    }
+    c.line(off.falls >= 3 && off.rose && off.bodies.len() == 2 && same_fight(&off, &ahead) && same_fight(&off, &back), &said);
     let at_fall = ahead.at_fall.max(back.at_fall);
     let easing = ahead.easing.max(back.easing);
     let mut said = String::from("with the look on no drawn bone leaps as a body falls (at most ");

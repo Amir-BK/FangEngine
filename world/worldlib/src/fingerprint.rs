@@ -155,7 +155,7 @@ impl Game {
 
             let mut m = Mix::new();
             let f = &s.fight;
-            let v = [f.cooldown, f.reload_left, f.swung, f.shot, f.bloom, f.spread, f.ready];
+            let v = [f.cooldown, f.reload_left, f.swung, f.shot, f.bloom, f.spread, f.ready, f.coming];
             for i in 0..v.len() {
                 m.long(v[i]);
             }

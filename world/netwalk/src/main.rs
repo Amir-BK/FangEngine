@@ -1,0 +1,740 @@
+// netwalk - scripted players against a running worldserver (docs/design/multiplayer.md), without a picture: the game's own prediction (worldlib's led.rs),
+// its own session (world/netplay) and its own socket (fangnet), with a delay on the way there and back. They come to the island, walk about by dice, walk
+// into one house, lose their line, and cheat. tools/check-together.sh runs it.
+//   netwalk way X Y Z [X Y Z]...     see print_ways
+//   netwalk URL WORD [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use fangnet::{Socket, State};
+use netplay::clock::Clock;
+use netplay::{Player, Session, Stage};
+use wire_rs::ask::{self, Ask};
+use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
+use worldlib::game::SEEDS;
+use worldlib::housewalk::to_world;
+use worldlib::led::Led;
+use worldlib::obstacle::Obstacle;
+use worldlib::walker::{self, Press};
+use worldlib::world::World;
+
+const VIEW: i32 = 4;
+const PLAYERS: usize = 8;
+const HASTE: f32 = 1.15; // how much too long the frames of one player are told
+const CELL: f64 = 10.0; // of the grid that a way is looked for on
+
+struct Dice {
+    s: u64,
+}
+
+impl Dice {
+    fn next(&mut self) -> u32 {
+        self.s = self.s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.s >> 33) as u32
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+}
+
+struct Check {
+    failures: u32,
+}
+
+impl Check {
+    fn line(&mut self, ok: bool, what: &str) {
+        println!("{} {}", if ok { "PASS" } else { "FAIL" }, what);
+        if !ok {
+            self.failures += 1;
+        }
+    }
+}
+
+// One way of the line: messages arrive a while later, unevenly, but in order.
+struct Pipe {
+    queue: VecDeque<(f64, Vec<u8>)>,
+    last: f64,
+}
+
+impl Pipe {
+    fn new() -> Pipe {
+        Pipe { queue: VecDeque::new(), last: 0.0 }
+    }
+    fn put(&mut self, now: f64, late: f64, m: Vec<u8>) {
+        self.last = self.last.max(now + late);
+        self.queue.push_back((self.last, m));
+    }
+    fn get(&mut self, now: f64) -> Option<Vec<u8>> {
+        match self.queue.front() {
+            Some(q) if q.0 <= now => self.queue.pop_front().map(|q| q.1),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Task {
+    Stand,
+    Wander,
+    Follow,
+    // cheats: three inputs for every one, and inputs of nonsense
+    Hurry,
+    Babble,
+}
+
+struct Client {
+    socket: Option<Socket>,
+    session: Session,
+    led: Led,
+    body: Character,
+    up: Pipe,
+    down: Pipe,
+    held_until: f64, // the line stands still until then
+    task: Task,
+    press: Press,
+    left: u32,
+    swing: i32,
+    way: VecDeque<(f64, f64)>,
+    trail: Vec<(f64, [f64; 3])>, // where it was drawn, and when
+    closed: String,
+    first: Option<[f64; 3]>, // where it arrived
+    left_heard: Vec<u16>,
+    came_heard: Vec<u16>,
+    cheat_seq: u32,
+    way_told: f64, // how far the figure has gone as the server tells it,
+    told: Option<[f64; 3]>,
+    hasty: Option<Clock>,
+    waits: Vec<f64>, // inputs not answered yet, each frame
+}
+
+impl Client {
+    fn new(url: &str, name: &str, word: &str, key: Vec<u8>, stamp: u32) -> Client {
+        Client {
+            socket: Socket::open(url).ok(),
+            session: Session::new(Player { name: name.to_string(), word: word.to_string(), key: key }, stamp),
+            led: Led::new(),
+            body: Character::new(),
+            up: Pipe::new(),
+            down: Pipe::new(),
+            held_until: 0.0,
+            task: Task::Stand,
+            press: netplay::still(0, 16384),
+            left: 0,
+            swing: 0,
+            way: VecDeque::new(),
+            trail: Vec::new(),
+            closed: String::new(),
+            first: None,
+            left_heard: Vec::new(),
+            came_heard: Vec::new(),
+            cheat_seq: 0,
+            way_told: 0.0,
+            told: None,
+            hasty: None,
+            waits: Vec::new(),
+        }
+    }
+
+    fn here(&self) -> bool {
+        self.session.stage == Stage::Here
+    }
+
+    fn place(&self) -> [f64; 3] {
+        self.led.feet.place()
+    }
+
+    fn cut(&mut self) {
+        self.socket = None;
+        self.up = Pipe::new();
+        self.down = Pipe::new();
+        self.session.lost(&mut self.led);
+    }
+
+    fn think(&mut self, dice: &mut Dice) {
+        match self.task {
+            Task::Stand => self.press = netplay::still(self.press.yaw, 16384),
+            Task::Wander | Task::Babble => {
+                if self.left == 0 {
+                    self.left = 10 + dice.below(90);
+                    self.swing = (dice.below(500) as i32) - 250;
+                    self.press.ahead = [255, 255, 255, 255, 200, 128, 0, 60][dice.below(8) as usize];
+                    self.press.aside = [128, 128, 128, 128, 255, 0, 170, 90][dice.below(8) as usize];
+                    self.press.held = [0, 0, walker::SPRINT, walker::SPRINT, walker::SNEAK, walker::FACE, walker::SPRINT | walker::FACE, 0][dice.below(8) as usize];
+                }
+                self.left -= 1;
+                self.press.yaw = ((self.press.yaw as i32) + self.swing) as u32 as u16;
+            }
+            Task::Follow => {
+                let p = self.place();
+                while self.way.len() > 1 && (self.way[0].0 - p[0]).hypot(self.way[0].1 - p[1]) < 14.0 {
+                    self.way.pop_front();
+                }
+                match self.way.front() {
+                    Some(&(x, y)) if (x - p[0]).hypot(y - p[1]) > 8.0 => {
+                        let yaw = (-(x - p[0])).atan2(-(y - p[1])) as f32;
+                        let far = self.way.len() > 12;
+                        self.press = Press { ahead: if far { 255 } else { 178 }, aside: 128, held: if far { walker::SPRINT } else { 0 }, yaw: walker::turn_of(yaw), pitch: 16384 };
+                    }
+                    _ => self.press = netplay::still(self.press.yaw, 16384),
+                }
+            }
+            Task::Hurry => {
+                // on, and another way where something stops it
+                let p = self.place();
+                if self.left == 0 {
+                    self.left = 30;
+                    let q = self.trail.iter().rev().nth(20).map(|t| t.1).unwrap_or(p);
+                    if (p[0] - q[0]).hypot(p[1] - q[1]) < 40.0 {
+                        self.press.yaw = self.press.yaw.wrapping_add(12000 + dice.below(30000) as u16);
+                    }
+                }
+                self.left -= 1;
+            }
+        }
+    }
+
+    fn go(&mut self, now: f64, mut dt: f32, world: &mut World, dice: &mut Dice, delay: f64, jitter: f64) {
+        let late = |dice: &mut Dice| (delay + jitter * ((dice.below(2001) as f64) / 1000.0 - 1.0)) / 1000.0;
+        let mut state = State::Closed;
+        if let Some(s) = self.socket.as_mut() {
+            state = s.state();
+            if state == State::Open && self.session.stage == Stage::Away {
+                self.session.greet();
+            }
+            while let Some(m) = s.next() {
+                self.down.put(now, late(dice), m);
+            }
+            if state == State::Closed && self.closed.is_empty() {
+                self.closed = format!("closed: {}", s.why());
+            }
+        }
+        if now >= self.held_until {
+            while let Some(m) = self.down.get(now) {
+                match m[0] {
+                    3 => self.came_heard.push(m[1] as u16 | (m[2] as u16) << 8),
+                    4 => self.left_heard.push(m[1] as u16 | (m[2] as u16) << 8),
+                    _ => {}
+                }
+                if !self.session.hear(&m, &mut self.led, world, &mut self.body) {
+                    self.closed = String::from("a message that is not understood");
+                }
+                if self.led.placed && (self.task == Task::Hurry || self.task == Task::Babble) {
+                    let p = self.place();
+                    let q = self.told.unwrap_or(p);
+                    self.way_told += (p[0] - q[0]).hypot(p[1] - q[1]);
+                    self.told = Some(p);
+                }
+                if self.first.is_none() && self.led.placed {
+                    self.first = Some(self.place());
+                }
+            }
+        }
+        if self.task == Task::Hurry || self.task == Task::Babble {
+            // a client that has no prediction and does not keep to the clock
+            if self.here() {
+                for _k in 0..if self.task == Task::Hurry { 3 } else { 1 } {
+                    self.cheat_seq += 1;
+                    let mut a = Ask::Step { seq: self.cheat_seq, ahead: 255, aside: 128, held: walker::SPRINT, yaw: self.press.yaw, pitch: 0 };
+                    if self.task == Task::Babble {
+                        a = Ask::Step { seq: dice.next(), ahead: dice.next() as u8, aside: dice.next() as u8, held: dice.next() as u16, yaw: dice.next() as u16, pitch: dice.next() as u16 };
+                    }
+                    self.up.put(now, 0.0, ask::write(&a));
+                }
+            }
+            self.led.out.clear();
+        } else {
+            let press = self.press;
+            // one of them has frames whose times add up to more than went by, as a game's do that evens them out
+            let told = if self.hasty.is_some() { dt * HASTE } else { dt };
+            if let Some(c) = self.hasty.as_mut() {
+                dt = c.frame(told);
+                self.led.rate = if told > 0.0 { dt / told } else { 1.0 };
+            }
+            self.led.advance(world, &mut self.body, &press, told);
+            if self.led.placed {
+                self.waits.push(self.led.waiting() as f64);
+            }
+        }
+        self.session.advance(&mut self.led, dt);
+        for m in self.session.post() {
+            self.up.put(now, late(dice), m);
+        }
+        if now >= self.held_until {
+            if let Some(s) = self.socket.as_mut() {
+                if state == State::Open {
+                    while let Some(m) = self.up.get(now) {
+                        s.send(&m);
+                    }
+                }
+            }
+        }
+        if self.led.placed {
+            self.trail.push((now, self.led.shown().at));
+        }
+    }
+}
+
+struct Stage3 {
+    world: World,
+    clients: Vec<Client>,
+    dice: Dice,
+    from: Instant,
+    last: f64,
+    delay: f64,
+    jitter: f64,
+    off: Vec<f64>, // how far from its own way each other figure was drawn, game units
+    ago: Vec<f64>, // and how long ago it had been there
+    drawn: HashMap<(usize, u16), (f64, [f64; 3])>, // where the first had the second drawn last, and when
+    going: u32,    // looks at one that goes along,
+    jerks: u32,    // ... and those in which it stood or leapt
+    both_in: u32,  // frames with two of them in one house, each drawn there by the other
+}
+
+impl Stage3 {
+    fn new(world: World, delay: f64, jitter: f64) -> Stage3 {
+        Stage3 { world: world, clients: Vec::new(), dice: Dice { s: 77 }, from: Instant::now(), last: 0.0, delay: delay, jitter: jitter, off: Vec::new(), ago: Vec::new(), drawn: HashMap::new(), going: 0, jerks: 0, both_in: 0 }
+    }
+
+    fn now(&self) -> f64 {
+        self.from.elapsed().as_secs_f64()
+    }
+
+    // One frame of everybody.
+    fn frame(&mut self, look: bool) {
+        std::thread::sleep(Duration::from_millis(12));
+        let now = self.now();
+        let dt = (now - self.last) as f32;
+        self.last = now;
+        let mut eyes: Vec<[i32; 2]> = Vec::new();
+        for c in self.clients.iter() {
+            if c.led.placed {
+                eyes.push(c.led.feet.chunk());
+            }
+        }
+        if eyes.is_empty() {
+            eyes.push([0, 0]);
+        }
+        self.world.set_eyes(&eyes);
+        for k in 0..self.clients.len() {
+            self.clients[k].think(&mut self.dice);
+            self.clients[k].go(now, dt.min(0.1), &mut self.world, &mut self.dice, self.delay, self.jitter);
+        }
+        if !look {
+            return;
+        }
+        // what the players see of each other, against where those were on their own screens
+        for a in 0..self.clients.len() {
+            if !self.clients[a].here() {
+                continue;
+            }
+            for i in 0..self.clients[a].session.company.list.len() {
+                let who = self.clients[a].session.company.list[i].who;
+                let shown = match self.clients[a].session.company.shown(i, dt) {
+                    Some(s) => s.at,
+                    None => continue,
+                };
+                if let Some(b) = self.clients.iter().find(|c| c.session.who == who && c.here()) {
+                    let mut best = (1.0e9, 0.0);
+                    for w in b.trail.windows(2).rev().take(120) {
+                        // the nearest point of the piece of way between two frames
+                        let (p, q) = (w[0].1, w[1].1);
+                        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                        let l = dx * dx + dy * dy;
+                        let t = if l > 0.0 { (((shown[0] - p[0]) * dx + (shown[1] - p[1]) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+                        let d = (shown[0] - p[0] - dx * t).hypot(shown[1] - p[1] - dy * t).max((shown[2] - p[2] - (q[2] - p[2]) * t).abs() - 4.0);
+                        if d < best.0 - 0.01 {
+                            best = (d, now - w[1].0);
+                        }
+                    }
+                    self.off.push(best.0);
+                    if b.led.shown().speed > 50.0 {
+                        self.ago.push(best.1);
+                    }
+                    // one that has been going for a while is drawn going too, about as fast, in every frame
+                    if let Some(was) = self.drawn.insert((a, who), (now, shown)) {
+                        let (mut least, mut most) = (1.0e9f64, 0.0f64);
+                        for w in b.trail.windows(2).rev().take_while(|w| now - w[0].0 < 0.9) {
+                            let v = (w[1].1[0] - w[0].1[0]).hypot(w[1].1[1] - w[0].1[1]) / (w[1].0 - w[0].0).max(0.001);
+                            least = least.min(v);
+                            most = most.max(v);
+                        }
+                        if least > 50.0 && now - was.0 < 0.03 {
+                            let v = (shown[0] - was.1[0]).hypot(shown[1] - was.1[1]) / (now - was.0).max(0.001);
+                            self.going += 1;
+                            if v < 0.3 * least || v > 2.0 * most {
+                                self.jerks += 1;
+                            }
+                        }
+                    }
+                    let (p, q) = (self.clients[a].place(), b.place());
+                    if self.world.indoors(p[0], p[1], p[2] + 1.0) && self.world.indoors(shown[0], shown[1], shown[2] + 1.0) && self.world.indoors(q[0], q[1], q[2] + 1.0) && (p[0] - q[0]).hypot(p[1] - q[1]) < 300.0 {
+                        self.both_in += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn run(&mut self, seconds: f64, look: bool) {
+        let end = self.now() + seconds;
+        while self.now() < end {
+            self.frame(look);
+        }
+    }
+
+    // Until it holds, `most` seconds at the longest.
+    fn until(&mut self, most: f64, f: impl Fn(&Stage3) -> bool) -> bool {
+        let end = self.now() + most;
+        while self.now() < end {
+            if f(self) {
+                return true;
+            }
+            self.frame(false);
+        }
+        f(self)
+    }
+
+    fn settle_round(&mut self, x: f64, y: f64, reach: i32) {
+        let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+        let mut eyes = Vec::new();
+        for dy in -reach..reach + 1 {
+            for dx in -reach..reach + 1 {
+                eyes.push([cx + dx, cy + dy]);
+            }
+        }
+        self.world.set_eyes(&eyes);
+        for e in eyes.iter() {
+            self.world.settle(e[0], e[1], 1);
+        }
+    }
+}
+
+fn percentile(v: &mut Vec<f64>, share: f64) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() - 1) as f64 * share) as usize]
+}
+
+// A way on foot from `from` to `to`, on a grid of CELL, between everything that stops a walker, doors and rooms included.
+fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f64)>> {
+    let mut near: Vec<Obstacle> = Vec::new();
+    let at = |c: (i32, i32)| (from[0] + (c.0 as f64) * CELL, from[1] + (c.1 as f64) * CELL);
+    let goal = (((to.0 - from[0]) / CELL).round() as i32, ((to.1 - from[1]) / CELL).round() as i32);
+    let mut seen: HashMap<(i32, i32), (f64, (i32, i32), u32)> = HashMap::new();
+    let mut open = BinaryHeap::new();
+    let guess = |c: (i32, i32)| (((c.0 - goal.0) as f64).hypot((c.1 - goal.1) as f64) * 10.0) as u32;
+    seen.insert((0, 0), (from[2], (0, 0), 0));
+    open.push(Reverse((guess((0, 0)), 0u32, (0, 0))));
+    let mut looked = 0;
+    while let Some(Reverse((_, cost, c))) = open.pop() {
+        if (c.0 - goal.0).abs() <= 1 && (c.1 - goal.1).abs() <= 1 {
+            let mut list = VecDeque::new();
+            let mut c = c;
+            while c != (0, 0) {
+                list.push_front(at(c));
+                c = seen[&c].1;
+            }
+            return Some(list);
+        }
+        if seen[&c].2 < cost {
+            continue;
+        }
+        looked += 1;
+        if looked > 1_500_000 {
+            return None;
+        }
+        let z = seen[&c].0;
+        for d in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let n = (c.0 + d.0, c.1 + d.1);
+            let cost = cost + if d.0 != 0 && d.1 != 0 { 14 } else { 10 };
+            if let Some(s) = seen.get(&n) {
+                if s.2 <= cost {
+                    continue;
+                }
+            }
+            let (x, y) = at(n);
+            let nz = world.stand(x, y, z);
+            let (mut px, mut py) = (x, y);
+            if (nz - z).abs() > 14.0 || world.water_over(x, y) > 5.0 || world.collide_circle(&mut px, &mut py, BODY_RADIUS + 1.0, nz, &mut near) {
+                continue;
+            }
+            seen.insert(n, (nz, c, cost));
+            open.push(Reverse((cost + guess(n), cost, n)));
+        }
+    }
+    None
+}
+
+// netwalk way X Y Z [X Y Z]...: ways for players who stand at those places, one a line, into the house that is nearest to the first of them, for a
+// check that steers players of its own (tools/check-online.mjs). The points of a way are x,y with blanks between.
+fn print_ways(world: World, numbers: &[String]) {
+    let n: Vec<f64> = numbers.iter().filter_map(|s| s.parse().ok()).collect();
+    let mut s = Stage3::new(world, 0.0, 0.0);
+    s.settle_round(n[0], n[1], 7);
+    let from: Vec<[f64; 3]> = n.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    for h in houses_near(&s.world, from[0]).iter().take(12) {
+        for d in SPOTS {
+            let ways: Vec<_> = from.iter().filter_map(|&p| way(&s.world, p, (h.1 + d.0, h.2 + d.1))).collect();
+            if ways.len() == from.len() {
+                for w in ways.iter() {
+                    println!("{}", w.iter().map(|p| format!("{:.0},{:.0}", p.0, p.1)).collect::<Vec<_>>().join(" "));
+                }
+                return;
+            }
+        }
+    }
+    println!("no way");
+    std::process::exit(1);
+}
+
+// The middles of the houses round a place that one can go into, the nearest first, each after how far it is.
+fn houses_near(world: &World, p: [f64; 3]) -> Vec<(f64, f64, f64)> {
+    let mut houses: Vec<(f64, f64, f64)> = Vec::new();
+    let (cx, cy) = ((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32);
+    for dy in -5..6 {
+        for dx in -5..6 {
+            if let Some(i) = world.get(cx + dx, cy + dy) {
+                for h in world.slots[i].open.iter() {
+                    let q = to_world(&h.spec, h.spec.shift, h.spec.front_b - h.spec.d * 0.5);
+                    houses.push(((q.0 - p[0]).hypot(q.1 - p[1]), q.0, q.1));
+                }
+            }
+        }
+    }
+    houses.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    houses
+}
+
+const SPOTS: [(f64, f64); 5] = [(0.0, 0.0), (40.0, 0.0), (-40.0, 0.0), (0.0, 40.0), (0.0, -40.0)]; // round a house's middle
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
+    let mut check = Check { failures: 0 };
+    let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
+    world.pictures = false;
+    walker::dress(&mut world);
+    if args[1] == "way" {
+        return print_ways(world, &args[2..]);
+    }
+    let (url, word) = (args[1].clone(), args[2].clone());
+    let stamp = walker::stamp(&mut world);
+    let mut s = Stage3::new(world, number(3, 100.0), number(4, 40.0));
+    println!("     {} players, {} ms of delay each way, {} more or less", PLAYERS, s.delay, s.jitter);
+
+    // ---- arrival: the first alone, the others when somebody is there
+    let mut waits = Vec::new();
+    for k in 0..PLAYERS {
+        let from = s.now();
+        s.clients.push(Client::new(&url, &format!("P{}", k), &word, Vec::new(), stamp));
+        if k == 0 {
+            s.until(20.0, |s| s.clients[0].here());
+            waits.push(s.now() - from);
+        } else {
+            s.run(0.05, false);
+        }
+    }
+    let from = s.now();
+    let all = s.until(20.0, |s| s.clients.iter().all(|c| c.here()));
+    waits.push(s.now() - from);
+    check.line(all, "everybody is let in and gets a spot");
+    if !all {
+        for c in s.clients.iter() {
+            println!("     {}: who {}, {}", c.session.player.name, c.session.who, c.closed);
+        }
+        std::process::exit(1);
+    }
+    println!("     the first after {:.1} s, the last {:.1} s after the others' hello", waits[0], waits[1]);
+    let firsts: Vec<[f64; 3]> = s.clients.iter().map(|c| c.first.unwrap()).collect();
+    let mut good = true;
+    for k in 1..PLAYERS {
+        let mut least = 1.0e9_f64;
+        for j in 0..PLAYERS {
+            if j != k {
+                least = least.min((firsts[k][0] - firsts[j][0]).hypot(firsts[k][1] - firsts[j][1]));
+            }
+        }
+        good = good && least < 5100.0;
+    }
+    let home = walker::landing(&s.world);
+    check.line((firsts[0][0] - home.0).hypot(firsts[0][1] - home.1) < 2100.0, "the first by the landing");
+    check.line(good, "the others no farther than 150 m from somebody");
+    check.line(s.clients.iter().all(|c| c.session.new_key && c.session.player.key.len() == 16), "and everybody has got a key");
+
+    // ---- about by dice
+    for c in s.clients.iter_mut() {
+        c.task = Task::Wander;
+    }
+    s.clients[1].hasty = Some(Clock::new());
+    s.run(1.0, false);
+    for c in s.clients.iter_mut() {
+        c.waits.clear();
+    }
+    let t0 = s.now();
+    s.run(14.0, true);
+    s.clients[1].hasty = None;
+    s.clients[1].led.rate = 1.0;
+    let hasty = percentile(&mut s.clients[1].waits, 0.95);
+    let others = percentile(&mut s.clients[2].waits, 0.95);
+    check.line(hasty <= others + 2.0, &format!("frames told {:.0} % too long do not fill the queue: {} inputs unanswered 19 of 20 times at most, {} for another", (HASTE - 1.0) * 100.0, hasty, others));
+    let answered: u32 = s.clients.iter().map(|c| c.session.reports).sum();
+    let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
+    check.line(wrong == 0, &format!("of {} answers {} found the figure elsewhere than the client had it", answered, wrong));
+    let way_of = |c: &Client| -> f64 { c.trail.windows(2).filter(|w| w[0].0 >= t0).map(|w| (w[1].1[0] - w[0].1[0]).hypot(w[1].1[1] - w[0].1[1])).sum() };
+    let ways: f64 = s.clients.iter().map(way_of).sum();
+    check.line(ways > 10000.0, &format!("they walked {:.0} m in {:.0} s", ways * 0.03, s.now() - t0));
+    let seen = s.off.len();
+    let (mid, most) = (percentile(&mut s.off, 0.5), percentile(&mut s.off, 0.999));
+    check.line(seen > 10000 && most < 12.0, &format!("others are drawn on their own way: {:.1} cm off it at most in 999 of 1000 of {} looks, {:.1} in the middle", most * 3.0, seen, mid * 3.0));
+    let (a, b) = (percentile(&mut s.ago, 0.5), percentile(&mut s.ago, 0.95));
+    let least = 0.05 + 2.0 * s.delay / 1000.0; // the way there and back, and what it takes to draw between two reports
+    check.line(a > least && b < least + 0.5, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
+    let share = 1000.0 * (s.jerks as f64) / (s.going.max(1) as f64);
+    check.line(s.going > 5000 && share < 100.0, &format!("and go evenly: in {:.1} of 1000 of {} looks at a walking one it stood or leapt", share, s.going));
+
+    // ---- all into one house: the nearest to the first player that has a way in
+    for c in s.clients.iter_mut() {
+        c.task = Task::Stand;
+    }
+    s.run(1.5, false);
+    let p = s.clients[0].place();
+    s.settle_round(p[0], p[1], 6);
+    let houses = houses_near(&s.world, p);
+    let mut target = None;
+    for h in houses.iter().take(12) {
+        // the first spot near its middle that has a way to it
+        for d in SPOTS {
+            if target.is_none() {
+                if let Some(w) = way(&s.world, p, (h.1 + d.0, h.2 + d.1)) {
+                    target = Some((h.1 + d.0, h.2 + d.1));
+                    s.clients[0].way = w;
+                }
+            }
+        }
+    }
+    let mut goers = 0;
+    if let Some(t) = target {
+        for k in 0..PLAYERS {
+            if k > 0 {
+                let q = s.clients[k].place();
+                if (q[0] - t.0).hypot(q[1] - t.1) > 6000.0 {
+                    continue;
+                }
+                match way(&s.world, q, t) {
+                    Some(w) => s.clients[k].way = w,
+                    None => continue,
+                }
+            }
+            s.clients[k].task = Task::Follow;
+            goers += 1;
+        }
+    }
+    // (looking for the ways took a while, in which nobody sent anything)
+    let before = s.clients.iter().map(|c| c.led.corrected).sum::<u32>();
+    s.last = s.now();
+    check.line(goers >= 2, &format!("{} houses near; a way into one of them for {} players", houses.len(), goers));
+    let inside = |s: &Stage3| s.clients.iter().filter(|c| { let p = c.place(); c.task == Task::Follow && s.world.indoors(p[0], p[1], p[2] + 1.0) && c.way.len() < 6 }).count();
+    let got = s.until(25.0, |s| inside(s) >= 2.min(goers));
+    s.off.clear();
+    s.both_in = 0;
+    s.run(4.0, true);
+    println!("     {} of them are in it", inside(&s));
+    check.line(got && s.both_in > 200, &format!("two and more stand in one house, and each sees the others in there ({} looks)", s.both_in));
+    let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - before;
+    check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
+
+    // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
+    let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
+    for k in 0..PLAYERS {
+        s.clients[k].task = if k == 0 { Task::Stand } else { Task::Wander };
+        s.clients[k].left_heard.clear();
+        s.clients[k].came_heard.clear();
+        s.clients[k].led.corrected = 0;
+        s.clients[k].led.worst = 0.0;
+    }
+    // held up for 1.5 s
+    s.clients[1].held_until = s.now() + 1.5;
+    // broken, and back after 3 s
+    s.clients[2].task = Task::Stand;
+    s.clients[3].task = Task::Stand;
+    s.clients[4].task = Task::Stand;
+    s.run(1.0, false);
+    let stood = [s.clients[2].place(), s.clients[3].place(), s.clients[4].place()];
+    s.clients[2].cut();
+    s.clients[3].cut();
+    // the same key on another line
+    let key = s.clients[4].session.player.key.clone();
+    s.clients.push(Client::new(&url, "P4", &word, key, stamp));
+    let twin = PLAYERS;
+    // cheats
+    // (one that is outdoors has more room to be too fast in)
+    let mut order = [5, 6, 7];
+    order.sort_by_key(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) });
+    let [hurry, babble, good] = order;
+    let hurry_from = s.now();
+    s.clients[hurry].cheat_seq = 1_000_000;
+    s.clients[hurry].left = 0;
+    s.clients[hurry].task = Task::Hurry;
+    s.clients[babble].task = Task::Babble;
+    let mut fastest = 0.0_f64;
+    let mut last: [Option<(f64, f64)>; 2] = [None, None];
+    let mut back2 = false;
+    let end = s.now() + 6.0;
+    while s.now() < end {
+        s.frame(false);
+        if !back2 && s.now() > end - 3.0 {
+            back2 = true;
+            let me = s.clients[2].session.player.clone();
+            s.clients[2].socket = Socket::open(&url).ok();
+            s.clients[2].session = Session::new(me, stamp);
+        }
+        // the cheats' own figures as the server has them
+        for (n, &k) in [hurry, babble].iter().enumerate() {
+            let p = s.clients[k].way_told;
+            let now = s.now();
+            if let Some((q, t)) = last[n] {
+                if now - t > 1.0 {
+                    fastest = fastest.max((p - q) / (now - t));
+                    last[n] = Some((p, now));
+                }
+            } else {
+                last[n] = Some((p, now));
+            }
+        }
+    }
+    let took = s.now() - hurry_from;
+    let went = s.clients[hurry].way_told;
+    let may = (took + 0.5) * SPRINT_SPEED as f64;
+    check.line(s.clients[hurry].here() && went > 300.0 && went <= may, &format!("three inputs for every step: {:.0} m in {:.1} s, where an honest one makes {:.0}", went * 0.03, took, may * 0.03));
+    check.line(fastest <= SPRINT_SPEED as f64 * 1.35, &format!("no cheat goes faster than {:.1} m/s in any second (a sprint is {:.1})", fastest * 0.03, SPRINT_SPEED * 0.03));
+    check.line(s.clients[babble].here() && s.clients[babble].led.feet.sound(), "inputs of nonsense move the figure about like any others");
+    check.line(s.clients[4].session.stage == Stage::Refused(5) && s.clients[twin].here() && s.clients[twin].session.who == names[4], "the same key on a second line: that one has the figure, and the first is told");
+    let q = s.clients[twin].first.unwrap_or([0.0; 3]);
+    check.line((q[0] - stood[2][0]).hypot(q[1] - stood[2][1]) < 1.0, "where it stood");
+    let q = s.clients[2].place();
+    check.line(s.clients[2].here() && s.clients[2].session.who == names[2] && (q[0] - stood[0][0]).hypot(q[1] - stood[0][1]) < 1.0, "back after 3 s with the key: the same figure, where it stood");
+    check.line(!s.clients[0].left_heard.contains(&names[2]) && !s.clients[0].left_heard.contains(&names[4]), "and nobody was told that they left");
+    println!("     the line that stood still for 1.5 s: {} corrections, {:.1} m at most", s.clients[1].led.corrected, s.clients[1].led.worst * 0.03);
+    s.until(20.0, |s| s.clients[0].left_heard.contains(&names[3]));
+    check.line(s.clients[0].left_heard.contains(&names[3]), "one that does not come back is gone from the island");
+    let me = s.clients[3].session.player.clone();
+    s.clients[3].socket = Socket::open(&url).ok();
+    s.clients[3].session = Session::new(me, stamp);
+    s.until(5.0, |s| s.clients[3].here());
+    s.run(0.5, false);
+    let q = s.clients[3].place();
+    check.line(s.clients[3].here() && s.clients[3].session.who == names[3] && s.clients[0].came_heard.contains(&names[3]) && (q[0] - stood[1][0]).hypot(q[1] - stood[1][1]) < 1.0, "it comes back as the same player to the same place");
+    let slow = &s.clients[1];
+    check.line(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
+    check.line(s.clients[good].led.corrected == 0 && s.clients[0].led.corrected == 0, "and those with a good line have noticed nothing");
+    if check.failures == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", check.failures);
+        std::process::exit(1);
+    }
+}

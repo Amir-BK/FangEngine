@@ -1,0 +1,26 @@
+patch fire
+about A fire bottle: the glass breaks, the petrol goes up with a breath, and it burns for a while.
+once  9
+
+in    indoors    1         0..1     In a building
+
+knob  glass      1         0..3     The bottle breaks
+knob  rush       1         0..3     It goes up
+knob  burn       1         0..3     and burns
+knob  long       8    s    0.5..8.5   for so long
+knob  level      1         0..4     Loudness
+
+t       = clock
+white   = noise   seed=3
+other   = noise   seed=4
+shards  = envelope attack=0.0005 decay=0.09
+tinkle  = grains   rate=90*pow(0.001,t/0.35) hz=4200 spread=0.6 length=0.02 thump=0 seed=7
+break1  = bandpass in=white*shards hz=3600 q=0.9
+swell   = envelope at=0.05 attack=0.12 decay=0.7
+breath  = bandpass in=other hz=240+520*pow(0.02,t/1.2) q=0.7
+deep    = bandpass in=other hz=90 q=0.8
+holds   = envelope at=0.1 attack=0.4 hold=max(0,long-1.6) decay=1.1
+crackle = grains   rate=26*clamp((long-t)/1.5,0,1) hz=1500 spread=0.8 length=0.008 thump=0.3 seed=9
+roar    = bandpass in=other hz=330 q=0.6
+sum     = glass*(1.6*break1+0.7*tinkle) + rush*swell*(2.2*breath+2.6*deep) + burn*holds*(0.55*roar+0.7*crackle)
+out     = highpass in=0.8*level*sum hz=40

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌≤◌
+from Rattle.netcheck.crate.given use wires-impl-Dice-bytes-given, wires-impl-Dice-others-given
+
+abbrev pub wires-impl-Dice-bytes {𝓁} : wires-impl-Dice-bytes-given {𝓁, _}
+wires-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub wires-impl-Dice-others {𝓁} : wires-impl-Dice-others-given {𝓁, _}
+wires-impl-Dice-others = record { more = λ now. length now.v ≤ now.n }

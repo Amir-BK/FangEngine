@@ -7,7 +7,9 @@ use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
 use survival::bag::{Stack, HOTBAR};
 use survival::item::{self, Kind};
+use survival::senses::Mind;
 use survival::weapon;
+use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::survive::Survival;
 
@@ -24,6 +26,91 @@ const FOOT: f32 = 46.0;
 // ... and the line of what E or F would do, over that row.
 pub const PROMPT: f32 = 122.0;
 
+const CLOSE_BEHIND: f64 = 150.0; // game units
+
+// Which edge of the picture points at (dx, dy) from the player: 0 top, 1 bottom, 2 left, 3 right.
+fn side_of(yaw: f32, dx: f64, dy: f64) -> i32 {
+    let fwd = dx * -(sin(yaw) as f64) + dy * -(cos(yaw) as f64);
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    if side.abs() > fwd.abs() {
+        if side > 0.0 { 3 } else { 2 }
+    } else if fwd > 0.0 {
+        0
+    } else {
+        1
+    }
+}
+
+// Where the door in front of the player is, in words, and whether it is straight ahead.
+fn door_side(game: &Game, s: &Survival) -> (&'static str, bool) {
+    if let Some(u) = s.door {
+        if let Some(c) = game.world.door_corners(u.at) {
+            let (x, y) = ((c[0][0] + c[3][0]) * 0.5, (c[0][1] + c[3][1]) * 0.5);
+            let side = side_of(game.cam.yaw, x - s.player.x, y - s.player.y);
+            // (one right before the view is ahead, though the player stands at its edge)
+            let (vx, vy) = (x - game.cam.x, y - game.cam.y);
+            let (fwd, off) = (-vx * (sin(game.cam.yaw) as f64) - vy * (cos(game.cam.yaw) as f64), vx * (cos(game.cam.yaw) as f64) - vy * (sin(game.cam.yaw) as f64));
+            return match if side != 1 && off.abs() < fwd * 0.3 { 0 } else { side } {
+                0 => (" ahead", true),
+                1 => (" behind you", false),
+                2 => (" to the left", false),
+                _ => (" to the right", false),
+            };
+        }
+    }
+    ("", true)
+}
+
+// Four corners round the door that E and B are about, so that of two doors side by side one sees which. Not for one behind the camera.
+fn door_marks(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    let corners = match s.door {
+        Some(u) => match game.world.door_corners(u.at) {
+            Some(c) => c,
+            None => return,
+        },
+        None => return,
+    };
+    let (sy, cy) = (sin(game.cam.yaw) as f64, cos(game.cam.yaw) as f64);
+    let (sp, cp) = (sin(game.cam.pitch) as f64, cos(game.cam.pitch) as f64);
+    let focal = 0.5 * (l.h as f64) / (tan(FOV_Y * PI / 360.0) as f64);
+    let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f64, 1.0e9f64, -1.0e9f64, -1.0e9f64);
+    let mut before = 0;
+    for c in corners.iter() {
+        let (dx, dy, dz) = (c[0] - game.cam.x, c[1] - game.cam.y, c[2] - game.cam.alt);
+        let level = -dx * sy - dy * cy;
+        let ahead = level * cp + dz * sp;
+        if ahead > 5.0 {
+            before += 1;
+        }
+        // a corner beside or behind the eye goes far out to its side
+        let far = ahead.max(5.0);
+        let x = 0.5 * (l.w as f64) + (dx * cy - dy * sy) / far * focal;
+        let y = 0.5 * (l.h as f64) - (dz * cp - level * sp) / far * focal;
+        x0 = x0.min(x);
+        x1 = x1.max(x);
+        y0 = y0.min(y);
+        y1 = y1.max(y);
+    }
+    let edge = (6.0 * l.u) as f64;
+    let (x0, y0) = (x0.max(edge) as i32, y0.max(edge) as i32);
+    let (x1, y1) = (x1.min((l.w as f64) - edge) as i32, y1.min((l.h as f64) - edge) as i32);
+    let thick = ((2.0 * l.u) as i32).max(2);
+    let long = ((x1 - x0).min(y1 - y0) / 4).min((22.0 * l.u) as i32);
+    if before < 4 || long < 2 * thick {
+        return;
+    }
+    for pass in 0..2 {
+        let (c, g, a) = if pass == 0 { (BLACK, 1, 0.35) } else { (WHITE, 0, 0.75) };
+        for k in 0..4 {
+            let (left, top) = (k % 2 == 0, k / 2 == 0);
+            gpu.hud_panel((if left { x0 } else { x1 - long }) - g, (if top { y0 } else { y1 - thick }) - g, long + 2 * g, thick + 2 * g, c, a);
+            // the upright one starts beyond the other, so that no part is drawn twice
+            let y = if top { y0 + thick } else { y1 - long };
+            gpu.hud_panel((if left { x0 } else { x1 - thick }) - g, y + g, thick + 2 * g, long - thick, c, a);
+        }
+    }
+}
+
 impl SurvHud {
     // `map`: the map is open in the middle, and only what goes round it is drawn.
     pub fn draw(&self, gpu: &mut Gpu, game: &Game, map: bool) {
@@ -35,22 +122,54 @@ impl SurvHud {
         if s.dead {
             // not at once: the figure is seen to fall (Enter starts again whenever it is pressed)
             if s.dead_for >= DEATH_WAIT {
-                death(gpu, s, &l);
+                death(gpu, s, &l, self.best_kills, self.best_seconds);
             }
             return;
         }
         if !s.player.on_foot {
             // in the car and the plane only health and the clock are added, clear of the speed and the dashboards
             let x = (24.0 * l.u) as i32;
-            meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
+            if s.needs.health < 99.0 {
+                meter(gpu, &l, x, (24.0 * l.u) as i32, "health", s.needs.health, 30.0);
+            }
             if !map {
                 clock(gpu, s, &l);
+                crate_line(gpu, game, s, &l);
+                self.line(gpu, s, &l);
             }
-            self.line(gpu, &l);
+            let gun = weapon::def(s.weapon()).gun;
+            if gun {
+                armed(gpu, s, &l);
+                window_cross(gpu, &l, s.window_at.is_some());
+            }
+            self.killed(gpu, &l);
+            if gun && s.fight.shot > 6.0 && s.window_at.is_some() {
+                prompt(gpu, l.h - (PROMPT * l.u) as i32 - (30.0 * l.u) as i32, l.u, "Left mouse", "shoot out of the window");
+            }
+            if s.police {
+                let y = l.h - (PROMPT * l.u) as i32;
+                if s.siren {
+                    word(gpu, &l, l.w / 2, y, "the siren calls them all", RED, 1.0);
+                } else {
+                    prompt(gpu, y, l.u, "Q", "siren");
+                }
+            }
+            return;
+        }
+        if s.hide.is_some() {
+            slats(gpu, &l);
+            self.edges(gpu, game, s, &l);
+            if !map {
+                clock(gpu, s, &l);
+                self.line(gpu, s, &l);
+            }
+            prompt(gpu, l.h - (PROMPT * l.u) as i32, l.u, "B", "get out");
             return;
         }
         self.edges(gpu, game, s, &l);
-        self.line(gpu, &l);
+        if !map {
+            self.line(gpu, s, &l);
+        }
         bars(gpu, s, &l);
         armed(gpu, s, &l);
         if map {
@@ -72,15 +191,68 @@ impl SurvHud {
             gpu.hud_panel(x, y, w, high, BLACK, 0.5);
             gpu.hud_panel(x, y, ((w as f64) * done) as i32, high, WHITE, 0.9);
             word(gpu, &l, l.w / 2, base - 7 * l.text, "searching", GREY, 1.0);
+        } else if let Some(done) = s.bar_progress() {
+            strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
+            word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
         } else if let Some(p) = s.use_prompt() {
-            prompt(gpu, base, l.u, "E", &p);
+            let front = s.door.map(|u| u.front).unwrap_or(false);
+            let (side, ahead) = door_side(game, s);
+            if s.door.is_some() && s.loot.container.is_none() {
+                door_marks(gpu, game, s, &l);
+            }
+            if p == "Doorway blocked" && s.door.map(|u| u.own).unwrap_or(false) {
+                prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
+            } else if p == "Doorway blocked" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+            } else {
+                let mut words = if front { p.replace(" door", " front door") } else { p };
+                if s.door.is_some() && s.loot.container.is_none() && !ahead {
+                    words.push_str(side);
+                }
+                prompt(gpu, base, l.u, "E", &words);
+            }
+            if s.bar_prompt() {
+                let (open, worn) = s.door.map(|u| (u.open, u.worn)).unwrap_or((false, false));
+                let mut words = (if open && s.player.indoors { "shut and bar " } else if open { "get in and bar " } else if worn { "nail up " } else { "bar " }).to_string();
+                words.push_str(if front { "the front door" } else { "the door" });
+                words.push_str(if s.door.map(|u| u.own).unwrap_or(false) { " you stand in" } else { "" });
+                prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", &words);
+            }
         } else if s.player.swimming && s.needs.stamina <= 0.0 {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "too tired to swim fast: get ashore", GREY, 1.0);
         }
+        if s.hide_at.is_some() {
+            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
+        } else if let Some(w) = s.leap_at {
+            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+        }
+        if s.beset && s.needs.stamina >= 22.0 {
+            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
+        }
+        if s.door_told > 0.0 {
+            // a door near by is being beaten down
+            let y = base - (108.0 * l.u) as i32;
+            let gone = s.door_left <= 0.0;
+            let red = s.door_left < 0.35;
+            let mut told = "the door ".to_string();
+            let (dx, dy, dz) = (s.door_at.0 - s.player.x, s.door_at.1 - s.player.y, s.door_at.2 - s.player.z);
+            if dz.abs() > 60.0 {
+                told.push_str(if dz > 0.0 { "upstairs, " } else { "downstairs, " });
+            }
+            told.push_str(match side_of(game.cam.yaw, dx, dy) {
+                0 => "ahead",
+                1 => "behind you",
+                2 => "to the left",
+                _ => "to the right",
+            });
+            told.push_str(if gone { ": broken in" } else { " still holds" });
+            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
+            strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
+        }
         if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
-            if l.w >= 1000 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "M", "map"]);
+            if l.w >= 1220 {
+                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"]);
             } else {
                 // a narrow window: the ones to start with, large enough to read
                 keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag", "M", "map"]);
@@ -88,10 +260,21 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective.
-    fn line(&self, gpu: &mut Gpu, l: &Layout) {
+    // Dusk, night or dawn, under the clock and the objective; and a note, if one was found.
+    fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if s.note_left > 0.0 {
+            let (first, second) = s.note_text();
+            let a = (s.note_left as f32).min(1.0);
+            let y = (150.0 * l.u) as i32;
+            word(gpu, l, l.w / 2, y, "a note", GREY, a);
+            word(gpu, l, l.w / 2, y + 11 * l.text, first, WHITE, a);
+            word(gpu, l, l.w / 2, y + 21 * l.text, second, WHITE, a);
+        }
         if self.message_left > 0.0 {
             word(gpu, l, l.w / 2, (112.0 * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
+        }
+        if self.big > 0.0 {
+            word(gpu, l, l.w / 2, (112.0 * l.u) as i32 + 11 * l.text, "something big is with them", RED, self.big.min(1.0));
         }
     }
 
@@ -103,25 +286,35 @@ impl SurvHud {
                 edge(gpu, l, side, deep, BLACK, 0.6);
             }
         }
+        // one that is after the player and close, out of the picture: a faint edge on its side
+        if self.flash <= 0.0 && s.player.on_foot && !s.dead {
+            let mut near = CLOSE_BEHIND;
+            let mut side = 0;
+            for i in 0..s.foes.list.len() {
+                let z = &s.foes.list[i];
+                if !z.alive() || z.knock > 0.0 || z.mind != Mind::Hunt || (z.z - s.player.z).abs() > 40.0 {
+                    continue;
+                }
+                let dx = z.x - s.player.x;
+                let dy = z.y - s.player.y;
+                let d = (dx * dx + dy * dy).sqrt();
+                let which = side_of(game.cam.yaw, dx, dy);
+                if d < near && which != 0 {
+                    near = d;
+                    side = which;
+                }
+            }
+            if side != 0 {
+                edge(gpu, l, side, deep / 2, RED, 0.2 + 0.45 * (1.0 - near / CLOSE_BEHIND) as f32);
+            }
+        }
         if self.flash <= 0.0 {
             return;
         }
         let a = 0.95 * (2.0 * self.flash / FLASH).min(1.0); // full for half the time, then fading
         match self.flash_from {
             Some((x, y)) => {
-                let yaw = game.cam.yaw;
-                let dx = x - s.player.x;
-                let dy = y - s.player.y;
-                let fwd = dx * -(sin(yaw) as f64) + dy * -(cos(yaw) as f64);
-                let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
-                // 0 top, 1 bottom, 2 left, 3 right
-                let which = if side.abs() > fwd.abs() {
-                    if side > 0.0 { 3 } else { 2 }
-                } else if fwd > 0.0 {
-                    0
-                } else {
-                    1
-                };
+                let which = side_of(game.cam.yaw, x - s.player.x, y - s.player.y);
                 edge(gpu, l, which, deep, RED, a);
             }
             None => {
@@ -152,6 +345,7 @@ impl SurvHud {
             gpu.hud_panel(t.x - 1, t.y - 1, t.w + 2, t.h + 2, BLACK, 0.35);
             gpu.hud_panel(t.x, t.y, t.w, t.h, WHITE, alpha);
         }
+        self.killed(gpu, l);
         if self.hit > 0.0 {
             let a = (self.hit / HIT * 2.0).min(1.0);
             let dot = thick;
@@ -161,6 +355,22 @@ impl SurvHud {
                 gpu.hud_panel(cx + d - dot / 2, cy - d - dot / 2, dot, dot, WHITE, a);
                 gpu.hud_panel(cx - d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
                 gpu.hud_panel(cx + d - dot / 2, cy + d - dot / 2, dot, dot, WHITE, a);
+            }
+        }
+    }
+
+    fn killed(&self, gpu: &mut Gpu, l: &Layout) {
+        let (cx, cy) = (l.w / 2, l.h / 2);
+        if self.kill > 0.0 {
+            // under the cross-hair: what the last kill was, and how many one after the other
+            let a = (self.kill * 2.0).min(1.0);
+            let y = cy + (34.0 * l.u) as i32;
+            let what = if self.road { "Road kill" } else if self.head { "Headshot" } else { "Killed" };
+            word(gpu, l, cx, y, what, if self.head { RED } else { WHITE }, a);
+            if self.streak > 1 {
+                let big = size(24.0 * l.u).max(l.text + 1);
+                let n = format!("{} in a row", self.streak);
+                gpu.hud_label(cx - gpu.hud_label_width(big, &n) / 2, y + 11 * l.text, big, RED, a, &n);
             }
         }
     }
@@ -328,6 +538,9 @@ fn does(st: Stack) -> String {
     if d.kind == Kind::Ammo {
         return "Ammunition".to_string();
     }
+    if st.item == item::CLOTH || st.item == item::DIRTY_CLOTHES {
+        return "Stops bleeding, for want of a bandage".to_string();
+    }
     if d.kind == Kind::Material {
         return "Nothing to do with it yet".to_string();
     }
@@ -400,6 +613,15 @@ fn pointer(gpu: &mut Gpu, x: i32, y: i32, px: i32) {
     }
 }
 
+// A bar in the middle, `part` of it full.
+fn strip(gpu: &mut Gpu, l: &Layout, y: i32, part: f64, c: Color) {
+    let w = (200.0 * l.u) as i32;
+    let x = (l.w - w) / 2;
+    let high = (5.0 * l.u) as i32;
+    gpu.hud_panel(x, y, w, high, BLACK, 0.5);
+    gpu.hud_panel(x, y, ((w as f64) * part) as i32, high, c, 0.9);
+}
+
 // A fading strip along one side: 0 top, 1 bottom, 2 left, 3 right.
 fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     const STEPS: i32 = 32;
@@ -420,11 +642,165 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
+// Where the supply crate is, as long as nobody has opened it.
+fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    if s.dead {
+        return;
+    }
+    let mut line = String::new();
+    if let Some(c) = &s.drops.lying {
+        if !c.open {
+            line = way_to(game, s, "supply crate", c.x, c.y);
+        }
+    }
+    // on foot in the street: the nearest front door,
+    if s.player.on_foot && !s.player.indoors {
+        if let Some((x, y)) = front_door(game, s) {
+            if !line.is_empty() {
+                line.push_str(",  ");
+            }
+            line.push_str(&way_to(game, s, "front door", x, y));
+        }
+    }
+    // and the nearest car, until one stands beside it
+    if s.player.on_foot && !s.player.indoors {
+        if let Some(cars) = &game.cars {
+            if let Some((x, y)) = cars.nearest(s.player.x, s.player.y) {
+                let d = ((x - s.player.x) * (x - s.player.x) + (y - s.player.y) * (y - s.player.y)).sqrt();
+                if d > CAR_BESIDE && d < CAR_FAR {
+                    if !line.is_empty() {
+                        line.push_str(",  ");
+                    }
+                    line.push_str(&way_to(game, s, "car", x, y));
+                }
+            }
+        }
+    }
+    // at the wheel: where most of them are
+    if !s.player.on_foot && s.police {
+        if let Some((x, y, n)) = crowd(s) {
+            if !line.is_empty() {
+                line.push_str(",  ");
+            }
+            line.push_str(&way_to(game, s, &format!("{} of them", n), x, y));
+        }
+    }
+    if !line.is_empty() {
+        word(gpu, l, l.w / 2, (22.0 * l.u) as i32 + 24 * l.text, &line, WHITE, 0.9);
+    }
+}
+
+const CROWD_WIDE: f64 = 450.0; // game units: who stands this near to one another is a crowd,
+const CROWD_LEAST: usize = 4; // if there are so many
+const CROWD_FROM: f64 = 500.0; // and it is not here already
+
+// The thickest crowd some way off: its place and how many.
+fn crowd(s: &Survival) -> Option<(f64, f64, usize)> {
+    let mut best = None;
+    let mut most = CROWD_LEAST - 1;
+    for z in s.foes.list.iter() {
+        if !z.alive() || (z.x - s.player.x).abs() + (z.y - s.player.y).abs() < CROWD_FROM {
+            continue;
+        }
+        let mut n = 0;
+        for q in s.foes.list.iter() {
+            if q.alive() && (q.x - z.x).abs() < CROWD_WIDE && (q.y - z.y).abs() < CROWD_WIDE {
+                n += 1;
+            }
+        }
+        if n > most {
+            most = n;
+            best = Some((z.x, z.y, n));
+        }
+    }
+    best
+}
+
+// Whether the zombie nearest to the player is behind what the camera shows.
+fn behind(game: &Game, s: &Survival) -> bool {
+    let (fx, fy) = (-(sin(game.cam.yaw) as f64), -(cos(game.cam.yaw) as f64));
+    let mut near = 130.0;
+    let mut back = false;
+    for z in s.foes.list.iter() {
+        if !z.alive() || (z.z - s.player.z).abs() > 40.0 {
+            continue;
+        }
+        let (dx, dy) = (z.x - s.player.x, z.y - s.player.y);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < near {
+            near = d;
+            back = dx * fx + dy * fy < 0.0;
+        }
+    }
+    back
+}
+
+const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
+const DOOR_FAR: f64 = 620.0;
+
+// The front door nearest to the player that still stands.
+fn front_door(game: &Game, s: &Survival) -> Option<(f64, f64)> {
+    let mut near = DOOR_FAR;
+    let mut best = None;
+    let w = &game.world;
+    for i in 0..w.slots.len() {
+        if !w.slots[i].live {
+            continue;
+        }
+        for k in 0..w.slots[i].open.len() {
+            let h = &w.slots[i].open[k];
+            if (h.cx - s.player.x).abs() > h.reach + DOOR_FAR || (h.cy - s.player.y).abs() > h.reach + DOOR_FAR {
+                continue;
+            }
+            for n in 0..h.doors.len() {
+                if !h.cuts[h.doors[n].cut].front || h.doors[n].hp <= 0.0 {
+                    continue;
+                }
+                let (x, y, _z) = w.door_place(DoorAt { slot: i, house: k, n: n });
+                let d = ((x - s.player.x) * (x - s.player.x) + (y - s.player.y) * (y - s.player.y)).sqrt();
+                if d < near {
+                    near = d;
+                    best = Some((x, y));
+                }
+            }
+        }
+    }
+    if near > DOOR_NEAR { best } else { None }
+}
+
+const CAR_BESIDE: f64 = 230.0; // game units: a car nearer than that needs no pointing out,
+const CAR_FAR: f64 = 4000.0; // one farther than that is no help
+
+// "what N m to the left".
+fn way_to(game: &Game, s: &Survival, what: &str, x: f64, y: f64) -> String {
+    let yaw = game.cam.yaw;
+    let dx = x - s.player.x;
+    let dy = y - s.player.y;
+    let ahead = -(dx * (sin(yaw) as f64) + dy * (cos(yaw) as f64));
+    let side = dx * (cos(yaw) as f64) - dy * (sin(yaw) as f64);
+    let right = side > 0.0;
+    let way = if side.abs() > ahead.abs() * 2.4 {
+        if right { "to the right" } else { "to the left" }
+    } else if ahead < 0.0 {
+        "behind you"
+    } else if side.abs() > ahead * 0.4 {
+        if right { "ahead, right" } else { "ahead, left" }
+    } else {
+        "ahead"
+    };
+    let far = ((dx * dx + dy * dy).sqrt() * 0.03).round() as i64;
+    format!("{} {} m {}", what, far, way)
+}
+
 fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let text = format!("day {}  {}", s.clock.day, s.clock.label());
     let y = (22.0 * l.u) as i32;
     word(gpu, l, l.w / 2, y, &text, WHITE, 0.9);
     word(gpu, l, l.w / 2, y + 12 * l.text, &s.objective(), GREY, 0.9);
+    if s.kills > 0 {
+        let n = format!("kills {}", s.kills);
+        gpu.hud_label(l.w - (24.0 * l.u) as i32 - gpu.hud_label_width(l.text, &n), y, l.text, WHITE, 0.9, &n);
+    }
 }
 
 fn row_high(l: &Layout) -> i32 {
@@ -475,10 +851,51 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
             ("sneaking  hidden", Color { r: 120, g: 220, b: 140 })
         };
         gpu.hud_label(x, over, l.text, col, 0.9, label);
+        over -= row_high(l);
+    }
+    if s.torch && (survival::night::is_night(s.clock.hour) || s.player.indoors) {
+        gpu.hud_label(x, over, l.text, GREY, 0.9, "torch on");
+        over -= row_high(l);
+    }
+    if s.heard > 0.0 {
+        // how far off that was heard
+        let far = (s.heard * 0.03 + 0.5) as i32;
+        gpu.hud_label(x, over, l.text, if far >= 25 { RED } else { GREY }, 0.9, &format!("your noise carries {} m", far));
     }
 }
 
 // Low right: the weapon, the rounds in it and in the bag, the reload.
+// The cross-hair at the wheel: red with somebody to shoot at.
+fn window_cross(gpu: &mut Gpu, l: &Layout, on: bool) {
+    let (cx, cy) = (l.w / 2, l.h * 41 / 100); // above the roof of the car
+    let far = (16.0 * l.u) as i32;
+    let long = (9.0 * l.u) as i32;
+    let thick = ((2.0 * l.u) as i32).max(2);
+    let col = if on { RED } else { GREY };
+    for k in [-1, 1] {
+        gpu.hud_panel(cx + k * far - long / 2, cy - thick / 2, long, thick, col, 0.85);
+        gpu.hud_panel(cx - thick / 2, cy + k * far - long / 2, thick, long, col, 0.85);
+    }
+}
+
+// The doors of the wardrobe from the inside: dark, with slits between the slats.
+fn slats(gpu: &mut Gpu, l: &Layout) {
+    let side = l.w * 9 / 100;
+    gpu.hud_panel(0, 0, side, l.h, BLACK, 0.97);
+    gpu.hud_panel(l.w - side, 0, side, l.h, BLACK, 0.97);
+    let (top, foot) = (l.h * 15 / 100, l.h * 78 / 100);
+    gpu.hud_panel(side, 0, l.w - 2 * side, top, BLACK, 0.97);
+    gpu.hud_panel(side, foot, l.w - 2 * side, l.h - foot, BLACK, 0.97);
+    let rows = 7;
+    let step = (foot - top) / rows;
+    for k in 0..rows {
+        gpu.hud_panel(side, top + k * step + step * 74 / 100, l.w - 2 * side, step * 26 / 100, BLACK, 0.93);
+    }
+    // where the two doors meet
+    let post = l.w * 2 / 100;
+    gpu.hud_panel((l.w - post) / 2, top, post, foot - top, BLACK, 0.95);
+}
+
 fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let right = l.w - (24.0 * l.u) as i32;
     let foot = l.h - (FOOT * l.u) as i32;
@@ -512,11 +929,19 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     }
     let x = right - gpu.hud_label_width(l.text, name);
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
+    let bottles = s.bag.count(item::FIRE_BOTTLE);
+    if bottles > 0 && s.player.on_foot {
+        let t = format!("fire bottle {}", bottles);
+        let x = right - gpu.hud_label_width(l.text, &t);
+        let y = y - if def.gun && s.fight.reload_left > 0.0 { 28 } else { 12 } * l.text; // above what tells of the reloading
+        gpu.hud_label(x, y, l.text, GREY, 1.0, &t);
+        gpu.hud_label(x - 9 * l.text, y, l.text, WHITE, 1.0, "G");
+    }
 }
 
 const DEATH_WAIT: f64 = 1.5; // seconds of the fall before the screen says so
 
-fn death(gpu: &mut Gpu, s: &Survival, l: &Layout) {
+fn death(gpu: &mut Gpu, s: &Survival, l: &Layout, best_kills: u32, best_seconds: f64) {
     gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);
     let middle = 0.5 * (l.h as f32);
     banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, RED, "You died");
@@ -526,5 +951,11 @@ fn death(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     for i in 0..rows.len() {
         gpu.hud_label((l.w - wide) / 2, middle as i32 + 12 * l.text * (i as i32), l.text, GREY, 1.0, &rows[i]);
     }
-    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 4, "Enter to start again", WHITE, 1.0);
+    if best_seconds > 0.0 {
+        let best = best_seconds as u64;
+        let record = s.kills > best_kills || s.seconds > best_seconds;
+        let text = if record { "Your best life so far".to_string() } else { format!("best so far: {} killed, {}:{}{}", best_kills, best / 60, best % 60 / 10, best % 10) };
+        word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 3, &text, if record { WHITE } else { GREY }, 1.0);
+    }
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 5, "Enter to start again", WHITE, 1.0);
 }

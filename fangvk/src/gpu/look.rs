@@ -25,9 +25,9 @@ const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the bl
 const BLOCK_BYTES: usize = (BLOCK_WAKE + 4 + WAKE_POINTS * 4) * 4;
 const LOOK_MODULES: usize = 18;
 const LOOK_PIPES: usize = 17;
-// the block of the time of day (shaders/night.glsl): 13 vectors and the lamps
+// the block of the time of day (shaders/night.glsl): 14 vectors and the lamps
 pub const DAY_LAMPS: usize = 48;
-pub const DAY_HEAD: usize = 13;
+pub const DAY_HEAD: usize = 14;
 pub const DAY_FLOATS: usize = (DAY_HEAD + DAY_LAMPS) * 4;
 
 const P_SKY: usize = 0;

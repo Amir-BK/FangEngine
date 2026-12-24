@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌++◌, ◌≡◌
+from Rattle.wire.crate.given use tell-others-given, tell-put_others-given
+from Rattle.wire.crate.proofs.Others use Going
+from Rattle.wire.specs use other_bytes, others_bytes, others_fit
+from Rattle.wire.types use tell-Other as Other
+
+abbrev pub tell-put_others {𝓁} : tell-put_others-given {𝓁, _}
+tell-put_others = record {
+  loop-o = λ now. (now.out.old ++ others_bytes now.o-iterator ≡ now.args.out.old ++ others_bytes now.others.now)
+    × (others_fit now.o-iterator → others_fit now.others.now);
+}
+
+abbrev pub tell-others {𝓁} : tell-others-given {𝓁, _}
+tell-others = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r ≡ others_bytes now.out ++ now.r)
+    × ((all : List Other) → others_fit all → length all ≡ now.n → now.args.r ≡ others_bytes all → Going now.out now.r now.left all);
+  each-measure = λ now. now.left;
+}

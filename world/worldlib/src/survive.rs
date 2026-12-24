@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_E, KEY_I, KEY_R, KEY_THRUST};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -26,7 +26,16 @@ use crate::housechange::HouseChange;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
-use crate::survive_doors::DoorUse;
+use crate::survive_crate::Drops;
+use crate::survive_debris::Debris;
+use crate::survive_director::Director;
+use crate::survive_haunt::Haunt;
+use crate::survive_fire::Fires;
+use crate::survive_stalk::Stalk;
+use crate::survive_window::Leap;
+use crate::survive_hide::Hide;
+use crate::survive_held::Overlay;
+use crate::survive_doors::{Barring, DoorUse, Slip};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -36,6 +45,23 @@ use crate::world::World;
 pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
 pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
 const MAX_DT: f64 = 0.1;
+pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
+const STREAK_DRIVING: f64 = 9.0; // and at the wheel
+const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
+const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
+const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
+const NEARLY: f64 = 32.0; // health below which bites do less,
+const NEARLY_BITES: f64 = 0.7;
+const GASP: f64 = 2.2; // and the first that takes one below it is not followed by another for so many seconds:
+const GASP_AGAIN: f64 = 40.0; // time to get away, once in so many
+const FIRST_BITES: f64 = 0.6; // a bite does only so much
+const HEARD_TOLD: f64 = 1.6; // seconds
+const SIREN_EVERY: f64 = 2.35; // seconds from one wail to the next
+const SIREN_ALONE: f64 = 25.0; // seconds it goes on in a car the player has left
+const SIREN_HEARD: f64 = 2600.0;
+const WIND_EVERY: u32 = 3;
+const WIND_HEALTH: f64 = 8.0;
 const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
 
 // What happened. `x, y, z` is where, `amount` what it says below.
@@ -51,9 +77,42 @@ pub enum EventKind {
     Noticed,      // a zombie noticed the player: its kind
     Attack,       // a zombie began a wind-up: its kind
     ZombieDied,   // its kind
+    Headshot,     // and of a bullet in the head: its kind
     Door,         // a door opened or closed: 1 open, 0 closed
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
+    CrateComes,   // supply crate number `amount` is on its way down
+    CrateLanded,  // and is down
+    Opening,      // the first morning: `amount` have seen the player, from (x, y)
+    Brute,        // one comes with them, from (x, y)
+    BruteDown,    // it is dead, and has dropped the item `amount`
+    Horde,        // many at once, from (x, y); `amount` of them
+    HordeBroken,  // and most of them are down
+    SecondWind,   // for `amount` kills one soon after the other
+    Hides,        // the player gets into a wardrobe (amount 1) or out of it (0)
+    Smelt,        // somebody smells the player in it
+    Dragged,      // and drags them out
+    Throws,       // the player throws a fire bottle
+    Bursts,       // and it breaks and burns there
+    TooFast,      // F in a car that rolls
+    Spoils,       // so many rounds from the bonnet, for a row of road kills
+    Stalker,      // the player sees the one that follows, for the `amount`-th time
+    StalkerComes, // it comes for the player
+    StalkerDied,
+    Lands,        // out of a window, on the ground: what it cost
+    Decoy,        // the player has got out of the police car with its siren on
+    Charge,       // a brute runs at the player
+    Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
+    Creak,        // somebody shifts his feet in the house
+    Rises,        // what lay there like a dead one gets up
+    Siren,        // one wail of the police car's
+    Reward,       // a crate for `amount` kills one soon after the other
+    Shove,        // `amount` zombies pushed back
+    Smash,        // the car went through a fence; `amount` is its speed
+    Stirs,        // the one that waited in the house knocks something over and comes
+    Torch,        // the player's torch, on or off
+    Crash,        // the player's car ran into something, at `amount` units a second
+    Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
     Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut
@@ -63,6 +122,7 @@ pub enum EventKind {
     NightWarning, // dusk: the night's number
     NightFalls,   // the night's number
     Pack,         // part of the night's pack arrived: how many
+    Band,         // a band has caught the player's scent (survive_director.rs): how many
     Dawn,         // nights lived through
     PlayerDied,   // zombies killed
 }
@@ -182,7 +242,50 @@ pub struct Survival {
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
+    pub barring: Option<Barring>, // the one being barred
+    pub newcomer: bool, // the first life since the game was started
+    pub hide: Option<Hide>,    // the wardrobe the player is in,
+    pub hid: bool,             // in this step or the one before
+    pub hide_at: Option<Hide>, // or could get into with B
+    pub window_at: Option<[f64; 3]>, // whom a shot out of the car would go for
+    pub slip: Option<Slip>,       // the step out of the doorway before it is shut
+    pub gaze: f32, // which way the camera looks
+    pub torch: bool, // Q: it shines by night, and is seen
+    pub door_left: f64, // what the door last struck near by still bears, 0 to 1,
+    pub door_at: (f64, f64, f64), // where it is,
+    pub door_told: f64, // and for how many seconds the screen says so
     pub night: Night,
+    pub director: Director,
+    pub stalk: Stalk,
+    gasped: f64,          // when the player last got a moment to get away
+    pub leap: Option<Leap>,    // out of a window,
+    pub leap_at: Option<Leap>, // and the one B would take
+    pub drops: Drops, // supply crates
+    pub debris: Debris,
+    pub shove_wait: f64, // seconds until the next shove
+    pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
+    pub beset: bool,     // one of them is within arm's reach
+    pub story: u32,      // how much of Misha's story has been found, in all lives (survive_notes.rs)
+    pub note: u32,       // the note last found, from 1 (survive_notes.rs)
+    pub drawers: u32,    // pieces of furniture searched,
+    pub drawers_seen: Vec<(i64, i64, u32)>, // which (by house and piece),
+    pub drawer_new: bool, // and whether the one opened in this step is new
+    pub note_left: f64,  // and seconds the screen still shows it
+    pub note_read: bool, // with the window of what was found open
+    pub heard: f64,      // how far off the player was just heard, game units,
+    heard_left: f64,     // and for how long that is told
+    pub police: bool,    // the player drives a police car,
+    pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
+    pub siren_aboard: bool, // with the player in the car
+    pub siren_at: (f64, f64, f64), // where that is
+    pub siren_yaw: f64,  // and how the car stands
+    siren_left: f64,
+    pub fires: Fires,
+    siren_t: f64,        // seconds until it wails again
+    pub streak: u32,     // kills one soon after the other,
+    streak_left: f64,    // and seconds until that ends
+    streak_kills: u32,   // the kills counted so far
+    pub haunt: Haunt, // who is in a house that looked empty
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -207,9 +310,14 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 impl Survival {
     // A new life in this world. Call start() next.
     pub fn new(world: &World) -> Survival {
+        Survival::again(world, 0)
+    }
+
+    // The so-many-th life in this world: other things lie about in it.
+    pub fn again(world: &World, life: u32) -> Survival {
         let mut key = world.seed.key();
         key.word("survival");
-        let seed = key.hash();
+        let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
             needs: Needs::new(),
             bag: Bag::new(),
@@ -232,7 +340,50 @@ impl Survival {
             loot: Loot::new(),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
+            barring: None,
+            slip: None,
+            window_at: None,
+            hide: None,
+            hide_at: None,
+            hid: false,
+            newcomer: false,
+            gaze: 0.0,
+            torch: true,
+            door_left: 1.0,
+            door_at: (0.0, 0.0, 0.0),
+            door_told: 0.0,
             night: Night::new(seed ^ 0x2167),
+            director: Director::new(seed ^ 0xd12ec),
+            stalk: Stalk::new(seed ^ 0x57a1c),
+            gasped: -1.0e9,
+            leap: None,
+            leap_at: None,
+            drops: Drops::new(seed ^ 0xc4a7e),
+            debris: Debris::new(seed ^ 0xdeb),
+            shove_wait: 0.0,
+            guide_from: (0.0, 0.0),
+            beset: false,
+            story: 0,
+            note: 0,
+            drawers: 0,
+            drawers_seen: Vec::new(),
+            drawer_new: false,
+            note_left: 0.0,
+            note_read: false,
+            heard: 0.0,
+            heard_left: 0.0,
+            police: false,
+            siren: false,
+            siren_aboard: false,
+            siren_at: (0.0, 0.0, 0.0),
+            siren_yaw: 0.0,
+            siren_left: 0.0,
+            fires: Fires::new(),
+            siren_t: 0.0,
+            streak: 0,
+            streak_left: 0.0,
+            streak_kills: 0,
+            haunt: Haunt::new(seed ^ 0x4a0f7),
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -305,6 +456,10 @@ impl Survival {
         if let Some(c) = cars {
             if let Some(d) = c.driven {
                 slow = d.state.speed.abs() < survival::foe::CAR_MIN_HIT;
+                if d.bump > 0.0 {
+                    self.event(EventKind::Crash, ch.x, ch.y, ch.z, d.bump);
+                    self.foes.noise(ch.x, ch.y, ch.z, survival::senses::NOISE_SHRIEK);
+                }
             }
         }
         self.player.loud = 0.0;
@@ -324,10 +479,30 @@ impl Survival {
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
+        if on_foot && !self.dead {
+            self.door_guide(world, ch, dt);
+            self.slip_step(world, ch, dt);
+            self.player.x = ch.x;
+            self.player.y = ch.y;
+            let away = pressed & (KEY_E | KEY_UP | KEY_DOWN | KEY_A | KEY_D | KEY_V) != 0;
+            let was_hidden = self.hide.is_some();
+            self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
+            self.hid = was_hidden || self.hide.is_some();
+            self.window_step(world, ch, pressed & KEY_B != 0, dt);
+            self.hid = self.hid || self.leap.is_some();
+        }
         if !self.dead {
             self.apply_actions(ch);
             if on_foot {
                 self.own_keys(pressed, ch);
+            } else {
+                self.bind_aboard(pressed);
+            }
+            self.siren_step(cars, pressed, dt);
+            if let Some(d) = cars.and_then(|c| c.driven) {
+                if pressed & KEY_F != 0 && d.state.speed.abs() >= crate::cars::EXIT_SPEED {
+                    self.event(EventKind::TooFast, ch.x, ch.y, ch.z, d.state.speed.abs());
+                }
             }
         }
         let held = self.gait(input);
@@ -355,8 +530,12 @@ impl Survival {
             }
         }
         let free = !self.ui_open();
-        if self.dead || !on_foot || swimming {
+        if self.dead || aboard || boating || swimming {
             self.fight_rest(ch);
+        } else if driving {
+            ch.arms = Overlay::none();
+            self.fight.held = None;
+            self.fight.drop_swing();
         }
         let keys = Keys {
             attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
@@ -373,20 +552,47 @@ impl Survival {
         world.step_doors(dt);
         self.follow_houses(world);
         self.follow_furniture(world);
+        self.stalk_step(&s, world);
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
+        self.hide_dragged(ch);
+        self.debris_step(&s, world);
+        let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        self.fire_step(&s, world, thrown);
         self.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
-            if on_foot {
+            if on_foot && self.hide.is_some() {
+                ch.arms = Overlay::none();
+                self.fight.held = None;
+                self.fight.drop_swing();
+            } else if on_foot {
                 if !swimming {
+                    self.shove_wait = (self.shove_wait - dt).max(0.0);
+                    if pressed & KEY_V != 0 && !self.ui_open() {
+                        self.shove(world, boom.yaw);
+                    }
                     self.fight_step(&s, world, ch, boom);
                 }
                 self.loot_step(&s, world, ch, boom);
+            } else if driving {
+                self.drive_fight(&s, world);
             }
+            self.bar_step(world, on_foot && !self.hid && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
+            self.director_step(&s, world);
+            self.crate_step(&s, world);
+            self.haunt_step(&s, world);
+            self.streak_step(dt, world);
+            self.heard_left -= dt;
+            if self.heard_left <= 0.0 {
+                self.heard = 0.0;
+            }
+            self.beset = on_foot && self.hide.is_none() && self.crowded(world);
+            self.note_step(world, dt);
+            self.crate_solid(ch);
             self.seconds += dt;
             if self.needs.dead() {
                 self.dead = true;
@@ -456,10 +662,115 @@ impl Survival {
         self.pieces_seen = world.pieces_changed;
     }
 
+    // Q in a police car: its siren. Everybody hears it, and the director sends whom it called.
+    fn siren_step(&mut self, cars: Option<&Cars>, pressed: u64, dt: f64) {
+        self.police = match cars.and_then(|c| c.driven) {
+            Some(d) => d.style == crate::carmodel::POLICE,
+            None => false,
+        };
+        if self.police && pressed & KEY_Q != 0 {
+            self.siren = !(self.siren && self.siren_aboard);
+            self.siren_t = 0.0;
+        }
+        if let Some(d) = cars.and_then(|c| c.driven) {
+            if self.police {
+                self.siren_at = (d.state.x, d.state.y, d.z);
+                self.siren_yaw = d.state.angle;
+                self.siren_left = SIREN_ALONE;
+            }
+        }
+        if self.siren && self.siren_aboard && !self.police {
+            let (x, y, z) = self.siren_at;
+            self.event(EventKind::Decoy, x, y, z, 0.0);
+        }
+        if !self.police {
+            self.siren_left -= dt;
+            self.siren = self.siren && self.siren_left > 0.0;
+        }
+        self.siren_aboard = self.siren && self.police;
+        self.siren_t -= dt;
+        if self.siren && self.siren_t <= 0.0 {
+            self.siren_t = SIREN_EVERY;
+            let (x, y, z) = self.siren_at;
+            self.foes.noise(x, y, z, SIREN_HEARD);
+            self.event(EventKind::Siren, x, y, z, 0.0);
+        }
+    }
+
+    // At the wheel the key of the bandage works as on foot.
+    fn bind_aboard(&mut self, pressed: u64) {
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 {
+                if let Some(i) = self.bag.hotbar(n) {
+                    let what = self.bag.slot(i).map(|s| s.item).unwrap_or(item::WOOD);
+                    if what == item::BANDAGE || what == item::MEDKIT {
+                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
+                            self.used(what);
+                        }
+                    } else if self.rag(i) {
+                        self.bind_with(i);
+                    } else if weapon::def(self.bag.slot(i).map(|s| weapon::of_item(Some(s.item))).unwrap_or(weapon::FISTS)).gun {
+                        self.hand = i;
+                    }
+                }
+            }
+        }
+    }
+
+    // A noise the player makes. The loudest of the last seconds is told on the screen.
+    pub fn loud(&mut self, radius: f64) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.foes.noise(x, y, z, radius);
+        if radius >= self.heard || self.heard_left <= 0.0 {
+            self.heard = radius;
+            self.heard_left = HEARD_TOLD;
+        }
+    }
+
+    // Every third kill of a row gives the breath back, and a little health; every tenth brings a crate.
+    fn streak_step(&mut self, dt: f64, world: &World) {
+        self.streak_left -= dt;
+        if self.streak_left <= 0.0 {
+            self.streak = 0;
+        }
+        let before = self.streak;
+        if self.kills > self.streak_kills {
+            self.streak += self.kills - self.streak_kills;
+            self.streak_left = if self.player.on_foot { STREAK } else { STREAK_DRIVING };
+        }
+        self.streak_kills = self.kills;
+        if self.streak / WIND_EVERY > before / WIND_EVERY {
+            self.needs.stamina = survival::needs::MAX;
+            self.needs.health = (self.needs.health + WIND_HEALTH).min(survival::needs::MAX);
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::SecondWind, x, y, z, n);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && !self.player.on_foot {
+            // whoever does it in a car has something of it there
+            self.bag.add(item::AMMO_9, SPOILS);
+            if self.streak / CRATE_EVERY % 2 == 1 {
+                self.bag.add(item::BANDAGE, 1);
+            }
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Spoils, x, y, z, SPOILS as f64);
+        }
+        if self.streak / CRATE_EVERY > before / CRATE_EVERY && self.director.on && self.crate_free() && self.send_crate(world) {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            let n = self.streak as f64;
+            self.event(EventKind::Reward, x, y, z, n);
+        }
+    }
+
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
     fn own_keys(&mut self, pressed: u64, ch: &mut Character) {
         if pressed & KEY_C != 0 {
             self.sneaking = !self.sneaking;
+        }
+        if pressed & KEY_Q != 0 {
+            self.torch = !self.torch;
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::Torch, x, y, z, 0.0);
         }
         if pressed & KEY_I != 0 {
             if self.loot.container.is_some() {
@@ -474,6 +785,9 @@ impl Survival {
         }
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
+                if self.bag.hotbar(n).map(|i| self.bind_with(i)) == Some(true) {
+                    continue;
+                }
                 let held = match self.bag.hotbar(n) {
                     Some(i) => self.bag.slot(i),
                     None => None,
@@ -493,6 +807,30 @@ impl Survival {
                 }
             }
         }
+    }
+
+    // Is pocket `i` cloth or clothes, and the player bleeding? Then a strip of it will do for a bandage. Ours: the rules' table of items
+    // has no use for them.
+    pub fn rag(&self, i: usize) -> bool {
+        match self.bag.slot(i) {
+            Some(s) => self.needs.bleeding > 0 && (s.item == item::CLOTH || s.item == item::DIRTY_CLOTHES),
+            None => false,
+        }
+    }
+
+    // It stops the bleeding and mends nothing.
+    fn bind_with(&mut self, i: usize) -> bool {
+        if !self.rag(i) {
+            return false;
+        }
+        if let Some(s) = self.bag.slot(i) {
+            self.bag.slots[i] = if s.count <= 1 { None } else { Some(Stack { item: s.item, count: s.count - 1 }) };
+        }
+        self.needs.bleeding = 0;
+        self.needs.bleed_tick = 0.0;
+        self.needs.bleed_left = 0.0;
+        self.used(item::BANDAGE);
+        true
     }
 
     fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
@@ -610,6 +948,9 @@ impl Survival {
             match a {
                 Action::Select(i) => self.selected = i,
                 Action::Use(i) => {
+                    if self.bind_with(i) {
+                        continue;
+                    }
                     if let Some(s) = self.bag.slot(i) {
                         if item::def(s.item).kind == item::Kind::Gear {
                             self.equip_slot(i, ch);
@@ -648,6 +989,16 @@ impl Survival {
         if self.dead {
             return;
         }
+        // through a car window they get at less of one
+        let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
+        // who has only just begun is reading what the keys do
+        let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
+        // nearly dead one gets a chance to run
+        let damage = if self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
+        if self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
+            self.gasped = self.seconds;
+            self.foes.bite_wait = GASP;
+        }
         self.needs.hurt(damage);
         if bleed {
             self.needs.bleed();
@@ -665,7 +1016,7 @@ impl Survival {
     }
 
     pub fn gait(&self, input: &Input) -> Gait {
-        if self.dead {
+        if self.dead || self.hide.is_some() {
             return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
@@ -734,11 +1085,14 @@ impl Survival {
         self.wildlife.draw(ox, oy, out);
         self.loot_props(ox, oy, out);
         self.fight_props(ox, oy, out);
+        self.crate_props(ox, oy, out);
+        self.debris_props(ox, oy, out);
+        self.fire_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------
 
-    // The console's words for survival (give, heal, night); None if `word` is none of them.
+    // The console's words for survival (give, heal, night, band); None if `word` is none of them.
     pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
         if word == "give" {
             let mut parts = arg.split_whitespace();
@@ -772,6 +1126,18 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        if word == "crate" {
+            self.drops.called = true;
+            return Some("a crate is on its way".to_string());
+        }
+        if word == "stalker" {
+            self.stalk.wait = 0.0;
+            return Some("something follows you".to_string());
+        }
+        if word == "band" || word == "brute" || word == "horde" {
+            self.director_calls(word);
+            return Some("they are coming".to_string());
         }
         None
     }

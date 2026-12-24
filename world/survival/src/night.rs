@@ -9,12 +9,13 @@ pub const NIGHT_UNTIL: f64 = 5.5;
 pub const DUSK_HOURS: f64 = 1.6;
 pub const WARNING_AT: f64 = 18.4; // the dusk warning (18:24): NIGHT_FROM - DUSK_HOURS
 pub const NIGHT_SIGHT: f64 = 0.55; // of a zombie's sight by day
+pub const TORCH_SIGHT: f64 = 0.70; // ours: and of a player with a torch on
 
-pub const PACK_BASE: f64 = 6.0;
-pub const PACK_PER_NIGHT: f64 = 4.0;
+pub const PACK_BASE: f64 = 10.0; // the original's: 6
+pub const PACK_PER_NIGHT: f64 = 5.0; // 4
 pub const PACK_CAP: usize = 120;
 pub const PULSES: usize = 3;
-pub const PULSE_AT: [f64; PULSES] = [0.0, 0.35, 0.7]; // as fractions of the time the pack takes to arrive
+pub const PULSE_AT: [f64; PULSES] = [0.0, 0.25, 0.55]; // the original's: 0, 0.35, 0.7; as fractions of the time the pack takes to arrive
 pub const PACK_FROM: f64 = 1400.0; // it arrives this far out ...
 pub const PACK_SPREAD: f64 = 400.0; // ... or up to this much farther
 pub const PACK_ARC: f64 = 0.6108652381980153; // and within this angle (35 degrees) of its direction

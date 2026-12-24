@@ -63,7 +63,9 @@ pub const JACKET: ItemId = 48;
 pub const HOODIE: ItemId = 49;
 pub const VEST: ItemId = 50;
 pub const CARGO_PANTS: ItemId = 51;
-pub const COUNT: usize = 52;
+pub const SMG: ItemId = 52;
+pub const FIRE_BOTTLE: ItemId = 53; // worldlib survive_fire.rs
+pub const COUNT: usize = 54;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -119,6 +121,8 @@ pub fn def(id: ItemId) -> ItemDef {
         MOSIN => row("Mosin-Nagant", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::MOSIN),
         GARAND => row("M1 Garand", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::GARAND),
         WINCHESTER => row("Winchester", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::WINCHESTER),
+        SMG => row("Submachine gun", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::SMG),
+        FIRE_BOTTLE => row("Fire bottle", Kind::Material, 6, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         AMMO_9 => row("9mm rounds", Kind::Ammo, 60, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SHELLS => row("Shotgun shells", Kind::Ammo, 24, 8, 0.0, 0.0, 0.0, false, weapon::FISTS),
         AMMO_308 => row(".308 rounds", Kind::Ammo, 20, 5, 0.0, 0.0, 0.0, false, weapon::FISTS),
@@ -170,7 +174,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").
