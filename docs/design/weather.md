@@ -67,7 +67,7 @@ Tracks in the snow, wet or white cars that shed it, warmth, slippery roads, wind
   machine. The number of drops (`DROPS`, `FLAKES` in `worldvk/src/weather.rs`) is what to turn down.
 - **The seam to the distant ground** (`check-pop.sh --quick`): 0.7 % of its pixels differ in snow, 6.7 % on a clear day.
 
-Not done: the distant stand-in trees and the plain trees (`FANG_VK_FOREST=0`) stand still, and the clouds drift one way whatever the wind; puddles lie under porches too; the rain is kept off by a building's box, so a
+Not done: the distant stand-in trees and the plain trees (without the richer look) stand still, and the clouds drift one way whatever the wind; puddles lie under porches too; the rain is kept off by a building's box, so a
 porch or a tree gives no shelter; there is no fog spell, as the original has none; the hour of the weather is not saved, a run starts at the seed's first spell.
 
 ## As built: the wind, and weather that does not fly at the camera
