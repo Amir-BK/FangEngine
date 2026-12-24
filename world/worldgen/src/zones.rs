@@ -236,6 +236,8 @@ const LAKE_SIDE: i32 = 32;
 pub struct LakeCache {
     pub s: Vec<LakeShape>,
     at: Vec<LakeAt>, // the same slots
+    side: i32,       // slots per side
+    pub made: u32,   // shapes built so far (for who watches what the cache misses)
 }
 
 // Where a region's lake is, without its shape: a few microseconds to find.
@@ -249,30 +251,35 @@ struct LakeAt {
     lake: Option<Lake>,
 }
 
-// The slot of region (rx, ry).
-fn lake_slot(rx: i32, ry: i32) -> usize {
-    let a = ((rx % LAKE_SIDE) + LAKE_SIDE) % LAKE_SIDE;
-    let b = ((ry % LAKE_SIDE) + LAKE_SIDE) % LAKE_SIDE;
-    (b * LAKE_SIDE + a) as usize
-}
-
 fn empty_shape() -> LakeShape {
     LakeShape { live: false, sh: 0, island: 0, rx: 0, ry: 0, has: false, lake: Lake { x: 0.0, y: 0.0, r: 0.0 }, field: Field::empty(), rects: Vec::new() }
 }
 
 impl LakeCache {
     pub fn new() -> LakeCache {
+        LakeCache::of(LAKE_SIDE)
+    }
+
+    // With `side` slots a side, for who looks in more places than one camera does.
+    pub fn of(side: i32) -> LakeCache {
         let mut s: Vec<LakeShape> = Vec::new();
-        for _i in 0..(LAKE_SIDE * LAKE_SIDE) {
+        for _i in 0..(side * side) {
             s.push(empty_shape());
         }
         let none = LakeAt { live: false, sh: 0, island: 0, rx: 0, ry: 0, lake: None };
-        LakeCache { s: s, at: vec![none; (LAKE_SIDE * LAKE_SIDE) as usize] }
+        LakeCache { s: s, at: vec![none; (side * side) as usize], side: side, made: 0 }
+    }
+
+    // The slot of region (rx, ry).
+    fn index(&self, rx: i32, ry: i32) -> usize {
+        let a = ((rx % self.side) + self.side) % self.side;
+        let b = ((ry % self.side) + self.side) % self.side;
+        (b * self.side + a) as usize
     }
 
     // The lake of region (rx, ry), if it has one: where it is and how large.
     fn lake_at(&mut self, seed: &Seed, rx: i32, ry: i32) -> Option<Lake> {
-        let i = lake_slot(rx, ry);
+        let i = self.index(rx, ry);
         let e = self.at[i];
         if e.live && e.sh == seed.sh && e.island == seed.island && e.rx == rx && e.ry == ry {
             return e.lake;
@@ -283,16 +290,17 @@ impl LakeCache {
     }
 
     pub fn is_cached(&self, seed: &Seed, rx: i32, ry: i32) -> bool {
-        let e = &self.s[lake_slot(rx, ry)];
+        let e = &self.s[self.index(rx, ry)];
         e.live && e.sh == seed.sh && e.island == seed.island && e.rx == rx && e.ry == ry
     }
 
     // Index of the shape of region (rx, ry), built when it is not cached (`has` is false for a region without a lake).
     pub fn slot(&mut self, seed: &Seed, rx: i32, ry: i32) -> usize {
-        let i = lake_slot(rx, ry);
+        let i = self.index(rx, ry);
         if self.is_cached(seed, rx, ry) {
             return i;
         }
+        self.made = self.made.wrapping_add(1);
         let mut shape = empty_shape();
         shape.live = true;
         shape.sh = seed.sh;
