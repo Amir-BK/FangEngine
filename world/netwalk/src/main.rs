@@ -114,7 +114,7 @@ struct Client {
     asked: u32,             // frames until it asks for a door again
     opened: u32,            // doors it has asked to be opened,
     shuts: bool,            // and it shuts them behind itself:
-    mine: Option<(DoorName, u32)>, // the last one it opened, and 0: not there yet, 1: it was in it, and asked for it to be shut on itself, 2: through, and asked again
+    mine: Option<(DoorName, u32)>, // the one in front of it, and 0: not there yet, 1: it was in it, and asked for it to be shut on itself, 2: through, and asked again
     shut: u32,              // how many have shut behind it
     shut_on: u32,           // ... and how many on it, or on somebody else
 }
@@ -182,9 +182,9 @@ impl Client {
                 self.asked = 80;
                 self.opened += 1;
                 self.led.works.push((name, true));
-                if self.shuts {
-                    self.mine = Some((name, 0));
-                }
+            }
+            if self.shuts && !done && matches!(self.mine, None | Some((_, 0))) {
+                self.mine = Some((name, 0));
             }
         }
         // one shuts it behind itself; and tries to while it stands in it, which must not be
