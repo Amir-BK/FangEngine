@@ -239,7 +239,10 @@ async function run(s) {
           if (c.over) break;
         }
       }
-    } catch { /* the line broke */ }
+    } catch (e) {
+      // (a line that broke is what this is for; anything else is a fault of this page)
+      if (e.message !== 'closed') console.error(e);
+    }
     c.ws.close();
     line = null;
     if (s.over) return;

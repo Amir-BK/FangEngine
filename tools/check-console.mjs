@@ -1,6 +1,6 @@
 // Checks the server's management console (world/worldserver/console.html) in a hidden Chrome or Edge against the proved server, with scripted
 // players: a wrong and the right secret, the table, saying something, the password, sending off, a restart it finds back from, what it keeps,
-// and a phone's width. Usage (Git Bash or PowerShell): node tools/check-console.mjs     about 30 s; writes pictures to build/console/
+// and a phone's width. Usage (Git Bash or PowerShell): node tools/check-console.mjs     about 40 s; writes pictures to build/console/
 //   first: bash tools/wsl.sh tools/build-server.sh   (FANG_BROWSER=path for another browser)
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -183,9 +183,10 @@ try {
   const old = player(server.world, 'Old word'), now = player(server.world, 'New word', 'Other One');
   await until('both answers', 10, () => old.no && now.welcome);
   check('a changed password holds for a new player', old.no === 2 && now.welcome);
-  await until('it in the status', 5, async () => (await textOf('word')) === '••••••');
+  check('the password is hidden', (await textOf('word')) === '••••••', await textOf('word'));
   await click('show');
-  check('the password shows behind "show"', (await textOf('word')) === 'other one', await textOf('word'));
+  await until('the new password in the status', 5, async () => (await textOf('word')) === 'other one');
+  check('the password shows behind "show"', true);
   await click('show');
   now.ws.close();
 
