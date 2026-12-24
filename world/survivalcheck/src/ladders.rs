@@ -111,16 +111,70 @@ pub fn run(c: &mut Check, kind: u8) {
     }
     let there = find(&g, id).map_or(false, |z| z.rung == ALOFT && (z.z - hold.deck).abs() < 2.0);
     c.line(there && up > 60 && bites > 0.0 && leap < 4.0, &format!("{}: a hunter at the other side is at the ladder after {:.1} s, up it in {:.1} s, and bites there ({:.1} in a frame at most)", what, first as f64 / 60.0, up as f64 / 60.0, leap));
+    // ---- after somebody who runs round the edge up there; and then it has lost interest
+    let deck = walk_of(&g, &s).map(|h| h.decks[0]);
+    let (mut off, mut leap, mut far, mut turns) = (0, 0.0f64, 0.0f64, 0);
+    if let Some(b) = deck {
+        let (a0, a1, f0, f1) = (b.a0 + 26.0, b.a1 - 26.0, b.f0 + 26.0, b.f1 - 26.0);
+        let round = [(a0, f0), (a1, f0), (a1, f1), (a0, f1)];
+        let mut last = find(&g, id);
+        let mut at = 0.0f64;
+        for n in 0..1500 {
+            if n < 900 {
+                // (150 a second, from corner to corner)
+                let k = at as usize % 4;
+                let (p, q) = (round[k], round[(k + 1) % 4]);
+                let t = at - at.floor();
+                let (x, y) = housewalk::to_world(&s, p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+                g.ch.x = x;
+                g.ch.y = y;
+                g.ch.z = hold.deck;
+                at += 2.5 / (q.0 - p.0).abs().max((q.1 - p.1).abs()).max(1.0);
+            } else if n == 900 {
+                let away = hold.at(0.0, 1500.0);
+                g.ch.place(away.0, away.1, 0.0);
+            }
+            if n >= 900 {
+                for z in survival_mut(&mut g).foes.list.iter_mut() {
+                    z.mind = Mind::Idle;
+                    z.pack = false;
+                }
+            }
+            survival_mut(&mut g).foes.list.retain(|z| z.id == id);
+            play(&mut g, 0, 0);
+            let z = find(&g, id);
+            if let (Some(z), Some(l)) = (z, last) {
+                let (a, f) = housewalk::to_local(&s, z.x, z.y);
+                let on = a > b.a0 && a < b.a1 && f > b.f0 && f < b.f1 && (z.z - hold.deck).abs() < 2.0;
+                off += (!z.climbs() && !on) as u32;
+                turns += (z.rung != l.rung) as u32;
+                leap = leap.max((z.z - l.z).abs());
+                far = far.max(flat(z.x, z.y, hold.x, hold.y));
+            } else {
+                off += 1;
+            }
+            last = z;
+        }
+        for z in survival_mut(&mut g).foes.list.iter_mut() {
+            z.mind = Mind::Hunt;
+            z.pack = true;
+        }
+    }
+    c.line(deck.is_some() && off == 0 && turns <= 2 && leap < 4.0 && far > 100.0, &format!("{}: after somebody who runs along its edge, and left alone there, it never leaves it ({} frames; as far as {:.0} from the ladder, {} times onto it or off)", what, off, far, turns));
     put(&mut g, &hold, 150.0, hold.foot);
-    let (mut down, mut frames, mut bites) = (0, 0, 0.0);
+    let (mut down, mut frames, mut bites, mut turns) = (0, 0, 0.0, 0);
+    let mut last = ALOFT;
     while frames < 3600 && bites == 0.0 {
         survival_mut(&mut g).foes.list.retain(|z| z.id == id);
         bites += play(&mut g, 0, 0);
-        down += find(&g, id).map_or(0, |z| (z.rung == GOES_DOWN) as u32);
+        let rung = find(&g, id).map_or(last, |z| z.rung);
+        down += (rung == GOES_DOWN) as u32;
+        turns += (rung != last) as u32;
+        last = rung;
         frames += 1;
     }
     let z = find(&g, id);
-    c.line(down > 60 && bites > 0.0 && z.map_or(false, |z| z.rung == GROUNDED && (z.z - g.ch.z).abs() < 40.0), &format!("{}: it comes down after him in {:.1} s, by the ladder, and bites below", what, down as f64 / 60.0));
+    c.line(down > 60 && turns == 2 && bites > 0.0 && z.map_or(false, |z| z.rung == GROUNDED && (z.z - g.ch.z).abs() < 40.0), &format!("{}: it comes down after him in {:.1} s, by the ladder, and bites below", what, down as f64 / 60.0));
 
     // ---- four, one behind the other
     survival_mut(&mut g).foes.list.clear();

@@ -48,4 +48,4 @@ building to the foot, up, and across the roof; and down again when he has left. 
 ## Checks
 
 `walkcheck ladders` (up, over, round the roof, down; the way to the foot of every ladder in eight towns), `survivalcheck ladders loft` (the dead), `stepcheck`
-(the server's step and a client's, on every kind). `walkcheck ladders views` prints camera positions; the pictures need `FANG_CIVIC=1 FANG_ISLAND=1`.
+(the server's step and a client's, on every kind), `tools/check-together.sh` (one climbs through the server, another looks on). `walkcheck ladders views` prints camera positions; the pictures need `FANG_CIVIC=1 FANG_ISLAND=1`.

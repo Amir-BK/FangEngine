@@ -258,6 +258,8 @@ fn main() {
     walker::dress(&mut ring);
     let (s1, s2) = (walker::stamp(&mut many), walker::stamp(&mut ring));
     check.line(s1 == s2, &format!("the world's stamp: {:08x} for many, {:08x} for one", s1, s2));
+    let (r1, r2) = (walker::rules(&many), walker::rules(&ring));
+    check.line(r1 == r2, &format!("and its rules, for what lies in the houses and for the ladders: {:08x} for many, {:08x} for one", r1, r2));
     // (a page and a server that differed only in the ski lodge had the same number once)
     let mut bare = World::for_many(SEEDS[walker::SEED], VIEW);
     bare.pictures = false;
@@ -318,6 +320,7 @@ fn main() {
 
     // the ladders of one building of every kind that has one, from the foot up and from the deck down
     let mut climbs = Tour::new();
+    let mut dice_up = Dice { s: 20261225 }; // (its own, so that the tours after it stay what they were)
     let mut n = 0;
     let seed = t.many.seed;
     let mut lots = Vec::new();
@@ -358,7 +361,7 @@ fn main() {
             t.server.z = if down { hold.deck } else { hold.foot };
             t.server.ground(&t.many);
             let f = t.server.feet();
-            tour(&mut t, f, &mut dice, 900, 150 + 120 * k as u32, &mut climbs);
+            tour(&mut t, f, &mut dice_up, 900, 150 + 120 * k as u32, &mut climbs);
             n += 1;
         }
     }
@@ -409,6 +412,10 @@ fn main() {
     if times {
         eprintln!("laying a house: {:.0} us", a.micros as f64 / ((a.houses * SEEDS_A_HOUSE) as f64));
     }
+
+    // a client that comes after hours of play has to say the same as one that has just begun
+    let (s3, r3) = (walker::stamp(&mut t.many), walker::rules(&t.many));
+    check.line(s3 == s1 && r3 == r1, "after all this the stamp and the rules are what they were");
 
     // no numbers: a step from there is not taken
     let mut bad = Feet::nowhere();

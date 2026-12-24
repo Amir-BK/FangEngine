@@ -165,12 +165,12 @@ impl Zombie {
         self.down < 0.0
     }
 
-    // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
-    // in, up to where one foot passes the other.
     pub fn climbs(&self) -> bool {
         self.rung == GOES_UP || self.rung == GOES_DOWN
     }
 
+    // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
+    // in, up to where one foot passes the other.
     fn legs(&mut self, dt: f32, rate: f32) {
         if rate > 0.0 {
             self.standing = false;

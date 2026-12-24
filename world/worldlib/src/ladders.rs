@@ -97,7 +97,7 @@ impl Hold {
     }
 
     // A step of `go` along it from `p`: `way` above 0 up, below 0 down, 0 none; `pull` is how far he is drawn onto the line meanwhile. Where that
-    // leads, and whether he stands on the deck there.
+    // leads, and whether he has got onto the deck with it.
     pub fn step(&self, p: [f64; 3], way: f32, go: f64, pull: f64) -> ([f64; 3], bool) {
         let (mut side, mut out) = self.from(p[0], p[1]);
         let mut z = p[2];
@@ -106,7 +106,7 @@ impl Hold {
         let crossing = self.crossing(p);
         if crossing && (way > 0.0 || (way < 0.0 && out < 0.0)) {
             out = if way > 0.0 { out - go } else { (out + go).min(0.0) };
-            up = out <= -self.over;
+            up = way > 0.0 && out <= -self.over;
             z = self.height(out);
         } else if way != 0.0 || !crossing {
             out -= out.max(-pull).min(pull);

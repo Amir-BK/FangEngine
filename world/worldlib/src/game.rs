@@ -535,9 +535,9 @@ impl Game {
         true
     }
 
-    // Is the figure on a ladder, on a roof or on an upper floor, from where nothing down there is boarded?
+    // Is the figure on a ladder, or on the roof or the loft one leads to, from where nothing down there is boarded?
     fn aloft(&self) -> bool {
-        self.ch.climbing || self.ch.z > self.world.footing(self.ch.x, self.ch.y) + 90.0
+        self.ch.climbing || self.world.a_ladder(self.ch.x, self.ch.y, self.ch.z, true).is_some()
     }
 
     // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.

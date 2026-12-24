@@ -14,7 +14,8 @@ use worldlib::town::{openable_lots, HouseSpec};
 
 use crate::*;
 
-const KINDS: [(u8, &str); 7] = [(FLATS, "block of flats"), (SHOP, "shop"), (DINER, "diner"), (POLICE, "police station"), (SCHOOL, "school"), (FIRE, "fire station"), (BARN, "barn")];
+const COUNT: usize = 7; // (a number: the prover does not work out KINDS.len() in a constant)
+const KINDS: [(u8, &str); COUNT] = [(FLATS, "block of flats"), (SHOP, "shop"), (DINER, "diner"), (POLICE, "police station"), (SCHOOL, "school"), (FIRE, "fire station"), (BARN, "barn")];
 
 // The towns' buildings of the survival game's island, from the first town outwards, so many towns.
 fn lots(g: &mut Game, towns: usize, out: &mut Vec<HouseSpec>) {
@@ -214,12 +215,12 @@ fn check(rep: &mut Report, kind: u8, name: &str) {
     c.keys(&mut g, KEY_UP, 30);
     // (on the ground, or on the step of a door beside it)
     let stays = !g.ch.climbing && (g.ch.z - g.world.stand(g.ch.x, g.ch.y, g.ch.z)).abs() < 1.0 && g.ch.z < hold.foot + 45.0;
-    let after = c.at(&g);
+    let (after, over) = (c.at(&g), g.ch.z - hold.foot);
     c.keys(&mut g, 0, 5);
     c.walk(&mut g, 0.0, far.min(60.0), 120, never);
     let again = c.walk(&mut g, 0.0, -20.0, 60, |g, _h| g.ch.climbing);
     let end = c.at(&g);
-    rep.line(stays && again, &format!("the key still held does not take one up again (at {:.0} {:.0} after half a second); pressed anew it does (at {:.0} {:.0})", after.0, after.1, end.0, end.1));
+    rep.line(stays && again, &format!("the key still held does not take one up again (at {:.0} {:.0} after half a second, on what is there, {:.0} over the ladder's foot); pressed anew it does (at {:.0} {:.0})", after.0, after.1, over, end.0, end.1));
 }
 
 // Of every building with one outside in the first towns: can one walk from before its front door to the ladder's foot? Over squares of 12 units,
@@ -230,7 +231,7 @@ fn check_feet(rep: &mut Report) {
     let mut all_lots = Vec::new();
     lots(&mut g, 8, &mut all_lots);
     let (mut all, mut reached) = (0, 0);
-    let mut had = [0; KINDS.len()];
+    let mut had = [0; COUNT];
     for s in all_lots.iter() {
         let k = match KINDS.iter().position(|k| k.0 == s.civic) {
             Some(k) if had[k] < 9 && s.civic != BARN => k,
@@ -280,18 +281,18 @@ fn check_feet(rep: &mut Report) {
             println!("      the {} at {:.0} {:.0}: no nearer than {:.0}", KINDS[k].1, s.lcx, s.lcy, near);
         }
     }
-    rep.line(all >= 20 && reached == all, &format!("{} of {} can be walked to ({:?} of a kind)", reached, all, &had[..KINDS.len() - 1]));
+    rep.line(all >= 20 && reached == all, &format!("{} of {} can be walked to ({:?} of a kind)", reached, all, &had[..COUNT - 1]));
 }
 
-pub const PARTS: usize = KINDS.len() + 1;
+pub const PARTS: usize = COUNT + 1;
 
 pub fn run(rep: &mut Report, only: Option<usize>) {
-    for n in 0..KINDS.len() {
+    for n in 0..COUNT {
         if only.is_none() || only == Some(n) {
             check(rep, KINDS[n].0, KINDS[n].1);
         }
     }
-    if only.is_none() || only == Some(KINDS.len()) {
+    if only.is_none() || only == Some(COUNT) {
         check_feet(rep);
     }
 }
