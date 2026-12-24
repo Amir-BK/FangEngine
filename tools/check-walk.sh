@@ -3,7 +3,8 @@
 # every line PASS ("ALL PASS" last, exit status 0), and the printed text identical between the builds (same sha256). walkcheck drives the real game
 # (worldlib's Game with the walk-in houses of FANG_HOUSES=1) with synthetic input: houses of the grid and organic towns, in at the front door,
 # into every room, up the stairs and out again, with the walls, the heights and the camera checked from the plan each frame, a horde round the
-# figure, that no house stays closed, and the parked cars. The texts are build/walk/check-{rustc,dev,o3}.txt. About a minute.
+# figure, that no house stays closed, the parked cars, and the ladders up to roofs and the hay loft. The parts of walkcheck (`walkcheck part`) run as
+# programs side by side, JOBS at most (12), and their texts are joined in order: build/walk/check-{rustc,dev,o3}.txt. The rustc build alone: 35 to 50 s.
 #   bash tools/check-walk.sh            build and check
 #   bash tools/check-walk.sh --rustc    the rustc build only (an agent does not run the Rattle compiler)
 #   bash tools/check-walk.sh --no-build check the binaries already in build/
