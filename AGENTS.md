@@ -53,7 +53,7 @@ things up in its docs instead of guessing.
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
 | A world kept for several eyes (`World::for_many`, a server's chunks) | `bash tools/check-many.sh` | 2 min |
-| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs) | 4 min (3 min) |
+| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs and the multiplayer server) | 12 min (10 min) |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
 - The GPU and the CPU are shared. Timed flights queue behind a lock, but other agents' builds still make times noisy: run each
@@ -68,7 +68,7 @@ things up in its docs instead of guessing.
 ## The whole check matrix
 
 Anyone may run `bash tools/check-all.sh` (Git Bash, in your worktree), also while others run it. It prints PASS or FAIL per step
-and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 4 min (`--quick` 3 min), most of it `check-air.sh`. Run one per
+and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 12 min (`--quick` 10 min), most of it the checks of air, survival, edits, public buildings and chunks for many. Run one per
 checkout: a second one there would share its `build/` folder. `check-relief.sh` and `check-organic.sh` are not part of it; anyone may
 run them too.
 

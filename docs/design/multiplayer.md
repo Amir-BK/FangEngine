@@ -4,7 +4,7 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: designed, with a working spike** (`probes/server/`). Nothing of the game uses it yet.
+**State: slices 1a and 1b are built.** A proved server lets clients in and answers them, and a `World` can keep chunks for many players; the two are not joined yet. The game does not connect to anything. A spike (`probes/server/`) came first.
 
 ## What the owner asked for
 
@@ -50,6 +50,25 @@ first; single player stays as it is until the last slice.
 - **Today's chunk store holds one player.** `World::slot_of` is a ring. Two players a ring apart (390 m) take each other's slots: 98 chunks built again each tick, 84 ms. That comes first.
 - **A player is cheap otherwise.** 7 x 7 chunks: 25 to 40 ms to build from nothing on the owner's PC, about 0.3 MB of what stops a walker, about 10 MB of meshes that a server
   throws away. The world itself takes 3.9 s to start and about 56 MB. Staging has one slower core and 1 GB, shared with other services: measure there before trusting these.
+
+## What slices 1a and 1b showed
+
+Measured 2026-12-24 on the owner's PC. Staging is slower and still not measured.
+
+| Chunks for many (`World::for_many`, `worldlib/src/manyeyes.rs`), 9 x 9 chunks a player, no pictures | |
+|---|---|
+| Memory of the process: nobody, 1, 2, 16, 32 players apart | 31, 32, 34, 50, 72 MiB |
+| A tick with 32 players standing still, 2592 chunks | 0.06 ms |
+| A chunk, two players walking 256 chunks apart, houses opened | about 0.7 ms (one of them alone 0.5 to 0.9) |
+| Of that, meshes that a server throws away | at least a fifth. Not worth a second way of building yet |
+| Two players at the island's ends | no chunk built twice, and round each the same walls, doors, heights and water as in the game's own store |
+
+- **The game itself is as it was:** the same pictures and check texts to the byte, the same frame times. One camera still has its ring.
+- **A server calls** `set_eyes`, `stream_many` and `prefetch_house_many` every step. The last one also forgets the plans of houses that nobody is near.
+- **Grows without end:** `World::log` and `house_log`, by an entry or more for each change of the edits. Slice 3 has to trim them, since every barricade is such a change.
+- **The network layer** is 1,110 lines of plain Rattle in `gate` and `wire`, with 300 of specs and proofs; proof and build of the whole server take 15 s to 3 min. The prover refused thirteen of thirteen planted bugs. A step costs 0.2 to 0.4 ms with
+  a minute of random bytes on 8 lines at a time (10 MB), and nobody waited half a second for a report.
+- **What the prover did not find,** clients did: reports that stopped while news of others kept coming, and a line that could keep its place with pings alone. Proofs hold what they are asked, so `tools/check-server.sh` stays.
 
 ## Plain Rattle
 
@@ -201,7 +220,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 
 | | Slice | Done when |
 |---|---|---|
-| 1a | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
+| 1a (done) | **Chunks for many** (`.rs`). `World` keeps chunks for several eyes: found by place, let go when far from all; built without keeping meshes for a server | players at both ends of the island build nothing twice; the default pictures and all checks unchanged |
 | 1b (done) | **`strip`, `gate`, `wire`** from the spike, with SHA-256 and the version check | proved; stripped files equal in all compilers; random bytes for a minute |
 | 2 | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3 | **A world that remembers.** `areas`: doors, loot, things on the ground, resets, saving | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |

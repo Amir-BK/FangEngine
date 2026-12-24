@@ -30,16 +30,21 @@ export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 O=build/many
 mkdir -p "$O"
 if [ $BUILD = 1 ]; then
+  # side by side: only the rustc build writes libraries into build/, the others use folders of their own
   for v in $BUILDS; do
-    ok=1
     case $v in
-      rustc) EXAMPLES=manycheck bash tools/build-rustc.sh > "$O/build-$v.txt" 2>&1 || ok=0 ;;
-      dev) EXAMPLES=manycheck bash tools/build.sh > "$O/build-$v.txt" 2>&1 || ok=0 ;;
-      o3) EXAMPLES=manycheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 > "$O/build-$v.txt" 2>&1 || ok=0 ;;
+      rustc) EXAMPLES=manycheck bash tools/build-rustc.sh > "$O/build-$v.txt" 2>&1 & ;;
+      dev) EXAMPLES=manycheck bash tools/build.sh > "$O/build-$v.txt" 2>&1 & ;;
+      o3) EXAMPLES=manycheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 > "$O/build-$v.txt" 2>&1 & ;;
     esac
-    # never go on with the program of an earlier build
-    if [ $ok = 0 ]; then echo "build $v FAILED" >&2; tail -30 "$O/build-$v.txt" >&2; exit 1; fi
+    made="${made:-} $v:$!"
   done
+  # never go on with the program of an earlier build
+  failed=0
+  for m in $made; do
+    wait "${m#*:}" || { echo "build ${m%:*} FAILED" >&2; tail -30 "$O/build-${m%:*}.txt" >&2; failed=1; }
+  done
+  [ $failed = 0 ] || exit 1
 fi
 status=0
 for v in $BUILDS; do
