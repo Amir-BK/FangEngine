@@ -19,12 +19,13 @@ use fang::skin::{SkinMesh, SoftMesh};
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
 use crate::body;
+use crate::ladders::Hold;
 use crate::motion::Motion;
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
 use crate::rigdata;
-use crate::survive_held::{self, Overlay};
+use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
 use crate::world::World;
 use worldgen::island;
@@ -140,6 +141,11 @@ pub struct Character {
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
     seated: Option<Seated>, // in a boat (boats.rs)
+    // on a ladder (ladders.rs)
+    pub climbing: bool,
+    pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
+    pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
+    pub(crate) rungs: Option<Hold>, // the one he is drawn on
 }
 
 impl Character {
@@ -161,7 +167,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -215,6 +221,9 @@ impl Character {
         self.sink = SINK_TREAD;
         self.drawn = 0.0;
         self.seated = None;
+        self.let_go();
+        self.hang = 0.0;
+        self.rungs = None;
     }
 
     pub fn seated(&self) -> bool {
@@ -246,6 +255,8 @@ impl Character {
         self.depth = 0.0;
         self.afloat = 0.0;
         self.drawn = 0.0;
+        self.let_go();
+        self.hang = 0.0;
         self.seated = Some(s);
     }
 
@@ -532,6 +543,7 @@ impl Character {
 
     // Once a frame after ground(): where the figure is drawn. In the water it lies in the surface and rides the swell of time `t`.
     pub fn float(&mut self, world: &World, t: f64, dt: f32) {
+        self.hang_on(world, dt);
         if !world.sea {
             self.drawn = 0.0;
             return;
@@ -588,7 +600,7 @@ impl Character {
         } else if self.crouch > 0.999 && self.sneaking {
             self.crouch = 1.0;
         }
-        let s = self.speed;
+        let s = if self.climbing { 0.0 } else { self.speed }; // (hang_pose has the hands and feet of a climber)
         let mut g = self.gait;
         if self.swimming {
             if g != rigdata::CLIP_SWIM && (s > 14.0 || self.limp) {
@@ -807,16 +819,22 @@ impl Character {
         }
         let lively = self.lively();
         if lively {
-            let (p, held) = self.motion_pose();
+            let (mut p, held) = self.motion_pose();
             self.held = held;
+            if self.hang > 0.0 {
+                self.hang_pose(&mut p);
+            }
             self.skel.world(&p, &mut self.mats);
-        } else if self.arms.on || self.crouch > 0.0 {
+        } else if self.arms.on || self.crouch > 0.0 || self.hang > 0.0 {
             let mut p = self.sidestep(&self.anim.pose); // the clip's pose unchanged when the legs are straight
             if self.crouch > 0.0 {
                 self.apply_stealth(&mut p);
             }
             if self.arms.on {
                 survive_held::pose_arms(&self.skel, &mut p, &self.arms, [0.0; 2]);
+            }
+            if self.hang > 0.0 {
+                self.hang_pose(&mut p);
             }
             self.skel.world(&p, &mut self.mats);
         } else if self.legs == 0.0 {
@@ -838,6 +856,28 @@ impl Character {
             q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI + turn).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
         }
         Mat4::trs(pos, q, scale)
+    }
+
+    // One leg (0 the left) with its ankle at a point of the model's space, the foot along `toes` and the knee out towards `knee`.
+    pub(crate) fn put_leg(&self, p: &mut Pose, k: usize, ankle: Vec3, toes: Vec3, knee: Vec3) {
+        survive_held::pose_leg(&self.skel, p, [THIGHS[k], SHINS[k], FEET[k]], ankle, toes, knee);
+    }
+
+    // Both hands where they reach to, in the model's space.
+    pub(crate) fn put_arms(&self, p: &mut Pose, left: Option<Reach>, right: Option<Reach>) {
+        let middle = survive_held::shoulders(&self.skel, p);
+        let from = |r: Option<Reach>| match r {
+            Some(q) => Some(Reach { grip: q.grip - middle, hand: q.hand, pole: q.pole, palm: q.palm }),
+            None => None,
+        };
+        let mut o = Overlay::none();
+        o.on = true;
+        o.weight = 1.0;
+        o.rw = 1.0;
+        o.lw = 1.0;
+        o.left = from(left);
+        o.right = from(right);
+        survive_held::pose_arms(&self.skel, p, &o, [0.0; 2]);
     }
 
     // Game units to a model metre.

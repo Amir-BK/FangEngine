@@ -258,12 +258,15 @@ impl Survival {
                 return ("something stands there", false);
             }
         }
+        let gap = |x: f64, y: f64| -> f64 {
+            let (u, v) = b.local(x, y);
+            let (u, v) = ((u.abs() - SIDE * 0.5).max(0.0), (v.abs() - SIDE * 0.5).max(0.0));
+            (u * u + v * v).sqrt()
+        };
+        if world.ladder_barred(b.x, b.y, b.foot.min(b.z), b.top(), &gap) {
+            return ("a ladder is there", false);
+        }
         if let Some(f) = flight {
-            let gap = |x: f64, y: f64| -> f64 {
-                let (u, v) = b.local(x, y);
-                let (u, v) = ((u.abs() - SIDE * 0.5).max(0.0), (v.abs() - SIDE * 0.5).max(0.0));
-                (u * u + v * v).sqrt()
-            };
             if f.in_parked(b.foot.min(b.z), b.top(), &gap) {
                 return ("an aircraft stands there", false);
             }

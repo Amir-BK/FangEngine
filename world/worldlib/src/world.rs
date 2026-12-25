@@ -1093,8 +1093,12 @@ impl World {
         if a < a0 || a > a1 || f < f0 || f > f1 {
             return None;
         }
-        let mut roof = None;
+        // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
+        let mut roof = if crate::barn::is(h.spec.civic) { None } else { h.decks.first().map(|d| d.z1) };
         for o in self.slots[i].obs.iter() {
+            if roof.is_some() {
+                break;
+            }
             if o.house && !o.rooftop && o.lot_x == h.spec.lcx && o.lot_y == h.spec.lcy {
                 roof = Some(self.roof_top(o, x, y));
                 break;

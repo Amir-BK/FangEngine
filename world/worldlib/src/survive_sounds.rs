@@ -12,6 +12,7 @@ use survival::weapon;
 
 use crate::boatmodel::MOTOR;
 use crate::game::Game;
+use crate::ladders::RUNG;
 use crate::obstacle::Obstacle;
 use crate::sounding::ground;
 use crate::survive::{Event, EventKind, Survival, CHEST};
@@ -685,6 +686,16 @@ impl Once {
             return;
         }
         self.swam = false;
+        if c.climbing {
+            // a hand and a foot onto the next rung
+            let rung = ((c.z / RUNG).floor() as i64) & 1 == 0;
+            if rung != self.foot && self.since >= STEP_GAP {
+                self.since = 0.0;
+                self.tread(game, "player", (c.x, c.y, c.z), 0.12, 5.0, false);
+            }
+            self.foot = rung;
+            return;
+        }
         let foot = match c.stride() {
             Some(p) => half(p),
             None => return,
