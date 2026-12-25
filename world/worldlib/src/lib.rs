@@ -110,6 +110,7 @@ pub mod survive_foes;
 pub mod survive_held;
 pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
+pub mod survive_lying;
 pub mod survive_sights;
 pub mod survive_steady;
 pub mod survive_director;
@@ -135,6 +136,7 @@ pub mod sites;
 pub mod outposts;
 mod memorial;
 pub mod motion;
+pub mod lying; // the figure flat on the ground
 pub mod town;
 pub mod townprops;
 pub mod townsign;

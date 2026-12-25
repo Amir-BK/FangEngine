@@ -243,7 +243,7 @@ fn hits(c: &mut Check) {
 }
 
 // How far the view wanders from where the player holds it over some seconds with this button, and its longest way in one frame, radians.
-fn wander_with(g: &mut Game, frames: u32, keys: u64, buttons: u8, last: &mut f64) -> (f64, f64) {
+pub fn wander_with(g: &mut Game, frames: u32, keys: u64, buttons: u8, last: &mut f64) -> (f64, f64) {
     let (mut most, mut jump) = (0.0f64, 0.0f64);
     for _f in 0..frames {
         hold(g, 1, keys, buttons);

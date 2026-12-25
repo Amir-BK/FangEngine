@@ -24,6 +24,7 @@ use crate::clock::Clock;
 use crate::flight::Flight;
 use crate::game::Cam;
 use crate::housechange::HouseChange;
+use crate::lying;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
@@ -198,6 +199,8 @@ pub struct Player {
     pub sprinting: bool,
     pub sneaking: bool,
     pub lying: bool, // flat on the ground, or on the way there or up (docs/design/arms.md)
+    pub low: f64,    // and how far down it is, 0..1,
+    pub rise: f64,   // and how much higher the ground is under its head than under its middle
     pub aiming: bool,
     pub on_foot: bool, // false in a car or the plane: no blows, shots or searching
     pub indoors: bool,
@@ -284,6 +287,11 @@ pub struct Survival {
     pub map: bool, // has a map to look at (worldvk's map.rs). To be an item one day; for now everybody has one ...
     pub gps: bool, // ... and a GPS, which shows on it where one is
     pub sneaking: bool,
+    pub lying: bool,       // arms: wants to lie (survive_lying.rs; Character::prone says how far the figure is)
+    pub lie_between: bool, // on the way down or up: no shooting, no sights
+    pub lie_click: bool,   // the left button that got the player up is still held
+    pub lie_no: u8,        // why there was no lying down (survive_lying.rs),
+    pub lie_told: f64,     // and how long the screen still says it
     pub dead: bool,
     pub seconds: f64, // lived
     pub dead_for: f64, // since the death: the screen says so only when the figure has fallen
@@ -393,13 +401,18 @@ impl Survival {
             map: true,
             gps: true,
             sneaking: false,
+            lying: false,
+            lie_between: false,
+            lie_click: false,
+            lie_no: 0,
+            lie_told: 0.0,
             dead: false,
             seconds: 0.0,
             dead_for: 0.0,
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, lying: false, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, lying: false, low: 0.0, rise: 0.0, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -575,6 +588,7 @@ impl Survival {
             self.window_step(world, ch, pressed & KEY_B != 0, dt);
             self.hid = self.hid || self.leap.is_some();
         }
+        let pressed = self.lie_step(input, pressed, clicked, world, ch, busy, dt);
         if !self.dead {
             self.apply_actions(ch);
             if on_foot {
@@ -591,7 +605,7 @@ impl Survival {
         }
         self.build_keys(pressed, input.wheel, on_foot && !busy && !self.hid);
         let zooming = self.sights_step(input, clicked, world, cam, ch, boom, dt);
-        self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, 0.0, boom, dt);
+        self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, ch.lain() as f64, boom, dt);
         if on_foot && !self.dead && !busy && !self.ui_open() {
             // with arms Z lies down and the page keys set the sights
             if !self.arms {
@@ -650,11 +664,13 @@ impl Survival {
             self.fight.held = None;
             self.fight.drop_swing();
         }
+        // on the way down or up, and after the click that got one up, nothing is fired
+        let shoots = !self.lie_between && !self.lie_click;
         let keys = Keys {
-            attack: free && !busy && input.buttons & BUTTON_LEFT != 0,
-            attack_now: free && !busy && clicked & BUTTON_LEFT != 0,
+            attack: free && !busy && shoots && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && !busy && shoots && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0 && !busy && free, // (in a window R turns a thing)
+            reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing,
@@ -672,7 +688,7 @@ impl Survival {
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
-        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;
         self.loot_keep(world, dt);
@@ -684,7 +700,7 @@ impl Survival {
             } else if on_foot {
                 if !busy {
                     self.shove_wait = (self.shove_wait - dt).max(0.0);
-                    if pressed & KEY_V != 0 && !self.ui_open() {
+                    if pressed & KEY_V != 0 && !self.ui_open() && !self.player.lying && !self.lie_between {
                         self.shove(world, boom.yaw);
                     }
                     self.fight_step(&s, world, ch, boom);
@@ -975,6 +991,8 @@ impl Survival {
         if self.dead {
             return;
         }
+        // a blow gets one up (hunger, thirst and the like do not come this way)
+        self.lying = false;
         // through a car window they get at less of one
         let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
         // who has only just begun is reading what the keys do
@@ -1020,12 +1038,16 @@ impl Survival {
         }
         // (arms: a step with the key held since one stood aiming does not run)
         let sprint = !up && !self.sneaking && !(self.arms && self.steady.key) && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking || up, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 }
+        // lying (or on the way): no sprint, no sneaking, and the sights wait until one is flat
+        let lies = self.lying || self.lie_between;
+        let sprint = sprint && !lies;
+        let sneak = self.sneaking && !lies;
+        Gait { walk: self.sneaking || up || lies, sprint: sprint, sneak: sneak, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 && !self.lie_between }
     }
 
     pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let Aim { eye, look, .. } = Aim::from_eye(cam);
-        let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
+        let chest = [ch.x, ch.y, ch.lowered(ch.z + CHEST - 10.0 * (ch.crouch as f64), lying::CHEST_UP)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
         let from = [eye[0] + look[0] * along, eye[1] + look[1] * along, eye[2] + look[2] * along];

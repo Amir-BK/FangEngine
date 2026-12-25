@@ -167,7 +167,7 @@ impl Survival {
             self.fight.held = None;
         }
         // as the view goes up the camera is turned so that the cross-hair stays on what it was on
-        let wanted = self.sights.up && self.fight.reload_left <= 0.0;
+        let wanted = self.sights.up && self.fight.reload_left <= 0.0 && !self.lie_between;
         if wanted && !self.sights.wanted {
             let aim = self.aim(world, cam, ch);
             let t = marked(world, aim);

@@ -161,6 +161,11 @@ impl Game {
             m.flag(n.winded);
             m.flag(s.dead);
             m.flag(s.sneaking);
+            if s.arms {
+                m.flag(s.lying);
+                m.flag(s.lie_click);
+                m.real(self.ch.prone);
+            }
             m.int(s.kills as i64);
             m.int(s.clock.day as i64);
             if self.world.sea {

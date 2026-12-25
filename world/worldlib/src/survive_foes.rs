@@ -16,6 +16,7 @@ use survival::senses::{self, Brain, Mind};
 use worldgen::biome::biome_at;
 use worldgen::rng::MixRng;
 
+use crate::lying;
 use crate::cardrive::{world_point, HALF_LENGTH, HALF_WIDTH};
 use crate::character::Boom;
 use crate::character::{Character, SWIM_IN};
@@ -324,6 +325,8 @@ struct Prey {
     in_reach: bool, // on foot, or in a car or plane that stands
     girth: f64,     // of the car or plane it sits in: so much farther off a zombie stands and still gets at it
     sneaking: bool,
+    lying: bool, // flat on the ground (docs/design/arms.md)
+    mid: f64,    // the height of the middle of the body: what is seen and bitten at
     light: f64,
     house: Option<(usize, usize)>, // the open house the player is in (chunk slot, number)
     perch: Option<(Hold, usize, usize)>, // the ladder the player is on, or that leads to where the player stands, and its house
@@ -1580,7 +1583,7 @@ impl Survival {
         // the player's own steps
         self.foes.step_t -= dt;
         if p.moving && p.on_foot && !self.dead && self.foes.step_t <= 0.0 {
-            let far = if p.swimming { senses::NOISE_SWIMMING } else { senses::footstep_radius(p.sneaking, p.sprinting) };
+            let far = if p.swimming { senses::NOISE_SWIMMING } else if p.lying { senses::NOISE_LYING } else { senses::footstep_radius(p.sneaking, p.sprinting) };
             self.loud(far);
             self.foes.step_t = senses::STEP_EVERY;
         }
@@ -1592,7 +1595,7 @@ impl Survival {
             self.foes.noise(p.x, p.y, p.z, p.loud);
             self.foes.step_t = senses::STEP_EVERY;
         }
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, lying: p.lying, mid: p.lowered(p.z + CHEST, lying::CHEST_UP), light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
@@ -1961,18 +1964,20 @@ impl Survival {
         if (prey.z - z.z).abs() > SEE_RISE {
             return false;
         }
-        let range = senses::sight_range(prey.sneaking, prey.light * self.senses.0);
+        // one that is already after the player does not lose him for his lying down
+        let flat = prey.lying && z.mind != Mind::Chase && z.mind != Mind::Hunt;
+        let range = if flat { senses::sight_range_lying(prey.light * self.senses.0) } else { senses::sight_range(prey.sneaking, prey.light * self.senses.0) };
         if !senses::in_view(prey.x - z.x, prey.y - z.y, -(sin(z.yaw) as f64), -(cos(z.yaw) as f64), range) {
             return false;
         }
         let eye = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
-        world.sight_blocked(eye, [prey.x, prey.y, prey.z + CHEST], &mut self.scratch).is_none()
+        world.sight_blocked(eye, [prey.x, prey.y, prey.mid], &mut self.scratch).is_none()
     }
 
     // Is nothing between the two bodies, so that a blow can land?
     fn foes_clear(&mut self, world: &World, z: &Zombie, prey: &Prey) -> bool {
         let chest = [z.x, z.y, z.z + CHEST * foe::def(z.kind).scale];
-        world.sight_blocked(chest, [prey.x, prey.y, prey.z + CHEST], &mut self.scratch).is_none()
+        world.sight_blocked(chest, [prey.x, prey.y, prey.mid], &mut self.scratch).is_none()
     }
 
     // The newest of the new noises it can hear: where it was.

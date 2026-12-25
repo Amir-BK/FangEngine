@@ -16,6 +16,7 @@ use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
+use crate::lying::{self, Lie};
 use crate::survive_sights;
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
@@ -118,6 +119,8 @@ pub struct Character {
     pub(crate) back: bool,
     pub wading: bool,
     pub sneaking: bool,
+    pub prone: f32, // 0 up .. 1 flat on the ground (lying.rs)
+    pub lie: Lie,
     pub crouch: f32, // 0 upright .. 1 full stealth crouch
     pub gait: usize,
     pub(crate) skel: Skeleton,
@@ -169,7 +172,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -215,6 +218,7 @@ impl Character {
         self.back = false;
         self.sneaking = false;
         self.crouch = 0.0;
+        self.stand_up_now();
         self.gait = rigdata::CLIP_IDLE;
         self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
         let survival = self.motion.survival;
@@ -257,6 +261,7 @@ impl Character {
         self.back = false;
         self.sneaking = false;
         self.crouch = 0.0;
+        self.stand_up_now();
         self.swimming = false;
         self.limp = false;
         self.wading = false;
@@ -601,6 +606,7 @@ impl Character {
 
     // Picks the clip for the current speed (with hysteresis), cross-fades to it when it changes, and advances the animation.
     pub fn animate(&mut self, dt: f32) {
+        self.lie_advance(dt);
         let want_crouch = if self.sneaking && !self.swimming { 1.0 } else { 0.0 };
         self.crouch += (want_crouch - self.crouch) * (7.5 * dt).min(1.0);
         if self.crouch < 0.001 && !self.sneaking {
@@ -701,6 +707,9 @@ impl Character {
 
     // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
     pub fn stride(&self) -> Option<f32> {
+        if self.prone > 0.0 {
+            return self.crawl_stride();
+        }
         if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() {
             return None;
         }
@@ -826,7 +835,12 @@ impl Character {
             return self.pose_seated(s, ox, oy);
         }
         let lively = self.lively();
-        if lively {
+        if self.prone > 0.0 {
+            let (from, held) = if lively { self.motion_pose() } else { (self.sidestep(&self.anim.pose), None) };
+            let (p, held) = self.lie_blend(&from, held);
+            self.held = held;
+            self.skel.world(&p, &mut self.mats);
+        } else if lively {
             let (mut p, held) = self.motion_pose();
             self.held = held;
             if self.hang > 0.0 {
@@ -852,7 +866,7 @@ impl Character {
             self.skel.world(&p, &mut self.mats);
         }
         let scale = 0.01 * self.units_per_metre;
-        let pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.drawn_z() * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
+        let mut pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.drawn_z() * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
         // the model faces +Z; a heading `yaw` looks along (-sin yaw, -cos yaw), which is the model turned by yaw + pi
         let mut q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI);
         if lively {
@@ -862,6 +876,12 @@ impl Character {
             let dry = if self.limp { 0.0 } else { self.dry() };
             let (turn, tip, roll) = (turn * dry, tip * dry, roll * dry);
             q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI + turn).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
+        }
+        if self.prone > 0.0 {
+            // lying, the lean and the fall are no more: it lies as the ground does (lying.rs)
+            let (tip, roll, up) = self.lie_tip();
+            pos.y += up;
+            q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
         }
         Mat4::trs(pos, q, scale)
     }
@@ -955,6 +975,8 @@ const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the indoo
 const CAM_TURN: f32 = 2.0; // radians per second
 // Down a gun's sights (survive_sights.rs): the camera goes to the eye, and one may look farther up and down than the boom can.
 const SIGHTS_EASE: f32 = 0.18; // seconds from the boom to the eye
+const LIE_PIVOT: f32 = 23.0; // the boom's pivot over somebody lying,
+const LIE_SHORTER: f32 = 0.15; // and how much of its length is given up
 const EYE_UP: f64 = 54.0; // the eye over the feet,
 const EYE_LOW: f64 = 11.0; // and so much lower crouched
 const SIGHT_UP: f32 = 1.05; // radians one may look up
@@ -1088,7 +1110,7 @@ impl Boom {
 
     // Where the eye of somebody who looks down sights is, kept off walls as the boom's pivot is.
     pub fn eye(world: &World, ch: &Character) -> [f64; 3] {
-        let p = [ch.x, ch.y, ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64)];
+        let p = [ch.x, ch.y, ch.lowered(ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64), lying::EYE_UP)];
         if world.houses { world.stand_off(p, WALL_GAP + 0.1) } else { p }
     }
 
@@ -1189,6 +1211,12 @@ impl Boom {
         let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
         if ch.crouch > 0.0 {
             pivot_up -= 11.0 * ch.crouch;
+        }
+        if ch.prone > 0.0 {
+            // the pivot comes down with the body, and the boom is a little shorter
+            let w = ch.lain();
+            pivot_up += (LIE_PIVOT + ch.lie.head_rise as f32 - pivot_up) * w;
+            back *= 1.0 - LIE_SHORTER * w;
         }
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };

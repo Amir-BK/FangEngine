@@ -17,6 +17,7 @@ use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::invwin::{self, View, Window};
 use worldlib::survive::Survival;
+use worldlib::survive_lying;
 use worldlib::survive_sights;
 
 use crate::screen::{banner, keys, prompt, size, RED, WHITE};
@@ -365,7 +366,11 @@ impl SurvHud {
         } else if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1220 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"]);
+                let mut told = vec!["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"];
+                if s.arms {
+                    told.splice(12..12, ["Z", "lie down"]);
+                }
+                keys(gpu, l.u, alpha, &told);
             } else {
                 // a narrow window: the ones to start with, large enough to read
                 keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag", "M", "map"]);
@@ -375,6 +380,16 @@ impl SurvHud {
 
     // Dusk, night or dawn, under the clock and the objective; a note, if one was found; and under them what the radio tower's Morse says.
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if s.lie_told > 0.0 {
+            // why there was no lying down
+            let why = match s.lie_no {
+                survive_lying::NO_ROOM => "no room to lie down here",
+                survive_lying::TOO_STEEP => "too steep to lie down here",
+                survive_lying::TOO_WET => "the water is too deep to lie in",
+                _ => "not now",
+            };
+            word(gpu, l, l.w / 2, (l.h as f32 * 0.66) as i32, why, WHITE, (s.lie_told as f32).min(1.0));
+        }
         if let Some(text) = s.signal.line() {
             word(gpu, l, l.w / 2, (150.0 * l.u) as i32 + 33 * l.text, text, WHITE, 0.95);
         }
@@ -967,14 +982,15 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         gpu.hud_label(x, over, l.text, RED, 1.0, &text);
         over -= row_high(l);
     }
-    if s.sneaking {
+    let lying = s.player.lying;
+    if s.sneaking || lying {
         let level = s.foes.alert_level();
         let (label, col) = if level >= 2 {
-            ("sneaking  spotted", RED)
+            (if lying { "lying  spotted" } else { "sneaking  spotted" }, RED)
         } else if level == 1 {
-            ("sneaking  caution", Color { r: 240, g: 190, b: 70 })
+            (if lying { "lying  caution" } else { "sneaking  caution" }, Color { r: 240, g: 190, b: 70 })
         } else {
-            ("sneaking  hidden", Color { r: 120, g: 220, b: 140 })
+            (if lying { "lying  hidden" } else { "sneaking  hidden" }, Color { r: 120, g: 220, b: 140 })
         };
         gpu.hud_label(x, over, l.text, col, 0.9, label);
         over -= row_high(l);

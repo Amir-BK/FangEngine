@@ -736,7 +736,7 @@ impl Once {
         }
         self.since = 0.0;
         let sneaks = match &game.survival {
-            Some(s) => s.sneaking,
+            Some(s) => s.sneaking || s.player.lying,
             None => false,
         };
         let force = if sneaks { 0.15 } else { (0.25 + c.speed / 380.0).min(1.0) };
