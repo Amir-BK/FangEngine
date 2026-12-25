@@ -113,6 +113,8 @@ fn main() {
         if env_on("FANG_HARDCORE") {
             game.mode = survival::mode::HARDCORE;
         }
+        // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
+        game.mode = game.mode.with_voxel_build(if env_on("FANG_VOXEL_BUILD") { Some(true) } else if env_off("FANG_VOXEL_BUILD") { Some(false) } else { None });
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
@@ -201,6 +203,7 @@ fn main() {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
             game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
+            game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
         }

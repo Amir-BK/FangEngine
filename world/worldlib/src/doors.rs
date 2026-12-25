@@ -9,6 +9,7 @@ use fang::batch::{Batch, MAT_INDOOR, MAT_LIT, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3, PI};
 
+use crate::breakwall::WallHole;
 use crate::barn;
 use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
@@ -42,11 +43,24 @@ pub struct Doors {
     pub worked: bool, // doors are shut at first and can be worked; off: they all stand open for good
     pub full: f64,    // what a door bears
     pub list: Vec<DoorRecord>,
+    pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs)
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), holes: Vec::new() }
+    }
+
+    // Every house as it was made.
+    pub fn clear(&mut self) {
+        self.list.clear();
+        self.holes.clear();
+    }
+
+    // What is kept of the house of this lot goes.
+    pub fn forget(&mut self, lot_x: f64, lot_y: f64) {
+        self.list.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
     }
 
     pub fn find(&self, s: &HouseSpec, n: usize) -> Option<usize> {
@@ -350,6 +364,8 @@ impl World {
 
     // Every door as it was made (a new life). A closed house that shows an open front door is built again.
     pub fn reset_doors(&mut self) {
+        self.mend_walls();
+        self.blocks.clear();
         self.doors.list.clear();
         for i in 0..self.slots.len() {
             if self.slots[i].live && self.slots[i].ajar > 0 {
