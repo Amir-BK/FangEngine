@@ -165,7 +165,11 @@ pub struct TreeField {
     pub built_trees: u64,
     pub drawn_trees: u64, // this frame
     pub live_trees: u64,
-    live_tiles: u64,
+    live_tiles: Vec<usize>,
+    live_pos: Vec<usize>, // slot -> index in live_tiles, or usize::MAX if not live
+    last_ring: (i32, i32),
+    last_ring_at: (i32, i32, i32),
+    last_ring_ok: bool,
     build_us: u64, // this frame
     sum_us: u64,
     worst_us: u64,
@@ -343,7 +347,11 @@ impl TreeField {
             built_trees: 0,
             drawn_trees: 0,
             live_trees: 0,
-            live_tiles: 0,
+            live_tiles: Vec::new(),
+            live_pos: vec![usize::MAX; (w * w) as usize],
+            last_ring: (0, 0),
+            last_ring_at: (0, 0, 0),
+            last_ring_ok: false,
             build_us: 0,
             sum_us: 0,
             worst_us: 0,
@@ -369,7 +377,14 @@ impl TreeField {
                 self.leave(self.tiles[slot].tx, self.tiles[slot].ty);
             }
             self.live_trees -= self.tiles[slot].count as u64;
-            self.live_tiles -= 1;
+            let pos = self.live_pos[slot];
+            if let Some(last) = self.live_tiles.pop() {
+                if pos < self.live_tiles.len() {
+                    self.live_tiles[pos] = last;
+                    self.live_pos[last] = pos;
+                }
+            }
+            self.live_pos[slot] = usize::MAX;
             if self.kind == 0 && self.tiles[slot].count > 0 {
                 self.recs[slot] = Vec::new();
                 self.woods[slot] = Vec::new();
@@ -396,11 +411,12 @@ impl TreeField {
     // Kind 1: the chunks that draw the real things of the stand-ins of the live tiles within `reach` of (px, py), appended to `out` (a
     // chunk can be listed more than once).
     pub fn building_chunks(&self, px: f64, py: f64, reach: f64, out: &mut Vec<(i32, i32)>) {
-        for s in 0..self.tiles.len() {
+        for k in 0..self.live_tiles.len() {
+            let s = self.live_tiles[k];
             let t = self.tiles[s];
             let x = ((t.tx as f64) + 0.5) * TILE_GU - px;
             let y = ((t.ty as f64) + 0.5) * TILE_GU - py;
-            if !t.live || (x * x + y * y).sqrt() > reach + TILE_GU {
+            if (x * x + y * y).sqrt() > reach + TILE_GU {
                 continue;
             }
             for r in self.owners[s].iter() {
@@ -472,7 +488,8 @@ impl TreeField {
         self.frames += 1;
         let seed = game.world.seed;
         if !self.seeded || seed.sh != self.sh || seed.relief != self.relief || seed.island != self.island || seed.laid() != self.laid || game.world.organic != self.organic {
-            for s in 0..self.tiles.len() {
+            while !self.live_tiles.is_empty() {
+                let s = self.live_tiles[self.live_tiles.len() - 1];
                 self.release(gpu, s);
             }
             self.sh = seed.sh;
@@ -485,10 +502,11 @@ impl TreeField {
             self.scanned = false;
         } else if self.kind != 2 && game.world.edits_stamp != self.edits {
             // a touched tile counts as one built for no band: the next scan lists it, and it is drawn as it is until it is built
-            for s in 0..self.tiles.len() {
+            for k in 0..self.live_tiles.len() {
+                let s = self.live_tiles[k];
                 let x = (self.tiles[s].tx as f64) * TILE_GU;
                 let y = (self.tiles[s].ty as f64) * TILE_GU;
-                if self.tiles[s].live && game.world.touched(self.edits, [x, y, x + TILE_GU, y + TILE_GU]) {
+                if game.world.touched(self.edits, [x, y, x + TILE_GU, y + TILE_GU]) {
                     self.tiles[s].band = -1;
                     self.scanned = false;
                 }
@@ -499,6 +517,9 @@ impl TreeField {
         let ctx = (px / TILE_GU).floor() as i32;
         let cty = (py / TILE_GU).floor() as i32;
         let (rad, d2) = self.ring_of(game);
+        self.last_ring = (rad, d2);
+        self.last_ring_at = (game.ccx, game.ccy, game.world.radius);
+        self.last_ring_ok = true;
         if let Some(e) = edge {
             let far = self.leaf_edge(&e);
             gpu.trees_edge(far.end, far.wide, e.shift);
@@ -571,9 +592,10 @@ impl TreeField {
         // houses and roads: the tiles of which a chunk has come into the draw list, or left it, since their upload (main.rs has uploaded
         // the chunks of this frame's list before this is called, and the list does not change until the next frame)
         if self.kind != 0 {
-            for s in 0..self.tiles.len() {
+            for k in 0..self.live_tiles.len() {
+                let s = self.live_tiles[k];
                 let t = self.tiles[s];
-                if !t.live || t.count == 0 {
+                if t.count == 0 {
                     continue;
                 }
                 let drawn = drawn_chunks(game, &self.meshed, t.tx, t.ty);
@@ -607,7 +629,7 @@ impl TreeField {
                 self.name(),
                 self.window_us / self.window_frames,
                 self.window_worst,
-                self.live_tiles,
+                self.live_tiles.len(),
                 self.live_trees,
                 self.built_trees,
                 self.built_tiles,
@@ -623,9 +645,13 @@ impl TreeField {
     fn scan(&mut self, gpu: &mut Gpu, game: &Game, px: f64, py: f64, ctx: i32, cty: i32, rad: i32, d2: i32) {
         let w = self.w;
         // out of the array's window: gone
-        for s in 0..self.tiles.len() {
-            if self.tiles[s].live && ((self.tiles[s].tx - ctx).abs() > self.reach || (self.tiles[s].ty - cty).abs() > self.reach) {
+        let mut k = 0;
+        while k < self.live_tiles.len() {
+            let s = self.live_tiles[k];
+            if (self.tiles[s].tx - ctx).abs() > self.reach || (self.tiles[s].ty - cty).abs() > self.reach {
                 self.release(gpu, s);
+            } else {
+                k += 1;
             }
         }
         // the wanted tiles that are missing or built for another band
@@ -724,7 +750,8 @@ impl TreeField {
         }
         self.tiles[slot] = Tile { tx: tx, ty: ty, band: band, live: true, mesh: None, count: self.scratch.len() as u32, shown: 0, drawn: [0, 0], lo: lo, hi: hi };
         self.live_trees += self.scratch.len() as u64;
-        self.live_tiles += 1;
+        self.live_pos[slot] = self.live_tiles.len();
+        self.live_tiles.push(slot);
         if self.kind != 0 {
             let mut reaches: Vec<Reach> = Vec::new();
             if self.kind == 2 {
@@ -897,18 +924,18 @@ impl TreeField {
                 }
             }
         }
-        let single = if self.kind == 0 { 0 } else { self.tiles.len() }; // the forest has no buffer a tile
-        for s in 0..single {
-            let t = self.tiles[s];
-            if !t.live {
-                continue;
-            }
-            if let Some(m) = t.mesh {
-                let back = if self.kind == 1 { farhouses::MARGIN_GU } else { 0.0 };
-                let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
-                if gpu.draw_trees(self.kind, m, off, ring) {
-                    drawn += t.shown as u64;
-                    self.sum_draws += 1;
+        if self.kind != 0 {
+            // the forest has no buffer a tile
+            for k in 0..self.live_tiles.len() {
+                let s = self.live_tiles[k];
+                let t = self.tiles[s];
+                if let Some(m) = t.mesh {
+                    let back = if self.kind == 1 { farhouses::MARGIN_GU } else { 0.0 };
+                    let off = Vec3::new((((t.tx as f64) * TILE_GU - back - game.ox) * 0.01) as f32, 0.0, (((t.ty as f64) * TILE_GU - back - game.oy) * 0.01) as f32);
+                    if gpu.draw_trees(self.kind, m, off, ring) {
+                        drawn += t.shown as u64;
+                        self.sum_draws += 1;
+                    }
                 }
             }
         }
@@ -931,7 +958,11 @@ impl TreeField {
 
     // ring_of as one number, as tree.vert takes it.
     pub fn ring_number(&self, game: &Game) -> f32 {
-        let (rad, d2) = self.ring_of(game);
+        let (rad, d2) = if self.last_ring_ok && self.last_ring_at == (game.ccx, game.ccy, game.world.radius) {
+            self.last_ring
+        } else {
+            self.ring_of(game)
+        };
         (rad as f32) * RING_SHIFT + (d2 as f32)
     }
 
@@ -955,7 +986,7 @@ impl TreeField {
             self.name(),
             self.built_tiles,
             self.built_trees,
-            self.live_tiles,
+            self.live_tiles.len(),
             self.live_trees,
             self.sum_us / n,
             self.worst_us,
@@ -1090,16 +1121,25 @@ pub fn chunk_drawn(game: &Game, cx: i32, cy: i32) -> bool {
 // is missing, less while the streaming is behind (-1: not even the camera's own chunk).
 fn built_square(game: &Game) -> i32 {
     let rad = game.world.radius;
-    let mut miss = rad + 1;
-    for dy in -rad..(rad + 1) {
-        for dx in -rad..(rad + 1) {
-            let d = dx.abs().max(dy.abs());
-            if d < miss && !game.world.has(game.ccx + dx, game.ccy + dy) {
-                miss = d;
+    for d in 0..(rad + 1) {
+        if d == 0 {
+            if !game.world.has(game.ccx, game.ccy) {
+                return -1;
+            }
+            continue;
+        }
+        for i in -d..(d + 1) {
+            if !game.world.has(game.ccx + i, game.ccy - d) || !game.world.has(game.ccx + i, game.ccy + d) {
+                return d - 1;
+            }
+        }
+        for j in (-d + 1)..d {
+            if !game.world.has(game.ccx - d, game.ccy + j) || !game.world.has(game.ccx + d, game.ccy + j) {
+                return d - 1;
             }
         }
     }
-    miss - 1
+    rad
 }
 
 // Where the forest's real trees end (docs/design/forest.md): `end` from the camera along the ground, in renderer units, with the last ring
