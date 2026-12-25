@@ -36,7 +36,7 @@ cd "$P"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-nightly-2026-08-15}
 B=build/editcheck-rustc
 . tools/crates.sh
-if [ ! -x $B ] || [ -n "$(find fang $(for c in worldgen worldlib flightlib survival editcheck; do crate_dir $c; done) -name '*.rs' -newer $B -print -quit)" ]; then
+if [ ! -x $B ] || [ -n "$(find fang $(for c in worldgen worldlib flightlib rules_rs survival editcheck; do crate_dir $c; done) -name '*.rs' -newer $B -print -quit)" ]; then
   mkdir -p build
   EXAMPLES=editcheck bash tools/build-rustc.sh > build/edits-build.txt 2>&1 || { tail -30 build/edits-build.txt >&2; echo "build FAILED" >&2; exit 2; }
 fi

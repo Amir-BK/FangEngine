@@ -17,7 +17,8 @@ for ex in $EXAMPLES; do ! uses_world "$ex" || WORLD=1; done
 if [ $WORLD = 1 ]; then
   rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name worldgen -o build/libworldgen.rlib $(crate_dir worldgen)/src/lib.rs
   rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name flightlib -L dependency=build --extern fang=build/libfang.rlib -o build/libflightlib.rlib $(crate_dir flightlib)/src/lib.rs
-  rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name survival -L dependency=build --extern fang=build/libfang.rlib -o build/libsurvival.rlib $(crate_dir survival)/src/lib.rs
+  rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name rules_rs -o build/librules_rs.rlib $(crate_dir rules_rs)/src/lib.rs
+  rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name survival -L dependency=build --extern fang=build/libfang.rlib --extern rules_rs=build/librules_rs.rlib -o build/libsurvival.rlib $(crate_dir survival)/src/lib.rs
   rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name worldlib -L dependency=build --extern fang=build/libfang.rlib --extern worldgen=build/libworldgen.rlib --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib -o build/libworldlib.rlib $(crate_dir worldlib)/src/lib.rs
 fi
 # the examples do not depend on each other: up to JOBS at a time

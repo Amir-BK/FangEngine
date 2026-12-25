@@ -31,7 +31,8 @@ START=$(date +%s)
 root_fang=fang/src/lib.rs;                 deps_fang=""
 root_worldgen=examples/worldgen/src/lib.rs; deps_worldgen=""
 root_flightlib=examples/flightlib/src/lib.rs; deps_flightlib="fang"
-root_survival=examples/survival/src/lib.rs; deps_survival="fang"
+root_rules_rs=examples/rules_rs/src/lib.rs; deps_rules_rs=""
+root_survival=examples/survival/src/lib.rs; deps_survival="fang rules_rs"
 root_worldlib=examples/worldlib/src/lib.rs; deps_worldlib="fang worldgen flightlib survival"
 root_fangvk=fangvk/src/lib.rs;             deps_fangvk="fang"
 root_worldvk=examples/worldvk/src/main.rs; deps_worldvk="fang worldgen flightlib survival worldlib fangvk fangsound fangsynth netplay"
@@ -49,7 +50,7 @@ root_pictureslib=examples/pictureslib/src/lib.rs; deps_pictureslib="fang rattlib
 root_picturesvk=examples/picturesvk/src/main.rs; deps_picturesvk="fang fangvk fangsound rattlib rattlib_vk pictureslib"
 root_starlanelib=examples/starlanelib/src/lib.rs; deps_starlanelib="fang rattlib"
 root_starlanevk=examples/starlanevk/src/main.rs; deps_starlanevk="fang fangvk fangsound rattlib rattlib_vk starlanelib"
-ALL="fang worldgen flightlib survival worldlib fangvk"
+ALL="fang worldgen flightlib rules_rs survival worldlib fangvk"
 case $TARGET in
   worldvk) CRATES="$ALL fangsound fangsynth fangnet wire_rs netplay worldvk" ;;
   vkcheck) CRATES="fang fangvk vkcheck" ;;

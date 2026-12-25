@@ -52,7 +52,8 @@ fi
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fang -o $O/libfang.rlib fang/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldgen -o $O/libworldgen.rlib $(crate_dir worldgen)/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name flightlib --extern fang=$O/libfang.rlib -o $O/libflightlib.rlib $(crate_dir flightlib)/src/lib.rs
-rustc $F -A dead_code -D warnings --crate-type rlib --crate-name survival --extern fang=$O/libfang.rlib -o $O/libsurvival.rlib $(crate_dir survival)/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name rules_rs -o $O/librules_rs.rlib $(crate_dir rules_rs)/src/lib.rs
+rustc $F -A dead_code -D warnings --crate-type rlib --crate-name survival --extern fang=$O/libfang.rlib --extern rules_rs=$O/librules_rs.rlib -o $O/libsurvival.rlib $(crate_dir survival)/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name worldlib --extern fang=$O/libfang.rlib --extern worldgen=$O/libworldgen.rlib --extern flightlib=$O/libflightlib.rlib --extern survival=$O/libsurvival.rlib -o $O/libworldlib.rlib $(crate_dir worldlib)/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangvk --extern fang=$O/libfang.rlib -o $O/libfangvk.rlib fangvk/src/lib.rs
 rustc $F -A dead_code -D warnings --crate-type rlib --crate-name fangsound -o $O/libfangsound.rlib fangsound/src/lib.rs

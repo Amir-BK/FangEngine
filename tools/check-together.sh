@@ -18,7 +18,7 @@ server=""
 trap 'rm -rf "$T"; [ -z "$server" ] || kill $server 2>/dev/null' EXIT
 F="--edition 2021 -O -D warnings -L dependency=$T"
 E=""
-for c in fang worldgen flightlib survival worldlib wire_rs fangnet netplay; do
+for c in fang worldgen flightlib rules_rs survival worldlib wire_rs fangnet netplay; do
   case $c in fang | fangnet) src=$c ;; *) src=$(crate_dir $c) ;; esac
   rustc $F -A dead_code --crate-type rlib --crate-name $c $E -o "$T/lib$c.rlib" $src/src/lib.rs || exit 1
   E="$E --extern $c=$T/lib$c.rlib"
