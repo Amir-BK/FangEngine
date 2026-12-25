@@ -612,7 +612,7 @@ impl Survival {
     }
 
     // So many of a thing into the bag; what does not go in lies at the player's feet.
-    fn fort_give(&mut self, id: ItemId, count: u16) {
+    pub(crate) fn fort_give(&mut self, id: ItemId, count: u16) {
         if count == 0 {
             return;
         }
@@ -1082,7 +1082,10 @@ impl Survival {
 
     // How far the work at a piece is, 0 to 1, and what it is.
     pub fn fort_progress(&self) -> Option<(f64, &'static str)> {
-        let w = self.fort.work?;
+        let w = match self.fort.work {
+            Some(w) => w,
+            None => return self.camp_progress(),
+        };
         let f = match (self.fort.target, self.fort.bar) {
             (Some(f), _) if f.id == w.id => f,
             (_, Some(f)) if f.id == w.id => f,
@@ -1146,7 +1149,10 @@ impl Survival {
 
     // And B.
     pub fn fort_bar_prompt(&self) -> Option<String> {
-        let f = self.fort.bar.filter(|_f| self.fort.bar_side && self.barring.is_none() && !self.dead)?;
+        let f = match self.fort.bar.filter(|_f| self.fort.bar_side && self.barring.is_none() && !self.dead) {
+            Some(f) => f,
+            None => return self.camp_prompt(),
+        };
         if f.stage > 0 && !f.on {
             return Some("put the beam up".to_string());
         }

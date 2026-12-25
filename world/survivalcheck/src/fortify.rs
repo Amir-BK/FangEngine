@@ -57,11 +57,11 @@ fn press(g: &mut Game, key: u64) {
 
 // An opening, and where to stand before it: inside the house, or outside.
 #[derive(Clone, Copy)]
-struct Place {
+pub(crate) struct Place {
     spec: HouseSpec,
     cut: Cut,
-    z: f64,
-    inside: (f64, f64, f32),
+    pub(crate) z: f64,
+    pub(crate) inside: (f64, f64, f32),
     outside: (f64, f64, f32),
 }
 
@@ -75,7 +75,7 @@ fn place_of(spec: &HouseSpec, q: &Cut, z: f64) -> Place {
     Place { spec: *spec, cut: *q, z: z, inside: (a.0, a.1, turn(a, b)), outside: (b.0, b.1, turn(b, a)) }
 }
 
-fn openings(g: &Game, door: bool, most: usize) -> Vec<Place> {
+pub(crate) fn openings(g: &Game, door: bool, most: usize) -> Vec<Place> {
     let mut out = Vec::new();
     for slot in g.world.slots.iter() {
         for h in slot.open.iter() {

@@ -215,4 +215,41 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 - The panes: a window has no broken state, so a zombie climbs through and the glass looks as before.
 - Pieces and patches on houses that are not open yet (far off) are not drawn.
 - Sliding doors (hangars, the barn's front) and doors wider than 70 units take no beam. No sounds of their own: they use those of crafting.
-- Slices F2 to F5.
+- Slices F3 to F5.
+
+## As built: slice F2 (26 December 2026)
+
+Rules: `survival/src/camp.rs`, and the two new recipes in `craft.rs`. The crate, the barrel, what is solid, taking down and breaking: `worldlib/src/survive_camp.rs`. Saving: `keep.rs`. Check: `survivalcheck camp`.
+
+The campfire, the spikes, the workbench and the work light were there already as crafted things; they are the same ones. New are the rain barrel and the storage crate, made in the same way: planned from the list beside the bag, fed and held together with E.
+
+| Thing | Costs | Bears (a walker's blows) | Solid | Building |
+|---|---|---|---|---|
+| Rain barrel | 3 wood, 2 cloth, 1 tape | 8 | yes | 2.8 s, heard at 170, outdoors |
+| Storage crate | 3 wood, 6 nails | 14 | yes | 3.0 s, 210 |
+| Workbench (as it was) | 4 wood, 6 nails, 2 scrap | 16 | yes, new | as it was |
+| Campfire, spikes, work light (as they were) | as they were | not beaten on; spikes wear from who walks into them | no | as it was |
+
+- **Where they go.** What is made on the ground stands on the ground before the player, nearer if something is in the way, else "No room for it here". Not over another thing, not before a ladder. It used to snap onto the workbench or table beside one, and into walls.
+- **The crate.** E opens it as a window like that of a cupboard, 7 by 9 cells (the largest pack's grid; no new item). E takes all, I closes. It closes when one walks away or is struck.
+- **The barrel** fills in rain and storm, not in snow and not under a roof: a drink in 50 s of full rain, 10 at most. E drinks one: 20 water, half a bottle. The water in it is seen.
+- **Taking down.** B held for 1.8 s, where no door is in reach, heard at 160: all of the materials if more than half of its strength is left, else what breaking it leaves. A fire gives 2 pieces of wood, or 1 when it has burnt down by half, and no cloth; a lamp that has given light for a minute keeps its battery.
+  A crate has to be empty first.
+- **Zombies** go round what is solid. One that is kept from the player by it for 2 s beats on it, and one that throws itself at the player over it hits it instead. In the check a walker is through a crate in 24 s. The player's own axe and bat break them too. What was in a broken crate lies on the ground.
+- **A fire at night**, outdoors, is noticed by zombies up to 1200 units (36 m) away, once in 20 s. They come to look.
+- **Kept.** Water and what is in a crate are in `fang-base.txt`, in lines under the thing's own (`water`, `in`), and go over to the next life in the same world.
+
+**Otherwise than planned above, or than it was**
+
+- A lamp whose batteries are flat takes one battery, as its recipe does (the table says 2).
+- The noises and times of the four older things are as they were, not as in the table.
+- Up to 96 things may stand (48 before). At that number nothing more is planned; it used to take the oldest one away without a word.
+- Nobody works or opens things through a wall any more.
+- Recipes keep their numbers, which are in kept bases, so the two new ones are 13 and 14, after the suppressor.
+
+**Not there**
+
+- Bottles cannot be filled at the barrel: an empty bottle would be a new item.
+- Bullets and sight go through crates and barrels. Cars and other vehicles stop at them and do not break them.
+- The way-finding of zombies in houses does not know them; they are found by walking into them.
+- Shared worlds (F5).

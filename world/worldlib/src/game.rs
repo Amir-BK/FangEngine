@@ -590,10 +590,11 @@ impl Game {
                     let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
                 }
             }
-            // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it)
+            // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it), with what is in it
             if old.fort.born == Some(self.world.wiped) {
                 for p in old.craft.props.iter() {
-                    s.craft.put_prop(*p);
+                    let id = s.craft.put_prop(*p);
+                    s.camp.carry(&old.camp, p, id);
                 }
                 for b in old.craft.blueprints.iter() {
                     s.craft.put_blueprint(*b);
@@ -2255,6 +2256,7 @@ impl Game {
                 Some(k) => k.senses(),
                 None => (1.0, 1.0),
             };
+            s.rain = self.skies.as_ref().map_or(0.0, |k| k.rain);
             s.wind = match &self.skies {
                 Some(k) => survive_rounds::wind_of(k.wind.dir, k.blow),
                 None => [0.0, 0.0],

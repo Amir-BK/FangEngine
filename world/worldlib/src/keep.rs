@@ -12,15 +12,18 @@
 //   fort LOTX LOTY KIND FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LOW STAGE HP WHOLE PLANNED FED FED FED PROGRESS ON X Y Z
 //   piece LOTX LOTY KIND FLOOR X Y LEFT
 //   prop KIND X Y Z YAW AGE HP ON                           a crafted thing (survive_craft.rs),
+//   water DRINKS                                            what is in the barrel of the `prop` line before it,
 //   plan RECIPE X Y Z YAW FED FED FED PROGRESS              and a blueprint of one
 //   felled KIND X Y R
 //   lies COUNT X Y Z NAME
-//   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, and its cell there
+//   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, or the crate of the
+//                                                           `prop` line, and its cell there
 
 use std::str::SplitWhitespace;
 
 use survival::bag::{self, Entry, Stack, INSIDE};
 use survival::building;
+use survival::camp;
 use survival::craft;
 use survival::item;
 use survival::structure;
@@ -31,6 +34,7 @@ use crate::breakwall::WallHole;
 use crate::doors::DoorRecord;
 use crate::game::Game;
 use crate::housewalk::Cut;
+use crate::survive_camp::{self, Store};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
 use crate::survive_loot::Ground;
@@ -117,8 +121,8 @@ fn fort_of(w: &mut SplitWhitespace) -> Option<Fort> {
 }
 
 fn prop_of(w: &mut SplitWhitespace) -> Option<CraftProp> {
-    let p = CraftProp { id: 0, kind: whole(w, craft::PROP_WORKBENCH as f64)? as u8, x: number(w)?, y: number(w)?, z: number(w)?, yaw: number(w)? as f32, age: number(w)?, hp: number(w)?, on: flag(w)? };
-    if p.age >= 0.0 && p.hp > 0.0 { Some(p) } else { None }
+    let p = CraftProp { id: 0, kind: whole(w, (craft::PROPS - 1) as f64)? as u8, x: number(w)?, y: number(w)?, z: number(w)?, yaw: number(w)? as f32, age: number(w)?, hp: number(w)?, on: flag(w)? };
+    if p.age >= 0.0 && p.hp > 0.0 && p.hp <= camp::bears(p.kind) { Some(p) } else { None }
 }
 
 fn plan_of(w: &mut SplitWhitespace) -> Option<Blueprint> {
@@ -310,6 +314,16 @@ impl Game {
             for p in v.craft.props.iter() {
                 // (its age in steps, or the file would be written again and again for a fire that burns)
                 s.push_str(&format!("prop {} {} {} {} {} {} {} {}\n", p.kind, p.x, p.y, p.z, p.yaw, (p.age / AGES).floor() * AGES, p.hp, bit(p.on)));
+                if let Some(k) = v.camp.store_of(p.id) {
+                    // (in quarters, for the same reason)
+                    let water = (v.camp.stores[k].water * 4.0).floor() * 0.25;
+                    if water > 0.0 {
+                        s.push_str(&format!("water {}\n", water));
+                    }
+                    for e in v.camp.stores[k].g.cargo.iter() {
+                        s.push_str(&format!("in {} {} {} {} {}\n", e.count, e.x, e.y, bit(e.turned), item::def(e.item).name));
+                    }
+                }
             }
             for b in v.craft.blueprints.iter() {
                 s.push_str(&format!("plan {} {} {} {} {} {} {} {} {}\n", b.recipe, b.x, b.y, b.z, b.yaw, b.filled[0], b.filled[1], b.filled[2], b.progress));
@@ -338,10 +352,11 @@ impl Game {
         let mut felled: Vec<edits::Removal> = Vec::new();
         let mut lying: Vec<Ground> = Vec::new();
         let mut forts: Vec<Fort> = Vec::new();
-        let mut props: Vec<CraftProp> = Vec::new();
+        let mut props: Vec<(CraftProp, Store)> = Vec::new();
         let mut plans: Vec<Blueprint> = Vec::new();
         let mut here = false;
-        let mut open = false; // the last `lies` line made sense: what is in it may follow
+        // what the last line was that something may be in, if it made sense
+        let (mut open, mut stands) = (false, false);
         for line in text.lines() {
             if let Some(mark) = line.strip_prefix("world ") {
                 here = mark.trim() == self.mark();
@@ -351,13 +366,30 @@ impl Game {
                 continue;
             }
             let mut w = line.split_whitespace();
-            match w.next().unwrap_or("") {
+            let word = w.next().unwrap_or("");
+            if word != "in" && word != "water" {
+                open = false;
+                stands = false;
+            }
+            match word {
                 "block" => blocks.extend(block_of(&mut w)),
                 "door" => doors.extend(door_of(&mut w)),
                 "wall" => walls.extend(wall_of(&mut w)),
                 "piece" => pieces.extend(piece_of(&mut w)),
                 "fort" => forts.extend(fort_of(&mut w)),
-                "prop" => props.extend(prop_of(&mut w)),
+                "prop" => {
+                    if let Some(p) = prop_of(&mut w) {
+                        props.push((p, survive_camp::store_for(&p)));
+                        stands = true;
+                    }
+                }
+                "water" => {
+                    if let (true, Some(q), Some(n)) = (stands, props.last_mut(), number(&mut w)) {
+                        if q.0.kind == craft::PROP_BARREL {
+                            q.1.water = n.max(0.0).min(camp::BARREL_HOLDS);
+                        }
+                    }
+                }
                 "plan" => plans.extend(plan_of(&mut w)),
                 "felled" => felled.extend(felled_of(&mut w)),
                 "lies" => {
@@ -366,8 +398,14 @@ impl Game {
                     lying.extend(g);
                 }
                 "in" => {
-                    if let (true, Some(g), Some(e)) = (open, lying.last_mut(), packed_of(&mut w)) {
+                    let e = packed_of(&mut w);
+                    if let (true, Some(g), Some(e)) = (open, lying.last_mut(), e) {
                         pack_in(g, e);
+                    }
+                    if let (true, Some(q), Some(e)) = (stands, props.last_mut(), e) {
+                        if q.0.kind == craft::PROP_CRATE {
+                            pack_in(&mut q.1.g, e);
+                        }
                     }
                 }
                 _ => {}
@@ -385,8 +423,9 @@ impl Game {
             for g in lying {
                 let _ = v.loot.lay(g.x, g.y, g.z, g.stack, g.cargo);
             }
-            for p in props {
-                v.craft.put_prop(p);
+            for (p, store) in props {
+                let id = v.craft.put_prop(p);
+                v.camp.put(id, store);
             }
             for b in plans {
                 v.craft.put_blueprint(b);

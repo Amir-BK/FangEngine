@@ -9,7 +9,8 @@ use fang::batch::{Batch, MAT_LIT, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
 use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LYING, PLACES};
-use survival::craft::{self, Output, MAX_PARTS, PROP_CAMPFIRE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT, SURFACE_BENCH, SURFACE_GROUND, SURFACE_TABLE};
+use survival::camp;
+use survival::craft::{self, Output, MAX_PARTS, PROP_BARREL, PROP_CAMPFIRE, PROP_CRATE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT, SURFACE_BENCH, SURFACE_GROUND, SURFACE_TABLE};
 use survival::item::{self, ItemId};
 use worldgen::civic;
 use worldgen::furnish::{COFFEE_TABLE, COUNTER, DESK, REMOVED, TABLE};
@@ -126,13 +127,16 @@ impl Craft {
     }
 
     // Something that was made, or begun, before this life: it gets a number of this one (keep.rs, Game::new_life).
-    pub fn put_prop(&mut self, p: CraftProp) {
-        if self.props.len() < craft::MAX_PROPS {
-            let mut p = p;
-            p.id = self.next_id;
-            self.next_id += 1;
-            self.props.push(p);
+    // Answers the number; 0: there are too many.
+    pub fn put_prop(&mut self, p: CraftProp) -> u32 {
+        if self.props.len() >= craft::MAX_PROPS {
+            return 0;
         }
+        let mut p = p;
+        p.id = self.next_id;
+        self.next_id += 1;
+        self.props.push(p);
+        p.id
     }
 
     pub fn put_blueprint(&mut self, b: Blueprint) {
@@ -288,7 +292,7 @@ impl Survival {
 
     // Places a zero-cost translucent blueprint on the best nearby surface.
     pub fn craft_place(&mut self, world: &World, recipe_id: u8) -> Result<u32, &'static str> {
-        if (recipe_id as usize) >= craft::count(self.arms) {
+        if !craft::is_there(recipe_id, self.arms) {
             return Err("unknown recipe");
         }
         if !self.craft_unlocked(recipe_id) {
@@ -296,16 +300,22 @@ impl Survival {
             return Err("Recipe not known");
         }
         let r = craft::def(recipe_id);
-        let (have, at, yaw) = self.craft_spot(world);
+        let (have, mut at, yaw) = self.craft_spot(world);
         self.craft.surface = have;
         if !craft::surface_ok(have, r.surface) {
             let msg = if r.surface == SURFACE_BENCH { "Needs a workbench" } else { "Needs a table or bench" };
             self.craft.say(msg);
             return Err(msg);
         }
-        if r.outdoor_only && world.indoors(at[0], at[1], at[2] + 30.0) {
-            self.craft.say("Must be placed outdoors");
-            return Err("Must be placed outdoors");
+        // what is to stand somewhere by itself stands on the ground, not on the bench beside it, and where there is room
+        if let (Output::Prop(kind), SURFACE_GROUND) = (r.out, r.surface) {
+            at = match self.camp_spot(world, kind, r.outdoor_only) {
+                Ok(p) => p,
+                Err(msg) => {
+                    self.craft.say(msg);
+                    return Err(msg);
+                }
+            };
         }
         if self.craft.blueprints.len() >= craft::MAX_BLUEPRINTS {
             self.craft.say("Too many blueprints");
@@ -533,8 +543,14 @@ impl Survival {
             Some(i) => i,
             None => return,
         };
+        let r = craft::def(self.craft.blueprints[bi].recipe);
+        if self.craft.props.len() >= craft::MAX_PROPS {
+            if let Output::Prop(_) = r.out {
+                self.craft.say(crate::survive_camp::FULL);
+                return;
+            }
+        }
         let bp = self.craft.blueprints.remove(bi);
-        let r = craft::def(bp.recipe);
         if self.craft.active == Some(bp_id) {
             self.craft.active = None;
         }
@@ -550,16 +566,9 @@ impl Survival {
                 }
             }
             Output::Prop(kind) => {
-                if self.craft.props.len() >= craft::MAX_PROPS {
-                    if let Some(pos) = self.craft.props.iter().position(|p| p.kind != PROP_WORKBENCH) {
-                        self.craft.props.remove(pos);
-                    } else {
-                        self.craft.props.remove(0);
-                    }
-                }
                 let pid = self.craft.next_id;
                 self.craft.next_id += 1;
-                let hp = if kind == PROP_SPIKES { craft::SPIKE_HP } else { 10.0 };
+                let hp = camp::bears(kind);
                 self.craft.props.push(CraftProp {
                     id: pid,
                     kind: kind,
@@ -676,25 +685,7 @@ impl Survival {
         }
         self.craft.target = best_bp.map(|b| b.1);
 
-        let mut best_prop: Option<(f64, u32)> = None;
-        for p in self.craft.props.iter() {
-            if p.kind != PROP_CAMPFIRE && p.kind != PROP_WORK_LIGHT {
-                continue;
-            }
-            let d = flat_dist(px, py, p.x, p.y);
-            if d > craft::REACH || (p.z - pz).abs() > 50.0 {
-                continue;
-            }
-            let dot = if d > 1.0 { ((p.x - px) * fx + (p.y - py) * fy) / d } else { 1.0 };
-            if dot < 0.3 && d > 36.0 {
-                continue;
-            }
-            let score = d - dot * 20.0;
-            if best_prop.map_or(true, |b| score < b.0) {
-                best_prop = Some((score, p.id));
-            }
-        }
-        self.craft.target_prop = best_prop.map(|b| b.1);
+        self.craft.target_prop = if self.camp.aside { None } else { self.camp_near(world, true) };
 
         // Advance active assembly (pauses cleanly when released, struck, or moved out of reach).
         let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != px || e.y != py));
@@ -724,7 +715,11 @@ impl Survival {
                     self.foes.noise(bp.x, bp.y, bp.z, r.noise);
                     self.event(EventKind::CraftTick, bp.x, bp.y, bp.z, bp.recipe as f64);
                 }
-                if next_p >= r.seconds - 1.0e-9 {
+                if next_p >= r.seconds - 1.0e-9 && self.camp_crowded(&bp) {
+                    self.craft.assembling = None;
+                    self.craft.by_key = false;
+                    self.fort_say("Somebody is in the way");
+                } else if next_p >= r.seconds - 1.0e-9 {
                     self.craft_finish_now(aid);
                 }
             }
@@ -845,7 +840,20 @@ impl Survival {
         if let Some(pid) = self.craft.target_prop {
             if let Some(pos) = self.craft.props.iter().position(|p| p.id == pid) {
                 let mut p = self.craft.props[pos];
+                if p.kind == PROP_CRATE || p.kind == PROP_BARREL {
+                    self.camp_use(p);
+                    return true;
+                }
                 if p.kind == PROP_WORK_LIGHT {
+                    if p.age >= craft::LIGHT_SECONDS {
+                        // (its batteries are flat)
+                        if self.bag.spend(item::BATTERIES, 1) == 0 {
+                            self.fort_say("It needs batteries");
+                            return true;
+                        }
+                        p.age = 0.0;
+                        p.on = false;
+                    }
                     p.on = !p.on;
                     self.craft.props[pos] = p;
                     return true;
@@ -892,6 +900,12 @@ impl Survival {
         }
         if let Some(pid) = self.craft.target_prop {
             let p = self.craft.prop(pid)?;
+            if p.kind == PROP_CRATE || p.kind == PROP_BARREL {
+                return Some(self.camp_words(p));
+            }
+            if p.kind == PROP_WORK_LIGHT && p.age >= craft::LIGHT_SECONDS {
+                return Some("Put in new batteries".to_string());
+            }
             if p.kind == PROP_WORK_LIGHT {
                 return Some(if p.on { "Turn off work light".to_string() } else { "Turn on work light".to_string() });
             }
@@ -908,7 +922,7 @@ impl Survival {
         if trimmed.is_empty() || trimmed == "list" {
             let mut out = String::from("craft:");
             for i in 0..craft::count(self.arms) {
-                let r = craft::def(i as u8);
+                let r = craft::def(craft::nth(i, self.arms));
                 out.push_str(&format!(" {} ({})", r.key, craft::surface_name(r.surface)));
             }
             return out;
@@ -1086,9 +1100,11 @@ pub fn draw_craft_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f
             }
             out.mat = MAT_PLAIN;
         }
+        PROP_BARREL | PROP_CRATE => crate::survive_camp::draw_prop(out, kind, x, y, z, yaw),
         PROP_SPIKES => {
             out.mat = MAT_WOOD;
-            slab(out, x, y, z + 4.0, yaw, 0.0, 44.0, 5.0, 5.0, dark_wood);
+            // (slab turns the other way than a gaze does)
+            slab(out, x, y, z + 4.0, -yaw, 0.0, 44.0, 5.0, 5.0, dark_wood);
             for k in 0..5 {
                 let off = -16.0 + (k as f64) * 8.0;
                 let rx = cos(yaw) as f64;
@@ -1105,19 +1121,20 @@ pub fn draw_craft_prop(out: &mut Batch, kind: u8, x: f64, y: f64, z: f64, yaw: f
         _ => {
             // PROP_WORKBENCH
             out.mat = MAT_WOOD;
-            slab(out, x, y, z + 22.0, yaw, 0.0, 54.0, 26.0, 4.0, wood);
-            slab(out, x, y, z + 6.0, yaw, 0.0, 48.0, 20.0, 2.2, dark_wood);
+            let turn = -yaw; // (slab turns the other way than a gaze does)
+            slab(out, x, y, z + 22.0, turn, 0.0, 54.0, 26.0, 4.0, wood);
+            slab(out, x, y, z + 6.0, turn, 0.0, 48.0, 20.0, 2.2, dark_wood);
             let fx = -(sin(yaw) as f64);
             let fy = -(cos(yaw) as f64);
             let rx = cos(yaw) as f64;
             let ry = -(sin(yaw) as f64);
             for sx in [-22.0f64, 22.0] {
                 for sy in [-10.0f64, 10.0] {
-                    slab(out, x + rx * sx + fx * sy, y + ry * sx + fy * sy, z, yaw, 0.0, 4.0, 4.0, 22.0, dark_wood);
+                    slab(out, x + rx * sx + fx * sy, y + ry * sx + fy * sy, z, turn, 0.0, 4.0, 4.0, 22.0, dark_wood);
                 }
             }
             out.mat = MAT_PLAIN;
-            slab(out, x + rx * 20.0, y + ry * 20.0, z + 26.0, yaw, 0.0, 7.0, 6.0, 4.5, steel); // vise
+            slab(out, x + rx * 20.0, y + ry * 20.0, z + 26.0, turn, 0.0, 7.0, 6.0, 4.5, steel); // vise
         }
     }
 }

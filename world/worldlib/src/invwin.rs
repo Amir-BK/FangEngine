@@ -76,6 +76,7 @@ pub struct Near<'a> {
 #[derive(Clone, Copy)]
 pub struct Opened<'a> {
     pub id: u32,
+    pub title: Option<&'static str>, // another name than the garment's: a crate has the grid of a pack
     pub item: ItemId,
     pub cargo: &'a [Entry],
 }
@@ -449,7 +450,7 @@ impl Layout {
                 let (ew, eh) = bag::shape(e.item, e.turned);
                 used += ew as u32 * eh as u32;
             }
-            heads.push(Head { at: Rect::new(left.x, y, cols.max(5) as i32 * c, title), words: item::def(o.item).name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
+            heads.push(Head { at: Rect::new(left.x, y, cols.max(5) as i32 * c, title), words: o.title.unwrap_or(item::def(o.item).name).to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
             y += title;
             panes.push(Pane { place: LYING, of: o.item, cols: cols, rows: rows, at: Rect::new(left.x, y, cols as i32 * c, rows as i32 * c), column: LEFT });
             y += rows as i32 * c;

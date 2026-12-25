@@ -34,6 +34,7 @@ use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
+use crate::survive_camp::Camp;
 use crate::survive_fortify::Fortify;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
@@ -350,6 +351,8 @@ pub struct Survival {
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
+    pub camp: Camp, // what was crafted to stand in the world: what is in it, and what is done at it
+    pub rain: f64, // how hard it rains, 0 to 1 (skies.rs); 0 without weather
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -470,6 +473,8 @@ impl Survival {
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
+            camp: Camp::new(),
+            rain: 0.0,
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -748,6 +753,7 @@ impl Survival {
         self.knock_doors(world);
         self.thump_blocks(world);
         self.bash_forts(world);
+        self.thump_camp(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
@@ -783,8 +789,9 @@ impl Survival {
                 self.player.on_foot = false;
             }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
+            self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world);
+            let bar = bar && !self.fort_bar_key(world) && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
@@ -1174,6 +1181,7 @@ impl Survival {
         self.fire_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
+        self.camp_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------

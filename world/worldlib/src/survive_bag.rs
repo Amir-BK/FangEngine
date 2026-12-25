@@ -206,8 +206,11 @@ impl Survival {
         }
     }
 
-    // The garment that is open where it lies.
+    // The garment that is open where it lies, or the crate.
     pub fn lying(&self) -> Option<&Ground> {
+        if let Some(k) = self.crate_open() {
+            return Some(&self.camp.stores[k].g);
+        }
         match self.opened_at() {
             Some(i) => Some(&self.loot.ground[i]),
             None => None,
@@ -414,7 +417,8 @@ impl Survival {
 
     // What the inventory window shows (invwin.rs). `outfit`: the figure's.
     pub fn window_view(&self, outfit: Outfit) -> View<'_> {
-        let opened = self.lying().map(|g| Opened { id: g.id, item: g.stack.item, cargo: &g.cargo });
+        let title = self.crate_open().map(|_k| "Storage crate");
+        let opened = self.lying().map(|g| Opened { id: g.id, title: title, item: g.stack.item, cargo: &g.cargo });
         let found = match &self.loot.container {
             Some(c) => Some(Found { title: c.title, items: &c.items }),
             None => None,
@@ -639,13 +643,13 @@ impl Survival {
 
     // The opened garment and its things as an inventory of their own: it in the hands, they in place INSIDE.
     pub(crate) fn lying_list(&self) -> Option<Vec<Entry>> {
-        let i = self.opened_at()?;
-        ground_list(&self.loot.ground[i])
+        ground_list(self.lying()?)
     }
 
     // What is in it from now on: what `part` gives behind the garment.
     pub(crate) fn set_lying(&mut self, list: &[Entry]) {
-        if let Some(i) = self.opened_at() {
+        let store = self.crate_open();
+        if store.is_some() || self.opened_at().is_some() {
             let mut with: Vec<Entry> = Vec::new();
             for k in 0..list.len() {
                 with.push(list[k]);
@@ -656,7 +660,11 @@ impl Survival {
                 for k in 1..parted.len() {
                     cargo.push(parted[k]);
                 }
-                self.loot.ground[i].cargo = cargo;
+                if let Some(k) = store {
+                    self.camp.stores[k].g.cargo = cargo;
+                } else if let Some(i) = self.opened_at() {
+                    self.loot.ground[i].cargo = cargo;
+                }
             }
         }
     }
