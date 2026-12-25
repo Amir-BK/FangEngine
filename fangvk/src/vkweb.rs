@@ -225,6 +225,7 @@ fn format_features(format: u32) -> u32 {
     let moved = FORMAT_FEATURE_SAMPLED_IMAGE_BIT | FORMAT_FEATURE_TRANSFER_SRC_BIT | FORMAT_FEATURE_TRANSFER_DST_BIT;
     let linear = FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     match format {
+        FORMAT_R8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
         FORMAT_R8G8B8A8_UNORM | FORMAT_B8G8R8A8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_BLIT_SRC_BIT | FORMAT_FEATURE_BLIT_DST_BIT,
         // (no R16_UNORM: where WebGPU has it at all, it cannot be filtered)
         FORMAT_R32_SFLOAT => moved | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | if c[0] != 0 { linear } else { 0 },
