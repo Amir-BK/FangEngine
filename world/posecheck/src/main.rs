@@ -3,6 +3,9 @@
 //   posecheck sheet WEAPON [WHAT]   a picture (FANG v2 frames, bridge/snapshot.mjs): the figure from behind, a front quarter, its right and
 //                                   above. WEAPON: bat hatchet knife fists pistol shotgun rifle. WHAT: blow (default), blow2 (the second
 //                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak)
+//   posecheck sheet looks           the states of dress, rich figure and clay: columns a T-shirt; no top and no trousers; a vest over
+//                                   nothing, a T-shirt, a hoodie, a jacket, a jacket with a hiking pack; a vest over a jacket, running.
+//                                   Rows: front, back, a run from the side and behind (rich), with a pack; front and back (clay)
 //   FANG_KEYS=FILE                  a blow's keys from a file in place of strikes.rs's (18 numbers a line, as there; # a comment); the last one is held ready
 
 use fang::batch::Batch;
@@ -10,8 +13,10 @@ use fang::color::Color;
 use fang::host::Host;
 use fang::math::{Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
+use fang::skin::SoftMesh;
 use survival::weapon;
 use worldlib::character::Character;
+use worldlib::people::{self, Outfit};
 use worldlib::rig;
 use worldlib::rigdata;
 use worldlib::strikes;
@@ -480,6 +485,101 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
     }
 }
 
+// ---- the states of dress ------------------------------------------------------------------------------------------------------
+
+fn dressed(column: usize) -> Outfit {
+    let mut o = Outfit::default();
+    o.pack = people::PACK_NONE;
+    o.top = [people::TOP_TEE, people::TOP_NONE, people::TOP_NONE, people::TOP_TEE, people::TOP_HOODIE, people::TOP_JACKET, people::TOP_JACKET, people::TOP_JACKET][column];
+    o.top_color = [0, 0, 0, 6, 7, 3, 1, 3][column];
+    if column == 1 {
+        o.pants = people::PANTS_NONE;
+    }
+    if column >= 2 {
+        o.vest = people::VEST_ON;
+    }
+    if column == 6 {
+        o.pack = people::PACK_HIKING;
+    }
+    o
+}
+
+// The dressed figure's triangles posed and placed, each in the colour of its first corner (the software renderer draws no SoftMesh).
+fn posed(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4) -> Batch {
+    let mut at = Vec::new();
+    for v in mesh.verts.iter() {
+        let p = bones[v.bone[0] as usize].transform_point(v.at[0]);
+        let q = bones[v.bone[1] as usize].transform_point(v.at[1]);
+        at.push(model.transform_point(p + (q - p) * v.weight));
+    }
+    let mut b = Batch::new();
+    for t in 0..mesh.indices.len() / 3 {
+        let i = [mesh.indices[t * 3] as usize, mesh.indices[t * 3 + 1] as usize, mesh.indices[t * 3 + 2] as usize];
+        let c = mesh.verts[i[0]].color;
+        b.add_tri_pts(at[i[0]], at[i[1]], at[i[2]], Color::rgb(c[0], c[1], c[2]));
+    }
+    b.finish();
+    b
+}
+
+fn looks() {
+    const COLUMNS: usize = 8;
+    const ROWS: usize = 6;
+    let (wide_px, high_px) = (1600, 2100);
+    let mut r = Renderer::new(wide_px, high_px);
+    r.light_dir = Vec3::new(-0.35, 0.6, 0.7);
+    r.ambient = 0.5;
+    r.fog_color = Color::rgb(186, 200, 214);
+    r.fog_start = 900.0;
+    r.fog_end = 1000.0;
+    let pitch = 6.0f32 * PI / 180.0;
+    r.camera.fov_y = 20.0 * PI / 180.0;
+    r.camera.near = 0.2;
+    r.camera.far = 900.0;
+    r.camera.orientation = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), -pitch);
+    let dist = 14.0f32;
+    r.camera.position = Vec3::new(0.0, fang::math::sin(pitch), fang::math::cos(pitch)) * dist;
+    let up = Vec3::new(0.0, fang::math::cos(pitch), -fang::math::sin(pitch));
+    let tall = 2.0 * dist * fang::math::tan(r.camera.fov_y * 0.5);
+    let wide = tall * wide_px as f32 / high_px as f32;
+    let scale = tall / ROWS as f32 / 0.74;
+    let mut host = Host::new(wide_px, high_px);
+    while host.poll().is_some() {
+        r.begin_frame(Color::rgb(186, 200, 214));
+        for row in 0..ROWS {
+            let rich = row < 4;
+            let running = row == 2 || row == 3;
+            for c in 0..COLUMNS {
+                let mut f = Figure::new(Vec::new());
+                f.ch.set_rich(rich);
+                // the two rows of a run: eight moments of one figure
+                let o = if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
+                f.ch.set_outfit(o);
+                let mut d = STANDING;
+                if running || c == 7 {
+                    d.pace = 2;
+                }
+                let steps = 70 + if running { c * 5 } else { 0 };
+                for _i in 0..steps {
+                    f.step(weapon::FISTS, &d);
+                }
+                let front = row == 0 || row == 4;
+                let turn = if running { if c % 2 == 0 { PI * 0.5 + 0.3 } else { PI - 0.6 } } else if front { -0.12 } else { PI - 0.12 };
+                let place = Vec3::new((c as f32 + 0.5) / COLUMNS as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.93) / ROWS as f32));
+                let m = Mat4::translation(place).mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale * 0.01 * f.ch.units_per_metre()));
+                match f.ch.dressed() {
+                    Some(soft) => {
+                        let b = posed(soft, f.ch.bones(), &m);
+                        r.draw_batch(&b, Vec3::ZERO);
+                    }
+                    None => r.draw_skinned(f.ch.mesh(), f.ch.bones(), &m),
+                }
+            }
+        }
+        host.present(&r.fb);
+    }
+}
+
 fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
     let mut out = Vec::new();
     let path = match std::env::var("FANG_KEYS") {
@@ -508,6 +608,10 @@ fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 2 && args[1] == "sheet" && args[2] == "looks" {
+        looks();
+        return;
+    }
     if args.len() > 2 && args[1] == "sheet" {
         for w in 0..NAMES.len() {
             if NAMES[w] == args[2] {

@@ -99,3 +99,10 @@ Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dr
 ## Later
 
 Clothes that soften blows, wear and repair, wet and cold, weight, boots and gloves (no meshes yet), magazines as things, attachments, and quick slots on a vest. An entry then gets a field more, and the save a format more.
+
+## As built: looks
+
+`Outfit` has a ninth byte, `vest` (0 or 1), and `TOP_NONE` (a plain undershirt, bare arms) and `PANTS_NONE` (shorts to the knee) at the end of their lists; 8 bytes are still read, as no vest. The launcher, `random` and `step_field` offer neither (`TOP_CHOICES`,
+`PANTS_CHOICES`), and a settings file is folded into those as before; the console takes `outfit top none`, `outfit pants none` and `outfit vest on`. On the rich figure the vest is painted on the trunk's own faces, not a second surface, so nothing can
+flicker or come through and a pack's straps lie over it; under it the top shows at the sleeves, neck, hood and waist, and the hoodie's pocket and the front's buttons are left out. The clay figure has a shell round the trunk instead. `TOP_VEST` is
+still the top it was, and a worn vest over it is painted as over any other. An outfit without the new states gives the mesh it gave before (compared for all 480 combinations of top, trousers, pack and hat). Pictures: `bash tools/pose-sheet.sh looks`.
