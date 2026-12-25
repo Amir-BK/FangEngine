@@ -1,9 +1,9 @@
-from RattleGenerated.Prelude use List, [], ℕ, length, ◌∷◌, ◌++◌, ◌≤◌, ◌<◌, ◌^◌, ⊤
+from RattleGenerated.Prelude use List, [], ℕ, length, ◌∷◌, ◌++◌, ◌≤◌, ◌<◌, ◌^◌, ◌+◌, ◌*◌, ⊤
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, tell-Other as Other, tell-Piece as Piece, tell-Tell as Tell
+from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, tell-Other as Other, tell-Piece as Piece, tell-Tell as Tell, tell-Zombie as Zombie
 from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move, Drop as AskDrop, Pick, Open
 from Rattle.wire.types.tell-Tell use
-    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies, Cargo
+    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies, Cargo, Herd, Moved
 
 abbrev pub text_bytes : List ℕ → List ℕ
 text_bytes t = length t ∷ t
@@ -139,6 +139,25 @@ lies_bytes id item count x y z =
 abbrev pub cargo_bytes : ℕ → ℕ → List Piece → List ℕ
 cargo_bytes id there pieces = little_endian 4 id ++ there ∷ length pieces ∷ each_bytes piece_bytes pieces
 
+abbrev pub zombie_bytes : Zombie → List ℕ
+zombie_bytes o =
+  little_endian 4 o.id ++ little_endian 2 o.x ++ little_endian 2 o.y ++ little_endian 2 o.z ++ o.turn ∷ o.kind ∷ o.state ∷ []
+
+abbrev pub zombie_fits : Zombie → Type 0
+zombie_fits o = (o.id < 2 ^ 32) × (o.x < 2 ^ 16) × (o.y < 2 ^ 16) × (o.z < 2 ^ 16)
+
+abbrev pub herd_bytes : ℕ → ℕ → ℕ → List Zombie → List ℕ
+herd_bytes step area_x area_y list =
+  little_endian 4 step ++ little_endian 2 area_x ++ little_endian 2 area_y ++ little_endian 2 (length list) ++ each_bytes zombie_bytes list
+
+-- A place in 16 bits (near.rt), in 256ths of a game unit: where part p of what is told round chunk a begins, moved by 6241892352 so that it is never below 0.
+abbrev pub begins : ℕ → ℕ → ℕ
+begins p a = a * 256000 + p * 32
+
+-- Is the place within the seven chunks that are told of round chunk a?
+abbrev pub round : ℕ → ℕ → Type 0
+round at a = (a * 256000 ≤ at + 6241892352) × (at + 6241892352 < a * 256000 + 1792000)
+
 abbrev pub tell_bytes : Tell → List ℕ
 tell_bytes (Welcome who step key seed island options) = 1 ∷ welcome_bytes who step key seed island options
 tell_bytes (No why) = 2 ∷ why ∷ []
@@ -154,6 +173,8 @@ tell_bytes (TellMark lot_x lot_y id count) = 11 ∷ marked_bytes lot_x lot_y id 
 tell_bytes (Bag pieces) = 12 ∷ length pieces ∷ each_bytes piece_bytes pieces
 tell_bytes (Lies id item count x y z) = 13 ∷ lies_bytes id item count x y z
 tell_bytes (Cargo id there pieces) = 14 ∷ cargo_bytes id there pieces
+tell_bytes (Herd step area_x area_y list) = 15 ∷ herd_bytes step area_x area_y list
+tell_bytes (Moved why) = 16 ∷ why ∷ []
 
 abbrev pub tell_fits : Tell → Type 0
 tell_fits (Welcome who step key seed island options) =
@@ -173,6 +194,9 @@ tell_fits (TellMark lot_x lot_y id count) = (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64)
 tell_fits (Bag pieces) = (length pieces ≤ 250) × all_of piece_fits pieces
 tell_fits (Lies id _ count x y z) = (id < 2 ^ 32) × (count < 2 ^ 16) × (x < 2 ^ 32) × (y < 2 ^ 32) × (z < 2 ^ 32)
 tell_fits (Cargo id _ pieces) = (id < 2 ^ 32) × (length pieces ≤ 250) × all_of piece_fits pieces
+tell_fits (Herd step area_x area_y list) =
+  (step < 2 ^ 32) × (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (length list ≤ 512) × all_of zombie_fits list
+tell_fits (Moved _) = ⊤
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
 abbrev pub ask_short : Ask → Type 0
@@ -204,3 +228,5 @@ tell_short (TellMark _ _ _ _) = ⊤
 tell_short (Bag pieces) = length pieces ≤ 250
 tell_short (Lies _ _ _ _ _ _) = ⊤
 tell_short (Cargo _ _ pieces) = length pieces ≤ 250
+tell_short (Herd _ _ _ list) = length list ≤ 512
+tell_short (Moved _) = ⊤

@@ -13,6 +13,8 @@ pub const TITLE_MOST: u8 = 32;
 pub const OTHERS_MOST: usize = 63;
 /// The most marks one house has.
 pub const MARKS_MOST: u16 = 1024;
+/// How many zombies one message has at most.
+pub const ZOMBIES_MOST: u16 = 512;
 /// The most entries of a list in one message: what somebody wears and carries, or what is in a garment that lies on the ground.
 pub const PIECES_MOST: u8 = 250;
 
@@ -62,6 +64,18 @@ pub struct Piece {
     pub turned: u8,
 }
 
+/// A zombie, only to be drawn: its number, its place as near.rt packs it, 256ths of a turn, survival's kind of foe, and what it does.
+#[derive(Clone, Copy)]
+pub struct Zombie {
+    pub id: u32,
+    pub x: u16,
+    pub y: u16,
+    pub z: u16,
+    pub turn: u8,
+    pub kind: u8,
+    pub state: u8,
+}
+
 pub enum Tell {
     /// The answer to a Hello: who one is, the key to keep (empty if the client's own is good), and the world.
     Welcome { who: u16, step: u32, key: Vec<u8>, seed: Vec<u8>, island: u32, options: u16 },
@@ -92,6 +106,10 @@ pub enum Tell {
     /// What is in the garment one has open where it lies, the garment first (`there` 1); or it is closed now (`there` 0, no entries): it is gone,
     /// out of reach, or nothing that can be looked into. (A look that the client itself ends, with `Open` 0, is not answered.)
     Cargo { id: u32, there: u8, pieces: Vec<Piece> },
+    /// All the zombies near a chunk (its two numbers plus 32768, from which their places are counted) after `step`. One that is not in it is not there.
+    Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },
+    /// The figure has been taken away; where it is now the next Now says. `why`: 1 a zombie has caught it.
+    Moved { why: u8 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -172,6 +190,27 @@ fn piece(r: &mut Rest) -> Option<Piece> {
     let y = r.u8()?;
     let turned = r.u8()?;
     Some(Piece { item, count, place, x, y, turned })
+}
+
+fn put_zombie(out: &mut Vec<u8>, o: &Zombie) {
+    put_u32(out, o.id);
+    put_u16(out, o.x);
+    put_u16(out, o.y);
+    put_u16(out, o.z);
+    out.push(o.turn);
+    out.push(o.kind);
+    out.push(o.state);
+}
+
+fn zombie(r: &mut Rest) -> Option<Zombie> {
+    let id = r.u32()?;
+    let x = r.u16()?;
+    let y = r.u16()?;
+    let z = r.u16()?;
+    let turn = r.u8()?;
+    let kind = r.u8()?;
+    let state = r.u8()?;
+    Some(Zombie { id, x, y, z, turn, kind, state })
 }
 
 pub fn write(tell: &Tell) -> Vec<u8> {
@@ -271,6 +310,18 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(pieces.len() as u8);
             put_pieces(&mut out, pieces);
         }
+        Tell::Herd { step, area_x, area_y, list } => {
+            out.push(15);
+            put_u32(&mut out, *step);
+            put_u16(&mut out, *area_x);
+            put_u16(&mut out, *area_y);
+            put_u16(&mut out, list.len() as u16);
+            put_zombies(&mut out, list);
+        }
+        Tell::Moved { why } => {
+            out.push(16);
+            out.push(*why);
+        }
     }
     out
 }
@@ -285,6 +336,27 @@ fn put_pieces(out: &mut Vec<u8>, pieces: &[Piece]) {
     for p in pieces {
         put_piece(out, p);
     }
+}
+
+fn put_zombies(out: &mut Vec<u8>, list: &[Zombie]) {
+    for o in list {
+        put_zombie(out, o);
+    }
+}
+
+/// Exactly n zombies, and nothing after them.
+fn zombies(mut r: Rest, n: u16) -> Option<Vec<Zombie>> {
+    let mut out: Vec<Zombie> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let o = zombie(&mut r)?;
+        out.push(o);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
 }
 
 /// Exactly n marks, and nothing after them.
@@ -441,6 +513,18 @@ fn lies(mut r: Rest) -> Option<Tell> {
     Some(Tell::Lies { id, item, count, x, y, z })
 }
 
+fn herd(mut r: Rest) -> Option<Tell> {
+    let step = r.u32()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let n = r.u16()?;
+    if n > ZOMBIES_MOST {
+        return None;
+    }
+    let them = zombies(r, n)?;
+    Some(Tell::Herd { step, area_x, area_y, list: them })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -459,6 +543,8 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         12 => return bag(r),
         13 => return lies(r),
         14 => return cargo(r),
+        15 => return herd(r),
+        16 => return Some(Tell::Moved { why: r.last_u8()? }),
         _ => return None,
     }
 }

@@ -6,7 +6,7 @@ from std.Path use subst, sym
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
-from Rattle.netcheck.crate.needs use saves-impl-Dice-save-folk-preserved-goal
+from Rattle.netcheck.crate.needs use saves-impl-Dice-people-people-preserved-goal, saves-impl-Dice-save-folk-preserved-goal
 from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Pocketed as Pocketed
 from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short
 
@@ -34,3 +34,9 @@ saves-impl-Dice-save-folk-preserved known =
   ( grind (lengths, known.push.ensures.value, known.folk.invariant.0, known.folk-test.is, known.len.ensures.value)
   , subst (all_of folk_short) (sym known.push.ensures.value)
       (all_of-one-more folk_short known.folk.folk known.folk-f.result known.folk.invariant.1 known.folk-f.ensures.value) )
+
+pub saves-impl-Dice-people-people-preserved {𝓁} : saves-impl-Dice-people-people-preserved-goal {𝓁}
+saves-impl-Dice-people-people-preserved known =
+  ( grind (lengths, known.push.ensures.value, known.people.invariant.0, known.people-test.is, known.len.ensures.value)
+  , subst (all_of folk_short) (sym known.push.ensures.value)
+      (all_of-one-more folk_short known.people.v _ known.people.invariant.1 known.folk-f.ensures.value) )

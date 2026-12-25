@@ -61,6 +61,7 @@ use crate::skydive::{self, Dive, Diving, Landed, Pull};
 use crate::skypose;
 use crate::ladders;
 use crate::led::Led;
+use crate::mob::Mob;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
@@ -163,6 +164,7 @@ pub struct Game {
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
+    pub mob: Option<Mob>, // ... and the server's zombies there, to be drawn and heard (mob.rs)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub newcomers: bool,        // the first life is spared a little (the game itself; checks have it off)
     pub life: u32,              // how many times the player has died in the survival game
@@ -241,6 +243,7 @@ impl Game {
             survival: None,
             sights_on: false,
             led: None,
+            mob: None,
             flight: flight,
             cars: None,
             life: 0,

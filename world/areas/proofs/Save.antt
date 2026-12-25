@@ -12,8 +12,8 @@ from Rattle.areas.specs use
     all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed_as,
     house_bytes, house_fits, third_body, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, second_bytes, sum_from, sum_of,
     thing_bytes, thing_fits, kept_bytes,
-    entry_bytes, entry_fits, holder_bytes, holder_fits, placed_bytes, placed_fits
-from Rattle.areas.types use goods-House as House, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, save-Old as Old, save-Save as Save, carry-Owed as Owed, save-Kept as Kept, save-Bagged as Bagged, ground-Thing as Thing
+    entry_bytes, entry_fits, holder_bytes, holder_fits, placed_bytes, placed_fits, grave_bytes, grave_fits, whole_bytes
+from Rattle.areas.types use goods-House as House, graves-Grave as Grave, save-Whole as Whole, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, save-Old as Old, save-Save as Save, carry-Owed as Owed, save-Kept as Kept, save-Bagged as Bagged, ground-Thing as Thing
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
 from Rattle.wire.specs use text_bytes
@@ -167,7 +167,7 @@ placed-short t fits =
 
 pub now-short : (k : Kept) → length (body_bytes k.save) ≤ 12000000 → length k.secret ≤ 32 → length k.bags ≤ 65535 → all_of holder_fits k.bags →
   length k.houses ≤ 65535 → all_of house_fits k.houses → length k.things ≤ 65535 → all_of placed_fits k.things →
-  length (kept_bytes k) < 4294967296
+  length (kept_bytes k) ≤ 950000000
 now-short k save secret many bags touched houses lying things =
   let them : length (each_bytes holder_bytes k.bags) ≤ 1947 * length k.bags = each_bytes-short holder_bytes holder_fits 1947 holder-short k.bags bags in
   let those : length (each_bytes house_bytes k.houses) ≤ 10274 * length k.houses =
@@ -175,3 +175,20 @@ now-short k save secret many bags touched houses lying things =
   let last : length (each_bytes placed_bytes k.things) ≤ 1780 * length k.things =
     each_bytes-short placed_bytes placed_fits 1780 placed-short k.things things in
   grind (lengths, save, secret, many, touched, lying, them, those, last)
+
+-- Format 5: the dead are in front.
+abbrev pub whole_graves : Whole → List ℕ
+whole_graves w = each_bytes grave_bytes w.graves ++ kept_bytes w.kept
+
+pub whole-front : (w : Whole) → whole_bytes w ≡ little_endian 2 (length w.graves) ++ whole_graves w
+whole-front w = append_assoc (little_endian 2 (length w.graves)) (each_bytes grave_bytes w.graves) (kept_bytes w.kept)
+
+pub grave-short : (g : Grave) → grave_fits g → length (grave_bytes g) ≤ 16
+grave-short g _ = omega
+
+pub whole-short : (w : Whole) → length (kept_bytes w.kept) ≤ 950000000 → length w.graves ≤ 65535 → all_of grave_fits w.graves →
+  length (whole_bytes w) < 4294967296
+whole-short w kept many graves =
+  let them : length (each_bytes grave_bytes w.graves) ≤ 16 * length w.graves =
+    each_bytes-short grave_bytes grave_fits 16 grave-short w.graves graves in
+  grind (lengths, kept, many, them)

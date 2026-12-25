@@ -7,18 +7,21 @@
 //!     body of format 2: the body of format 1, then  secret  rules u32  number of bags u16  bags ..  number of houses u16  houses ..
 //!     body of format 3: the body of format 2, then  number of things u16  things ..
 //!     body of format 4: as format 3, with the bags and the things of format 4
+//!     body of format 5: number of graves u16  graves ..  then the body of format 4
 //!     a bag: who u16  number of pockets u8  pockets (item u8, count u16)
 //!     a house: lot_x u64  lot_y u64  area_x u16  area_y u16  round u32  touched u64  number of marks u16  marks (id u64, count u16)
 //!     a thing: id u32  item u8  count u16  area_x u16  area_y u16  x u32  y u32  z u32  touched u64
 //!     a bag of format 4: who u16  number of entries u16  entries ..  number of owed u8  owed (item u8, count u16)
 //!     a thing of format 4: id u32  area_x u16  area_y u16  x u32  y u32  z u32  touched u64  number of entries u16  entries ..
 //!     an entry: item u8  count u16  place u8  x u8  y u8  turned u8
+//!     a grave: id u32  area_x u16  area_y u16  touched u64
 //!
-//! Format 4 is what is written. Its lists have to be in order (gamerules' neat and loose), or the file is a damaged one. The formats before it
-//! are still read: `migrate` gives what a world of theirs is now.
+//! Format 5 is what is written, and format 4 is read as well: nobody was dead then. Their lists have to be in order (gamerules' neat and loose), or the file
+//! is a damaged one. The formats before the grid inventory are still read, too: `migrate` gives what a world of theirs is now.
 
 use crate::carry::{outfit, Owed, LIST_MOST, OWED_MOST};
 use crate::goods::House;
+use crate::graves::Grave;
 use crate::ground::Thing;
 use gamerules::pack::{loose, neat, Entry};
 use gamerules::things::HANDS;
@@ -38,7 +41,9 @@ pub const HASH_MOST: u8 = 32;
 /// The longest secret of a world, in bytes: what the seeds of its houses are made from.
 pub const WORLD_SECRET_MOST: u8 = 32;
 /// The format of the file. It goes up with every change of the layout.
-pub const FORMAT: u16 = 4;
+pub const FORMAT: u16 = 5;
+/// The format before the dead. It is still read.
+pub const FOURTH: u16 = 4;
 /// The format before the grid inventory. It is still read.
 pub const THIRD: u16 = 3;
 /// The format before the things on the ground. It is still read.
@@ -103,7 +108,7 @@ pub struct Bagged {
     pub owed: Vec<Owed>,
 }
 
-/// All that a file of format 4 holds.
+/// What a file of format 4 holds.
 #[derive(Drop)]
 pub struct Kept {
     pub save: Save,
@@ -117,6 +122,14 @@ pub struct Kept {
     pub houses: Vec<House>,
     /// Up to 65535, each with up to 250 entries.
     pub things: Vec<Thing>,
+}
+
+/// All that a file of format 5 holds.
+#[derive(Drop)]
+pub struct Whole {
+    pub kept: Kept,
+    /// Up to 65535.
+    pub graves: Vec<Grave>,
 }
 
 /// The pockets of an old file.
@@ -1116,22 +1129,99 @@ fn placeds(r: &mut Rest, n: u16) -> Option<Vec<Thing>>
     Some(out)
 }
 
-/// The file that is written from now on, of format 4.
-pub fn write_all(k: &Kept) -> Vec<u8>
+// The body of format 4, which format 5 ends with.
+fn put_kept(out: &mut Vec<u8>, k: &Kept)
     requires { specs.kept_short k.now }
-    ensures bytes { result ≡ specs.all_bytes k.now }
+    ensures bytes { out.new ≡ out.old ++ specs.kept_bytes k.now }
+    ensures fits { specs.kept_fits k.now }
+{
+    put_save(out, &k.save);
+    put_text(out, &k.secret);
+    put_u32(out, k.rules);
+    put_u16(out, k.bags.len() as u16);
+    put_holders(out, &k.bags);
+    put_u16(out, k.houses.len() as u16);
+    put_houses(out, &k.houses);
+    put_u16(out, k.things.len() as u16);
+    put_placeds(out, &k.things);
+}
+
+/// A file of format 4, without the dead.
+pub fn write_fourth(k: &Kept) -> Vec<u8>
+    requires { specs.kept_short k.now }
+    ensures bytes { result ≡ specs.fourth_file k.now }
     ensures fits { specs.kept_fits k.now }
 {
     let mut body: Vec<u8> = Vec::new();
-    put_save(&mut body, &k.save);
-    put_text(&mut body, &k.secret);
-    put_u32(&mut body, k.rules);
-    put_u16(&mut body, k.bags.len() as u16);
-    put_holders(&mut body, &k.bags);
-    put_u16(&mut body, k.houses.len() as u16);
-    put_houses(&mut body, &k.houses);
-    put_u16(&mut body, k.things.len() as u16);
-    put_placeds(&mut body, &k.things);
+    put_kept(&mut body, k);
+    frame(FOURTH, &body)
+}
+
+// Format 5: the dead.
+
+fn put_grave(out: &mut Vec<u8>, g: &Grave)
+    ensures bytes { out.new ≡ out.old ++ specs.grave_bytes g.now }
+    ensures fits { specs.grave_fits g.now }
+{
+    put_u32(out, g.id);
+    put_u16(out, g.area_x);
+    put_u16(out, g.area_y);
+    put_u64(out, g.touched);
+}
+
+fn grave(r: &mut Rest) -> Option<Grave>
+    ensures whole {
+        (g : types.graves-Grave) (rest : List ℕ) → specs.grave_fits g → r.old ≡ specs.grave_bytes g ++ rest → (result ≡ Some g) × (r.new ≡ rest)
+    }
+    ensures only { (g : types.graves-Grave) → result ≡ Some g → (r.old ≡ specs.grave_bytes g ++ r.new) × specs.grave_fits g }
+{
+    let id = r.u32()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let touched = r.u64()?;
+    Some(Grave { id, area_x, area_y, touched })
+}
+
+fn put_graves(out: &mut Vec<u8>, them: &[Grave])
+    ensures bytes { out.new ≡ out.old ++ specs.each_bytes specs.grave_bytes them.now }
+    ensures fits { specs.all_of specs.grave_fits them.now }
+{
+    for g in them {
+        put_grave(out, g);
+    }
+}
+
+/// Exactly n of them.
+fn graves(r: &mut Rest, n: u16) -> Option<Vec<Grave>>
+    ensures whole {
+        (v : List types.graves-Grave) (rest : List ℕ) → specs.all_of specs.grave_fits v → length v ≡ n →
+        r.old ≡ specs.each_bytes specs.grave_bytes v ++ rest → (result ≡ Some v) × (r.new ≡ rest)
+    }
+    ensures only {
+        (v : List types.graves-Grave) → result ≡ Some v →
+        (length v ≡ n) × (r.old ≡ specs.each_bytes specs.grave_bytes v ++ r.new) × specs.all_of specs.grave_fits v
+    }
+{
+    let mut out: Vec<Grave> = Vec::new();
+    let mut left = n;
+    'each: while left > 0 {
+        let g = grave(r)?;
+        out.push(g);
+        left -= 1;
+    }
+    Some(out)
+}
+
+/// The file that is written from now on, of format 5.
+pub fn write_all(w: &Whole) -> Vec<u8>
+    requires { specs.whole_short w.now }
+    ensures bytes { result ≡ specs.all_bytes w.now }
+    ensures fits { specs.whole_fits w.now }
+{
+    let mut body: Vec<u8> = Vec::new();
+    put_u16(&mut body, w.graves.len() as u16);
+    put_graves(&mut body, &w.graves);
+    put_kept(&mut body, &w.kept);
     frame(FORMAT, &body)
 }
 
@@ -1152,6 +1242,16 @@ fn now_read(mut r: Rest) -> Option<Kept>
         return None;
     }
     Some(Kept { save, secret, rules, bags: bags_read, houses: houses_read, things: things_read })
+}
+
+fn whole_read(mut r: Rest) -> Option<Whole>
+    ensures whole { (w : types.save-Whole) → specs.whole_fits w → r ≡ specs.whole_bytes w → result ≡ Some w }
+    ensures only { (w : types.save-Whole) → result ≡ Some w → (r ≡ specs.whole_bytes w) × specs.whole_fits w }
+{
+    let many = r.u16()?;
+    let graves_read = graves(&mut r, many)?;
+    let kept = now_read(r)?;
+    Some(Whole { kept, graves: graves_read })
 }
 
 fn all_neat(them: &[Bagged]) -> bool
@@ -1178,43 +1278,59 @@ fn all_loose(them: &[Thing]) -> bool
     true
 }
 
-/// All that a file of format 4 holds, or why it is none: the numbers of `why`, and 6 for lists that are not in order.
-fn parse_now(bytes: &[u8]) -> Result<Kept, u8>
-    ensures whole { (k : types.save-Kept) → specs.kept_fits k → specs.sound k → bytes.now ≡ specs.all_bytes k → result ≡ Ok k }
-    ensures only { (k : types.save-Kept) → result ≡ Ok k → (bytes.now ≡ specs.all_bytes k) × specs.kept_fits k × specs.sound k }
+/// All that a file of format 5 or 4 holds, or why it is none: the numbers of `why`, and 6 for lists that are not in order.
+fn parse_now(bytes: &[u8]) -> Result<Whole, u8>
+    ensures whole { (w : types.save-Whole) → specs.whole_fits w → specs.sound w.kept → bytes.now ≡ specs.all_bytes w → result ≡ Ok w }
+    ensures fourth { (w : types.save-Whole) → specs.kept_fits w.kept → specs.sound w.kept → specs.OfFourth bytes.now w → result ≡ Ok w }
+    ensures only {
+        (w : types.save-Whole) → result ≡ Ok w →
+        ((bytes.now ≡ specs.all_bytes w) ⊎ specs.OfFourth bytes.now w) × specs.whole_fits w × specs.sound w.kept
+    }
     ensures told { (w : ℕ) → result ≡ Err w → 0 < w }
 {
     let framed = match unframe(bytes, FORMAT) {
         Ok(f) => f,
         Err(w) => return Err(w),
     };
-    if framed.format != FORMAT {
+    let found = if framed.format == FORMAT {
+        whole_read(Rest::of(&framed.body))
+    } else if framed.format == FOURTH {
+        match now_read(Rest::of(&framed.body)) {
+            Some(kept) => Some(Whole { kept, graves: Vec::new() }),
+            None => None,
+        }
+    } else {
         return Err(2);
-    }
-    let k = match now_read(Rest::of(&framed.body)) {
-        Some(k) => k,
+    };
+    let w = match found {
+        Some(w) => w,
         None => return Err(5),
     };
-    if !all_neat(&k.bags) || !all_loose(&k.things) {
+    if !all_neat(&w.kept.bags) || !all_loose(&w.kept.things) {
         return Err(6);
     }
-    Ok(k)
+    Ok(w)
 }
 
-/// What a file of format 4 holds, to the last byte, with every list in order.
-pub fn read_all(bytes: &[u8]) -> Option<Kept>
-    ensures whole { (k : types.save-Kept) → specs.kept_fits k → specs.sound k → bytes.now ≡ specs.all_bytes k → result ≡ Some k }
-    ensures only { (k : types.save-Kept) → result ≡ Some k → (bytes.now ≡ specs.all_bytes k) × specs.kept_fits k × specs.sound k }
+/// What a file of format 5 holds, to the last byte, or one of format 4, with nobody dead; with every list in order.
+pub fn read_all(bytes: &[u8]) -> Option<Whole>
+    ensures whole { (w : types.save-Whole) → specs.whole_fits w → specs.sound w.kept → bytes.now ≡ specs.all_bytes w → result ≡ Some w }
+    ensures fourth { (w : types.save-Whole) → specs.kept_fits w.kept → specs.sound w.kept → specs.OfFourth bytes.now w → result ≡ Some w }
+    ensures only {
+        (w : types.save-Whole) → result ≡ Some w →
+        ((bytes.now ≡ specs.all_bytes w) ⊎ specs.OfFourth bytes.now w) × specs.whole_fits w × specs.sound w.kept
+    }
 {
     match parse_now(bytes) {
-        Ok(k) => Some(k),
+        Ok(w) => Some(w),
         Err(_) => None,
     }
 }
 
 /// Why neither `read_all` nor `read_old` gives what a file holds, for the server's log; 0 if one of them does.
 pub fn why_all(bytes: &[u8]) -> u8
-    ensures read { (k : types.save-Kept) → specs.kept_fits k → specs.sound k → bytes.now ≡ specs.all_bytes k → result ≡ 0 }
+    ensures read { (w : types.save-Whole) → specs.whole_fits w → specs.sound w.kept → bytes.now ≡ specs.all_bytes w → result ≡ 0 }
+    ensures fourth { (w : types.save-Whole) → specs.kept_fits w.kept → specs.sound w.kept → specs.OfFourth bytes.now w → result ≡ 0 }
 {
     match parse_now(bytes) {
         Ok(_) => 0,

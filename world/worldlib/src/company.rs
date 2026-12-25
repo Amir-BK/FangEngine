@@ -81,6 +81,11 @@ impl Company {
         }
     }
 
+    // The server's step that is drawn now; None before the first report.
+    pub fn now(&self) -> Option<f64> {
+        if self.known { Some(self.at) } else { None }
+    }
+
     // How far in the past they are drawn, in seconds.
     pub fn ago(&self) -> f64 {
         (self.front - self.at) / (STEPS as f64)

@@ -28,8 +28,8 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
 - **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
-  and the console show it. It is not kept in the save. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
-  [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.
+  and the console show it. It is not kept in the save. A server's zombies go by `fast`, so hardcore's are slower and fewer of them are ferals. Crates and fights are not on a server yet (slice 5 of
+  [multiplayer.md](multiplayer.md)): that slice must ask the mode what it may do.
 - **Checked** by `survivalcheck hardcore`: a day and a night of both side by side.
 
 ## Adding a mode
@@ -58,7 +58,7 @@ round another town and with other loot.
 
 - **3c, on the ground:** what the dead leave behind.
 - **5, fights, needs, death:** shots decided by the server. A player who is shot at is put back to where the shooter saw them, at most 200 ms, as planned for zombies.
-- Not for 4 (zombies for many), if the first version has none.
+- Not for 4 (zombies for many, built), if the first version has none.
 
 **What is new, in order**
 

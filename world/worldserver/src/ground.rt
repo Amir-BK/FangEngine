@@ -1,8 +1,9 @@
 //! What lies on the ground of the island, and what becomes as it was when nobody has been near for long enough: houses are full again, doors as
-//! they were made, and what was dropped is gone. What may be put down, picked up or reset, and when, is proved in areas (ground.rt, resets.rt); this
+//! they were made, what was dropped is gone, and zombies that were killed are back. What may be put down, picked up or reset, and when, is proved in areas (ground.rt, resets.rt); this
 //! goes round and asks.
 
 use crate::houses::Houses;
+use areas::graves::{self, Grave};
 use areas::ground::{self, Thing};
 use areas::resets::{self, Eye, DOORS_AFTER, HOUSES_AFTER, THINGS_AFTER};
 use areas::save::Door;
@@ -91,11 +92,12 @@ pub struct Rounds {
     house: usize,
     door: usize,
     thing: usize,
+    grave: usize,
 }
 
 impl Rounds {
     pub fn new() -> Rounds {
-        Rounds { sooner: 1, house: 0, door: 0, thing: 0 }
+        Rounds { sooner: 1, house: 0, door: 0, thing: 0, grave: 0 }
     }
 
     fn after(&self, seconds: u64) -> u64 {
@@ -143,6 +145,24 @@ impl Rounds {
             looks += 1;
         }
         changes > 0
+    }
+
+    /// Nobody has to be told: who comes there finds them.
+    pub fn graves(&mut self, dead: &mut Vec<Grave>, eyes: &[Eye], now: u64) {
+        let (mut looks, mut changes) = (0, 0);
+        while looks < LOOKS && looks < dead.len() && changes < CHANGES {
+            if self.grave >= dead.len() {
+                self.grave = 0;
+            }
+            if self.grave < dead.len() {
+                let after = self.after(graves::back_after(dead[self.grave].id));
+                match resets::grave(dead, self.grave, eyes, after, now) {
+                    Some(_) => changes += 1,
+                    None => self.grave = self.grave.wrapping_add(1),
+                }
+            }
+            looks += 1;
+        }
     }
 
     pub fn things(&mut self, ground: &mut Ground, eyes: &[Eye], now: u64) {

@@ -2,13 +2,14 @@
 
 Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
 walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and dropped for others, and the world is still as
-it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). There is nothing else on it yet: no zombies, and what one has can be worn, moved and dropped but not used.
+it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. There are no real fights yet: who is caught wakes at a landing place, one punch kills a zombie, and what one has can be worn, moved and dropped but not used.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
 bash tools/check-server.sh                    # that, and clients, cheats, floods and random bytes against it
 bash tools/wsl.sh tools/check-together.sh     # eight scripted players of the game's own client code, with 100 ms of delay
 node tools/check-online.mjs                   # two hidden browsers and the hidden Windows exe walk on one island, into one house and to one cupboard
+bash tools/wsl.sh tools/check-horde.sh        # the zombies: the same for all, whom they go for and catch, blows, the dead and their return, 16 players in 16 towns on one processor
 bash tools/check-container.sh                 # the container of Dockerfile, with 32 players in it for a minute, stopped and started
 bash tools/wsl.sh tools/check-saves.sh        # killed a hundred times while it saves, torn and damaged saves
 build/worldserver --listen 127.0.0.1:3020 --word sesame --save work/world
@@ -16,7 +17,7 @@ build/worldserver --check work/world          # what is in a save
 ```
 
 **The mode** is chosen when a server is started: `--mode arcade` (Survival Arcade, also without it) or `--mode hardcore` (Hardcore Survival; [docs/design/modes.md](../../docs/design/modes.md)). The list of servers in the launcher and
-the console show it. It is not in the save: started again without it, a server is arcade. Nothing in play differs yet, since nothing that the modes differ in is on a server: zombies, crates, fights.
+the console show it. It is not in the save: started again without it, a server is arcade. What differs in play so far is how fast the zombies are and how many of them are ferals; crates and fights are not on a server yet.
 
 The game joins with the launcher's mode "Online" (your name, then "Choose a server": a list, the server's password, "Join"), or straight away with `FANG_ONLINE=1 FANG_SERVER=... FANG_NAME=... FANG_WORD=...`. A page
 in a browser lists the server at `ws` beside itself (`wss://.../FangSurvival/ws`); one on `localhost` for port 3020 of the same machine.
@@ -32,7 +33,8 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 | [`gate`'s `pace`](../gate/src/pace.rt) | how many steps a player gets | In n ticks at most n + 3, whatever is sent |
 | `worldserver` | sockets, clock, who is here and where | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
 | [`gamerules`](../gamerules) | what a player wears and carries: the list, the grids, the places on the body | Every function keeps the count of every item; no two things overlap and all lie where they may (`neat`, `loose`); "no" changes nothing |
-| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving things about changes no count. What is moved between a player's list and the ground, with what is in it, is in one of the two, never in both or in neither; the lists stay in order. A list read from a file is in order or the file is refused; a format 3 file's pockets come over with nothing lost. Nothing is reset before its time or with a player within 5 chunks |
+| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving things about changes no count. What is moved between a player's list and the ground, with what is in it, is in one of the two, never in both or in neither; the lists stay in order. A list read from a file is in order or the file is refused; a format 3 file's pockets come over with nothing lost. Nothing is reset before its time or with a player within 5 chunks. Who is buried is dead and nobody else, and only the dead of that chunk wait anew |
+| [`minds`](../minds) | what the zombies have in their heads: whom one is after, what it hears and from how far it sees, when it gives up | It goes for the one that weighs least of those it sees. It is after somebody only if it sees or has just lost that one, and after nobody else. Nobody is caught except at the end of a lunge, and no fist strikes sooner than it may. It cannot crash |
 | [`netcheck`](../netcheck) | made-up messages and saves, for the check | the same as `worldserver` |
 | [`wire_rs`](../wire_rs) | `wire` without its contracts, for the clients, which `rustc` builds | Nothing. `tools/strip.sh` writes it; never edit it. `tools/check-server.sh` compares it with `wire` on 160,000 messages |
 
@@ -44,7 +46,7 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 
 ## The console
 
-`console.html` is one file for the server's owner, on a PC or a phone: how the server is, who is on it and where, a message to everybody, the password, sending a player off, a restart and the log. It
+`console.html` is one file for the server's owner, on a PC or a phone: how the server is, who is on it and where, a message to everybody, the password, having the zombies round a player killed, sending a player off, a restart and the log. It
 needs nothing else: open it from the disk, or let any web server hand it out. It speaks to the server over the server's own WebSocket (message 5).
 
 There is a console only if the server was given the hash of a secret. Make a long random secret, keep it, and give the server its SHA-256:
@@ -68,8 +70,8 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 7), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
-| 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
+| 1 hello | protocol u16 (now 8), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
+| 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes), yaw u16 (65536ths of a turn), pitch u16 |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
 | 5 keep | the keeper's secret (up to 64), a line of words (up to 250): the management console, `src/keeper.rt` has the words |
@@ -97,9 +99,12 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 12 bag | count u8 (up to 250), that many entries: item u8, count u16, place u8, x u8, y u8, turned u8 (gamerules' `Entry`). One's own, all of it, whenever it has changed |
 | 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
 | 14 cargo | id u32, there u8, count u8 (up to 250), entries as in 12: the garment (in the hands) and what is in it (place 16); or `there` 0 and no entries: it is gone, out of reach, or nothing to look into |
+| 15 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
+| 16 moved | why u8 (1: a zombie has caught it): the player's figure has been taken away, and the next "now" has it somewhere else |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
-- **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.
+- **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
+- **A zombie** (13 bytes): number u32; x, y u16 in eighths of a unit from the corner of what is told, z u16 in halves; direction u8 (256ths of a turn), kind u8, state u8 (0 stands, 1 strolls, 2 looks, 3 sees, 4 hunts, 5 draws back, 6 lunges, 7 gets its breath, 8 falls: dead, and told of for two seconds more).
 
 ## Who and where
 
@@ -109,7 +114,8 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
   two tabs of one browser are the same player, so a second player on the same computer needs another browser profile, a private window, or the Windows exe.
 - **When the server is started again** the games that are running find back by themselves within some seconds. With `--save` it knows everybody and they stand where they stood; without it, those who come with a key that it
   has never seen are new players who keep that key.
-- **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
+- **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there, or by the landing, too, when six such places have a zombie within 30 m.
+- **Until the world round it is there** (mostly under a second, 5 to 6 s when 16 come back into 16 towns at once, 15 s at most) who arrives or comes back is told nothing of the island, and its game goes on saying that it is joining.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
 - **Being sent away:** a line whose key comes on another line, or whose player the keeper sends off, is told why and kept for a second more, in which nothing it says counts. Closed at once it could lose that word (4 of 20 did), and the game would come back by itself.
 - **Others are told of** within 1 km, 15 times a second.
@@ -137,6 +143,21 @@ within reach. A move, or a pick, onto a place of the body that is taken is a cha
 
 **What the others see** of a player's clothes is worked out by the server from the list (`worldlib`'s `clothes::worn`, as in single player) over the looks that the player chose, once a second when it has changed.
 
+## Zombies
+
+Every one is the server's, and a client only draws them. Who lives where follows from the island's plan and the server's secret. Those within 3 chunks of somebody are in the world, 2048 at most, and all of them think and walk; one with nobody within 4 chunks goes home. They come into the world where nobody can see it: never within 9 m, and
+within 57 m only out of sight. Who has only just arrived is not noticed for 10 s.
+
+One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
+are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
+
+**A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
+door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
+
+`--caught stay` leaves who is caught where they are, for the checks that need their players in place.
+
+The keeper can kill too: `clear NUMBER`, or "Kill zombies" beside a player in the console, for all within 60 m. The dead are in the save, and come back as the table below says.
+
 ## On the ground, and again
 
 What a player drops lies beside its feet, a little way round from the one before, or at its feet where a wall or water is in the way. A swimmer drops nothing. At most 4096 things lie there in all, and 64 in one chunk: what does not go there stays
@@ -150,6 +171,7 @@ What nobody has touched for long enough becomes as it was, by real time, so also
 | a house is full again, with other things in it, and its fronts are shut | 45 min |
 | a door is shut and whole | 2 h |
 | what was dropped is gone | 30 min |
+| the zombies of a chunk live there again, a third at a time | 20, 30 and 40 min after the last of them was killed |
 
 **Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A client lets go of a house long before it is so far away, so it need not be told; a door it
 keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
@@ -158,15 +180,15 @@ keeps, so everybody on the island hears of one that is as it was made. Each step
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
-- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses and what lies on its ground are left out, and the file is put aside with that world's stamp in its name.
+- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
-- The file is of format 4. A list in it that is not in order (two things in one cell, a garment with things in it inside another) makes it a damaged file.
-- **Formats before it** are still read. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
+- The file is of format 5. A list in it that is not in order (two things in one cell, a garment with things in it inside another) makes it a damaged file.
+- **Formats before it** are still read. One of format 4 has no dead. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.
 
@@ -180,5 +202,6 @@ Only the proxy in front (Caddy) may reach the port: the server believes what `X-
 | Greeting | 4096 bytes, within 10 s; the hello too within 10 s |
 | Frames | 4 a step on average, 240 saved up; hung up on after 3 s over it |
 | Silence | 60 s |
+| The log | a line a minute, or every `--log N` steps: lines, players, zombies, chunks, the mean and the longest step and what took it, and chunks that were made only when somebody walked into them (there should be none) |
 | Steps | one input a step, 3 saved up at most; 12 inputs may wait, and a client is told how many do |
 | Behind | no more reports until the last has gone; hung up on at 256 KB unsent |

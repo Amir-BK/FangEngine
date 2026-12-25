@@ -41,10 +41,12 @@ export async function until(what, most, f) {
 
 // how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
 export function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*) ground (\d+)/.exec(line ?? '');
+  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)(?: zombies (\d+)((?: \d+:\S+)*))? ground (\d+)/.exec(line ?? '');
   if (!m) return null;
   const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others, ground: Number(m[12]) };
+  // the zombies that it draws: how many, and where the nearest three are
+  const zombies = { count: Number(m[12] ?? 0), near: new Map([...(m[13] ?? '').matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)])) };
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others, zombies, ground: Number(m[14]) };
 }
 export const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 

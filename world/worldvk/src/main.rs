@@ -61,7 +61,9 @@ use fangvk::sys::{FORMAT_R16_UNORM, FORMAT_R32_SFLOAT, FORMAT_R8G8B8A8_UNORM};
 use fangvk::mesh::{push_batch, push_ribbon, push_skinned, HordeInstance, Vertex};
 use fangvk::window::Window;
 use worldlib::game::{push_label, push_value, Game, HudText, FOG, MOUSE_SENS, SKY_TOP};
-use worldlib::onslaught::Figure;
+use worldlib::onslaught::{Figure, Tracer};
+use worldlib::ragdoll::Doll;
+use worldlib::zombie_pose::Slot;
 use worldlib::waves;
 use worldlib::world;
 
@@ -891,10 +893,21 @@ impl Scene {
             game.onslaught.prepare(game.ox, game.oy, &cull, game.reach - 2.0);
             self.t_prepare = micros(t);
         }
-        if let Some(s) = &game.survival {
-            // its zombies go down the onslaught's drawing path
+        // survival's zombies, or in a shared world the server's (worldlib's mob.rs): their own bones, the dolls and the tracers
+        let horde: Option<(&[Slot], &[Doll], &[Tracer])> = match (&game.survival, &game.mob) {
+            (Some(s), _) => {
+                s.figures(&mut self.figs);
+                Some((s.own_poses(), s.dolls(), s.tracers()))
+            }
+            (None, Some(m)) => {
+                m.figures(&mut self.figs);
+                Some((m.own_poses(), &[], &[]))
+            }
+            (None, None) => None,
+        };
+        if let Some((own, dolls, tracers)) = horde {
+            // they go down the onslaught's drawing path
             let cull = CullView::new(&self.camera, (gpu.width() as f32) / (gpu.height() as f32));
-            s.figures(&mut self.figs);
             // who stands right before the lens is left out whole, not cut to pieces by it; not when the camera is pressed against the player:
             // there it would be whoever bites him
             let (cx, cy, cz) = (game.cam.x, game.cam.y, game.cam.alt);
@@ -909,8 +922,8 @@ impl Scene {
                 let aside = (dx * wy - dy * wx).abs() / far;
                 at_eye || f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
             });
-            game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
-            game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
+            game.onslaught.set_own(own); // the richer look: the near zombies' own bones
+            game.onslaught.prepare_figures(&self.figs, dolls, tracers, game.ox, game.oy, &cull, game.reach - 2.0);
         }
         if self.far_on && !self.again {
             let t = Instant::now();
@@ -1116,7 +1129,7 @@ impl Scene {
                 }
             }
         }
-        if game.onslaught.on || game.survival.is_some() {
+        if game.onslaught.on || game.survival.is_some() || game.mob.is_some() {
             self.draw_horde(gpu, game);
         }
         self.held.draw(gpu, game);
@@ -1301,6 +1314,11 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.ch.set_rich(true);
+    if s.look {
+        game.onslaught.set_rich(true); // its zombies dressed, as in survival
+    }
+    game.onslaught.horde_cap = HORDE_CAP;
+    game.onslaught.lod_dist = 5.0;
     game.enable_shared();
     game
 }

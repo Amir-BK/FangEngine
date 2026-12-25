@@ -2,7 +2,8 @@
 //! from what tools/strip.sh makes of it (tools/check-server.sh compares them).
 
 use wire::ask::{self, Ask};
-use wire::tell::{self, Mark, Other, Own, Piece, Tell};
+use wire::near;
+use wire::tell::{self, Mark, Other, Own, Piece, Tell, Zombie};
 
 /// Made-up numbers, always the same ones (xorshift).
 #[derive(Drop)]
@@ -152,13 +153,33 @@ impl Dice {
         v
     }
 
+    /// A few mostly, and now and then as many as there may be. Their places are packed as the server does it.
+    fn zombies(&mut self, area_x: u16, area_y: u16) -> Vec<Zombie>
+        ensures { length result ≤ 512 }
+    {
+        let most = if self.below(16) == 0 { 513 } else { 12 };
+        let n = self.below(most) as usize;
+        let mut v: Vec<Zombie> = Vec::new();
+        'more: while v.len() < n {
+            let (id, x, y, z) = (self.u32(), self.u32(), self.u32(), self.u32());
+            let (turn, kind, state) = (self.u8(), self.u8(), self.u8());
+            v.push(Zombie { id, x: near::part(x, area_x), y: near::part(y, area_y), z: near::part_up(z), turn, kind, state });
+        }
+        v
+    }
+
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(15) {
+        match self.below(17) {
             14 => {
                 let (id, there) = (self.u32(), self.u8());
                 return Tell::Cargo { id, there, pieces: self.pieces() };
+            }
+            15 => {
+                let (step, area_x, area_y) = (self.u32(), self.u16(), self.u16());
+                let list = self.zombies(area_x, area_y);
+                return Tell::Herd { step, area_x, area_y, list };
             }
             10 => {
                 let (lot_x, lot_y, seed) = (self.next(), self.next(), self.u32());
@@ -181,6 +202,7 @@ impl Dice {
                 return Tell::Welcome { who, step, key, seed, island, options };
             }
             1 => return Tell::No { why: self.u8() },
+            16 => return Tell::Moved { why: self.u8() },
             2 => {
                 let (who, name, looks) = (self.u16(), self.bytes(24), self.bytes(16));
                 return Tell::Came { who, name, looks };
