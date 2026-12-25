@@ -54,6 +54,7 @@ const BINDINGS: usize = 4;
 const POST_PUSH_BYTES: u32 = 48; // cam, size, v (see the shaders)
 const TEXT_VERTEX_BYTES: usize = 12;
 const TEXT_MAX_VERTICES: usize = 150000;
+const TOP_VERTICES: usize = 90000; // and so many more for what lies over everything (hud_top): fifteen lines of a console right across the frame
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -93,6 +94,7 @@ pub struct Post {
     modules: [u64; MODS],
     pipes: [u64; PIPES],
     verts: Vec<TextVertex>,
+    room: usize, // how many vertices the overlay may have by now
     cam: [f32; 4], // of the frame being recorded: near, far, the tangents of half the field of view
 }
 
@@ -129,6 +131,7 @@ impl Post {
             modules: [0u64; MODS],
             pipes: [0u64; PIPES],
             verts: Vec::new(),
+            room: TEXT_MAX_VERTICES,
             cam: [0.0; 4],
         }
     }
@@ -687,6 +690,7 @@ impl Gpu {
         }
         self.post.cam = [near, far, tan_x, tan_y];
         self.post.verts.clear();
+        self.post.room = TEXT_MAX_VERTICES;
         // Last frame's post passes read the images the scene is about to be drawn into. The pass's own dependency (kept as the usual
         // pass has it) starts at the transfer stage, so chain the reads to that.
         let to = PIPELINE_STAGE_TRANSFER_BIT | PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
@@ -854,7 +858,7 @@ impl Gpu {
 
     // Two triangles over the pixels x0..x1, y0..y1.
     fn post_quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: [u8; 4]) {
-        if self.post.verts.len() + 6 > TEXT_MAX_VERTICES {
+        if self.post.verts.len() + 6 > self.post.room {
             return;
         }
         let sx = 2.0 / (self.width as f32);
@@ -875,7 +879,7 @@ impl Gpu {
     // A triangle of the overlay with a colour and a cover (the fourth byte) at each corner, at places given in pixels of the frame but not
     // bound to whole ones: a shape whose cover falls to nothing over its last pixel has a smooth edge. Only with the look on.
     pub fn hud_triangle(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
-        if !self.post.on || self.post.verts.len() + 3 > TEXT_MAX_VERTICES {
+        if !self.post.on || self.post.verts.len() + 3 > self.post.room {
             return;
         }
         let sx = 2.0 / (self.width as f32);
@@ -887,7 +891,13 @@ impl Gpu {
 
     // How many more vertices this frame's overlay takes with the look on (a rectangle is six): beyond that nothing more is drawn, silently.
     pub fn hud_room(&self) -> usize {
-        TEXT_MAX_VERTICES - self.post.verts.len().min(TEXT_MAX_VERTICES)
+        self.post.room - self.post.verts.len().min(self.post.room)
+    }
+
+    // From here to the end of the frame the overlay draws what has to be seen over everything else (a console, a menu): it has room of its
+    // own, so that a full overlay (a map with all its names) does not cut it short.
+    pub fn hud_top(&mut self) {
+        self.post.room = self.post.verts.len().max(TEXT_MAX_VERTICES) + TOP_VERTICES;
     }
 
     // hud_rect with the look on.

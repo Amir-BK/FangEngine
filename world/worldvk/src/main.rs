@@ -1696,7 +1696,7 @@ fn run_offscreen(width: i32, height: i32) {
             }
         }
         if !hud_hidden() {
-            let rich = gpu.look_on() && !screen.debug;
+            let rich = gpu.look_on();
             pointerdraw::hud(&mut gpu, &game, &scene.camera, rich, scale);
         }
 
@@ -1972,8 +1972,8 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let fh = gpu.height();
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
     let hidden = hud_hidden();
-    let clean_look = gpu.look_on() && (!screen.debug || screen.map.open);
-    if !hidden && !clean_look {
+    let look = gpu.look_on();
+    if !hidden && (!look || screen.numbers()) {
         game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
         let mode = gpu.present_mode_name();
         let short = match mode.split(' ').next() {
@@ -1987,22 +1987,26 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
         x = push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, "WORST");
         x = push_label(&mut rates.items, x, 76 * scale, scale, &format!("{} MS", tenths(rates.worst_ms)));
         push_label(&mut rates.items, x + 6 * scale, 76 * scale, scale, &short);
-    } else if !hidden && clean_look {
-        screen.clean(gpu, game);
+        if look {
+            screen::top_left(game, fw, scale, &mut rates.items);
+        }
     }
     for it in rates.items.iter() {
         gpu.hud_text(it.x, it.y, it.scale, it.color, &it.text);
+    }
+    if !hidden && look {
+        screen.clean(gpu, game); // over the numbers: a window hides them, not they a window
     }
     if gpu.look_on() && !hidden && game.survival.is_none() {
         scene.day.draw_label(gpu);
     }
     if !hidden {
-        let rich = gpu.look_on() && !screen.debug;
-        pointerdraw::hud(gpu, game, &scene.camera, rich, scale);
+        pointerdraw::hud(gpu, game, &scene.camera, look, scale);
         if let Some(o) = &scene.online {
             o.hud(gpu, game, &scene.camera, screen.map.open);
         }
     }
+    gpu.hud_top(); // whatever is on the screen, there is room for these
     console.draw(gpu);
     if let Some((m, s)) = menu {
         m.draw(gpu, s);
