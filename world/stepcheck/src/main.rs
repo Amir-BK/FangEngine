@@ -9,13 +9,17 @@
 use std::time::Instant;
 
 use worldlib::character::Character;
+use worldgen::civic::BARN;
+use worldgen::terrain::Ctx;
 use worldlib::fingerprint::Mix;
 use worldlib::game::SEEDS;
 use worldlib::housewalk::{self, to_world};
+use worldlib::ladders;
 use worldlib::obstacle::Obstacle;
 use worldlib::shelves::Thing;
 use worldlib::spots::Bounds;
 use worldlib::survive_loot;
+use worldlib::town::openable_lots;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
@@ -70,12 +74,14 @@ struct Tour {
     swum: u32,
     waded: u32,
     chunks: u32,
+    climbed: u32, // on a ladder,
+    aloft: u32,   // and on the roof or the loft it leads to
     way: f64,
 }
 
 impl Tour {
     fn new() -> Tour {
-        Tour { hash: 0, apart: 0, bent: 0, lost: 0, indoors: 0, swum: 0, waded: 0, chunks: 0, way: 0.0 }
+        Tour { hash: 0, apart: 0, bent: 0, lost: 0, indoors: 0, swum: 0, waded: 0, chunks: 0, climbed: 0, aloft: 0, way: 0.0 }
     }
 }
 
@@ -86,7 +92,8 @@ fn settle(t: &mut Three, at: &Feet) {
     t.ring.settle(c[0], c[1], walker::NEAR);
 }
 
-fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, tour: &mut Tour) {
+// `straight`: so many steps ahead before the dice have it.
+fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, straight: u32, tour: &mut Tour) {
     let mut a = start;
     let mut b = start;
     let mut m = Mix::new();
@@ -94,7 +101,7 @@ fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, tour: &mut Tour
     settle(t, &a);
     t.straight.stand_as(&start, &t.ring);
     let mut press = Press { ahead: 255, aside: 128, held: 0, yaw: walker::turn_of(start.heading()), pitch: 16384 };
-    let mut left = 20;
+    let mut left = straight;
     let mut swing: i32 = 0;
     for _s in 0..steps {
         if left == 0 {
@@ -136,6 +143,11 @@ fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, tour: &mut Tour
         }
         if a.state & walker::SWIMS != 0 {
             tour.swum += 1;
+        }
+        if a.state & walker::CLIMBS != 0 {
+            tour.climbed += 1;
+        } else if t.many.a_ladder(q[0], q[1], q[2], true).is_some() {
+            tour.aloft += 1;
         }
         if a.state & walker::WADES != 0 {
             tour.waded += 1;
@@ -246,6 +258,8 @@ fn main() {
     walker::dress(&mut ring);
     let (s1, s2) = (walker::stamp(&mut many), walker::stamp(&mut ring));
     check.line(s1 == s2, &format!("the world's stamp: {:08x} for many, {:08x} for one", s1, s2));
+    let (r1, r2) = (walker::rules(&many), walker::rules(&ring));
+    check.line(r1 == r2, &format!("and its rules, for what lies in the houses and for the ladders: {:08x} for many, {:08x} for one", r1, r2));
     // (a page and a server that differed only in the ski lodge had the same number once)
     let mut bare = World::for_many(SEEDS[walker::SEED], VIEW);
     bare.pictures = false;
@@ -269,7 +283,7 @@ fn main() {
         at.y = y.to_bits();
         settle(&mut t, &at);
         if let Some(f) = walker::arrive(&t.many, &mut t.server, &at, dice.below(65536) as u16, &mut t.near) {
-            tour(&mut t, f, &mut dice, 900, &mut walks);
+            tour(&mut t, f, &mut dice, 900, 20, &mut walks);
             n += 1;
         }
     }
@@ -297,12 +311,62 @@ fn main() {
         }
         for s in starts.iter().take(12) {
             let f = dropped(&mut t, s.0, s.1, s.2);
-            tour(&mut t, f, &mut dice, 600, &mut rooms);
+            tour(&mut t, f, &mut dice, 600, 20, &mut rooms);
             n += 1;
         }
     }
     report(&mut check, "houses", n, &rooms);
     check.line(rooms.indoors > 3000, "and they were in them");
+
+    // the ladders of one building of every kind that has one, from the foot up and from the deck down
+    let mut climbs = Tour::new();
+    let mut dice_up = Dice { s: 20261225 }; // (its own, so that the tours after it stay what they were)
+    let mut n = 0;
+    let seed = t.many.seed;
+    let mut lots = Vec::new();
+    let mut chunks: Vec<(i32, i32)> = Vec::new();
+    for y in -7..8 {
+        for x in -7..8 {
+            chunks.push((x, y));
+        }
+    }
+    if let Some(net) = t.many.cache.roads.as_ref() {
+        if let Some(l) = net.lots.iter().find(|l| l.civic == BARN) {
+            chunks.push(((l.x / 1000.0).floor() as i32, (l.y / 1000.0).floor() as i32));
+        }
+    }
+    for c in chunks.iter() {
+        openable_lots(&Ctx::new(&seed, &mut t.many.cache, c.0, c.1), c.0, c.1, &mut lots);
+    }
+    let mut kinds: Vec<u8> = Vec::new();
+    for s in lots.iter() {
+        let m = match ladders::mount(s) {
+            Some(m) if !kinds.contains(&s.civic) => m,
+            _ => continue,
+        };
+        kinds.push(s.civic);
+        let p = to_world(s, m.a, m.f);
+        let mut at = Feet::nowhere();
+        at.x = p.0.to_bits();
+        at.y = p.1.to_bits();
+        settle(&mut t, &at);
+        let hold = match t.many.slots.iter().filter(|c| c.live).flat_map(|c| c.open.iter()).find(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy && h.ladders.len() > 0) {
+            Some(h) => h.hold(0),
+            None => continue,
+        };
+        for k in 0..6i32 {
+            let down = k % 2 == 1;
+            let p = if down { hold.at(0.0, -hold.over - 8.0) } else { hold.at((k - 2) as f64 * 2.0, 24.0) };
+            t.server.place(p.0, p.1, if down { hold.facing() + 3.1415927 } else { hold.facing() });
+            t.server.z = if down { hold.deck } else { hold.foot };
+            t.server.ground(&t.many);
+            let f = t.server.feet();
+            tour(&mut t, f, &mut dice_up, 900, 150 + 120 * k as u32, &mut climbs);
+            n += 1;
+        }
+    }
+    report(&mut check, "ladders", n, &climbs);
+    check.line(kinds.len() >= 6 && climbs.climbed > 3000 && climbs.aloft > 3000, &format!("and they were on the ladders of {} kinds ({} steps), and up where those lead ({})", kinds.len(), climbs.climbed, climbs.aloft));
 
     // the beach and the sea: out from the landing until it is deep
     let mut sea = Tour::new();
@@ -320,7 +384,7 @@ fn main() {
             break;
         }
         let f = dropped(&mut t, x, y, dice.below(6283) as f32 * 0.001);
-        tour(&mut t, f, &mut dice, 900, &mut sea);
+        tour(&mut t, f, &mut dice, 900, 20, &mut sea);
         n += 1;
     }
     report(&mut check, "coast", n, &sea);
@@ -348,6 +412,10 @@ fn main() {
     if times {
         eprintln!("laying a house: {:.0} us", a.micros as f64 / ((a.houses * SEEDS_A_HOUSE) as f64));
     }
+
+    // a client that comes after hours of play has to say the same as one that has just begun
+    let (s3, r3) = (walker::stamp(&mut t.many), walker::rules(&t.many));
+    check.line(s3 == s1 && r3 == r1, "after all this the stamp and the rules are what they were");
 
     // no numbers: a step from there is not taken
     let mut bad = Feet::nowhere();
