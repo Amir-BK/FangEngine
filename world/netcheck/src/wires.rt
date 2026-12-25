@@ -3,7 +3,7 @@
 
 use wire::ask::{self, Ask};
 use wire::near;
-use wire::tell::{self, Mark, Other, Own, Piece, Tell, Zombie};
+use wire::tell::{self, Mark, Other, Own, Piece, Roll, Tell, Zombie};
 
 /// Made-up numbers, always the same ones (xorshift).
 #[derive(Drop)]
@@ -57,7 +57,15 @@ impl Dice {
     fn ask(&mut self) -> Ask
         ensures { specs.ask_short result }
     {
-        let kind = self.below(15);
+        let kind = self.below(17);
+        if kind == 15 {
+            let (kind, area_x, area_y, n) = (self.u8(), self.u16(), self.u16(), self.u16());
+            let (id, place) = (self.u32(), self.u8());
+            return Ask::Board { kind, area_x, area_y, n, id, place };
+        }
+        if kind == 16 {
+            return Ask::Leave;
+        }
         if kind == 9 {
             let (lot_x, lot_y) = (self.next(), self.next());
             return Ask::House { lot_x, lot_y };
@@ -103,7 +111,7 @@ impl Dice {
             return Ask::Hello { protocol, world, key, name, word, looks };
         }
         let (seq, ahead, aside, held, yaw, pitch) = (self.u32(), self.u8(), self.u8(), self.u16(), self.u16(), self.u16());
-        Ask::Step { seq, ahead, aside, held, yaw, pitch }
+        Ask::Step { seq, ahead, aside, held, yaw, pitch, turn: self.u8() }
     }
 
     fn other(&mut self) -> Other {
@@ -168,10 +176,53 @@ impl Dice {
         v
     }
 
+    fn rolls(&mut self) -> Vec<Roll>
+        ensures { length result ≤ 64 }
+    {
+        let n = self.below(65) as usize;
+        let mut v: Vec<Roll> = Vec::new();
+        'more: while v.len() < n {
+            let (id, x, y, z) = (self.u32(), self.u32(), self.u32(), self.u32());
+            let (angle, pitch, roll, steer, speed) = (self.u16(), self.u8(), self.u8(), self.u8(), self.u16());
+            v.push(Roll { id, x, y, z, angle, pitch, roll, steer, speed });
+        }
+        v
+    }
+
+    fn seats(&mut self) -> Vec<u16>
+        ensures { length result ≤ 8 }
+    {
+        let n = self.below(9) as usize;
+        let mut v: Vec<u16> = Vec::new();
+        'more: while v.len() < n {
+            let who = self.u16();
+            v.push(who);
+        }
+        v
+    }
+
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(17) {
+        match self.below(21) {
+            17 => {
+                let (turn, id, place) = (self.u8(), self.u32(), self.u8());
+                return Tell::Seated { turn, id, place };
+            }
+            18 => {
+                let (step, answered, id, kind) = (self.u32(), self.u32(), self.u32(), self.u8());
+                return Tell::Ride { step, answered, id, kind, bits: self.bytes(200) };
+            }
+            19 => {
+                let step = self.u32();
+                return Tell::Rolls { step, list: self.rolls() };
+            }
+            20 => {
+                let (id, kind, area_x, area_y, n, how) = (self.u32(), self.u8(), self.u16(), self.u16(), self.u16(), self.u8());
+                let (x, y, angle) = (self.next(), self.next(), self.next());
+                let (style, look, paint) = (self.u8(), self.u8(), self.u8());
+                return Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats: self.seats() };
+            }
             14 => {
                 let (id, there) = (self.u32(), self.u8());
                 return Tell::Cargo { id, there, pieces: self.pieces() };
@@ -315,7 +366,7 @@ pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
         let mut junk = d.bytes(40);
         // (half of them begin as a message would)
         if junk.len() > 0 && i % 2 == 0 {
-            junk[0] = 1 + junk[0] % 14;
+            junk[0] = 1 + junk[0] % 20;
         }
         spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
         i += 1;

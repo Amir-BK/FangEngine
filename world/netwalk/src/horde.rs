@@ -778,7 +778,7 @@ pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
                 c.seq += 1;
                 if let Some(s) = c.socket.as_mut() {
                     // (half of them run, and are heard)
-                    s.send(&ask::write(&Ask::Step { seq: c.seq, ahead: 255, aside: 128, held: if k % 2 == 0 { walker::SPRINT } else { 0 }, yaw: c.yaw, pitch: 16384 }));
+                    s.send(&ask::write(&Ask::Step { seq: c.seq, ahead: 255, aside: 128, held: if k % 2 == 0 { walker::SPRINT } else { 0 }, yaw: c.yaw, pitch: 16384, turn: 0 }));
                 }
             }
         }

@@ -1122,7 +1122,7 @@ impl Island {
                 dead.push(*g);
             }
         }
-        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead }
+        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead, fleet: Vec::new() }
     }
 
     /// The zombies round a player are dead: 60 m each way. Answers how many.

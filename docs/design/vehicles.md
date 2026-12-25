@@ -331,6 +331,16 @@ pub fn clear(world: &World, feet: &Feet, near) -> Option<Feet>;      // it is in
 
 **`worldserver`**: a file of its own, `rides.rt`, with what `Island` calls: the works `Board` and `Leave`, the step of a driver in place of `walk`, the step of what rolls alone, seats, resets, and what is to be told.
 
+#### As built: the records, the messages and the save (`areas`, `wire`)
+
+`areas/src/fleet.rt`, `resets::vehicle`, the messages (protocol 9) and format 6 are built and proved. The server does not use them yet: it ignores `Board`, `Leave` and the turn, and saves no vehicle.
+
+**Proved**, for every input: nobody sits in two places, and a seat holds at most one player; no vehicle is listed twice (by number, or as the same one of the seed's), and there are at most 256; what is refused changes nothing, and what works changes that one record only; a vehicle with somebody in it is never taken away, and an empty one only when it is due.
+The save gives back what was written. A file whose list breaks these rules is refused, like any other list that is not in order. The messages are read as they were written, and nothing else is read as one of them.
+
+**Decided in building:** the looks are three bytes (`style`, `look`, `paint`). 0 is no record's number. `add` refuses when there are 256: making room is the server's work, with `resets::vehicle`. `enter`, `leave` and `over` set `touched`.
+A save keeps who sits where; whoever reads one empties the seats with `clear_seats`. The messages have more in them than the table above: `Board` names the seed's one by kind, chunk and number (with `id` 0), `Ride` says the kind, and `Stands` has its fields one by one.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play.

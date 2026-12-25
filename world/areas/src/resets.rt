@@ -1,6 +1,8 @@
-//! What becomes as it was: houses are full again, doors are as they were made, what lies on the ground is gone, and the dead are alive. One gate is before all
+//! What becomes as it was: houses are full again, doors are as they were made, what lies on the ground is gone, the dead are alive, and a vehicle is
+//! back where the seed has it. One gate is before all
 //! of them, and it says when: the time is up since somebody last touched it, and nobody is near. A client that could still have it in view is none the wiser then.
 
+use crate::fleet::{vacant, Vehicle};
 use crate::goods::House;
 use crate::graves::Grave;
 use crate::ground::Thing;
@@ -22,6 +24,9 @@ pub const NEAR: u32 = 5;
 pub const HOUSES_AFTER: u64 = 2700;
 pub const DOORS_AFTER: u64 = 7200;
 pub const THINGS_AFTER: u64 = 1800;
+/// A vehicle goes home so long after the last one got out of it, a wreck much sooner.
+pub const VEHICLES_AFTER: u64 = 7200;
+pub const WRECKS_AFTER: u64 = 600;
 
 /// The gate.
 pub fn is_due(eyes: &[Eye], area_x: u16, area_y: u16, touched: u64, after: u64, now: u64) -> bool
@@ -104,6 +109,30 @@ pub fn grave(graves: &mut Vec<Grave>, i: usize, eyes: &[Eye], after: u64, now: u
     }
     let _ = graves.remove(i);
     Some(g)
+}
+
+/// The record of the vehicle at `i` is gone, so that the seed's stands there again, if it is due where it is and nobody sits in it. Answers how it was.
+pub fn vehicle(fleet: &mut Vec<Vehicle>, i: usize, eyes: &[Eye], after: u64, now: u64) -> Option<Vehicle>
+    ensures due {
+        (v : types.fleet-Vehicle) → result ≡ Some v →
+        (get_elem? fleet.old i ≡ Some v) × specs.Due eyes.now v.area_x v.area_y v.touched after now × specs.vacant v.seats
+            × (fleet.new ≡ specs.but fleet.old i)
+    }
+    ensures nothing { result ≡ None → fleet.new ≡ fleet.old }
+    ensures waits {
+        result ≡ None → (v : types.fleet-Vehicle) → get_elem? fleet.old i ≡ Some v → specs.Due eyes.now v.area_x v.area_y v.touched after now →
+        specs.vacant v.seats → ⊥
+    }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    if i >= fleet.len() {
+        return None;
+    }
+    let v = &fleet[i];
+    if !vacant(&v.seats) || !is_due(eyes, v.area_x, v.area_y, v.touched, after, now) {
+        return None;
+    }
+    Some(fleet.remove(i))
 }
 
 /// The house at `i` is full again if it is due and something was taken or left open in it: no marks, and another round, so that other things are in it.

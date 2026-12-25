@@ -438,9 +438,9 @@ impl Client {
             if self.here() {
                 for _k in 0..if self.task == Task::Hurry { 3 } else { 1 } {
                     self.cheat_seq += 1;
-                    let mut a = Ask::Step { seq: self.cheat_seq, ahead: 255, aside: 128, held: walker::SPRINT, yaw: self.press.yaw, pitch: 0 };
+                    let mut a = Ask::Step { seq: self.cheat_seq, ahead: 255, aside: 128, held: walker::SPRINT, yaw: self.press.yaw, pitch: 0, turn: 0 };
                     if self.task == Task::Babble {
-                        a = Ask::Step { seq: dice.next(), ahead: dice.next() as u8, aside: dice.next() as u8, held: dice.next() as u16, yaw: dice.next() as u16, pitch: dice.next() as u16 };
+                        a = Ask::Step { seq: dice.next(), ahead: dice.next() as u8, aside: dice.next() as u8, held: dice.next() as u16, yaw: dice.next() as u16, pitch: dice.next() as u16, turn: 0 };
                     }
                     self.up.put(now, 0.0, ask::write(&a));
                 }
