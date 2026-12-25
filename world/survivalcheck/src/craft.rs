@@ -221,4 +221,72 @@ pub fn run(c: &mut Check) {
 
     // 8. Craft Wooden spear and check its reach beats the bat.
     c.line(weapon::def(weapon::SPEAR).reach > weapon::def(weapon::BAT).reach, "craft: Wooden spear reaches farther than the bat");
+    at_window(c);
+}
+
+// At a window, where E held is the way out (survive_window.rs): with a filled blueprint in reach it assembles that, and nobody leaves.
+fn at_window(c: &mut Check) {
+    let mut g = new_game();
+    survival_mut(&mut g).director.on = false;
+    calm(&mut g, 0, 60);
+    let mut places = Vec::new();
+    for slot in g.world.slots.iter() {
+        for h in slot.open.iter() {
+            for q in h.cuts.iter() {
+                if q.door || q.side < 0 || q.floor != 0 || places.len() >= 30 {
+                    continue;
+                }
+                let out = if q.side == 0 || q.side == 2 { -1.0 } else { 1.0 };
+                let v = if out < 0.0 { q.t1 + 26.0 } else { q.t0 - 26.0 };
+                let u = (q.lo + q.hi) * 0.5;
+                let local = |v: f64| if q.along_i { (u, v) } else { (v, u) };
+                let (a, b) = (local(v), local(v + out * 50.0));
+                let (x, y) = worldlib::housewalk::to_world(&h.spec, a.0, a.1);
+                let (ox, oy) = worldlib::housewalk::to_world(&h.spec, b.0, b.1);
+                places.push((x, y, h.floor_z(q.floor), fang::math::atan2(-(ox - x) as f32, -(oy - y) as f32)));
+            }
+        }
+    }
+    let r = craft::def(4);
+    let (mut asked, mut made, mut stayed) = (0, 0, 0);
+    for (x, y, z, yaw) in places {
+        g.ch.place(x, y, yaw);
+        g.ch.z = z;
+        g.boom = worldlib::character::Boom::new(yaw);
+        survival_mut(&mut g).foes.list.clear();
+        survival_mut(&mut g).craft.blueprints.clear();
+        calm(&mut g, 0, 3);
+        if survival(&g).leap_at.is_none() {
+            continue; // (not a window one can leave by from there)
+        }
+        let id = g.survival.as_mut().unwrap().craft_place(&g.world, 4).expect("a blueprint at a window");
+        {
+            let s = survival_mut(&mut g);
+            let k = s.craft.bp_index(id).unwrap();
+            let bp = &mut s.craft.blueprints[k];
+            bp.x = x - (fang::math::sin(yaw) as f64) * 20.0;
+            bp.y = y - (fang::math::cos(yaw) as f64) * 20.0;
+            bp.z = z;
+            for n in 0..r.part_count {
+                bp.filled[n] = r.parts[n].count;
+            }
+        }
+        calm(&mut g, 0, 2);
+        if survival(&g).door.is_some() {
+            continue; // (E is the door's there)
+        }
+        asked += 1;
+        let mut done = 0;
+        for _k in 0..(r.seconds * 60.0) as u32 + 30 {
+            survival_mut(&mut g).foes.list.clear();
+            survival_mut(&mut g).needs = Needs::new();
+            frame(&mut g, &input(KEY_E, 0));
+            done += seen(&g, EventKind::CraftDone);
+        }
+        made += (done == 1) as i32;
+        stayed += (survival(&g).leap.is_none() && survival(&g).player.indoors) as i32;
+        calm(&mut g, 0, 2);
+    }
+    println!("      {} windows with a filled blueprint before them: E held made it {} times, stayed in {} times", asked, made, stayed);
+    c.line(asked >= 5 && made == asked && stayed == asked, "craft: at a window E held assembles a filled blueprint and does not go out");
 }

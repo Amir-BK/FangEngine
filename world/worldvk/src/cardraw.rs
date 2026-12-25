@@ -30,44 +30,52 @@ impl CarDraw {
         CarDraw { resident: Vec::new(), verts: Vec::new() }
     }
 
-    // Before begin_frame: the meshes of the groups that changed or came into view go up, the others that left it go.
-    pub fn upload(&mut self, gpu: &mut Gpu, game: &Game) -> Result<(), String> {
-        let cars = match &game.cars {
-            Some(c) => c,
+    // Before begin_frame: the meshes of the groups that changed or came into view go up, the others that were rebuilt or dropped go.
+    pub fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) -> Result<(), String> {
+        let count = match &game.cars {
+            Some(c) => c.group_count(),
             None => return Ok(()),
         };
-        while self.resident.len() < cars.group_count() {
+        while self.resident.len() < count {
             self.resident.push(Resident { mesh: None, far: None, stamp: 0 });
         }
-        for i in 0..cars.group_count() {
-            let want = cars.group(i, game.ccx, game.ccy, game.world.radius);
-            let r = self.resident[i];
-            if let Some(m) = r.mesh {
-                let keep = match &want {
-                    Some(w) => w.2 == r.stamp,
-                    None => false,
+        for i in 0..count {
+            let mut uploaded = false;
+            {
+                let cars = match &game.cars {
+                    Some(c) => c,
+                    None => return Ok(()),
                 };
-                if !keep {
-                    gpu.release_mesh(m);
-                    self.resident[i].mesh = None;
-                    if let Some(f) = r.far {
-                        gpu.release_mesh(f);
-                        self.resident[i].far = None;
+                let r = self.resident[i];
+                if let Some(m) = r.mesh {
+                    if !cars.group_is_same(i, r.stamp) {
+                        gpu.release_mesh(m);
+                        self.resident[i].mesh = None;
+                        if let Some(f) = r.far {
+                            gpu.release_mesh(f);
+                            self.resident[i].far = None;
+                        }
+                    }
+                }
+                if self.resident[i].mesh.is_none() {
+                    if let Some(w) = cars.group(i, game.ccx, game.ccy, game.world.radius) {
+                        self.verts.clear();
+                        push_batch(w.3, &mut self.verts);
+                        let mesh = gpu.upload_mesh(&self.verts)?;
+                        let mut far = None;
+                        if let Some(b) = cars.group_far(i) {
+                            self.verts.clear();
+                            push_batch(b, &mut self.verts);
+                            far = Some(gpu.upload_mesh(&self.verts)?);
+                        }
+                        self.resident[i] = Resident { mesh: Some(mesh), far: far, stamp: w.2 };
+                        uploaded = true;
                     }
                 }
             }
-            if let Some(w) = want {
-                if self.resident[i].mesh.is_none() {
-                    self.verts.clear();
-                    push_batch(w.3, &mut self.verts);
-                    let mesh = gpu.upload_mesh(&self.verts)?;
-                    let mut far = None;
-                    if let Some(b) = cars.group_far(i) {
-                        self.verts.clear();
-                        push_batch(b, &mut self.verts);
-                        far = Some(gpu.upload_mesh(&self.verts)?);
-                    }
-                    self.resident[i] = Resident { mesh: Some(mesh), far: far, stamp: w.2 };
+            if uploaded {
+                if let Some(c) = game.cars.as_mut() {
+                    c.drop_group_batches(i);
                 }
             }
         }

@@ -68,6 +68,7 @@ The owner's complaint (24 December 2026): with the bat in hand the arms wrap rou
 - **The wind-up** (the owner's decision, 24 December 2026): a bat's and a hatchet's blow counts 0.1 s after the click (`weapon::wind_up`), in the step in which the weapon is drawn in what it meets. The
   click still spends the stamina, starts the cooldown (so the rate is as before) and begins the sound of the swing. The blow goes where the camera looks as it lands; changing the weapon, dying, swimming
   or getting into a car before that ends it. The fists and the knife still land with the click. Damage and reach are unchanged.
+  In that tenth of a second the zombie the blow is for does not get its bite in (`Fight::warded`): without that the wind-up cost far more than it looks (`survivalcheck balance`).
 - What that costs, by `tools/survival-balance.sh` (its simple player with a bat, 64 nights each): 45 lived with it, 49 without; as many kills. Too few runs to call that a difference.
 - Check: `tools/check-poses.sh` (`world/posecheck`) sweeps every weapon over ways of looking, paces, crouch, aim, loading and blows: arms in the trunk, hands off the haft, wrists, rolls, reach across the chest,
   the head, the weapon in the body, and the largest turn of a joint in a step. With the old rule put back it fails for every gun (arms 11 cm in the trunk, wrists bent 175 degrees).

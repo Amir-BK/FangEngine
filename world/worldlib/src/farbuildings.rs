@@ -26,7 +26,7 @@ pub fn of_chunk(seed: &Seed, cache: &mut Cache, pal: &Pal, cx: i32, cy: i32, hou
     let ask = Ask { houses: houses, inner: false, plans: &plans, doors: doors };
     crate::airfield::add_buildings(&mut batch, &ctx, pal, cx, cy, &ask, &mut open);
     let mut obs = Vec::new(); // (the chunk's collision, not wanted here)
-    town::add_buildings(&mut batch, &ctx, pal, &mut obs, cx, cy, false, false, &plans, doors, &mut open);
+    town::add_buildings(&mut batch, &ctx, pal, &mut obs, cx, cy, false, false, &plans, doors, &mut open, &mut Vec::new());
     let mut lots = Vec::new();
     lots_of(&ctx, cx, cy, &mut lots);
     Buildings { batch: batch, lots: lots }

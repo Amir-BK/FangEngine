@@ -44,7 +44,7 @@ enum Player {
     #[cfg(not(target_arch = "wasm32"))]
     Thread { to: Sender<AudioCmd>, thread: JoinHandle<()> },
     #[cfg(target_arch = "wasm32")]
-    Page { mixer: Mixer, device: fangsound::Device },
+    Page { mixer: Mixer, device: fangsound::Device, buf: Vec<i16> },
     Here { mixer: Mixer, owed: f64, kept: Vec<i16>, file: Option<String>, volume: f32 },
 }
 
@@ -135,7 +135,7 @@ fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Play
 #[cfg(target_arch = "wasm32")]
 fn window_player(mixer: Mixer, hidden: bool, volume: Option<f32>) -> Option<Player> {
     match fangsound::Device::open_stereo_with_volume(hidden, volume) {
-        Some(device) => Some(Player::Page { mixer: mixer, device: device }),
+        Some(device) => Some(Player::Page { mixer: mixer, device: device, buf: Vec::new() }),
         None => None,
     }
 }
@@ -267,13 +267,14 @@ impl Sound {
             #[cfg(not(target_arch = "wasm32"))]
             Some(Player::Thread { to, .. }) => gone = to.send(AudioCmd::Heard(list)).is_err(), // no device, or it was unplugged
             #[cfg(target_arch = "wasm32")]
-            Some(Player::Page { mixer, device }) => {
+            Some(Player::Page { mixer, device, buf }) => {
                 mixer.hear(&list);
                 match device.wanted() {
                     Some(n) => {
-                        let mut samples = vec![0i16; 2 * n];
-                        mixer.render(&mut samples);
-                        device.push(&samples);
+                        buf.clear();
+                        buf.resize(2 * n, 0);
+                        mixer.render(buf);
+                        device.push(buf);
                     }
                     None => gone = true,
                 }
