@@ -21,7 +21,8 @@ use crate::housewalk::STEP_UP;
 use crate::body;
 use crate::ladders::Hold;
 use crate::motion::Motion;
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::housewalk::Way;
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
 use crate::rigdata;
@@ -930,10 +931,12 @@ const AIM_UP: f32 = 15.0; // the same angle over the length as BOOM_UP, so that 
 const AIM_PIVOT: f32 = 46.0;
 pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
+const SCREEN_MIN_T: f32 = 0.05;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 const OVER_CAR: f64 = 45.0; // game units the camera goes up to look over a car
 const OVER_FROM: f32 = 0.6; // when the car leaves less than this of the boom
 const CAR_GAP: f64 = 10.0; // and between it and a parked car (a police car's lights stand above the box it collides as)
+const THING_GAP: f64 = 8.0; // and a post, a trunk, a fence, a shed or a rock
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
 // goes in. The camera then stands about 58 above the floor, under the lowest ceiling (71).
 const IN_BACK: f32 = 96.0;
@@ -943,7 +946,7 @@ const IN_PIVOT: f32 = 44.0;
 const WALL_GAP: f64 = 8.0; // kept between the camera and walls, floors and ceilings (the near plane's corners are 7.7 out)
 const HIDE_NEAR: f32 = 28.0; // the camera nearer the pivot than this: the figure is not drawn,
 const SHOW_FAR: f32 = 36.0; // until it is this far again
-const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the indoor camera may stand, in IN_RIGHTs, best first
+const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the camera may stand beside walls, of its place there, best first
 const CAM_TURN: f32 = 2.0; // radians per second
 // The mouse tilts the boom: the camera's angle above the pivot's height (0 = level with it, up positive) is the default one (the
 // atan of BOOM_UP over BOOM_BACK, 0.1853) plus `tilt`, kept between these limits so that the camera neither goes below the figure's
@@ -993,33 +996,39 @@ pub struct Boom {
     pub free_tilt: f32,
 }
 
-// Is (x, y, z) in a parked car, or too near one for the camera?
-fn in_car(cars: &Vec<Obstacle>, p: [f64; 3], q: [f64; 3], f: f32) -> bool {
+// Is the camera, `f` of the way from p to q, in a car or another thing that stands about, or too near one? (Not the buildings.)
+fn in_thing(cars: &Vec<Obstacle>, p: [f64; 3], q: [f64; 3], f: f32) -> bool {
     let f = f as f64;
     let x = p[0] + (q[0] - p[0]) * f;
     let y = p[1] + (q[1] - p[1]) * f;
     let z = p[2] + (q[2] - p[2]) * f;
     for k in 0..cars.len() {
-        if cars[k].kind == KIND_CAR && cars[k].sphere_hit(x, y, z, CAR_GAP).is_some() {
+        let gap = if cars[k].kind == KIND_CAR { CAR_GAP } else { THING_GAP };
+        if cars[k].kind != KIND_BOX && cars[k].kind != KIND_BLOCK {
+            let mut o = cars[k];
+            o.crown_r = 0.0; // (under a tree it is among the branches: that is the look of a wood)
+            if o.sphere_hit(x, y, z, gap).is_none() {
+                continue;
+            }
             return true;
         }
     }
     false
 }
 
-// The farthest the camera may stand on the way from p to q (x, y, height), 't' of it or less, without being in a parked car. The way
+// The farthest the camera may stand on the way from p to q (x, y, height), 't' of it or less, without being in a parked car or the like. The way
 // may lead through one: what counts is where it stands.
-fn clear_of_cars(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut Vec<Obstacle>) -> f32 {
+fn clear_of_things(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut Vec<Obstacle>) -> f32 {
     let far = ((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1])).sqrt();
     world.obstacles_near(p[0], p[1], far + CAR_GAP, scratch);
-    if !in_car(scratch, p, q, t) {
+    if !in_thing(scratch, p, q, t) {
         return t;
     }
     let mut out = 0.0f32;
     let mut into = t;
     for k in 1..16 {
         let f = t * (1.0 - (k as f32) / 16.0);
-        if !in_car(scratch, p, q, f) {
+        if !in_thing(scratch, p, q, f) {
             out = f;
             break;
         }
@@ -1028,7 +1037,7 @@ fn clear_of_cars(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut 
     // the very place where it comes out, so that the camera holds still there
     for _k in 0..10 {
         let mid = (out + into) * 0.5;
-        if in_car(scratch, p, q, mid) {
+        if in_thing(scratch, p, q, mid) {
             into = mid;
         } else {
             out = mid;
@@ -1127,18 +1136,19 @@ impl Boom {
         let (px, py) = (off[0], off[1]);
         let ca = pa + up as f64;
         if world.houses {
-            // indoors, give up some of the right offset where that lets the camera stand farther out
+            // indoors, and beside a house's wall, give up some of the right offset where that lets the camera stand farther out
             let mut goal = 1.0f32;
-            if self.inside > 0.0 {
-                let mut best = -1.0f64;
-                for k in 0..SIDES.len() {
-                    let r = (right * SIDES[k]) as f64;
-                    let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
-                    let f = world.house_enter([px, py, pa], q, WALL_GAP);
-                    if f > best + 0.05 {
-                        best = f;
-                        goal = SIDES[k];
-                    }
+            let mut best = -1.0f64;
+            for k in 0..SIDES.len() {
+                if best >= 0.95 {
+                    break;
+                }
+                let r = (right * SIDES[k]) as f64;
+                let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
+                let f = world.house_enter([px, py, pa], q, WALL_GAP);
+                if f > best + 0.05 {
+                    best = f;
+                    goal = SIDES[k];
                 }
             }
             if snap {
@@ -1163,16 +1173,16 @@ impl Boom {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
-            if world.collide && world.boom_blocked(sx, sy, sa, scratch) {
-                limit = ((i - 1) as f32) / (steps as f32);
-                break;
-            }
         }
         let mut target = limit.max(BOOM_MIN_T);
-        if world.houses {
-            // a wall, floor or ceiling of an open house: as near the figure as it takes
-            target = target.min(world.house_enter([px, py, pa], [cx, cy, ca], WALL_GAP) as f32);
+        // the walls, floors and ceilings of open houses: as near the figure as it takes
+        let way = if world.houses { world.house_way([px, py, pa], [cx, cy, ca], WALL_GAP) } else { Way::open() };
+        if world.collide {
+            // a building, and a sign or an awning: before it
+            target = target.min(world.clear_way([px, py, pa], [cx - px, cy - py, ca - pa], WALL_GAP, false, scratch) as f32);
+            target = target.min((world.screened([px, py, pa], [cx, cy, ca]) as f32).max(SCREEN_MIN_T));
         }
+        target = target.min(way.far(target as f64) as f32);
         if snap || target < self.t {
             self.t = target;
         } else {
@@ -1190,9 +1200,9 @@ impl Boom {
         }
         let mut lifted = 0.0; // of the camera at the boom's full length
         if world.collide {
-            let mut clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            let mut clear = clear_of_things(world, [px, py, pa], [cx, cy, ca], reach, scratch);
             // a car right behind the player: from over its roof, if there is room
-            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
+            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && world.screened([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)]) >= reach as f64 && clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
             let goal = if lift { 1.0 } else { 0.0 };
             self.over = if snap { goal } else { self.over + (goal - self.over) * (6.0 * dt).min(1.0) };
             if self.over < 0.01 {
@@ -1200,13 +1210,17 @@ impl Boom {
             }
             if self.over > 0.0 {
                 // on the way up or down it is still kept out of the car
-                clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
+                clear = clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
                 lifted = OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64);
             }
             if clear < reach {
                 reach = clear;
                 self.t = clear;
             }
+        }
+        if lifted == 0.0 {
+            // (nor may a door, a car or the way out leave it beside a frame that it only goes past)
+            reach = way.far(reach as f64).min(reach as f64) as f32;
         }
         let t = reach as f64;
         let x = px + (cx - px) * t;

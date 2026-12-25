@@ -24,6 +24,8 @@ pub struct Hit {
 
 // How far below an obstacle's own bottom it still stops a line of sight: on a slope the walls go on into the ground.
 const SIGHT_UNDER: f64 = 40.0;
+pub const CHASE_MIN: f64 = 0.25;
+pub const CHASE_ROOM: f64 = 24.0; // game units beside the camera of a car or a boat, at its full distance
 const SIGHT_HOUSE_SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
 
 // Keeps the part of the stretch [t0, t1] where g0 + t * g1 <= 0; false when nothing is left.
@@ -277,19 +279,36 @@ impl World {
         false
     }
 
-    // inside_building for the figure's boom camera: an open house is solid only from its roof up (its walls, floors and ceilings are
-    // tested as they are, world.house_enter).
-    pub fn boom_blocked(&self, x: f64, y: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
-        self.obstacles_near(x, y, 4.0, scratch);
-        for k in 0..scratch.len() {
-            if scratch[k].kind == KIND_BOX && scratch[k].sphere_hit(x, y, z, 4.0).is_some() {
-                if self.houses && self.opened(&scratch[k]) && z <= scratch[k].top + 4.0 {
-                    continue;
-                }
-                return true;
-            }
+    // How far a camera may be from p, 0 to 1 of the way to p + off, for the buildings: before the first that is in the way, with `room`
+    // beside it at the full distance, less nearer by. `walls`: those of the open houses too (else they are solid only from the roof up:
+    // the figure's camera asks their walls as they are, world.house_enter).
+    pub fn clear_way(&self, p: [f64; 3], off: [f64; 3], room: f64, walls: bool, scratch: &mut Vec<Obstacle>) -> f64 {
+        const STEPS: i32 = 40;
+        let long = (off[0] * off[0] + off[1] * off[1]).sqrt();
+        self.obstacles_near(p[0] + off[0] * 0.5, p[1] + off[1] * 0.5, long * 0.5 + room, scratch);
+        scratch.retain(|o| o.kind == KIND_BOX);
+        if scratch.is_empty() {
+            return 1.0;
         }
-        false
+        let hits = |t: f64| {
+            let q = [p[0] + off[0] * t, p[1] + off[1] * t, p[2] + off[2] * t];
+            scratch.iter().any(|o| o.sphere_hit(q[0], q[1], q[2], (room * t).max(1.0)).is_some() && (walls || !self.houses || q[2] > o.top + 4.0 || !self.opened(o)))
+        };
+        let mut out = 0.0f64;
+        for i in 1..(STEPS + 1) {
+            let t = (i as f64) / (STEPS as f64);
+            if hits(t) {
+                // the very place, so that the camera does not go by steps
+                let mut into = t;
+                for _k in 0..6 {
+                    let mid = (out + into) * 0.5;
+                    if hits(mid) { into = mid } else { out = mid }
+                }
+                return out;
+            }
+            out = t;
+        }
+        1.0
     }
 
     // Sweeps a sphere of `radius` from p0 to p1 (game units: x, y, height) against the buildings, trees, rocks, the hangar, the pole

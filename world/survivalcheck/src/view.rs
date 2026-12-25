@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use fang::math::{cos, sin, PI};
-use worldlib::character::Boom;
+use worldlib::character::{Boom, LEVEL_TILT};
+use worldlib::collide::{CHASE_MIN, CHASE_ROOM};
 use worldlib::game::Game;
 use worldlib::obstacle::{self, Obstacle};
 
@@ -77,6 +78,13 @@ fn triangles(g: &Game) -> BTreeMap<(i32, i32), Vec<Tri>> {
     out
 }
 
+// How broad it is: a lamp post or a railing hides nothing.
+fn breadth(t: &Tri) -> f64 {
+    let (e, f, g) = (sub(t[1], t[0]), sub(t[2], t[0]), sub(t[2], t[1]));
+    let n = cross(e, f);
+    dot(n, n).sqrt() / dot(e, e).max(dot(f, f)).max(dot(g, g)).sqrt().max(1.0e-6)
+}
+
 fn thing(g: &Game, p: [f64; 3], obs: &mut Vec<Obstacle>) -> &'static str {
     g.world.obstacles_near(p[0], p[1], 14.0, obs);
     let mut best = (1.0e9, "something else");
@@ -138,8 +146,13 @@ pub fn run(c: &mut Check) {
         }
         g.ch.place(x, y, 0.0);
         g.ch.z = floor;
-        for turn in 0..8 {
+        for m in 0..16 {
+            let turn = m % 8;
             let mut boom = Boom::new(PI * (turn as f32) / 4.0);
+            boom.shoulder = true;
+            if m >= 8 {
+                boom.look(0.0, LEVEL_TILT); // as survival begins
+            }
             let v = boom.update(&g.world, &g.ch, 0.0, false, 1.0 / 60.0, true, &mut obs);
             let eye = [v.x, v.y, v.alt];
             let (sy, cy, sp, cp) = (sin(v.yaw) as f64, cos(v.yaw) as f64, sin(v.pitch) as f64, cos(v.pitch) as f64);
@@ -154,11 +167,13 @@ pub fn run(c: &mut Check) {
                     }
                 }
             }
-            let first = |d: [f64; 3]| {
+            let first = |d: [f64; 3], broad: f64| {
                 let mut best = 1.0e9f64;
                 for t in near.iter() {
                     if let Some(r) = meets(eye, d, t) {
-                        best = best.min(r);
+                        if r < best && breadth(t) > broad {
+                            best = r;
+                        }
                     }
                 }
                 best
@@ -168,7 +183,7 @@ pub fn run(c: &mut Check) {
             for k in 0..(COLS * ROWS) {
                 let (u, w) = ((((k % COLS) as f64 + 0.5) / COLS as f64 * 2.0 - 1.0) * TAN_W, (((k / COLS) as f64 + 0.5) / ROWS as f64 * 2.0 - 1.0) * TAN_H);
                 let d = [ahead[0] + right[0] * u + up[0] * w, ahead[1] + right[1] * u + up[1] * w, ahead[2] + up[2] * w];
-                let r = first(d);
+                let r = first(d, 0.0);
                 if r < CLOSE {
                     close += 1;
                     at = [eye[0] + d[0] * r, eye[1] + d[1] * r, eye[2] + d[2] * r];
@@ -177,7 +192,7 @@ pub fn run(c: &mut Check) {
             let mut covered = !boom.close;
             for h in [36.0, 54.0] {
                 let d = sub([x, y, floor + h], eye);
-                let r = first(d);
+                let r = first(d, 7.0);
                 if r > 0.9 {
                     covered = false;
                 } else {
@@ -195,7 +210,7 @@ pub fn run(c: &mut Check) {
                 let e = count[side].by.entry(what).or_insert((0, 0));
                 e.0 += filled as u32;
                 e.1 += covered as u32;
-                if told[side] < 14 && n % 7 == 0 {
+                if told[side] < 4 {
                     told[side] += 1;
                     println!("        {} at {:.0} {:.0} turn {}: {} of {} close, covered {}, {} at {:.0} {:.0} {:.0}, camera {:.0} {:.0} {:.0}, boom {:.2}, hidden {}", if side == 0 { "in" } else { "out" }, x, y, turn, close, COLS * ROWS, covered, what, at[0], at[1], at[2] - floor, eye[0], eye[1], eye[2] - floor, boom.t, boom.close);
                 }
@@ -211,4 +226,82 @@ pub fn run(c: &mut Check) {
         }
     }
     c.line(count[0].looks > 200 && count[1].looks > 5000, "there is enough to look at");
+    // (who stands with the back to a wall sees what is before the eyes: that is the house's share)
+    let things: u32 = count[1].by.iter().filter(|e| *e.0 != "house").map(|e| (e.1).0 + (e.1).1).sum();
+    c.line(things <= 2, &format!("in the open no sign, post, roof or shed fills the picture or hides the player: {} times", things));
+    c.line(count[1].filled * 1000 < count[1].looks, "nor does a house, but seldom");
+    behind_a_sign(c, &mut g, &mut obs);
+    drives(c, &mut g, &mut obs);
+}
+
+// Straight before every plate near by, on both sides: the camera behind the figure does not get beyond it.
+fn behind_a_sign(c: &mut Check, g: &mut Game, obs: &mut Vec<Obstacle>) {
+    let mut signs: Vec<Tri> = Vec::new();
+    for s in g.world.slots.iter().filter(|s| s.live) {
+        for q in s.screens.iter() {
+            let t = q.t;
+            let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+            // (upright, and at a height where it hides something)
+            let low = t[0][2].min(t[1][2]).min(t[2][2]) - g.world.footing(t[0][0], t[0][1]);
+            if q.broad && n[2].abs() < 0.1 * dot(n, n).sqrt() && low > 30.0 && low < 70.0 && breadth(&t) > 15.0 {
+                signs.push(t);
+            }
+        }
+    }
+    let (mut looks, mut beyond, mut before) = (0, 0, 0);
+    for t in signs.iter() {
+        let m = [(t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0];
+        let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+        let l = (n[0] * n[0] + n[1] * n[1]).sqrt().max(1.0e-9);
+        for side in [-1.0, 1.0] {
+            let (nx, ny) = (n[0] / l * side, n[1] / l * side);
+            for away in [35.0, 60.0, 90.0] {
+                let (mut x, mut y) = (m[0] + nx * away, m[1] + ny * away);
+                let floor = g.world.footing(x, y);
+                if g.world.collide_circle(&mut x, &mut y, 12.0, floor, obs) || g.world.indoors(x, y, floor + 30.0) || g.world.inside_building(x, y, floor + 30.0, obs) {
+                    continue;
+                }
+                g.ch.place(x, y, 0.0);
+                g.ch.z = floor;
+                let mut boom = Boom::new(fang::math::atan2(-nx as f32, -ny as f32));
+                boom.shoulder = true;
+                let v = boom.update(&g.world, &g.ch, 0.0, false, 1.0 / 60.0, true, obs);
+                looks += 1;
+                // from the eyes to the camera
+                let (from, to) = ([x, y, floor + 46.0], [v.x, v.y, v.alt]);
+                beyond += meets(from, sub(to, from), t).map_or(false, |r| r < 1.0) as i32;
+                let full = [x - nx * 160.0, y - ny * 160.0, floor + 76.0];
+                before += meets(from, sub(full, from), t).map_or(false, |r| r < 1.0) as i32;
+            }
+        }
+    }
+    println!("      {} looks with the back to a sign or a band: {} have it behind them, {} cameras beyond it", looks, before, beyond);
+    c.line(before >= 20 && beyond == 0, "with the back to a sign the camera stays before it");
+}
+
+// The camera behind a car, wherever cars stand near by, all round: with room to the walls.
+fn drives(c: &mut Check, g: &mut Game, obs: &mut Vec<Obstacle>) {
+    let mut at: Vec<(f64, f64)> = Vec::new();
+    for s in g.world.slots.iter().filter(|s| s.live) {
+        for o in s.obs.iter().filter(|o| o.kind == obstacle::KIND_CAR) {
+            at.push((o.x, o.y));
+        }
+    }
+    let (mut looks, mut into, mut tight) = (0, 0, 0);
+    for (x, y) in at.iter() {
+        let z = g.world.footing(*x, *y);
+        for turn in 0..32 {
+            let a = PI * turn as f32 / 16.0;
+            let off = [sin(a) as f64 * 449.0, cos(a) as f64 * 449.0, 100.0];
+            let p = [*x, *y, z + 75.0];
+            let t = g.world.clear_way(p, off, CHASE_ROOM, true, obs).max(CHASE_MIN);
+            let q = [p[0] + off[0] * t, p[1] + off[1] * t, p[2] + off[2] * t];
+            looks += 1;
+            into += g.world.inside_building(q[0], q[1], q[2], obs) as i32;
+            // no wall on the way there either
+            tight += (1..20).any(|k| { let r = t * k as f64 / 20.0; g.world.inside_building(p[0] + off[0] * r, p[1] + off[1] * r, p[2] + off[2] * r, obs) }) as i32;
+        }
+    }
+    println!("      {} looks from behind {} cars: {} in a building, {} with one between", looks, at.len(), into, tight);
+    c.line(looks > 200 && into * 200 <= looks && tight * 200 <= looks, "the camera behind a car stays out of the houses");
 }

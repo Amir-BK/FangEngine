@@ -610,6 +610,9 @@ pub fn holds(b: &Block, a: f64, f: f64, z: f64, r: f64) -> bool {
     z + HEAD > b.z0 && z < b.z1 - 1.0 && ea * ea + ef * ef < r * r
 }
 
+const TOUCH: f64 = 1.5; // game units: so near the camera goes past a thing that is beside the figure,
+const BESIDE: f64 = 5.0; // which is one no farther than this beyond what the camera keeps from everything
+
 // Where the segment from p to q (a, f, height) first enters the box grown by `g`, as a fraction of it; 2 if it does not.
 pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
     let lo = [b.a0 - g, b.f0 - g, b.z0 - g];
@@ -638,6 +641,52 @@ pub(crate) fn enter_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
         }
     }
     t0
+}
+
+// Where the line from p to q comes out of the box grown by g, for one that goes through it: the fraction of it, more than 1 if q is in it.
+fn leave_box(p: [f64; 3], q: [f64; 3], b: &Block, g: f64) -> f64 {
+    let lo = [b.a0 - g, b.f0 - g, b.z0 - g];
+    let hi = [b.a1 + g, b.f1 + g, b.z1 + g];
+    let mut out = 2.0f64;
+    for k in 0..3 {
+        let d = q[k] - p[k];
+        if d > 1.0e-9 {
+            out = out.min((hi[k] - p[k]) / d);
+        } else if d < -1.0e-9 {
+            out = out.min((lo[k] - p[k]) / d);
+        }
+    }
+    out
+}
+
+// How far the camera may go from the figure, for the walls and things of the houses.
+pub struct Way {
+    pub free: f64,  // to here nothing is met: `grow` is kept from what is ahead, less from what is beside the figure already,
+    pub past: Vec<(f64, f64)>, // which it goes past: it may not come to rest from here to here
+    pub tight: f64, // where that comes to nothing: no nearer to any of it than the figure is
+}
+
+impl Way {
+    pub fn open() -> Way {
+        Way { free: 1.0, past: Vec::new(), tight: 1.0 }
+    }
+
+    // Where it comes to rest if nothing else lets it farther than `most`.
+    pub fn far(&self, most: f64) -> f64 {
+        let mut t = self.free.min(most);
+        let mut again = true;
+        while again {
+            again = false;
+            for i in 0..self.past.len() {
+                let (from, to) = self.past[i];
+                if t > from && t < to {
+                    t = from;
+                    again = true;
+                }
+            }
+        }
+        t.max(self.tight.min(most))
+    }
 }
 
 // How far a point (a, f, height) is outside a box, along the axis it is farthest out on: 0 in it.
@@ -1593,34 +1642,43 @@ impl HouseWalk {
 
     // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor, ceiling, door or piece
     // of furniture: a fraction of the way, 1 if nothing is there.
-    pub fn enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
+    pub fn enter(&self, p: [f64; 3], q: [f64; 3], grow: f64, way: &mut Way) {
         let dx = p[0] - self.cx;
         let dy = p[1] - self.cy;
         let len = (q[0] - p[0]).abs() + (q[1] - p[1]).abs();
         if dx * dx + dy * dy > (self.reach + len + grow) * (self.reach + len + grow) {
-            return 1.0;
+            return;
         }
         let (pa, pf) = to_local(&self.spec, p[0], p[1]);
         let (qa, qf) = to_local(&self.spec, q[0], q[1]);
         let from = [pa, pf, p[2]];
         let to = [qa, qf, q[2]];
-        let mut best = 1.0f64;
         for i in 0..self.seen_blocks() {
             let b = match self.seen_block(i) {
                 Some(b) => b,
                 None => continue,
             };
-            let mut t = enter_box(from, to, &b, grow);
-            if t <= 0.0 {
-                // already within `grow` of it, where there is no more room: no nearer than that
-                t = enter_box(from, to, &b, (box_gap(from, &b) - 0.05).max(0.5).min(grow));
-                if t <= 0.0 {
-                    continue;
-                }
+            let t = enter_box(from, to, &b, grow);
+            if t > 1.0 {
+                continue;
             }
-            best = best.min(t);
+            let gap = box_gap(from, &b);
+            if gap < grow + BESIDE {
+                // Beside the figure already, as a sill is when one leans on the wall. The way may lead past it, if it does not touch it;
+                // it only must not end there.
+                let touch = enter_box(from, to, &b, (gap - 0.05).max(0.0).min(TOUCH));
+                if touch > 0.0 {
+                    way.free = way.free.min(touch);
+                }
+                way.past.push((t, leave_box(from, to, &b, grow)));
+            } else {
+                way.free = way.free.min(t);
+            }
+            let t = if t > 0.0 { t } else { enter_box(from, to, &b, (gap - 0.05).max(0.5).min(grow)) };
+            if t > 0.0 {
+                way.tight = way.tight.min(t);
+            }
         }
-        best
     }
 
     // Where a line of sight from p to q (world game units: x, y, height) is stopped by the house, as a fraction of the way; 1.0 if

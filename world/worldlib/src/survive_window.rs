@@ -4,7 +4,10 @@
 
 use worldgen::civic;
 
+use fang::math::{cos, sin};
+
 use crate::character::Character;
+use crate::doorways::AHEAD;
 use crate::housewalk;
 use crate::survive::{EventKind, Survival};
 use crate::shelves::score_of;
@@ -73,6 +76,14 @@ impl Survival {
                         let face = if out < 0.0 { c.t0 } else { c.t1 };
                         let d = (face - v) * out;
                         if d < 0.0 || d > REACH {
+                            continue;
+                        }
+                        // the glass itself has to be ahead, not a wall beside it: nobody jumps out who turned to do something else
+                        let glass = u.max(c.lo).min(c.hi);
+                        let (ga, gf) = if c.along_i { (glass, face + out * 4.0) } else { (face + out * 4.0, glass) };
+                        let (gx, gy) = housewalk::to_world(&h.spec, ga, gf);
+                        let (gx, gy) = (gx - px, gy - py);
+                        if -((sin(self.gaze) as f64) * gx + (cos(self.gaze) as f64) * gy) < AHEAD * (gx * gx + gy * gy).sqrt() {
                             continue;
                         }
                         let mid = u.max(c.lo + BODY).min((c.hi - BODY).max(c.lo + BODY));

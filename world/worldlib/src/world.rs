@@ -1328,7 +1328,11 @@ impl World {
     // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling of an open
     // house: a fraction of the way, 1 if nothing is there.
     pub fn house_enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
-        let mut best = 1.0f64;
+        self.house_way(p, q, grow).far(1.0)
+    }
+
+    pub fn house_way(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> housewalk::Way {
+        let mut way = housewalk::Way::open();
         let cx0 = ((p[0] - HOUSE_SPAN) / 1000.0).floor() as i32;
         let cx1 = ((p[0] + HOUSE_SPAN) / 1000.0).floor() as i32;
         let cy0 = ((p[1] - HOUSE_SPAN) / 1000.0).floor() as i32;
@@ -1338,15 +1342,17 @@ impl World {
                 if let Some(i) = self.get(cx, cy) {
                     let open = &self.slots[i].open;
                     for k in 0..open.len() {
-                        best = best.min(open[k].enter(p, q, grow));
+                        open[k].enter(p, q, grow, &mut way);
                     }
                 }
             }
         }
         if self.blocks.any() {
-            best = best.min(self.blocks.enter(p, q, grow).0);
+            let t = self.blocks.enter(p, q, grow).0;
+            way.free = way.free.min(t);
+            way.tight = way.tight.min(t);
         }
-        best
+        way
     }
 
     // The doorway, or the hole in a wall, that (x, y) at about the height z is in or right before, for who fills it with blocks: the middle

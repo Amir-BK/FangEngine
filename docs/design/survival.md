@@ -498,6 +498,8 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
 - What stands between the camera and the player is seen through; a zombie right before the lens is not drawn; when the camera is squeezed against the player's back the player is not drawn.
+- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and B goes out of a window only so. A door beside one that is ahead does not
+  come first because it is being beaten on, unless one looks that way too. Check: `survivalcheck lens`.
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets
 marks that differ by about 1, so only large differences mean something. `tools/survival-balance.sh` plays whole nights by itself and says how many are lived through.

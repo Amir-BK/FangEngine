@@ -70,6 +70,7 @@ pub mod ragdoll;
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
+pub mod screens; // what hides the view though it stops nobody: signs, awnings, eaves
 pub mod shapes;
 pub mod skies;
 pub mod skilift;
