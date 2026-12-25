@@ -88,19 +88,41 @@ fn half(phase: f32) -> bool {
 }
 
 fn shot_of(w: u8) -> &'static str {
-    match w {
+    shot_name(w).unwrap_or("rifle")
+}
+
+// The shot a gun has of its own: a preset of sounds/gun.presets (survivalcheck walks them all).
+pub fn shot_name(w: u8) -> Option<&'static str> {
+    Some(match w {
         weapon::PISTOL => "pistol",
         weapon::SHOTGUN => "shotgun",
         weapon::SMG => "smg",
         weapon::MOSIN => "mosin",
         weapon::GARAND => "garand",
         weapon::WINCHESTER => "winchester",
-        _ => "rifle",
-    }
+        weapon::RIFLE => "rifle",
+        weapon::AK => "ak",
+        weapon::CARBINE => "carbine",
+        weapon::REVOLVER => "revolver",
+        weapon::SAWN_OFF => "sawn_off",
+        weapon::CROSSBOW => "crossbow",
+        _ => return None,
+    })
+}
+
+// And the swing of what one strikes with: a preset of sounds/blow.presets.
+pub fn swing_name(w: u8) -> Option<&'static str> {
+    Some(match w {
+        weapon::FISTS | weapon::NAIL_BAT | weapon::SPEAR => "swing_fists",
+        weapon::BAT => "swing_bat",
+        weapon::KNIFE | weapon::HATCHET | weapon::MACHETE => "swing_blade",
+        weapon::FIRE_AXE | weapon::CROWBAR | weapon::SLEDGE => "swing_heavy",
+        _ => return None,
+    })
 }
 
 fn blade(w: u8) -> bool {
-    w == weapon::KNIFE || w == weapon::HATCHET
+    w == weapon::KNIFE || w == weapon::HATCHET || w == weapon::MACHETE || w == weapon::FIRE_AXE
 }
 
 fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
@@ -366,7 +388,7 @@ impl Once {
             }
             EventKind::Swing => {
                 let w = e.amount as u8;
-                let preset = if w == weapon::BAT { "swing_bat" } else if blade(w) { "swing_blade" } else { "swing_fists" };
+                let preset = swing_name(w).unwrap_or("swing_fists");
                 self.ring(game, "blow", preset, chest, 5.0, 1.0);
             }
             EventKind::Dry => {
@@ -374,8 +396,9 @@ impl Once {
             }
             EventKind::Reload => {
                 let w = e.amount as u8;
-                let one_by_one = w == weapon::SHOTGUN || w == weapon::WINCHESTER || w == weapon::MOSIN;
-                let i = self.ring(game, "handling", if one_by_one { "rounds" } else { "magazine" }, chest, 5.0, 1.0);
+                let one_by_one = w == weapon::SHOTGUN || w == weapon::WINCHESTER || w == weapon::MOSIN || w == weapon::REVOLVER || w == weapon::SAWN_OFF;
+                let preset = if w == weapon::CROSSBOW { "cock" } else if one_by_one { "rounds" } else { "magazine" };
+                let i = self.ring(game, "handling", preset, chest, 5.0, 1.0);
                 self.rings[i].until = Until::ReloadStops;
             }
             EventKind::Reloaded => {

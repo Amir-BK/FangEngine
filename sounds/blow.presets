@@ -77,3 +77,9 @@ smack 0
 again 0.6
 again_at 0.24
 level 0.6
+
+preset swing_heavy
+label A fire axe, a sledgehammer or a crowbar
+air 1.2
+air_hz 300
+air_len 0.4

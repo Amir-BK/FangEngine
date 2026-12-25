@@ -7,6 +7,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_C, KEY_I, KEY_R, K
 use fang::math::{atan2, cos, sin, tan, Vec3, PI};
 use fang::rng::Rng;
 use survival::foe;
+use survival::item;
 use survival::needs::Needs;
 use survival::senses::Mind;
 use survival::weapon;
@@ -24,7 +25,7 @@ use worldlib::survive_window::Leap;
 use crate::harness::{frame, input, new_game, seen, set_all_doors, survival, survival_mut, Check};
 use crate::lens::{gap, nearest, BODY};
 
-const GUNS: [u8; 7] = [weapon::PISTOL, weapon::SHOTGUN, weapon::SMG, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
+const GUNS: [u8; 12] = [weapon::PISTOL, weapon::SHOTGUN, weapon::SMG, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::AK, weapon::CARBINE, weapon::REVOLVER, weapon::SAWN_OFF, weapon::CROSSBOW];
 
 fn give(g: &mut Game, what: &str) {
     let mut arg = what.to_string();
@@ -51,6 +52,8 @@ pub fn arm(g: &mut Game, w: u8) {
         weapon::GARAND => "garand",
         weapon::WINCHESTER => "winchester",
         weapon::SMG => "smg",
+        // the newer ones: items and weapons count on from the AK's
+        _ if w >= weapon::AK => item::WORDS[(item::AK + (w - weapon::AK)) as usize],
         _ => "knife",
     };
     give(g, name);

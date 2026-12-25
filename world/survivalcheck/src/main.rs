@@ -2,6 +2,7 @@
 // the parts are wired to each other, not that the game is balanced. One file per part; a slice adds its checks to its own.
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
+mod arms;
 mod balance;
 mod ballistics;
 mod director;
@@ -72,6 +73,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }

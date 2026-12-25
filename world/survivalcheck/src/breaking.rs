@@ -652,6 +652,62 @@ fn followed(c: &mut Check, g: &mut Game) {
     c.line(came == tries, &format!("and it comes in by a hole in the wall: {} of {}", came, tries));
 }
 
+// The newer heavy blows: the table's counts (docs/design/arms.md), and a piece out of each kind of wall by hand in as many.
+fn newer(c: &mut Check, g: &mut Game) {
+    let walls_of = [breaking::PARTITION, breaking::SIDING, breaking::RENDER, breaking::BRICK, breaking::PLATE, breaking::CONCRETE];
+    let sledge: Vec<f64> = walls_of.iter().map(|s| breaking::blows(weapon::SLEDGE, *s)).collect();
+    let mut best = true;
+    for s in walls_of.iter() {
+        for w in [weapon::BAT, weapon::HATCHET, weapon::FIRE_AXE, weapon::CROWBAR] {
+            best = best && (breaking::blows(w, *s) == 0.0 || breaking::blows(weapon::SLEDGE, *s) <= breaking::blows(w, *s));
+        }
+    }
+    c.line(sledge == vec![3.0, 4.0, 4.0, 9.0, 9.0, 10.0] && best, "the sledgehammer: partition 3, siding 4, render 4, brick 9, plate 9, concrete 10, and no other blow is better on a wall");
+    let mut fewer = true;
+    for s in 0..breaking::STUFFS as u8 {
+        let (axe, hatchet) = (breaking::blows(weapon::FIRE_AXE, s), breaking::blows(weapon::HATCHET, s));
+        fewer = fewer && axe <= (hatchet * 0.75).ceil() && axe > 0.0;
+    }
+    c.line(fewer, "the fire axe needs about a third fewer blows than the hatchet, everywhere");
+    let mut crow = true;
+    for s in [breaking::PLANKS, breaking::SHED, breaking::WINDOW, breaking::POST] {
+        for w in [weapon::BAT, weapon::HATCHET, weapon::MACHETE, weapon::FIRE_AXE, weapon::SLEDGE] {
+            crow = crow && breaking::blows(weapon::CROWBAR, s) <= breaking::blows(w, s);
+        }
+    }
+    c.line(crow, "the crowbar is the best on planks, sheds, windows and posts");
+    let m = |s| breaking::blows(weapon::MACHETE, s);
+    let soft = m(breaking::LEAVES) == breaking::blows(weapon::HATCHET, breaking::LEAVES);
+    let hard = [breaking::LAMP, breaking::RENDER, breaking::BRICK, breaking::PLATE, breaking::APPLIANCE, breaking::POTTERY, breaking::STONE, breaking::CAR, breaking::CONCRETE].iter().all(|s| m(*s) == 0.0);
+    c.line(soft && hard && m(breaking::TREE) > 2.0 * breaking::blows(weapon::HATCHET, breaking::TREE), "the machete is the hatchet on leaves and far worse on what is hard");
+    let list = spots(g);
+    let mut wrong = Vec::new();
+    let mut done = 0;
+    for (id, w) in [(item::SLEDGE, weapon::SLEDGE), (item::FIRE_AXE, weapon::FIRE_AXE), (item::CROWBAR, weapon::CROWBAR)] {
+        for stuff in [breaking::SIDING, breaking::RENDER, breaking::BRICK] {
+            if let Some(s) = list.iter().find(|s| s.stuff == stuff) {
+                g.world.mend_walls();
+                calm(g, 0, 0, 3);
+                arm(g, id);
+                put(g, s.x - s.fx * 34.0, s.y - s.fy * 34.0, s.floor, s.fx, s.fy);
+                let want = breaking::blows(w, stuff) as u32;
+                let n = blows(g, want + 5);
+                done += 1;
+                if n != want || g.world.doors.holes.is_empty() {
+                    wrong.push(format!("{} {} at {} of {}", weapon::def(w).name, breaking::name(stuff), n, want));
+                }
+                calm(g, 0, 0, 90);
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        println!("      {}", wrong.join("; "));
+    }
+    c.line(done >= 3 && wrong.is_empty(), "the newer heavy ones break a piece out of those walls in as many blows as their rows say");
+    g.world.mend_walls();
+    calm(g, 0, 0, 3);
+}
+
 pub fn run(c: &mut Check) {
     let mut g = new_game();
     g.world.set_rich(true); // the towns have no fences without it
@@ -668,6 +724,11 @@ pub fn run(c: &mut Check) {
     all_of_it(c, &mut g);
     pellets(c, &mut g);
     upstairs(c, &mut g);
+    // (in a world of its own: it leaves holes and wood behind)
+    let mut g = new_game();
+    g.world.set_rich(true);
+    calm(&mut g, 0, 0, 300);
+    newer(c, &mut g);
 }
 
 // The pellets of one shot land in one step, and the house has its hole only in the next frame: a piece counts once all the same.

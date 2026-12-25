@@ -422,17 +422,46 @@ fn reach_palm(f: &Frame, grip: Vec3, hand: Vec3, out: f32, palm: Vec3) -> Option
     Some(Reach { grip: grip, hand: hand, pole: f.at(out, -1.0, -0.25), palm: p })
 }
 
+// How a gun is held: with both hands on a long one, and how far along it the left hand is, in the gun's units (of a short one only the walk asks).
+// survivalcheck walks all guns for a line here.
+pub fn gun_hold(w: u8) -> Option<(bool, f32)> {
+    Some(match w {
+        weapon::PISTOL => (false, 9.5),
+        weapon::SHOTGUN => (true, 11.2),
+        weapon::RIFLE => (true, 9.5),
+        weapon::MOSIN => (true, 12.5),
+        weapon::GARAND => (true, 12.0),
+        weapon::WINCHESTER => (true, 10.5),
+        weapon::SMG => (true, 6.8),
+        weapon::AK => (true, 8.0),
+        weapon::CARBINE => (true, 7.6),
+        weapon::REVOLVER => (false, 9.5),
+        weapon::SAWN_OFF => (true, 4.4),
+        weapon::CROSSBOW => (true, 7.0),
+        _ => return None,
+    })
+}
+
 fn fore_len(w: u8, upm: f32) -> f32 {
-    let d = match w {
-        weapon::SHOTGUN => 11.2,
-        weapon::RIFLE => 9.5,
-        weapon::MOSIN => 12.5,
-        weapon::GARAND => 12.0,
-        weapon::WINCHESTER => 10.5,
-        weapon::SMG => 6.8,
-        _ => 9.5,
+    let d = match gun_hold(w) {
+        Some(h) => h.1,
+        None => 9.5,
     };
     d / upm
+}
+
+// How hard a shot kicks the arms up.
+fn kick_of(w: u8) -> f32 {
+    match w {
+        weapon::PISTOL => 1.5,
+        weapon::GARAND | weapon::WINCHESTER => 1.4,
+        weapon::REVOLVER => 2.2,
+        weapon::SAWN_OFF => 2.4,
+        weapon::AK => 1.5,
+        weapon::CARBINE => 1.1,
+        weapon::CROSSBOW => 0.6,
+        _ => 1.8,
+    }
 }
 
 // Both hands on a long gun: `grip` the right hand's, the left one `fore` along it.
@@ -474,7 +503,7 @@ fn sway(h: Holding, scale: f32) -> (f32, f32, f32, f32) {
 
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
-    let long = h.weapon == weapon::SHOTGUN || h.weapon == weapon::RIFLE || h.weapon == weapon::SMG || weapon::classic(h.weapon);
+    let long = gun_hold(h.weapon).map_or(false, |g| g.0);
     let fore = fore_len(h.weapon, h.upm);
     if h.reload >= 0.0 {
         let t = h.reload.max(0.0).min(1.0);
@@ -482,12 +511,12 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let up = across(y, forward);
         let side = forward.cross(up).normalized();
         let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, 0.22);
-        let left = if weapon::classic(h.weapon) {
+        let left = if weapon::one_pull(h.weapon) {
             let load = loading(h.weapon, t);
             grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
-        } else if h.weapon == weapon::SMG {
+        } else if let Some((well, low)) = magazine_of(h.weapon) {
             // the magazine: out, down and a full one in
-            grip + (forward * SMG_WELL - up * (3.6 + SMG_DROP * magazine_out(h.reload))) * (1.0 / h.upm)
+            grip + (forward * well - up * (low + SMG_DROP * magazine_out(h.reload))) * (1.0 / h.upm)
         } else if h.weapon == weapon::SHOTGUN {
             // shell-by-shell motion from hip pouch up into underside loading gate (3 shells) then back to pump fore-end
             if t < 0.85 {
@@ -540,7 +569,7 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let u = r.cross(f).normalized();
         // the kick of the shot, by the weapon's weight, up the arms (the body's share is motion.rs's)
         let back = (1.0 - h.shot / 0.16).max(0.0);
-        let kick = back * back * if h.weapon == weapon::PISTOL { 1.5 } else if h.weapon == weapon::GARAND || h.weapon == weapon::WINCHESTER { 1.4 } else { 1.8 };
+        let kick = back * back * kick_of(h.weapon);
         let (sx, sy, _syaw, _spitch) = sway(h, 0.15);
         if long {
             let forward = (f + u * (0.09 * kick)).normalized();
@@ -631,7 +660,7 @@ fn melee_stance(h: Holding, f: &Frame) -> Stance {
 
 // Is a blow of a weapon under way?
 pub fn striking(h: &Holding) -> bool {
-    !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.weapon, h.swung, h.met) + strikes::land(h.weapon) < strikes::length(h.weapon, h.swings)
+    !weapon::def(h.weapon).gun && h.weapon != weapon::FISTS && strikes::clock(h.weapon, h.swung, h.met) * strikes::pace(h.weapon) + strikes::land(h.weapon) < strikes::length(h.weapon, h.swings)
 }
 
 pub fn stance(h: Holding) -> Stance {
@@ -664,7 +693,11 @@ pub fn arms_now(blend: &mut StanceBlend, h: Holding, aside: f32, rise: f32, dt: 
 
 // Where the muzzle is in a gun's own space (x, y); (0, 0) for anything else.
 pub fn muzzle(w: u8) -> (f32, f32) {
-    match w {
+    muzzle_of(w).unwrap_or((0.0, 0.0))
+}
+
+pub fn muzzle_of(w: u8) -> Option<(f32, f32)> {
+    Some(match w {
         weapon::PISTOL => (4.8, 1.6),
         weapon::SHOTGUN => (24.0, 1.7),
         weapon::SMG => (12.6, 1.35),
@@ -672,8 +705,13 @@ pub fn muzzle(w: u8) -> (f32, f32) {
         weapon::MOSIN => (30.5, 1.3),
         weapon::GARAND => (25.5, 1.3),
         weapon::WINCHESTER => (23.0, 1.3),
-        _ => (0.0, 0.0),
-    }
+        weapon::AK => (19.5, 1.2),
+        weapon::CARBINE => (20.0, 1.2),
+        weapon::REVOLVER => (7.0, 1.95),
+        weapon::SAWN_OFF => (11.2, 1.5),
+        weapon::CROSSBOW => (13.6, 1.9),
+        _ => return None,
+    })
 }
 
 // ---- shapes ---------------------------------------------------------------------------------------------------------------
@@ -852,7 +890,7 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             slab(b, s, 8.4, 10.6, -2.2, -0.9, 0.35, steel);
             slab(b, s, 8.0, 11.0, -3.4, -2.2, 0.16, blade);
         }
-        _ => {}
+        _ => newer(b, s, w, shot, reload, empty),
     }
 }
 
@@ -959,13 +997,271 @@ pub fn hand_motion(h: Holding, f: Vec3, u: Vec3) -> Vec3 {
     v * (1.0 / h.upm)
 }
 
+// Where along a gun with a magazine its well is, and how far down the hand takes hold of it, in the gun's units.
+fn magazine_of(w: u8) -> Option<(f32, f32)> {
+    match w {
+        weapon::SMG => Some((SMG_WELL, 3.6)),
+        weapon::AK => Some((AK_WELL, 3.0)),
+        weapon::CARBINE => Some((CARBINE_WELL, 2.8)),
+        _ => None,
+    }
+}
+
+// Where the left hand is while a gun is loaded round by round, in the gun's units from the right fist.
 fn loading(w: u8, t: f32) -> Vec3 {
+    if w == weapon::REVOLVER {
+        // six rounds from a pouch into the cylinder, which stands out to the left
+        let feed = 0.5 + 0.5 * cos(t * TWO_PI * 6.0);
+        return Vec3::new(1.0 - 1.4 * feed, 1.0 - 2.6 * feed, -1.8);
+    }
+    if w == weapon::SAWN_OFF {
+        // broken open: two shells from the pouch into the breech, and shut by the fore-end
+        let pouch = Vec3::new(-0.5, -4.6, -3.2);
+        let breech = Vec3::new(1.6, 2.6, -0.4);
+        let fore = Vec3::new(4.4, 0.3, 0.0);
+        let k: [f32; 4] = [0.15, 0.4, 0.68, 0.9];
+        let v: [Vec3; 4] = [fore, pouch, breech, fore];
+        return along(&k, &v, t);
+    }
+    if w == weapon::CROSSBOW {
+        // the string drawn back to the catch, then a bolt laid in
+        let string = Vec3::new(BOW_SLACK, 2.0, -1.0);
+        if t < 0.45 {
+            return string + (Vec3::new(BOW_DRAWN, 2.0, -1.0) - string) * ramp(t, 0.15, 0.42);
+        }
+        let k: [f32; 4] = [0.45, 0.62, 0.82, 0.95];
+        let v: [Vec3; 4] = [Vec3::new(BOW_DRAWN, 2.0, -1.0), Vec3::new(-1.0, -5.0, -3.0), Vec3::new(7.0, 2.4, -0.3), Vec3::new(7.0, 0.3, -0.2)];
+        return along(&k, &v, t);
+    }
     if w == weapon::WINCHESTER {
         let feed = 0.5 + 0.5 * cos(t * TWO_PI * 7.0);
         return Vec3::new(3.6 - feed, -0.3 - 3.2 * feed, 1.0);
     }
     let height = ramp(t, 0.18, 0.34) - ramp(t, 0.4, 0.66);
     Vec3::new(4.9, 1.7 + 4.3 * height, -3.4 * (1.0 - ramp(t, 0.12, 0.36) + ramp(t, 0.67, 0.9)))
+}
+
+const AK_WELL: f32 = 3.4;
+const CARBINE_WELL: f32 = 3.3;
+const BOW_SLACK: f32 = 9.9; // where along the crossbow the string lies loose,
+const BOW_DRAWN: f32 = 3.0; // and where the catch holds it
+
+// A four-sided bar from p to q in a weapon's space, `r` thick to each side: what does not run along an axis (a limb, a string, a bent end).
+fn bar(b: &mut Batch, s: Space, p: [f32; 3], q: [f32; 3], r: f32, c: Color) {
+    let p = Vec3::new(p[0], p[1], p[2]);
+    let q = Vec3::new(q[0], q[1], q[2]);
+    let d = (q - p).normalized();
+    let side = d.cross(Vec3::new(0.0, 1.0, 0.0));
+    let side = if side.length() < 0.01 { d.cross(Vec3::new(0.0, 0.0, 1.0)) } else { side };
+    let u = side.normalized() * r;
+    let v = u.cross(d).normalized() * r;
+    let at = |e: Vec3| s.at(e.x, e.y, e.z);
+    let ends = [u + v, v - u, -u - v, u - v];
+    for k in 0..4 {
+        let (a, e) = (ends[k], ends[(k + 1) % 4]);
+        quad(b, [at(p + a), at(p + e), at(q + e), at(q + a)], c);
+    }
+    quad(b, [at(p + ends[3]), at(p + ends[2]), at(p + ends[1]), at(p + ends[0])], c);
+    quad(b, [at(q + ends[0]), at(q + ends[1]), at(q + ends[2]), at(q + ends[3])], c);
+}
+
+// The weapons of docs/design/arms.md.
+fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
+    let steel = Color::rgb(74, 78, 86);
+    let black = Color::rgb(40, 40, 44);
+    let dark = Color::rgb(56, 58, 62);
+    let blade = Color::rgb(178, 182, 190);
+    let wood = Color::rgb(166, 88, 40);
+    let walnut = Color::rgb(96, 62, 40);
+    let ash = Color::rgb(186, 142, 92);
+    let brass = Color::rgb(206, 153, 68);
+    let red = Color::rgb(190, 40, 34);
+    let pale = Color::rgb(222, 214, 190);
+    // the magazine of the two rifles while it is out of its well
+    let drop = if reload >= 0.0 { magazine_out(reload) } else { 0.0 };
+    // the handle on the bolt goes back and forth once a shot
+    let t = shot / weapon::def(w).cooldown.max(0.01) as f32;
+    let back = if weapon::def(w).gun { ramp(t, 0.0, 0.35) - ramp(t, 0.4, 0.9) } else { 0.0 };
+    match w {
+        weapon::AK => {
+            // the wooden stock, slanting down to the shoulder
+            block(b, s, -10.6, -2.8, -2.7, 0.3, -0.1, 1.4, 0.55, 0.0, wood);
+            slab(b, s, -10.95, -10.6, -2.7, 0.3, 0.6, black);
+            slab(b, s, -2.8, 5.2, 0.2, 1.7, 0.6, steel);
+            block(b, s, -2.2, 4.4, 1.7, 2.1, 1.7, 1.95, 0.48, 0.0, black);
+            block(b, s, -1.4, 0.2, -2.0, 0.3, -2.0, 0.3, 0.45, -0.7, walnut);
+            slab(b, s, 0.3, 2.2, -0.45, -0.22, 0.18, black);
+            slab(b, s, 1.0, 1.3, -0.22, 0.2, 0.1, black);
+            // the curved magazine
+            if drop < 0.97 {
+                let y = -SMG_DROP * drop;
+                block(b, s, 2.3, 4.5, y - 1.5, y + 0.2, y - 1.5, y + 0.2, 0.4, 0.45, dark);
+                block(b, s, 2.75, 4.95, y - 3.0, y - 1.5, y - 3.0, y - 1.5, 0.4, 0.85, dark);
+                block(b, s, 3.6, 5.8, y - 4.4, y - 3.0, y - 4.4, y - 3.0, 0.4, 1.35, dark);
+            }
+            // the handguard, and over the barrel the gas tube with its cover
+            block(b, s, 5.2, 10.6, 0.1, 1.55, 0.45, 1.55, 0.68, 0.0, wood);
+            slab(b, s, 5.6, 10.0, 1.8, 2.55, 0.46, wood);
+            rod(b, s, 5.2, 13.4, 2.15, 0.0, 0.3, 0.3, steel);
+            rod(b, s, 5.2, 19.5, 1.2, 0.0, 0.34, 0.3, black);
+            slab(b, s, 12.8, 13.8, 0.85, 2.45, 0.36, black);
+            slab(b, s, 17.1, 17.9, 0.8, 2.0, 0.3, black);
+            slab(b, s, 17.35, 17.65, 2.0, 2.8, 0.12, black);
+            rod(b, s, 18.5, 19.5, 1.2, 0.0, 0.45, 0.45, steel);
+            slab(b, s, 4.2, 5.2, 2.1, 2.45, 0.34, black);
+            slab(b, s, 3.0 - 1.8 * back, 3.6 - 1.8 * back, 1.35, 1.65, 1.1, blade);
+        }
+        weapon::CARBINE => {
+            // the straight stock on its tube
+            block(b, s, -10.4, -5.0, -2.1, 1.55, -0.2, 1.55, 0.48, 0.0, black);
+            slab(b, s, -10.8, -10.4, -2.1, 1.55, 0.52, dark);
+            rod(b, s, -5.0, -2.4, 1.15, 0.0, 0.34, 0.34, steel);
+            slab(b, s, -2.6, 4.6, 0.3, 1.9, 0.58, dark);
+            block(b, s, -1.4, 0.1, -2.1, 0.4, -2.1, 0.4, 0.42, -0.8, black);
+            slab(b, s, 0.2, 2.2, -0.45, -0.22, 0.18, black);
+            slab(b, s, 1.0, 1.3, -0.22, 0.3, 0.1, black);
+            if drop < 0.97 {
+                let y = -SMG_DROP * drop;
+                block(b, s, 2.3, 4.3, y - 3.9, y + 0.3, y - 3.9, y + 0.3, 0.38, 0.55, steel);
+            }
+            // the round handguard with the grip under it
+            rod(b, s, 4.6, 11.4, 1.2, 0.0, 0.82, 0.7, black);
+            block(b, s, 7.1, 8.2, -2.7, 0.55, -2.7, 0.55, 0.4, -0.15, dark);
+            rod(b, s, 11.4, 18.6, 1.2, 0.0, 0.26, 0.26, steel);
+            rod(b, s, 18.4, 20.0, 1.2, 0.0, 0.42, 0.42, black);
+            // the carrying handle and the tower of the front sight
+            slab(b, s, -1.7, -1.0, 1.9, 3.0, 0.28, black);
+            slab(b, s, 2.9, 3.6, 1.9, 3.0, 0.28, black);
+            slab(b, s, -1.9, 3.8, 3.0, 3.35, 0.32, black);
+            block(b, s, 11.5, 12.9, 1.3, 1.7, 1.3, 3.2, 0.16, 0.0, black);
+            slab(b, s, -2.8 - 1.2 * back, -2.0 - 1.2 * back, 1.85, 2.15, 0.45, steel);
+        }
+        weapon::REVOLVER => {
+            block(b, s, -1.3, 0.3, -2.3, 0.6, -2.3, 0.6, 0.5, -0.9, walnut);
+            slab(b, s, -1.0, 0.2, 0.4, 2.3, 0.3, steel);
+            slab(b, s, -1.0, 2.9, 2.2, 2.55, 0.28, steel);
+            slab(b, s, -1.0, 2.9, 0.3, 0.65, 0.28, steel);
+            slab(b, s, 2.5, 2.9, 0.3, 2.5, 0.3, steel);
+            // the cylinder, swung out to the left to be filled
+            let open = if reload >= 0.0 { ramp(reload, 0.0, 0.08) - ramp(reload, 0.9, 1.0) } else { 0.0 };
+            let turn = Space { size: s.size, o: s.at(0.0, -0.6 * open, -1.5 * open), x: s.x, y: s.y, z: s.z };
+            rod(b, turn, 0.2, 2.45, 1.45, 0.0, 0.98, 0.98, Color::rgb(112, 118, 130));
+            for side in [-1.0f32, 1.0] {
+                slab(b, turn, 0.9, 2.3, 1.3, 1.6, 1.0 * side, black);
+            }
+            rod(b, s, 2.9, 7.0, 1.95, 0.0, 0.36, 0.36, steel);
+            slab(b, s, 2.9, 6.3, 1.2, 1.65, 0.2, steel);
+            slab(b, s, 6.4, 6.9, 2.3, 2.7, 0.09, black);
+            let cocked = if shot < 0.1 { 0.3 } else { 0.0 };
+            // (no higher than the frame, or it would cover the front sight)
+            slab(b, s, -1.7 + cocked, -0.9 + cocked, 1.9, 2.5 - cocked, 0.18, black);
+            slab(b, s, 0.3, 2.0, -0.35, -0.12, 0.16, black);
+            slab(b, s, 1.0, 1.25, -0.12, 0.35, 0.1, black);
+        }
+        weapon::SAWN_OFF => {
+            // the stock cut down to a grip, the lock with its two hammers, and the barrels on their hinge
+            block(b, s, -3.4, -0.8, -2.4, -0.7, 0.3, 1.7, 0.6, 0.0, walnut);
+            slab(b, s, -3.55, -3.4, -2.45, -0.65, 0.64, black);
+            slab(b, s, -0.8, 2.6, 0.3, 1.9, 0.78, steel);
+            for side in [-0.45f32, 0.45] {
+                let h = Space { size: s.size, o: s.at(0.0, 0.0, side), x: s.x, y: s.y, z: s.z };
+                slab(b, h, -0.7, -0.1, 1.9, 2.5, 0.14, black);
+            }
+            slab(b, s, 0.2, 2.2, -0.45, -0.2, 0.18, black);
+            slab(b, s, 0.8, 1.05, -0.2, 0.3, 0.1, black);
+            let open = if reload >= 0.0 { ramp(reload, 0.0, 0.14) - ramp(reload, 0.8, 0.95) } else { 0.0 };
+            let a = 0.6 * open;
+            let hinge = Space { size: s.size, o: s.at(2.6, 0.6, 0.0), x: s.x * cos(a) - s.y * sin(a), y: s.y * cos(a) + s.x * sin(a), z: s.z };
+            rod(b, hinge, 0.0, 8.6, 0.9, -0.5, 0.48, 0.48, steel);
+            rod(b, hinge, 0.0, 8.6, 0.9, 0.5, 0.48, 0.48, steel);
+            slab(b, hinge, 0.0, 8.6, 0.8, 1.1, 0.16, black);
+            block(b, hinge, 0.2, 3.8, -0.3, 0.45, 0.0, 0.45, 0.82, 0.0, walnut);
+            if reload > 0.6 && reload < 0.82 {
+                for side in [-0.5f32, 0.5] {
+                    rod(b, hinge, -0.9, 0.3, 0.9, side, 0.36, 0.36, red);
+                    rod(b, hinge, -1.1, -0.9, 0.9, side, 0.4, 0.4, brass);
+                }
+            }
+        }
+        weapon::CROSSBOW => {
+            block(b, s, -9.0, -2.6, -2.3, 0.9, -0.2, 1.4, 0.5, 0.0, walnut);
+            slab(b, s, -9.3, -9.0, -2.3, 0.9, 0.55, black);
+            block(b, s, -1.3, 0.3, -1.9, 0.5, -1.9, 0.5, 0.45, -0.7, walnut);
+            slab(b, s, -2.8, 11.6, 0.5, 1.45, 0.55, walnut);
+            slab(b, s, -1.0, 12.4, 1.45, 1.65, 0.24, steel);
+            slab(b, s, 0.3, 2.2, -0.3, -0.1, 0.16, black);
+            slab(b, s, 1.0, 1.25, -0.1, 0.5, 0.1, black);
+            slab(b, s, 2.6, 3.2, 1.65, 2.0, 0.4, black);
+            slab(b, s, 10.8, 12.2, 0.7, 1.9, 0.75, black);
+            // the stirrup at the front
+            for side in [-1.0f32, 1.0] {
+                bar(b, s, [12.0, 0.9, 0.7 * side], [13.8, 0.2, 0.9 * side], 0.16, steel);
+            }
+            bar(b, s, [13.8, 0.2, -0.9], [13.8, 0.2, 0.9], 0.16, steel);
+            // cocked: from the catch to the tips of the limbs, which it bends back
+            let drawn = if reload >= 0.0 { ramp(reload, 0.15, 0.42) } else if empty { 0.0 } else { 1.0 };
+            let nock = BOW_SLACK + (BOW_DRAWN - BOW_SLACK) * drawn;
+            let tip = 10.2 - 0.8 * drawn;
+            for side in [-1.0f32, 1.0] {
+                bar(b, s, [11.8, 1.25, 0.5 * side], [11.4, 1.25, 4.2 * side], 0.34, black);
+                bar(b, s, [11.4, 1.25, 4.2 * side], [tip, 1.25, 7.4 * side], 0.24, black);
+                bar(b, s, [tip, 1.5, 7.3 * side], [nock, 1.75, 0.0], 0.07, pale);
+            }
+            // the bolt: gone with the shot, laid in again at the end of a reload
+            if (reload < 0.0 && !empty) || reload > 0.8 {
+                rod(b, s, BOW_DRAWN, 13.0, 1.9, 0.0, 0.17, 0.17, ash);
+                block(b, s, 13.0, 14.2, 1.65, 2.15, 1.85, 1.95, 0.25, 0.0, blade);
+                slab(b, s, BOW_DRAWN + 0.2, BOW_DRAWN + 1.8, 1.9, 2.55, 0.05, red);
+                slab(b, s, BOW_DRAWN + 0.2, BOW_DRAWN + 1.8, 1.84, 1.96, 0.55, red);
+            }
+        }
+        weapon::MACHETE => {
+            rod(b, s, -2.6, -2.1, 0.0, 0.0, 0.66, 0.66, black);
+            rod(b, s, -2.1, 1.2, 0.0, 0.0, 0.5, 0.52, black);
+            slab(b, s, 1.2, 1.6, -0.8, 0.8, 0.42, steel);
+            // the long flat blade, wider toward its end
+            block(b, s, 1.6, 12.0, -0.55, 0.65, -1.0, 0.75, 0.11, 0.0, blade);
+            block(b, s, 12.0, 15.6, -1.0, 0.75, -0.85, 0.85, 0.11, 0.0, blade);
+            block(b, s, 15.6, 17.4, -0.85, 0.85, 0.3, 0.75, 0.11, 0.0, blade);
+            slab(b, s, 1.6, 12.0, 0.4, 0.7, 0.15, steel);
+        }
+        weapon::FIRE_AXE => {
+            rod(b, s, -6.4, -5.6, 0.0, 0.0, 0.8, 0.8, black);
+            rod(b, s, -5.6, 2.0, 0.0, 0.0, 0.56, 0.56, black);
+            rod(b, s, 2.0, 23.0, 0.0, 0.0, 0.56, 0.62, ash);
+            // the head, its edge to the side the swing goes to
+            let h = Space { size: s.size, o: s.o, x: s.x, y: s.z, z: -s.y };
+            slab(b, h, 19.2, 22.6, -1.2, 1.0, 0.8, red);
+            block(b, h, 19.4, 22.4, -2.8, -1.2, -2.8, -1.2, 0.45, 0.0, red);
+            block(b, h, 18.2, 23.4, -4.0, -2.8, -4.0, -2.8, 0.16, 0.0, blade);
+            block(b, h, 20.2, 21.6, 1.0, 2.2, 1.0, 2.2, 0.4, 0.0, red);
+            block(b, h, 20.5, 21.3, 2.2, 3.4, 2.2, 3.4, 0.2, 0.0, red);
+        }
+        weapon::CROWBAR => {
+            let paint = Color::rgb(48, 60, 92);
+            rod(b, s, -5.0, 16.5, 0.0, 0.0, 0.42, 0.42, paint);
+            // the flat end, a little turned up, and the hooked one with its claw
+            bar(b, s, [-4.8, 0.0, 0.0], [-7.0, 0.5, 0.0], 0.28, paint);
+            slab(b, s, -7.8, -6.8, 0.42, 0.62, 0.55, steel);
+            bar(b, s, [16.3, 0.0, 0.0], [18.4, -0.4, 0.0], 0.4, paint);
+            bar(b, s, [18.2, -0.3, 0.0], [19.6, -1.8, 0.0], 0.4, paint);
+            bar(b, s, [19.6, -1.6, 0.0], [19.4, -3.4, 0.0], 0.38, paint);
+            for side in [-0.3f32, 0.3] {
+                bar(b, s, [19.4, -3.2, side], [18.4, -4.4, side * 1.6], 0.2, steel);
+            }
+        }
+        weapon::SLEDGE => {
+            rod(b, s, -6.4, -5.6, 0.0, 0.0, 0.82, 0.82, black);
+            rod(b, s, -5.6, 1.5, 0.0, 0.0, 0.66, 0.6, black);
+            rod(b, s, 1.5, 19.5, 0.0, 0.0, 0.56, 0.6, ash);
+            // the block of the head, long the way it is swung
+            let h = Space { size: s.size, o: s.o, x: s.x, y: s.z, z: -s.y };
+            slab(b, h, 19.0, 23.6, -2.8, 2.8, 1.8, dark);
+            slab(b, h, 19.4, 23.2, -3.7, -2.8, 1.5, steel);
+            slab(b, h, 19.4, 23.2, 2.8, 3.7, 1.5, steel);
+        }
+        _ => {}
+    }
 }
 
 fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {

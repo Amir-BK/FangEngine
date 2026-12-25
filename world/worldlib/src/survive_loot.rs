@@ -197,6 +197,10 @@ pub fn room_seed(house: u32, floor: usize, room: usize) -> u32 {
 // hold what they held; what falls to it cannot be got at. One a file placed does not count (placed_things has its contents), nor does
 // a table lamp, which holds nothing: the rolls go by how many pieces there are.
 pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
+    room_things_with(house, pieces, floor, room, kind, false, out);
+}
+
+fn room_things_with(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, arms: bool, out: &mut Vec<Rolled>) {
     let mut own: Vec<usize> = Vec::new();
     let mut kinds: Vec<u8> = Vec::new();
     for i in 0..pieces.len() {
@@ -205,7 +209,7 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
             kinds.push(pieces[i].kind);
         }
     }
-    roll_for(room_seed(house, floor, room), kind, &kinds, out);
+    roll_with(room_seed(house, floor, room), kind, &kinds, arms, out);
     for i in 0..out.len() {
         if out[i].at != loot::NOWHERE {
             out[i].at = own[out[i].at];
@@ -215,7 +219,11 @@ pub fn room_things(house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, k
 
 // The same for a room of the building `civic`: nothing in a flat that has been cleared out (flats.rs).
 pub fn things_in(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, out: &mut Vec<Rolled>) {
-    room_things(house, pieces, floor, room, kind, out);
+    things_in_with(civic, house, pieces, floor, room, kind, false, out);
+}
+
+pub fn things_in_with(civic: u8, house: u32, pieces: &Vec<Piece>, floor: usize, room: usize, kind: u8, arms: bool, out: &mut Vec<Rolled>) {
+    room_things_with(house, pieces, floor, room, kind, arms, out);
     if crate::flats::is(civic) && crate::flats::cleared(house, floor, room) {
         out.clear();
     }
@@ -354,6 +362,74 @@ fn place_clothes(kind: u8) -> loot::Chances {
     }
 }
 
+// ---- the newer weapons, their rounds and what is fitted to a gun (docs/design/arms.md, "Where they are found"); only with the switch for them
+
+// What a room of a kind may hold of them: (item, in how many of 1000 such rooms). One draw over the list, so that each comes as often as it says and
+// no room has two.
+pub fn place_arms(kind: u8) -> loot::Chances {
+    use crate::{barn, lodge, portside, premises, sheds, ship, sites};
+    use worldgen::civic::{FIRE, POLICE, SCHOOL};
+    use worldgen::outposts::{BASE, WATCH};
+    const SERVICE: u8 = crate::civic::SERVICE;
+    const POLICE_ROOM: u8 = SERVICE + POLICE;
+    const SCHOOL_ROOM: u8 = SERVICE + SCHOOL;
+    const FIRE_ROOM: u8 = SERVICE + FIRE;
+    const BASE_ROOM: u8 = SERVICE + BASE;
+    const WATCH_ROOM: u8 = SERVICE + WATCH;
+    const HANGAR_ROOM: u8 = SERVICE + sites::HANGAR;
+    const GATE_ROOM: u8 = SERVICE + sites::GATEHOUSE;
+    match kind {
+        BASE_ROOM => &[(item::AK, 40), (item::CARBINE, 60), (item::SUPPRESSOR, 40), (item::RED_DOT, 40), (item::SCOPE, 30), (item::FOREGRIP, 30), (item::BIPOD, 30), (item::BIG_MAGAZINE, 40), (item::AMMO_762, 60), (item::AMMO_556, 60)],
+        worldgen::houseplan::ROOM_BEDROOM => &[(item::AK, 2), (item::REVOLVER, 8), (item::AMMO_44, 6)],
+        GATE_ROOM => &[(item::CARBINE, 30)],
+        POLICE_ROOM => &[(item::REVOLVER, 40), (item::SUPPRESSOR, 20), (item::RED_DOT, 40), (item::BIG_MAGAZINE, 30)],
+        barn::HALL => &[(item::REVOLVER, 10), (item::SAWN_OFF, 12), (item::CROSSBOW, 12), (item::MACHETE, 20), (item::SLEDGE, 20), (item::BOLTS, 10)],
+        lodge::HALL => &[(item::REVOLVER, 10), (item::CROSSBOW, 20), (item::SCOPE, 20)],
+        sheds::SHED => &[(item::SAWN_OFF, 8), (item::CROSSBOW, 10), (item::MACHETE, 25), (item::CROWBAR, 30), (item::BOLTS, 10)],
+        sheds::BENCH => &[(item::SAWN_OFF, 10), (item::CROWBAR, 40)],
+        WATCH_ROOM => &[(item::CROSSBOW, 25), (item::SCOPE, 40)],
+        portside::WAREHOUSE_ROOM => &[(item::MACHETE, 20), (item::CROWBAR, 40), (item::SLEDGE, 20)],
+        FIRE_ROOM => &[(item::FIRE_AXE, 150)],
+        ship::HOLD => &[(item::FIRE_AXE, 40)],
+        SCHOOL_ROOM => &[(item::FIRE_AXE, 15)],
+        premises::BACKROOM => &[(item::CROWBAR, 40)],
+        HANGAR_ROOM => &[(item::SLEDGE, 30)],
+        _ => &[],
+    }
+}
+
+// That of one room, if it has one, in a piece that holds things (on the floor where there is none); a gun with a pile of its rounds. By draws
+// nobody else takes (1200 and 1201), after everything else, so that nothing that is found without them moves.
+fn weapons_of(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
+    let list = place_arms(kind);
+    let pick = mix(seed, 1200) % 1000;
+    let mut sum = 0;
+    let mut what = None;
+    for i in 0..list.len() {
+        sum += list[i].1;
+        if pick < sum {
+            what = Some(list[i].0);
+            break;
+        }
+    }
+    let what = match what {
+        Some(w) => w,
+        None => return,
+    };
+    let mut into: Vec<usize> = Vec::new();
+    for i in 0..kinds.len() {
+        if loot::searchable(kinds[i]) {
+            into.push(i);
+        }
+    }
+    let at = if into.is_empty() { loot::NOWHERE } else { into[mix(seed, 1201) as usize % into.len()] };
+    out.push(Rolled { stack: Stack { item: what, count: item::def(what).pickup }, at: at });
+    let gun = weapon::def(item::def(what).weapon);
+    if item::def(what).kind == item::Kind::Weapon && gun.gun {
+        out.push(Rolled { stack: Stack { item: gun.ammo, count: item::def(gun.ammo).pickup }, at: at });
+    }
+}
+
 // The garment a room has beside its other things (at most one): in a wardrobe or a drawer if the room has one, else in another
 // piece that holds things; a room with none of those has none.
 fn dress(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
@@ -390,6 +466,14 @@ pub fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     let mut garment: Vec<Rolled> = Vec::new();
     if dress(seed, kind, kinds, &mut garment) {
         out.push(garment[0]);
+    }
+}
+
+// The same, and with `arms` what the room has of the newer weapons.
+pub fn roll_with(seed: u32, kind: u8, kinds: &Vec<u8>, arms: bool, out: &mut Vec<Rolled>) {
+    roll_for(seed, kind, kinds, out);
+    if arms {
+        weapons_of(seed, kind, kinds, out);
     }
 }
 
@@ -530,6 +614,16 @@ pub fn slab(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, along: f64, len:
 
 // Our own small shapes for a thing on the ground, a little larger than life so that they are seen.
 pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) {
+    let _ = shaped(out, x, y, z, turn, id);
+}
+
+// The same; false: the thing has no shape of its own and got the grey slab (survivalcheck walks all of them).
+pub fn shaped(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemId) -> bool {
+    // a grey slab with a dark one across: scrap and nails, and what nobody has given a shape
+    let grey = |out: &mut Batch| {
+        slab(out, x, y, z, turn, 0.0, 9.0, 5.0, 2.0, Color::rgb(120, 126, 134));
+        slab(out, x, y, z + 2.0, turn + 0.9, 0.0, 7.0, 3.0, 1.6, Color::rgb(44, 46, 50));
+    };
     let dark = Color::rgb(44, 46, 50);
     let steel = Color::rgb(120, 126, 134);
     let wood = Color::rgb(146, 100, 56);
@@ -549,8 +643,8 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         prism(out, x, y, z, 3.0, 9.0, 8, true, Color::rgb(96, 168, 222));
         prism(out, x, y, z + 9.0, 1.4, 2.5, 6, false, Color::rgb(150, 204, 236));
         prism(out, x, y, z + 11.5, 1.7, 1.5, 6, true, pale);
-    } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 {
-        let box_col = if id == item::SHELLS { Color::rgb(176, 48, 40) } else if id == item::AMMO_308 { Color::rgb(70, 92, 60) } else { Color::rgb(196, 160, 64) };
+    } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 || id == item::AMMO_762 || id == item::AMMO_556 || id == item::AMMO_44 {
+        let box_col = if id == item::SHELLS { Color::rgb(176, 48, 40) } else if id == item::AMMO_308 { Color::rgb(70, 92, 60) } else if id == item::AMMO_762 { Color::rgb(150, 82, 44) } else if id == item::AMMO_556 { Color::rgb(64, 84, 112) } else if id == item::AMMO_44 { Color::rgb(222, 214, 190) } else { Color::rgb(196, 160, 64) };
         slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 5.0, box_col);
         slab(out, x, y, z + 5.0, turn, 0.0, 10.0, 2.5, 0.6, dark);
     } else if id == item::BAT {
@@ -574,10 +668,56 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
-    } else if id == item::SMG || survival::weapon::classic(item::def(id).weapon) {
+    } else if id == item::SMG || survival::weapon::classic(item::def(id).weapon) || id == item::AK || id == item::CARBINE || id == item::SAWN_OFF || id == item::MACHETE || id == item::CROWBAR {
+        // lying on its side
         let axis = Vec3::new(cos(turn), 0.0, sin(turn));
         let up = Vec3::new(sin(turn), 0.0, -cos(turn));
         crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + 1.0, y) - axis * 0.08, axis, up);
+    } else if id == item::REVOLVER {
+        let axis = Vec3::new(cos(turn), 0.0, sin(turn));
+        let up = Vec3::new(sin(turn), 0.0, -cos(turn));
+        crate::survive_held::build_scaled(out, item::def(id).weapon, pt(x, z + 1.4, y) - axis * 0.04, axis, up, 1.35);
+    } else if id == item::CROSSBOW || id == item::FIRE_AXE || id == item::SLEDGE {
+        // flat: a crossbow on its stock, and a head with a side to the floor
+        let axis = Vec3::new(cos(turn), 0.0, sin(turn));
+        let high = if id == item::CROSSBOW { 2.4 } else if id == item::SLEDGE { 1.8 } else { 0.9 };
+        crate::survive_held::build_weapon(out, item::def(id).weapon, pt(x, z + high, y) - axis * 0.06, axis, Vec3::new(0.0, 1.0, 0.0));
+    } else if id == item::BOLTS {
+        for k in 0..3 {
+            let t = turn + 0.07 * ((k as f32) - 1.0);
+            let at = (k as f64 - 1.0) * 1.6;
+            let (bx, by) = (x - (sin(turn) as f64) * at, y + (cos(turn) as f64) * at);
+            slab(out, bx, by, z, t, 0.0, 11.0, 0.6, 0.6, Color::rgb(186, 142, 92));
+            slab(out, bx, by, z, t, 6.0, 1.6, 1.0, 0.8, steel);
+            slab(out, bx, by, z, t, -4.6, 2.6, 1.5, 0.9, Color::rgb(190, 40, 34));
+        }
+    } else if id == item::SUPPRESSOR {
+        slab(out, x, y, z, turn, 0.0, 9.0, 2.6, 2.6, dark);
+        slab(out, x, y, z + 0.3, turn, 5.0, 1.4, 1.8, 2.0, steel);
+    } else if id == item::MUFFLER {
+        slab(out, x, y, z, turn, 0.0, 8.0, 3.0, 3.0, steel);
+        slab(out, x, y, z, turn, -2.2, 1.6, 3.4, 3.4, wood);
+        slab(out, x, y, z, turn, 2.2, 1.6, 3.4, 3.4, wood);
+    } else if id == item::RED_DOT {
+        slab(out, x, y, z, turn, 0.0, 5.0, 3.0, 1.2, dark);
+        slab(out, x, y, z + 1.2, turn, 0.6, 2.6, 3.0, 2.6, dark);
+        slab(out, x, y, z + 1.9, turn, 2.0, 0.3, 2.0, 1.4, Color::rgb(220, 50, 40));
+    } else if id == item::SCOPE {
+        slab(out, x, y, z + 0.6, turn, 0.0, 10.0, 1.8, 1.8, dark);
+        slab(out, x, y, z, turn, 5.6, 2.6, 2.8, 3.0, dark);
+        slab(out, x, y, z + 0.2, turn, -5.6, 2.4, 2.4, 2.6, dark);
+        slab(out, x, y, z + 2.4, turn, 0.0, 1.4, 1.4, 1.0, steel);
+    } else if id == item::FOREGRIP {
+        slab(out, x, y, z, turn, 0.0, 6.0, 2.0, 1.4, steel);
+        slab(out, x, y, z, turn + 1.3, 3.0, 6.0, 2.2, 1.8, dark);
+    } else if id == item::BIPOD {
+        slab(out, x, y, z, turn + 0.3, 4.0, 9.0, 0.9, 0.9, steel);
+        slab(out, x, y, z, turn - 0.3, 4.0, 9.0, 0.9, 0.9, steel);
+        slab(out, x, y, z, turn, -0.8, 2.6, 3.0, 2.0, dark);
+    } else if id == item::BIG_MAGAZINE {
+        slab(out, x, y, z, turn, -2.6, 5.0, 3.4, 1.6, dark);
+        slab(out, x, y, z, turn + 0.25, 1.6, 5.0, 3.4, 1.6, dark);
+        slab(out, x, y, z + 0.4, turn + 0.25, 4.4, 0.8, 2.6, 0.8, Color::rgb(196, 160, 64));
     } else if id == item::SHOTGUN || id == item::RIFLE {
         slab(out, x, y, z, turn, 6.0, 26.0, 2.0, 2.0, dark);
         slab(out, x, y, z, turn, -12.0, 12.0, 4.0, 2.6, wood);
@@ -631,10 +771,13 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else if id == item::TEE { Color::rgb(198, 194, 182) } else if id == item::JEANS { Color::rgb(62, 86, 122) } else { Color::rgb(82, 90, 62) };
         slab(out, x, y, z, turn, 0.0, 14.0, 11.0, 2.2, col);
         slab(out, x, y, z + 2.2, turn + 0.2, 0.5, 10.0, 8.0, 1.8, col);
+    } else if id == item::NAILS || id == item::SCRAP {
+        grey(out);
     } else {
-        slab(out, x, y, z, turn, 0.0, 9.0, 5.0, 2.0, steel);
-        slab(out, x, y, z + 2.0, turn + 0.9, 0.0, 7.0, 3.0, 1.6, dark);
+        grey(out);
+        return false;
     }
+    true
 }
 
 // What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, what every item is to an
@@ -645,7 +788,7 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     let every: Vec<u8> = (0..32u8).collect();
     for kind in 0..128u8 {
         for seed in 0..24u32 {
-            roll_for(mix(seed, 0x101), kind, &every, &mut out);
+            roll_with(mix(seed, 0x101), kind, &every, true, &mut out);
             for q in out.iter() {
                 sum = mix(sum, ((q.stack.item as u32) << 24) | ((q.stack.count as u32) << 8) | (q.at as u32 & 255));
             }
@@ -671,7 +814,7 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
                 _ => continue,
             };
             for seed in 1..4u32 {
-                lay_house(seed, h, &plan.plan, &plan.pieces, &bounds, &mut things);
+                lay_house_with(seed, h, &plan.plan, &plan.pieces, &bounds, true, &mut things);
                 for t in things.iter() {
                     sum = mix(mix(mix(sum, t.id as u32), (t.id >> 32) as u32), ((t.stack.item as u32) << 24) | ((t.stack.count as u32) << 8) | t.inside as u32);
                 }
@@ -702,6 +845,11 @@ pub fn item_meshes() -> (Vec<Batch>, Vec<Bounds>) {
 
 // Where the things of one open house lie: what its rooms and the pieces a file placed hold, each on its place.
 pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, out: &mut Vec<Thing>) {
+    lay_house_with(house, h, plan, pieces, bounds, false, out);
+}
+
+// `arms`: the newer weapons too. A shared world always has them.
+pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece>, bounds: &Vec<Bounds>, arms: bool, out: &mut Vec<Thing>) {
     out.clear();
     let s = &h.spec;
     let home = Home { plan: plan, w: s.w, d: s.d, planned: worldgen::civic::homes(s.civic), pieces: pieces };
@@ -741,7 +889,7 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
     };
     for floor in 0..h.storeys.min(plan.floors.len()) {
         for room in 0..plan.floors[floor].rooms.len() {
-            things_in(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, &mut rolled);
+            things_in_with(s.civic, house, pieces, floor, room, plan.floors[floor].rooms[room].kind, arms, &mut rolled);
             things.clear();
             for i in 0..rolled.len() {
                 things.push((rolled[i].stack.item, if rolled[i].at == loot::NOWHERE { NO_PIECE } else { rolled[i].at }));
@@ -824,6 +972,7 @@ impl Survival {
 
     // The things and fronts of the houses round the player, every step: a hollow cupboard shows its fronts from a car or the air too.
     pub fn loot_keep(&mut self, world: &World, dt: f64) {
+        self.loot.shelves.arms = self.arms;
         self.loot.shelves.keep(world, self.player.x, self.player.y);
         self.loot.shelves.swing(world, dt);
     }
@@ -914,8 +1063,9 @@ impl Survival {
             loot::crate_contents(n, &mut out);
             return out;
         }
-        loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, &mut out);
-        if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES) {
+        loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, self.arms || self.loot.shelves.shared, &mut out);
+        // (the newer rounds do not count here: what would have been in the pocket without them still is)
+        if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES && st.item != item::AMMO_556 && st.item != item::AMMO_762) {
             if let Some(id) = loot::in_pocket(mix(mix(self.seed, 0x90c7), n) % 100) {
                 loot::put_in(&mut out, Stack { item: id, count: item::def(id).pickup });
             }

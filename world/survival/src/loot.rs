@@ -440,14 +440,18 @@ pub fn body_amount(kind: u8, what: item::ItemId) -> u16 {
     item::def(what).pickup
 }
 
-// What a dead zombie of a kind carries.
-pub fn body_contents(seed: u32, kind: u8, out: &mut Vec<Stack>) {
+// What a dead zombie of a kind carries. `arms`: the rounds of the newer guns too (docs/design/arms.md). Each row is drawn by itself and a round is no
+// draw, so everything else it carries is as without them.
+pub fn body_contents(seed: u32, kind: u8, arms: bool, out: &mut Vec<Stack>) {
     out.clear();
     let mut rng = Rng::new(seed);
     let mut names: Vec<&'static str> = Vec::new();
     roll_body(&mut rng, kind, &mut names);
     for i in 0..names.len() {
-        if let Some(what) = item_of(names[i], &mut rng) {
+        let newer = if !arms { None } else if names[i] == "ammo556" { Some(item::AMMO_556) } else if names[i] == "ammo762" { Some(item::AMMO_762) } else { None };
+        if let Some(what) = newer {
+            push(out, what, body_amount(kind, what));
+        } else if let Some(what) = item_of(names[i], &mut rng) {
             push(out, what, body_amount(kind, what));
         }
     }

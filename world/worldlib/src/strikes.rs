@@ -14,7 +14,18 @@ pub const LAND: f32 = 0.05; // a blow without a wind-up lands this long after th
 // Seconds from the click to the key at 0. A heavy weapon's blow counts after weapon::wind_up, in the step drawn as its MEET.
 pub fn land(w: u8) -> f32 {
     let wind = weapon::wind_up(w) as f32;
-    if wind > 0.0 { wind + 1.0 / 60.0 - MEET } else { LAND }
+    if wind > 0.0 { wind + 1.0 / 60.0 - MEET * pace(w) } else { LAND }
+}
+
+// How much longer than in its keys a weapon's blow takes: the heavy ones are the bat's swing, slower.
+pub fn pace(w: u8) -> f32 {
+    if w == weapon::FIRE_AXE {
+        1.3
+    } else if w == weapon::SLEDGE {
+        1.6
+    } else {
+        1.0
+    }
 }
 
 const BAT_RUN: [f32; NUMBERS] = [0.0, 0.1, -0.26, 0.25, 0.62, 0.7, 0.1, 0.0, 0.0, 1.0, 0.0, -0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -28,6 +39,20 @@ const BAT: [[f32; NUMBERS]; 10] = [
     [0.106, -0.16, 0.056, 0.308, -0.98, 0.235, -0.075, 0.0, 1.0, 0.0, 0.53, 0.58, 0.1, -0.06, 0.065, -0.09, 0.135, 0.31],
     [0.174, -0.205, 0.12, 0.27, -0.725, 0.53, -0.48, 0.0, 1.0, 0.0, 0.49, 0.56, 0.045, -0.09, 0.04, -0.075, 0.1, 0.28],
     [0.33, -0.087, -0.045, 0.35, -0.44, 0.72, 0.52, 0.0, 1.0, 0.0, 0.26, 0.35, 0.08, -0.04, 0.054, -0.04, 0.058, 0.19],
+    [0.48, 0.163, -0.157, 0.285, 0.54, 0.8, 0.2, 0.0, 1.0, 0.0, -0.125, -0.21, 0.1, 0.035, 0.065, 0.032, -0.02, 0.05],
+    [0.595, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
+];
+
+// The sledgehammer: the bat's blow, but the head is too heavy to be carried as far round (and the arm would lie across the chest).
+const SLEDGE: [[f32; NUMBERS]; 10] = [
+    [-0.135, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
+    [-0.075, 0.235, -0.035, 0.19, 0.6, 0.62, -0.5, 0.0, 1.0, 0.0, -0.33, -0.62, -0.02, 0.06, 0.09, 0.06, -0.085, -0.02],
+    [-0.029, 0.206, -0.134, 0.332, 0.98, 0.1, 0.14, 0.0, 1.0, 0.0, 0.035, -0.28, 0.09, 0.08, 0.095, 0.031, 0.01, 0.15],
+    [0.0, 0.1, -0.055, 0.42, 0.805, -0.205, 0.705, 0.0, 1.0, 0.0, 0.285, 0.105, 0.16, 0.095, 0.119, -0.018, 0.116, 0.317],
+    [0.045, -0.055, 0.01, 0.339, -0.385, -0.185, 0.91, 0.0, 1.0, 0.0, 0.475, 0.46, 0.162, 0.02, 0.095, -0.078, 0.157, 0.34],
+    [0.106, -0.120, 0.056, 0.308, -0.98, 0.235, -0.075, 0.0, 1.0, 0.0, 0.53, 0.58, 0.1, -0.06, 0.065, -0.09, 0.135, 0.31],
+    [0.174, -0.154, 0.12, 0.27, -0.725, 0.53, -0.48, 0.0, 1.0, 0.0, 0.49, 0.56, 0.045, -0.09, 0.04, -0.075, 0.1, 0.28],
+    [0.33, -0.065, -0.045, 0.35, -0.44, 0.72, 0.52, 0.0, 1.0, 0.0, 0.26, 0.35, 0.08, -0.04, 0.054, -0.04, 0.058, 0.19],
     [0.48, 0.163, -0.157, 0.285, 0.54, 0.8, 0.2, 0.0, 1.0, 0.0, -0.125, -0.21, 0.1, 0.035, 0.065, 0.032, -0.02, 0.05],
     [0.595, 0.2, -0.1, 0.255, 0.74, 0.67, 0.005, 0.0, 1.0, 0.0, -0.14, -0.27, 0.055, 0.025, 0.048, 0.04, -0.035, 0.025],
 ];
@@ -67,12 +92,12 @@ const SLASH: [[f32; NUMBERS]; 9] = [
 ];
 
 pub fn two_handed(w: u8) -> bool {
-    w == weapon::BAT || w == weapon::NAIL_BAT
+    w == weapon::BAT || w == weapon::NAIL_BAT || w == weapon::FIRE_AXE || w == weapon::SLEDGE
 }
 
 // How it is held: as a blow ends.
 pub fn ready(w: u8, sprint: bool) -> Key {
-    if sprint && (w == weapon::BAT || w == weapon::NAIL_BAT) {
+    if sprint && two_handed(w) {
         return Key::from(&BAT_RUN);
     }
     let k = keys(w, 0);
@@ -81,16 +106,29 @@ pub fn ready(w: u8, sprint: bool) -> Key {
 
 // The keys of the blow number `n`: the knife stabs and cuts by turns.
 pub fn keys(w: u8, n: u32) -> &'static [[f32; NUMBERS]] {
-    match w {
-        weapon::BAT | weapon::NAIL_BAT => &BAT,
-        weapon::HATCHET => &HATCHET,
-        _ => if n % 2 == 1 { &STAB } else { &SLASH },
+    match keys_of(w, n) {
+        Some(k) => k,
+        None => if n % 2 == 1 { &STAB } else { &SLASH },
     }
+}
+
+// The keys a weapon has a line of its own for (survivalcheck walks them all).
+pub fn keys_of(w: u8, n: u32) -> Option<&'static [[f32; NUMBERS]]> {
+    Some(match w {
+        weapon::BAT | weapon::NAIL_BAT | weapon::FIRE_AXE => &BAT,
+        weapon::SLEDGE => &SLEDGE,
+        weapon::HATCHET | weapon::CROWBAR => &HATCHET,
+        weapon::MACHETE => &SLASH,
+        weapon::KNIFE => if n % 2 == 1 { &STAB } else { &SLASH },
+        // a spear stabs and sweeps as the knife does
+        weapon::SPEAR => if n % 2 == 1 { &STAB } else { &SLASH },
+        _ => return None,
+    })
 }
 
 pub fn length(w: u8, n: u32) -> f32 {
     let k = keys(w, n);
-    k[k.len() - 1][0] + land(w)
+    k[k.len() - 1][0] * pace(w) + land(w)
 }
 
 // A blow that met something stops in it for a moment, and what is left of its way takes that much less time to begin with.
@@ -101,7 +139,7 @@ const STOPPED: f32 = 0.12; // the share of its speed it keeps meanwhile
 
 // The blow's own time `since` seconds after the click.
 pub fn clock(w: u8, since: f32, met: bool) -> f32 {
-    let t = since - land(w);
+    let t = (since - land(w)) / pace(w);
     if !met || t <= MEET {
         return t;
     }

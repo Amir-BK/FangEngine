@@ -646,6 +646,9 @@ pub fn does(what: ItemId) -> String {
     let d = item::def(what);
     if d.kind == Kind::Weapon {
         let w = weapon::def(d.weapon);
+        if d.weapon == weapon::CROSSBOW {
+            return format!("Crossbow: quiet, one bolt at a time, takes {}", item::def(w.ammo).name);
+        }
         if w.gun {
             return format!("Gun, {} in the magazine, takes {}", w.magazine, item::def(w.ammo).name);
         }

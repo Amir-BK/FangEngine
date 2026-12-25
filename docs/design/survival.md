@@ -339,6 +339,8 @@ bloom, the head band and 1500 whole bullets with the JavaScript), `worldlib/src/
 - The submachine gun is ours: 0.75 a round (the pistol 1.05), every 0.09 s, 30 rounds in 2.2 s, 660 units, 0.05 from the hip, on the pistol's 9 mm. It kills a walker in 0.18 s where the pistol takes 0.23,
   but with three rounds for two. Held down, the bloom opens it to 0.08 aimed and 0.21 from the hip within a dozen rounds, so bursts pay. Its magazine leaves the gun with the hand during a reload.
 - Unlike the original: a new gun's magazine is empty (wave 0), there is no fist combination (it needs skill levels) and no weapon without an item (spear, club, nail bat, the original's automatics, the bows).
+- Later, with `FANG_ARMS` ([arms.md](arms.md)): the original's AK and service rifle, and ours the revolver, sawn-off shotgun, crossbow, machete, fire axe, crowbar and sledgehammer. Their numbers
+  are in `weapon.rs`, their loads in `ballistics.rs`, where they are found in `survive_loot.rs` (`place_arms`).
 - Seen: right hand and left are turned to the weapon by two-bone IK on top of the clip (`Character::arms`, a `survive_held::Overlay`; off, the figure is posed as before). Aiming in survival looks over the right shoulder
   (`Boom::shoulder`), so that the figure is not in the cross-hair and the gun is seen. Tracer, muzzle flash (`MAT_LAMP + MAT_LIT`: it glows at night and lights nothing), dust on a wall, a dark fleck on a hit zombie.
 - From the default camera a thrust, a punch and the middle of a swing are partly behind the figure's back.

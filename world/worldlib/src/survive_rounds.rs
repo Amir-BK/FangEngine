@@ -92,7 +92,10 @@ impl Survival {
         };
         let to = [a[0] + d[0] * end, a[1] + d[1] * end, a[2] + d[2] * end];
         let seen = if f.fresh { f.muzzle } else { a };
-        self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
+        // a bolt draws no streak
+        if f.round.weapon != weapon::CROSSBOW {
+            self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
+        }
         if let Some((i, zone, _)) = hit {
             let w = f.round.weapon;
             let z = self.foes.list[i];
@@ -105,10 +108,16 @@ impl Survival {
                 self.event(EventKind::Headshot, z.x, z.y, z.z, z.kind as f64);
             }
             self.fight.mark(to, true);
+            if w == weapon::CROSSBOW {
+                self.bolt_back(world, [z.x, z.y, z.z + 8.0]);
+            }
             return true;
         }
         if stopped {
             self.fight.mark(to, false);
+            if ground && f.round.weapon == weapon::CROSSBOW {
+                self.bolt_back(world, to);
+            }
             if !ground && long > 0.0 {
                 // a wall or a tree wears by what force it has left
                 self.chip_by(world, to, [d[0] / long, d[1] / long, d[2] / long], ballistics::damage(&f.round));
