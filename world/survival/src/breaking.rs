@@ -69,8 +69,13 @@ pub fn blow(w: u8, stuff: u8, size: f64) -> f64 {
 }
 
 pub fn bullet(w: u8, stuff: u8, size: f64) -> f64 {
+    worn(weapon::def(w).damage, stuff, size)
+}
+
+// The same of a bullet that does this much damage where it hits (one that has flown: ballistics::damage).
+pub fn worn(damage: f64, stuff: u8, size: f64) -> f64 {
     let n = bullets(stuff);
-    if n <= 0.0 { 0.0 } else { weapon::def(w).damage / (n * size) }
+    if n <= 0.0 { 0.0 } else { damage / (n * size) }
 }
 
 // Of a tree whose trunk has this radius.

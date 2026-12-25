@@ -1,7 +1,7 @@
 // The dead and the ladders (worldlib's ladders.rs, survive_foes.rs): a hunter goes round a building to its ladder, up it and bites on the
 // roof, and comes down again after somebody who has left; several climb one behind the other; one grabs at the legs of a climber who hangs
-// over it; one shot off falls to the foot; and who climbs has no hand for a weapon. On a shop (`ladders`), and to a barn's loft (`loft`). And
-// what the player builds: never in a ladder's way, and who falls off it falls past the ladder.
+// over it; one shot off falls to the foot; who climbs has no hand for a weapon, so a gun's sights come down; and one shoots down from there. On a shop (`ladders`),
+// and to a barn's loft (`loft`). And what the player builds: never in a ladder's way, and who falls off it falls past the ladder.
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP};
 use survival::bag::Stack;
@@ -9,6 +9,7 @@ use survival::building::{self, SIDE};
 use survival::item;
 use survival::needs::Needs;
 use survival::senses::Mind;
+use survival::weapon;
 use worldgen::civic::BARN;
 use worldgen::terrain::Ctx;
 use worldlib::blocks::{self, Built};
@@ -16,13 +17,14 @@ use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
 use worldlib::ladders::{mount, Hold};
-use worldlib::survive::{Action, EventKind};
+use worldlib::survive::{Action, EventKind, CHEST};
 use worldlib::survive_foes::{ALOFT, GOES_DOWN, GOES_UP, GROUNDED};
 use worldlib::town::{openable_lots, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, flat, spawn};
 use crate::harness::{frame, input, seen, set_all_doors, survival, survival_mut, Check};
+use crate::sights;
 
 // The survival game's island, and one of its buildings of a kind with its rooms, the figure on its deck by the ladder.
 fn bring(kind: u8) -> Option<(Game, HouseSpec, Hold)> {
@@ -272,6 +274,70 @@ pub fn run(c: &mut Check, kind: u8) {
     }
     let lies = find(&g, id).map_or(1.0e9, |z| z.z - hold.foot);
     c.line(killed && high > 25.0 && lies.abs() < 25.0, &format!("{}: shot {:.0} up the ladder it falls, and lies {:.0} over the foot", what, high, lies));
+    aiming(c, &mut g, &hold, what);
+}
+
+// Down a gun's sights to the ladder and onto it; and from up there at somebody on the ground, with bullets that fly and without.
+fn aiming(c: &mut Check, g: &mut Game, hold: &Hold, what: &str) {
+    survival_mut(g).foes.list.clear();
+    // (right before it: in the barn whoever walks up to it slowly, crouched too, is pushed past it from 30 out)
+    put(g, hold, 12.0, hold.foot);
+    g.sights_on = true;
+    sights::arm(g, weapon::PISTOL);
+    sights::hold(g, 2, 0, 0);
+    sights::raise(g);
+    // (raised this near a wall the view has turned to what the cross-hair was on, which was beside the ladder)
+    sights::point_at(g, [hold.x, hold.y, hold.foot + 50.0], 0);
+    let before = sights::up(g);
+    let mut n = 0;
+    while n < 600 && !(g.ch.climbing && g.ch.z > hold.foot + 60.0) {
+        play(g, KEY_UP, 0);
+        survival_mut(g).foes.list.clear();
+        n += 1;
+    }
+    let lowered = g.ch.climbing && !sights::up(g);
+    sights::hold(g, 4, 0, BUTTON_RIGHT);
+    sights::hold(g, 10, 0, 0);
+    c.line(before && lowered && g.ch.climbing && !sights::up(g) && g.boom.sights == 0.0, &format!("{}: a gun's sights come down on the ladder, and a tap there does not raise them", what));
+
+    // somebody whom one sees from the edge
+    put(g, hold, -hold.over - 12.0, hold.deck);
+    let eye = [g.ch.x, g.ch.y, g.ch.z + 54.0];
+    let mut scratch = Vec::new();
+    let mut place = None;
+    for k in 0..60 {
+        let (x, y) = hold.at(((k % 5) as f64 - 2.0) * 60.0, 140.0 + (k / 5) as f64 * 40.0);
+        if place.is_none() && g.world.sight_blocked(eye, [x, y, g.world.footing(x, y) + CHEST - 8.0], &mut scratch).is_none() {
+            place = Some((x, y));
+        }
+    }
+    let (x, y) = match place {
+        Some(p) => p,
+        None => return c.line(false, &format!("{}: somebody down there is seen from the edge", what)),
+    };
+    let mut took = [None, None];
+    for k in 0..2 {
+        g.set_ballistics(Some(k == 1));
+        put(g, hold, -hold.over - 12.0, hold.deck);
+        sights::arm(g, weapon::MOSIN);
+        sights::hold(g, 5, 0, 0);
+        sights::raise(g);
+        let id = spawn(g, x, y, 0.0, Mind::Wander, false);
+        survival_mut(g).foes.list.retain(|z| z.id == id);
+        let z = g.world.footing(x, y);
+        sights::point_at(g, [x, y, z + CHEST - 8.0], 0);
+        survival_mut(g).foes.list.retain(|z| z.id == id);
+        sights::hold(g, 1, 0, BUTTON_LEFT);
+        for n in 0..60 {
+            if took[k].is_none() && seen(g, EventKind::Hit) > 0 {
+                took[k] = Some(n);
+            }
+            sights::hold(g, 1, 0, 0);
+        }
+    }
+    g.set_ballistics(None);
+    let far = flat(x, y, hold.x, hold.y);
+    c.line(took[0] == Some(0) && took[1].map_or(false, |n| n < 20), &format!("{}: from the edge, down the sights, one hits somebody {:.0} out and {:.0} under him, at once or when the round is there {:?}", what, far, hold.deck - g.world.footing(x, y), took));
 }
 
 // Voxel Build Mode by a ladder, at its foot and on the roof.

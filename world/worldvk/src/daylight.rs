@@ -543,7 +543,10 @@ impl Daylight {
         }
         if let Some(s) = &game.survival {
             // what stands between the camera and the player, or the car, is seen through
-            if s.player.on_foot && !s.dead {
+            if s.player.on_foot && game.boom.sights >= worldlib::survive_sights::SWAP {
+                // at the eye nothing stands between, and the gun and hands before it are not to be thinned out
+                self.block[WHO + 3] = 0.0;
+            } else if s.player.on_foot && !s.dead {
                 let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, if !s.player.indoors { THROUGH } else if s.player.aiming { 0.15 } else { 0.1 }];
                 for i in 0..4 {
                     self.block[WHO + i] = who[i];
