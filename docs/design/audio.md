@@ -211,6 +211,8 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
   above. It is on the sound's own thread. Most of it is voices that are silent already but whose patch lasts longer: ending those early is the first thing to do about it.
   The owner's idea for later: render a few zombie calls once and play them from several places, a little shifted in time and pitch, instead of one voice for each zombie.
 
-## The weather
+## The weather and the rivers
 
 Rain, wind and thunder are three more patches (`rain`, `gale`, `thunder`) and `worldlib/src/weather_sounds.rs`, which adds them to the frame's list; what they do and cost is in [weather.md](weather.md).
+
+Running water is a patch too (`river`, inputs `rapid`, `fall`, `wide`; `worldlib/src/sounding.rs`): the three loudest pieces of river within 260 m, see [flow.md](flow.md).
