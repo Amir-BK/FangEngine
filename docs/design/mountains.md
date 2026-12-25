@@ -29,7 +29,7 @@ tried has one, 240 to 305 m up.
 - **The line:** 135 to 390 m long, a valley station 29 m behind the lodge, a summit station and three to six towers. The stations are level pads,
   the towers stand on the ground as it is. A line is taken only if both tracks keep clear of the ground all the way.
 - The lot is the last of the island's list, `civic::LODGE`. No road leads to it: one walks up, or flies.
-- `civiccheck lodge SEED` prints where all of it is. On the first seed the lodge is at 80000,183000 (`tp 80000 184200` in the console).
+- `civiccheck lodge SEED` prints where all of it is. On the first seed the lodge is at 80000,183000 (`tp lodge` in the console), and the map names it.
 
 ## The lodge
 
