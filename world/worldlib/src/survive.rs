@@ -164,6 +164,15 @@ pub enum Action {
     Take(usize),        // one thing of the open container
     TakeAll,
     Close,              // the windows
+    // what lies within reach, by its Ground::id: into any room; `count` of it to a cell (one's own, or of the opened garment); into any
+    // room and onto a key
+    PickUp(u32),
+    TakeGround { id: u32, to: Cell, turned: bool, count: u16 },
+    KeyGround { id: u32, key: usize },
+    // the same for thing `index` of the open container
+    TakeFound { index: usize, to: Cell, turned: bool, count: u16 },
+    KeyFound { index: usize, key: usize },
+    DropPart(Cell, u16), // so many of a stack (all of it: as Drop)
 }
 
 // The player as the rules see it this step.

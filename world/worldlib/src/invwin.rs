@@ -1,0 +1,1147 @@
+// invwin - survival's inventory window, without its drawing: where everything sits (`Layout`), and what mouse, keys and pad do
+// in it (`Window`). It is told what there is to show by a `View`, and asks for things with a list of survive::Action: it knows no
+// Survival, so that another game (a shared world) can have the same window. worldvk's survhud.rs drives it, invdraw.rs draws it.
+//
+// Left the vicinity: the open container or the garment opened where it lies, and what lies on the ground within reach. In the
+// middle the figure with the places on the body around it, the hands below. Right the grids of all that is worn, one under
+// another. The two outer columns scroll (the wheel; by keys as the mark moves). A narrow frame has the places above and the two
+// columns below.
+//
+// Mouse: the mark goes with the pointer. A click takes what lies in the vicinity (on a garment with room inside it opens it); a
+// double click uses, wears or takes in hand; a drag moves a thing to a cell, a place, a key of the hotbar, or (from one's own
+// things) to the ground, which is the vicinity or anywhere outside the window. R turns what is dragged; Ctrl takes half a stack.
+// Keys: the arrows (WASD) move the mark, Enter uses or takes it, M picks it up and puts it down (also on a key of the hotbar and
+// on the ground), R turns it, X drops it. The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
+
+use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_R, KEY_RESTART, KEY_RIGHT, KEY_UP};
+use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
+use survival::item::{self, ItemId};
+
+use crate::people::Outfit;
+use crate::survive::Action;
+use crate::survive_bag::there;
+
+pub const VICINITY_COLUMNS: u8 = 9; // the longest thing there is lies flat in so many
+pub const KEYS: usize = 9;
+const DOUBLE_CLICK: f32 = 0.35;
+// The mark is on nothing of one's own: X then drops nothing.
+pub const NOWHERE: Cell = Cell { place: 255, x: 0, y: 0 };
+pub const PLACE_WORDS: [&str; 8] = ["hands", "head", "top", "vest", "legs", "back", "shoulder", "side"];
+
+// The column a thing is in: the fixed middle, or one of the two that scroll.
+pub const MIDDLE: u8 = 0;
+pub const LEFT: u8 = 1;
+pub const RIGHT: u8 = 2;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    pub fn new(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rect { x: x, y: y, w: w, h: h }
+    }
+
+    pub fn has(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
+    }
+
+    pub fn middle(&self) -> (i32, i32) {
+        (self.x + self.w / 2, self.y + self.h / 2)
+    }
+}
+
+// A thing on the ground within reach.
+#[derive(Clone, Copy)]
+pub struct Near<'a> {
+    pub id: u32,
+    pub item: ItemId,
+    pub count: u16,
+    pub cargo: &'a [Entry], // what is in it, if it is a garment (place INSIDE)
+}
+
+// The garment that is open where it lies.
+#[derive(Clone, Copy)]
+pub struct Opened<'a> {
+    pub id: u32,
+    pub item: ItemId,
+    pub cargo: &'a [Entry],
+}
+
+// The searched container.
+#[derive(Clone, Copy)]
+pub struct Found<'a> {
+    pub title: &'a str,
+    pub items: &'a [Stack],
+}
+
+// What the window shows.
+pub struct View<'a> {
+    pub list: &'a [Entry], // worn and carried
+    pub hot: [Option<ItemId>; 9],
+    pub home: Option<Cell>, // where what is in the hands came from
+    pub bag_open: bool,     // the bag itself is open (a container shows it without): X is then survive.rs's
+    pub found: Option<Found<'a>>,
+    pub opened: Option<Opened<'a>>,
+    pub near: Vec<Near<'a>>, // the opened garment among them
+    pub outfit: Outfit,      // of the figure
+    pub mark: Cell,          // the marked cell when the window opens
+}
+
+impl<'a> View<'a> {
+    pub fn near_of(&self, id: u32) -> Option<Near<'a>> {
+        for n in self.near.iter() {
+            if n.id == id {
+                return Some(*n);
+            }
+        }
+        None
+    }
+
+    // The thing named by a cell, one's own or of the opened garment (place LYING).
+    pub fn thing(&self, cell: Cell) -> Option<Entry> {
+        if cell.place != LYING {
+            return match bag::index_in(self.list, cell) {
+                Some(i) => Some(self.list[i]),
+                None => None,
+            };
+        }
+        let o = self.opened?;
+        for e in o.cargo.iter() {
+            if e.x == cell.x && e.y == cell.y {
+                let mut e = *e;
+                e.place = LYING;
+                return Some(e);
+            }
+        }
+        None
+    }
+
+    // The cell that names what covers a cell; the cell itself if it is free.
+    pub fn named(&self, cell: Cell) -> Cell {
+        if cell.place != LYING {
+            return bag::covering(self.list, cell.place, cell.x, cell.y).unwrap_or(cell);
+        }
+        if let Some(o) = self.opened {
+            if let Some(c) = bag::covering(o.cargo, INSIDE, cell.x, cell.y) {
+                return Cell::new(LYING, c.x, c.y);
+            }
+        }
+        cell
+    }
+
+    // The garment whose grid a place is.
+    pub fn garment(&self, place: u8) -> Option<ItemId> {
+        if place == LYING {
+            return self.opened.map(|o| o.item);
+        }
+        if place < INSIDE {
+            return None;
+        }
+        self.thing(Cell::on(place - INSIDE)).map(|e| e.item)
+    }
+}
+
+// What can be marked and pointed at.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Spot {
+    Cell(Cell),    // a place on the body, a cell of a grid
+    Near(u32),     // a thing on the ground
+    Found(usize),  // a thing of the container
+    All,           // the "take all" line
+    Ground,        // the ground itself (for what is carried)
+    Key(usize),    // a key of the hotbar (for what is carried)
+}
+
+// A thing on its way, dragged by the button or carried by keys.
+#[derive(Clone, Copy)]
+pub struct Held {
+    pub from: Spot, // Cell (the thing's own), Near or Found
+    pub item: ItemId,
+    pub count: u16,
+    pub turned: bool,  // how it will lie
+    pub was: bool,     // and how it lay
+    pub grab: (u8, u8), // by which of its cells it is held
+}
+
+// A stretch of cells: a place on the body (one cell) or the grid of a garment.
+#[derive(Clone, Copy)]
+pub struct Pane {
+    pub place: u8, // as in Cell::place
+    pub of: ItemId,
+    pub cols: u8,
+    pub rows: u8,
+    pub at: Rect,
+    pub column: u8,
+}
+
+impl Pane {
+    pub fn body(&self) -> bool {
+        self.place < PLACES
+    }
+
+    // The cells from (x, y), w wide and h high.
+    pub fn cells(&self, x: u8, y: u8, w: u8, h: u8) -> Rect {
+        let side = self.at.w / self.cols.max(1) as i32;
+        Rect { x: self.at.x + x as i32 * side, y: self.at.y + y as i32 * side, w: w as i32 * side, h: h as i32 * side }
+    }
+}
+
+// A thing of the vicinity, in its cells.
+#[derive(Clone, Copy)]
+pub struct Tile {
+    pub spot: Spot,
+    pub item: ItemId,
+    pub count: u16,
+    pub turned: bool, // (too long for the column as it is)
+    pub holds: bool,  // a garment with room inside: a click opens it
+    pub open: bool,   // it is the one that is open
+    pub full: bool,   // and there are things in it
+    pub at: Rect,
+}
+
+// A line over a part of a column, or over a place.
+pub struct Head {
+    pub at: Rect,
+    pub words: String,
+    pub note: String, // at the right end: used / all cells
+    pub column: u8,
+    pub place: bool, // the name of a place on the body
+}
+
+// Where things are in a frame of w x h.
+pub struct Layout {
+    pub w: i32,
+    pub h: i32,
+    pub cell: i32,
+    pub text: i32,  // a font pixel of the words,
+    pub small: i32, // and of the small ones
+    pub title: i32, // the height of a title line
+    pub panel: Rect,
+    pub views: [Rect; 3], // what of each column is seen (the middle's: all of it)
+    pub titles: [Rect; 2], // over the left and the right column
+    pub status: Rect,      // how one is, over the middle
+    pub figure: Rect,
+    pub info: Rect, // the marked thing's name and facts
+    pub foot: Rect, // the keys
+    pub panes: Vec<Pane>,
+    pub tiles: Vec<Tile>,
+    pub heads: Vec<Head>,
+    pub all: Option<Rect>,
+    pub ground: Rect, // of the left column: what is let go of here falls to the ground
+    pub high: [i32; 3], // of each column's content
+    pub keys: [Rect; 9],
+}
+
+// A font pixel's size for text whose capitals are about `cap` pixels high (worldvk screen.rs: size).
+fn font(cap: f32) -> i32 {
+    ((cap / 7.0 + 0.5) as i32).max(1)
+}
+
+// Things into a column `columns` cells wide, each where it first fits, row by row: (x, y, turned) each. Answers the rows used.
+pub fn pack_tiles(things: &[ItemId], columns: u8, out: &mut Vec<(u8, u8, bool)>) -> u8 {
+    out.clear();
+    let mut rows: Vec<u16> = Vec::new(); // a bit per taken cell
+    let mut used = 0usize;
+    for i in 0..things.len() {
+        let (mut w, mut h) = bag::shape(things[i], false);
+        let turned = w > columns;
+        if turned {
+            let t = w;
+            w = h;
+            h = t;
+        }
+        let mask = (1u16 << w.min(columns)) - 1;
+        let mut y = 0usize;
+        loop {
+            while rows.len() < y + h as usize {
+                rows.push(0);
+            }
+            let mut x = 0u8;
+            let mut put = false;
+            while x + w <= columns {
+                let mut free = true;
+                for r in y..y + h as usize {
+                    if rows[r] & (mask << x) != 0 {
+                        free = false;
+                    }
+                }
+                if free {
+                    for r in y..y + h as usize {
+                        rows[r] |= mask << x;
+                    }
+                    out.push((x, y as u8, turned));
+                    used = used.max(y + h as usize);
+                    put = true;
+                    break;
+                }
+                x += 1;
+            }
+            if put || y > 200 {
+                break;
+            }
+            y += 1;
+        }
+    }
+    used.min(250) as u8
+}
+
+impl Layout {
+    // `keys`: where the hotbar's keys are on the screen (the window ends over them). `scroll`: of the left and the right column.
+    pub fn new(view: &View, w: i32, h: i32, keys: [Rect; 9], scroll: [i32; 2]) -> Layout {
+        let u = ((h as f32) / 720.0).min((w as f32) / 1100.0).max(0.7);
+        let least = if h >= 600 { 2 } else { 1 };
+        let text = font(14.0 * u).max(least);
+        let small = (text - 1).max(1);
+        let top = (h / 120).max(3);
+        let bottom = keys[0].y - (h / 100).max(4);
+        let high = (bottom - top).max(100);
+        let wide = w * 10 >= h * 12;
+        let c = if wide { (high * 10 / 182).min(w * 10 / 272) } else { (high * 10 / 272).min(w * 10 / 172) }.max(8);
+        let gap = c / 2;
+        let pad = (c / 4).max(3);
+        let title = (7 * text + 6).max(c * 2 / 3);
+        let label = 7 * small + 3;
+        let foot_high = 7 * small + 9;
+        let (vicinity, middle, gear) = (VICINITY_COLUMNS as i32 * c, 9 * c, 7 * c);
+        let total = if wide { vicinity + middle + gear + 2 * gap + 2 * pad } else { vicinity + gear + gap + 2 * pad };
+        let x0 = (w - total) / 2;
+        let body_top = top + title + 2;
+        let body_bottom = bottom - foot_high;
+        // the places: four down each side of the figure
+        let row = label + 2 * c + c / 6;
+        let places_high = 4 * row - c / 6;
+        let mid_x = if wide { x0 + pad + vicinity + gap } else { x0 + pad };
+        let side_x = x0 + pad + middle + gap; // (a narrow frame: beside the places)
+        let mut panes: Vec<Pane> = Vec::new();
+        let mut heads: Vec<Head> = Vec::new();
+        let places: [(u8, i32, i32); 7] = [(HEAD, 0, 0), (TOP, 0, 1), (VEST, 0, 2), (LEGS, 0, 3), (BACK, 1, 0), (SHOULDER, 1, 1), (SIDE, 1, 2)];
+        for i in 0..places.len() {
+            let (place, side, at) = places[i];
+            let x = mid_x + side * (middle - 2 * c);
+            let y = body_top + at * row;
+            panes.push(Pane { place: place, of: 0, cols: 1, rows: 1, at: Rect::new(x, y + label, 2 * c, 2 * c), column: MIDDLE });
+            heads.push(Head { at: Rect::new(x, y, 2 * c, label), words: PLACE_WORDS[place as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
+        }
+        let figure = Rect::new(mid_x + 2 * c + c / 4, body_top, middle - 4 * c - c / 2, places_high);
+        let (hands, info, status);
+        if wide {
+            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, 3 * c);
+            let y = hands.y + hands.h + c / 4;
+            info = Rect::new(mid_x, y, middle, (body_bottom - y).max(0));
+            status = Rect::new(mid_x, top, middle, title);
+        } else {
+            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, 3 * c);
+            let y = hands.y + hands.h + c / 4;
+            info = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
+            status = Rect::new(x0 + pad, top, total - 2 * pad, title);
+        }
+        panes.push(Pane { place: HANDS, of: 0, cols: 1, rows: 1, at: hands, column: MIDDLE });
+        heads.push(Head { at: Rect::new(hands.x, hands.y - label, hands.w, label), words: PLACE_WORDS[0].to_string(), note: String::new(), column: MIDDLE, place: true });
+        // the two columns
+        let (column_top, titles_y) = if wide { (body_top, top) } else { (body_top + places_high + c / 4 + title, body_top + places_high + c / 4) };
+        let column_high = (body_bottom - column_top).max(c);
+        let right_x = if wide { x0 + total - pad - gear } else { x0 + pad + vicinity + gap };
+        let left = Rect::new(x0 + pad, column_top, vicinity, column_high);
+        let right = Rect::new(right_x, column_top, gear, column_high);
+        let titles = [Rect::new(left.x, titles_y, left.w, title), Rect::new(right.x, titles_y, right.w, title)];
+
+        // the vicinity
+        let mut tiles: Vec<Tile> = Vec::new();
+        let mut all = None;
+        let mut y = left.y - scroll[0];
+        let mut places_of: Vec<(u8, u8, bool)> = Vec::new();
+        if let Some(f) = view.found {
+            heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: f.title.to_string(), note: String::new(), column: LEFT, place: false });
+            y += title;
+            let mut things: Vec<ItemId> = Vec::new();
+            for st in f.items.iter() {
+                things.push(st.item);
+            }
+            let rows = pack_tiles(&things, VICINITY_COLUMNS, &mut places_of).max(2);
+            for i in 0..places_of.len() {
+                let (tx, ty, turned) = places_of[i];
+                let (mut tw, mut th) = bag::shape(f.items[i].item, turned);
+                tw = tw.min(VICINITY_COLUMNS);
+                th = th.max(1);
+                tiles.push(Tile { spot: Spot::Found(i), item: f.items[i].item, count: f.items[i].count, turned: turned, holds: false, open: false, full: false, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw as i32 * c, th as i32 * c) });
+            }
+            y += rows as i32 * c;
+            all = Some(Rect::new(left.x, y, left.w, title));
+            y += title + c / 4;
+        } else if let Some(o) = view.opened {
+            let (cols, rows) = bag::grid(o.item);
+            let mut used = 0u32;
+            for e in o.cargo.iter() {
+                let (ew, eh) = bag::shape(e.item, e.turned);
+                used += ew as u32 * eh as u32;
+            }
+            heads.push(Head { at: Rect::new(left.x, y, cols.max(5) as i32 * c, title), words: item::def(o.item).name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
+            y += title;
+            panes.push(Pane { place: LYING, of: o.item, cols: cols, rows: rows, at: Rect::new(left.x, y, cols as i32 * c, rows as i32 * c), column: LEFT });
+            y += rows as i32 * c;
+            all = Some(Rect::new(left.x, y, left.w, title));
+            y += title + c / 4;
+        }
+        let ground_top = y;
+        heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "on the ground".to_string(), note: String::new(), column: LEFT, place: false });
+        y += title;
+        let mut things: Vec<ItemId> = Vec::new();
+        for n in view.near.iter() {
+            things.push(n.item);
+        }
+        let rows = pack_tiles(&things, VICINITY_COLUMNS, &mut places_of);
+        for i in 0..places_of.len() {
+            let (tx, ty, turned) = places_of[i];
+            let n = view.near[i];
+            let (tw, th) = bag::shape(n.item, turned);
+            let holds = bag::grid(n.item).0 > 0;
+            let open = view.opened.map_or(false, |o| o.id == n.id);
+            tiles.push(Tile { spot: Spot::Near(n.id), item: n.item, count: n.count, turned: turned, holds: holds, open: open, full: n.cargo.len() > 0, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw.min(VICINITY_COLUMNS) as i32 * c, th as i32 * c) });
+        }
+        y += rows.max(2) as i32 * c;
+        let left_high = y - (left.y - scroll[0]);
+        let ground = Rect::new(left.x, ground_top, left.w, (left.y + left.h - ground_top).max(y - ground_top));
+
+        // what is worn
+        let mut y = right.y - scroll[1];
+        let worn: [u8; 5] = [TOP, VEST, LEGS, BACK, HANDS];
+        for i in 0..worn.len() {
+            let what = match view.thing(Cell::on(worn[i])) {
+                Some(e) => e.item,
+                None => continue,
+            };
+            let (cols, rows) = bag::grid(what);
+            if cols == 0 {
+                continue;
+            }
+            let mut used = 0u32;
+            for e in view.list.iter() {
+                if e.place == INSIDE + worn[i] {
+                    let (ew, eh) = bag::shape(e.item, e.turned);
+                    used += ew as u32 * eh as u32;
+                }
+            }
+            heads.push(Head { at: Rect::new(right.x, y, right.w, title), words: item::def(what).name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: RIGHT, place: false });
+            y += title;
+            panes.push(Pane { place: INSIDE + worn[i], of: what, cols: cols, rows: rows, at: Rect::new(right.x, y, cols as i32 * c, rows as i32 * c), column: RIGHT });
+            y += rows as i32 * c + c / 4;
+        }
+        let right_high = y - (right.y - scroll[1]);
+
+        Layout {
+            w: w,
+            h: h,
+            cell: c,
+            text: text,
+            small: small,
+            title: title,
+            panel: Rect::new(x0, top, total, bottom - top),
+            views: [Rect::new(x0, top, total, bottom - top), left, right],
+            titles: titles,
+            status: status,
+            figure: figure,
+            info: info,
+            foot: Rect::new(x0, body_bottom, total, foot_high),
+            panes: panes,
+            tiles: tiles,
+            heads: heads,
+            all: all,
+            ground: ground,
+            high: [0, left_high, right_high],
+            keys: keys,
+        }
+    }
+
+    // How far a column can be scrolled (0 the left, 1 the right).
+    pub fn most(&self, k: usize) -> i32 {
+        (self.high[k + 1] - self.views[k + 1].h).max(0)
+    }
+
+    pub fn pane(&self, place: u8) -> Option<Pane> {
+        for p in self.panes.iter() {
+            if p.place == place {
+                return Some(*p);
+            }
+        }
+        None
+    }
+
+    pub fn tile(&self, spot: Spot) -> Option<Tile> {
+        for t in self.tiles.iter() {
+            if t.spot == spot {
+                return Some(*t);
+            }
+        }
+        None
+    }
+
+    pub fn column_of(&self, spot: Spot) -> u8 {
+        match spot {
+            Spot::Cell(c) => self.pane(c.place).map_or(MIDDLE, |p| p.column),
+            Spot::Near(_) => LEFT,
+            Spot::Found(_) => LEFT,
+            Spot::All => LEFT,
+            Spot::Ground => LEFT,
+            Spot::Key(_) => MIDDLE,
+        }
+    }
+
+    // What a spot takes up on the screen (of a cell: what the thing that covers it takes), whether it is scrolled into view or not.
+    pub fn rect_of(&self, view: &View, spot: Spot) -> Option<Rect> {
+        match spot {
+            Spot::Cell(cell) => {
+                let p = self.pane(cell.place)?;
+                if p.body() {
+                    return Some(p.at);
+                }
+                if cell.x >= p.cols || cell.y >= p.rows {
+                    return None;
+                }
+                if let Some(e) = view.thing(view.named(cell)) {
+                    let (w, h) = bag::shape(e.item, e.turned);
+                    return Some(p.cells(e.x, e.y, w, h));
+                }
+                Some(p.cells(cell.x, cell.y, 1, 1))
+            }
+            Spot::Near(_) => self.tile(spot).map(|t| t.at),
+            Spot::Found(_) => self.tile(spot).map(|t| t.at),
+            Spot::All => self.all,
+            Spot::Ground => Some(Rect::new(self.ground.x, self.ground.y, self.ground.w, self.title)),
+            Spot::Key(k) => {
+                if k < KEYS {
+                    Some(self.keys[k])
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    // What is under (x, y). `carried`: something is on its way, and the ground and the hotbar take it.
+    pub fn spot_at(&self, x: i32, y: i32, carried: bool) -> Option<Spot> {
+        for i in 0..KEYS {
+            if self.keys[i].has(x, y) {
+                return Some(Spot::Key(i));
+            }
+        }
+        for p in self.panes.iter() {
+            if p.at.has(x, y) && (p.column == MIDDLE || self.views[p.column as usize].has(x, y)) {
+                let side = p.at.w / p.cols.max(1) as i32;
+                return Some(Spot::Cell(if p.body() { Cell::on(p.place) } else { Cell::new(p.place, ((x - p.at.x) / side) as u8, ((y - p.at.y) / side) as u8) }));
+            }
+        }
+        if !self.views[1].has(x, y) {
+            return None;
+        }
+        for t in self.tiles.iter() {
+            if t.at.has(x, y) {
+                return Some(t.spot);
+            }
+        }
+        if let Some(a) = self.all {
+            if a.has(x, y) {
+                return Some(Spot::All);
+            }
+        }
+        if carried {
+            return Some(Spot::Ground);
+        }
+        None
+    }
+}
+
+// The cell a held thing goes to when it is put down on `c`: the cell it is held by lands there; onto a stack of the same with room
+// in it: onto that.
+pub fn aim(view: &View, held: &Held, c: Cell) -> Cell {
+    if c.place < PLACES {
+        return c;
+    }
+    let to = Cell::new(c.place, c.x.max(held.grab.0) - held.grab.0, c.y.max(held.grab.1) - held.grab.1);
+    let under = view.named(c);
+    if held.from != Spot::Cell(under) {
+        if let Some(o) = view.thing(under) {
+            if o.item == held.item && o.count < item::def(o.item).stack {
+                return under;
+            }
+        }
+    }
+    to
+}
+
+// What moving `n` of a held thing to the cell `to` would do, by doing it on copies with the very functions that do it.
+pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
+    if held.from == Spot::Cell(to) && held.turned == held.was {
+        return Verdict::Fits;
+    }
+    let mut list: Vec<Entry> = Vec::new();
+    for e in view.list.iter() {
+        list.push(*e);
+    }
+    let mut own = Bag { list: list, hot: view.hot };
+    let mut home = view.home;
+    let mut lying = match view.opened {
+        Some(o) => bag::held_list(o.item, 1, o.cargo),
+        None => None,
+    };
+    let taken = if to.place == LYING { lying.as_ref().map_or(false, |l| bag::index_in(l, there(to)).is_some()) } else { bag::index_in(&own.list, to).is_some() };
+    let went = match held.from {
+        Spot::Cell(from) => {
+            if from.place == LYING {
+                match lying.as_mut() {
+                    Some(l) => {
+                        if to.place == LYING {
+                            bag::shift_in(l, there(from), there(to), held.turned, n)
+                        } else {
+                            bag::move_across(&mut own, Some(l), there(from), None, to, held.turned, n, &mut home).is_some()
+                        }
+                    }
+                    None => false,
+                }
+            } else if to.place == LYING {
+                match lying.as_mut() {
+                    Some(l) => bag::move_across(&mut own, None, from, Some(l), there(to), held.turned, n, &mut home).is_some(),
+                    None => false,
+                }
+            } else {
+                bag::move_across(&mut own, None, from, None, to, held.turned, n, &mut home).is_some()
+            }
+        }
+        Spot::Near(id) => match view.near_of(id) {
+            Some(t) => match bag::held_list(t.item, t.count, t.cargo) {
+                Some(mut src) => {
+                    if to.place == LYING {
+                        match lying.as_mut() {
+                            Some(l) if view.opened.map_or(false, |o| o.id != id) => bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), Some(l), there(to), held.turned, n, &mut home).is_some(),
+                            _ => false,
+                        }
+                    } else {
+                        bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), None, to, held.turned, n, &mut home).is_some()
+                    }
+                }
+                None => false,
+            },
+            None => false,
+        },
+        Spot::Found(i) => match view.found {
+            Some(f) if i < f.items.len() && to.place != LYING => {
+                let mut src: Vec<Entry> = Vec::new();
+                src.push(bag::loose(f.items[i].item, f.items[i].count));
+                bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), None, to, held.turned, n, &mut home).is_some()
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if !went {
+        Verdict::No
+    } else if taken && held.from != Spot::Cell(to) {
+        Verdict::Changes
+    } else {
+        Verdict::Fits
+    }
+}
+
+// Where a held thing would go if it were let go of now.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Goes {
+    Cell(Cell),
+    Key(usize),
+    Ground,
+}
+
+pub struct Window {
+    pub open: bool,
+    pub px: i32, // the pointer
+    pub py: i32,
+    pub by_mouse: bool, // the pointer moved since the mark last moved by keys
+    pub mark: Spot,
+    mark_tile: usize, // which tile of the vicinity the mark was on, so that it stays by when that is gone
+    pub drag: Option<Held>,
+    pub carry: Option<Held>,
+    press: (i32, i32),
+    moved: bool, // the drag has left where it began
+    pub scroll: [i32; 2],
+    clicked_at: Option<Spot>,
+    since_click: f32,
+    prev_keys: u64,
+    prev_buttons: u8,
+    sent: Cell, // the last Select
+}
+
+impl Window {
+    pub fn new() -> Window {
+        Window { open: false, px: 0, py: 0, by_mouse: false, mark: Spot::Cell(Cell::on(HANDS)), mark_tile: 0, drag: None, carry: None, press: (0, 0), moved: false, scroll: [0, 0], clicked_at: None, since_click: 10.0, prev_keys: 0, prev_buttons: 0, sent: NOWHERE }
+    }
+
+    // The window is shut (or was never open): what is pressed now is not a press in it when it opens.
+    pub fn shut(&mut self, input: &Input) {
+        self.open = false;
+        self.drag = None;
+        self.carry = None;
+        self.prev_keys = input.keys;
+        self.prev_buttons = input.buttons;
+    }
+
+    pub fn layout(&self, view: &View, w: i32, h: i32, keys: [Rect; 9]) -> Layout {
+        Layout::new(view, w, h, keys, self.scroll)
+    }
+
+    // The thing at a spot: what would be picked up there, by which of its cells. None: nothing.
+    fn held_at(&self, view: &View, spot: Spot, at: Option<Cell>) -> Option<Held> {
+        match spot {
+            Spot::Cell(c) => {
+                let named = view.named(c);
+                let e = view.thing(named)?;
+                let grab = match at {
+                    Some(a) if a.place >= PLACES => (a.x.max(e.x) - e.x, a.y.max(e.y) - e.y),
+                    _ => (0, 0),
+                };
+                Some(Held { from: Spot::Cell(named), item: e.item, count: e.count, turned: e.turned, was: e.turned, grab: grab })
+            }
+            Spot::Near(id) => {
+                let t = view.near_of(id)?;
+                Some(Held { from: spot, item: t.item, count: t.count, turned: false, was: false, grab: (0, 0) })
+            }
+            Spot::Found(i) => {
+                let f = view.found?;
+                if i >= f.items.len() {
+                    return None;
+                }
+                Some(Held { from: spot, item: f.items[i].item, count: f.items[i].count, turned: false, was: false, grab: (0, 0) })
+            }
+            _ => None,
+        }
+    }
+
+    // Is what is held still there?
+    fn still(&self, view: &View, held: &Held) -> bool {
+        match self.held_at(view, held.from, None) {
+            Some(now) => now.item == held.item,
+            None => false,
+        }
+    }
+
+    // The mark stays on something that is there.
+    fn settle(&mut self, view: &View, l: &Layout) {
+        let carried = self.carry.is_some();
+        match self.mark {
+            Spot::Cell(_) => {
+                if l.rect_of(view, self.mark).is_some() {
+                    return;
+                }
+            }
+            Spot::Near(_) => {
+                for i in 0..view.near.len() {
+                    if self.mark == Spot::Near(view.near[i].id) {
+                        self.mark_tile = i;
+                        return;
+                    }
+                }
+                if view.near.len() > 0 {
+                    let i = self.mark_tile.min(view.near.len() - 1);
+                    self.mark = Spot::Near(view.near[i].id);
+                    return;
+                }
+            }
+            Spot::Found(i) => {
+                if let Some(f) = view.found {
+                    if i < f.items.len() {
+                        return;
+                    }
+                    if f.items.len() > 0 {
+                        self.mark = Spot::Found(f.items.len() - 1);
+                        return;
+                    }
+                    self.mark = Spot::All;
+                    return;
+                }
+            }
+            Spot::All => {
+                if l.all.is_some() {
+                    return;
+                }
+            }
+            Spot::Ground => {
+                if carried {
+                    return;
+                }
+            }
+            Spot::Key(_) => {
+                if carried {
+                    return;
+                }
+            }
+        }
+        self.mark = Spot::Cell(Cell::on(HANDS));
+    }
+
+    // Once a frame while the window is open: `w` x `h` the frame, `keys` the hotbar's keys on it.
+    pub fn update(&mut self, input: &Input, view: &View, w: i32, h: i32, keys: [Rect; 9], out: &mut Vec<Action>) {
+        let pressed = input.keys & !self.prev_keys;
+        let down = input.buttons & BUTTON_LEFT != 0;
+        let clicked = down && self.prev_buttons & BUTTON_LEFT == 0;
+        let released = !down && self.prev_buttons & BUTTON_LEFT != 0;
+        self.prev_keys = input.keys;
+        self.prev_buttons = input.buttons;
+        self.since_click += input.dt;
+        if !self.open {
+            // opening: the mark, and the pointer on it
+            self.open = true;
+            self.scroll = [0, 0];
+            self.drag = None;
+            self.carry = None;
+            self.clicked_at = None;
+            self.by_mouse = false;
+            self.sent = NOWHERE;
+            let l = self.layout(view, w, h, keys);
+            self.mark = if view.found.map_or(false, |f| f.items.len() > 0) { Spot::Found(0) } else { Spot::Cell(view.mark) };
+            self.settle(view, &l);
+            self.reveal(view, &l);
+            let l = self.layout(view, w, h, keys);
+            let (x, y) = l.rect_of(view, self.mark).unwrap_or(l.panel).middle();
+            self.px = x;
+            self.py = y;
+            self.tell(view, out);
+            // what was held when it opened is not a click in it
+            return;
+        }
+        let mut l = self.layout(view, w, h, keys);
+        for k in 0..2 {
+            if self.scroll[k] > l.most(k) {
+                self.scroll[k] = l.most(k);
+                l = self.layout(view, w, h, keys);
+            }
+        }
+        self.settle(view, &l);
+        if let Some(held) = self.drag {
+            if !self.still(view, &held) {
+                self.drag = None;
+            }
+        }
+        if let Some(held) = self.carry {
+            if !self.still(view, &held) {
+                self.carry = None;
+            }
+        }
+        if input.wheel != 0 {
+            // the column under the pointer: away from the user is up
+            let k = if l.views[2].x <= self.px { 1 } else { 0 };
+            self.scroll[k] = (self.scroll[k] - input.wheel * l.cell).max(0).min(l.most(k));
+            l = self.layout(view, w, h, keys);
+        }
+        if input.dx != 0 || input.dy != 0 {
+            self.px = (self.px + input.dx).max(0).min(w - 1);
+            self.py = (self.py + input.dy).max(0).min(h - 1);
+            self.by_mouse = true;
+            let (mx, my) = (self.px - self.press.0, self.py - self.press.1);
+            if mx.abs() + my.abs() > l.cell / 3 {
+                self.moved = true;
+            }
+            // the mark goes with the pointer, so that the keys mean what is shown as pointed at
+            if self.drag.is_none() {
+                if let Some(s) = l.spot_at(self.px, self.py, self.carry.is_some()) {
+                    self.mark = s;
+                }
+            }
+        }
+        if clicked {
+            self.by_mouse = true;
+            self.carry = None;
+            self.press = (self.px, self.py);
+            self.moved = false;
+            match l.spot_at(self.px, self.py, false) {
+                Some(Spot::All) => {
+                    self.mark = Spot::All;
+                    out.push(Action::TakeAll);
+                    self.clicked_at = None;
+                }
+                Some(Spot::Key(_)) => {}
+                Some(spot) => {
+                    self.mark = spot;
+                    let cell = match spot {
+                        Spot::Cell(c) => Some(c),
+                        _ => None,
+                    };
+                    let held = self.held_at(view, spot, cell);
+                    let thing = held.map_or(spot, |h| h.from);
+                    if self.clicked_at == Some(thing) && self.since_click <= DOUBLE_CLICK {
+                        self.twice(thing, out);
+                        self.clicked_at = None;
+                    } else {
+                        self.clicked_at = Some(thing);
+                        self.since_click = 0.0;
+                        self.drag = held;
+                    }
+                }
+                None => {}
+            }
+        }
+        if released {
+            if let Some(held) = self.drag {
+                let target = l.spot_at(self.px, self.py, true);
+                if !self.moved {
+                    self.once(view, held.from, out);
+                } else {
+                    let half = input.keys & KEY_CTRL != 0;
+                    let outside = !l.panel.has(self.px, self.py);
+                    self.put(view, &held, target, outside, half, out);
+                }
+            }
+            self.drag = None;
+        }
+        self.keys(input, pressed, view, &l, out);
+        self.settle(view, &l);
+        if pressed & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN) != 0 {
+            let l = self.layout(view, w, h, keys);
+            self.reveal(view, &l);
+        }
+        self.tell(view, out);
+    }
+
+    // survive.rs is told the marked cell when it changes.
+    fn tell(&mut self, view: &View, out: &mut Vec<Action>) {
+        let cell = match self.mark {
+            Spot::Cell(c) => view.named(c),
+            _ => NOWHERE,
+        };
+        if cell != self.sent {
+            self.sent = cell;
+            out.push(Action::Select(cell));
+        }
+    }
+
+    // A click that did not become a drag.
+    fn once(&mut self, view: &View, from: Spot, out: &mut Vec<Action>) {
+        match from {
+            Spot::Found(i) => out.push(Action::Take(i)),
+            Spot::Near(id) => {
+                let holds = view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0);
+                let open = view.opened.map_or(false, |o| o.id == id);
+                if holds && !open {
+                    out.push(Action::Open(id));
+                } else if !holds {
+                    out.push(Action::PickUp(id));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // The second click on the same thing.
+    fn twice(&mut self, thing: Spot, out: &mut Vec<Action>) {
+        match thing {
+            Spot::Cell(c) => out.push(Action::Use(c)),
+            Spot::Found(i) => out.push(Action::Take(i)),
+            Spot::Near(id) => out.push(Action::PickUp(id)),
+            _ => {}
+        }
+    }
+
+    // Where what is held would be let go of at a spot (`outside`: of the window); None: nowhere, and nothing happens.
+    pub fn goes(&self, view: &View, held: &Held, target: Option<Spot>, outside: bool) -> Option<Goes> {
+        let own = match held.from {
+            Spot::Cell(_) => true,
+            _ => false,
+        };
+        match target {
+            Some(Spot::Cell(c)) => Some(Goes::Cell(aim(view, held, c))),
+            Some(Spot::Key(k)) => Some(Goes::Key(k)),
+            // the vicinity is the ground: one's own things fall there, and what lies there stays
+            Some(_) => {
+                if own {
+                    Some(Goes::Ground)
+                } else {
+                    None
+                }
+            }
+            None => {
+                if own && outside {
+                    Some(Goes::Ground)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn put(&mut self, view: &View, held: &Held, target: Option<Spot>, outside: bool, half: bool, out: &mut Vec<Action>) {
+        let count = if half { held.count / 2 + held.count % 2 } else { held.count };
+        match self.goes(view, held, target, outside) {
+            Some(Goes::Cell(to)) => {
+                if held.from == Spot::Cell(to) && held.turned == held.was {
+                    return;
+                }
+                match held.from {
+                    Spot::Cell(from) => out.push(Action::Move { from: from, to: to, turned: held.turned, count: count }),
+                    Spot::Near(id) => out.push(Action::TakeGround { id: id, to: to, turned: held.turned, count: count }),
+                    Spot::Found(i) => out.push(Action::TakeFound { index: i, to: to, turned: held.turned, count: count }),
+                    _ => return,
+                }
+                self.mark = Spot::Cell(to);
+                self.clicked_at = None;
+            }
+            Some(Goes::Key(k)) => match held.from {
+                Spot::Cell(from) => out.push(Action::Bind(k, from)),
+                Spot::Near(id) => out.push(Action::KeyGround { id: id, key: k }),
+                Spot::Found(i) => out.push(Action::KeyFound { index: i, key: k }),
+                _ => {}
+            },
+            Some(Goes::Ground) => {
+                if let Spot::Cell(from) = held.from {
+                    out.push(Action::DropPart(from, count));
+                    self.clicked_at = None;
+                }
+            }
+            None => {}
+        }
+    }
+
+    // The arrows (and WASD), Enter, E, M, R and X.
+    fn keys(&mut self, input: &Input, pressed: u64, view: &View, l: &Layout, out: &mut Vec<Action>) {
+        let dx: i32 = if pressed & KEY_LEFT != 0 { -1 } else if pressed & KEY_RIGHT != 0 { 1 } else { 0 };
+        let dy: i32 = if pressed & KEY_UP != 0 { -1 } else if pressed & KEY_DOWN != 0 { 1 } else { 0 };
+        if dx != 0 || dy != 0 {
+            self.by_mouse = false;
+            self.step_mark(view, l, dx, if dx != 0 { 0 } else { dy });
+        }
+        if pressed & KEY_R != 0 {
+            let on = if self.drag.is_some() { self.drag } else { self.carry };
+            if let Some(mut h) = on {
+                h.turned = !h.turned;
+                h.grab = (h.grab.1, h.grab.0);
+                if self.drag.is_some() {
+                    self.drag = Some(h);
+                    self.moved = true;
+                } else {
+                    self.carry = Some(h);
+                }
+            }
+        }
+        let half = input.keys & KEY_CTRL != 0;
+        if pressed & KEY_M != 0 {
+            match self.carry {
+                Some(held) => {
+                    let mark = self.mark;
+                    self.put(view, &held, Some(mark), false, half, out);
+                    self.carry = None;
+                }
+                None => {
+                    self.carry = self.held_at(view, self.mark, None);
+                }
+            }
+        }
+        // E is the window's only without a container or an open garment (with one it is loot's: take all, or close)
+        let loot = view.found.is_some() || view.opened.is_some();
+        if pressed & KEY_RESTART != 0 || (pressed & KEY_E != 0 && !loot) {
+            match self.carry {
+                Some(held) => {
+                    let mark = self.mark;
+                    self.put(view, &held, Some(mark), false, half, out);
+                    self.carry = None;
+                }
+                None => match self.mark {
+                    Spot::Cell(c) => {
+                        let named = view.named(c);
+                        if view.thing(named).is_some() {
+                            out.push(Action::Use(named));
+                        }
+                    }
+                    Spot::Near(id) => self.once(view, Spot::Near(id), out),
+                    Spot::Found(i) => out.push(Action::Take(i)),
+                    Spot::All => out.push(Action::TakeAll),
+                    _ => {}
+                },
+            }
+        }
+        // survive.rs drops on X with the bag open; a container shows the bag without it being open
+        if pressed & KEY_BRAKE != 0 && !view.bag_open {
+            if let Spot::Cell(c) = self.mark {
+                out.push(Action::Drop(view.named(c)));
+            }
+        }
+    }
+
+    // The mark goes to the nearest other cell or thing that way.
+    fn step_mark(&mut self, view: &View, l: &Layout, dx: i32, dy: i32) {
+        let from = l.rect_of(view, self.mark).unwrap_or(l.panel);
+        let own = l.column_of(self.mark);
+        let (fx, fy) = from.middle();
+        let mut best = 1 << 30;
+        let mut to: Option<Spot> = None;
+        {
+            // how far a box is that way; what another column has scrolled out of sight is not there
+            let mut look = |spot: Spot, r: Rect, column: u8| {
+                let (x, y) = r.middle();
+                if column != MIDDLE && column != own {
+                    let v = l.views[column as usize];
+                    if y < v.y || y >= v.y + v.h {
+                        return;
+                    }
+                }
+                let past = if dx > 0 { x >= from.x + from.w } else if dx < 0 { x < from.x } else if dy > 0 { y >= from.y + from.h } else { y < from.y };
+                if !past {
+                    return;
+                }
+                let along = (x - fx) * dx + (y - fy) * dy;
+                let aside = ((x - fx) * dy).abs() + ((y - fy) * dx).abs();
+                let score = along + 3 * aside;
+                if score < best {
+                    best = score;
+                    to = Some(spot);
+                }
+            };
+            for p in l.panes.iter() {
+                if p.body() {
+                    look(Spot::Cell(Cell::on(p.place)), p.at, p.column);
+                    continue;
+                }
+                for y in 0..p.rows {
+                    for x in 0..p.cols {
+                        look(Spot::Cell(Cell::new(p.place, x, y)), p.cells(x, y, 1, 1), p.column);
+                    }
+                }
+            }
+            for t in l.tiles.iter() {
+                look(t.spot, t.at, LEFT);
+            }
+            if let Some(a) = l.all {
+                look(Spot::All, a, LEFT);
+            }
+            if self.carry.is_some() {
+                look(Spot::Ground, Rect::new(l.ground.x, l.ground.y, l.ground.w, l.title), LEFT);
+                for k in 0..KEYS {
+                    look(Spot::Key(k), l.keys[k], MIDDLE);
+                }
+            }
+        }
+        if let Some(s) = to {
+            self.mark = s;
+        }
+    }
+
+    // A column is scrolled until the mark shows.
+    fn reveal(&mut self, view: &View, l: &Layout) {
+        let column = l.column_of(self.mark);
+        if column == MIDDLE {
+            return;
+        }
+        if let Some(r) = l.rect_of(view, self.mark) {
+            let k = column as usize - 1;
+            let v = l.views[column as usize];
+            // (with the title line over it)
+            let (top, bottom) = (r.y - l.title, r.y + r.h);
+            if bottom > v.y + v.h {
+                self.scroll[k] += bottom - (v.y + v.h);
+            }
+            if top < v.y {
+                self.scroll[k] -= v.y - top;
+            }
+            self.scroll[k] = self.scroll[k].max(0).min(l.most(k));
+        }
+    }
+}

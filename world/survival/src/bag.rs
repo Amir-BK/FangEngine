@@ -79,6 +79,60 @@ pub fn covering(list: &[Entry], place: u8, x: u8, y: u8) -> Option<Cell> {
     None
 }
 
+// A thing that is in no list of one's own, with what is in it (place INSIDE, as `part` gives it behind the thing), as a list: it in the
+// hands. So the garment that lies on the ground, and any thing there or in a cupboard. None: no such list.
+pub fn held_list(what: ItemId, count: u16, cargo: &[Entry]) -> Option<Vec<Entry>> {
+    let mut parted: Vec<Entry> = Vec::new();
+    parted.push(loose(what, count));
+    for k in 0..cargo.len() {
+        parted.push(cargo[k]);
+    }
+    let mut list: Vec<Entry> = Vec::new();
+    if !pack::join(&mut list, &parted, HANDS, 0, 0, false) {
+        return None;
+    }
+    Some(list)
+}
+
+// The one way `n` of a thing go from a cell to a cell, for the move itself and to try it on copies. `src` and `dst` are the lists they
+// come from and go to; None: one's own. (Within one other list: `shift_in`.) None: nothing was done and nothing has changed; else what
+// has to lie on the ground.
+pub fn move_across(own: &mut Bag, src: Option<&mut Vec<Entry>>, from: Cell, dst: Option<&mut Vec<Entry>>, to: Cell, turned: bool, n: u16, home: &mut Option<Cell>) -> Option<Vec<Entry>> {
+    let before = own.hand().map(|e| e.item);
+    match src {
+        None => match dst {
+            None => own.drag(from, to, turned, n, home),
+            Some(d) => {
+                if !transfer(&mut own.list, from, n, d, to, turned) {
+                    return None;
+                }
+                if own.hand().map(|e| e.item) != before {
+                    *home = None;
+                }
+                Some(Vec::new())
+            }
+        },
+        Some(s) => match dst {
+            None => own.fetch(s, from, to, turned, n, home),
+            Some(d) => {
+                if transfer(s, from, n, d, to, turned) {
+                    Some(Vec::new())
+                } else {
+                    None
+                }
+            }
+        },
+    }
+}
+
+// The same within one other list: from a cell of the garment in its hands to another.
+pub fn shift_in(list: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16) -> bool {
+    match index_in(list, from) {
+        Some(i) => pack::shift(list, i, n, to.place, to.x, to.y, turned),
+        None => false,
+    }
+}
+
 // `n` of what is in `from` of one list go to `to` of another: onto a stack of the same as many as fit, else into free cells. A garment
 // with things in it goes only onto a place on the body (or into hands), with them. False: nothing was done.
 pub fn transfer(src: &mut Vec<Entry>, from: Cell, n: u16, dst: &mut Vec<Entry>, to: Cell, turned: bool) -> bool {
@@ -90,7 +144,10 @@ pub fn transfer(src: &mut Vec<Entry>, from: Cell, n: u16, dst: &mut Vec<Entry>, 
     if n == 0 || n > e.count {
         return false;
     }
-    if pack::filled(src, e.place) {
+    // (a thing may lie on the ground, or in a cupboard, in more than a stack holds: it goes in stacks)
+    let full = pack::filled(src, e.place);
+    let n = if full { n } else { n.min(things::stack(e.item)) };
+    if full {
         if n != e.count {
             return false;
         }
@@ -123,6 +180,14 @@ pub fn transfer(src: &mut Vec<Entry>, from: Cell, n: u16, dst: &mut Vec<Entry>, 
     }
     let _ = pack::take(src, i, n);
     true
+}
+
+// What a move would do: the window colours the cells under what is carried by it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Verdict {
+    No,      // nothing would happen
+    Fits,    // it would go there
+    Changes, // it would join a stack that is there, or change places with what is there
 }
 
 // What `pack::part` gave, which is in no list, goes anywhere but the hands of `list`: to `home`, else onto stacks and into free cells,
@@ -470,6 +535,69 @@ impl Bag {
             return self.wear(from);
         }
         None
+    }
+
+    // `n` of what is in `from` of a list that is not one's own (the garment that is open where it lies, a thing on the ground or in a
+    // container) goes to a cell of one's own: onto a stack or into free cells; onto full hands, or onto the place a garment is worn, it
+    // changes with what is there. None: nothing was done and neither list has changed; else what has to lie on the ground.
+    pub fn fetch(&mut self, src: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16, home: &mut Option<Cell>) -> Option<Vec<Entry>> {
+        let i = match index_in(src, from) {
+            Some(i) => i,
+            None => return None,
+        };
+        let e = src[i];
+        if n == 0 || n > e.count {
+            return None;
+        }
+        let turned = turned && to.place >= INSIDE;
+        let before = self.hand().map(|h| h.item);
+        if transfer(src, from, n, &mut self.list, to, turned) {
+            if self.hand().map(|h| h.item) != before {
+                *home = None;
+            }
+            return Some(Vec::new());
+        }
+        let worn = to.place < PLACES && is_clothing(e.item) && to.place == things::slot(e.item);
+        if to.place != HANDS && !worn {
+            return None;
+        }
+        // all of it, or all that a stack holds
+        let whole = n == e.count;
+        if !whole && (pack::filled(src, e.place) || n != things::stack(e.item)) {
+            return None;
+        }
+        let mut rest = src.clone();
+        let parted = if whole {
+            pack::part(&mut rest, i)
+        } else {
+            let _ = pack::take(&mut rest, i, n);
+            let mut one: Vec<Entry> = Vec::new();
+            one.push(loose(e.item, n));
+            one
+        };
+        let left = if to.place == HANDS {
+            if !self.hand_over(&parted, home) {
+                return None;
+            }
+            Vec::new()
+        } else {
+            match self.put_on(&parted) {
+                Some(left) => {
+                    if self.hand().map(|h| h.item) != before {
+                        *home = None;
+                    }
+                    left
+                }
+                None => return None,
+            }
+        };
+        *src = rest;
+        Some(left)
+    }
+
+    // The same things and keys, to try a move on.
+    pub fn copy(&self) -> Bag {
+        Bag { list: self.list.clone(), hot: self.hot }
     }
 
     // A key names a kind of thing from now on, and no other key does.

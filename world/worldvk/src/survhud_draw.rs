@@ -5,7 +5,7 @@
 use fang::color::Color;
 use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
-use survival::bag::{self, Cell, BACK, HEAD, LYING, VEST};
+use survival::bag::{self, BACK, HEAD, VEST};
 use survival::ballistics;
 use survival::breaking;
 use survival::building;
@@ -19,7 +19,8 @@ use worldlib::survive::Survival;
 use worldlib::survive_sights;
 
 use crate::screen::{banner, keys, prompt, size, RED, WHITE};
-use crate::survhud::{Layout, Pane, Rect, SurvHud, FLASH, HIT, HOT, HOTBAR_AWAKE};
+use crate::invdraw;
+use crate::survhud::{Layout, Rect, SurvHud, FLASH, HIT, HOT, HOTBAR_AWAKE};
 use crate::survhud_icons as icons;
 
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
@@ -182,7 +183,7 @@ impl SurvHud {
             Some(s) => s,
             None => return,
         };
-        let l = Layout::new(gpu.width(), gpu.height(), s);
+        let l = Layout::new(gpu.width(), gpu.height());
         if s.dead {
             // not at once: the figure is seen to fall (Enter starts again whenever it is pressed)
             if s.dead_for >= DEATH_WAIT {
@@ -229,21 +230,17 @@ impl SurvHud {
             return;
         }
         self.edges(gpu, game, s, &l);
-        if !map && !s.ui_open() {
+        if s.ui_open() && !map {
+            // the window takes the screen: no bars, clock or weapon under it, and a message goes over the hotbar
+            self.inventory(gpu, game, s, &l);
+            return;
+        }
+        if !map {
             self.line(gpu, s, &l);
         }
         bars(gpu, s, &l);
         armed(gpu, s, &l);
         if map {
-            return;
-        }
-        if s.ui_open() {
-            // the window takes the top of the screen: no clock and no lines under it, and a message goes over the hotbar
-            self.hotbar(gpu, s, &l);
-            self.windows(gpu, s);
-            if self.message_left > 0.0 {
-                word(gpu, &l, l.w / 2, l.h - (PROMPT * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
-            }
             return;
         }
         clock(gpu, s, &l);
@@ -501,20 +498,41 @@ impl SurvHud {
         }
     }
 
+    // The inventory window (invdraw.rs), the hotbar under it, and how one is over it.
+    fn inventory(&self, gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+        let pics = match &self.pics {
+            Some(p) => p,
+            None => return,
+        };
+        // (before its first update the window has nothing to show)
+        if !self.win.open {
+            self.hotbar(gpu, s, l);
+            return;
+        }
+        let view = s.window_view(game.ch.outfit);
+        let layout = self.win.layout(&view, l.w, l.h, l.keys(true));
+        invdraw::draw(gpu, &self.win, &view, &layout, pics, self.half, |gpu| self.hotbar(gpu, s, l));
+        status(gpu, s, layout.status, layout.small);
+        if self.message_left > 0.0 {
+            let y = layout.foot.y - 12 * l.text;
+            word(gpu, l, l.w / 2, y, self.message, WHITE, self.message_left.min(1.0));
+        }
+    }
+
     // The nine keys, low in the middle: what each names and how many of it there are. With a window open the free ones show too: a thing
     // dragged onto one binds it.
     fn hotbar(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
-        let side = (24.0 * l.u) as i32 + bars_width(l);
+        let keys = l.keys(s.ui_open());
         // bright for a while after a change, or while a window is open
         let a = if s.ui_open() { 1.0 } else { 0.35 + 0.65 * (self.hotbar_awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
         let held = s.bag.hand();
         for i in 0..HOT {
-            let r = l.hot(i, side, row_high(l));
+            let r = keys[i];
             let what = match s.bag.hot[i] {
                 Some(w) => w,
                 None => {
                     if s.ui_open() {
-                        gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, 0.3);
+                        gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, 0.45);
                         gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8, &(i + 1).to_string());
                     }
                     continue;
@@ -527,166 +545,44 @@ impl SurvHud {
             if in_hand {
                 gpu.hud_panel(r.x, r.y + r.h + (2.0 * l.u) as i32, r.w, ((3.0 * l.u) as i32).max(2), WHITE, a.max(0.7));
             }
+            let shown = if count > 0 { a } else { 0.3 * a };
+            if let Some(pics) = &self.pics {
+                let inner = Rect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
+                pics.item_within(gpu, what, inner, r.w / 2, shown);
+            }
             gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8 * a, &(i + 1).to_string());
-            let px = (r.w / (icons::ICON + 2)).max(1);
-            stack(gpu, what, count.min(65535) as u16, r, px, 1.max(l.text - 1), if count > 0 { a } else { 0.3 * a });
-        }
-    }
-
-    fn windows(&self, gpu: &mut Gpu, s: &Survival) {
-        let l = self.layout(s);
-        let small = 1.max(l.text - 1);
-        // the marked thing or cell, and the one the pointer is over
-        let over = if self.by_mouse { l.cell_at(self.px, self.py) } else { None };
-        let mut told: Option<(ItemId, u16)> = None;
-        gpu.hud_panel(l.panel.x, l.panel.y, l.panel.w, l.panel.h, BLACK, 0.68);
-        for p in l.panes.iter() {
-            let title = if p.body() { PLACE_NAMES[p.place as usize] } else { item::def(p.of).name };
-            gpu.hud_label(p.at.x, p.at.y - l.title + (l.title - 7 * small) / 2, small, GREY, 1.0, title);
-            for y in 0..p.rows {
-                for x in 0..p.cols {
-                    let r = p.cells(x, y, 1, 1);
-                    gpu.hud_panel(r.x + 1, r.y + 1, r.w - 2, r.h - 2, WHITE, 0.08);
-                }
+            if count > 1 {
+                let n = count.to_string();
+                let scale = 1.max(l.text - 1);
+                gpu.hud_label(r.x + r.w - gpu.hud_label_width(scale, &n) - 2, r.y + r.h - 7 * scale - 3, scale, WHITE, shown, &n);
             }
         }
-        for i in 0..s.bag.list.len() {
-            let e = s.bag.list[i];
-            if let Some(p) = l.pane(e.place) {
-                self.thing(gpu, &l, p, e);
-            }
-        }
-        if let Some(g) = s.lying() {
-            if let Some(p) = l.pane(LYING) {
-                for i in 0..g.cargo.len() {
-                    let mut e = g.cargo[i];
-                    e.place = LYING;
-                    self.thing(gpu, &l, p, e);
-                }
-            }
-        }
-        if let Some(c) = over {
-            if let Some(r) = l.rect_of(s, c) {
-                outline(gpu, r, l.text, 0.45);
-            }
-            if let Some(e) = s.covering(c.place, c.x, c.y).and_then(|n| s.thing_in(n)) {
-                told = Some((e.item, e.count));
-            }
-        }
-        if !self.in_found {
-            if let Some(r) = l.rect_of(s, self.at) {
-                outline(gpu, r, l.text, 1.0);
-            }
-            if told.is_none() {
-                if let Some(e) = s.covering(self.at.place, self.at.x, self.at.y).and_then(|n| s.thing_in(n)) {
-                    told = Some((e.item, e.count));
-                }
-            }
-        }
-        if let Some(c) = &s.loot.container {
-            gpu.hud_label(l.found.x, l.found.y - l.title + (l.title - 7 * small) / 2, small, WHITE, 1.0, c.title);
-            let places = (l.found.h / (2 * l.cell + l.cell / 6)) as usize * crate::survhud::FOUND_COLUMNS;
-            for i in 0..places {
-                let r = l.thing(i);
-                let over = self.by_mouse && i < c.items.len() && r.has(self.px, self.py);
-                gpu.hud_panel(r.x, r.y, r.w, r.h, WHITE, if over { 0.2 } else { 0.08 });
-                if self.in_found && i == self.found_at {
-                    outline(gpu, r, l.text, 1.0);
-                }
-                if i < c.items.len() {
-                    let st = c.items[i];
-                    stack(gpu, st.item, st.count, r, (r.w / (icons::ICON + 2)).max(1), l.text, 1.0);
-                    if over || (self.in_found && !self.by_mouse && i == self.found_at) {
-                        told = Some((st.item, st.count));
-                    }
-                }
-            }
-        }
-        let more = match &s.loot.container {
-            Some(c) => Some(c.items.len()),
-            None => s.lying().map(|g| g.cargo.len()),
-        };
-        if let Some(n) = more {
-            let all = l.take_all();
-            if n == 0 {
-                gpu.hud_label(all.x, all.y + l.pad / 2, l.text, GREY, 1.0, "Nothing left");
-            } else {
-                if self.by_mouse && all.has(self.px, self.py) {
-                    gpu.hud_panel(all.x, all.y, all.w, all.h, WHITE, 0.2);
-                }
-                gpu.hud_label(all.x, all.y + l.pad / 4, l.text, WHITE, 1.0, "E");
-                gpu.hud_label(all.x + 11 * l.text, all.y + l.pad / 4, l.text, GREY, 1.0, "take all");
-            }
-        }
-        let hint = if self.carry.is_some() {
-            "M or Enter put down   R turn   I close"
-        } else {
-            match more {
-                Some(0) => "Enter use   X drop   E close",
-                Some(_) => {
-                    if self.in_found {
-                        "Enter or click take   E take all   I close"
-                    } else {
-                        "Enter use   M move   X drop   E take all"
-                    }
-                }
-                None => "E use   M move   R turn   X drop   I close",
-            }
-        };
-        let (title, what) = match told {
-            Some((it, n)) => (titled(it, n), does(it)),
-            None => (String::new(), String::new()),
-        };
-        // (over the hotbar in a frame with no room under the window)
-        let high = 33 * l.text + l.pad;
-        let lower = (l.panel.y + l.panel.h).min(l.h - high - (8.0 * l.u) as i32 - 2);
-        about(gpu, (l.w, l.u, l.text, l.pad), lower, &title, &what, hint);
-        // what is on its way, where it would lie, and the pointer over everything
-        let moving = if self.drag.is_some() { self.drag } else { self.carry };
-        if let Some(from) = moving {
-            if let Some(e) = s.thing_in(from) {
-                let target: Option<Cell> = if self.drag.is_some() { l.cell_at(self.px, self.py) } else { Some(self.at) };
-                if let Some(c) = target {
-                    if let Some(p) = l.pane(c.place) {
-                        let r = if p.body() {
-                            p.at
-                        } else {
-                            let (w, h) = bag::shape(e.item, self.turned);
-                            p.cells(c.x.max(self.grab.0) - self.grab.0, c.y.max(self.grab.1) - self.grab.1, w, h)
-                        };
-                        outline(gpu, r, l.text, 0.7);
-                    }
-                }
-                let px = (l.cell / icons::ICON).max(1);
-                let (x, y) = if self.drag.is_some() {
-                    (self.px - 6 * px, self.py - 6 * px)
-                } else {
-                    let r = l.rect_of(s, self.at).unwrap_or(l.panel);
-                    (r.x + r.w / 2 - 4 * px, r.y + r.h / 2 - 4 * px)
-                };
-                icons::draw(gpu, e.item, x, y, px, 0.9);
-            }
-        }
-        pointer(gpu, self.px, self.py, (l.u + 0.5) as i32 + 1);
-    }
-
-    // A thing in its cells: a panel over all of them, its picture, its count.
-    fn thing(&self, gpu: &mut Gpu, l: &Layout, p: Pane, e: bag::Entry) {
-        let r = if p.body() {
-            p.at
-        } else {
-            let (w, h) = bag::shape(e.item, e.turned);
-            p.cells(e.x, e.y, w, h)
-        };
-        let here = Cell::of(&e);
-        let faint = self.drag == Some(here) || self.carry == Some(here);
-        gpu.hud_panel(r.x + 2, r.y + 2, r.w - 4, r.h - 4, WHITE, 0.14);
-        let px = (r.w.min(r.h) / (icons::ICON + 2)).max(1);
-        stack(gpu, e.item, e.count, r, px, 1.max(l.text - 1), if faint { 0.3 } else { 1.0 });
     }
 }
 
-const PLACE_NAMES: [&str; 8] = ["hands", "head", "top", "vest", "legs", "back", "shoulder", "side"];
+// How one is, over the window: the words of the bars with their numbers, red when low.
+fn status(gpu: &mut Gpu, s: &Survival, at: Rect, scale: i32) {
+    let n = &s.needs;
+    let mut rows: Vec<(String, bool)> = Vec::new();
+    rows.push((format!("health {}", n.health.ceil() as i64), n.health < 30.0));
+    rows.push((format!("food {}", n.food.ceil() as i64), n.food < 20.0));
+    rows.push((format!("water {}", n.water.ceil() as i64), n.water < 20.0));
+    if n.bleeding > 0 {
+        rows.push(("bleeding".to_string(), true));
+    }
+    let gap = 8 * scale;
+    let mut wide = 0;
+    for r in rows.iter() {
+        wide += gpu.hud_label_width(scale, &r.0) + gap;
+    }
+    let mut x = at.x + (at.w - wide + gap) / 2;
+    let y = at.y + (at.h - 7 * scale) / 2;
+    gpu.hud_panel(x - gap, y - 3, wide + gap, 7 * scale + 6, BLACK, 0.55);
+    for r in rows.iter() {
+        gpu.hud_label(x, y, scale, if r.1 { RED } else { GREY }, 1.0, &r.0);
+        x += gpu.hud_label_width(scale, &r.0) + gap;
+    }
+}
 
 // "Bandage  x3".
 pub fn titled(what: ItemId, count: u16) -> String {
