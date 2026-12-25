@@ -249,8 +249,14 @@ struct Tally {
     several: u32,   // actions of several wishes
 }
 
+impl Tally {
+    fn some_of_all(&self, actions: u32) -> bool {
+        self.green >= actions / 4 && self.red >= actions / 8 && self.several >= 3 && self.changes >= 3 && self.opened >= 3 && self.from_open >= 3 && self.to_open >= 3 && self.parts >= 3
+    }
+}
+
 pub fn run_check(world: World, stamp: u32, url: &str, word: &str, actions: u32) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 15.0, 10.0);
     let mut hands: Vec<Hand> = Vec::new();
     for k in 0..WHO {
@@ -271,7 +277,8 @@ pub fn run_check(world: World, stamp: u32, url: &str, word: &str, actions: u32) 
     let mut dice = Dice { s: 4321 };
     let mut t = Tally { asked: 0, green: 0, red: 0, moved_red: 0, wrong_green: 0, wishes: 0, changes: 0, opened: 0, from_open: 0, to_open: 0, parts: 0, several: 0 };
     let mut tries = 0;
-    while t.asked < actions && tries < actions * 4 {
+    // (by dice there may be too few of something: then up to twice as many)
+    while (t.asked < actions && tries < actions * 4) || (!t.some_of_all(actions) && t.asked < actions * 2 && tries < actions * 8) {
         tries += 1;
         let k = dice.below(WHO as u32) as usize;
         run(&mut s, &mut hands, 0.05);
@@ -427,7 +434,7 @@ pub fn run_check(world: World, stamp: u32, url: &str, word: &str, actions: u32) 
     }
     run(&mut s, &mut hands, 1.0);
     println!("     {} actions: {} asked for ({} wishes, {} of several), {} red ones sent all the same; {} changes of clothes, {} garments opened, {} moves out of one and {} into one, {} parts of stacks", t.asked, t.green, t.wishes, t.several, t.red, t.changes, t.opened, t.from_open, t.to_open, t.parts);
-    check.line(t.green >= actions / 4 && t.red >= actions / 8 && t.several >= 3 && t.changes >= 3 && t.opened >= 3 && t.from_open >= 3 && t.to_open >= 3 && t.parts >= 3, "there is some of everything");
+    check.line(t.some_of_all(actions), "there is some of everything");
     check.line(t.wrong_green == 0, "what the window allows, the server does, each wish as expected");
     check.line(t.moved_red == 0, "what the window colours red, the server does not");
     for h in hands.iter_mut() {
