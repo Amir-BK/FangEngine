@@ -273,7 +273,7 @@ Who was saved where a vehicle stands now (all of staging's saves are from before
 | `Ask::Board { id, place }` | the vehicle by its number (a record's, or the seed's: kind, chunk, which), 255 for the first free place |
 | `Ask::Leave` | out, or a jump in the air |
 | `Ask::Step { .., turn }` | as before, and the turn it was pressed in |
-| `Tell::Seated { turn, id, place }` | from now on this is one's turn; in that place of that vehicle, or on foot (`id` 0). Right after the report, before the `Tell::Stands` of the same step |
+| `Tell::Seated { turn, id, place }` | from now on this is one's turn; in that place of that vehicle, or on foot (`id` 0). Right before the report whose place is the new turn's ("The wiring") |
 | `Tell::Ride { step, answered, what, id, bits }` | after a `Now` for whoever drives or dives: the ride's bits (65 a car, 81 a bicycle, 85 a boat, 86 a dive, 184 an aircraft), which only worldlib reads. 15 a second: 1 to 3 KB/s for a driver |
 | `Tell::Rolls { step, list }` | what moves within 1 km (aircraft 3 km): number, place, heading, pitch and roll, the front wheels, the speed. 23 bytes each, at most 64 |
 | `Tell::Stands { id, home, how, place, looks, seats }` | how a record is now: gone (the seed's stands there again), stands, lies to the left or right, or rolls; who sits where. **Told to everybody, wherever they are**: all of them on arrival, then each change right after a report, as a door's. 256 of them are 12 KB once, and nobody has to keep book of who has heard what |
@@ -355,9 +355,48 @@ A save keeps who sits where; whoever reads one empties the seats with `clear_sea
 
 Cost (x86-64, rustc, busy machine): a `settle` with nothing to do takes 0.13 us instead of 0.09; a chunk near a town gets its vehicles in about 0.35 ms, once, where building it takes 6 ms; `seeded` takes about 0.15 ms for a car and 7 us for a bicycle, at worst 0.5 ms.
 
+#### The wiring (`worldserver/src/rides.rt`, V4a's last piece)
+
+**V4a and V4b go into `master` together.** With `fleet` on, the server's cars are solid; a game that does not draw them would have invisible walls.
+
+**Who changes the list of records:** only `rides.rt`, in a struct whose list is private, with nothing but `areas::fleet` and `resets::vehicle`. So it stays sound by what is proved there. Beside it: the rides of the vehicles that are in use (`id`, `fleet::Ride`), the next number, and what is news.
+
+**In use** is a vehicle from the first one who gets in until nobody sits in it and it has come to rest. In use it is `ROLLS` and solid to nobody, also while it stands with somebody in it. (V4e: one that stands with somebody in it is solid to everybody else.)
+
+**A step**, in this order. Nothing changes an obstacle list before 5.
+
+1. Whoever is due to go (15 s without a line, room made, the keeper's `off`) gets out of his seat first: `beside`, forced (below).
+2. Eyes: a vehicle in use has those of `fleet::chunks_soon`, once, in place of the eyes of all who sit in it.
+3. Everybody takes his inputs, as many as his pace allows. **A press counts if its turn is the player's own and he is not down; else the input is a step with nothing pressed** (looking round stays), and is answered like any other. On foot: `walk`. The driver (place 0): `settle` round the ride, `fleet::step`. Who sits elsewhere: only answered. If the rider comes off (`fell`), the rest of his inputs wait for the next step.
+4. Vehicles in use without a driver, or whose driver has no line, by number: one `fleet::step` with nobody at the wheel, unless they rest. Then `feet` of everybody aboard are `fleet::seat`, and every record of one in use gets its bits and its chunk (`moved`).
+5. Riders who came off get out. Then the works, `Board` and `Leave` among them. Then every vehicle in use that rests and has nobody in it is put as it stands or lies, and is not in use any more.
+6. Zombies, and whom they caught: out of his seat first. Then the resets.
+
+**Getting in** (`Board`): on foot, not swimming, climbing or down, on the island with a line. By number: that record. By home: the chunk has to be within one of the player's own **before** the seed is asked; if there is a record of that home, that one; else `seeded`. Then `reaches`, and one that moves is slower than one gets out at. 255 is the first free place. Aboard already: the same vehicle and a free place is
+moving over, everything else is refused. Every try costs `HANDS`, whatever comes of it. A new record takes the next number; with 256 the one longest unused that `resets::vehicle` gives up with no waiting time goes first, and if there is none the player stays where he is.
+
+**Getting out** has one function for F, a fall, a zombie and going away. `fleet::beside` gets a `forced`: then the speed does not matter. When there is no room beside, it looks round about as for a car that is wedged in, for a bicycle too. If there is still none: F is refused, a forced one is looked for a spot as for somebody who arrives. Aboard, no door, no cupboard, nothing on the ground and no blow; moving things about in one's own list goes on.
+
+**The turn** goes up by one with every getting in, out, over and being taken away, and is 0 for a new line (1, and told, if its player still sits somewhere).
+
+**Down:** after a fall the next `bikes::DOWN` inputs (24) are nothing pressed, counted from the one he fell with, so that a client that saw it coming counts the same.
+
+**Told, in this order**, in the step it happens in: `Seated` (before `Moved`, and before the report: the feet in the next `Now` are of that turn; on foot `place` says how: 0 got out, 1 fell and is down, 2 taken away), `Now`, `Herd`, for a driver `Ride` with the same `step` and `answered`, `Rolls` (those in use within 1 km but not the one he drives; not sent when there are none and were none in the last report), then `Stands` for each
+record that is news, to everybody. A change of a record forces a report as a door's does. Whoever comes in gets all records after `Welcome`, before his first `Now`. Moving is no news: a `Stands` of one in use is where it was when somebody last got in or out.
+
+**The save:** `fleet::copy`. When it is read: `clear_seats`; a record is taken only if its ride can be read (`from_bytes`) and `seeded` still names its home with the same looks; one that rolled stands or lies where it was. The next number is above all of them.
+
+**Who may stand in a vehicle's box** (a save from before there were any, one who was saved in his seat, a spot found when the next chunk had no vehicles yet): when the world round a player is there for the first time (`set`), `fleet::clear`.
+
+**Back again:** `resets::vehicle` for one that is not in use, and only if nobody is near its home either: it would appear before his eyes. Its going is a `Stands` with `GONE`.
+
+**Zombies** neither see nor catch who sits in a car, and hear the car when it moves (450 to 900 game units by its speed, every 18 steps; a crash 650, as in the game for one). On a bicycle one is as on foot, but makes no steps.
+
+**The client in this step** only keeps the world the same: `set_fleet(true)` after the stamp, all records forgotten with `Welcome`, `fleet_put` and `rewalk` with `Stands`. Going ahead with a ride is V4b; until then the scripted drivers do it themselves (`netwalk/src/rides.rs`).
+
 ### In steps
 
-Each is merged by itself and leaves a game one can play.
+Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").
 
 | | What | Who sees what | Check |
 |---|---|---|---|
