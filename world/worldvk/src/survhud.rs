@@ -12,7 +12,7 @@
 use fang::host::{Input, BUTTON_LEFT, KEY_CTRL};
 use survival::senses::Mind;
 use fang::math::{cos, sin};
-use survival::bag::{self, Bag, Cell, Stack, BACK, HANDS, INSIDE, LYING, PLACES, TOP};
+use survival::bag::{self, Bag, Cell, Stack, BACK, FITTED, HANDS, INSIDE, LYING, PLACES, TOP};
 use survival::item;
 use survival::weapon;
 use worldlib::game::Game;
@@ -186,6 +186,8 @@ fn cell_words(cell: Cell) -> String {
         PLACE_WORDS[cell.place as usize].to_string()
     } else if cell.place == LYING {
         format!("lying@{},{}", cell.x, cell.y)
+    } else if cell.place == FITTED {
+        format!("fitted@{}", cell.x)
     } else {
         format!("in-{}@{},{}", PLACE_WORDS[(cell.place - INSIDE) as usize], cell.x, cell.y)
     }
@@ -378,6 +380,8 @@ impl SurvHud {
                 self.say("Patched up. Much better");
             } else if e.kind == EventKind::NoRoom {
                 self.say("No room for that");
+            } else if e.kind == EventKind::NoFit {
+                self.say(survival::fit::no_fit_words(e.amount as u8));
             } else if e.kind == EventKind::Lands && e.amount > 0.0 {
                 self.say("You come down hard");
             } else if e.kind == EventKind::StalkerDied {
@@ -450,8 +454,8 @@ impl SurvHud {
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
             if s.loot.container.is_none() && s.loot.opened.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
-                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l) {
-                    for ri in 0..survival::craft::COUNT {
+                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, survival::craft::count(s.arms)) {
+                    for ri in 0..survival::craft::count(s.arms) {
                         if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
                             asks.push(worldlib::survive::Action::CraftPlace(ri as u8));
                             break;
@@ -499,6 +503,8 @@ impl SurvHud {
                 EventKind::Used => "used",
                 EventKind::Dropped => "dropped",
                 EventKind::NoRoom => "no room",
+                EventKind::PartOn => "part on",
+                EventKind::PartOff => "part off",
                 EventKind::PlayerDied => "died",
                 EventKind::Hurt if e.amount >= 2.0 => "hurt",
                 EventKind::Door => "door",
@@ -509,7 +515,7 @@ impl SurvHud {
                 EventKind::Dawn => "dawn",
                 _ => continue,
             };
-            let what = if e.kind == EventKind::PickedUp || e.kind == EventKind::Used || e.kind == EventKind::Dropped || e.kind == EventKind::NoRoom { item::def(e.amount as u8).name.to_string() } else { (e.amount as i64).to_string() };
+            let what = if e.kind == EventKind::PickedUp || e.kind == EventKind::Used || e.kind == EventKind::Dropped || e.kind == EventKind::NoRoom || e.kind == EventKind::PartOn || e.kind == EventKind::PartOff { item::def(e.amount as u8).name.to_string() } else { (e.amount as i64).to_string() };
             eprintln!("survhud: event {}: {}", name, what);
         }
         let mut line = bag_words(&s.bag, s.selected, s.ui_open());

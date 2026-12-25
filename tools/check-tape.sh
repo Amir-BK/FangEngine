@@ -45,8 +45,8 @@ record room 310 "$ROOM" FANG_SURVIVAL=0 FANG_RIVERS=0 FANG_ORGANIC=0 FANG_VK_STA
 wait
 # down a scope with advanced ballistics: the tap, the next distance, the wheel, the breath held, a shot, a walk, another, lowered. Once because the mode is
 # hardcore, once in arcade because the settings say so, begun in the launcher (whose keys, down to Launch, the session gets too)
-Z=2199023255552
-AIM="[4,$R],[200,0],[4,0,0,0,2],[40,0],[1,$Z],[20,0],[1,0,0,0,0,1],[20,0,1,0],[80,16],[2,16,0,0,1],[90,0],[60,4],[30,0],[2,0,0,0,1],[60,0],[4,0,0,0,2],[40,0]]"
+PGUP=67108864
+AIM="[4,$R],[200,0],[4,0,0,0,2],[40,0],[1,$PGUP],[20,0],[1,0,0,0,0,1],[20,0,1,0],[80,16],[2,16,0,0,1],[90,0],[60,4],[30,0],[2,0,0,0,1],[60,0],[4,0,0,0,2],[40,0]]"
 LAUNCH="[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,64],[1,0]"
 printf '%s\n' mode=survival ballistics=on resolution=1280x720 > $D/wish-settings.txt
 record aim 720 "[[60,0],$AIM" FANG_HARDCORE=1 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &

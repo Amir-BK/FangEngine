@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use fang::host::{BUTTON_LEFT, KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP};
+use fang::host::{BUTTON_LEFT, KEY_C, KEY_RESTART, KEY_THRUST, KEY_UP, KEY_Z};
 use fang::math::{atan2, cos, sin, Quat, Vec3};
 use fang::rng::Rng;
 use survival::door::{self, Bash};
@@ -1996,7 +1996,73 @@ fn check_split(c: &mut Check) {
     c.line(total > 0 && out == 0 && wrong == 0, "the residents of a house that the next chunk draws are indoors");
 }
 
+// With arms one can lie down (docs/design/arms.md): seen and heard less.
+fn check_lying(c: &mut Check) {
+    // seen: a zombie that looks at the player from `far`; `chases`: it was after him already
+    let seen_at = |lie: bool, sneak: bool, far: f64, chases: bool| {
+        let mut g = quiet();
+        g.arms_on = true;
+        let (ux, uy) = lane(&mut g, 320.0);
+        let (px, py) = (g.ch.x, g.ch.y);
+        g.ch.yaw = yaw_to(ux, uy);
+        g.boom.yaw = g.ch.yaw;
+        if lie {
+            frame(&mut g, &input(KEY_Z, 0));
+        }
+        if sneak {
+            frame(&mut g, &input(KEY_C, 0));
+        }
+        idle(&mut g, 60);
+        let id = spawn(&mut g, px + ux * far, py + uy * far, yaw_to(-ux, -uy), Mind::Idle, false);
+        // (others have come into the list by now: ours is the last)
+        let z = match survival_mut(&mut g).foes.list.last_mut() {
+            Some(z) => z,
+            None => return false,
+        };
+        z.timer = 100.0;
+        if chases {
+            z.mind = Mind::Chase;
+            z.hunt = 15.0;
+            z.sees = true;
+            z.look_t = 0.0;
+        }
+        idle(&mut g, 20);
+        assert_eq!(survival(&g).player.lying, lie);
+        get(&g, id).sees
+    };
+    c.line(seen_at(false, false, 160.0, false) && seen_at(false, true, 160.0, false) && !seen_at(true, false, 160.0, false), "at 160 a zombie sees one who stands or sneaks, not one who lies");
+    c.line(seen_at(true, false, 100.0, false), "at 100 it sees one who lies too");
+    c.line(seen_at(true, false, 160.0, true), "one that is after him already does not lose him for his lying down");
+    for lie in [true, false] {
+        let mut g = quiet();
+        g.arms_on = true;
+        let (ux, uy) = lane(&mut g, 200.0);
+        let (px, py) = (g.ch.x, g.ch.y);
+        g.ch.yaw = yaw_to(-ux, -uy);
+        g.boom.yaw = g.ch.yaw;
+        if lie {
+            frame(&mut g, &input(KEY_Z, 0));
+            idle(&mut g, 60);
+        }
+        let id = spawn(&mut g, px + ux * 90.0, py + uy * 90.0, yaw_to(ux, uy), Mind::Idle, false);
+        if let Some(z) = survival_mut(&mut g).foes.list.last_mut() {
+            z.timer = 100.0;
+        }
+        for _f in 0..40 {
+            frame(&mut g, &input(KEY_UP, 0));
+        }
+        let z = get(&g, id);
+        if lie {
+            c.line(z.mind == Mind::Idle && !z.sees && survival(&g).player.lying, "crawling away behind its back goes unheard");
+        } else {
+            c.line(z.mind != Mind::Idle, "and walking away there is heard");
+        }
+    }
+    c.line(senses::sight_range_lying(1.0) == 120.0 && senses::sight_range_lying(night::sight_scale(23.0)) < 68.0, "lying is seen 120 units off by day, and as much less by night");
+}
+
 pub fn run(c: &mut Check) {
+    check_lying(c);
     check_life(c);
     check_senses(c);
     check_noise_wall(c);

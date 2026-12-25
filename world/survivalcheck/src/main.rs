@@ -2,6 +2,7 @@
 // the parts are wired to each other, not that the game is balanced. One file per part; a slice adds its checks to its own.
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
+mod arms;
 mod balance;
 mod ballistics;
 mod director;
@@ -17,6 +18,7 @@ mod edits;
 mod ferry;
 mod flow;
 mod fight;
+mod fit;
 mod foes;
 mod hardcore;
 mod harness;
@@ -26,6 +28,7 @@ mod ladders;
 mod lens;
 mod life;
 mod loot;
+mod lying;
 mod motion;
 mod needs;
 mod night;
@@ -70,6 +73,7 @@ fn main() {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
     if part("view") { view::run(&mut c); }
+    if part("arms") { arms::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
@@ -82,6 +86,7 @@ fn main() {
     if part("ballistics") { ballistics::run(&mut c); }
     if part("rounds") { rounds::run(&mut c); }
     if part("sights") { sights::run(&mut c); }
+    if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
@@ -91,6 +96,7 @@ fn main() {
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
+    if part("fit") { fit::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }

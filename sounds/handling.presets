@@ -80,3 +80,15 @@ click3 0.2
 at3 1.9
 hz3 900
 level 0.5
+
+preset cock
+label A crossbow drawn to its catch and a bolt laid in
+click1 0.5
+at1 1.05
+hz1 1100
+click2 0.25
+at2 1.9
+hz2 2400
+cloth 0.6
+cloth_len 1.0
+level 0.55

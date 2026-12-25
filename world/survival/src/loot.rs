@@ -318,16 +318,21 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
 // How much of an item lies together in one pile of what a body or a container gives. (Not the stacks of an inventory, gamerules_rs::things:
 // what is taken up is divided by those.)
 fn pile(what: item::ItemId) -> u16 {
+    let kind = item::def(what).kind;
+    if kind == item::Kind::Weapon || kind == item::Kind::Part {
+        return 1;
+    }
     match what {
         item::MRE => 5,
         item::BANDAGE => 30,
         item::MEDKIT => 2,
-        item::BAT | item::KNIFE | item::HATCHET | item::PISTOL | item::SHOTGUN | item::RIFLE | item::MOSIN | item::GARAND | item::WINCHESTER | item::SMG => 1,
         item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE => 1,
         item::JACKET | item::HOODIE | item::VEST | item::CARGO_PANTS | item::TEE | item::JEANS => 1,
         item::FIRE_BOTTLE => 6,
         item::AMMO_9 => 60,
-        item::SHELLS => 24,
+        item::AMMO_762 | item::AMMO_556 => 40,
+        item::SHELLS | item::AMMO_44 => 24,
+        item::BOLTS => 6,
         item::AMMO_308 => 20,
         item::BREAD | item::CHEESE | item::PEAR | item::JAM | item::BERRIES | item::MUSHROOMS => 6,
         item::NAILS => 50,
@@ -435,14 +440,18 @@ pub fn body_amount(kind: u8, what: item::ItemId) -> u16 {
     item::def(what).pickup
 }
 
-// What a dead zombie of a kind carries.
-pub fn body_contents(seed: u32, kind: u8, out: &mut Vec<Stack>) {
+// What a dead zombie of a kind carries. `arms`: the rounds of the newer guns too (docs/design/arms.md). Each row is drawn by itself and a round is no
+// draw, so everything else it carries is as without them.
+pub fn body_contents(seed: u32, kind: u8, arms: bool, out: &mut Vec<Stack>) {
     out.clear();
     let mut rng = Rng::new(seed);
     let mut names: Vec<&'static str> = Vec::new();
     roll_body(&mut rng, kind, &mut names);
     for i in 0..names.len() {
-        if let Some(what) = item_of(names[i], &mut rng) {
+        let newer = if !arms { None } else if names[i] == "ammo556" { Some(item::AMMO_556) } else if names[i] == "ammo762" { Some(item::AMMO_762) } else { None };
+        if let Some(what) = newer {
+            push(out, what, body_amount(kind, what));
+        } else if let Some(what) = item_of(names[i], &mut rng) {
             push(out, what, body_amount(kind, what));
         }
     }

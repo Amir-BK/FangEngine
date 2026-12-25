@@ -3,6 +3,9 @@
 // Survival, so that another game (a shared world) can have the same window. worldvk's survhud.rs drives it, or onlinebag.rs in a shared
 // world (with invshared.rs for what that asks of its server); invdraw.rs draws it.
 //
+// Under the hands, with a gun in them that takes parts, are its four places (docs/design/arms.md, "What is fitted"): a part of the bag is
+// dragged there or onto the gun, and what is there is clicked or dragged off.
+//
 // Left the vicinity: the open container or the garment opened where it lies, and what lies on the ground within reach. In the
 // middle the figure with the places on the body around it, the hands below. Right the grids of all that is worn, one under
 // another. The two outer columns scroll (the wheel; by keys as the mark moves). A narrow frame has the places above and the two
@@ -15,8 +18,10 @@
 // on the ground), R turns it, X drops it. The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_R, KEY_RESTART, KEY_RIGHT, KEY_UP};
-use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
-use survival::item::{self, ItemId};
+use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, FITTED, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
+use survival::fit::{self, Dest, Done, Fitted, Loaded};
+use survival::item::{self, ItemId, Kind};
+use survival::weapon;
 
 use crate::invshared;
 use crate::people::Outfit;
@@ -81,8 +86,16 @@ pub struct Found<'a> {
     pub items: &'a [Stack],
 }
 
+// What the window knows of the guns' parts: what is on them, and the rounds that are loaded.
+#[derive(Clone, Copy)]
+pub struct Gunsmith {
+    pub fitted: Fitted,
+    pub loaded: Loaded,
+}
+
 // What the window shows.
 pub struct View<'a> {
+    pub gun: Option<Gunsmith>, // parts are fitted to guns here (the arms switch, in a game for one)
     pub list: &'a [Entry], // worn and carried
     pub hot: [Option<ItemId>; 9],
     pub home: Option<Cell>, // where what is in the hands came from
@@ -110,8 +123,30 @@ impl<'a> View<'a> {
         None
     }
 
-    // The thing named by a cell, one's own or of the opened garment (place LYING).
+    // The gun in the hands that parts are put on (also one that takes none).
+    pub fn gun_in_hands(&self) -> Option<u8> {
+        self.gun?;
+        let e = self.thing(Cell::on(HANDS))?;
+        let w = item::def(e.item).weapon;
+        if weapon::def(w).gun { Some(w) } else { None }
+    }
+
+    // Would what is in this cell of the bag, used or dragged onto the gun, be fitted rather than anything else?
+    pub fn is_for_the_gun(&self, cell: Cell) -> bool {
+        cell.place != HANDS && cell.place != LYING && cell.place != FITTED && self.gun_in_hands().is_some() && self.thing(cell).map_or(false, |e| item::def(e.item).kind == Kind::Part)
+    }
+
+    // The thing named by a cell: one's own, of the opened garment (place LYING), or on the gun in the hands (FITTED).
     pub fn thing(&self, cell: Cell) -> Option<Entry> {
+        if cell.place == FITTED {
+            let w = self.gun_in_hands()?;
+            let slot = cell.x as usize;
+            if slot >= fit::SLOTS || cell.y != 0 {
+                return None;
+            }
+            let part = self.gun?.fitted.on(w)[slot]?;
+            return Some(Entry { item: part, count: 1, place: FITTED, x: cell.x, y: 0, turned: false });
+        }
         if cell.place != LYING {
             return match bag::index_in(self.list, cell) {
                 Some(i) => Some(self.list[i]),
@@ -131,6 +166,9 @@ impl<'a> View<'a> {
 
     // The cell that names what covers a cell; the cell itself if it is free.
     pub fn named(&self, cell: Cell) -> Cell {
+        if cell.place == FITTED {
+            return cell;
+        }
         if cell.place != LYING {
             return bag::covering(self.list, cell.place, cell.x, cell.y).unwrap_or(cell);
         }
@@ -147,7 +185,7 @@ impl<'a> View<'a> {
         if place == LYING {
             return self.opened.map(|o| o.item);
         }
-        if place < INSIDE {
+        if place < INSIDE || place == FITTED {
             return None;
         }
         self.thing(Cell::on(place - INSIDE)).map(|e| e.item)
@@ -336,20 +374,32 @@ impl Layout {
             heads.push(Head { at: Rect::new(x, y, 2 * c, label), words: PLACE_WORDS[place as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
         }
         let figure = Rect::new(mid_x + 2 * c + c / 4, body_top, middle - 4 * c - c / 2, places_high);
+        // the places of a gun in the hands that takes parts, in a row under it
+        // (in a small frame the hands give them some of their height)
+        let small_frame = c < 24;
+        let row_of_parts = view.gun_in_hands().map_or(false, |w| fit::takes_parts(w));
+        let slot = if small_frame { c } else { c * 3 / 2 };
+        let under = if row_of_parts { slot + c / 6 } else { 0 };
+        let hands_high = if row_of_parts && small_frame { 2 * c } else { 3 * c };
         let (hands, info, status);
         if wide {
-            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, 3 * c);
-            let y = hands.y + hands.h + c / 4;
+            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, hands_high);
+            let y = hands.y + hands.h + c / 4 + under;
             info = Rect::new(mid_x, y, middle, (body_bottom - y).max(0));
             status = Rect::new(mid_x, top, middle, title);
         } else {
-            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, 3 * c);
-            let y = hands.y + hands.h + c / 4;
+            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, hands_high);
+            let y = hands.y + hands.h + c / 4 + under;
             info = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
             status = Rect::new(x0 + pad, top, total - 2 * pad, title);
         }
         panes.push(Pane { place: HANDS, of: 0, cols: 1, rows: 1, at: hands, column: MIDDLE });
         heads.push(Head { at: Rect::new(hands.x, hands.y - label, hands.w, label), words: PLACE_WORDS[0].to_string(), note: String::new(), column: MIDDLE, place: true });
+        if row_of_parts {
+            let wide_of = fit::SLOTS as i32 * slot;
+            let at = Rect::new(hands.x + (hands.w - wide_of) / 2, hands.y + hands.h + c / 6, wide_of, slot);
+            panes.push(Pane { place: FITTED, of: 0, cols: fit::SLOTS as u8, rows: 1, at: at, column: MIDDLE });
+        }
         // the two columns
         let (column_top, titles_y) = if wide { (body_top, top) } else { (body_top + places_high + c / 4 + title, body_top + places_high + c / 4) };
         let column_high = (body_bottom - column_top).max(c);
@@ -510,6 +560,10 @@ impl Layout {
                 if cell.x >= p.cols || cell.y >= p.rows {
                     return None;
                 }
+                // (a part takes one cell there, whatever its size)
+                if p.place == FITTED {
+                    return Some(p.cells(cell.x, cell.y, 1, 1));
+                }
                 if let Some(e) = view.thing(view.named(cell)) {
                     let (w, h) = bag::shape(e.item, e.turned);
                     return Some(p.cells(e.x, e.y, w, h));
@@ -566,7 +620,7 @@ impl Layout {
 // The cell a held thing goes to when it is put down on `c`: the cell it is held by lands there; onto a stack of the same with room
 // in it: onto that.
 pub fn aim(view: &View, held: &Held, c: Cell) -> Cell {
-    if c.place < PLACES {
+    if c.place < PLACES || c.place == FITTED {
         return c;
     }
     let to = Cell::new(c.place, c.x.max(held.grab.0) - held.grab.0, c.y.max(held.grab.1) - held.grab.1);
@@ -581,6 +635,66 @@ pub fn aim(view: &View, held: &Held, c: Cell) -> Cell {
     to
 }
 
+// One's own things and keys, to try a move on.
+fn own_of(view: &View) -> Bag {
+    let mut list: Vec<Entry> = Vec::new();
+    for e in view.list.iter() {
+        list.push(*e);
+    }
+    Bag { list: list, hot: view.hot }
+}
+
+// What taking the part in `slot` off the gun in the hands to `to` would do.
+fn off_verdict(view: &View, slot: u8, to: Dest) -> Verdict {
+    let (w, smith) = match (view.gun_in_hands(), view.gun) {
+        (Some(w), Some(s)) => (w, s),
+        _ => return Verdict::No,
+    };
+    let (mut fitted, mut loaded, mut own) = (smith.fitted, smith.loaded, own_of(view));
+    match fit::take_off(&mut fitted, &mut own, &mut loaded, w, slot as usize, to) {
+        Done::Yes(_) => Verdict::Fits,
+        _ => Verdict::No,
+    }
+}
+
+// The same for the moves that are the gun's (survive_bag.rs, move_cells); None: this is none of them.
+fn gun_verdict(view: &View, held: &Held, to: Cell) -> Option<Verdict> {
+    let from = match held.from {
+        Spot::Cell(c) => c,
+        _ => return if to.place == FITTED { Some(Verdict::No) } else { None },
+    };
+    if from.place == FITTED {
+        if to.place == FITTED || to.place == LYING {
+            return Some(Verdict::No);
+        }
+        return Some(off_verdict(view, from.x, Dest::Cell(to, held.turned)));
+    }
+    let for_the_gun = view.is_for_the_gun(from);
+    if to.place == FITTED {
+        if !for_the_gun || fit::slot_of(held.item) != Some(to.x as usize) {
+            return Some(Verdict::No);
+        }
+    } else if to.place != HANDS || !for_the_gun {
+        return None;
+    }
+    let (w, smith) = match (view.gun_in_hands(), view.gun) {
+        (Some(w), Some(s)) => (w, s),
+        _ => return Some(Verdict::No),
+    };
+    let (mut fitted, mut own) = (smith.fitted, own_of(view));
+    let had = fit::slot_of(held.item).map_or(false, |k| fitted.on(w)[k].is_some());
+    Some(match fit::put_on(&mut fitted, &mut own, w, from) {
+        Done::Yes(_) => {
+            if had {
+                Verdict::Changes
+            } else {
+                Verdict::Fits
+            }
+        }
+        _ => Verdict::No,
+    })
+}
+
 // What moving `n` of a held thing to the cell `to` would do, by doing it on copies with the very functions that do it.
 pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
     if held.from == Spot::Cell(to) && held.turned == held.was {
@@ -589,11 +703,10 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
     if view.shared.is_some() {
         return invshared::verdict(view, held, to, n);
     }
-    let mut list: Vec<Entry> = Vec::new();
-    for e in view.list.iter() {
-        list.push(*e);
+    if let Some(v) = gun_verdict(view, held, to) {
+        return v;
     }
-    let mut own = Bag { list: list, hot: view.hot };
+    let mut own = own_of(view);
     let mut home = view.home;
     let mut lying = match view.opened {
         Some(o) => bag::held_list(o.item, 1, o.cargo),
@@ -669,6 +782,8 @@ pub fn key_verdict(view: &View, held: &Held) -> Verdict {
             None => return Verdict::No,
         },
         Spot::Found(_) => (held.item, held.count, &view.list[..0]),
+        // (no key names what is on a gun)
+        Spot::Cell(c) if c.place == FITTED => return Verdict::No,
         _ => return Verdict::Fits,
     };
     let mut list: Vec<Entry> = Vec::new();
@@ -703,6 +818,12 @@ pub fn key_verdict(view: &View, held: &Held) -> Verdict {
 pub fn drop_verdict(view: &View, held: &Held, n: u16) -> Verdict {
     if view.shared.is_some() {
         return invshared::drop_verdict(view, held, n);
+    }
+    // (an extended magazine stays on without room for its rounds)
+    if let Spot::Cell(c) = held.from {
+        if c.place == FITTED {
+            return off_verdict(view, c.x, Dest::Ground);
+        }
     }
     Verdict::Fits
 }
@@ -1006,6 +1127,8 @@ impl Window {
                     out.push(Action::PickUp(id));
                 }
             }
+            // (one click takes a part off its gun)
+            Spot::Cell(c) if c.place == FITTED => out.push(Action::Use(c)),
             _ => {}
         }
     }

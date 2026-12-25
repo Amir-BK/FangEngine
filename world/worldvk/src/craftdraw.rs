@@ -124,7 +124,7 @@ pub fn blueprint_rect(game: &Game, w: i32, h: i32, bp: &Blueprint) -> Option<Rec
 
 // ---- State A: Craft Sketches sidebar in the right margin outside invwin::Layout --------------------------------------
 
-pub fn sketches_rect(inv: &invwin::Layout) -> Option<Rect> {
+pub fn sketches_rect(inv: &invwin::Layout, recipes: usize) -> Option<Rect> {
     let margin = inv.w - (inv.panel.x + inv.panel.w);
     if margin < 150 {
         return None;
@@ -133,7 +133,7 @@ pub fn sketches_rect(inv: &invwin::Layout) -> Option<Rect> {
     let wide = (margin - 16).min((240.0 * u) as i32);
     let row_h = (24.0 * u) as i32;
     let pad = (6.0 * u) as i32;
-    let high = pad + inv.title + (craft::COUNT as i32) * row_h + pad + inv.title;
+    let high = pad + inv.title + (recipes as i32) * row_h + pad + inv.title;
     let x = inv.panel.x + inv.panel.w + 8;
     let y = (inv.titles[1].y - 2).max(4).min((inv.h - high - 4).max(4));
     Some(Rect { x: x, y: y, w: wide, h: high })
@@ -152,7 +152,7 @@ pub fn sketch_row(panel: Rect, inv: &invwin::Layout, idx: usize) -> Rect {
 }
 
 pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Window, inv: &invwin::Layout) {
-    let panel = match sketches_rect(inv) {
+    let panel = match sketches_rect(inv, craft::count(s.arms)) {
         Some(p) => p,
         None => return,
     };
@@ -165,7 +165,7 @@ pub fn draw_sketches(gpu: &mut Gpu, game: &Game, s: &Survival, win: &invwin::Win
     let hs = fitting(gpu, inv.text, &head, panel.w - 2 * pad - 4);
     gpu.hud_label(panel.x + pad + 2, panel.y + pad + (inv.title - 7 * hs) / 2, hs, WHITE, 1.0, &head);
     gpu.hud_panel(panel.x + pad, panel.y + pad + inv.title - 3, panel.w - 2 * pad, 2, WHITE, 0.45);
-    for i in 0..craft::COUNT {
+    for i in 0..craft::count(s.arms) {
         let r = craft::def(i as u8);
         let row = sketch_row(panel, inv, i);
         let ok_surf = craft::surface_ok(s.craft.surface, r.surface);

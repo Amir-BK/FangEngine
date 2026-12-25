@@ -5,7 +5,7 @@ use survival::weapon::{self, Target};
 
 use crate::harness::Check;
 
-const GUNS: [u8; 7] = [weapon::PISTOL, weapon::SMG, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
+const GUNS: [u8; 12] = [weapon::PISTOL, weapon::SMG, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::AK, weapon::CARBINE, weapon::REVOLVER, weapon::SAWN_OFF, weapon::CROSSBOW];
 const STEP: f64 = 1.0 / 60.0;
 const STILL: [f64; 2] = [0.0, 0.0];
 
@@ -229,7 +229,7 @@ fn wander(h: Hold) -> (f64, f64) {
 }
 
 fn swaying(c: &mut Check) {
-    let stand = Hold { crouch: 0.0, moving: false, stamina: 100.0, breath: 0.0, heavy: true };
+    let stand = Hold { crouch: 0.0, moving: false, stamina: 100.0, breath: 0.0, heavy: true, prone: 0.0, factor: 1.0 };
     let (most, jump) = wander(stand);
     c.line(most > 0.0015 && most <= 0.0035 && jump < 0.0002, &format!("standing, the aim wanders smoothly by {:.4} rad at most", most));
     let mut h = stand;

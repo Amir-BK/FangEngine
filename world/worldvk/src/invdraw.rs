@@ -4,8 +4,10 @@
 
 use fang::color::Color;
 use fangvk::gpu::Gpu;
-use survival::bag::{self, Cell, Verdict, HANDS};
-use survival::item::ItemId;
+use survival::bag::{self, Cell, Verdict, FITTED, HANDS};
+use survival::fit;
+use survival::item::{self, ItemId, Kind};
+use survival::weapon;
 use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
 
 use crate::invpics::Pictures;
@@ -112,6 +114,10 @@ fn pane(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: 
         }
         return;
     }
+    if p.place == FITTED {
+        gun_places(gpu, l, pics, view, p, held, clip);
+        return;
+    }
     for y in 0..p.rows {
         for x in 0..p.cols {
             let r = p.cells(x, y, 1, 1);
@@ -121,9 +127,50 @@ fn pane(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: 
     edge(gpu, p.at, 1, clip, WHITE, 0.3);
 }
 
+// The places of the gun in the hands: what is on it, the name of an empty place, and one the gun does not have drawn closed.
+fn gun_places(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>, clip: Rect) {
+    let w = match view.gun_in_hands() {
+        Some(w) => w,
+        None => return,
+    };
+    for x in 0..p.cols {
+        let r = p.cells(x, 0, 1, 1);
+        let inner = shrink(r, 1);
+        if !fit::has(w, x as usize) {
+            fill(gpu, inner, clip, BLACK, 0.55);
+            edge(gpu, inner, 1, clip, WHITE, 0.1);
+            // (a bar across it: shut)
+            let bar = (l.cell / 8).max(2);
+            fill(gpu, Rect::new(r.x + r.w / 4, r.y + (r.h - bar) / 2, r.w / 2, bar), clip, WHITE, 0.16);
+            continue;
+        }
+        fill(gpu, inner, clip, BLACK, 0.35);
+        fill(gpu, inner, clip, WHITE, 0.08);
+        edge(gpu, inner, 1, clip, WHITE, 0.45);
+        let cell = Cell::new(FITTED, x, 0);
+        match view.thing(cell) {
+            Some(e) => {
+                let alpha = if is_held(held, Spot::Cell(cell)) { 0.3 } else { 1.0 };
+                pics.item_within(gpu, e.item, shrink(r, (l.cell / 8).max(3)), l.cell, alpha);
+            }
+            None => {
+                let words = fit::SLOT_WORDS[x as usize];
+                let s = fitting(gpu, l.small, words, r.w - 4);
+                let wide = gpu.hud_label_width(s, words);
+                if wide <= r.w - 4 {
+                    gpu.hud_label(r.x + (r.w - wide) / 2, r.y + (r.h - 7 * s) / 2, s, DIM, 1.0, words);
+                } else if let Some(part) = fit::usual(w, x as usize) {
+                    // (no room for its name: faintly, what goes there)
+                    pics.item_within(gpu, part, shrink(r, (l.cell / 8).max(3)), l.cell, 0.3);
+                }
+            }
+        }
+    }
+}
+
 // The things that lie in a pane's grid.
 fn contents(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, held: Option<Held>) {
-    if p.body() {
+    if p.body() || p.place == FITTED {
         return;
     }
     let clip = l.views[p.column as usize];
@@ -189,6 +236,56 @@ fn told(view: &View, spot: Spot) -> Option<(ItemId, u16)> {
     }
 }
 
+// What a part does, in a few words.
+fn part_does(what: ItemId) -> &'static str {
+    match what {
+        item::SUPPRESSOR => "Shots are heard far less, no flash",
+        item::MUFFLER => "Shots are heard less and stray a little, no flash",
+        item::RED_DOT => "A dot to aim by, a steadier gun",
+        item::SCOPE => "A scope to aim by",
+        item::FOREGRIP => "Climbs and spreads less, a little steadier",
+        item::BIPOD => "Lying down: far steadier, climbs less",
+        item::BIG_MAGAZINE => "Half as many rounds again, slower to reload",
+        _ => "Fitted to a gun",
+    }
+}
+
+// What a thing does, in a line: where parts are fitted, a gun's magazine follows what is on it, one in the bag names that, and a part says
+// what it does and whether it goes on the gun in the hands.
+fn said_of(view: &View, what: ItemId) -> String {
+    let smith = match view.gun {
+        Some(s) => s,
+        None => return does(what),
+    };
+    let d = item::def(what);
+    if d.kind == Kind::Part {
+        let mut line = part_does(what).to_string();
+        if let Some(w) = view.gun_in_hands() {
+            line.push_str(if fit::fits(w, what) { ". Goes on the " } else { ". Does not go on the " });
+            line.push_str(weapon::def(w).name);
+        }
+        return line;
+    }
+    let w = d.weapon;
+    if d.kind != Kind::Weapon || !weapon::def(w).gun {
+        return does(what);
+    }
+    let on = smith.fitted.on(w);
+    let mut line = format!("Gun, {} in the magazine, takes {}", fit::tuned(w, on, false).magazine, item::def(weapon::def(w).ammo).name);
+    if view.gun_in_hands() == Some(w) {
+        return line; // (what is on it is seen in the row under it)
+    }
+    let mut first = true;
+    for part in on {
+        if let Some(p) = part {
+            line.push_str(if first { ". On it: " } else { ", " });
+            line.push_str(item::def(p).name);
+            first = false;
+        }
+    }
+    line
+}
+
 fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
     let r = l.info;
     let (what, count) = match told(view, spot) {
@@ -203,7 +300,7 @@ fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
     }
     gpu.hud_label(r.x, y, s, WHITE, 1.0, &title);
     y += 11 * s;
-    let mut facts = does(what);
+    let mut facts = said_of(view, what);
     if let Spot::Near(id) = spot {
         if let Some(t) = view.near_of(id) {
             if t.cargo.len() > 0 {
@@ -212,8 +309,18 @@ fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
         }
     }
     let (w, h) = bag::shape(what, false);
-    facts.push_str(&format!(" - {} x {}", w, h));
-    let lines = wrapped(gpu, l.small, &facts, r.w);
+    let size = format!(" - {} x {}", w, h);
+    let mut lines = wrapped(gpu, l.small, &facts, r.w);
+    // the size stays in one piece: where the last line has no room for it, it goes under it
+    if let Some(last) = lines.pop() {
+        let whole = format!("{}{}", last, size);
+        if gpu.hud_label_width(l.small, &whole) > r.w {
+            lines.push(last);
+            lines.push(size.trim().to_string());
+        } else {
+            lines.push(whole);
+        }
+    }
     for line in lines.iter() {
         if y + 7 * l.small > r.y + r.h {
             break;
@@ -235,6 +342,8 @@ fn hint(view: &View, win: &Window) -> &'static str {
         return shared_hint(view, win, loot);
     }
     match win.mark {
+        Spot::Cell(c) if c.place == FITTED && view.thing(c).is_some() => "Click or Enter take off   M move   drag to a cell   X drop",
+        Spot::Cell(c) if view.is_for_the_gun(c) => "Double click or Enter fit   drag to the gun   M move   X drop",
         Spot::Near(id) => {
             let open = view.opened.map_or(false, |o| o.id == id);
             if open {
@@ -301,7 +410,7 @@ fn target(gpu: &mut Gpu, l: &Layout, view: &View, win: &Window, held: &Held, hal
             let r = if p.body() {
                 p.at
             } else {
-                let (w, h) = bag::shape(held.item, held.turned);
+                let (w, h) = if p.place == FITTED { (1, 1) } else { bag::shape(held.item, held.turned) };
                 p.cells(to.x, to.y, w, h)
             };
             // (of a footprint that hangs over the grid's side, only the grid's own part is coloured)

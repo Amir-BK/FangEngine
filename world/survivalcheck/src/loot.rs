@@ -30,7 +30,7 @@ use worldlib::survive::{Action, Aim, EventKind};
 use worldlib::doorways::Seeker;
 use worldlib::shelves::{place_vertex, Shelves, Thing, NO_KEY, ON_GROUND};
 use worldlib::walker;
-use worldlib::survive_loot::{item_meshes, lay_house, roll_for, things_in, BodyRef};
+use worldlib::survive_loot::{item_meshes, lay_house, lay_house_with, roll_for, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
 use survival::bag::{Cell, HANDS};
@@ -1310,6 +1310,7 @@ fn census(c: &mut Check) {
     let mut lost = 0;
     let mut things: Vec<Thing> = Vec::new();
     let (mut openable, mut empty) = (0u32, 0u32);
+    let (mut newer, mut stirred) = (0u32, 0u32);
     let mut laying = 0.0;
     for h in 0..specs.len() {
         let s = specs[h];
@@ -1353,6 +1354,13 @@ fn census(c: &mut Check) {
         let start = Instant::now();
         lay_house(house, &walk, &slot.plan, &slot.pieces, &sizes, &mut things);
         laying += start.elapsed().as_secs_f64() * 1000.0;
+        // with the newer weapons about, everything lies where it lay
+        let mut armed: Vec<Thing> = Vec::new();
+        lay_house_with(house, &walk, &slot.plan, &slot.pieces, &sizes, true, &mut armed);
+        newer += armed.len() as u32 - things.len() as u32;
+        for t in things.iter() {
+            stirred += !armed.iter().any(|a| a.id == t.id && a.x == t.x && a.y == t.y && a.z == t.z && a.stack.item == t.stack.item && a.turn == t.turn) as u32;
+        }
         let mut want = [0i32; item::COUNT];
         for floor in 0..(s.storeys as usize) {
             for room in 0..slot.plan.floors[floor].rooms.len() {
@@ -1375,6 +1383,7 @@ fn census(c: &mut Check) {
         }
         examine(&walk, &slot.pieces, &g.world.pal, &meshes, &sizes, &things, h, &mut faults);
     }
+    c.line(stirred == 0 && newer > 0, "in those houses the newer weapons come beside what lies there, and nothing moves");
     let n = specs.len().max(1) as f64;
     println!("      {} houses, {:.2} rooms each, {:.2} things rolled onto the floor each", specs.len(), rooms as f64 / n, floor_things as f64 / n);
     println!("      item              per house   original's tables (pieces of loot)");

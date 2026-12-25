@@ -19,10 +19,24 @@ pub const WINCHESTER: u8 = 9;
 pub const SMG: u8 = 10;
 pub const NAIL_BAT: u8 = 11;
 pub const SPEAR: u8 = 12;
-pub const COUNT: usize = 13;
+pub const AK: u8 = 13;
+pub const CARBINE: u8 = 14;
+pub const REVOLVER: u8 = 15;
+pub const SAWN_OFF: u8 = 16;
+pub const CROSSBOW: u8 = 17;
+pub const MACHETE: u8 = 18;
+pub const FIRE_AXE: u8 = 19;
+pub const CROWBAR: u8 = 20;
+pub const SLEDGE: u8 = 21;
+pub const COUNT: usize = 22;
 
 pub fn classic(w: u8) -> bool {
     w == MOSIN || w == GARAND || w == WINCHESTER
+}
+
+// One pull of the trigger is one shot, however long it is held (docs/design/arms.md).
+pub fn one_pull(w: u8) -> bool {
+    classic(w) || w == REVOLVER || w == SAWN_OFF || w == CROSSBOW
 }
 
 pub const BULLET_SPEED: f64 = 1100.0; // a gun's range is BULLET_SPEED * its life
@@ -113,6 +127,16 @@ pub fn def(w: u8) -> WeaponDef {
         WINCHESTER => gun("Winchester", 3.0, 1.55, 0.85, 7, 3.2, 1, 0.0, 0.055, 2.0, item::AMMO_308),
         // ours: more in a second than the pistol, less with each of the same rounds, and not as far
         SMG => gun("submachine gun", 0.75, 0.6, 0.09, 30, 2.2, 1, 0.0, 0.05, 1.1, item::AMMO_9),
+        // the AK and the service rifle are the original's, the others ours (docs/design/arms.md)
+        AK => gun("AK-47", 1.4, 1.2, 0.1, 30, 2.5, 1, 0.0, 0.07, 2.0, item::AMMO_762),
+        CARBINE => gun("service rifle", 1.3, 1.2, 0.09, 30, 2.2, 1, 0.0, 0.06, 2.0, item::AMMO_556),
+        REVOLVER => gun("revolver", 2.2, 1.0, 0.45, 6, 3.0, 1, 0.0, 0.03, 1.7, item::AMMO_44),
+        SAWN_OFF => gun("sawn-off shotgun", 1.05, 0.24, 0.22, 2, 2.2, 7, 0.42, 0.0, 1.7, item::SHELLS),
+        CROSSBOW => gun("crossbow", 3.4, 0.9, 0.35, 1, 2.6, 1, 0.0, 0.05, 0.06, item::BOLTS),
+        MACHETE => melee("machete", 1.35, 84.0, PI * 0.4, 0.58, 1.0, 0.3, 12.0),
+        FIRE_AXE => melee("fire axe", 2.3, 98.0, PI * 5.0 / 12.0, 1.05, 1.7, 0.5, 26.0),
+        CROWBAR => melee("crowbar", 1.15, 84.0, PI / 3.0, 0.65, 1.05, 0.35, 18.0),
+        SLEDGE => melee("sledgehammer", 2.9, 96.0, PI * 0.45, 1.35, 2.2, 0.8, 40.0),
         _ => gun("rifle", 4.2, 2.4, 1.25, 5, 2.5, 1, 0.0, 0.10, 2.5, item::AMMO_308),
     }
 }
@@ -135,7 +159,15 @@ pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
 // Ours, not the original's, whose blows all land with the click: seconds from the click until a heavy weapon has come round. The
 // cooldown counts from the click, so the rate is the original's.
 pub fn wind_up(w: u8) -> f64 {
-    if w == BAT || w == HATCHET || w == NAIL_BAT { 0.1 } else { 0.0 }
+    if w == BAT || w == HATCHET || w == NAIL_BAT || w == CROWBAR {
+        0.1
+    } else if w == FIRE_AXE {
+        0.18
+    } else if w == SLEDGE {
+        0.25
+    } else {
+        0.0
+    }
 }
 
 // Ours: one that has hold of the player is struck wherever it stands but behind the back, this near and this far round.

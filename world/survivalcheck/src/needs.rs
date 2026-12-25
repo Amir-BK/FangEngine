@@ -221,6 +221,7 @@ pub fn golden() {
             Kind::Ammo => 4,
             Kind::Material => 5,
             Kind::Gear => 6,
+            Kind::Part => 7,
         };
         println!("G i {} {} {} {} {} {} {} {}", id, d.name.replace(' ', "_"), d.pickup, d.food, d.water, d.heal, stops, kind);
     }

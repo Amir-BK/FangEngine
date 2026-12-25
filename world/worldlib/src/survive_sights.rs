@@ -10,6 +10,8 @@ use fang::camera::Camera;
 use fang::color::Color;
 use fang::host::{Input, BUTTON_RIGHT, KEY_THRUST};
 use fang::math::{atan2, cos, sin, tan, Vec3, PI, TWO_PI};
+use survival::fit::{self, SLOTS};
+use survival::item::{self, ItemId};
 use survival::weapon;
 
 use crate::character::{Boom, Character};
@@ -24,6 +26,7 @@ const STUTTER: f64 = 0.05; // of which one frame is at most this much: in a fram
 pub const SWAP: f32 = 0.5; // of the camera's way to the eye: from here on the view is the sights'
 pub const ZOOMS: [f32; 3] = [4.0, 6.0, 8.0]; // a scope's magnifications
 const IRON_FOV: f32 = 46.0; // degrees down iron sights
+const DOT_FOV: f32 = 50.0; // through a red dot, both eyes open
 pub const SCOPE_ROUND: f32 = 0.92; // of the frame's height: the clear circle of a scope
 const RING_AT: f32 = 6.0; // game units before the eye: beyond the near plane (5)
 
@@ -34,7 +37,8 @@ pub struct Sights {
     pub pressed: f64, // seconds the button has been down, of what may still be a tap; below 0: of nothing
     pub zoom: usize,  // of ZOOMS
     pub view: bool,   // in this step the gun is drawn as the eye behind its sights has it
-    weapon: u8,       // what was in hand at the press
+    weapon: u8,       // what was in hand at the press,
+    sight: Option<ItemId>, // and the sight on it
     wanted: bool,     // the view was to go up in the step before
     // for the drawing
     pub eye: [f64; 3],
@@ -53,20 +57,47 @@ pub struct Gun {
     pub eye: f32,
     pub line: f32,
     pub scope: bool,
+    pub dot: bool,
 }
 
 pub fn gun(w: u8) -> Gun {
+    gun_of(w).unwrap_or(Gun { eye: -16.0, line: 2.65, scope: false, dot: false })
+}
+
+// The gun with `sight` on it: the eye looks through the dot's window or along the scope's axis. With none: gun(w), to the bit.
+pub fn gun_fitted(w: u8, sight: Option<ItemId>) -> Gun {
+    let mut g = gun(w);
+    if let (Some(s), Some(p)) = (sight, survive_held::sight_place(w)) {
+        g.dot = s == item::RED_DOT;
+        g.scope = s == item::SCOPE;
+        g.line = if g.dot { p.dot } else { p.scope };
+        // (a red dot's view is wider than the irons': the eye a little farther back, or the near plane would cut the stock)
+        if g.dot {
+            g.eye -= 1.5;
+        }
+    }
+    g
+}
+
+// A gun's own line (survivalcheck walks them all).
+pub fn gun_of(w: u8) -> Option<Gun> {
     // (the eye so far back that the near plane cuts nothing that is in the frame)
     let (eye, line) = match w {
         weapon::PISTOL => (-15.0, 2.65),
         weapon::SHOTGUN => (-16.0, 2.65),
         weapon::SMG => (-16.0, 3.2),
         weapon::RIFLE => (-17.0, 2.8),
+        weapon::MOSIN => (-16.0, 2.65),
         weapon::GARAND => (-15.0, 2.8),
         weapon::WINCHESTER => (-15.0, 2.75),
-        _ => (-16.0, 2.65),
+        weapon::AK => (-17.0, 3.0),
+        weapon::CARBINE => (-16.0, 3.9),
+        weapon::REVOLVER => (-14.0, 2.9),
+        weapon::SAWN_OFF => (-14.0, 2.25),
+        weapon::CROSSBOW => (-16.0, 2.9),
+        _ => return None,
     };
-    Gun { eye: eye, line: line, scope: w == weapon::RIFLE }
+    Some(Gun { eye: eye, line: line, scope: w == weapon::RIFLE, dot: false })
 }
 
 fn smooth(s: f32) -> f32 {
@@ -75,7 +106,7 @@ fn smooth(s: f32) -> f32 {
 
 impl Sights {
     pub fn new() -> Sights {
-        Sights { allowed: false, blocked: false, up: false, pressed: -1.0, zoom: 0, view: false, weapon: weapon::FISTS, wanted: false, eye: [0.0; 3], look: [0.0, 1.0, 0.0], open: 0.0, sleeve: [0; 3], cuff: [0; 3], skin: [0; 3], hand: Vec3::ZERO }
+        Sights { allowed: false, blocked: false, up: false, pressed: -1.0, zoom: 0, view: false, weapon: weapon::FISTS, sight: None, wanted: false, eye: [0.0; 3], look: [0.0, 1.0, 0.0], open: 0.0, sleeve: [0; 3], cuff: [0; 3], skin: [0; 3], hand: Vec3::ZERO }
     }
 
     // The field of view with the camera `s` of its way to the eye: with s == 0 the very bits of Camera::new().
@@ -84,13 +115,19 @@ impl Sights {
         if s <= 0.0 {
             return wide;
         }
-        let narrow = if gun(self.weapon).scope { 2.0 * atan2(tan(wide * 0.5) / ZOOMS[self.zoom], 1.0) } else { IRON_FOV * PI / 180.0 };
+        let g = gun_fitted(self.weapon, self.sight);
+        let narrow = if g.scope { 2.0 * atan2(tan(wide * 0.5) / ZOOMS[self.zoom], 1.0) } else if g.dot { DOT_FOV * PI / 180.0 } else { IRON_FOV * PI / 180.0 };
         wide + (narrow - wide) * smooth(s.min(1.0))
     }
 
     // Is the view through a scope?
     pub fn scoped(&self) -> bool {
-        self.view && gun(self.weapon).scope
+        self.view && gun_fitted(self.weapon, self.sight).scope
+    }
+
+    // Is it through a red dot? (The dot is the screen's.)
+    pub fn dotted(&self) -> bool {
+        self.view && gun_fitted(self.weapon, self.sight).dot
     }
 }
 
@@ -116,17 +153,24 @@ fn marked(world: &World, aim: Aim) -> [f64; 3] {
 }
 
 // Where the gun is, so that its line of sight is the middle of the frame. A shot kicks it back and up.
-fn placed(w: u8, eye: [f64; 3], look: [f64; 3], shot: f32) -> InHand {
-    let g = gun(w);
+fn placed(w: u8, on: [Option<ItemId>; SLOTS], eye: [f64; 3], look: [f64; 3], shot: f32) -> InHand {
+    let g = gun_fitted(w, on[fit::SIGHT]);
     let f = Vec3::new(look[0] as f32, look[2] as f32, look[1] as f32).normalized();
     let r = f.cross(Vec3::new(0.0, 1.0, 0.0)).normalized();
     let u = r.cross(f).normalized();
     let back = (1.0 - shot / 0.16).max(0.0);
     let kick = back * back;
-    let forward = (f + u * (kick * if w == weapon::PISTOL { 0.08 } else { 0.04 })).normalized();
+    let lift = match w {
+        weapon::PISTOL => 0.08,
+        weapon::REVOLVER => 0.11,
+        weapon::SAWN_OFF => 0.10,
+        weapon::CROSSBOW => 0.02,
+        _ => 0.04,
+    };
+    let forward = (f + u * (kick * lift)).normalized();
     let up = r.cross(forward).normalized();
     let d = u * (0.25 * kick - g.line) - f * (g.eye + 0.9 * kick);
-    InHand { weapon: w, at: [eye[0] + d.x as f64, eye[1] + d.z as f64, eye[2] + d.y as f64], forward: forward, up: up }
+    InHand { weapon: w, at: [eye[0] + d.x as f64, eye[1] + d.z as f64, eye[2] + d.y as f64], forward: forward, up: up, on: on }
 }
 
 impl Survival {
@@ -139,17 +183,24 @@ impl Survival {
         }
         let w = self.weapon();
         let afoot = self.player.on_foot && self.hide.is_none();
-        // running: the key held, and moving, and able to (with ballistics the key held while standing is the breath's)
-        let running = input.keys & KEY_THRUST != 0 && !(self.ballistics && self.steady.key) && !self.sneaking && self.player.moving && self.needs.can_sprint();
+        // running: the key held, and moving, and able to (with ballistics or arms the key held while standing is the breath's)
+        let running = input.keys & KEY_THRUST != 0 && !((self.ballistics || self.arms) && self.steady.key) && !self.sneaking && self.player.moving && self.needs.can_sprint();
         let can = !self.dead && afoot && !self.player.swimming && !self.player.climbing && self.leap.is_none() && !self.ui_open() && !self.building.on && !self.sights.blocked && boom.shoulder && weapon::def(w).gun && !running;
         let was = self.sights.up;
         let click = clicked & BUTTON_RIGHT != 0;
-        if !can || (was && (click || w != self.sights.weapon)) {
+        // a sight that goes on or comes off lowers them, and the next look through a scope starts at its least
+        let sight = self.fitted.on(w)[fit::SIGHT];
+        let refitted = w == self.sights.weapon && sight != self.sights.sight;
+        if refitted {
+            self.sights.zoom = 0;
+        }
+        if !can || (was && (click || w != self.sights.weapon || refitted)) {
             self.sights.up = false;
             self.sights.pressed = -1.0;
         } else if click {
             self.sights.pressed = 0.0;
             self.sights.weapon = w;
+            self.sights.sight = sight;
         } else if self.sights.pressed >= 0.0 {
             self.sights.pressed += dt.min(STUTTER);
             if w != self.sights.weapon || self.sights.pressed > TAP + 0.001 {
@@ -167,7 +218,7 @@ impl Survival {
             self.fight.held = None;
         }
         // as the view goes up the camera is turned so that the cross-hair stays on what it was on
-        let wanted = self.sights.up && self.fight.reload_left <= 0.0;
+        let wanted = self.sights.up && self.fight.reload_left <= 0.0 && !self.lie_between;
         if wanted && !self.sights.wanted {
             let aim = self.aim(world, cam, ch);
             let t = marked(world, aim);
@@ -179,7 +230,7 @@ impl Survival {
             }
         }
         self.sights.wanted = wanted;
-        if !wanted || !gun(w).scope || input.wheel == 0 {
+        if !wanted || !gun_fitted(w, sight).scope || input.wheel == 0 {
             return false;
         }
         let z = self.sights.zoom as i32 + input.wheel.max(-1).min(1);
@@ -202,7 +253,7 @@ impl Survival {
         self.sights.cuff = colors[4];
         self.sights.skin = colors[0];
         self.sights.hand = survive_held::hand_motion(h, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-        placed(w, aim.eye, aim.look, holding.shot)
+        placed(w, holding.on, aim.eye, aim.look, holding.shot)
     }
 
     // What only this view draws, about the gun `h` (which fight_props has drawn): sights, hands and sleeves.
@@ -211,8 +262,12 @@ impl Survival {
         let y = (h.up - x * h.up.dot(x)).normalized();
         let s = Space { o: at, x: x, y: y, z: x.cross(y) };
         out.mat = MAT_PLAIN;
-        irons(out, s, h.weapon);
-        self.hands(out, s, h.weapon);
+        // (with a sight fitted the irons are folded away)
+        if h.on[fit::SIGHT].is_none() {
+            irons(out, s, h.weapon);
+        }
+        let grip = survive_held::grip_place(h.weapon).filter(|_p| h.on[fit::RAIL] == Some(item::FOREGRIP));
+        self.hands(out, s, h.weapon, grip);
     }
 
     // The ring of the scope: black from the clear circle out past the corners of any frame, just beyond the near plane.
@@ -238,11 +293,11 @@ impl Survival {
         }
     }
 
-    fn hands(&self, b: &mut Batch, s: Space, w: u8) {
+    fn hands(&self, b: &mut Batch, s: Space, w: u8, grip: Option<(f32, f32)>) {
         let c = |v: [u8; 3]| Color::rgb(v[0], v[1], v[2]);
         let (skin, sleeve, cuff) = (c(self.sights.skin), c(self.sights.sleeve), c(self.sights.cuff));
         let m = self.sights.hand;
-        let long = w != weapon::PISTOL;
+        let long = survive_held::gun_hold(w).map_or(true, |g| g.0);
         // the right hand, round the grip: its half width, and how high the thumb goes over it
         let classic = weapon::classic(w) || w == weapon::RIFLE;
         let (half, over, behind) = if classic { (0.65, 0.95, -0.5) } else { (0.52, 0.3, -0.4) };
@@ -269,7 +324,17 @@ impl Survival {
             weapon::MOSIN => (12.5, -0.3, 0.68),
             weapon::GARAND => (12.0, -0.3, 0.68),
             weapon::WINCHESTER => (10.5, -0.2, 0.68),
+            weapon::AK => (8.0, 0.1, 0.68),
+            // (round the grip under its handguard)
+            weapon::CARBINE => (7.7, -1.1, 0.45),
+            weapon::SAWN_OFF => (4.2, -0.3, 0.82),
+            weapon::CROSSBOW => (7.0, 0.5, 0.55),
             _ => (0.2, -1.6, 0.5),
+        };
+        // round a foregrip
+        let (fore, low, wide) = match grip {
+            Some((x, y)) => (x, y - survive_held::GRIP_FIST - 0.2, 0.45),
+            None => (fore, low, wide),
         };
         if long {
             slab(b, s, fore - 1.1, fore + 1.0, low - 0.75, low, -wide - 0.2, wide, skin); // the palm
@@ -420,6 +485,37 @@ fn irons(b: &mut Batch, s: Space, w: u8) {
             notch(b, s, 7.0, 2.2, line, 0.2, 0.3, dark);
             slab(b, s, 6.8, 7.2, 1.2, 1.8, -0.2, 0.2, dark);
             post(b, s, 21.85, 2.3, line, 0.15, dark);
+        }
+        weapon::AK => {
+            // a notch on the block over the receiver, a post in its hood at the muzzle
+            slab(b, s, 4.3, 5.1, 2.2, line - 0.36, -0.5, 0.5, dark);
+            notch(b, s, 4.6, line - 0.36, line, 0.2, 0.3, dark);
+            post(b, s, 17.5, 2.0, line, 0.11, dark);
+            for side in [-1.0f32, 1.0] {
+                slab(b, s, 17.3, 17.7, 2.0, line + 0.25, side * 0.38 - 0.08, side * 0.38 + 0.08, dark);
+            }
+        }
+        weapon::CARBINE => {
+            // the ring on the carrying handle, the post on the tower
+            slab(b, s, -1.5, -1.1, 3.3, line - 0.45, -0.25, 0.25, dark);
+            peep(b, s, -1.3, line, 0.3, 0.56, dark);
+            post(b, s, 12.2, 3.1, line, 0.11, dark);
+            for side in [-1.0f32, 1.0] {
+                slab(b, s, 12.0, 12.4, 2.9, line + 0.25, side * 0.4 - 0.08, side * 0.4 + 0.08, dark);
+            }
+        }
+        weapon::REVOLVER => {
+            notch(b, s, -0.7, 2.5, line, 0.17, 0.3, dark);
+            post(b, s, 6.65, 2.3, line, 0.11, dark);
+        }
+        weapon::SAWN_OFF => {
+            // a bead between the two muzzles
+            post(b, s, 10.9, 1.7, line - 0.15, 0.07, dark);
+            slab(b, s, 10.75, 11.05, line - 0.18, line + 0.18, -0.18, 0.18, brass);
+        }
+        weapon::CROSSBOW => {
+            notch(b, s, 2.9, 2.25, line, 0.2, 0.3, dark);
+            post(b, s, 11.6, 1.9, line, 0.13, dark);
         }
         _ => {} // the scope's rifle has none
     }

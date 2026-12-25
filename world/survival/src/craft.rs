@@ -14,7 +14,7 @@ pub const PROP_SPIKES: u8 = 2;
 pub const PROP_WORKBENCH: u8 = 3;
 
 pub const MAX_PARTS: usize = 3;
-pub const COUNT: usize = 12;
+pub const COUNT: usize = 13;
 
 pub const REACH: f64 = 120.0;          // game units from player to work a blueprint or prop
 pub const LOOSE_PULL: f64 = 85.0;      // radius around a blueprint from which loose world items can be fed directly
@@ -97,7 +97,12 @@ fn make3(id: u8, key: &'static str, name: &'static str, surface: u8, out: Output
     Recipe { id: id, key: key, name: name, surface: surface, out: out, parts: [a, b, c], part_count: 3, seconds: seconds, noise: noise, outdoor_only: outdoor_only }
 }
 
-// All 12 crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
+// How many of them there are: the last makes a part for a gun, so without guns that take parts (Survival::arms) it is not among them.
+pub fn count(arms: bool) -> usize {
+    if arms { COUNT } else { COUNT - 1 }
+}
+
+// All 13 crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
 // Bench recipes require a barn/hangar workbench or a player-built Field workbench.
 pub fn def(id: u8) -> Recipe {
     match id {
@@ -183,13 +188,20 @@ pub fn def(id: u8) -> Recipe {
             part(item::TAPE, 1, 0.0, -8.0, 0.0, 0.0),
             2.4, 280.0, false,
         ),
-        _ => make3(
+        11 => make3(
             11, "scrap_hatchet", "Scrap hatchet", SURFACE_BENCH,
             Output::Item(item::HATCHET, 1),
             part(item::WOOD, 1, -10.0, -2.0, 0.0, 0.0),
             part(item::SCRAP, 2, 10.0, 2.0, 0.0, 0.4),
             part(item::TWINE, 1, 0.0, 8.0, 0.0, -0.2),
             2.8, 440.0, false,
+        ),
+        _ => make2(
+            12, "muffler", "Scrap suppressor", SURFACE_BENCH,
+            Output::Item(item::MUFFLER, 1),
+            part(item::SCRAP, 2, -8.0, 0.0, 0.0, 0.3),
+            part(item::TAPE, 1, 8.0, 0.0, 0.0, -0.2),
+            2.6, 380.0, false,
         ),
     }
 }

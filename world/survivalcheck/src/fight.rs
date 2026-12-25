@@ -7,6 +7,7 @@ use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_ALT, KEY_R};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
+use survival::item;
 use survival::needs::{Needs, SWING_COST};
 use survival::senses::{self, Mind, NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
@@ -45,7 +46,12 @@ pub fn arm(g: &mut Game, w: u8) {
         weapon::GARAND => give(g, "garand", "1"),
         weapon::WINCHESTER => give(g, "winchester", "1"),
         weapon::SMG => give(g, "smg", "1"),
-        _ => {}
+        // the newer ones: items and weapons count on from the AK's
+        _ => {
+            if w >= weapon::AK {
+                give(g, item::WORDS[(item::AK + (w - weapon::AK)) as usize], "1");
+            }
+        }
     }
     if weapon::def(w).gun {
         survival_mut(g).fight.loaded[w as usize] = weapon::def(w).magazine;
@@ -183,7 +189,7 @@ fn shots_to_kill(g: &mut Game, w: u8, high: f64) -> u32 {
 
 // Shots and blows to kill: the weapon, the zombie's kind, how far, how high it is aimed.
 fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
-    let cases: [(u8, FoeKind, f64, f64, u32, &str); 20] = [
+    let cases: [(u8, FoeKind, f64, f64, u32, &str); 30] = [
         (weapon::FISTS, foe::WALKER, 55.0, 36.0, 3, "fists: 3 blows kill a walker"),
         (weapon::BAT, foe::WALKER, 70.0, 36.0, 2, "bat: 2 blows"),
         (weapon::KNIFE, foe::WALKER, 50.0, 36.0, 3, "knife: 3 blows"),
@@ -204,6 +210,16 @@ fn check_kills(c: &mut Check, g: &mut Game, yaw: f32) {
         (weapon::PISTOL, foe::POLICE, 220.0, 34.0, 7, "pistol against a police vest: 7 to the body"),
         (weapon::PISTOL, foe::POLICE, 220.0, 56.0, 2, "and 2 to the head, which the vest does not cover"),
         (weapon::PISTOL, foe::WALKER, 31.0, 34.0, 2, "pistol against one that touches the player"),
+        (weapon::AK, foe::WALKER, 500.0, 34.0, 2, "AK-47: 2 rounds to the body"),
+        (weapon::CARBINE, foe::WALKER, 500.0, 34.0, 2, "service rifle: 2 rounds"),
+        (weapon::REVOLVER, foe::WALKER, 400.0, 34.0, 1, "revolver: 1 shot"),
+        (weapon::SAWN_OFF, foe::WALKER, 90.0, 34.0, 1, "sawn-off shotgun: 1 shot near by"),
+        (weapon::CROSSBOW, foe::WALKER, 400.0, 34.0, 1, "crossbow: 1 bolt"),
+        (weapon::MACHETE, foe::WALKER, 66.0, 36.0, 2, "machete: 2 blows"),
+        (weapon::FIRE_AXE, foe::WALKER, 75.0, 36.0, 1, "fire axe: 1 blow"),
+        (weapon::CROWBAR, foe::WALKER, 66.0, 36.0, 2, "crowbar: 2 blows"),
+        (weapon::SLEDGE, foe::WALKER, 75.0, 36.0, 1, "sledgehammer: 1 blow"),
+        (weapon::SAWN_OFF, foe::WALKER, 500.0, 34.0, 0, "the sawn-off does nothing across a street"),
     ];
     for k in 0..cases.len() {
         let (w, kind, far, high, want, what) = cases[k];
@@ -418,6 +434,64 @@ fn check_loading(c: &mut Check, g: &mut Game) {
     c.line(seen(g, EventKind::Dry) == 1 && seen(g, EventKind::Shot) == 0 && survival(g).rounds() == (0, 0), "and again at the next click");
 }
 
+// The newer guns and blows: one shot a pull or not, how they are loaded, and the bolt.
+fn check_newer(c: &mut Check, g: &mut Game, yaw: f32) {
+    for (w, rounds, one) in [(weapon::AK, "ammo762", false), (weapon::CARBINE, "ammo556", false), (weapon::REVOLVER, "ammo44", true), (weapon::SAWN_OFF, "shells", true), (weapon::CROSSBOW, "bolts", true)] {
+        arm(g, w);
+        let d = weapon::def(w);
+        give(g, rounds, "3");
+        g.boom.yaw = yaw;
+        frame(g, &input(0, 0));
+        frame(g, &input(0, BUTTON_LEFT));
+        let mut shots = seen(g, EventKind::Shot);
+        for _f in 0..30 {
+            frame(g, &input(0, BUTTON_LEFT));
+            shots += seen(g, EventKind::Shot);
+        }
+        let fired = if one { shots == 1 } else { shots >= 5 };
+        c.line(fired, &format!("{}: {} while the button is held", d.name, if one { "one shot a pull" } else { "one after the other" }));
+        frame(g, &input(0, 0));
+        // (the empty ones began to reload by themselves at the held trigger's first pull after the shot, or do now)
+        frame(g, &input(KEY_R, 0));
+        wait(g, 220, 0, 0);
+        let taken = (shots as u16).min(3);
+        let want = (d.magazine - shots as u16 + taken, 3 - taken as u32);
+        c.line(survival(g).rounds() == want, &format!("{} reloads from its own rounds", d.name));
+    }
+    // the service rifle's burst blooms more slowly than the AK's
+    let mut bloom = [0.0f64; 2];
+    for (k, w) in [weapon::AK, weapon::CARBINE].iter().enumerate() {
+        arm(g, *w);
+        frame(g, &input(0, 0));
+        frame(g, &input(0, BUTTON_LEFT));
+        bloom[k] = survival(g).fight.bloom;
+    }
+    c.line(bloom[1] < bloom[0], "the service rifle blooms more slowly");
+    // bolts: none flies as a streak, and of 40 into the ground about 6 in 10 lie there again
+    let mut lain = 0;
+    let mut streaks = 0;
+    arm(g, weapon::CROSSBOW);
+    g.boom.yaw = yaw;
+    for _k in 0..40 {
+        survival_mut(g).fight.loaded[weapon::CROSSBOW as usize] = 1;
+        survival_mut(g).fight.cooldown = 0.0;
+        g.boom.tilt = 0.75;
+        let before = survival(g).loot.ground.iter().filter(|t| t.stack.item == item::BOLTS).count();
+        wait(g, 2, 0, 0);
+        frame(g, &input(0, BUTTON_LEFT));
+        for _f in 0..30 {
+            streaks += survival(g).fight.tracers.len();
+            frame(g, &input(0, 0));
+        }
+        lain += survival(g).loot.ground.iter().filter(|t| t.stack.item == item::BOLTS).count() - before;
+    }
+    c.line(streaks == 0, "a bolt draws no streak");
+    if !(16..=32).contains(&lain) {
+        println!("      {} of 40 bolts lie there", lain);
+    }
+    c.line((16..=32).contains(&lain), "of 40 bolts into the ground about 6 in 10 lie there again");
+}
+
 fn check_noise(c: &mut Check, g: &mut Game, yaw: f32) {
     for k in 0..GUNS.len() {
         let w = GUNS[k];
@@ -489,7 +563,7 @@ fn check_spread(c: &mut Check, g: &mut Game) {
 
 // The weapon sits by the figure's hand, points where an aimed shot goes, and is drawn.
 fn check_hand(c: &mut Check, g: &mut Game, yaw: f32) {
-    let all: [u8; 10] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::SMG];
+    let all: [u8; 19] = [weapon::BAT, weapon::KNIFE, weapon::HATCHET, weapon::PISTOL, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::SMG, weapon::AK, weapon::CARBINE, weapon::REVOLVER, weapon::SAWN_OFF, weapon::CROSSBOW, weapon::MACHETE, weapon::FIRE_AXE, weapon::CROWBAR, weapon::SLEDGE];
     let mut there = true;
     let mut drawn = true;
     let mut pointing = true;
@@ -772,6 +846,7 @@ pub fn run(c: &mut Check) {
     check_kills(c, &mut g, yaw);
     check_wind_up(c, &mut g, yaw);
     check_loading(c, &mut g);
+    check_newer(c, &mut g, yaw);
     check_cover(c, &mut g, yaw);
     check_noise(c, &mut g, yaw);
     check_spread(c, &mut g);

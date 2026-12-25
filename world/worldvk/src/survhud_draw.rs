@@ -6,7 +6,6 @@ use fang::color::Color;
 use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Bag, BACK, HEAD, VEST};
-use survival::ballistics;
 use survival::building;
 use survival::item::{self, ItemId, Kind};
 use survival::needs::End;
@@ -16,6 +15,7 @@ use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::invwin::{self, View, Window};
 use worldlib::survive::Survival;
+use worldlib::survive_lying;
 use worldlib::survive_sights;
 
 use crate::screen::{banner, keys, prompt, size, RED, WHITE};
@@ -174,6 +174,19 @@ fn scope(gpu: &mut Gpu, l: &Layout) {
         gpu.hud_panel(cx - k * step, cy - short / 2, thin, short, BLACK, 0.95);
         gpu.hud_panel(cx + k * step, cy - short / 2, thin, short, BLACK, 0.95);
     }
+}
+
+// A red dot's dot: the middle of the frame, where the shot goes at the set distance; 3 pixels at 720 lines, with a faint glow.
+fn red_dot(gpu: &mut Gpu, l: &Layout) {
+    let d = ((l.h as f32 / 240.0 + 0.5) as i32).max(2);
+    let (x, y) = (l.w / 2 - d / 2, l.h / 2 - d / 2);
+    let red = Color::rgb(255, 36, 24);
+    for (out, alpha) in [(d, 0.10), ((d + 1) / 2, 0.22)] {
+        // (two rectangles across each other: rounder than one)
+        gpu.hud_panel(x - out, y, d + 2 * out, d, red, alpha);
+        gpu.hud_panel(x, y - out, d, d + 2 * out, red, alpha);
+    }
+    gpu.hud_panel(x, y, d, d, red, 1.0);
 }
 
 impl SurvHud {
@@ -357,23 +370,30 @@ impl SurvHud {
             };
             if !s.sights.up {
                 tell("Tap Right", "look down the sights");
+                if s.arms {
+                    tell("Shift", "hold breath");
+                }
             } else {
                 tell("Right", "lower the gun");
                 if s.sights.scoped() {
                     tell("Wheel", "magnify");
                 }
-                if s.ballistics {
+                if s.ballistics || s.arms {
                     tell("Shift", "hold breath");
                 }
-                if s.ballistics && ballistics::zeros(s.weapon()).len() > 1 {
-                    tell("Z", "sight distance");
+                if s.ballistics && s.distances(s.weapon()).len() > 1 {
+                    tell(if s.arms { "PgUp PgDn" } else { "Z" }, "sight distance");
                 }
             }
             keys(gpu, l.u, alpha, &told);
         } else if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1220 {
-                keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"]);
+                let mut told = vec!["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"];
+                if s.arms {
+                    told.splice(12..12, ["Z", "lie down"]);
+                }
+                keys(gpu, l.u, alpha, &told);
             } else {
                 // a narrow window: the ones to start with, large enough to read
                 keys(gpu, l.u, alpha, &["WASD", "move", "Left", "attack", "E", "use", "I", "bag", "M", "map"]);
@@ -383,6 +403,16 @@ impl SurvHud {
 
     // Dusk, night or dawn, under the clock and the objective, and a note, if one was found. (What the radio tower's Morse says is for the ear.)
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if s.lie_told > 0.0 {
+            // why there was no lying down
+            let why = match s.lie_no {
+                survive_lying::NO_ROOM => "no room to lie down here",
+                survive_lying::TOO_STEEP => "too steep to lie down here",
+                survive_lying::TOO_WET => "the water is too deep to lie in",
+                _ => "not now",
+            };
+            word(gpu, l, l.w / 2, (l.h as f32 * 0.66) as i32, why, WHITE, (s.lie_told as f32).min(1.0));
+        }
         if s.note_left > 0.0 {
             let (first, second) = s.note_text();
             let a = (s.note_left as f32).min(1.0);
@@ -451,6 +481,9 @@ impl SurvHud {
         // down the sights the gun's own are aimed with
         if s.sights.scoped() {
             scope(gpu, l);
+        }
+        if s.sights.dotted() {
+            red_dot(gpu, l);
         }
         if game.boom.sights >= survive_sights::SWAP {
             self.killed(gpu, l);
@@ -625,6 +658,9 @@ pub fn does(what: ItemId) -> String {
     let d = item::def(what);
     if d.kind == Kind::Weapon {
         let w = weapon::def(d.weapon);
+        if d.weapon == weapon::CROSSBOW {
+            return format!("Crossbow: quiet, one bolt at a time, takes {}", item::def(w.ammo).name);
+        }
         if w.gun {
             return format!("Gun, {} in the magazine, takes {}", w.magazine, item::def(w.ammo).name);
         }
@@ -638,6 +674,9 @@ pub fn does(what: ItemId) -> String {
     }
     if d.kind == Kind::Material {
         return "Crafting material".to_string();
+    }
+    if d.kind == Kind::Part {
+        return "Fitted to a gun".to_string();
     }
     if d.kind == Kind::Gear {
         let place = bag::slot(what);
@@ -969,14 +1008,15 @@ fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         gpu.hud_label(x, over, l.text, RED, 1.0, &text);
         over -= row_high(l);
     }
-    if s.sneaking {
+    let lying = s.player.lying;
+    if s.sneaking || lying {
         let level = s.foes.alert_level();
         let (label, col) = if level >= 2 {
-            ("sneaking  spotted", RED)
+            (if lying { "lying  spotted" } else { "sneaking  spotted" }, RED)
         } else if level == 1 {
-            ("sneaking  caution", Color { r: 240, g: 190, b: 70 })
+            (if lying { "lying  caution" } else { "sneaking  caution" }, Color { r: 240, g: 190, b: 70 })
         } else {
-            ("sneaking  hidden", Color { r: 120, g: 220, b: 140 })
+            (if lying { "lying  hidden" } else { "sneaking  hidden" }, Color { r: 120, g: 220, b: 140 })
         };
         gpu.hud_label(x, over, l.text, col, 0.9, label);
         over -= row_high(l);
@@ -1045,7 +1085,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         gpu.hud_label(x, foot - 7 * big, big, if loaded == 0 { RED } else { WHITE }, 1.0, &n);
         y = foot - 7 * big - 11 * l.text;
         if s.fight.reload_left > 0.0 {
-            let part = (1.0 - s.fight.reload_left / def.reload).max(0.0).min(1.0);
+            let part = (1.0 - s.fight.reload_left / s.tuned(w).reload).max(0.0).min(1.0);
             let wide = (90.0 * l.u) as i32;
             let by = y - 6 * l.text;
             gpu.hud_panel(right - wide, by, wide, 2 * l.text, BLACK, 0.5);

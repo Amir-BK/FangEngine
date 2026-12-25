@@ -124,3 +124,102 @@ room 0.35
 slide 0.45
 work_hz 3000
 level 0.85
+
+preset hushed
+label Any gun through a suppressor: a dull cough and the metal working
+crack 0.25
+blast 0.6
+blast_len 0.05
+bright 0.35
+thump 0.55
+thump_hz 90
+thump_len 0.07
+dirt 1.6
+tail 0.08
+tail_len 0.5
+room 0.25
+slide 0.6
+work_hz 2500
+level 0.55
+
+preset ak
+label AK-47: low, loud and rattling
+crack 1.3
+blast 1.3
+blast_len 0.11
+bright 0.85
+thump 1.2
+thump_hz 58
+thump_len 0.14
+dirt 4.5
+tail 0.3
+tail_len 1.3
+room 0.55
+slide 0.6
+work_hz 1600
+level 0.95
+
+preset carbine
+label Service rifle: a sharp high crack, short
+crack 1.7
+blast 0.9
+blast_len 0.08
+bright 1.25
+thump 0.85
+thump_hz 74
+thump_len 0.11
+dirt 3.6
+tail 0.3
+tail_len 1.3
+room 0.5
+slide 0.5
+work_hz 2800
+level 0.9
+
+preset revolver
+label Revolver: a heavy pistol, booming
+crack 1.2
+blast 1.25
+blast_len 0.12
+bright 0.9
+thump 1.15
+thump_hz 68
+thump_len 0.17
+dirt 3.2
+tail 0.3
+tail_len 1.2
+room 0.55
+slide 0
+level 1.0
+
+preset sawn_off
+label Sawn-off: the shotgun without its barrels, all blast
+crack 0.8
+blast 1.8
+blast_len 0.22
+bright 0.9
+thump 1.5
+thump_hz 56
+thump_len 0.24
+dirt 4.6
+tail 0.35
+tail_len 1.3
+room 0.65
+slide 0
+level 1.0
+
+preset crossbow
+label Crossbow: the string snapping, a soft knock of wood
+crack 0.35
+blast 0.12
+blast_len 0.03
+bright 0.6
+thump 0.45
+thump_hz 150
+thump_len 0.05
+dirt 1.2
+tail 0
+room 0.1
+slide 0.7
+work_hz 800
+level 0.9

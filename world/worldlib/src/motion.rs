@@ -222,6 +222,11 @@ impl Motion {
             weapon::MOSIN => 1.0,
             weapon::GARAND => 0.75,
             weapon::WINCHESTER => 0.8,
+            weapon::AK => 0.7,
+            weapon::CARBINE => 0.6,
+            weapon::REVOLVER => 0.75,
+            weapon::SAWN_OFF => 1.0,
+            weapon::CROSSBOW => 0.2,
             _ => 0.0,
         };
     }
@@ -429,6 +434,19 @@ impl Character {
         self.motion.height = self.z;
         self.motion.settled = true;
 
+        if self.prone > 0.0 {
+            self.lie_settle(world, dt);
+            if self.prone > 0.3 {
+                // nothing of the feet is planted while it lies
+                for i in 0..2 {
+                    self.motion.feet[i].planted = false;
+                    self.motion.feet[i].w = 0.0;
+                    self.motion.feet[i].step = -1.0;
+                }
+                self.motion.lag = 0.0;
+                return;
+            }
+        }
         let gait = self.gait_pose();
         let base = feet_of(&self.skel, &gait);
         // (not while a stride is still fading into the stand: a foot put down then would stay where no stand has it)

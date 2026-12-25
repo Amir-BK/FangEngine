@@ -9,6 +9,7 @@ pub mod breaking;
 pub mod building;
 pub mod craft;
 pub mod door;
+pub mod fit;
 pub mod foe;
 pub mod item;
 pub mod loot;
