@@ -282,6 +282,11 @@ impl Character {
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
+        if self.hands_closed {
+            if let Some(m) = self.dressed.as_mut() {
+                bikepose::close_soft(&self.skel, m);
+            }
+        }
         self.pose_cache.valid = false;
     }
 

@@ -1100,7 +1100,8 @@ fn check_rider(rep: &mut Report) {
                 aimed = aimed || surv(&g).player.aiming || surv(&g).sights.up;
             }
             let struck = surv(&g).fight.swings - swings;
-            ok = ok && held && if speed.is_none() { shots + struck as usize > 0 } else { g.riding() && shots == 0 && struck == 0 && !aimed };
+            let rang = speed.map_or(true, |_| keeper(&g).rings > 0); // the same left button rings the bell
+            ok = ok && held && rang && if speed.is_none() { shots + struck as usize > 0 } else { g.riding() && shots == 0 && struck == 0 && !aimed };
             let how = match speed {
                 Some(v) => format!("at {} m/s", fx(v / U, 1)),
                 None => "on foot".to_string(),
@@ -1108,7 +1109,7 @@ fn check_rider(rep: &mut Report) {
             done.push_str(&format!("{} {}: held {}, {} shots, {} blows, aimed {}; ", weapon_name, how, held, shots, struck, aimed));
         }
     }
-    rep.check("s.unarmed", ok, "no shot, blow or aim while riding", &done);
+    rep.check("s.unarmed", ok, "the left button rings the bell; no shot, blow or aim while riding", &done);
 
     // thrown: down for a moment, then on one's feet; dead: the bicycle lies, and the next life walks
     let mut g = rider_game(None);

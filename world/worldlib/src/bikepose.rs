@@ -182,6 +182,7 @@ impl Character {
             survive_held::turn(&self.skel, &mut p, *bone, Quat::from_axis_angle(x, -0.6 - 0.4 * (i as f32)));
             survive_held::turn(&self.skel, &mut p, *bone + 1, Quat::from_axis_angle(x, 1.1));
         }
+        survive_held::turn(&self.skel, &mut p, 14, Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), -0.35)); // the upper leg rests on the lower
         for bone in [7usize, 11] {
             survive_held::turn(&self.skel, &mut p, bone, Quat::from_axis_angle(x, -0.9));
         }
