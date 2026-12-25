@@ -1,0 +1,44 @@
+-- What lies on the ground, one more, one less or one changed; and eyes, one after another.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use List, Some, false, ℕ, [], length, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.areas.specs use Quiet, but, crowd, in_chunk, lies, lying, sees
+from Rattle.areas.types use ground-Thing as Thing, resets-Eye as Eye
+
+pub lying-append : (x : ℕ) (things : List Thing) (t : Thing) → lying x (things ++ [ t ]) ≡ lying x things + lies x t
+lying-append x [] t = grind
+lying-append x (r ∷ rest) t = grind (lying-append x rest t)
+
+pub crowd-append : (x y : ℕ) (things : List Thing) (t : Thing) → crowd x y (things ++ [ t ]) ≡ crowd x y things + in_chunk x y t
+crowd-append x y [] t = grind
+crowd-append x y (r ∷ rest) t = grind (crowd-append x y rest t)
+
+pub lying-set : (x : ℕ) (things : List Thing) (i : ℕ) (t u : Thing) → get_elem? things i ≡ Some t →
+  lying x (set things i u) + lies x t ≡ lying x things + lies x u
+lying-set x [] i t u found = absurd (grind (found))
+lying-set x (r ∷ rest) zero t u found =
+  let same : r ≡ t = grind (found) in
+  grind (ap (lies x) same)
+lying-set x (r ∷ rest) (suc i) t u found = grind (lying-set x rest i t u (grind (found)))
+
+pub lying-but : (x : ℕ) (things : List Thing) (i : ℕ) (t : Thing) → get_elem? things i ≡ Some t → lying x (but things i) + lies x t ≡ lying x things
+lying-but x [] i t found = absurd (grind (found))
+lying-but x (r ∷ rest) zero t found =
+  let same : r ≡ t = grind (found) in
+  grind (ap (lies x) same)
+lying-but x (r ∷ rest) (suc i) t found = grind (lying-but x rest i t (grind (found)))
+
+pub quiet-more : (e : Eye) (rest : List Eye) (x y : ℕ) → sees x y e ≡ false → Quiet rest x y → Quiet (e ∷ rest) x y
+quiet-more e rest x y one all zero f found =
+  let same : e ≡ f = grind (found) in
+  ap (sees x y) (sym same) ∙ one
+quiet-more e rest x y one all (suc j) f found = all j f (grind (found))
+
+pub quiet-first : (e : Eye) (rest : List Eye) (x y : ℕ) → Quiet (e ∷ rest) x y → sees x y e ≡ false
+quiet-first e rest x y all = all zero e refl
+
+pub quiet-rest : (e : Eye) (rest : List Eye) (x y : ℕ) → Quiet (e ∷ rest) x y → Quiet rest x y
+quiet-rest e rest x y all j f found = all (suc j) f (grind (found))

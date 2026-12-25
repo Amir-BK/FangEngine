@@ -2,9 +2,9 @@
 // that is moved here is a wish (led.rs), and lies in its new pocket once the server says so. The looks are single player's (survhud_draw.rs).
 //
 // With the window open the mouse moves a pointer: drag a stack to another pocket. Or by keys: the arrows move the mark, M or E picks a stack up and puts
-// it down. I or Escape closes. The figure stands meanwhile.
+// it down, X drops the marked one on the ground (a wish too). I or Escape closes. The figure stands meanwhile.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_DOWN, KEY_E, KEY_I, KEY_LEFT, KEY_M, KEY_RIGHT, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_I, KEY_LEFT, KEY_M, KEY_RIGHT, KEY_UP};
 use fangvk::gpu::Gpu;
 use survival::bag::{Bag, HOTBAR};
 use worldlib::led::{Led, Wish};
@@ -101,6 +101,10 @@ impl BagView {
                 None => self.carry = if led.bag.slot(mark).is_some() { Some(mark) } else { None },
             }
         }
+        // (not while a stack is on its way to another pocket)
+        if pressed & KEY_BRAKE != 0 && self.carry.is_none() && self.drag.is_none() && led.bag.slot(mark).is_some() {
+            led.wishes.push(Wish::Drop { from: mark as u8 });
+        }
         Input { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, ..*input }
     }
 
@@ -122,7 +126,7 @@ impl BagView {
         }
         let over = if self.by_mouse { Some((self.px, self.py)) } else { None };
         let told = drawn::pockets(gpu, &l, &led.bag, None, self.selected, true, over, [self.drag, self.carry]);
-        drawn::about(gpu, &l, told, if self.carry.is_some() { "M or E put down   I close" } else { "Drag or M move   I close" });
+        drawn::about(gpu, &l, told, if self.carry.is_some() { "M or E put down   I close" } else { "Drag or M move   X drop   I close" });
         drawn::moved(gpu, &l, &led.bag, self.selected, (self.px, self.py), self.drag, self.carry);
     }
 }

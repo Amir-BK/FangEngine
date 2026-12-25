@@ -132,6 +132,18 @@ impl<'a> Rest<'a> {
         Some(v)
     }
 
+    /// A u32 with nothing after it.
+    pub fn last_u32(mut self) -> Option<u32>
+        ensures whole { (v : ℕ) → v < 4294967296 → self ≡ little_endian 4 v → result ≡ Some v }
+        ensures only { (v : ℕ) → result ≡ Some v → self ≡ little_endian 4 v }
+    {
+        let v = self.u32()?;
+        if !self.done() {
+            return None;
+        }
+        Some(v)
+    }
+
     /// A text with nothing after it.
     pub fn last_text(mut self, most: u8) -> Option<Vec<u8>>
         ensures whole { (v : List ℕ) → length v ≤ most → self ≡ length v ∷ v → result ≡ Some v }

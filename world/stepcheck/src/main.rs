@@ -76,12 +76,13 @@ struct Tour {
     chunks: u32,
     climbed: u32, // on a ladder,
     aloft: u32,   // and on the roof or the loft it leads to
+    hung: u32,    // steps on a ladder and in the water at which something let go of would not lie where it should
     way: f64,
 }
 
 impl Tour {
     fn new() -> Tour {
-        Tour { hash: 0, apart: 0, bent: 0, lost: 0, indoors: 0, swum: 0, waded: 0, chunks: 0, climbed: 0, aloft: 0, way: 0.0 }
+        Tour { hash: 0, apart: 0, bent: 0, lost: 0, indoors: 0, swum: 0, waded: 0, chunks: 0, climbed: 0, aloft: 0, hung: 0, way: 0.0 }
     }
 }
 
@@ -143,9 +144,25 @@ fn tour(t: &mut Three, start: Feet, dice: &mut Dice, steps: u32, straight: u32, 
         }
         if a.state & walker::SWIMS != 0 {
             tour.swum += 1;
+            tour.hung += walker::lay(&t.many, &a, tour.swum, &mut t.near).is_some() as u32;
         }
         if a.state & walker::CLIMBS != 0 {
             tour.climbed += 1;
+            // what is let go of there lies at the foot, for who stands before it to pick up
+            let lies = walker::lay(&t.many, &a, tour.climbed, &mut t.near);
+            let well = match (lies, t.many.ladder_by(q[0], q[1], q[2])) {
+                (Some(l), Some(h)) => {
+                    let (x, y) = h.at(0.0, 24.0);
+                    let mut foot = a;
+                    foot.x = x.to_bits();
+                    foot.y = y.to_bits();
+                    foot.z = h.foot.to_bits();
+                    foot.state = 0;
+                    (walker::lies_at(l).2 - h.foot).abs() < 0.1 && walker::lay(&t.ring, &a, tour.climbed, &mut t.near) == lies && walker::reaches_lying(&t.many, &foot, l, &mut t.near)
+                }
+                _ => false,
+            };
+            tour.hung += !well as u32;
         } else if t.many.a_ladder(q[0], q[1], q[2], true).is_some() {
             tour.aloft += 1;
         }
@@ -181,6 +198,9 @@ fn report(check: &mut Check, name: &str, n: u32, t: &Tour) {
     check.line(n > 0 && t.apart == 0, &format!("{}: the server's world and a client's agree on every step ({} apart)", name, t.apart));
     check.line(t.bent == 0, &format!("{}: a figure put into bits and back walks as one that never was ({} apart)", name, t.bent));
     check.line(t.lost == 0, &format!("{}: every step ends in a place", name));
+    if t.climbed + t.swum > 0 {
+        check.line(t.hung == 0, &format!("{}: what is let go of on a ladder lies at its foot, and in the water nothing is ({} of {} steps not so)", name, t.hung, t.climbed + t.swum));
+    }
 }
 
 // The figure stood at (x, y) as it comes, whatever is there.
