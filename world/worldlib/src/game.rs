@@ -156,6 +156,7 @@ pub struct Game {
     pub ballistics: Option<bool>, // whether its rounds fly, whatever the mode says (set_ballistics)
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
+    pub arms_on: bool, // lying down, guns that wander, the newer weapons and what is fitted to them (docs/design/arms.md; FANG_ARMS): set it before enable_survival
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
     pub newcomers: bool,        // the first life is spared a little (the game itself; checks have it off)
@@ -227,6 +228,7 @@ impl Game {
             ballistics: None,
             survival: None,
             sights_on: false,
+            arms_on: false,
             led: None,
             flight: flight,
             cars: None,
@@ -452,6 +454,7 @@ impl Game {
         s.newcomer = self.life == 0 && self.newcomers;
         s.set_mode(self.mode);
         s.ballistics = self.ballistics.unwrap_or(self.mode.ballistics);
+        s.arms = self.arms_on;
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
@@ -1813,6 +1816,7 @@ impl Game {
         // in survival its step goes here instead: there is no onslaught
         if let Some(s) = self.survival.as_mut() {
             s.sights.allowed = self.sights_on;
+            s.arms = self.arms_on;
             s.sights.blocked = self.pointer.console; // the console or the map is open
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
             // a car that has run into zombies is that much slower (the step only reads the cars)

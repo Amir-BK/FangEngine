@@ -197,6 +197,7 @@ pub struct Player {
     pub moving: bool,
     pub sprinting: bool,
     pub sneaking: bool,
+    pub lying: bool, // flat on the ground, or on the way there or up (docs/design/arms.md)
     pub aiming: bool,
     pub on_foot: bool, // false in a car or the plane: no blows, shots or searching
     pub indoors: bool,
@@ -274,6 +275,7 @@ pub struct Survival {
     pub mode: Mode, // arcade or hardcore (set_mode)
     pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
     pub wind: [f64; 2],   // in this wind, units a second
+    pub arms: bool, // Game::arms_on: Z lies down, guns wander, and the newer weapons lie about (docs/design/arms.md)
     pub needs: Needs,
     pub bag: Bag,
     pub hand_from: Option<Cell>, // where what is in the hands came from: it goes back there
@@ -382,6 +384,7 @@ impl Survival {
             mode: mode::ARCADE,
             ballistics: mode::ARCADE.ballistics,
             wind: [0.0, 0.0],
+            arms: false,
             needs: Needs::new(),
             bag: Bag::new(),
             hand_from: None,
@@ -396,7 +399,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, lying: false, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),

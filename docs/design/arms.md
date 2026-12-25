@@ -1,0 +1,141 @@
+# Arms: lying down, a gun that wanders, more weapons, and what is fitted to them
+
+The owner asked for four things on 25 December 2026: more weapons, things to fit to them, guns that sway (Shift holds the breath), and lying prone with Z. The sights'
+distance moves from Z to Page Up and Page Down. This page says how each works and which file has it. It builds on [aiming.md](aiming.md) and [inventory.md](inventory.md).
+
+## Decisions
+
+- **One switch, `FANG_ARMS`** (settings.rs, `FULL`; `Game.arms_on`, `Survival.arms`), for all of it. Off is exactly as before, to the last random draw: a tape without the switch is played without
+  it, and there Z still sets the sights. `fingerprint.rs` mixes the new state only with it on.
+- **In both ways to play.** The owner asked for these, so none is arcade's alone. Only how much a gun sways differs (`Mode.sway`: hardcore 1.0, arcade 0.6).
+- **Swaying no longer needs Advanced Ballistics.** Until now a gun wandered only with it, and only down the sights. Now it does whenever a gun is aimed.
+- **What is fitted belongs to the kind of gun, not to one gun**, as its loaded rounds and the distance of its sights do. An inventory has no room inside a thing that lies in a
+  grid, and pistols always lie in one, so a gun could not keep its parts in a pack. A part that is fitted has left the bag: it is on the gun and takes no cells.
+- **Not in a shared world yet.** There are no fights there. The new things can lie in an inventory there; Z, aiming and fitting do nothing.
+
+## Keys
+
+| Key | What |
+|---|---|
+| Z | lie down; again: get up. C while lying: up to a crouch. Space while lying: stand up |
+| Shift, aiming and standing still (or lying still) | hold the breath |
+| Page Up, Page Down | the sights to the next farther, the next nearer distance; at the last one nothing happens. Only with Advanced Ballistics: without it a shot goes where it is aimed |
+| pad: B held for half a second | lie down (a tap stays C) |
+
+## Lying down
+
+- **State.** `Character.prone` 0 to 1, eased; `Survival.lying` is what the player wants. Down takes 0.7 s, up 0.9 s. In between one neither shoots nor starts a reload, the view down the sights is lowered
+  and comes back by itself as after a reload, and one hardly moves.
+- **The figure** lies on its belly along `yaw`, legs straight and a little apart, on its elbows. With a long gun both hands hold it before the face, a pistol is held out with both hands, with nothing
+  the forearms lie on the ground. Crawling, elbow and knee go forward crosswise. There is no recorded clip of it: the pose is made in code, like `pose_seated` and `hang_pose`.
+- **It follows the ground**: the body tips with the slope under chest and feet. On more than about 35 degrees one cannot lie down.
+- **It is long.** About 28 units before and behind the middle have to be free of walls and furniture. Without room one stays up and the screen says so; crawling or turning is stopped, or
+  the body pushed out, before head or feet go into a wall.
+- **Moving:** 24 units a second ahead, two thirds of that aside and back. No sprint. The body turns to where one looks at 3 radians a second when aiming, else to where one crawls. A shot goes where the view
+  points, not the body.
+- **View:** the eye is 14 over the ground; the boom's pivot comes down with the body and the boom is a little shorter. The camera stays over the ground.
+- **What gets one up:** a click with something that is no gun (then nothing else happens), being grabbed, water deeper than 8, a ladder, a vehicle, a wardrobe, a window, a fall, building, death. Picking up, opening doors
+  and searching work lying down.
+- **Zombies** see somebody lying at 120 by day (sneaking 210, standing 420), less by night in the same proportion, and hear a crawl at 10 (sneaking 25). Game animals the same way. One that has seen the player stays on them.
+- **Screen:** where it says that one sneaks it says that one lies; the list of keys has Z.
+
+## A gun that wanders
+
+- `ballistics::sway` stays what it is: slow waves of yaw and pitch, smaller crouched, larger walking, tired or with a light gun, an eighth with the breath held. New: `Hold.prone` (a quarter, lying) and a factor for all of it.
+- **Where:** down the sights as now, and over the shoulder with a gun aimed, 2.5 times as much, so that it matters at 30 m (6 units there, a head is 9 high). The view itself wanders, so a shot goes where the cross-hair is.
+- **How much:** times `Mode.sway`, times what is fitted.
+- **Breath:** Shift pressed while aiming and standing or lying still. As with the sights now, a step with the key held since then does not run. 4 s at most, 7 stamina a second, as long again to get back.
+- The random spread over the shoulder (`UNSIGHTED`), the climb of a shot, wind and drop stay Advanced Ballistics' alone.
+
+## The weapons
+
+Numbers of a shot and a blow are in `weapon.rs`. AK and service rifle are ZombieGame's; the others are ours.
+
+| Weapon | What it is for | Rounds | Real speed m/s, share lost a metre, scatter | Climb | Sights, m |
+|---|---|---|---|---|---|
+| AK-47 | hits harder, kicks and wanders more | 7.62 mm | 715, 0.0014, 0.0011 | 0.013 | 25 50 75 100 |
+| service rifle | faster, steadier | 5.56 mm | 880, 0.0013, 0.0006 | 0.009 | 25 50 75 100 |
+| revolver | one round, one walker; six of them, loaded one by one | .44 | 430, 0.0024, 0.0025 | 0.040 | 15 25 50 |
+| sawn-off shotgun | fits in a pack; two shells, useless past a room's length | shells | as the shotgun: 380, 0.009; pattern 0.10 | 0.065 | 15 |
+| crossbow | nobody hears it; one bolt, then slow | bolts | 110, 0.0012, 0.0012 | 0.012 | 10 20 30 |
+| machete | the knife's quickness, more reach | | | | |
+| fire axe | one blow, one walker; slow; best on wood | | | | |
+| crowbar | an even weapon; best on doors, sheds and windows | | | | |
+| sledgehammer | throws them back, breaks walls; very slow and tiring | | | | |
+
+- One pull is one shot with the Mosin, Garand, Winchester, revolver, sawn-off and crossbow. AK and service rifle go on while the button is held.
+- The barrel's `bloom` grows with a burst as with the submachine gun; the service rifle's 0.7 times as fast (as in the original).
+- Bolts: one that hit a zombie or the ground lies there again in 6 of 10 cases. (Without Advanced Ballistics too.)
+- Blows against things (`breaking.rs`): the machete as the hatchet on leaves, far worse on all that is hard; the fire axe needs a third fewer blows than the hatchet; the crowbar is the best on planks, sheds, windows and posts;
+  the sledgehammer on every wall (partition 3, siding 4, render 4, brick 9, plate 9).
+- **Everywhere a weapon is listed it needs its own line.** Many `match`es end in an arm for "anything else" (the rifle's numbers, the scope's distances, a grey slab, the rifle's sound), which hides one that was forgotten.
+  `survivalcheck` walks all weapon ids and fails on one that falls through.
+
+### Where they are found
+
+Each by a draw of its own (`mix(seed, n)` with an `n` nobody uses), after everything else, so that no thing that is found today moves. Never more than one of these in a room; a gun comes with one pile of its rounds.
+
+| Thing | Where, and in how many of 1000 rooms |
+|---|---|
+| AK-47 | the base 40, a bedroom 2 |
+| service rifle | the base 60, a gatehouse 30 |
+| revolver | a bedroom 8, a barn 10, the ski lodge 10, the police 40 |
+| sawn-off shotgun | a barn 12, a shed 8, a shed with a bench 10 |
+| crossbow | a barn 12, a shed 10, the ski lodge 20, a watch post 25 |
+| machete | a shed 25, a barn 20, a warehouse of the port 20 |
+| fire axe | the fire station 150, a ship's hold 40, a school 15 |
+| crowbar | a shed 30, a shed with a bench 40, a filling station's back room 40, a warehouse 40 |
+| sledgehammer | a barn 20, a hangar 30, a warehouse 20 |
+| suppressor | the base 40, the police 20 |
+| red dot sight | the police 40, the base 40 |
+| rifle scope | the base 30, the ski lodge 20, a watch post 40 |
+| foregrip, bipod | the base 30 each |
+| extended magazine | the police 30, the base 40 |
+
+Rounds of these guns alone: 7.62 and 5.56 in the base 60 each, .44 in a bedroom 6, bolts in a shed and a barn 10. Bodies: a soldier's 5.56 in 40 of 100 and a policeman's 7.62 in 10 of 100, as in the original (`body_row` has both; they gave nothing until now).
+
+## What is fitted
+
+`survival/src/fit.rs`, pure. Four places on a gun; a place holds one part.
+
+| | muzzle | sight | rail | magazine |
+|---|---|---|---|---|
+| pistol | suppressor, homemade one | red dot | | extended |
+| submachine gun | suppressor, homemade one | red dot | foregrip | extended |
+| AK-47, service rifle | suppressor, homemade one | red dot, scope | foregrip, bipod | extended |
+| hunting rifle | suppressor | (has its scope) | bipod | |
+| Mosin | suppressor | scope | bipod | |
+| Garand | | red dot | bipod | |
+| shotgun | | red dot | | |
+| crossbow | | red dot, scope | | |
+
+| Part | What it does |
+|---|---|
+| suppressor | a shot is heard 0.35 times as far (rifles 0.5); no flash; a duller sound |
+| homemade suppressor | 0.6 times as far; no flash; strays by 0.004 more. Made at a bench from 2 scrap and 1 tape |
+| red dot sight | the dot instead of the irons down the sights; sways 0.8 times as much, over the shoulder as well |
+| rifle scope | the hunting rifle's view, wheel and distances |
+| foregrip | climbs 0.7 times as much, bloom grows 0.7 times as fast, sways 0.9 times as much |
+| bipod | lying down: sways 0.35 times as much and climbs 0.4 times as much; else nothing |
+| extended magazine | half as many rounds again; a reload takes 1.15 times as long |
+
+- **Rules.** `Fitted` holds what is on each kind of gun. A part goes on when the gun is in the hands and has such a place; what was there comes off into the bag. A part comes off into the bag, and stays on if there is no room for it. With
+  the extended magazine come the rounds that the short one does not hold: no room for them, and it stays on.
+- **The last gun of a kind leaves the bag** (dropped, put in a cupboard): its parts go into the bag, those without room to the ground at the player's feet. Nothing is ever made or lost.
+- **In the window:** under the gun in the hands is a row of its four places with their names. A part is dragged there or used (as food is eaten); one that is dragged off, or clicked, comes off. A part that does not go on the gun in the hands says so.
+- **It is seen** on the gun, in the hands and down the sights. The screen's count of rounds and "takes" lines follow the magazine.
+- Everything asks `tuned(weapon)` for the numbers and nobody asks for a part by name, except what draws it.
+
+## Pieces
+
+| Piece | Where |
+|---|---|
+| Lying down, swaying, the keys | `character.rs`, `motion.rs`, `survive.rs`, `survive_steady.rs`, `survive_sights.rs`, `survive_fight.rs` (what one cannot do lying), `padkeys.rs`; rules: `senses.rs`, `ballistics.rs`, `mode.rs` |
+| The weapons | `weapon.rs`, `ballistics.rs`, `breaking.rs`, `loot.rs`; `survive_held.rs` (their shapes, how they are held and loaded), `survive_sights.rs`, `survive_sounds.rs`, `survive_loot.rs`, `strikes.rs`, `invpics.rs` |
+| What is fitted | `survival/src/fit.rs`, `worldlib/src/survive_fit.rs` (what happens to it in the game), `invwin.rs`, `invdraw.rs`, `craft.rs` |
+
+Items 60 to 79 and weapons 13 to 21 have their ids, sizes, stacks and places on the body in `world/gamerules` (`things.rt`), proved.
+
+## Not there
+
+Lying down and fitted parts in a shared world; parts that wear out; a gun found with parts on it; a bow; a sights' distance on the pad.

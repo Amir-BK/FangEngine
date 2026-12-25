@@ -25,7 +25,7 @@ use worldlib::survive_held::{self, Holding, StanceBlend, PALM};
 const DT: f32 = 1.0 / 60.0;
 const W: i32 = 1600;
 const H: i32 = 1000;
-const NAMES: [&str; weapon::COUNT] = ["fists", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "mosin", "garand", "winchester", "smg", "nail_bat", "spear"];
+const NAMES: [&str; weapon::COUNT] = ["fists", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "mosin", "garand", "winchester", "smg", "nail_bat", "spear", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer"];
 
 const CHEST: usize = 3;
 const NECK: usize = 4;

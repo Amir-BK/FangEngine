@@ -631,6 +631,9 @@ pub fn does(what: ItemId) -> String {
     if d.kind == Kind::Material {
         return "Crafting material".to_string();
     }
+    if d.kind == Kind::Part {
+        return "Fitted to a gun".to_string();
+    }
     if d.kind == Kind::Gear {
         let place = bag::slot(what);
         let kind = if place == BACK { "Backpack" } else if place == HEAD { "Headwear" } else if place == VEST { "Vest" } else { "Clothing" };

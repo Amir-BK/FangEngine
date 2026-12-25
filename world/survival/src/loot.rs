@@ -318,16 +318,21 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
 // How much of an item lies together in one pile of what a body or a container gives. (Not the stacks of an inventory, gamerules_rs::things:
 // what is taken up is divided by those.)
 fn pile(what: item::ItemId) -> u16 {
+    let kind = item::def(what).kind;
+    if kind == item::Kind::Weapon || kind == item::Kind::Part {
+        return 1;
+    }
     match what {
         item::MRE => 5,
         item::BANDAGE => 30,
         item::MEDKIT => 2,
-        item::BAT | item::KNIFE | item::HATCHET | item::PISTOL | item::SHOTGUN | item::RIFLE | item::MOSIN | item::GARAND | item::WINCHESTER | item::SMG => 1,
         item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE => 1,
         item::JACKET | item::HOODIE | item::VEST | item::CARGO_PANTS | item::TEE | item::JEANS => 1,
         item::FIRE_BOTTLE => 6,
         item::AMMO_9 => 60,
-        item::SHELLS => 24,
+        item::AMMO_762 | item::AMMO_556 => 40,
+        item::SHELLS | item::AMMO_44 => 24,
+        item::BOLTS => 6,
         item::AMMO_308 => 20,
         item::BREAD | item::CHEESE | item::PEAR | item::JAM | item::BERRIES | item::MUSHROOMS => 6,
         item::NAILS => 50,

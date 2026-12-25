@@ -9,15 +9,18 @@ from Rattle.gamerules.types use pack-Entry as Entry
 abbrev pub size_of : ℕ → ℕ × ℕ
 size_of i =
   cond (eqb i 0 || eqb i 1 || eqb i 3 || eqb i 7) (2, 2)
-    (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8 || eqb i 53) (1, 2)
+    (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8 || eqb i 53 || eqb i 79) (1, 2)
     (cond (eqb i 9 || eqb i 10) (2, 3)
     (cond (eqb i 11) (1, 3)
     (cond (eqb i 13) (3, 3)
-    (cond (eqb i 14 || eqb i 56 || eqb i 57) (1, 5)
+    (cond (eqb i 14 || eqb i 56 || eqb i 57 || eqb i 65 || eqb i 67) (1, 5)
+    (cond (eqb i 66 || eqb i 68) (2, 6)
     (cond (eqb i 15) (1, 2)
     (cond (eqb i 16) (2, 4)
-    (cond (eqb i 17) (3, 2)
-    (cond (eqb i 18 || eqb i 30) (7, 2)
+    (cond (eqb i 17 || eqb i 62) (3, 2)
+    (cond (eqb i 63) (4, 2)
+    (cond (eqb i 18 || eqb i 30 || eqb i 60 || eqb i 61) (7, 2)
+    (cond (eqb i 64) (6, 3)
     (cond (eqb i 19 || eqb i 29) (8, 2)
     (cond (eqb i 28) (9, 2)
     (cond (eqb i 52) (5, 3)
@@ -25,6 +28,7 @@ size_of i =
     (cond (eqb i 26 || eqb i 27) (2, 2)
     (cond (eqb i 31 || eqb i 34) (2, 2)
     (cond (eqb i 32 || eqb i 58 || eqb i 59) (2, 1)
+    (cond (eqb i 73 || eqb i 74 || eqb i 76 || eqb i 78) (2, 1)
     (cond (eqb i 41) (4, 4)
     (cond (eqb i 42) (5, 5)
     (cond (eqb i 43 || eqb i 44) (6, 6)
@@ -36,7 +40,7 @@ size_of i =
     (cond (eqb i 51) (3, 3)
     (cond (eqb i 54) (2, 2)
     (cond (eqb i 55) (3, 2)
-    (1, 1))))))))))))))))))))))))))))
+    (1, 1))))))))))))))))))))))))))))))))
 
 abbrev pub slot_of : ℕ → ℕ
 slot_of i =
@@ -45,8 +49,8 @@ slot_of i =
     (cond (eqb i 50) 3
     (cond (eqb i 51 || eqb i 55) 4
     (cond (eqb i 41 || eqb i 42 || eqb i 43 || eqb i 44) 5
-    (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30) 6
-    (cond (eqb i 14 || eqb i 16 || eqb i 56 || eqb i 57) 7
+    (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30 || eqb i 60 || eqb i 61 || eqb i 64) 6
+    (cond (eqb i 14 || eqb i 16 || eqb i 56 || eqb i 57 || eqb i 65 || eqb i 66 || eqb i 67 || eqb i 68) 7
     0))))))
 
 abbrev pub grid_size : ℕ → ℕ × ℕ
@@ -205,14 +209,15 @@ abbrev pub stack_size : ℕ → ℕ
 stack_size i =
   cond (eqb i 12) 4
     (cond (eqb i 20) 60
-    (cond (eqb i 21) 24
+    (cond (eqb i 21 || eqb i 71) 24
+    (cond (eqb i 69 || eqb i 70) 40
     (cond (eqb i 22) 20
     (cond (eqb i 24) 50
     (cond (eqb i 23) 5
     (cond (eqb i 25 || eqb i 26 || eqb i 27) 10
-    (cond (eqb i 35 || eqb i 36) 6
+    (cond (eqb i 35 || eqb i 36 || eqb i 72) 6
     (cond (eqb i 37 || eqb i 38 || eqb i 39 || eqb i 40) 4
-    1))))))))
+    1)))))))))
 
 -- No cell of a place takes such a thing, as it is or turned.
 abbrev pub NoFree : List Entry → ℕ → ℕ → Type 0

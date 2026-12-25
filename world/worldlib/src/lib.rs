@@ -105,6 +105,7 @@ pub mod survive;
 mod survive_bag;
 pub mod survive_doors;
 pub mod survive_fight;
+pub mod survive_fit;
 pub mod survive_foes;
 pub mod survive_held;
 pub mod shelves; // what lies in the houses, for one and for many
