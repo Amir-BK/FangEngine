@@ -889,11 +889,26 @@ impl Window {
             }
         }
         if clicked {
+            // The second click on a garment that the first one opened: the ground's things have moved down under the pointer to make
+            // room, so it is known by where the pointer is.
+            let again = self.since_click <= DOUBLE_CLICK && (self.px - self.press.0).abs() + (self.py - self.press.1).abs() <= l.cell / 3;
+            let opened_by_it = match (self.clicked_at, view.opened) {
+                (Some(Spot::Near(id)), Some(o)) if again && o.id == id => Some(id),
+                _ => None,
+            };
             self.by_mouse = true;
             self.carry = None;
             self.press = (self.px, self.py);
             self.moved = false;
-            match l.spot_at(self.px, self.py, false) {
+            let spot = match opened_by_it {
+                Some(id) => {
+                    out.push(Action::PickUp(id));
+                    self.clicked_at = None;
+                    None
+                }
+                None => l.spot_at(self.px, self.py, false),
+            };
+            match spot {
                 Some(Spot::All) => {
                     self.mark = Spot::All;
                     out.push(Action::TakeAll);

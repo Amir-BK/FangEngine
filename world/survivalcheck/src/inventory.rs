@@ -497,6 +497,24 @@ fn window(c: &mut Check) {
     pad(&mut g, &mut win, PAD_RB);
     c.line(turned && stepped && count(&g, item::NAILS) == 0, "window: the pad's cross moves the mark, LB turns and RB drops");
 
+    // a garment on the ground: a click opens it, a double click takes it, though the first of the two moves it down the column
+    let mut g = game(Bag::empty());
+    let jacket = lay(&mut g, item::JACKET, 1);
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    let shut = survival(&g).loot.opened.is_none();
+    point(&mut g, &mut win, Spot::Near(jacket), 0);
+    point(&mut g, &mut win, Spot::Near(jacket), BUTTON_LEFT);
+    drive(&mut g, &mut win, &input(0, 0));
+    drive(&mut g, &mut win, &input(0, 0));
+    let opened = survival(&g).loot.opened == Some(jacket);
+    let mut i = input(0, 0);
+    i.buttons = BUTTON_LEFT;
+    drive(&mut g, &mut win, &i);
+    drive(&mut g, &mut win, &input(0, 0));
+    drive(&mut g, &mut win, &input(0, 0));
+    c.line(shut && opened && on_ground(survival(&g), jacket) == 0 && count(&g, item::JACKET) == 1, "window: a click on a garment on the ground opens it, a double click takes it");
+
     // Ctrl on the way: half a stack
     let mut g = game(Bag::new());
     give(&mut g, item::NAILS, 30);
