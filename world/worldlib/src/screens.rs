@@ -3,6 +3,7 @@
 // or in them. A chunk keeps their broad triangles from its mesh as it is built: what is not drawn any more is not in the way either.
 
 use fang::batch::Batch;
+use worldgen::civic::FUEL;
 
 use crate::housewalk::to_local;
 use crate::town::HouseSpec;
@@ -12,6 +13,7 @@ const BROAD: f64 = 7.0; // game units: posts and rails are narrower, and one see
 const NARROW: f64 = 2.5; // not when they are
 const CLOSE: f64 = 30.0; // so near before the camera
 const LOW: f64 = 34.0; // above a house's floor: steps and kerbs are below every camera
+const PUMPS: f64 = 70.0; // at a petrol station: its pumps are things that stand there, and stop the camera only as such
 const OUT: f64 = 3.0; // of a house's walls
 const ASIDE: f64 = 8.0; // beside the line, at the camera's end: half of the near plane and a little
 const ABOVE: f64 = 5.0;
@@ -58,7 +60,8 @@ pub fn collect(b: &Batch, from: usize, ox: f64, oy: f64, house: Option<&HouseSpe
                 let (a, f) = to_local(s, q[n][0], q[n][1]);
                 within = within && (a - s.shift).abs() < s.w * 0.5 + OUT && f < s.front_b + OUT && f > s.front_b - s.d - OUT;
             }
-            if within || q[0][2].max(q[1][2]).max(q[2][2]) < s.base + LOW {
+            let low = if s.civic == FUEL { PUMPS } else { LOW };
+            if within || q[0][2].max(q[1][2]).max(q[2][2]) < s.base + low {
                 continue;
             }
         }

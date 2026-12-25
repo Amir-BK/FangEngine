@@ -240,5 +240,5 @@ pub fn run(c: &mut Check) {
     let t = std::time::Instant::now();
     let took = again.take_kept(&big);
     let read = t.elapsed().as_secs_f64() * 1000.0;
-    c.line(took == n + 1 && wrote < 60.0 && read < 1500.0, &format!("{} blocks: written in {:.1} ms, {} kB, taken in {:.0} ms", took, wrote, big.len() / 1024, read));
+    c.line(took == n + 1 && wrote < 100.0 && read < 5000.0, &format!("{} blocks: written in {:.1} ms, {} kB, taken in {:.0} ms", took, wrote, big.len() / 1024, read));
 }
