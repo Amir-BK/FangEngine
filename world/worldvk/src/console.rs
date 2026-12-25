@@ -29,6 +29,7 @@ const HELP: [&str; 13] = [
     "tp airfield    nearest field    heli / plane    beside that one there",
     "tp car         beside the nearest parked car    tp boat: the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
+    "bike           a bicycle beside you    jump 600: skydiving, from so many metres up (space opens)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows    tp marker NAME: a marker of the map",
     "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
@@ -36,8 +37,7 @@ const HELP: [&str; 13] = [
     "time 21:30     the time of day (with the richer look)",
     "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
     "onslaught      the zombie horde begins (as O does)",
-    "settings       open the settings menu (or press Esc)",
-    "help edit      changing the world; edit (F2): aim and click",
+    "settings       the settings menu (or Esc)    help edit: changing the world; edit (F2): aim and click",
 ];
 
 const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambulance";
@@ -56,8 +56,8 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
             }
         }
     }
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}{}back or X Y   heli  plane  towns  markers  where  map", own, if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
-    out.push(format!("DRIVE  car {} (and a paint, 0 to 7)", CARS));
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}{}back or X Y   heli  plane  jump 600  towns  markers  where  map", own, if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
+    out.push(format!("DRIVE  car {} (paint 0 to 7){}", CARS, if game.bikes.is_some() { "   bike" } else { "" }));
     if look {
         out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
     } else if game.survival.is_some() {
@@ -285,6 +285,24 @@ impl Console {
             "tp" => return self.travel(arg, arg2, game),
             "markers" => self.list_markers(game),
             "car" => return self.spawn_car(arg, arg2, game),
+            "bike" => {
+                if game.bikes.is_none() {
+                    self.say("there are no bicycles (FANG_CARS=1)");
+                } else if !game.spawn_bike() {
+                    self.say("no room for a bicycle here");
+                } else {
+                    return true;
+                }
+                return false;
+            }
+            "jump" => {
+                let high = arg.parse::<f64>().unwrap_or(600.0);
+                if game.jump_from(high) {
+                    self.say(&format!("out at {} m", high));
+                } else {
+                    self.say("not from here (get out first; 10 m or more)");
+                }
+            }
             "onslaught" => {
                 if game.survival.is_some() {
                     self.say("not in survival (zombies N brings some)");

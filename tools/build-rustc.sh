@@ -7,7 +7,7 @@ set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
 . tools/crates.sh
-EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck reliefcheck carcheck housecheck walkcheck manycheck furnishcheck survivalcheck editcheck civiccheck weathercheck rivercheck"}
+EXAMPLES=${EXAMPLES:-"asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck reliefcheck carcheck bikecheck housecheck walkcheck manycheck furnishcheck survivalcheck editcheck civiccheck weathercheck rivercheck"}
 # -D warnings: the code must build with no warnings (dead code is allowed in the libraries, whose API is wider than any one example)
 rustc --edition 2021 -O -A dead_code -D warnings --crate-type rlib --crate-name fang -o build/libfang.rlib fang/src/lib.rs
 # the world's libraries, only if a program asked for uses them (a blank EXAMPLES asks for the libraries themselves)

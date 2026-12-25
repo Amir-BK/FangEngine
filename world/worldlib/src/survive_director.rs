@@ -138,7 +138,7 @@ impl Survival {
         self.horde_falls(world);
         self.brute_falls();
         self.opening(s, world);
-        if !(self.player.on_foot || driving) {
+        if !(self.player.on_foot || driving || self.ride.is_some()) {
             return;
         }
         if self.director.coming > 0 {

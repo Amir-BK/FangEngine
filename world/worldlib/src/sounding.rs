@@ -9,6 +9,7 @@ use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
+use crate::bikemodel;
 use crate::boatmodel::{FERRY, MOTOR};
 use crate::cars::heavy;
 use crate::flight::GU;
@@ -38,6 +39,11 @@ const BOAT: u32 = 7;
 const OTHERS: u32 = 100;
 const WATER: u32 = 0x2000_0000; // and the number of the river's piece
 const RADIO: u32 = 11; // the radio tower's signal (weather_sounds.rs has 7 to 10)
+const LONE: u32 = 12;  // the other aircraft, flying on with nobody in it
+const CLOTH: u32 = 13; // the parachute over one's head
+const BIKE: u32 = 14;  // the bicycle ridden, and its tyres
+const BIKE_TYRES: u32 = 15;
+const BIKE_NEAR: f32 = 5.0; // (its camera is 6 m off)
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -75,6 +81,7 @@ fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, spee
     Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
 }
 
+const CRANK_METRES: f32 = 5.55; // the road one turn of a bicycle's cranks takes it (bikes.rs: wheels of 0.68 m, 2.6 turns)
 const RIVERS: usize = 3; // the loudest pieces of the rivers about are heard,
 const RIVER_FAR: f64 = 260.0; // within so many metres
 
@@ -183,6 +190,21 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         }
     }
 
+    // the bicycle ridden: the freewheel or the chain, and thin tyres
+    if let Some(b) = &game.bikes {
+        if let (Some(s), Some(r)) = (b.shown(), b.ridden) {
+            let speed = (s.speed / GU) as f32;
+            let a = s.angle as f32;
+            ear = Vec3::new(fang::math::cos(a) * speed, 0.0, fang::math::sin(a) * speed);
+            rush = speed.abs();
+            let at = from_camera(s.x, s.y, s.z + 15.0);
+            let pedal = if s.pedals { speed.abs() / CRANK_METRES } else { 0.0 };
+            let kind = if r.kind == bikemodel::RUSTY { "rusty" } else { "ride" };
+            out.push(Emitter { key: BIKE, patch: "bicycle", preset: kind, at: at, motion: Vec3::ZERO, near: BIKE_NEAR, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
+            out.push(tyres(BIKE_TYRES, "bicycle", at, Vec3::ZERO, BIKE_NEAR, speed.abs(), 0.0, ground(&game.world, s.x, s.y)));
+        }
+    }
+
     if let Some(f) = &game.flight {
         let p = &f.plane;
         if f.aboard {
@@ -194,6 +216,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             if f.cam_kind == CameraKind::Cockpit {
                 passes = CABIN;
             }
+        }
+        // what was jumped out of is heard until it is down, also when the other one has been boarded since
+        let other = &f.other;
+        if f.placed && f.is_adrift(other.rotor) && !other.plane.crashed() {
+            let q = &other.plane;
+            let at = from_camera((other.origin.0 + q.pos.x as f64) * GU, (other.origin.1 + q.pos.z as f64) * GU, (q.pos.y as f64) * GU);
+            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9, passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
         }
         if f.placed && !f.settled && !p.crashed() {
             let q = f.pos_game();
@@ -208,6 +237,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
                 out.push(e);
             }
         }
+    }
+
+    // out in the air: the wind in the ears by the speed through it, much less under a canopy, and the canopy's cloth
+    if let Some((rushing, flap, speed, moving)) = game.air_sound() {
+        ear = moving;
+        rush = rushing;
+        out.push(Emitter { key: CLOTH, patch: "flutter", preset: "canopy", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.8, passes: OPEN, side: Some(0.0), once: None, inputs: vec![("flap", flap), ("speed", speed)] });
     }
 
     if let Some(t) = &game.traffic {
@@ -241,8 +277,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     // the air: more wind higher up, leaves only near the ground and not in a desert
     let over = ((cam.2 - game.world.footing(cam.0, cam.1).max(game.world.water(cam.0, cam.1))) / GU).max(0.0) as f32;
     let dry = biome_at(&game.world.seed, cam.0, cam.1) == DESERT;
-    let breeze = 0.22 + 0.45 * unit(over / 300.0);
-    let leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
+    let mut breeze = 0.22 + 0.45 * unit(over / 300.0);
+    let mut leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
+    if game.dive.is_some() {
+        // one goes with the air: what is heard is the rush through it
+        breeze *= 0.3;
+        leaves = 0.0;
+    }
     let indoors = game.char_mode && !game.aboard() && !game.driving() && !game.boating() && game.world.indoors(game.ch.x, game.ch.y, game.ch.z);
     let shelter = if indoors { 1.0 } else if passes < OPEN { 0.75 } else { 0.0 };
     for i in 0..2 {

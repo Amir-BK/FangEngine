@@ -1702,6 +1702,18 @@ impl Survival {
             self.loud(far);
             self.foes.step_t = senses::STEP_EVERY;
         }
+        // a bicycle is heard a fifth as far as steps at cruising speed, as far as steps when pedalled hard
+        if let Some(r) = self.ride {
+            if r.speed > 1.0 && !self.dead && self.foes.step_t <= 0.0 {
+                let steps = senses::footstep_radius(false, false);
+                self.loud(if r.hard { steps } else { steps * 0.2 });
+                self.foes.step_t = senses::STEP_EVERY;
+            }
+        }
+        // and its bell as far as a shout: as far as the cry of a zombie that has noticed somebody
+        if self.bell && !self.dead {
+            self.loud(senses::NOISE_CRY);
+        }
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s);
@@ -1710,7 +1722,7 @@ impl Survival {
             self.foes.noise(p.x, p.y, p.z, p.loud);
             self.foes.step_t = senses::STEP_EVERY;
         }
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
+        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot || self.ride.is_some() { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {

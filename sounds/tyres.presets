@@ -14,3 +14,14 @@ pitch 0.7
 weight 1.3
 axles 8
 squeal 0.15
+
+preset bicycle
+label A bicycle: two thin light tyres
+full 10
+pitch 1.5
+weight 0.3
+hiss 0.8
+rumble 0.3
+seams 0
+squeal 0
+level 0.35
