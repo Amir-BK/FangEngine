@@ -6,7 +6,9 @@
 //   netwalk URL WORD KEPT [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure.
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
+//   netwalk come URL WORD KEPT, carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 
+mod ladder;
 mod loot;
 
 use std::cmp::Reverse;
@@ -89,6 +91,7 @@ enum Task {
     Stand,
     Wander,
     Follow,
+    Keep, // what is pressed stays pressed
     // cheats: three inputs for every one, and inputs of nonsense
     Hurry,
     Babble,
@@ -189,6 +192,7 @@ impl Client {
     fn think(&mut self, dice: &mut Dice, world: &World) {
         match self.task {
             Task::Stand => self.press = netplay::still(self.press.yaw, 16384),
+            Task::Keep => {}
             Task::Wander | Task::Babble => {
                 if self.left == 0 {
                     self.left = 10 + dice.below(90);
@@ -795,6 +799,15 @@ fn main() {
     let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "come" {
+        return ladder::come(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "carry" {
+        return ladder::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "climb" {
+        return ladder::climb(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
     }
     let (url, word) = (args[1].clone(), args[2].clone());
     let mut s = Stage3::new(world, number(4, 100.0), number(5, 40.0));
