@@ -194,6 +194,10 @@ pub const RAWINPUT_LASTY_OFFSET: usize = 40;
 unsafe extern "system" {
     pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
     pub fn LoadLibraryW(name: *const u16) -> HINSTANCE;
+    // how busy the machine is (load.rs); a FILETIME is a u64 here
+    pub fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+    pub fn GetCurrentProcess() -> usize;
+    pub fn GetProcessTimes(process: usize, made: *mut u64, gone: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     pub fn GetProcAddress(module: HINSTANCE, name: *const u8) -> usize;
     // fibers (a fiber is a usize here, as the handles are)
     pub fn IsThreadAFiber() -> i32;

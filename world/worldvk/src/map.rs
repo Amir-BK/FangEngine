@@ -1,12 +1,16 @@
 // map - the map on M (also the console's `map`), with the richer look. What is on it comes from
 // worldlib's worldmap.rs; here are its keys and its drawing.
 //
-// The world goes on while it is open, and one can walk, drive and fly with it. The mouse is the map's: the wheel and - / + zoom, the left
-// button drags; no click, wheel or zoom key reaches the game (`for_game`). In survival the bag and the map take turns (in the bag M
+// The world goes on while it is open, and one can walk, drive and fly with it. The mouse is the map's: it moves the map's own pointer, the wheel
+// and - / + zoom, the left button drags; the right one sets a marker (worldlib's markers.rs) or takes the one it points at away, a left click on
+// a marker names it, and while a name is typed the keys are the name's. No motion, click, wheel or zoom key reaches the game (`for_game`). In survival the bag and the map take turns (in the bag M
 // moves a stack), and the dead have none. Escape closes it (main.rs).
 //
 // Two things a player may one day have to find: the map (Survival::map: without it M does nothing) and a GPS (Survival::gps: the arrow, the
 // nearest town, and the map following the player). Without a GPS the map stays where it was dragged to, at first round where the world starts.
+//
+// The pointer is moved by the frame's input alone, so a tape has it. A mouse that is not captured moves the system's own pointer: then main.rs makes
+// the input bring this one there (`toward`), and only the system's is seen.
 //
 // FANG_SURVHUD_LOG=1 writes what it shows to stderr when that changes (tools/check-map.sh).
 
@@ -14,14 +18,21 @@ use fang::color::Color;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_LESS, KEY_M, KEY_MORE};
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
+use fangvk::typing;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
 use worldlib::game::{Game, SEEDS};
+use worldlib::markers::{world_of, LONGEST};
 use worldlib::worldmap::{Baker, Sheet, Strip, GRID, METRE, COAST, ROAD_GRAVEL, ROAD_MAJOR, ROAD_RUNWAY, ROAD_STREET, ROAD_TRACK, FENCE, ZOOMS};
+
+use crate::online::beside;
 
 const FIRST_ZOOM: usize = 1;
 const HAMLETS_TO: usize = 2; // the widest zoom with the hamlets' names ...
 const VILLAGES_TO: usize = 3; // ... and with the villages', and with the hamlets' marks
+const PIN: f64 = 14.0; // the width of a marker's pin in a frame of 720 lines
 const KEEP: usize = 25000; // vertices of the overlay the names leave to what is drawn after them (one name is some 800)
+
+const CLICK: i32 = 5; // pixels the mouse may move in a click on a marker
 
 const BACK: Color = Color { r: 16, g: 20, b: 18 };
 const BORDER: Color = Color { r: 170, g: 176, b: 168 };
@@ -37,9 +48,35 @@ const STREET: Color = Color { r: 226, g: 222, b: 208 };
 const RUNWAY: Color = Color { r: 72, g: 76, b: 84 };
 const HOUSE: Color = Color { r: 92, g: 62, b: 52 };
 const TOWN_NAME: Color = Color { r: 245, g: 220, b: 130 };
+const MARK: Color = Color { r: 90, g: 200, b: 255 };
 const PLAYER: Color = Color { r: 235, g: 64, b: 56 };
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const GREY: Color = Color { r: 205, g: 210, b: 205 };
+
+// The markers are kept in a file beside the settings', if those are kept.
+const FILE: &str = "fang-markers.txt";
+
+pub fn load_markers(game: &mut Game, settings: Option<&str>) {
+    if let Some(s) = settings {
+        if let Ok(text) = std::fs::read_to_string(beside(s, FILE)) {
+            game.markers.read(&text);
+        }
+    }
+}
+
+// Once a frame: writes them when one was set, named or taken away.
+pub fn save_markers(game: &mut Game, settings: Option<&str>) {
+    if !game.markers.changed {
+        return;
+    }
+    game.markers.changed = false;
+    if let Some(s) = settings {
+        let path = beside(s, FILE);
+        if let Err(e) = std::fs::write(&path, format!("# FangEngine: the map's markers. Seed, island, x, y, name\n{}", game.markers.text())) {
+            eprintln!("worldvk: cannot write {}: {}", path, e);
+        }
+    }
+}
 
 pub struct MapView {
     pub open: bool,
@@ -50,22 +87,97 @@ pub struct MapView {
     placed: bool,   // x and y say something
     dragged: bool,  // it was moved by hand: it follows the player again when it is opened anew
     gps: bool,
+    at: (f64, f64),       // the pointer, pixels from the middle of the map
+    pub system: bool,     // the system's pointer is there already: none is drawn
+    held: bool,           // the left button went down on the map and still is
+    press: Option<usize>, // on this marker, and the mouse has not moved since: a click if it is let go now
+    moved: i32,           // pixels since it went down
+    naming: Option<(usize, String)>, // the marker whose name is being typed, and what there is of it
     baker: Baker,
     pub size: (i32, i32), // of the frame, pixels
     full: bool, // the last drawing left the overlay no room for the rest of the screen
     prev_keys: u64,
+    prev_buttons: u8,
     log: bool,
     logged: String,
 }
 
 impl MapView {
     pub fn new() -> MapView {
-        MapView { open: false, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+        MapView { open: false, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, at: (0.0, 0.0), system: false, held: false, press: None, moved: 0, naming: None, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, prev_buttons: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
     }
 
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.dragged = false;
+        self.at = (0.0, 0.0);
+        self.held = false;
+        self.press = None;
+        self.naming = None;
+    }
+
+    // A marker's name is being typed: the keys are not the game's.
+    pub fn naming(&self) -> bool {
+        self.open && self.naming.is_some()
+    }
+
+    // Escape: the name stays what it was.
+    pub fn stop_naming(&mut self) {
+        self.naming = None;
+    }
+
+    // What was typed while a name is.
+    pub fn typed(&mut self, text: &str, game: &mut Game) {
+        for c in text.chars() {
+            if c == typing::ENTER {
+                self.name_it(game);
+            } else if let Some(n) = self.naming.as_mut() {
+                if c == typing::BACKSPACE {
+                    n.1.pop();
+                } else if (c.is_ascii_graphic() || c == ' ') && c != typing::CONSOLE && n.1.len() < LONGEST && !(c == ' ' && n.1.is_empty()) {
+                    n.1.push(c);
+                }
+            }
+        }
+    }
+
+    fn name_it(&mut self, game: &mut Game) {
+        if let Some((i, name)) = self.naming.take() {
+            game.markers.rename(i, &name);
+            self.tell(game, "named", i);
+        }
+    }
+
+    fn tell(&self, game: &Game, what: &str, i: usize) {
+        if self.log && i < game.markers.list.len() {
+            let m = &game.markers.list[i];
+            eprintln!("survhud: marker {} {} at {} {}", what, m.name, m.x as i64, m.y as i64);
+        }
+    }
+
+    // The motion that brings the pointer to the pixel (x, y) of the frame.
+    pub fn toward(&self, x: i32, y: i32, game: &Game) -> (i32, i32) {
+        let (x0, y0, side) = square(self.size.0, self.size.1, game);
+        let half = side / 2;
+        let to = ((x - x0 - half).max(-half).min(half), (y - y0 - half).max(-half).min(half));
+        (to.0 - self.at.0 as i32, to.1 - self.at.1 as i32)
+    }
+
+    // The marker under the pointer, the nearest if there are several. `per`: pixels a game unit.
+    fn under(&self, game: &Game, per: f64) -> Option<usize> {
+        let u = unit_of(self.size.1) as f64;
+        let mut best = 1.0e18;
+        let mut found: Option<usize> = None;
+        for i in game.markers.here(&world_of(&game.world)) {
+            let m = &game.markers.list[i];
+            let dx = (m.x - self.x) * per - self.at.0;
+            let dy = (m.y - self.y) * per - PIN * 0.6 * u - self.at.1; // the middle of the pin, which stands on its place
+            if dx.abs() <= 0.5 * PIN * u && dy.abs() <= 0.75 * PIN * u && dx * dx + dy * dy < best {
+                best = dx * dx + dy * dy;
+                found = Some(i);
+            }
+        }
+        found
     }
 
     // What the game may see of this frame's input.
@@ -73,35 +185,40 @@ impl MapView {
         if !self.open {
             return *input;
         }
-        let still = input.buttons & BUTTON_LEFT != 0; // the mouse drags the map, not the camera
         Input {
-            keys: input.keys & !(KEY_LESS | KEY_MORE),
+            keys: if self.naming.is_some() { 0 } else { input.keys & !(KEY_LESS | KEY_MORE) },
             dt: input.dt,
             buttons: input.buttons & !(BUTTON_LEFT | BUTTON_RIGHT),
-            dx: if still { 0 } else { input.dx },
-            dy: if still { 0 } else { input.dy },
+            dx: 0, // the mouse moves the pointer, not the camera
+            dy: 0,
             wheel: 0,
         }
     }
 
     // Once a frame, after the game's update, with the whole input.
     pub fn update(&mut self, input: &Input, game: &mut Game) {
-        let pressed = input.keys & !self.prev_keys;
+        let pressed = if self.naming() { 0 } else { input.keys & !self.prev_keys };
         self.prev_keys = input.keys;
+        let clicked = input.buttons & !self.prev_buttons;
+        self.prev_buttons = input.buttons;
         let mut may = self.can_draw;
         self.gps = true;
         if let Some(s) = &game.survival {
             may = may && s.map && !s.dead && !s.ui_open();
             self.gps = s.gps;
         }
+        if let Some(l) = &game.led {
+            may = may && !l.bag_open; // (M carries a stack there)
+        }
         if may && pressed & KEY_M != 0 {
             self.toggle();
         }
         if !may {
             self.open = false;
+            self.naming = None;
         }
         if self.open {
-            self.move_view(input, pressed, game);
+            self.move_view(input, pressed, clicked, game);
             self.baker.step(&mut game.world, self.x, self.y, self.zoom);
         }
         if self.log {
@@ -113,7 +230,18 @@ impl MapView {
         }
     }
 
-    fn move_view(&mut self, input: &Input, pressed: u64, game: &Game) {
+    fn move_view(&mut self, input: &Input, pressed: u64, clicked: u8, game: &mut Game) {
+        if !self.placed {
+            let p = game.start_place();
+            self.x = p.0;
+            self.y = p.1;
+            self.placed = true;
+        }
+        let side = side_of(self.size.0, self.size.1, game).max(1);
+        let half = (side / 2) as f64;
+        self.at.0 = (self.at.0 + (input.dx as f64)).max(-half).min(half);
+        self.at.1 = (self.at.1 + (input.dy as f64)).max(-half).min(half);
+        let unit = 2.0 * ZOOMS[self.zoom] * METRE / (side as f64); // game units a pixel
         let closer = pressed & KEY_MORE != 0 || input.wheel > 0;
         let wider = pressed & KEY_LESS != 0 || input.wheel < 0;
         if closer && self.zoom > 0 {
@@ -121,22 +249,57 @@ impl MapView {
         } else if wider && self.zoom + 1 < ZOOMS.len() {
             self.zoom += 1;
         }
-        if !self.placed {
-            let p = game.start_place();
-            self.x = p.0;
-            self.y = p.1;
-            self.placed = true;
+        let was = unit;
+        let unit = 2.0 * ZOOMS[self.zoom] * METRE / (side as f64);
+        if self.dragged || !self.gps {
+            // what the pointer is on stays under it; while the map follows the player they stay in the middle
+            self.x += self.at.0 * (was - unit);
+            self.y += self.at.1 * (was - unit);
         }
-        if input.buttons & BUTTON_LEFT != 0 && (input.dx != 0 || input.dy != 0) {
-            let unit = 2.0 * ZOOMS[self.zoom] * METRE / (side_of(self.size.0, self.size.1, game).max(1) as f64); // game units a pixel
-            self.x -= (input.dx as f64) * unit;
-            self.y -= (input.dy as f64) * unit;
-            self.dragged = true;
+        if clicked & (BUTTON_LEFT | BUTTON_RIGHT) != 0 {
+            self.name_it(game); // a click anywhere ends a name as Enter does
+        }
+        if clicked & BUTTON_LEFT != 0 {
+            self.held = true;
+            self.moved = 0;
+            self.press = self.under(game, 1.0 / unit);
+        }
+        if input.buttons & BUTTON_LEFT == 0 {
+            if let Some(i) = self.press.take() {
+                if self.held {
+                    self.naming = Some((i, String::new()));
+                }
+            }
+            self.held = false;
+        }
+        if self.held && (input.dx != 0 || input.dy != 0) {
+            self.moved = self.moved.saturating_add(input.dx.abs()).saturating_add(input.dy.abs());
+            if self.moved > CLICK {
+                self.press = None;
+            }
+            if self.press.is_none() {
+                self.x -= (input.dx as f64) * unit;
+                self.y -= (input.dy as f64) * unit;
+                self.dragged = true;
+            }
         }
         if self.gps && !self.dragged {
             let p = game.at();
             self.x = p.0;
             self.y = p.1;
+        }
+        if clicked & BUTTON_RIGHT != 0 && !self.held {
+            match self.under(game, 1.0 / unit) {
+                Some(i) => {
+                    self.tell(game, "gone", i);
+                    game.markers.remove(i);
+                }
+                None => {
+                    if game.markers.add(&world_of(&game.world), self.x + self.at.0 * unit, self.y + self.at.1 * unit) {
+                        self.tell(game, "set", game.markers.list.len() - 1);
+                    }
+                }
+            }
         }
     }
 
@@ -146,16 +309,15 @@ impl MapView {
         }
         let fw = gpu.width();
         let fh = gpu.height();
-        let u = ((fh as f32) / 720.0).max(0.7);
+        let u = unit_of(fh);
         let pad = (10.0 * u) as i32;
         let head = (24.0 * u) as i32;
-        let aboard = game.aboard() || game.driving() || game.boating();
-        let side = side_of(fw, fh, game);
+        let (x0, y0, side) = square(fw, fh, game);
         let text = ((1.35 * u) + 0.5).max(1.0) as i32;
         let wide = side + 2 * pad;
         let high = side + 2 * head + 2 * pad;
-        let ox = (fw - wide) / 2;
-        let oy = if aboard { pad } else { ((fh - high) / 2).max(0) };
+        let ox = x0 - pad;
+        let oy = y0 - pad - head;
         gpu.hud_panel(ox - 2, oy - 2, wide + 4, high + 4, BORDER, 0.85);
         gpu.hud_panel(ox, oy, wide, high, BACK, 0.96);
         let v = View { x0: ox + pad, y0: oy + pad + head, side: side, u: u, text: text, x: self.x, y: self.y, per: (side as f64) / (2.0 * ZOOMS[self.zoom] * METRE) };
@@ -194,7 +356,8 @@ impl MapView {
             gpu.hud_panel(v.x0 + side * i / 4, v.y0, 1, side, LINE, 0.18);
             gpu.hud_panel(v.x0, v.y0 + side * i / 4, side, 1, LINE, 0.18);
         }
-        self.names(gpu, &v, sheet);
+        let marks = self.marks(gpu, &v, game);
+        self.names(gpu, &v, sheet, marks);
         if let Some(b) = &game.boats {
             if let Some(at) = b.left_at {
                 boat_mark(gpu, &v, at);
@@ -215,17 +378,75 @@ impl MapView {
             let seed = format!("seed {}", SEEDS[game.world.seed_idx]);
             gpu.hud_label(v.x0 + side - gpu.hud_label_width(text, &seed), top, text, GREY, 1.0, &seed);
         }
-        let foot = if self.dragged && self.gps { "M close   wheel zoom   drag move   M M back to you" } else { "M close   wheel zoom   drag move" };
+        let back = self.dragged && self.gps;
+        let foot = if self.naming.is_some() {
+            "type a name   Enter keep   Esc leave it"
+        } else if self.under(game, v.per).is_some() && !self.held {
+            "left click name   right click remove"
+        } else if back && 71 * 6 * text > side {
+            "right click marker   M M back to you" // (beside a car's instruments)
+        } else if back {
+            "M close   wheel zoom   drag move   right click marker   M M back to you"
+        } else {
+            "M close   wheel zoom   drag move   right click marker"
+        };
         gpu.hud_label(v.x0, v.y0 + side + (head - 7 * text) / 2 + pad / 2, text, GREY, 0.9, foot);
+        let (px, py) = ((v.x0 + side / 2) as f32 + self.at.0 as f32, (v.y0 + side / 2) as f32 + self.at.1 as f32);
+        if self.held && self.press.is_none() {
+            drag_mark(gpu, px, py, u);
+        } else if !self.system {
+            pointer(gpu, px, py, u);
+        }
         self.full = gpu.hud_room() < KEEP / 2;
     }
 
-    // The towns' marks and names, the largest first: a name that would lie over another is left out.
-    fn names(&self, gpu: &mut Gpu, v: &View, sheet: &Sheet) {
+    // The markers of this world and their names; what the names take.
+    fn marks(&self, gpu: &mut Gpu, v: &View, game: &Game) -> Vec<[i32; 4]> {
+        let mut taken: Vec<[i32; 4]> = Vec::new();
+        for i in game.markers.here(&world_of(&game.world)) {
+            let m = &game.markers.list[i];
+            let (x, y) = (v.sx(m.x), v.sy(m.y));
+            let e = v.edges();
+            let z = PIN as f32 * v.u;
+            if x < e[0] + 0.5 * z || x > e[2] - 0.5 * z || y < e[1] + 1.3 * z || y > e[3] {
+                continue;
+            }
+            pin(gpu, x, y, z);
+            let mut name = m.name.clone();
+            let mut edited = false;
+            if let Some(n) = &self.naming {
+                if n.0 == i {
+                    edited = true;
+                    name = format!("{}_", n.1);
+                }
+            }
+            if !edited && gpu.hud_room() < KEEP {
+                continue;
+            }
+            let w = gpu.hud_label_width(v.text, &name);
+            let h = 7 * v.text;
+            let lx = (x as i32 - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
+            let ly = (y as i32 + 5).min(v.y0 + v.side - h - 3);
+            if edited {
+                gpu.hud_panel(lx - 5, ly - 4, w + 10, h + 8, MARK, 1.0);
+                gpu.hud_panel(lx - 4, ly - 3, w + 8, h + 6, BACK, 1.0);
+            } else {
+                gpu.hud_panel(lx - 2, ly - 1, w + 4, h + 2, BACK, 0.72);
+            }
+            gpu.hud_label(lx, ly, v.text, if edited { WHITE } else { MARK }, 1.0, &name);
+            taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
+            taken.push([(x - 0.5 * z) as i32, (y - 1.3 * z) as i32, (x + 0.5 * z) as i32, y as i32]);
+        }
+        taken
+    }
+
+    // The towns' marks and names, the largest first: a name that would lie over another, or over `marks`, is left out.
+    fn names(&self, gpu: &mut Gpu, v: &View, sheet: &Sheet, marks: Vec<[i32; 4]>) {
         // the corners with the scale and the north
         let (left, foot, right) = (v.x0, v.y0 + v.side, v.x0 + v.side);
         let corner = (28.0 * v.u) as i32;
         let mut taken: Vec<[i32; 4]> = vec![[left, foot - corner, left + v.side / 4 + corner, foot], [right - corner, v.y0, right, v.y0 + corner]];
+        taken.extend(marks);
         let mut seen: Vec<[i32; 4]> = Vec::new(); // the place, where it is and its mark's half width
         for i in 0..sheet.places.len() {
             let p = &sheet.places[i];
@@ -308,6 +529,22 @@ impl View {
         gpu.hud_triangle([[a, b], [d, b], [d, f]], [k, k, k]);
         gpu.hud_triangle([[a, b], [d, f], [a, f]], [k, k, k]);
     }
+}
+
+// The size of what is drawn: 1 in a frame of 720 lines.
+fn unit_of(fh: i32) -> f32 {
+    ((fh as f32) / 720.0).max(0.7)
+}
+
+// Where the map lies in the frame: its left and upper edge, and its side.
+fn square(fw: i32, fh: i32, game: &Game) -> (i32, i32, i32) {
+    let u = unit_of(fh);
+    let pad = (10.0 * u) as i32;
+    let head = (24.0 * u) as i32;
+    let side = side_of(fw, fh, game);
+    let aboard = game.aboard() || game.driving() || game.boating();
+    let oy = if aboard { pad } else { ((fh - side - 2 * head - 2 * pad) / 2).max(0) };
+    ((fw - side - 2 * pad) / 2 + pad, oy + pad + head, side)
 }
 
 fn blend(a: Color, b: Color, t: f32) -> [f32; 3] {
@@ -425,6 +662,53 @@ fn strip(gpu: &mut Gpu, v: &View, s: &Strip, least: f32, c: Color) {
     let k = [c.r, c.g, c.b, 255];
     gpu.hud_triangle([[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny]], [k, k, k]);
     gpu.hud_triangle([[x0 - nx, y0 - ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]], [k, k, k]);
+}
+
+// A marker: a pin with its point at (x, y), `z` pixels wide.
+fn pin(gpu: &mut Gpu, x: f32, y: f32, z: f32) {
+    for pass in 0..2 {
+        let (r, c, foot) = if pass == 0 { (0.5 * z, WHITE, y) } else { (0.5 * z - 1.5, MARK, y - 2.5) };
+        let k = [c.r, c.g, c.b, 255];
+        let cy = y - 0.8 * z;
+        let q = 0.7071 * r;
+        let rim = [[x, foot], [x + r, cy], [x + q, cy - q], [x, cy - r], [x - q, cy - q], [x - r, cy]];
+        for i in 1..5 {
+            gpu.hud_triangle([rim[0], rim[i + 1], rim[i]], [k, k, k]);
+        }
+    }
+    let d = [BACK.r, BACK.g, BACK.b, 255];
+    let (r, cy) = (0.17 * z, y - 0.8 * z);
+    gpu.hud_triangle([[x - r, cy - r], [x + r, cy - r], [x + r, cy + r]], [d, d, d]);
+    gpu.hud_triangle([[x - r, cy - r], [x + r, cy + r], [x - r, cy + r]], [d, d, d]);
+}
+
+// The pointer, its point at (x, y): white in a dark rim.
+fn pointer(gpu: &mut Gpu, x: f32, y: f32, u: f32) {
+    for pass in 0..2 {
+        let c = if pass == 0 { BACK } else { WHITE };
+        let k = [c.r, c.g, c.b, 255];
+        let (z, x, y) = if pass == 0 { (19.0 * u, x, y) } else { (13.5 * u, x + 1.6 * u, y + 3.6 * u) };
+        // the arrow is two triangles that share the line from its point to its notch
+        let (tip, notch) = ([x, y], [x + 0.29 * z, y + 0.71 * z]);
+        gpu.hud_triangle([tip, notch, [x, y + z]], [k, k, k]);
+        gpu.hud_triangle([tip, [x + 0.71 * z, y + 0.71 * z], notch], [k, k, k]);
+    }
+}
+
+// Instead of it while the map is dragged: four arrows, away from (x, y).
+fn drag_mark(gpu: &mut Gpu, x: f32, y: f32, u: f32) {
+    for pass in 0..2 {
+        let (c, more) = if pass == 0 { (BACK, 1.5 * u) } else { (WHITE, 0.0) };
+        let k = [c.r, c.g, c.b, 255];
+        let (long, head, wide, bar) = (13.0 * u + 1.6 * more, 7.0 * u - more, 4.5 * u + 1.6 * more, 1.0 * u + more);
+        for d in [[1.0f32, 0.0f32], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+            // along d, and across it
+            let p = |a: f32, b: f32| [x + d[0] * a - d[1] * b, y + d[1] * a + d[0] * b];
+            gpu.hud_triangle([p(long, 0.0), p(head, wide), p(head, -wide)], [k, k, k]);
+            gpu.hud_triangle([p(0.0, -bar), p(head, -bar), p(head, bar)], [k, k, k]);
+            gpu.hud_triangle([p(0.0, -bar), p(head, bar), p(0.0, bar)], [k, k, k]);
+        }
+    }
 }
 
 // The player, pointing where the camera looks (yaw 0 is north).

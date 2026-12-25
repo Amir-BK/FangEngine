@@ -47,7 +47,7 @@ void main() {
     bool leaf = int(mat + 0.5) == 19;
     if (leaf) {
         float kept = in_form.w * pc.wind.w;
-        float there = clamp((kept - float(gl_VertexIndex / 6)) / (0.25 * kept), 0.0, 1.0) * in_leaf.a;
+        float there = clamp((kept - float(gl_VertexIndex / 6)) / max(0.25 * kept, 0.001), 0.0, 1.0) * in_leaf.a; // (a dead tree keeps none)
         if (there <= 0.0) {
             gl_Position = vec4(0.0, 0.0, -1.0, 1.0); // all corners at one point outside: nothing is drawn
 #ifndef SHADOW

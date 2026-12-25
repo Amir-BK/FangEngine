@@ -121,7 +121,7 @@ impl Layout {
         Rect { x: self.found.x + self.pad, y: self.found.y + self.found.h - self.pad - self.title, w: self.found.w - 2 * self.pad, h: self.title + self.pad / 2 }
     }
 
-    fn pocket_at(&self, x: i32, y: i32) -> Option<usize> {
+    pub fn pocket_at(&self, x: i32, y: i32) -> Option<usize> {
         for i in 0..self.pockets {
             if self.pocket(i).has(x, y) {
                 return Some(i);
@@ -342,7 +342,7 @@ impl SurvHud {
             } else if e.kind == EventKind::Hit {
                 self.hit = HIT;
             } else if e.kind == EventKind::ZombieDied {
-                self.kill = KILL;
+                self.kill = if s.mode.rewards { KILL } else { 0.0 };
                 self.head = false;
                 self.road = !s.player.on_foot && s.fight.shot > 0.1;
             } else if e.kind == EventKind::Headshot {

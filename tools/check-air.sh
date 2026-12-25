@@ -6,7 +6,7 @@
 # build/air/check-{rustc,dev,o3}.txt. The same run with the mountain layer on (`aircheck relief`, which also checks that chunk borders in the ranges
 # agree bit for bit) is required to pass too, with the same text from the three builds: build/air/check-relief-{rustc,dev,o3}.txt.
 # `aircheck roads` (islands with their own roads, where the airfields are fenced compounds: parked, taxi, take-off both ways and the circuit)
-# is run by the rustc and -O3 builds: build/air/check-roads-{rustc,o3}.txt.
+# is run by the rustc and -O3 builds: build/air/check-roads-{rustc,o3}.txt. So are both with the tall trees (`relief forest`, `roads forest`).
 #   bash tools/check-air.sh            build and check
 #   bash tools/check-air.sh --no-build check the binaries already in build/
 # Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
@@ -49,6 +49,7 @@ for v in rustc dev o3; do
   if [ $v != dev ]; then
     "$bin" relief forest > "$O/check-forest-$v.txt" & run[forest-$v]=$!
     "$bin" roads > "$O/check-roads-$v.txt" & run[roads-$v]=$!
+    "$bin" roads forest > "$O/check-roads-forest-$v.txt" & run[roads-forest-$v]=$!
   fi
 done
 for k in "${!run[@]}"; do
@@ -75,6 +76,10 @@ grep -q '^ALL PASS$' "$O/check-relief-rustc.txt" || status=1
 echo "== forest: $(tail -1 "$O/check-forest-rustc.txt")"
 grep '^FAIL' "$O/check-forest-rustc.txt" || true
 grep -q '^ALL PASS$' "$O/check-forest-rustc.txt" && cmp "$O/check-forest-rustc.txt" "$O/check-forest-o3.txt" || status=1
+# and both together, as in the game
+echo "== roads and forest: $(tail -1 "$O/check-roads-forest-rustc.txt")"
+grep '^FAIL' "$O/check-roads-forest-rustc.txt" || true
+grep -q '^ALL PASS$' "$O/check-roads-forest-rustc.txt" && cmp "$O/check-roads-forest-rustc.txt" "$O/check-roads-forest-o3.txt" || status=1
 # the airfields' compounds on islands with their own roads (`aircheck roads`)
 echo "== roads: $(tail -1 "$O/check-roads-rustc.txt")"
 grep '^FAIL' "$O/check-roads-rustc.txt" || true

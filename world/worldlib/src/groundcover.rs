@@ -411,6 +411,53 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
     }
     let ox = (ch.cx as f64) * 1000.0;
     let oy = (ch.cy as f64) * 1000.0;
+    // Bin obstacles by their conservative world-space AABB into an 8x8 chunk-local grid so each spot checks only its cell.
+    const GRID_N: usize = 8;
+    const CELL: f64 = 1000.0 / (GRID_N as f64);
+    let cell_of = |v: f64| -> usize { ((v / CELL).floor() as i32).max(0).min((GRID_N as i32) - 1) as usize };
+    let obs_span = |k: usize| -> Option<(usize, usize, usize, usize)> {
+        let o = &ch.obs[k];
+        let (hx, hy) = if o.kind == KIND_BOX {
+            // house distance is compared up to 500.0 away
+            (o.hu * o.ux.abs() + o.hv * o.uy.abs() + 501.0, o.hu * o.uy.abs() + o.hv * o.ux.abs() + 501.0)
+        } else if o.kind == KIND_FENCE || o.kind == KIND_POLE {
+            (o.hu * o.ux.abs() + o.hv * o.uy.abs() + 4.0, o.hu * o.uy.abs() + o.hv * o.ux.abs() + 4.0)
+        } else if o.kind == KIND_TRUNK || o.kind == KIND_ROCK {
+            let r = (o.crown_r + 150.0).max(80.0) + 1.0;
+            (r, r)
+        } else {
+            return None;
+        };
+        let lx = o.x - ox;
+        let ly = o.y - oy;
+        Some((cell_of(lx - hx), cell_of(lx + hx), cell_of(ly - hy), cell_of(ly + hy)))
+    };
+    let mut start = [0usize; GRID_N * GRID_N + 1];
+    for k in 0..ch.obs.len() {
+        if let Some((x0, x1, y0, y1)) = obs_span(k) {
+            for cy in y0..(y1 + 1) {
+                for cx in x0..(x1 + 1) {
+                    start[cy * GRID_N + cx + 1] += 1;
+                }
+            }
+        }
+    }
+    for c in 1..(GRID_N * GRID_N + 1) {
+        start[c] += start[c - 1];
+    }
+    let mut grid_items: Vec<u32> = vec![0; start[GRID_N * GRID_N]];
+    let mut next = start;
+    for k in 0..ch.obs.len() {
+        if let Some((x0, x1, y0, y1)) = obs_span(k) {
+            for cy in y0..(y1 + 1) {
+                for cx in x0..(x1 + 1) {
+                    let c = cy * GRID_N + cx;
+                    grid_items[next[c]] = k as u32;
+                    next[c] += 1;
+                }
+            }
+        }
+    }
     // the biome weights at the corners (they change over kilometres); the patches inside the band are rolled per spot
     let w00 = biome_weights(seed, ox, oy);
     let w10 = biome_weights(seed, ox + 1000.0, oy);
@@ -434,8 +481,9 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
             let mut house = 1.0e9f64; // to the nearest house's wall
             let mut under = false; // under a tree's crown
             let mut edge = false; // near one
-            for k in 0..ch.obs.len() {
-                let o = &ch.obs[k];
+            let cell = cell_of(ly) * GRID_N + cell_of(lx);
+            for gi in start[cell]..start[cell + 1] {
+                let o = &ch.obs[grid_items[gi] as usize];
                 let dx = x - o.x;
                 let dy = y - o.y;
                 if o.kind == KIND_BOX {
@@ -573,6 +621,29 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
                 } else if r > 0.992 {
                     kind = FLOWER_WHITE;
                     size = 5.0 + 2.0 * s;
+                } else {
+                    continue;
+                }
+            } else if (under || edge) && pal.forest && ch.forest {
+                // the floor of a tall wood: bilberry in low drifts, ferns in others, some of them dried, and thin grass between them
+                let berry = vnoise2(x / 360.0, y / 360.0, 78);
+                let ferns = ((clump - 0.40) * 2.4).max(0.04).min(0.44);
+                if r < 0.60 * ((berry - 0.52) * 5.0).max(0.0).min(1.0) {
+                    kind = SHRUB;
+                    size = 9.0 + 9.0 * s;
+                    col = blend(ground, if roll(gx, gy, 69) < 0.16 { Color::rgb(112, 74, 50) } else { Color::rgb(62, 92, 48) }, 0.8);
+                } else if roll(gx, gy, 69) < 0.02 {
+                    kind = SHRUB;
+                    size = 20.0 + 14.0 * s;
+                    col = blend(ground, Color::rgb(66, 104, 46), 0.8);
+                } else if r < ferns {
+                    kind = FERN;
+                    size = 11.0 + 13.0 * s * (0.5 + clump);
+                    let dead = roll(gx, gy, 68) < 0.12 + 0.9 * (patch - 0.5).max(0.0);
+                    col = blend(ground, if dead { Color::rgb(134, 98, 60) } else if tall > 0.5 { Color::rgb(70, 112, 46) } else { Color::rgb(92, 122, 50) }, 0.75);
+                } else if r < ferns + 0.05 + 0.34 * lush {
+                    kind = GRASS;
+                    size = 6.0 + 6.0 * s;
                 } else {
                     continue;
                 }

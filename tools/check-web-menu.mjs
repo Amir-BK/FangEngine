@@ -1,6 +1,7 @@
 // Checks the browser build's page in a hidden Chrome or Edge, with real clicks and keys: the launcher, a game, the mouse capture, the Escape
 // that opens the menu, full screen, settings and edits that are kept, back to the launcher and into another game, and that nothing piles up.
 // Usage (Git Bash or PowerShell): node tools/check-web-menu.mjs        about 1 min; first: bash tools/wsl.sh tools/build-web.sh   (PORT=n when 8795 is taken)
+//   Also the map with a mouse that is not captured: its pointer, a marker set, named and kept.
 //   Not covered: the browser's own Escape, which a script cannot press; the capture is taken away instead, which is what the page sees of it.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-web-menu.mjs', 'utf8').split('\n').slice(0, 4).join('\n'));
+  console.log(readFileSync('tools/check-web-menu.mjs', 'utf8').split('\n').slice(0, 5).join('\n'));
   process.exit(0);
 }
 const [WIDTH, HEIGHT] = [1280, 720];
@@ -134,7 +135,7 @@ try {
   await ready();
   s = await state();
   check('quitting a game leads to the launcher', since('launcher open') && !s.over, s);
-  for (const [clicks, mode] of [[1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
+  for (const [clicks, mode] of [[1, 'hardcore'], [1, 'airlift'], [1, 'flight'], [1, 'sandbox'], [1, 'onslaught']]) {
     mark = page.log.length;
     for (let i = 0; i < clicks; i++) await click(NEXT_MODE);
     await click(LAUNCH);
@@ -146,23 +147,49 @@ try {
     await ready();
   }
 
+  // the map with a mouse that is not captured: its pointer is where the browser's is, and clicks set and name a marker without a capture
+  await visit('&FANG_VK_LAUNCHER=0&FANG_SURVHUD_LOG=1');
+  mark = page.log.length;
+  await key('KeyM');
+  await sleep(500);
+  const press = async ([x, y], button) => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await page.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : button, clickCount: 1 });
+      await sleep(150);
+    }
+  };
+  await press([760, 420], 'right');
+  await press([760, 416], 'left');
+  for (const c of 'mill') await key(`Key${c.toUpperCase()}`, c);
+  await key('Enter');
+  await sleep(300);
+  const marks = page.log.slice(mark).filter((l) => l.includes('marker '));
+  // 120 pixels to the right of the middle and 60 below it
+  const at = (marks[0] ?? '').match(/set 1 at (-?\d+) (-?\d+)/);
+  check('a free mouse points on the map, sets a marker and names it', at && Math.abs(at[1] / at[2] - 2) < 0.1 && at[1] > 0 && marks.some((l) => l.includes('named mill')) && !(await state()).captured, marks);
+  check('the marker is kept', /^dead-signal .* mill$/m.test(await kept('fang-markers.txt')), await kept('fang-markers.txt'));
+
   // an edit, saved from the console and read again
   await visit('&FANG_VK_LAUNCHER=0');
   await click(CENTRE);
   await sleep(300);
-  await key('F2');
-  await key('KeyE', 'e');
-  await key('KeyE', 'e');
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 736, y: 348, button: 'none' });
-  await sleep(300);
-  await click([736, 348]);
-  await key('F2');
-  await key('F1');
-  for (const c of 'save mine') await key(c === ' ' ? 'Space' : `Key${c.toUpperCase()}`, c);
-  await key('Enter');
-  await key('F1');
-  await sleep(400);
-  const edits = await kept('mine');
+  // (on a busy machine a frame can take longer than a click, which is then missed)
+  let edits = '';
+  for (let i = 0; i < 3 && !/^place /m.test(edits); i++) {
+    await key('F2');
+    await key('KeyE', 'e');
+    await key('KeyE', 'e');
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 736, y: 348, button: 'none' });
+    await sleep(300);
+    await click([736, 348]);
+    await key('F2');
+    await key('F1');
+    for (const c of 'save mine') await key(c === ' ' ? 'Space' : `Key${c.toUpperCase()}`, c);
+    await key('Enter');
+    await key('F1');
+    await sleep(400);
+    edits = await kept('mine');
+  }
   check('an edit is kept', /^place /m.test(edits), edits);
   await takeCapture(); // else the page asks before it goes
   await visit('&FANG_VK_LAUNCHER=0&FANG_EDITS=mine'); // the program ends if it cannot read the file

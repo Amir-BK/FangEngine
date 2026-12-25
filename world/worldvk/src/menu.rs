@@ -8,9 +8,11 @@ use fang::font;
 use fang::host::{BUTTON_LEFT, KEY_DOWN, KEY_ESCAPE, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_TAB, KEY_UP};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
+use netplay::probe::{Found, Probe, Sign};
+use survival::mode;
 use worldlib::people::{self, Outfit};
 
-use crate::online::{NAME_MOST, SERVER_MOST, WORD_MOST};
+use crate::online::{self, NAME_MOST, SERVER_MOST, WORD_MOST};
 use crate::settings::{GameMode, Settings, TIME_PRESETS};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,10 +66,14 @@ enum RowId {
     CharSkin,
     BtnRandomChar,
     BtnCharBack,
+    BtnServers,
+    ServerAt(u8), // a row of the list of servers
+    BtnJoin,
+    BtnServersBack,
     Name, // these are typed
-    Word,
+    Password,
     #[allow(dead_code)] // (not in a browser)
-    Server,
+    AddServer,
 }
 
 #[derive(Clone, Copy)]
@@ -114,28 +120,14 @@ const LAUNCHER_PLAY: [RowId; 7] = [
     RowId::BtnQuit,
 ];
 
-// playing with others; a page in a browser knows its server
-#[cfg(not(target_arch = "wasm32"))]
-const LAUNCHER_ONLINE: [RowId; 9] = [
+// playing with others: the server, and the password for it, are on a page of their own
+const LAUNCHER_ONLINE: [RowId; 7] = [
     RowId::Mode,
     RowId::Name,
-    RowId::Word,
-    RowId::Server,
     RowId::Resolution,
     RowId::Fullscreen,
     RowId::Volume,
-    RowId::BtnLaunch,
-    RowId::BtnQuit,
-];
-#[cfg(target_arch = "wasm32")]
-const LAUNCHER_ONLINE: [RowId; 8] = [
-    RowId::Mode,
-    RowId::Name,
-    RowId::Word,
-    RowId::Resolution,
-    RowId::Fullscreen,
-    RowId::Volume,
-    RowId::BtnLaunch,
+    RowId::BtnServers,
     RowId::BtnQuit,
 ];
 
@@ -235,14 +227,21 @@ fn tab_names(kind: MenuKind) -> [&'static str; 3] {
 
 fn is_button(id: RowId) -> bool {
     match id {
-        RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack => true,
+        RowId::BtnLaunch | RowId::BtnResume | RowId::BtnSave | RowId::BtnReset | RowId::BtnCharacter | RowId::BtnToLauncher | RowId::BtnQuit | RowId::BtnRandomChar | RowId::BtnCharBack | RowId::BtnServers | RowId::BtnJoin | RowId::BtnServersBack => true,
         _ => false,
     }
 }
 
 fn is_text(id: RowId) -> bool {
     match id {
-        RowId::Name | RowId::Word | RowId::Server => true,
+        RowId::Name | RowId::Password | RowId::AddServer => true,
+        _ => false,
+    }
+}
+
+fn is_server(id: RowId) -> bool {
+    match id {
+        RowId::ServerAt(_) => true,
         _ => false,
     }
 }
@@ -326,6 +325,24 @@ impl Layout {
         Layout::new_docked(w, h, rows_count, false)
     }
 
+    // The page of servers has no tabs, and its rows may be many: they shrink until they fit, in a small frame the header too.
+    fn new_list(w: i32, h: i32, rows_count: usize) -> Layout {
+        let mut l = Layout::new(w, h, rows_count);
+        let n = rows_count as i32;
+        let footer_h = (30.0 * l.u) as i32;
+        let top = (12.0 * l.u) as i32;
+        if l.header_h + top + n * (l.row_h + l.row_gap) + footer_h > h - 8 {
+            l.header_h = (h * 17 / 100).min(l.header_h).max(34); // (the title and the line under it need 34)
+            let each = (h - 8 - l.header_h - top - footer_h) / n;
+            l.row_gap = (each / 8).max(1);
+            l.row_h = (each - l.row_gap).min(l.row_h);
+        }
+        l.panel.h = l.header_h + top + n * (l.row_h + l.row_gap) + footer_h;
+        l.panel.y = (h - l.panel.h) / 2;
+        l.rows_y = l.panel.y + l.header_h + top;
+        l
+    }
+
     fn tab_rect(&self, i: usize) -> Rect {
         let gap = (8.0 * self.u) as i32;
         let inner = self.panel.w - 2 * self.pad;
@@ -373,6 +390,11 @@ pub struct Menu {
     pub tab: usize,
     pub selected: usize,
     pub char_page: bool,
+    servers_page: bool,
+    probes: Vec<(Probe, String)>, // one a server while the page is open, and what was last logged of it
+    home: Option<Probe>,          // looks for a server on this machine, as long as the list has none there
+    adding: String,               // the address being typed
+    entered: Option<RowId>,       // a typed row that Enter has just ended
     rand_seed: u32,
     prev_keys: u64,
     prev_buttons: u8,
@@ -399,6 +421,11 @@ impl Menu {
             tab: 0,
             selected: 0,
             char_page: false,
+            servers_page: false,
+            probes: Vec::new(),
+            home: None,
+            adding: String::new(),
+            entered: None,
             rand_seed: 1337,
             prev_keys: 0,
             prev_buttons: 0,
@@ -430,6 +457,226 @@ impl Menu {
         if self.log {
             eprintln!("worldvk: menu: {}", msg);
         }
+    }
+
+    // The rows of what is shown now.
+    fn rows(&self, s: &Settings) -> Vec<RowId> {
+        if self.char_page {
+            return CHAR_ROWS.to_vec();
+        }
+        if !self.servers_page {
+            return rows_for(self.kind, self.tab, s.mode).to_vec();
+        }
+        let mut rows: Vec<RowId> = (0..s.online.servers().len()).map(|i| RowId::ServerAt(i as u8)).collect();
+        rows.push(RowId::Password);
+        rows.push(RowId::BtnJoin);
+        #[cfg(not(target_arch = "wasm32"))]
+        rows.push(RowId::AddServer);
+        rows.push(RowId::BtnServersBack);
+        rows
+    }
+
+    fn layout(&self, w: i32, h: i32, rows_count: usize) -> Layout {
+        if self.servers_page {
+            Layout::new_list(w, h, rows_count)
+        } else if self.char_page && self.kind == MenuKind::Pause {
+            Layout::new_docked(w, h, rows_count, true)
+        } else {
+            Layout::new(w, h, rows_count)
+        }
+    }
+
+    fn found(&self, url: &str) -> Found {
+        match self.probes.iter().find(|p| p.0.url == url) {
+            Some(p) => p.0.found.clone(),
+            None => Found::Looking,
+        }
+    }
+
+    // Does the chosen server let people in without a password?
+    fn asks_none(&self, s: &Settings) -> bool {
+        match self.found(&s.online.server) {
+            Found::There(sign) => !sign.asks,
+            _ => false,
+        }
+    }
+
+    // Once a frame while the page of servers is open: a probe for each on the list, and no other.
+    fn look(&mut self, dt: f32, s: &mut Settings) {
+        self.look_at_home(dt, s);
+        let list = s.online.servers();
+        self.probes.retain(|p| list.contains(&p.0.url));
+        for i in 0..list.len() {
+            let at = match self.probes.iter().position(|p| p.0.url == list[i]) {
+                Some(k) => k,
+                None => {
+                    self.probes.push((Probe::new(&list[i]), String::new()));
+                    self.probes.len() - 1
+                }
+            };
+            self.probes[at].0.frame(dt);
+            // what kind of state it is in; the log has a line when that changes
+            let (kind, more) = match &self.probes[at].0.found {
+                Found::Looking => continue,
+                Found::There(sign) if sign.ours => (format!("there {}", sign.title), format!(" {}/{} {}", sign.players, sign.most, mode_word(sign))),
+                Found::There(_) | Found::Other => ("other version".to_string(), String::new()),
+                Found::Nobody(why) => ("nobody".to_string(), format!(": {}", why)),
+            };
+            if self.probes[at].1 != kind {
+                self.log_msg(&format!("server {} {}{}", i, kind, more));
+                self.probes[at].1 = kind;
+            }
+        }
+    }
+
+    // A server on this machine gets a row when it answers.
+    #[cfg(target_arch = "wasm32")]
+    fn look_at_home(&mut self, _dt: f32, _s: &mut Settings) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn look_at_home(&mut self, dt: f32, s: &mut Settings) {
+        let home = online::home();
+        let list = s.online.servers();
+        if home.is_empty() || list.contains(&home) {
+            self.home = None;
+            return;
+        }
+        let probe = self.home.get_or_insert_with(|| Probe::new(&home));
+        probe.frame(dt);
+        match probe.found {
+            Found::There(_) | Found::Other => {}
+            _ => return,
+        }
+        s.online.local = true;
+        if s.online.servers().len() > list.len() {
+            if self.selected >= list.len() {
+                self.selected += 1; // the rows below move down
+            }
+            if let Some(p) = self.home.take() {
+                self.probes.push((p, String::new()));
+            }
+            self.log_msg("a server on this machine");
+        }
+    }
+
+    fn open_servers(&mut self, s: &mut Settings) {
+        s.online.local = s.online.server == online::home() && s.online.local;
+        let list = s.online.servers();
+        if !list.contains(&s.online.server) && !list.is_empty() {
+            s.online.server = list[0].clone();
+        }
+        self.servers_page = true;
+        self.selected = list.iter().position(|u| *u == s.online.server).unwrap_or(0);
+        self.dragging = None;
+        self.status_ttl = 0.0;
+        self.log_msg("servers page open");
+    }
+
+    fn close_servers(&mut self) {
+        self.servers_page = false;
+        self.probes.clear();
+        self.home = None;
+        self.writing = None;
+        self.entered = None;
+        self.status_ttl = 0.0;
+        self.tab = 0;
+        self.selected = LAUNCHER_ONLINE.iter().position(|r| *r == RowId::BtnServers).unwrap_or(0);
+        self.log_msg("servers page closed");
+    }
+
+    fn choose(&mut self, i: usize, s: &mut Settings) {
+        let list = s.online.servers();
+        if i >= list.len() {
+            return;
+        }
+        s.online.server = list[i].clone();
+        self.log_msg(&format!("chose server {}", i));
+        if let Found::There(sign) = self.found(&list[i]) {
+            if sign.ours && sign.asks && s.online.word().is_empty() {
+                self.selected = list.len(); // the row after the list
+                self.writing = Some(RowId::Password);
+                self.log_msg("typing Password");
+            }
+        }
+    }
+
+    // Into the game, unless the server is known to be no good.
+    fn join(&mut self, s: &mut Settings, save_path: Option<&str>) -> MenuAction {
+        if s.online.servers().is_empty() {
+            self.set_status("There is no server to join", false);
+            return MenuAction::None;
+        }
+        let word = s.online.word().trim().to_string();
+        s.online.set_word(&word);
+        let why = match self.found(&s.online.server) {
+            Found::Looking => None,
+            Found::There(sign) if !sign.ours => Some("That server has another version"),
+            Found::There(_) => None,
+            Found::Other => Some("That server has another version"),
+            Found::Nobody(_) => Some("Nobody answers at that server"),
+        };
+        if let Some(why) = why {
+            self.set_status(why, false);
+            self.log_msg(&format!("not joined: {}", why));
+            return MenuAction::None;
+        }
+        self.servers_page = false;
+        self.probes.clear();
+        self.home = None;
+        self.launch(s, save_path)
+    }
+
+    fn launch(&mut self, s: &mut Settings, save_path: Option<&str>) -> MenuAction {
+        if let Some(p) = save_path {
+            let _ = s.save(p);
+        }
+        self.log_msg(&format!("launched {}", s.summary()));
+        MenuAction::Launch
+    }
+
+    // The player's own servers are kept at once, whether or not a game is started.
+    fn keep_servers(&mut self, s: &Settings, save_path: Option<&str>) {
+        if let Some(p) = save_path {
+            if let Err(e) = s.online.save(p) {
+                self.set_status(&e, false);
+            }
+        }
+    }
+
+    fn add_typed(&mut self, s: &mut Settings, save_path: Option<&str>) {
+        let url = self.adding.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        match s.online.add(&url) {
+            Ok(i) => {
+                self.adding.clear();
+                self.selected = i;
+                s.online.server = url;
+                self.log_msg(&format!("added server {}", i));
+                self.keep_servers(s, save_path);
+            }
+            Err(e) => {
+                self.set_status(e, false);
+                self.log_msg(&format!("not added: {}", e));
+            }
+        }
+    }
+
+    fn remove_server(&mut self, i: usize, s: &mut Settings, save_path: Option<&str>) {
+        let list = s.online.servers();
+        if i >= list.len() {
+            return;
+        }
+        if !s.online.remove(&list[i]) {
+            self.set_status("Only a server you added can be removed", false);
+            return;
+        }
+        self.log_msg(&format!("removed server {}", i));
+        let left = s.online.servers();
+        if s.online.server == list[i] && !left.is_empty() {
+            s.online.server = left[0].clone();
+        }
+        self.keep_servers(s, save_path);
     }
 
     fn row_label(&self, id: RowId) -> &'static str {
@@ -469,8 +716,12 @@ impl Menu {
             RowId::BtnRandomChar => "RANDOMIZE",
             RowId::BtnCharBack => "BACK",
             RowId::Name => "Your Name",
-            RowId::Word => "Invitation Word",
-            RowId::Server => "Server",
+            RowId::Password => "Password",
+            RowId::AddServer => "Add a Server",
+            RowId::BtnServers => "CHOOSE A SERVER",
+            RowId::ServerAt(_) => "Server",
+            RowId::BtnJoin => "JOIN",
+            RowId::BtnServersBack => "BACK",
         }
     }
 
@@ -502,8 +753,8 @@ impl Menu {
             RowId::CharHairColor => people::HAIR_COLOR_NAMES[o.hair_color as usize].to_string(),
             RowId::CharSkin => people::SKIN_NAMES[o.skin as usize].to_string(),
             RowId::Name => s.online.name.clone(),
-            RowId::Word => s.online.word().to_string(),
-            RowId::Server => s.online.server.clone(),
+            RowId::Password => s.online.word().to_string(),
+            RowId::AddServer => self.adding.clone(),
             _ => String::new(),
         }
     }
@@ -517,12 +768,13 @@ impl Menu {
         let mut text = self.row_value(id, s);
         let most = match id {
             RowId::Name => NAME_MOST,
-            RowId::Word => WORD_MOST,
+            RowId::Password => WORD_MOST,
             _ => SERVER_MOST,
         };
         for c in typed.chars() {
             if c == typing::ENTER {
                 self.writing = None;
+                self.entered = Some(id);
                 self.log_msg(&format!("typed {}", self.row_label(id)));
                 break;
             } else if c == typing::BACKSPACE {
@@ -535,8 +787,8 @@ impl Menu {
         }
         match id {
             RowId::Name => s.online.name = text,
-            RowId::Word => s.online.set_word(&text),
-            _ => s.online.server = text,
+            RowId::Password => s.online.set_word(&text),
+            _ => self.adding = text,
         }
         true
     }
@@ -629,17 +881,25 @@ impl Menu {
 
     fn activate(&mut self, id: RowId, s: &mut Settings, save_path: Option<&str>) -> MenuAction {
         match id {
-            RowId::Name | RowId::Word | RowId::Server => {
+            RowId::Password if self.asks_none(s) => MenuAction::None,
+            RowId::Name | RowId::Password | RowId::AddServer => {
                 self.writing = Some(id);
                 self.log_msg(&format!("typing {}", self.row_label(id)));
                 MenuAction::None
             }
-            RowId::BtnLaunch => {
-                if let Some(p) = save_path {
-                    let _ = s.save(p);
-                }
-                self.log_msg(&format!("launched {}", s.summary()));
-                MenuAction::Launch
+            RowId::BtnLaunch => self.launch(s, save_path),
+            RowId::BtnServers => {
+                self.open_servers(s);
+                MenuAction::None
+            }
+            RowId::ServerAt(i) => {
+                self.choose(i as usize, s);
+                MenuAction::None
+            }
+            RowId::BtnJoin => self.join(s, save_path),
+            RowId::BtnServersBack => {
+                self.close_servers();
+                MenuAction::None
             }
             RowId::BtnResume => {
                 self.log_msg("resume");
@@ -739,15 +999,25 @@ impl Menu {
         self.prev_cx = cx;
         self.prev_cy = cy;
 
-        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab, s.mode) };
+        if self.servers_page {
+            self.look(dt, s);
+        }
+        let rows = self.rows(s);
         if self.selected >= rows.len() {
             self.selected = 0;
         }
-        let docked = self.char_page && self.kind == MenuKind::Pause;
-        let layout = if docked { Layout::new_docked(frame_w, frame_h, rows.len(), true) } else { Layout::new(frame_w, frame_h, rows.len()) };
+        let layout = self.layout(frame_w, frame_h, rows.len());
 
         // a click elsewhere, or Escape, ends the typing
         if self.write(typed, s) {
+            match self.entered.take() {
+                Some(RowId::Password) => return self.join(s, save_path),
+                Some(RowId::AddServer) => {
+                    self.add_typed(s, save_path);
+                    return MenuAction::None;
+                }
+                _ => {}
+            }
             if pressed & KEY_ESCAPE != 0 {
                 self.writing = None;
                 return MenuAction::None;
@@ -757,7 +1027,17 @@ impl Menu {
             }
             self.writing = None;
         }
+        if self.servers_page && typed.contains(typing::BACKSPACE) && !clicked {
+            if let RowId::ServerAt(i) = rows[self.selected] {
+                self.remove_server(i as usize, s, save_path);
+                return MenuAction::None;
+            }
+        }
         if pressed & KEY_ESCAPE != 0 {
+            if self.servers_page {
+                self.close_servers();
+                return MenuAction::None;
+            }
             if self.char_page {
                 self.char_page = false;
                 self.tab = 2;
@@ -774,7 +1054,7 @@ impl Menu {
                 MenuAction::Quit
             };
         }
-        if pressed & KEY_TAB != 0 && !self.char_page {
+        if pressed & KEY_TAB != 0 && !self.char_page && !self.servers_page {
             self.tab = (self.tab + 1) % 3;
             self.selected = 0;
             self.dragging = None;
@@ -824,7 +1104,7 @@ impl Menu {
         }
 
         if clicked {
-            if !self.char_page {
+            if !self.char_page && !self.servers_page {
                 if let Some(t) = layout.tab_at(cx, cy) {
                     if t != self.tab {
                         self.tab = t;
@@ -838,7 +1118,7 @@ impl Menu {
             if let Some(i) = layout.row_at(cx, cy) {
                 self.selected = i;
                 let id = rows[i];
-                if is_button(id) || is_text(id) {
+                if is_button(id) || is_text(id) || is_server(id) {
                     return self.activate(id, s, save_path);
                 }
                 if is_slider(id) {
@@ -863,9 +1143,9 @@ impl Menu {
     }
 
     pub fn draw(&self, gpu: &mut Gpu, s: &Settings) {
-        let rows = if self.char_page { &CHAR_ROWS[..] } else { rows_for(self.kind, self.tab, s.mode) };
+        let rows = self.rows(s);
         let docked = self.char_page && self.kind == MenuKind::Pause;
-        let l = if docked { Layout::new_docked(gpu.width(), gpu.height(), rows.len(), true) } else { Layout::new(gpu.width(), gpu.height(), rows.len()) };
+        let l = self.layout(gpu.width(), gpu.height(), rows.len());
         let look = gpu.look_on();
 
         // Backdrop
@@ -883,25 +1163,31 @@ impl Menu {
         box_fill(gpu, look, l.panel.x + 2, l.panel.y + 2, l.panel.w - 4, l.header_h - 2, HEADER_BG, 0.95);
         box_fill(gpu, look, l.panel.x, l.panel.y + l.header_h, l.panel.w, 2, TAB_ACTIVE, 0.9);
 
-        let title = if self.char_page {
+        let title = if self.servers_page {
+            "SERVERS"
+        } else if self.char_page {
             "CHARACTER"
         } else if self.kind == MenuKind::Launcher {
             "FANG ENGINE"
         } else {
             "PAUSED"
         };
-        let subtitle = if self.char_page {
+        let subtitle = if self.servers_page {
+            "CHOOSE ONE, THE PASSWORD, JOIN"
+        } else if self.char_page {
             "OUTFIT, BACKPACK, APPEARANCE"
         } else if self.kind == MenuKind::Launcher {
             s.mode.description()
         } else {
             "SETTINGS & CONTROLS"
         };
-        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + (14.0 * l.u) as i32, l.title_scale, TEXT_WHITE, title);
-        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + (48.0 * l.u) as i32, l.small, TEXT_ACCENT, subtitle);
+        // (the list's header may be lower than the others')
+        let (title_y, subtitle_y) = if self.servers_page { (l.header_h * 14 / 74, l.header_h * 48 / 74) } else { ((14.0 * l.u) as i32, (48.0 * l.u) as i32) };
+        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + title_y, l.title_scale, TEXT_WHITE, title);
+        draw_centered(gpu, look, l.panel.x + l.panel.w / 2, l.panel.y + subtitle_y, l.small, TEXT_ACCENT, subtitle);
 
         // Tabs
-        if !self.char_page {
+        if !self.char_page && !self.servers_page {
             let names = tab_names(self.kind);
             for i in 0..3 {
                 let tr = l.tab_rect(i);
@@ -922,7 +1208,7 @@ impl Menu {
             let sel = i == self.selected;
             let ty = r.y + (r.h - 7 * l.text) / 2;
             if is_button(id) {
-                let is_primary = id == RowId::BtnLaunch || id == RowId::BtnResume;
+                let is_primary = id == RowId::BtnLaunch || id == RowId::BtnResume || id == RowId::BtnServers || id == RowId::BtnJoin;
                 let is_danger = id == RowId::BtnQuit;
                 let bg = if is_primary {
                     if sel { BTN_PRIMARY_SEL } else { BTN_PRIMARY }
@@ -944,6 +1230,10 @@ impl Menu {
             if sel {
                 box_fill(gpu, look, r.x, r.y, 3, r.h, TEXT_ACCENT, 1.0);
             }
+            if let RowId::ServerAt(i) = id {
+                self.draw_server(gpu, look, &l, r, ty, sel, i as usize, s);
+                continue;
+            }
             let label = self.row_label(id);
             draw_text(gpu, look, r.x + (12.0 * l.u) as i32, ty, l.text, if sel { TEXT_WHITE } else { TEXT_GREY }, label);
 
@@ -963,7 +1253,9 @@ impl Menu {
                 // the end of it, if it is longer than the row
                 let writes = self.writing == Some(id);
                 let mut val = self.row_value(id, s);
-                if val.is_empty() && !writes {
+                if id == RowId::Password && self.asks_none(s) {
+                    val = "(none needed)".to_string();
+                } else if val.is_empty() && !writes {
                     val = "(Enter to type)".to_string();
                 }
                 if writes {
@@ -983,6 +1275,18 @@ impl Menu {
             }
         }
 
+        if self.servers_page {
+            // one line under the rows: what went wrong, or else the keys
+            let y = l.panel.y + l.panel.h - (15.0 * l.u) as i32 - 4 * l.small;
+            let cx = l.panel.x + l.panel.w / 2;
+            if self.status_ttl > 0.0 && !self.status.is_empty() {
+                draw_centered(gpu, look, cx, y, l.small, if self.status_good { TEXT_GOOD } else { Color::rgb(255, 110, 90) }, &self.status);
+            } else {
+                draw_centered(gpu, look, cx, y, l.small, TEXT_DIM, "UP/DOWN SELECT   ENTER CHOOSE   ESC BACK");
+            }
+            return;
+        }
+
         // Status message + footer hints
         let foot_y = l.panel.y + l.panel.h - (36.0 * l.u) as i32;
         if self.status_ttl > 0.0 && !self.status.is_empty() {
@@ -990,12 +1294,54 @@ impl Menu {
         }
         let hint = if self.char_page {
             "UP/DN   LEFT/RIGHT   ESC BACK"
+        } else if self.kind == MenuKind::Launcher && self.tab == 0 && s.mode == GameMode::Online {
+            "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ENTER SELECT   ESC QUIT"
         } else if self.kind == MenuKind::Launcher {
             "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ENTER LAUNCH   ESC QUIT"
         } else {
             "UP/DOWN SELECT   LEFT/RIGHT ADJUST   TAB SECTION   ESC RESUME"
         };
         draw_centered(gpu, look, l.panel.x + l.panel.w / 2, foot_y + (8.0 * l.u) as i32, l.small, TEXT_DIM, hint);
+    }
+
+    // A server's row: its name, and on the right how it stands. The chosen one has a frame and an arrow.
+    fn draw_server(&self, gpu: &mut Gpu, look: bool, l: &Layout, r: Rect, ty: i32, sel: bool, i: usize, s: &Settings) {
+        let list = s.online.servers();
+        if i >= list.len() {
+            return;
+        }
+        let url = &list[i];
+        let chosen = *url == s.online.server;
+        if chosen {
+            box_outline(gpu, look, r, TEXT_GOOD, 1);
+        }
+        let address = url.strip_prefix("wss://").or_else(|| url.strip_prefix("ws://")).unwrap_or(url);
+        let mut name = address.split('/').next().unwrap_or(address).to_string();
+        let (state, color) = match self.found(url) {
+            Found::Looking => ("looking ...".to_string(), TEXT_DIM),
+            Found::There(sign) => {
+                if !sign.title.is_empty() {
+                    name = sign.title.clone();
+                }
+                if !sign.ours {
+                    ("other version".to_string(), TEXT_DIM)
+                } else if sign.players >= sign.most {
+                    (format!("{}   {}/{}   full", mode_word(&sign), sign.players, sign.most), TEXT_DIM)
+                } else {
+                    (format!("{}   {}/{}   {:.0} ms", mode_word(&sign), sign.players, sign.most, sign.delay), TEXT_ACCENT)
+                }
+            }
+            Found::Other => ("other version".to_string(), TEXT_DIM),
+            Found::Nobody(_) => ("nobody answers".to_string(), TEXT_DIM),
+        };
+        let pad = (12.0 * l.u) as i32;
+        let vx = r.x + r.w - pad - font::text_width(&state, l.text);
+        draw_text(gpu, look, vx, ty, l.text, color, &state);
+        let mut shown = format!("{}{}", if chosen { "> " } else { "  " }, name);
+        while font::text_width(&shown, l.text) > vx - r.x - 2 * pad && shown.len() > 3 {
+            shown.pop();
+        }
+        draw_text(gpu, look, r.x + pad, ty, l.text, if sel || chosen { TEXT_WHITE } else { TEXT_GREY }, &shown);
     }
 
     pub fn draw_loading(gpu: &mut Gpu, mode_name: &str) {
@@ -1007,6 +1353,14 @@ impl Menu {
         box_fill(gpu, look, 0, 0, w, h, BACKDROP, 1.0);
         draw_centered(gpu, look, w / 2, h / 2 - 14 * scale, scale, TEXT_WHITE, "LOADING WORLD...");
         draw_centered(gpu, look, w / 2, h / 2 + 4 * scale, sub, TEXT_ACCENT, mode_name);
+    }
+}
+
+// How survival is played on a server; it may have a mode that this game does not know yet.
+fn mode_word(sign: &Sign) -> &'static str {
+    match mode::from_options(sign.options) {
+        Some(m) => m.key,
+        None => "another mode",
     }
 }
 

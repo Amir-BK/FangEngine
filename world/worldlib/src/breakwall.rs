@@ -660,6 +660,13 @@ impl World {
         top >= floor + HEAD
     }
 
+    // Is the piece of wall that was met a hole by now? (The house is made again with it only in the next frame: until then a second pellet of
+    // the same shot still meets it.)
+    pub fn wall_gone(&self, m: &WallHit) -> bool {
+        let s = &self.slots[m.slot].open[m.house].spec;
+        self.doors.holes.iter().any(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy && same(&h.cut, &m.cut))
+    }
+
     // Takes `part` of its strength off the piece of wall that was met. Answers what is left of it, 1 to 0; at 0 it is a hole, and the
     // house is made again with it in this frame or the next. A window goes with the first piece that breaks under or over it.
     pub fn hurt_wall(&mut self, m: &WallHit, part: f64) -> f64 {

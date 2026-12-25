@@ -9,7 +9,7 @@ use worldgen::furnish::{front_of, REMOVED, WARDROBE};
 use crate::character::Character;
 use crate::housewalk;
 use crate::survive::{EventKind, Survival};
-use crate::survive_loot::score_of;
+use crate::shelves::score_of;
 use crate::world::World;
 
 const REACH: f64 = 80.0; // game units from the middle of the wardrobe

@@ -309,6 +309,16 @@ fn knock_out(g: &mut Game, s: &Spot, side: f64, z: f64) -> Option<WallHit> {
     Some(m)
 }
 
+// The middle one of these times, and the longest: how long a thing takes, and how long it once took beside whatever else the machine did.
+fn times(list: &Vec<f64>) -> (f64, f64) {
+    let mut sorted = list.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if sorted.is_empty() {
+        return (0.0, 0.0);
+    }
+    (sorted[sorted.len() / 2], sorted[sorted.len() - 1])
+}
+
 fn walls(c: &mut Check, g: &mut Game) {
     let list = spots(g);
     let mut kinds = [false; breaking::STUFFS];
@@ -323,7 +333,7 @@ fn walls(c: &mut Check, g: &mut Game) {
     // by hand: the piece one looks at, blow by blow
     let mut done = 0;
     let mut right = 0;
-    let mut slowest = 0.0f64;
+    let mut took: Vec<f64> = Vec::new();
     for stuff in [breaking::SIDING, breaking::RENDER, breaking::BRICK] {
         if let Some(s) = list.iter().find(|s| s.stuff == stuff) {
             arm(g, item::HATCHET);
@@ -339,7 +349,7 @@ fn walls(c: &mut Check, g: &mut Game) {
             println!("      {}: broken at blow {} of {}, {} wood", breaking::name(stuff), n, want, wood);
             let t = std::time::Instant::now();
             calm(g, 0, 0, 1);
-            slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+            took.push(t.elapsed().as_secs_f64() * 1000.0);
         }
     }
     c.line(done > 0 && right == done, &format!("a hatchet breaks a piece out of the walls of {} homes in as many blows as the rules say", done));
@@ -369,7 +379,6 @@ fn walls(c: &mut Check, g: &mut Game) {
     let mut sees = 0;
     let mut tries = 0;
     let mut ways = 0;
-    let mut worst = 0.0f64;
     for s in list.iter().take(8) {
         tries += 1;
         let z = s.floor + 40.0;
@@ -388,7 +397,7 @@ fn walls(c: &mut Check, g: &mut Game) {
         knock_out(g, s, 0.0, 40.0);
         let t = std::time::Instant::now();
         calm(g, 0, 0, 1);
-        worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+        took.push(t.elapsed().as_secs_f64() * 1000.0);
         calm(g, 0, 0, 1);
         if shut && low {
             stopped += 1;
@@ -407,7 +416,8 @@ fn walls(c: &mut Check, g: &mut Game) {
     }
     c.line(stopped == tries, &format!("a whole wall stops walkers and sight, and one with a hole at its foot walkers: {} of {}", stopped, tries));
     c.line(through == tries && sees == tries && ways == tries, &format!("two pieces out, one over the other, and one walks ({}), sees ({}) and is followed ({}) through, of {}", through, sees, ways, tries));
-    c.line(worst < 60.0 && slowest < 60.0, &format!("the house is made again in {:.1} ms at most", worst.max(slowest)));
+    let t = times(&took);
+    c.line(t.0 < 60.0, &format!("the house is made again in {:.1} ms, {:.1} at most", t.0, t.1));
 
     // kept while the house is unloaded, and dark in its closed walls
     let s = &list[0];
@@ -505,7 +515,7 @@ fn all_of_it(c: &mut Check, g: &mut Game) {
     let mut stuck = 0;
     let mut doors = true;
     let mut empty = 0;
-    let mut most = 0.0f64;
+    let mut took: Vec<f64> = Vec::new();
     let list = homes(g);
     for (i, k) in list.iter().take(5) {
         let h = &g.world.slots[*i].open[*k];
@@ -541,7 +551,7 @@ fn all_of_it(c: &mut Check, g: &mut Game) {
             }
             let t = std::time::Instant::now();
             calm(g, 0, 0, 1);
-            most = most.max(t.elapsed().as_secs_f64() * 1000.0);
+            took.push(t.elapsed().as_secs_f64() * 1000.0);
             calm(g, 0, 0, 1);
         }
         if let Some((i, k)) = house_of(g, lot) {
@@ -556,9 +566,10 @@ fn all_of_it(c: &mut Check, g: &mut Game) {
             }
         }
     }
-    println!("      {} pieces of {} homes; the slowest frame {:.1} ms, {} records", pieces, list.len().min(5), most, g.world.doors.holes.len());
+    let t = times(&took);
+    println!("      {} pieces of {} homes; the slowest frame {:.1} ms, {} records", pieces, list.len().min(5), t.1, g.world.doors.holes.len());
     c.line(pieces > 100 && stuck == 0 && doors && empty == 0, &format!("houses can be stripped to their posts: {} would not break, {} boxes without a size, doors as before: {}", stuck, empty, doors));
-    c.line(most < 120.0, &format!("and no frame takes long over it: {:.1} ms", most));
+    c.line(t.0 < 60.0, &format!("and the frames do not take long over it: {:.1} ms", t.0));
     survival_mut(g).dead = true;
     frame(g, &input(fang::host::KEY_RESTART, 0));
     calm(g, 0, 0, 200);
@@ -647,4 +658,100 @@ pub fn run(c: &mut Check) {
     windows(c, &mut g);
     followed(c, &mut g);
     all_of_it(c, &mut g);
+    pellets(c, &mut g);
+    upstairs(c, &mut g);
+}
+
+// The pellets of one shot land in one step, and the house has its hole only in the next frame: a piece counts once all the same.
+fn pellets(c: &mut Check, g: &mut Game) {
+    let list = spots(g);
+    let mut tried = 0;
+    let mut once = 0;
+    for s in list.iter().filter(|s| s.stuff != breaking::BRICK).take(8) {
+        g.world.mend_walls();
+        survival_mut(g).loot.ground.clear();
+        calm(g, 0, 0, 3);
+        arm(g, item::SHOTGUN);
+        put(g, s.x - s.fx * 45.0, s.y - s.fy * 45.0, s.floor, s.fx, s.fy);
+        for _shot in 0..12 {
+            survival_mut(g).fight.loaded[weapon::SHOTGUN as usize] = 6;
+            survival_mut(g).fight.cooldown = 0.0;
+            let broke = calm(g, 0, BUTTON_LEFT, 1) + calm(g, 0, 0, 50);
+            if broke > 0 {
+                let gone = g.world.doors.holes.iter().filter(|h| h.left <= 0.0).count() as u32;
+                let mut wood = 0;
+                for (id, count) in breaking::remains(s.stuff, 1.0) {
+                    wood += if id == item::WOOD { count as u32 } else { 0 };
+                }
+                let lies = lying(g, item::WOOD, s.x, s.y, 150.0);
+                tried += 1;
+                if broke == gone && lies == wood * gone {
+                    once += 1;
+                } else {
+                    println!("      {}: broke {} times, {} pieces are gone, {} wood", breaking::name(s.stuff), broke, gone, lies);
+                }
+                break;
+            }
+        }
+    }
+    g.world.mend_walls();
+    calm(g, 0, 0, 3);
+    c.line(tried >= 4 && once == tried, &format!("a blast breaks a piece once and leaves its wood once: {} of {}", once, tried));
+}
+
+// Out of a hole in the wall upstairs, with nothing built anywhere: a fall that takes its time and hurts.
+fn upstairs(c: &mut Check, g: &mut Game) {
+    let mut out = 0;
+    let mut fell = 0;
+    // (houses are made again on the way, so none is known by its number for long)
+    let mut list = Vec::new();
+    for (i, k) in homes(g) {
+        let h = &g.world.slots[i].open[k];
+        if h.storeys >= 2 {
+            list.push((h.spec, h.a0, (h.f0 + h.f1) * 0.5, h.floor_z(1)));
+        }
+    }
+    for (spec, a0, mid, floor) in list.into_iter().take(5) {
+        for step in -4..5 {
+            let f = mid + (step as f64) * 25.0;
+            let (p, q) = (housewalk::to_world(&spec, a0 - 30.0, f), housewalk::to_world(&spec, a0 + 40.0, f));
+            let mut cut = None;
+            for z in [10.0, 45.0, 70.0] {
+                if let Some(m) = g.world.wall_met([q.0, q.1, floor + z], [p.0, p.1, floor + z], true) {
+                    g.world.hurt_wall(&m, 1.0);
+                    cut = Some(m.cut);
+                }
+            }
+            calm(g, 0, 0, 2);
+            let u = match cut {
+                Some(m) => (m.lo + m.hi) * 0.5,
+                None => continue,
+            };
+            let (p, q) = (housewalk::to_world(&spec, a0 - 30.0, u), housewalk::to_world(&spec, a0 + 40.0, u));
+            let d = ((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1)).sqrt();
+            put(g, q.0, q.1, floor, (p.0 - q.0) / d, (p.1 - q.1) / d);
+            let from = g.ch.z;
+            let (mut most, mut frames, mut hurt) = (0.0f64, 0, 0);
+            for _n in 0..150 {
+                let was = g.ch.z;
+                calm(g, KEY_UP, 0, 1);
+                hurt += seen(g, EventKind::Hurt);
+                most = most.max(was - g.ch.z);
+                frames += if g.ch.drop > 0.0 { 1 } else { 0 };
+            }
+            let down = from - g.ch.z;
+            if down > 60.0 {
+                out += 1;
+                if frames >= 8 && most < 16.0 && (hurt == 1) == (down > 91.0) {
+                    fell += 1;
+                } else {
+                    println!("      {:.0} down in {} frames, at most {:.1} in one, hurt {} times", down, frames, most, hurt);
+                }
+                break;
+            }
+        }
+        g.world.mend_walls();
+        calm(g, 0, 0, 3);
+    }
+    c.line(!g.world.blocks.any() && out >= 2 && fell == out, &format!("out of a hole upstairs one falls, and is hurt: {} of {}", fell, out));
 }

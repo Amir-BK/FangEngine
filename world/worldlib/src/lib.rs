@@ -24,6 +24,7 @@ pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod doors;
+pub mod doorways; // the door in front, and the way through it
 pub mod drivetrain;
 pub mod editfile;
 pub mod editor;
@@ -50,6 +51,7 @@ pub mod indoors;
 pub mod interior;
 pub mod shared; // the game in a world shared with others
 pub mod led; // the own figure when a server decides where it is
+pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
@@ -83,6 +85,7 @@ pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;
 pub mod survive_held;
+pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
 pub mod survive_director;
 pub mod survive_crate;
@@ -99,6 +102,7 @@ pub mod survive_notes;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;
 mod memorial;

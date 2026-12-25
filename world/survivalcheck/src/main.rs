@@ -13,8 +13,10 @@ mod doors;
 mod edits;
 mod fight;
 mod foes;
+mod hardcore;
 mod harness;
 mod island;
+mod ladders;
 mod lens;
 mod life;
 mod loot;
@@ -30,6 +32,7 @@ mod sight;
 mod thrill;
 mod sites;
 mod swim;
+mod view;
 mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
@@ -50,10 +53,13 @@ fn main() {
     if roads::all_asked(&mut c) {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
+    if part("view") { view::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
+    if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
+    if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
@@ -68,6 +74,7 @@ fn main() {
     if part("night") { night::run(&mut c); }
     if part("director") { director::run(&mut c); }
     if part("thrill") { thrill::run(&mut c); }
+    if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }

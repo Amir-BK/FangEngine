@@ -1,0 +1,287 @@
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, eqb, false, leb, length, max, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use get_elem?
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, resets-Eye as Eye, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+from Rattle.wire.specs use text_bytes
+from Rattle.wire.types use tell-Mark as Mark, tell-Own as Own, tell-Pocket as Pocket
+
+-- A list in a file is its items one after another.
+abbrev pub each_bytes : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each_bytes _ [] = []
+each_bytes bytes (a ∷ rest) = bytes a ++ each_bytes bytes rest
+
+abbrev pub all_of : {A : Type 0} → (A → Type 0) → List A → Type 0
+all_of _ [] = ⊤
+all_of fits (a ∷ rest) = fits a × all_of fits rest
+
+abbrev pub feet_bytes : Own → List ℕ
+feet_bytes o =
+  little_endian 8 o.x ++ little_endian 8 o.y ++ little_endian 8 o.z ++ little_endian 8 o.road ++ little_endian 8 o.depth
+    ++ little_endian 4 o.yaw ++ little_endian 4 o.speed ++ little_endian 4 o.aside ++ little_endian 4 o.legs ++ little_endian 2 o.state
+
+abbrev pub feet_fits : Own → Type 0
+feet_fits o =
+  (o.x < 2 ^ 64) × (o.y < 2 ^ 64) × (o.z < 2 ^ 64) × (o.road < 2 ^ 64) × (o.depth < 2 ^ 64) × (o.yaw < 2 ^ 32)
+    × (o.speed < 2 ^ 32) × (o.aside < 2 ^ 32) × (o.legs < 2 ^ 32) × (o.state < 2 ^ 16)
+
+abbrev pub folk_bytes : Folk → List ℕ
+folk_bytes f =
+  little_endian 2 f.who ++ text_bytes f.hash ++ text_bytes f.name ++ text_bytes f.looks ++ f.placed ∷ feet_bytes f.feet
+    ++ little_endian 4 f.spent
+
+-- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
+abbrev pub folk_short : Folk → Type 0
+folk_short f = (length f.hash ≤ 32) × (length f.name ≤ 24) × (length f.looks ≤ 16)
+
+abbrev pub folk_fits : Folk → Type 0
+folk_fits f =
+  (f.who < 2 ^ 16) × (length f.hash ≤ 32) × (length f.name ≤ 24) × (length f.looks ≤ 16) × feet_fits f.feet × (f.spent < 2 ^ 32)
+
+abbrev pub door_bytes : Door → List ℕ
+door_bytes d =
+  little_endian 8 d.lot_x ++ little_endian 8 d.lot_y ++ little_endian 2 d.n ++ little_endian 2 d.area_x ++ little_endian 2 d.area_y
+    ++ d.state ∷ little_endian 2 d.points ++ d.mends ∷ little_endian 8 d.touched
+
+abbrev pub door_fits : Door → Type 0
+door_fits d =
+  (d.lot_x < 2 ^ 64) × (d.lot_y < 2 ^ 64) × (d.n < 2 ^ 16) × (d.area_x < 2 ^ 16) × (d.area_y < 2 ^ 16) × (d.points < 2 ^ 16)
+    × (d.touched < 2 ^ 64)
+
+abbrev pub body_bytes : Save → List ℕ
+body_bytes s =
+  little_endian 4 s.stamp ++ little_endian 8 s.at ++ text_bytes s.word ++ text_bytes s.given
+    ++ little_endian 2 (length s.folk) ++ each_bytes folk_bytes s.folk
+    ++ little_endian 2 (length s.doors) ++ each_bytes door_bytes s.doors
+
+abbrev pub save_short : Save → Type 0
+save_short s = (length s.word ≤ 32) × (length s.given ≤ 32) × (length s.folk ≤ 65535) × (length s.doors ≤ 65535) × all_of folk_short s.folk
+
+abbrev pub save_fits : Save → Type 0
+save_fits s =
+  (s.stamp < 2 ^ 32) × (s.at < 2 ^ 64) × (length s.word ≤ 32) × (length s.given ≤ 32) × (length s.folk ≤ 65535)
+    × (length s.doors ≤ 65535) × all_of folk_fits s.folk × all_of door_fits s.doors
+
+-- The checksum: each byte takes what there is times an odd number and adds itself and one. From a start, and for a byte, this can be undone,
+-- so a change of one byte always changes the end; zeros in place of the end of a file change it too.
+abbrev pub sum_from : ℕ → List ℕ → ℕ
+sum_from h [] = h
+sum_from h (b ∷ rest) = sum_from ((h * 1099511628211 % 18446744073709551616 + (b + 1)) % 18446744073709551616) rest
+
+abbrev pub sum_of : List ℕ → ℕ
+sum_of bytes = sum_from 14695981039346656037 bytes
+
+-- "FANGSAVE", format 1, the body's length and sum, the body.
+abbrev pub framed : List ℕ → List ℕ
+framed body =
+  [ 70, 65, 78, 71, 83, 65, 86, 69 ] ++ little_endian 2 1 ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body
+
+abbrev pub file_bytes : Save → List ℕ
+file_bytes s = framed (body_bytes s)
+
+-- The book of doors. A door's name is its lot and its number.
+abbrev pub Named : Door → ℕ → ℕ → ℕ → Type 0
+Named d lot_x lot_y n = (d.lot_x ≡ lot_x) × (d.lot_y ≡ lot_y) × (d.n ≡ n)
+
+-- No record before place `i` has the name.
+abbrev pub Unnamed : List Door → ℕ → ℕ → ℕ → ℕ → Type 0
+Unnamed doors i lot_x lot_y n = (j : ℕ) (e : Door) → j < i → get_elem? doors j ≡ Some e → Named e lot_x lot_y n → ⊥
+
+-- The record at `i` is the first of that name.
+abbrev pub First : List Door → ℕ → ℕ → ℕ → ℕ → Type 0
+First doors i lot_x lot_y n = ((e : Door) × (get_elem? doors i ≡ Some e) × Named e lot_x lot_y n) × Unnamed doors i lot_x lot_y n
+
+abbrev pub Absent : List Door → ℕ → ℕ → ℕ → Type 0
+Absent doors lot_x lot_y n = (j : ℕ) (e : Door) → get_elem? doors j ≡ Some e → Named e lot_x lot_y n → ⊥
+
+-- Within `reach` in both directions, as whole numbers.
+abbrev pub close : ℕ → ℕ → ℕ → Door → Bool
+close x y reach d = leb x (d.area_x + reach) && leb d.area_x (x + reach) && leb y (d.area_y + reach) && leb d.area_y (y + reach)
+
+abbrev pub within : ℕ → ℕ → ℕ → List Door → List Door
+within _ _ _ [] = []
+within x y reach (d ∷ rest) = cond (close x y reach d) [ d ] [] ++ within x y reach rest
+
+-- A bag. How many of an item its pockets hold together.
+abbrev pub held : ℕ → Pocket → ℕ
+held item p = cond (eqb p.item item) p.count 0
+
+abbrev pub count_in : ℕ → List Pocket → ℕ
+count_in _ [] = 0
+count_in item (p ∷ rest) = held item p + count_in item rest
+
+-- No pocket holds more than it did, or than a stack.
+abbrev pub Within : ℕ → List Pocket → List Pocket → Type 0
+Within stack old new = (j : ℕ) (p q : Pocket) → get_elem? old j ≡ Some p → get_elem? new j ≡ Some q → q.count ≤ max p.count stack
+
+-- A pocket that takes no more of the item: it is not an empty one that could take some, and no stack of the item with room left.
+abbrev pub Closed : ℕ → ℕ → Pocket → Type 0
+Closed item stack p = (0 < stack → 0 < p.count) × (p.item ≡ item → stack ≤ p.count)
+
+abbrev pub NoRoom : ℕ → ℕ → List Pocket → Type 0
+NoRoom item stack bag = (j : ℕ) (p : Pocket) → get_elem? bag j ≡ Some p → Closed item stack p
+
+-- The marks of a house. What counts for an id is its first mark.
+abbrev pub marked_in : ℕ → List Mark → ℕ
+marked_in _ [] = 0
+marked_in id (m ∷ rest) = cond (eqb m.id id) m.count (marked_in id rest)
+
+abbrev pub without : ℕ → List Mark → List Mark
+without _ [] = []
+without id (m ∷ rest) = cond (eqb m.id id) [] [ m ] ++ without id rest
+
+abbrev pub Unmarked : List Mark → ℕ → Type 0
+Unmarked marks id = (j : ℕ) (m : Mark) → get_elem? marks j ≡ Some m → m.id ≡ id → ⊥
+
+-- The mark at `i` is the first of that id.
+abbrev pub FirstMark : List Mark → ℕ → ℕ → Type 0
+FirstMark marks i id =
+  ((m : Mark) × (get_elem? marks i ≡ Some m) × (m.id ≡ id)) × ((j : ℕ) (m : Mark) → j < i → get_elem? marks j ≡ Some m → m.id ≡ id → ⊥)
+
+-- The houses. A house's name is its lot.
+abbrev pub OfLot : House → ℕ → ℕ → Type 0
+OfLot h lot_x lot_y = (h.lot_x ≡ lot_x) × (h.lot_y ≡ lot_y)
+
+abbrev pub FirstHouse : List House → ℕ → ℕ → ℕ → Type 0
+FirstHouse houses i lot_x lot_y =
+  ((h : House) × (get_elem? houses i ≡ Some h) × OfLot h lot_x lot_y)
+    × ((j : ℕ) (h : House) → j < i → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥)
+
+abbrev pub NoHouse : List House → ℕ → ℕ → Type 0
+NoHouse houses lot_x lot_y = (j : ℕ) (h : House) → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥
+
+-- Formats 2 and 3 of the file. The frame is the same but for the number of the format.
+abbrev pub framed_as : ℕ → List ℕ → List ℕ
+framed_as format body =
+  [ 70, 65, 78, 71, 83, 65, 86, 69 ] ++ little_endian 2 format ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body
+
+abbrev pub saved_pocket_bytes : Pocket → List ℕ
+saved_pocket_bytes p = p.item ∷ little_endian 2 p.count
+
+abbrev pub saved_pocket_fits : Pocket → Type 0
+saved_pocket_fits p = p.count < 2 ^ 16
+
+abbrev pub saved_mark_bytes : Mark → List ℕ
+saved_mark_bytes m = little_endian 8 m.id ++ little_endian 2 m.count
+
+abbrev pub saved_mark_fits : Mark → Type 0
+saved_mark_fits m = (m.id < 2 ^ 64) × (m.count < 2 ^ 16)
+
+abbrev pub bagged_bytes : Bagged → List ℕ
+bagged_bytes b = little_endian 2 b.who ++ length b.pockets ∷ each_bytes saved_pocket_bytes b.pockets
+
+abbrev pub bagged_short : Bagged → Type 0
+bagged_short b = length b.pockets ≤ 20
+
+abbrev pub bagged_fits : Bagged → Type 0
+bagged_fits b = (b.who < 2 ^ 16) × (length b.pockets ≤ 20) × all_of saved_pocket_fits b.pockets
+
+abbrev pub house_bytes : House → List ℕ
+house_bytes h =
+  little_endian 8 h.lot_x ++ little_endian 8 h.lot_y ++ little_endian 2 h.area_x ++ little_endian 2 h.area_y ++ little_endian 4 h.round
+    ++ little_endian 8 h.touched ++ little_endian 2 (length h.marks) ++ each_bytes saved_mark_bytes h.marks
+
+abbrev pub house_short : House → Type 0
+house_short h = length h.marks ≤ 1024
+
+abbrev pub house_fits : House → Type 0
+house_fits h =
+  (h.lot_x < 2 ^ 64) × (h.lot_y < 2 ^ 64) × (h.area_x < 2 ^ 16) × (h.area_y < 2 ^ 16) × (h.round < 2 ^ 32) × (h.touched < 2 ^ 64)
+    × (length h.marks ≤ 1024) × all_of saved_mark_fits h.marks
+
+-- The body of format 2.
+abbrev pub second_bytes : Kept → List ℕ
+second_bytes k =
+  body_bytes k.save ++ text_bytes k.secret ++ little_endian 4 k.rules
+    ++ little_endian 2 (length k.bags) ++ each_bytes bagged_bytes k.bags
+    ++ little_endian 2 (length k.houses) ++ each_bytes house_bytes k.houses
+
+abbrev pub second_file : Kept → List ℕ
+second_file k = framed_as 2 (second_bytes k)
+
+-- What the writer and the reader of format 2 ask and give: all but the things on the ground.
+abbrev pub second_short : Kept → Type 0
+second_short k =
+  save_short k.save × (length k.secret ≤ 32) × (length k.bags ≤ 65535) × (length k.houses ≤ 65535)
+    × all_of bagged_short k.bags × all_of house_short k.houses
+
+abbrev pub second_fits : Kept → Type 0
+second_fits k =
+  save_fits k.save × (length k.secret ≤ 32) × (k.rules < 2 ^ 32) × (length k.bags ≤ 65535) × (length k.houses ≤ 65535)
+    × all_of bagged_fits k.bags × all_of house_fits k.houses
+
+-- Format 3: the things on the ground come behind.
+abbrev pub thing_bytes : Thing → List ℕ
+thing_bytes t =
+  little_endian 4 t.id ++ t.item ∷ little_endian 2 t.count ++ little_endian 2 t.area_x ++ little_endian 2 t.area_y ++ little_endian 4 t.x
+    ++ little_endian 4 t.y ++ little_endian 4 t.z ++ little_endian 8 t.touched
+
+abbrev pub thing_fits : Thing → Type 0
+thing_fits t =
+  (t.id < 2 ^ 32) × (t.count < 2 ^ 16) × (t.area_x < 2 ^ 16) × (t.area_y < 2 ^ 16) × (t.x < 2 ^ 32) × (t.y < 2 ^ 32) × (t.z < 2 ^ 32)
+    × (t.touched < 2 ^ 64)
+
+abbrev pub kept_bytes : Kept → List ℕ
+kept_bytes k = second_bytes k ++ little_endian 2 (length k.things) ++ each_bytes thing_bytes k.things
+
+abbrev pub all_bytes : Kept → List ℕ
+all_bytes k = framed_as 3 (kept_bytes k)
+
+abbrev pub kept_short : Kept → Type 0
+kept_short k = second_short k × (length k.things ≤ 65535)
+
+abbrev pub kept_fits : Kept → Type 0
+kept_fits k = second_fits k × (length k.things ≤ 65535) × all_of thing_fits k.things
+
+-- A file of format 2 says what was saved then, and nothing lay on the ground.
+abbrev pub OfSecond : List ℕ → Kept → Type 0
+OfSecond bytes k = (bytes ≡ second_file k) × (k.things ≡ [])
+
+-- A file of format 1 says what was saved then, and there were no secret, bags, houses or things.
+abbrev pub OfFirst : List ℕ → Kept → Type 0
+OfFirst bytes k = (bytes ≡ file_bytes k.save) × (k.secret ≡ []) × (k.rules ≡ 0) × (k.bags ≡ []) × (k.houses ≡ []) × (k.things ≡ [])
+
+-- A list without the one at place `i`.
+abbrev pub but : {A : Type 0} → List A → ℕ → List A
+but list i = take i list ++ drop (i + 1) list
+
+-- What lies on the ground. How many of an item lie there together.
+abbrev pub lies : ℕ → Thing → ℕ
+lies item t = cond (eqb t.item item) t.count 0
+
+abbrev pub lying : ℕ → List Thing → ℕ
+lying _ [] = 0
+lying item (t ∷ rest) = lies item t + lying item rest
+
+abbrev pub in_chunk : ℕ → ℕ → Thing → ℕ
+in_chunk x y t = cond (eqb t.area_x x && eqb t.area_y y) 1 0
+
+abbrev pub crowd : ℕ → ℕ → List Thing → ℕ
+crowd _ _ [] = 0
+crowd x y (t ∷ rest) = in_chunk x y t + crowd x y rest
+
+abbrev pub NoThing : List Thing → ℕ → Type 0
+NoThing things id = (j : ℕ) (t : Thing) → get_elem? things j ≡ Some t → t.id ≡ id → ⊥
+
+-- The thing at `i` is the first of that id.
+abbrev pub FirstThing : List Thing → ℕ → ℕ → Type 0
+FirstThing things i id =
+  ((t : Thing) × (get_elem? things i ≡ Some t) × (t.id ≡ id)) × ((j : ℕ) (t : Thing) → j < i → get_elem? things j ≡ Some t → t.id ≡ id → ⊥)
+
+-- An eye within 5 chunks of a chunk, both ways.
+abbrev pub sees : ℕ → ℕ → Eye → Bool
+sees x y e = leb x (e.area_x + 5) && leb e.area_x (x + 5) && leb y (e.area_y + 5) && leb e.area_y (y + 5)
+
+abbrev pub Quiet : List Eye → ℕ → ℕ → Type 0
+Quiet eyes x y = (j : ℕ) (e : Eye) → get_elem? eyes j ≡ Some e → sees x y e ≡ false
+
+-- When something may become as it was: its time is up, and there is no eye near it.
+abbrev pub Due : List Eye → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Due eyes x y touched after now = (touched + after ≤ now) × Quiet eyes x y
+
+-- A house with other things in it, none of them taken and nothing open.
+abbrev pub refilled : House → House
+refilled h =
+  record {
+    lot_x = h.lot_x; lot_y = h.lot_y; area_x = h.area_x; area_y = h.area_y; round = (h.round + 1) % 2 ^ 32; touched = h.touched; marks = [];
+  }

@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`).
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -83,7 +83,7 @@ What you run depends on the compiler that built it:
   doors that zombies beat down, sneaking, packs that call each other, public buildings to search, town squares, a 90 m sword memorial, and a map. It plays on an
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
   boats lie at the shore ([docs/design/water.md](docs/design/water.md)).
-- **Together on one island, a beginning:** in the launcher's mode "Online" players from browsers and from Windows walk about on one server, see each other and meet in houses. There is nothing to fight or to find there yet
+- **Together on one island, a beginning:** in the launcher's mode "Online" one picks a server from a list, and players from browsers and from Windows walk about on one server, see each other in the clothes each has chosen, open doors and meet in houses. The server remembers players and doors. There is nothing to fight or to find there yet
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,
@@ -111,7 +111,7 @@ The project is also a test of how agents build software together.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
   and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
-  proofs, flight, default pictures) in about four minutes.
+  proofs, flight, the server, default pictures) in about twenty minutes, once a day; `--branch` is the three-minute part.
 - **Sessions that can be played again.** A session in the window is recorded as a tape and replays exactly. F8 files a report
   with that tape; `tools/report.sh` then replays it, searches the commits for the one that broke it, shortens it to what
   matters, and makes a clip of before and after ([docs/design/feedback.md](docs/design/feedback.md)).
@@ -466,7 +466,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png).
 - **Forests** (part of the richer look): the trees have real branches, thousands of leaves and their natural
-  size, 12 to 20 m, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe; ferns cover the floor ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
+  size, 12 to 20 m and up to 30 m in the high woods of bare trunks, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe.
+  Some have dried out or died; young trees, bushes, ferns, bilberries and fallen trunks stand and lie on a floor of needles ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
   [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -596,9 +597,9 @@ army bases have one, and so does the first supply crate. In the console (F1): `g
 **Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 
-**And you can build.** Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
-wheel changes between wooden blocks, stairs, metal blocks, doors and windows, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
-Your base stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
+**Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
+wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
@@ -610,7 +611,8 @@ drops fast. **B** stops and hovers. The plane climbs at about 9 m/s with full po
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported
-from ZombieGame and compared with its JavaScript. `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
+from ZombieGame and compared with its JavaScript. That is **Survival Arcade**; with `FANG_HARDCORE=1` beside it, or picked in the launcher, it is **Hardcore Survival**: slow and quiet, nobody is sent after
+you by day or night, no supply crates, no brutes ([docs/design/modes.md](docs/design/modes.md)). `tools\survive.cmd` starts it on Windows; `tools/check-survival.sh` plays a whole
 life by script with three compilers' builds and compares the text. Whoever is shot, clubbed or run over falls as a ragdoll
 (`worldlib/src/ragdoll.rs`). Things lie in the houses where they would (on tables, desks, beds and floors, or
 behind the doors of wardrobes, fridges and cupboards): `E` takes the thing looked at, or opens and shuts what is in front. Towns have a police station, a school, a fire station and a power station, and the country has bases,
@@ -661,6 +663,9 @@ floors and the camera in every frame.
 
 An airfield's control tower (nine flights up to the cab), its hangar and the garden sheds can be walked into
 too (`worldlib/src/sites.rs`).
+
+Shops, diners, schools, blocks of flats, police and fire stations have a ladder to the roof, and a barn one to its hay loft: walk into it to
+climb, forward goes up and back goes down, and from the roof walk out at it to go down. Zombies climb after you ([docs/design/ladders.md](docs/design/ladders.md)).
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 

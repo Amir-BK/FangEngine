@@ -3,7 +3,7 @@
 // that nothing is left of them in a new life.
 
 use fang::batch::Batch;
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_DOWN, KEY_E, KEY_R, KEY_T, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_F, KEY_FIRE, KEY_THRUST, KEY_R, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin};
 use survival::bag::Stack;
 use survival::building::{self, SIDE};
@@ -52,7 +52,7 @@ fn fill(g: &mut Game) {
 
 // A block on the lattice of the whole world, or of `like`, `right` and `up` blocks from it.
 fn cube(g: &Game, kind: u8, x: f64, y: f64, z: f64) -> Built {
-    Built { kind: kind, x: x, y: y, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::EAST, over: blocks::Blocks::is_over(z, g.world.footing(x, y)), left: 1.0, hid: 0, open: false }
+    Built { kind: kind, x: x, y: y, ux: 1.0, uy: 0.0, z: z, foot: z, turn: blocks::EAST, over: blocks::Blocks::is_over(z, g.world.footing(x, y)), left: 1.0, hid: 0 }
 }
 
 // Level open ground near the figure: its middle.
@@ -346,157 +346,6 @@ fn beaten(c: &mut Check, g: &mut Game, x: f64, y: f64) {
     c.line(n == 3 && lies == 1, &format!("three blows of the hatchet break a wooden block, and leave its wood ({} blows, {} wood)", n, lies));
 }
 
-// A wall three wide and two high across the way, with a door or a window in its middle.
-fn front(g: &mut Game, x: f64, y: f64, kind: u8, turn: u8) {
-    let z = g.world.footing(x, y);
-    g.world.blocks.clear();
-    for k in -3..4 {
-        for up in 0..2 {
-            let mut b = cube(g, building::WOOD, x + 100.0, y + 40.0 * (k as f64), z + SIDE * (up as f64));
-            if k == 0 && (kind == building::WINDOW || up == 0) {
-                b.kind = kind;
-                b.turn = turn;
-            } else if k == 0 {
-                continue;
-            }
-            g.world.blocks.add(b);
-        }
-    }
-}
-
-fn doors(c: &mut Check, g: &mut Game, x: f64, y: f64) {
-    let mut scratch = Vec::new();
-    let z = g.world.footing(x, y);
-    // placed by hand
-    g.world.blocks.clear();
-    put(g, x, y, 1.0, 0.0);
-    fill(g);
-    calm(g, KEY_T, 0, -0.1, 1);
-    survival_mut(g).building.kind = building::DOOR;
-    calm(g, 0, 0, -0.1, 20);
-    calm(g, 0, BUTTON_LEFT, -0.1, 1);
-    let made = g.world.blocks.list.len() == 1 && g.world.blocks.list[0].kind == building::DOOR && survival(g).bag.count(item::WOOD) == 8;
-    c.line(made && (g.world.blocks.list[0].top() - g.world.blocks.list[0].z - 2.0 * SIDE).abs() < 0.1, "a door is placed for two wood, two blocks high");
-    // the wall round it goes on beside its upper half and over it, and nothing goes into it
-    if made {
-        let d = g.world.blocks.list[0];
-        let mut in_it = d;
-        in_it.kind = building::WOOD;
-        in_it.z = d.z + SIDE;
-        let mut over = in_it;
-        over.z = d.z + 2.0 * SIDE;
-        c.line(g.world.blocks.taken(&in_it) && !g.world.blocks.taken(&over), "its upper half is taken, and what is over it is free");
-    }
-    calm(g, KEY_T, 0, 0.0, 1);
-    survival_mut(g).loot.ground.clear(); // (what lies there would be taken first)
-    // from each side of it, whichever way it was built
-    let mut fine = 0;
-    let mut told = true;
-    for turn in [blocks::EAST, blocks::WEST] {
-        for back in 0..2 {
-            front(g, x, y, building::DOOR, turn);
-            let n = g.world.blocks.list.len();
-            let way = if back == 0 { 1.0 } else { -1.0 };
-            put(g, x + 100.0 - way * 100.0, y, way, 0.0);
-            calm(g, KEY_UP, 0, 0.0, 90);
-            let stopped = (x + 100.0 - g.ch.x) * way > -6.0; // (its leaf is at one side of its place)
-            let dark = g.world.sight_blocked([x, y, z + 45.0], [x + 200.0, y, z + 45.0], &mut scratch).is_some();
-            told = told && survival(g).use_prompt() == Some("Open door".to_string());
-            calm(g, KEY_E, 0, 0.0, 1);
-            calm(g, 0, 0, 0.0, 2);
-            told = told && survival(g).use_prompt() == Some("Close door".to_string());
-            let light = g.world.sight_blocked([x, y, z + 45.0], [x + 200.0, y, z + 45.0], &mut scratch).is_none();
-            calm(g, KEY_UP, 0, 0.0, 60);
-            let through = (g.ch.x - x - 100.0) * way > 45.0;
-            // and shut again from the far side
-            g.boom = Boom::new(atan2(way as f32, 0.0));
-            put(g, x + 100.0 + way * 45.0, y, -way, 0.0);
-            calm(g, KEY_E, 0, 0.0, 1);
-            calm(g, 0, 0, 0.0, 2);
-            let shut = g.world.sight_blocked([x, y, z + 45.0], [x + 200.0, y, z + 45.0], &mut scratch).is_some();
-            if stopped && dark && light && through && shut && g.world.blocks.list.len() == n {
-                fine += 1;
-            } else {
-                println!("      turn {} from {}: stopped {} dark {} open {} through {} shut {}", turn, back, stopped, dark, light, through, shut);
-            }
-        }
-    }
-    c.line(fine == 4, &format!("a door stops walkers and sight until E opens it, and E shuts it again ({} of 4)", fine));
-    c.line(told, "and the screen says so");
-    // shut on somebody: moved aside, to one side of it
-    front(g, x, y, building::DOOR, blocks::EAST);
-    let i = g.world.blocks.list.iter().position(|b| b.kind == building::DOOR).unwrap_or(0);
-    g.world.blocks.list[i].open = true;
-    put(g, x + 82.0, y, 1.0, 0.0);
-    g.ch.z = z; // (put() sets one on the top of what is there)
-    calm(g, 0, 0, 0.0, 2);
-    calm(g, KEY_E, 0, 0.0, 1);
-    let far = g.ch.x > x + 83.0; // (either side will do)
-    calm(g, if far { KEY_UP } else { KEY_DOWN }, 0, 0.0, 40);
-    c.line(!g.world.blocks.list[i].open && (g.ch.x - x - 83.0).abs() > 25.0, "one that is shut on the player lets them go");
-    // zombies
-    let bash = |g: &mut Game, open: bool, most: f64| -> (Option<f64>, bool) {
-        front(g, x, y, building::DOOR, blocks::EAST);
-        let i = g.world.blocks.list.iter().position(|b| b.kind == building::DOOR).unwrap_or(0);
-        g.world.blocks.list[i].open = open;
-        // the rest of a closed yard
-        let ground = g.world.footing(x, y);
-        for k in -3..4 {
-            for up in 0..2 {
-                let at = ground + SIDE * (up as f64);
-                for (bx, by) in [(x - 100.0, y + 40.0 * (k as f64)), (x + 20.0 * (k as f64) * 2.0 - 20.0, y - 120.0), (x + 40.0 * (k as f64) - 20.0, y + 120.0)] {
-                    let b = cube(g, building::METAL, bx, by, at);
-                    g.world.blocks.add(b);
-                }
-            }
-        }
-        put(g, x, y, 1.0, 0.0);
-        let there = g.world.footing(x + 200.0, y);
-        survival_mut(g).foes.spawn(foe::WALKER, x + 200.0, y, there, 0.0, Mind::Hunt, true);
-        let n = g.world.blocks.list.len();
-        let mut t = 0.0;
-        while t < most {
-            for f in survival_mut(g).foes.list.iter_mut() {
-                f.hunt = 60.0;
-                f.mind = Mind::Hunt;
-            }
-            survival_mut(g).needs = Needs::new();
-            frame(g, &input(0, 0));
-            t += DT as f64;
-            let inside = survival(g).foes.list.iter().any(|f| f.x < x + 60.0);
-            if g.world.blocks.list.len() < n || inside {
-                return (Some(t), inside);
-            }
-        }
-        (None, false)
-    };
-    let (t, _in) = bash(g, false, 60.0);
-    c.line(t.map(|t| t > 20.0 && t < 40.0).unwrap_or(false), &format!("a walker beats a shut one down in {:.1} s", t.unwrap_or(0.0)));
-    let (t, inside) = bash(g, true, 15.0);
-    c.line(inside, &format!("and comes in at an open one ({:.1} s)", t.unwrap_or(0.0)));
-    // a window
-    for turn in [blocks::EAST, blocks::NORTH] {
-        front(g, x, y, building::WINDOW, turn);
-        put(g, x, y, 1.0, 0.0);
-        let mut seen = 0;
-        for h in [15.0, 25.0, 50.0, 56.0, 65.0] {
-            if g.world.sight_blocked([x, y, z + h], [x + 200.0, y, z + h], &mut scratch).is_none() {
-                seen += 1;
-            }
-        }
-        calm(g, KEY_UP, 0, 0.0, 90);
-        if turn == blocks::EAST {
-            c.line(seen == 5 && g.ch.x < x + 70.0, &format!("a window lets sight and shots through, and nobody ({} of 5 lines)", seen));
-        } else {
-            c.line(seen == 0, "but only the way it faces");
-        }
-    }
-    let mut out = Batch::new();
-    g.world.blocks.draw(x, y, x, y, &mut out);
-    c.line(out.triangle_count() > 100, "they are drawn");
-    g.world.blocks.clear();
-}
-
 fn many(c: &mut Check, g: &mut Game, x: f64, y: f64) {
     let z = g.world.footing(x, y);
     g.world.blocks.clear();
@@ -612,93 +461,9 @@ fn doorways(c: &mut Check, g: &mut Game) {
     c.line(tried > 3 && tight == tried, &format!("{} of {} front doorways are closed by two blocks", tight, tried));
 }
 
-// In a home, looking at a window: blocks stand on the floor before it, one over the other, and close it.
-fn panes(c: &mut Check, g: &mut Game) {
-    let mut tried = 0;
-    let mut right = 0;
-    let mut scratch = Vec::new();
-    for i in 0..g.world.slots.len() {
-        for k in 0..g.world.slots[i].open.len() {
-            for n in 0..g.world.slots[i].open[k].cuts.len() {
-                let (spec, cut, floor) = {
-                    let h = &g.world.slots[i].open[k];
-                    (h.spec, h.cuts[n], h.floor_z(0))
-                };
-                if tried >= 12 || spec.civic != 0 || cut.door || cut.floor != 0 || cut.side < 0 {
-                    continue;
-                }
-                let mid = (cut.lo + cut.hi) * 0.5;
-                let inward = if cut.side == 0 || cut.side == 2 { 1.0 } else { -1.0 };
-                let at = |u: f64, v: f64| -> (f64, f64) { if cut.along_i { to_world(&spec, u, v) } else { to_world(&spec, v, u) } };
-                let across = (cut.t0 + cut.t1) * 0.5;
-                let who = at(mid, across + inward * 85.0);
-                let to = at(mid, across);
-                let (mut x, mut y) = who;
-                if g.world.collide_circle(&mut x, &mut y, 13.0, floor, &mut scratch) {
-                    continue; // (furniture)
-                }
-                // (and room for blocks before it)
-                let row = ((cut.hi - cut.lo) / SIDE).ceil();
-                let mut clear = true;
-                for s in 0..(row as i32 * 2 + 3) {
-                    let (mut x, mut y) = at(mid + (s as f64 - (row * 2.0 + 2.0) * 0.5) * SIDE * 0.5, across + inward * 32.0);
-                    clear = clear && !g.world.collide_circle(&mut x, &mut y, 10.0, floor, &mut scratch);
-                }
-                if !clear {
-                    continue;
-                }
-                g.world.blocks.clear();
-                let yaw = atan2(-(to.0 - who.0) as f32, -(to.1 - who.1) as f32);
-                g.ch.place(who.0, who.1, yaw);
-                g.ch.z = floor;
-                g.boom = Boom::new(yaw);
-                calm(g, 0, 0, 0.0, 3);
-                fill(g);
-                survival_mut(g).bag.slots[1] = Some(Stack { item: item::WOOD, count: 40 });
-                calm(g, KEY_T, 0, 0.0, 1);
-                let mut inside = true;
-                for s in 0..124 {
-                    let k = s % 21; // from the middle outwards, to both sides
-                    g.boom.yaw = yaw + (((k + 1) / 2) as f32) * (if k % 2 == 0 { 0.045 } else { -0.045 });
-                    calm(g, 0, BUTTON_LEFT, 0.0, 1);
-                    calm(g, 0, 0, 0.0, 13);
-                }
-                calm(g, KEY_T, 0, 0.0, 1);
-                for b in g.world.blocks.list.iter() {
-                    let q = worldlib::housewalk::to_local(&spec, b.x, b.y);
-                    let v = if cut.along_i { q.1 } else { q.0 };
-                    inside = inside && (v - across) * inward > 15.0 && b.z < floor + 94.0;
-                }
-                // no line from the room out of the window is left
-                let mut seen = 0;
-                for u in [cut.lo + 3.0, mid, cut.hi - 3.0] {
-                    for up in [0.15, 0.5, 0.8] {
-                        let h = cut.z0 + (cut.z1 - cut.z0) * up;
-                        let (p, q) = (at(u, across + inward * 80.0), at(u, across - inward * 20.0));
-                        seen += if g.world.blocks.enter([p.0, p.1, h], [q.0, q.1, h], 0.0).0 > 1.0 { 1 } else { 0 };
-                    }
-                }
-                tried += 1;
-                if inside && seen == 0 {
-                    right += 1;
-                } else {
-                    println!("      a window {:.0} wide, sill {:.0} up to {:.0}: {} blocks, all inside {}, {} of 9 lines still out", cut.hi - cut.lo, cut.z0 - floor, cut.z1 - floor, g.world.blocks.list.len(), inside, seen);
-                    for b in g.world.blocks.list.iter() {
-                        let q = worldlib::housewalk::to_local(&spec, b.x, b.y);
-                        let (u, v) = if cut.along_i { q } else { (q.1, q.0) };
-                        println!("         {:.0} along, {:.0} in, {:.0} up", u - mid, (v - across) * inward, b.z - floor);
-                    }
-                }
-                g.world.blocks.clear();
-            }
-        }
-    }
-    c.line(tried >= 3 && right == tried, &format!("{} of {} windows that were looked at are closed from inside", right, tried));
-}
-
 pub fn run(c: &mut Check) {
     println!("building:");
-    c.line(building::next(building::WINDOW, 1) == building::WOOD && building::next(building::WOOD, -1) == building::WINDOW && building::next(building::METAL, 1) == building::DOOR, "the kinds go round");
+    c.line(building::next(building::METAL, 1) == building::WOOD && building::next(building::WOOD, -1) == building::METAL, "the kinds go round");
     let mut g = new_game();
     calm(&mut g, 0, 0, 0.0, 5);
     let (x, y) = match field(&g) {
@@ -712,11 +477,142 @@ pub fn run(c: &mut Check) {
     by_hand(c, &mut g, x, y);
     walking(c, &mut g, x, y);
     beaten(c, &mut g, x, y);
-    doors(c, &mut g, x, y);
     many(c, &mut g, x, y);
     let mut g = new_game();
     g.world.set_rich(true);
     calm(&mut g, 0, 0, 0.0, 300);
     doorways(c, &mut g);
-    panes(c, &mut g);
+    roofs(c, &mut g);
+    aircraft(c);
+}
+
+// A tower beside a home: off it one steps onto the roof, not through it, walks over it and falls off its far edge; and nobody goes in through
+// the gable. Indoors no roof is in the way.
+fn roofs(c: &mut Check, g: &mut Game) {
+    let mut list = Vec::new();
+    let mut floors = 0;
+    let mut lifted = 0;
+    for i in 0..g.world.slots.len() {
+        for h in g.world.slots[i].open.iter() {
+            for k in 0..h.storeys {
+                let (a0, a1, f0, f1) = h.foot(k);
+                for n in 0..25 {
+                    let (a, f) = (a0 + (a1 - a0) * (0.1 + 0.2 * (n % 5) as f64), f0 + (f1 - f0) * (0.1 + 0.2 * (n / 5) as f64));
+                    let p = to_world(&h.spec, a, f);
+                    if let Some((z, true)) = h.surface(p.0, p.1, h.floor_z(k)) {
+                        floors += 1;
+                        if g.world.house_surface(p.0, p.1, h.floor_z(k)).map(|s| s > z + 1.0).unwrap_or(true) {
+                            lifted += 1;
+                        }
+                    }
+                }
+            }
+            if h.spec.civic == 0 {
+                list.push((h.spec, h.a0, h.a1, h.f0, h.f1, h.top(), h.floor_z(0)));
+            }
+        }
+    }
+    c.line(floors > 200 && lifted == 0, &format!("indoors one stands on the floor: {} places, {} of them not", floors, lifted));
+    let mut tried = [0, 0]; // (from over the ridge, from the top of the walls)
+    let mut held = [0, 0];
+    let mut off = 0;
+    for (spec, a0, a1, f0, f1, top, floor) in list.into_iter() {
+        for way in 0..2 {
+            let mid = (f0 + f1) * 0.5;
+            let p = to_world(&spec, a0 - 45.0, mid);
+            let q = to_world(&spec, (a0 + a1) * 0.5, mid);
+            let d = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
+            let (fx, fy) = ((q.0 - p.0) / d, (q.1 - p.1) / d);
+            if tried[way] >= 6 || g.world.water_over(p.0, p.1) > 0.0 {
+                continue;
+            }
+            g.world.blocks.clear();
+            // (so that its top is level with the walls', or well over the ridge)
+            let z = g.world.footing(p.0, p.1);
+            let want = if way == 0 { top + 170.0 } else { top - 2.0 };
+            let n = ((want - z) / SIDE).ceil();
+            for k in 0..n as i32 {
+                let mut b = cube(g, building::WOOD, p.0, p.1, want - SIDE * (n - k as f64));
+                b.ux = fx;
+                b.uy = fy;
+                g.world.blocks.add(b);
+            }
+            let yaw = atan2(-fx as f32, -fy as f32);
+            g.ch.place(p.0, p.1, yaw);
+            g.ch.z = want;
+            g.boom = Boom::new(yaw);
+            calm(g, 0, 0, 0.0, 3);
+            let stood = (g.ch.z - want).abs() < 1.0;
+            let mut through = false;
+            let mut jump = 0.0f64;
+            let mut on = 0;
+            for n in 0..400 {
+                let was = g.ch.z;
+                // a rest halfway, on the roof if there is one under the feet
+                calm(g, if n < 60 || n > 120 { KEY_UP } else { 0 }, 0, 0.0, 1);
+                jump = jump.max((g.ch.z - was).abs());
+                through = through || g.world.indoors(g.ch.x, g.ch.y, g.ch.z + 30.0);
+                let (a, f) = worldlib::housewalk::to_local(&spec, g.ch.x, g.ch.y);
+                on += if g.ch.drop == 0.0 && a > a0 && a < a1 && f > f0 && f < f1 && g.ch.z >= top - 1.0 { 1 } else { 0 };
+            }
+            tried[way] += 1;
+            // (at a gable one is kept out, or walks up over a low one)
+            if stood && !through && jump < 30.0 && (way == 1 || on > 60) {
+                held[way] += 1;
+                off += if way == 0 && (g.ch.z - g.world.stand(g.ch.x, g.ch.y, floor)).abs() < 1.0 { 1 } else { 0 };
+            } else {
+                println!("      way {}: stood {}, indoors {}, {:.1} in one frame, {} frames on the roof, now {:.0} over the floor", way, stood, through, jump, on, g.ch.z - floor);
+            }
+        }
+    }
+    g.world.blocks.clear();
+    c.line(tried[0] >= 4 && held[0] == tried[0], &format!("off a tower one steps onto the roof of a home: {} of {}, and {} came down on the far side", held[0], tried[0], off));
+    c.line(tried[1] >= 4 && held[1] == tried[1], &format!("and from the height of its walls nobody gets in under the roof: {} of {}", held[1], tried[1]));
+}
+
+// No block is put into an aircraft that stands there, but beside it there is room; and with blocks beside it one starts it up unharmed.
+fn aircraft(c: &mut Check) {
+    for rotor in [false, true] {
+        let name = if rotor { "helicopter" } else { "aeroplane" };
+        let mut g = new_game();
+        g.world.set_rich(true);
+        let there = g.select_aircraft(rotor);
+        let g = &mut g;
+        calm(g, 0, 0, 0.0, 60);
+        let p = match &g.flight {
+            Some(f) => f.pos_game(),
+            None => {
+                c.line(false, "there is an aircraft");
+                continue;
+            }
+        };
+        let d = ((p.0 - g.ch.x) * (p.0 - g.ch.x) + (p.1 - g.ch.y) * (p.1 - g.ch.y)).sqrt();
+        let yaw = atan2(-((p.0 - g.ch.x) / d) as f32, -((p.1 - g.ch.y) / d) as f32);
+        g.ch.yaw = yaw;
+        g.boom = Boom::new(yaw);
+        calm(g, KEY_UP, 0, 0.0, 30);
+        calm(g, KEY_T, 0, 0.2, 1);
+        let mut refused = 0;
+        let mut inside = 0;
+        for n in 0..24 {
+            // straight at it, and then away to both sides
+            g.boom.yaw = yaw + if n < 12 { 0.0 } else if n % 2 == 0 { 1.9 } else { -1.9 };
+            fill(g);
+            calm(g, 0, 0, 0.05 + 0.02 * (n as f32), 12);
+            if let Some(s) = survival(g).building.spot {
+                refused += if s.why == "an aircraft stands there" { 1 } else { 0 };
+            }
+            calm(g, 0, BUTTON_LEFT, 0.05 + 0.02 * (n as f32), 1);
+        }
+        let list: Vec<Built> = g.world.blocks.list.clone();
+        for b in list.iter() {
+            let (mut x, mut y) = (b.x, b.y);
+            inside += if g.flight.as_ref().map(|f| f.push_walker(&mut x, &mut y, SIDE * 0.5 - 1.0)).unwrap_or(true) { 1 } else { 0 };
+        }
+        c.line(there && refused > 0 && inside == 0 && list.len() > 0, &format!("no block is put into the {} that stands there: {} times refused, {} built beside it, {} in it", name, refused, list.len(), inside));
+        calm(g, KEY_T, 0, 0.0, 1);
+        calm(g, KEY_F, 0, 0.0, 1);
+        calm(g, KEY_THRUST | KEY_FIRE, 0, 0.0, 80);
+        c.line(g.aboard() && g.flight.as_ref().map(|f| !f.crashed()).unwrap_or(false), &format!("and the {} starts up among them unharmed", name));
+    }
 }

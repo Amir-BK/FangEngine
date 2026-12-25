@@ -1,12 +1,26 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
-//! step itself are asked of worldlib (its walker.rs), which the clients walk with too.
+//! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so. What
+//! lies in the houses is in houses.rt, and what lies on the ground in ground.rt.
 
 use crate::dice::Dice;
+use crate::ground::{Ground, Rounds};
+use crate::houses::{marks_of, Houses};
+use areas::bag;
+use areas::book;
+use areas::goods::House;
+use areas::ground::{self, Thing};
+use areas::resets::Eye;
+use areas::save::{Bagged, Door, Folk, Kept, Save};
 use gate::pace::{Pace, SAVED_MOST};
+use wire::tell::{Own, Pocket};
 use worldlib::character::Character;
+use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::obstacle::Obstacle;
+use worldlib::shelves;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
+
+ghost { from Rattle.areas.specs use kept_short as areas_kept_short, folk_short as areas_folk_short };
 
 /// Chunks (30 m) round everybody that are built ahead of them.
 const VIEW: i32 = 4;
@@ -32,6 +46,30 @@ const ROUND_HOME: u32 = 1500;
 const ROUND_PLACE: u32 = 400;
 const TRIES: u32 = 40;
 
+/// What a player has asked for and that waits, and the steps from one thing done to the next.
+const WORKS_MOST: usize = 4;
+const HANDS: u32 = 6;
+
+/// The pockets of a bag.
+const POCKETS: u32 = 10;
+/// How many chunks from its player a house may be that a client asks about.
+const ASKED_FROM: u32 = 3;
+
+/// What a player wants done.
+#[derive(Clone, Copy)]
+pub enum Work {
+    /// A door open or shut.
+    Door { name: DoorName, opens: bool },
+    /// A thing of a house, or a front of one open (1) or shut (0): the lot, the id, and which.
+    Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
+    /// A stack of the bag into another pocket.
+    Move { from: u8, to: u8 },
+    /// A stack out of the bag, to the ground.
+    Drop { from: u8 },
+    /// A thing from the ground, into the bag.
+    Pick { id: u32 },
+}
+
 /// An input with its number.
 #[derive(Clone, Copy)]
 pub struct Asked {
@@ -45,6 +83,9 @@ pub struct Player {
     /// The SHA-256 of its key. The key itself is not kept.
     pub hash: Vec<u8>,
     pub name: Vec<u8>,
+    /// What it wears (wire's looks), and whether the others have yet to hear of a change.
+    pub looks: Vec<u8>,
+    pub restyled: bool,
     /// On the island, or only remembered.
     pub here: bool,
     /// It has a spot to stand on; until then `feet` is the place that a spot is looked for at.
@@ -57,14 +98,20 @@ pub struct Player {
     /// Steps that it has been here with a line.
     spent: u32,
     waiting: Vec<Asked>,
+    works: Vec<Work>,
+    /// What it has, and whether its client has yet to hear of a change.
+    pub bag: Vec<Pocket>,
+    pub rebagged: bool,
+    /// Steps until it has a hand free for the next thing.
+    busy: u32,
     pace: Pace,
     tries: u32,
 }
 
 impl Player {
     #[unconfined]
-    pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>) -> Player {
-        Player { who, hash, name, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), pace: Pace::new(), tries: 0 }
+    pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
+        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
@@ -73,11 +120,30 @@ impl Player {
         self.alone = 0;
         self.answered = 0;
         self.waiting.clear();
+        self.works.clear();
+        self.rebagged = true;
+    }
+
+    /// It is off the island with the next step, and does not stand on.
+    pub fn goes(&mut self) {
+        self.alone = STANDS_ON + 1;
+    }
+
+    /// Minutes that it has been here with a line.
+    pub fn minutes(&self) -> u32 {
+        self.spent / 1800
     }
 
     /// How many inputs wait for their step: a client that sees some all the time lets its own clock go slower.
     pub fn waits(&self) -> u8 {
         if self.waiting.len() < 255 { self.waiting.len() as u8 } else { 255 }
+    }
+
+    /// It wants something done.
+    pub fn work(&mut self, w: Work) {
+        if self.placed && self.works.len() < WORKS_MOST {
+            self.works.push(w);
+        }
     }
 
     /// An input has come.
@@ -105,7 +171,62 @@ pub struct Island {
     home: Feet,
     /// The world in a number: a client whose own is another has other walls.
     pub stamp: u32,
+    /// Of what is rolled for the houses; and both in one, which a client has to have as well.
+    pub rules: u32,
+    pub sign: u32,
     pub players: Vec<Player>,
+    /// Every door that is not as it was made.
+    pub book: Vec<Door>,
+    /// Those that have changed since somebody last took them out of here.
+    pub changed: Vec<Door>,
+    /// Those that have become as they were made since then: everybody has to hear of them, wherever they are.
+    pub shut: Vec<Door>,
+    pub houses: Houses,
+    pub ground: Ground,
+    pub rounds: Rounds,
+    /// Something is as it was again, and that has yet to be saved.
+    pub renewed: bool,
+}
+
+/// Nothing in any pocket.
+pub fn empty() -> Vec<Pocket> {
+    let mut v: Vec<Pocket> = Vec::new();
+    for _ in 0..POCKETS {
+        v.push(Pocket { item: 0, count: 0 });
+    }
+    v
+}
+
+/// Is there anything in it?
+fn carries(bag: &[Pocket]) -> bool {
+    for p in bag {
+        if p.count > 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// No more pockets than a message or a save may have.
+pub fn pockets_of(bag: &[Pocket]) -> Vec<Pocket>
+    ensures { length result ≤ 20 }
+{
+    let mut v: Vec<Pocket> = Vec::new();
+    if bag.len() <= 20 {
+        v.extend_from_slice(bag);
+    }
+    v
+}
+
+/// One of a chunk's two numbers as the book has it.
+pub fn shifted(at: i32) -> u16 {
+    if at < -32768 {
+        0
+    } else if at > 32767 {
+        65535
+    } else {
+        (at + 32768) as u16
+    }
 }
 
 /// Where a player is in a list, by its number.
@@ -122,6 +243,34 @@ pub fn index_of(players: &[Player], who: u16) -> Option<usize>
     None
 }
 
+/// A text of the save, no longer than it may be.
+pub fn up_to_32(bytes: &[u8]) -> Vec<u8>
+    ensures { length result ≤ 32 }
+{
+    let mut v: Vec<u8> = Vec::new();
+    if bytes.len() <= 32 {
+        v.extend_from_slice(bytes);
+    }
+    v
+}
+
+/// A player as it is saved. (Nothing of it is longer than wire has it; what were would be left out.)
+fn folk_of(p: &Player) -> Folk
+    ensures { areas_folk_short result }
+{
+    let mut name: Vec<u8> = Vec::new();
+    if p.name.len() <= 24 {
+        name.extend_from_slice(&p.name);
+    }
+    let mut looks: Vec<u8> = Vec::new();
+    if p.looks.len() <= 16 {
+        looks.extend_from_slice(&p.looks);
+    }
+    let f = &p.feet;
+    let feet = Own { x: f.x, y: f.y, z: f.z, road: f.road, depth: f.depth, yaw: f.yaw, speed: f.speed, aside: f.aside, legs: f.legs, state: f.state };
+    Folk { who: p.who, hash: up_to_32(&p.hash), name, looks, placed: if p.placed { 1 } else { 0 }, feet, spent: p.spent }
+}
+
 impl Island {
     /// Takes a few seconds: the roads and rivers of the whole island are laid.
     #[unconfined]
@@ -130,8 +279,9 @@ impl Island {
         world.pictures = false;
         walker::dress(&mut world);
         let stamp = walker::stamp(&mut world);
+        let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, players: Vec::new() }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -162,7 +312,8 @@ impl Island {
         0
     }
 
-    /// Somebody who has not been here before.
+    /// Somebody who has not been here before. If too many are known, one of those not here is forgotten, and what it carried is gone with it: so
+    /// the first to go are those with nothing in their bags, and of them the one that has played the least.
     pub fn add(&mut self, p: Player) {
         if self.players.len() >= KNOWN_MOST {
             let mut least = None;
@@ -170,7 +321,14 @@ impl Island {
             while i < self.players.len() {
                 if !self.players[i].here {
                     let fewer = match least {
-                        Some(k) => k < self.players.len() && self.players[i].spent < self.players[k].spent,
+                        Some(k) => {
+                            if k < self.players.len() {
+                                let (one, other) = (carries(&self.players[i].bag), carries(&self.players[k].bag));
+                                if one == other { self.players[i].spent < self.players[k].spent } else { other }
+                            } else {
+                                false
+                            }
+                        }
                         None => true,
                     };
                     if fewer {
@@ -292,9 +450,251 @@ impl Island {
         }
     }
 
+    /// Has the player at `at` a figure within a few chunks of this lot?
+    #[unconfined]
+    pub fn is_by(&self, at: usize, lot_x: u64, lot_y: u64) -> bool {
+        if at >= self.players.len() || !self.players[at].placed {
+            return false;
+        }
+        let area = match (DoorName { lot_x, lot_y, n: 0 }).area() {
+            Some(a) => a,
+            None => return false,
+        };
+        let c = self.players[at].feet.chunk();
+        area[0].abs_diff(c[0]) <= ASKED_FROM && area[1].abs_diff(c[1]) <= ASKED_FROM
+    }
+
+    /// The player at `at` does the next thing it has asked for, if it can. `now`: the second since 1970.
+    #[unconfined]
+    fn work(&mut self, at: usize, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        if self.players[at].busy > 0 {
+            self.players[at].busy -= 1;
+            return;
+        }
+        if self.players[at].works.len() == 0 {
+            return;
+        }
+        match self.players[at].works.remove(0) {
+            Work::Door { name, opens } => self.work_door(at, name, opens, now),
+            Work::Take { lot_x, lot_y, id, want } => {
+                // (first of all: a house far away is not laid out for a wish that cannot be)
+                if !self.is_by(at, lot_x, lot_y) || at >= self.players.len() {
+                    return;
+                }
+                let p = &mut self.players[at];
+                if self.houses.take(&self.world, &p.feet, &mut self.near, &mut p.bag, (lot_x, lot_y, id, want), now) {
+                    p.rebagged = true;
+                }
+                p.busy = HANDS;
+            }
+            Work::Move { from, to } => {
+                let p = &mut self.players[at];
+                if (from as usize) < p.bag.len() {
+                    let stack = shelves::stack_of(p.bag[from as usize].item);
+                    if bag::move_slot(&mut p.bag, from, to, stack) {
+                        p.rebagged = true;
+                    }
+                }
+            }
+            Work::Drop { from } => self.drop_down(at, from, now),
+            Work::Pick { id } => self.pick_up(at, id, now),
+        }
+    }
+
+    /// The player at `at` lets go of what is in a pocket.
+    #[unconfined]
+    fn drop_down(&mut self, at: usize, from: u8, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        let _ = self.world.settle(c[0], c[1], walker::NEAR);
+        let id = self.ground.next;
+        let place = match walker::lay(&self.world, &feet, id, &mut self.near) {
+            Some(p) => p,
+            None => return,
+        };
+        let c = walker::lies_in(place);
+        let t = Thing { id, item: 0, count: 0, area_x: shifted(c[0]), area_y: shifted(c[1]), x: place[0], y: place[1], z: place[2], touched: now };
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        if ground::put(&mut p.bag, &mut self.ground.things, from, t) {
+            if let Some(t) = self.ground.things.last() {
+                self.ground.news.push(*t);
+            }
+            p.rebagged = true;
+            p.busy = HANDS;
+        }
+        self.ground.next = id.wrapping_add(1);
+    }
+
+    /// The player at `at` picks up what it can of a thing.
+    #[unconfined]
+    fn pick_up(&mut self, at: usize, id: u32, now: u64) {
+        let i = match ground::find(&self.ground.things, id) {
+            Some(i) => i,
+            None => return,
+        };
+        if at >= self.players.len() || i >= self.ground.things.len() {
+            return;
+        }
+        let t = self.ground.things[i];
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        let _ = self.world.settle(c[0], c[1], walker::NEAR);
+        if !walker::reaches_lying(&self.world, &feet, [t.x, t.y, t.z], &mut self.near) || at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        if let Some(left) = ground::pick(&mut p.bag, &mut self.ground.things, id, shelves::stack_of(t.item), now) {
+            self.ground.news.push(left);
+            p.rebagged = true;
+        }
+        p.busy = HANDS;
+    }
+
+    /// What nobody has been near for long enough becomes as it was, a little each step. Near is where a figure is, or a spot is looked for.
+    #[unconfined]
+    fn renew(&mut self, now: u64) {
+        let mut eyes: Vec<Eye> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && (p.placed || p.tries > 0) {
+                let c = p.feet.chunk();
+                eyes.push(Eye { area_x: shifted(c[0]), area_y: shifted(c[1]) });
+            }
+        }
+        if self.rounds.houses(&mut self.houses, &eyes, now) {
+            self.renewed = true;
+        }
+        if self.rounds.doors(&mut self.book, &mut self.world, &mut self.shut, &eyes, now) {
+            self.renewed = true;
+        }
+        self.rounds.things(&mut self.ground, &eyes, now);
+    }
+
+    /// Opens or shuts a door for the player at `at`, if it can.
+    #[unconfined]
+    fn work_door(&mut self, at: usize, name: DoorName, opens: bool, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let area = match name.area() {
+            Some(a) => a,
+            None => return,
+        };
+        if self.book.len() >= book::DOORS_MOST && book::find(&self.book, name.lot_x, name.lot_y, name.n).is_none() {
+            return;
+        }
+        let mut feet: Vec<Feet> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && p.placed {
+                feet.push(p.feet);
+            }
+        }
+        if at >= self.players.len() {
+            return;
+        }
+        let own = self.players[at].feet;
+        if let Some(left) = walker::work_door(&mut self.world, &own, &name, opens, &feet, &mut self.near) {
+            let (area_x, area_y) = (shifted(area[0]), shifted(area[1]));
+            let d = Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, area_x, area_y, state: left.state, points: left.points, mends: left.mends, touched: now };
+            let _ = book::put(&mut self.book, d);
+            self.changed.push(d);
+            if at < self.players.len() {
+                self.players[at].busy = HANDS;
+            }
+        }
+    }
+
+    /// What was saved. The doors and what lies on the ground are only those of the same world; in another one nobody stands where they stood. What was taken out of the houses
+    /// counts only while the same things are rolled for them. What is in a bag stays there, and what lies on the ground too.
+    #[unconfined]
+    pub fn recall(&mut self, k: Kept) {
+        let s = k.save;
+        let same = s.stamp == self.stamp;
+        for f in s.folk.iter() {
+            if f.who == 0 || self.players.len() >= KNOWN_MOST {
+                continue;
+            }
+            let mut p = Player::new(f.who, f.hash.clone(), f.name.clone(), f.looks.clone());
+            let o = &f.feet;
+            let feet = Feet { x: o.x, y: o.y, z: o.z, road: o.road, depth: o.depth, yaw: o.yaw, speed: o.speed, aside: o.aside, legs: o.legs, state: o.state };
+            p.here = false;
+            p.placed = same && f.placed != 0 && feet.sound();
+            if p.placed {
+                p.feet = feet;
+            }
+            p.spent = f.spent;
+            for b in k.bags.iter() {
+                if b.who == f.who && b.pockets.len() > 0 {
+                    p.bag = b.pockets.clone();
+                }
+            }
+            self.players.push(p);
+        }
+        if same {
+            for d in s.doors.iter() {
+                let name = DoorName { lot_x: d.lot_x, lot_y: d.lot_y, n: d.n };
+                self.world.leave_door(&name, &DoorLeft { state: d.state, points: d.points, mends: d.mends });
+            }
+            self.book = s.doors;
+            if k.rules == self.rules {
+                self.houses.list = k.houses;
+            }
+            self.ground.recall(k.things);
+        }
+        self.houses.secret = k.secret;
+    }
+
+    /// What is to be saved. `word`: the password that holds, `given`: the one that the server was started with.
+    #[unconfined]
+    pub fn remember(&self, at: u64, word: &str, given: &str) -> Kept
+        ensures { areas_kept_short result }
+    {
+        let mut folk: Vec<Folk> = Vec::new();
+        'folk: for p in self.players.iter() {
+            if folk.len() < 65535 {
+                folk.push(folk_of(p));
+            }
+        }
+        let mut bags: Vec<Bagged> = Vec::new();
+        'bags: for p in self.players.iter() {
+            if bags.len() < 65535 {
+                bags.push(Bagged { who: p.who, pockets: pockets_of(&p.bag) });
+            }
+        }
+        let mut houses: Vec<House> = Vec::new();
+        'houses: for h in self.houses.list.iter() {
+            // (one without a mark that was never filled again is as its seed has it)
+            if houses.len() < 65535 && (h.marks.len() > 0 || h.round > 0) {
+                houses.push(House { lot_x: h.lot_x, lot_y: h.lot_y, area_x: h.area_x, area_y: h.area_y, round: h.round, touched: h.touched, marks: marks_of(&h.marks) });
+            }
+        }
+        let mut doors: Vec<Door> = Vec::new();
+        'doors: for d in self.book.iter() {
+            if doors.len() < 65535 {
+                doors.push(*d);
+            }
+        }
+        let mut things: Vec<Thing> = Vec::new();
+        'things: for t in self.ground.things.iter() {
+            if things.len() < 65535 {
+                things.push(*t);
+            }
+        }
+        let save = Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors };
+        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }
+    }
+
     /// One step of the island. Returns the numbers of those who are gone from it now.
     #[unconfined]
-    pub fn step(&mut self, dice: &mut Dice) -> Vec<u16> {
+    pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
         let mut gone: Vec<u16> = Vec::new();
         for p in self.players.iter_mut() {
             if p.here && p.alone == 0 {
@@ -329,6 +729,15 @@ impl Island {
             }
             at += 1;
         }
+        // (when everybody has walked: so one report says where they all were before a door changed, and what they do next they do after it)
+        at = 0;
+        while at < self.players.len() {
+            if self.players[at].here && self.players[at].placed {
+                self.work(at, now);
+            }
+            at += 1;
+        }
+        self.renew(now);
         gone
     }
 }

@@ -2,13 +2,19 @@
 
 // Made from world/wire/src/tell.rt by tools/strip.sh: change that file, not this one.
 
-use crate::ask::{KEY, NAME_MOST};
+use crate::ask::{KEY, LINE_MOST, LOOKS_MOST, NAME_MOST};
 use crate::bytes::{put_text, put_u16, put_u32, put_u64, Rest};
 
 /// The longest name of a world's seed, in bytes.
 pub const SEED_MOST: u8 = 32;
+/// The longest name of a server, in bytes.
+pub const TITLE_MOST: u8 = 32;
 /// How many others one message has at most.
 pub const OTHERS_MOST: usize = 63;
+/// The most marks one house has.
+pub const MARKS_MOST: u16 = 1024;
+/// The most pockets a bag has.
+pub const POCKETS_MOST: u8 = 20;
 
 /// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
 #[derive(Clone, Copy)]
@@ -38,15 +44,47 @@ pub struct Other {
     pub state: u8,
 }
 
+/// What is not as the seed has it in one house: of the thing or front `id`, `count` have been taken, or it stands open.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub id: u64,
+    pub count: u16,
+}
+
+/// A pocket of a bag. With a count of 0 it is empty, and its item is 0.
+#[derive(Clone, Copy)]
+pub struct Pocket {
+    pub item: u8,
+    pub count: u16,
+}
+
 pub enum Tell {
     /// The answer to a Hello: who one is, the key to keep (empty if the client's own is good), and the world.
     Welcome { who: u16, step: u32, key: Vec<u8>, seed: Vec<u8>, island: u32, options: u16 },
     /// The other answer; the server hangs up after it.
     No { why: u8 },
-    Came { who: u16, name: Vec<u8> },
+    /// Somebody is here, or wears something else now.
+    Came { who: u16, name: Vec<u8>, looks: Vec<u8> },
     Left { who: u16 },
     /// How things stand after `step`; `answered` is the last input that is in it, and `waiting` how many have come but wait for their step.
     Now { step: u32, answered: u32, waiting: u8, own: Own, others: Vec<Other> },
+    /// The answer to Who: `players` of `most` are on, and `options` has 1 where a word is asked for and the number of
+    /// the mode in its bits 1 to 3 (survival's mode.rs), as in a Welcome. It stays as it is in every version.
+    Here { protocol: u16, world: u32, players: u8, most: u8, options: u16, title: Vec<u8> },
+    /// The keeper says something to everybody.
+    Notice { text: Vec<u8> },
+    /// A line of the answer to Keep. The last one is empty.
+    Kept { line: Vec<u8> },
+    /// How a door is that is not as it was made: `state` has 1 open, 2 a front door, 4 barred; `points` is what it still bears.
+    Door { lot_x: u64, lot_y: u64, n: u16, state: u8, points: u16, mends: u8 },
+    /// The answer to Ask's House: what the house is laid from, and all its marks, in place of what the client had.
+    House { lot_x: u64, lot_y: u64, seed: u32, marks: Vec<Mark> },
+    /// One mark of a house is so from now on. A count of 0: as the seed has it.
+    Mark { lot_x: u64, lot_y: u64, id: u64, count: u16 },
+    /// What is in one's own bag now.
+    Bag { pockets: Vec<Pocket> },
+    /// So a thing lies on the ground from now on, at a place as Other has it. A count of 0: it is gone.
+    Lies { id: u32, item: u8, count: u16, x: u32, y: u32, z: u32 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -99,6 +137,28 @@ fn other(r: &mut Rest) -> Option<Other> {
     Some(Other { who, x, y, z, yaw, speed, aside, state })
 }
 
+fn put_mark(out: &mut Vec<u8>, m: &Mark) {
+    put_u64(out, m.id);
+    put_u16(out, m.count);
+}
+
+fn mark(r: &mut Rest) -> Option<Mark> {
+    let id = r.u64()?;
+    let count = r.u16()?;
+    Some(Mark { id, count })
+}
+
+fn put_pocket(out: &mut Vec<u8>, p: &Pocket) {
+    out.push(p.item);
+    put_u16(out, p.count);
+}
+
+fn pocket(r: &mut Rest) -> Option<Pocket> {
+    let item = r.u8()?;
+    let count = r.u16()?;
+    Some(Pocket { item, count })
+}
+
 pub fn write(tell: &Tell) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     match tell {
@@ -115,10 +175,11 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(2);
             out.push(*why);
         }
-        Tell::Came { who, name } => {
+        Tell::Came { who, name, looks } => {
             out.push(3);
             put_u16(&mut out, *who);
             put_text(&mut out, name);
+            put_text(&mut out, looks);
         }
         Tell::Left { who } => {
             out.push(4);
@@ -133,8 +194,105 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(others.len() as u8);
             put_others(&mut out, others);
         }
+        Tell::Here { protocol, world, players, most, options, title } => {
+            out.push(6);
+            put_u16(&mut out, *protocol);
+            put_u32(&mut out, *world);
+            out.push(*players);
+            out.push(*most);
+            put_u16(&mut out, *options);
+            put_text(&mut out, title);
+        }
+        Tell::Notice { text } => {
+            out.push(7);
+            put_text(&mut out, text);
+        }
+        Tell::Kept { line } => {
+            out.push(8);
+            put_text(&mut out, line);
+        }
+        Tell::Door { lot_x, lot_y, n, state, points, mends } => {
+            out.push(9);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u16(&mut out, *n);
+            out.push(*state);
+            put_u16(&mut out, *points);
+            out.push(*mends);
+        }
+        Tell::House { lot_x, lot_y, seed, marks } => {
+            out.push(10);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u32(&mut out, *seed);
+            put_u16(&mut out, marks.len() as u16);
+            put_marks(&mut out, marks);
+        }
+        Tell::Mark { lot_x, lot_y, id, count } => {
+            out.push(11);
+            put_u64(&mut out, *lot_x);
+            put_u64(&mut out, *lot_y);
+            put_u64(&mut out, *id);
+            put_u16(&mut out, *count);
+        }
+        Tell::Bag { pockets } => {
+            out.push(12);
+            out.push(pockets.len() as u8);
+            put_pockets(&mut out, pockets);
+        }
+        Tell::Lies { id, item, count, x, y, z } => {
+            out.push(13);
+            put_u32(&mut out, *id);
+            out.push(*item);
+            put_u16(&mut out, *count);
+            put_u32(&mut out, *x);
+            put_u32(&mut out, *y);
+            put_u32(&mut out, *z);
+        }
     }
     out
+}
+
+fn put_marks(out: &mut Vec<u8>, marks: &[Mark]) {
+    for m in marks {
+        put_mark(out, m);
+    }
+}
+
+fn put_pockets(out: &mut Vec<u8>, pockets: &[Pocket]) {
+    for p in pockets {
+        put_pocket(out, p);
+    }
+}
+
+/// Exactly n marks, and nothing after them.
+fn marks(mut r: Rest, n: u16) -> Option<Vec<Mark>> {
+    let mut out: Vec<Mark> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let m = mark(&mut r)?;
+        out.push(m);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Exactly n pockets, and nothing after them.
+fn pockets(mut r: Rest, n: u8) -> Option<Vec<Pocket>> {
+    let mut out: Vec<Pocket> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let p = pocket(&mut r)?;
+        out.push(p);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
 }
 
 fn put_others(out: &mut Vec<u8>, others: &[Other]) {
@@ -170,8 +328,19 @@ fn welcome(mut r: Rest) -> Option<Tell> {
 
 fn came(mut r: Rest) -> Option<Tell> {
     let who = r.u16()?;
-    let name = r.last_text(NAME_MOST)?;
-    Some(Tell::Came { who, name })
+    let name = r.text(NAME_MOST)?;
+    let looks = r.last_text(LOOKS_MOST)?;
+    Some(Tell::Came { who, name, looks })
+}
+
+fn here(mut r: Rest) -> Option<Tell> {
+    let protocol = r.u16()?;
+    let world = r.u32()?;
+    let players = r.u8()?;
+    let most = r.u8()?;
+    let options = r.u16()?;
+    let title = r.last_text(TITLE_MOST)?;
+    Some(Tell::Here { protocol, world, players, most, options, title })
 }
 
 fn now(mut r: Rest) -> Option<Tell> {
@@ -187,6 +356,58 @@ fn now(mut r: Rest) -> Option<Tell> {
     Some(Tell::Now { step, answered, waiting, own: mine, others: them })
 }
 
+fn door(mut r: Rest) -> Option<Tell> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let n = r.u16()?;
+    let state = r.u8()?;
+    let points = r.u16()?;
+    let mends = r.last_u8()?;
+    Some(Tell::Door { lot_x, lot_y, n, state, points, mends })
+}
+
+fn house(mut r: Rest) -> Option<Tell> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let seed = r.u32()?;
+    let n = r.u16()?;
+    if n > MARKS_MOST {
+        return None;
+    }
+    let them = marks(r, n)?;
+    Some(Tell::House { lot_x, lot_y, seed, marks: them })
+}
+
+fn one_mark(mut r: Rest) -> Option<Tell> {
+    let lot_x = r.u64()?;
+    let lot_y = r.u64()?;
+    let id = r.u64()?;
+    let count = r.last_u16()?;
+    Some(Tell::Mark { lot_x, lot_y, id, count })
+}
+
+fn bag(mut r: Rest) -> Option<Tell> {
+    let n = r.u8()?;
+    if n > POCKETS_MOST {
+        return None;
+    }
+    let them = pockets(r, n)?;
+    Some(Tell::Bag { pockets: them })
+}
+
+fn lies(mut r: Rest) -> Option<Tell> {
+    let id = r.u32()?;
+    let item = r.u8()?;
+    let count = r.u16()?;
+    let x = r.u32()?;
+    let y = r.u32()?;
+    let z = r.u32()?;
+    if !r.done() {
+        return None;
+    }
+    Some(Tell::Lies { id, item, count, x, y, z })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -196,6 +417,14 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         3 => return came(r),
         4 => return Some(Tell::Left { who: r.last_u16()? }),
         5 => return now(r),
+        6 => return here(r),
+        7 => return Some(Tell::Notice { text: r.last_text(LINE_MOST)? }),
+        8 => return Some(Tell::Kept { line: r.last_text(LINE_MOST)? }),
+        9 => return door(r),
+        10 => return house(r),
+        11 => return one_mark(r),
+        12 => return bag(r),
+        13 => return lies(r),
         _ => return None,
     }
 }

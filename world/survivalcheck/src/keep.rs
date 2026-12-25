@@ -90,13 +90,13 @@ fn harm(g: &mut Game, s: &HouseSpec) -> bool {
     false
 }
 
-// Some blocks behind the house, one of each kind, one of them struck and the door open.
+// Some blocks behind the house, one of each kind, one of them struck.
 fn build(g: &mut Game, s: &HouseSpec) -> usize {
     let c = to_world(s, 0.0, -300.0);
     let z = g.world.footing(c.0, c.1);
     let mut n = 0;
     for kind in 0..building::KINDS {
-        let b = Built { kind: kind, x: c.0 + 24.0 * (kind as f64), y: c.1 + 32.0 * (kind as f64), ux: 0.6, uy: 0.8, z: z + 0.1, foot: z - 3.3, turn: blocks::WEST, over: false, left: if kind == 1 { 0.7 } else { 1.0 }, hid: 0, open: kind == building::DOOR };
+        let b = Built { kind: kind, x: c.0 + 24.0 * (kind as f64), y: c.1 + 32.0 * (kind as f64), ux: 0.6, uy: 0.8, z: z + 0.1, foot: z - 3.3, turn: blocks::WEST, over: false, left: if kind == 1 { 0.7 } else { 1.0 }, hid: 0 };
         n += if g.world.blocks.add(b) { 1 } else { 0 };
     }
     n
@@ -225,7 +225,7 @@ pub fn run(c: &mut Check) {
     'all: for up in 0..10 {
         for i in 0..13 {
             for j in 0..13 {
-                let b = Built { kind: building::WOOD, x: middle.0 + 900.0 + SIDE * (i as f64), y: middle.1 + SIDE * (j as f64), ux: 1.0, uy: 0.0, z: z + SIDE * (up as f64), foot: z, turn: 0, over: false, left: 1.0, hid: 0, open: false };
+                let b = Built { kind: building::WOOD, x: middle.0 + 900.0 + SIDE * (i as f64), y: middle.1 + SIDE * (j as f64), ux: 1.0, uy: 0.0, z: z + SIDE * (up as f64), foot: z, turn: 0, over: false, left: 1.0, hid: 0 };
                 if !bare.world.blocks.add(b) {
                     break 'all;
                 }

@@ -3,6 +3,7 @@
 // (for the aeroplane of the next slice). Nothing here allocates per query: the caller passes the scratch vector.
 
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR, KIND_ROCK, KIND_STAND, KIND_TRUNK, RIDGE_U, RIDGE_V};
+use crate::housewalk::STEP_UP;
 use crate::world::World;
 
 pub const HIT_TERRAIN: u8 = 255; // `kind` of a hit on the ground or the water; else the obstacle's kind (obstacle::KIND_*)
@@ -154,10 +155,10 @@ impl World {
     pub fn collide_solid(&self, x: &mut f64, y: &mut f64, r: f64, z: f64, scratch: &mut Vec<Obstacle>) -> bool {
         self.obstacles_near(*x, *y, r + 6.0, scratch);
         if self.houses {
-            // an open house is its walls, not its box
+            // an open house is its walls, not its box; but for who is over them it is its roof, up to a step under him
             let mut keep = 0;
             for k in 0..scratch.len() {
-                if !self.opened(&scratch[k]) {
+                if !self.opened(&scratch[k]) || z + STEP_UP >= scratch[k].top {
                     scratch[keep] = scratch[k];
                     keep += 1;
                 }
@@ -172,7 +173,8 @@ impl World {
         for _pass in 0..3 {
             let mut moved = false;
             for k in 0..scratch.len() {
-                if !scratch[k].blocks_at(z) {
+                let o = &scratch[k];
+                if !o.blocks_at(z) || (self.houses && z + STEP_UP >= self.roof_top(o, *x, *y) && self.opened(o)) {
                     continue;
                 }
                 if scratch[k].push_out(x, y, r) {

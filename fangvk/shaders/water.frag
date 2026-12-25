@@ -189,48 +189,52 @@ void main() {
             discard;
         }
         // the sheet's own foam: a bright line at its front and lace behind, thinner as it drains
-        float drain = 1.0 - 0.75 * smoothstep(0.3, 1.0, tau);
-        float big = sea ? clamp(reach / 90.0, 0.0, 1.0) : 0.25;
-        float line = exp(-max(-front, 0.0) / (sea ? 9.0 : 3.0));
-        thick = max(thick, sheet * big * drain * (0.90 * line + 0.45 * exp(-max(-front, 0.0) / 70.0)) * surf_far);
-        // and what stays at the still line
-        thick = max(thick, (sea ? 0.45 : 0.25) * exp(-abs(s - 10.0) / 22.0) * (0.4 + 0.6 * rough_a) * surf_far);
+        if (surf_far > 0.0) {
+            float drain = 1.0 - 0.75 * smoothstep(0.3, 1.0, tau);
+            float big = sea ? clamp(reach / 90.0, 0.0, 1.0) : 0.25;
+            float line = exp(-max(-front, 0.0) / (sea ? 9.0 : 3.0));
+            thick = max(thick, sheet * big * drain * (0.90 * line + 0.45 * exp(-max(-front, 0.0) / 70.0)) * surf_far);
+            // and what stays at the still line
+            thick = max(thick, (sea ? 0.45 : 0.25) * exp(-abs(s - 10.0) / 22.0) * (0.4 + 0.6 * rough_a) * surf_far);
+        }
     }
 
     // ---- the surf: swell that stands up, breaks and leaves foam ----
     float face = 0.0; // the shaded front of a swell
     float hump = 0.0; // its slope towards the open water
-    if (sea && (s < 720.0 || wind > 0.45)) {
-        float phase = sf_phase(p, s, t);
-        float f = fract(phase);
-        int k = int(floor(phase));
-        float behind = sf_size(p, k);
-        float ahead = sf_size(p, k + 1);
-        float c = f < 0.5 ? f : f - 1.0; // from the nearest crest, above 0 on its seaward side
-        float size = f < 0.5 ? behind : ahead;
-        float breaking = 1.0 - smoothstep(150.0, 290.0, s);
-        float ashore = smoothstep(-30.0, 25.0, s);
-        float trail = exp(-6.0 * f) * behind;
-        float lip = smoothstep(0.93, 0.995, f) * ahead;
-        thick = max(thick, 1.15 * breaking * ashore * max(trail, lip) * surf_far);
-        float swell = smoothstep(720.0, 420.0, s) * (1.0 - 0.6 * breaking) * ashore * size;
-        float q = c / 0.085;
-        float bump = exp(-q * q);
-        hump = -0.34 * q * bump * swell;
-        float g = (c + 0.075) / 0.06;
-        face = exp(-g * g) * swell * surf_far;
-        thick = max(thick, 0.55 * swell * exp(-c * c / 0.0005) * smoothstep(430.0, 230.0, s) * surf_far);
+    if (sea && surf_far > 0.0) {
+        if (s < 720.0) {
+            float phase = sf_phase(p, s, t);
+            float f = fract(phase);
+            int k = int(floor(phase));
+            float behind = sf_size(p, k);
+            float ahead = sf_size(p, k + 1);
+            float c = f < 0.5 ? f : f - 1.0; // from the nearest crest, above 0 on its seaward side
+            float size = f < 0.5 ? behind : ahead;
+            float breaking = 1.0 - smoothstep(150.0, 290.0, s);
+            float ashore = smoothstep(-30.0, 25.0, s);
+            float trail = exp(-6.0 * f) * behind;
+            float lip = smoothstep(0.93, 0.995, f) * ahead;
+            thick = max(thick, 1.15 * breaking * ashore * max(trail, lip) * surf_far);
+            float swell = smoothstep(720.0, 420.0, s) * (1.0 - 0.6 * breaking) * ashore * size;
+            float q = c / 0.085;
+            float bump = exp(-q * q);
+            hump = -0.34 * q * bump * swell;
+            float g = (c + 0.075) / 0.06;
+            face = exp(-g * g) * swell * surf_far;
+            thick = max(thick, 0.55 * swell * exp(-c * c / 0.0005) * smoothstep(430.0, 230.0, s) * surf_far);
+        }
         // white horses on the open sea in a wind
-        if (wind > 0.45) {
+        if (wind > 0.45 && dist < 140.0 && shore > 550.0) {
             float n1 = lk_noise(p + vec2(-0.1875, -0.0625) * t, 0.5);
             float n2 = lk_noise(p + vec2(-0.25, 0.125) * t, 2.0);
             float cap = smoothstep(0.74, 0.86, 0.6 * n1 + 0.4 * n2) * smoothstep(0.45, 0.85, wind);
             thick = max(thick, 0.7 * cap * smoothstep(550.0, 800.0, shore) * (1.0 - smoothstep(60.0, 140.0, dist)));
         }
     }
-    vec3 wake = wake_at(pos.xz);
+    vec3 wake = (lk.wake_about.z > 0.0 && surf_far > 0.0) ? wake_at(pos.xz) : vec3(0.0);
     thick = max(thick, wake.x * surf_far);
-    float foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
+    float foam = (thick > 0.02 && there > 0.0) ? foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there : 0.0;
 
     // ---- the surface ----
     float lost;

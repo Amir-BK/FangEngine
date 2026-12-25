@@ -24,9 +24,9 @@ use crate::doors::Doors;
 use crate::grove::Grove;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
-use crate::housewalk::{self, PlanSlot};
+use crate::housewalk::{self, HouseWalk, PlanSlot, STEP_UP};
 use crate::manyeyes::Places;
-use crate::obstacle::{Obstacle, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_TRUNK, RIDGE_NONE};
 use crate::sites;
 use crate::town;
 use fang::batch::Batch;
@@ -164,6 +164,7 @@ pub struct World {
     pub(crate) look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,
+    pub(crate) open_slots: Vec<usize>, // sorted slot indices with live chunks and non-empty `open`
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
     pub rmax: i32,   // the largest radius this world can hold
     pub w: i32,      // slots per side: 2 * rmax + 1
@@ -213,7 +214,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world
@@ -257,6 +258,19 @@ impl World {
         self.cache.ready_isle(&self.seed);
     }
 
+    fn set_open_slot(&mut self, i: usize, has_open: bool) {
+        let mut pos = 0;
+        while pos < self.open_slots.len() && self.open_slots[pos] < i {
+            pos += 1;
+        }
+        let found = pos < self.open_slots.len() && self.open_slots[pos] == i;
+        if has_open && !found {
+            self.open_slots.insert(pos, i);
+        } else if !has_open && found {
+            self.open_slots.remove(pos);
+        }
+    }
+
     // The one place where a slot is emptied.
     pub(crate) fn empty_slot(&mut self, i: usize) {
         if self.slots[i].live {
@@ -265,6 +279,7 @@ impl World {
             }
             self.live -= 1;
         }
+        self.set_open_slot(i, false);
         self.slots[i] = Chunk::empty();
     }
 
@@ -298,10 +313,8 @@ impl World {
 
     // A furniture line's place, or a removal's circle, met an open house: its chunk is to be built again, and no other.
     fn stale_rooms(&mut self, marks: &Vec<Mark>) {
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for k in 0..self.slots[i].open.len() {
                 let s = self.slots[i].open[k].spec;
                 if marks.iter().any(|m| housewalk::footprint_away(&s, m[1], m[2]) <= m[3].max(0.0)) {
@@ -418,10 +431,17 @@ impl World {
     // seen again.)
     pub fn rebuilding(&self) -> bool {
         let rad = self.radius;
-        for i in 0..self.slots.len() {
-            let s = &self.slots[i];
-            if s.live && s.stale && self.seen_within(s.cx, s.cy, rad) {
-                return true;
+        for k in 0..self.eyes.len() {
+            let ex = self.eyes[k][0];
+            let ey = self.eyes[k][1];
+            for dy in -rad..(rad + 1) {
+                for dx in -rad..(rad + 1) {
+                    if let Some(i) = self.get(ex + dx, ey + dy) {
+                        if self.slots[i].stale {
+                            return true;
+                        }
+                    }
+                }
             }
         }
         false
@@ -793,6 +813,7 @@ impl World {
             self.built_far += 1;
         }
         self.slots[i] = ch;
+        self.set_open_slot(i, !self.slots[i].open.is_empty());
         if came {
             self.live += 1;
             if self.many {
@@ -1088,6 +1109,68 @@ impl World {
         false
     }
 
+    // Gathers the (slot, house) pairs of open houses that can reach within `reach` of (x, y), in the same chunk order as push_houses.
+    pub(crate) fn open_houses_near(&self, x: f64, y: f64, reach: f64, out: &mut Vec<(usize, usize)>) {
+        out.clear();
+        if !self.houses {
+            return;
+        }
+        let span = reach + HOUSE_SPAN;
+        let cx0 = ((x - span) / 1000.0).floor() as i32;
+        let cx1 = ((x + span) / 1000.0).floor() as i32;
+        let cy0 = ((y - span) / 1000.0).floor() as i32;
+        let cy1 = ((y + span) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        let h = &open[k];
+                        if (h.cx - x).abs() <= h.reach + reach && (h.cy - y).abs() <= h.reach + reach {
+                            out.push((i, k));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn push_house_list(&self, houses: &[(usize, usize)], x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
+        let mut moved = false;
+        for idx in 0..houses.len() {
+            let (i, k) = houses[idx];
+            if self.slots[i].open[k].push(x, y, r, z) {
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    pub(crate) fn stand_in_list(&self, houses: &[(usize, usize)], x: f64, y: f64, z: f64) -> f64 {
+        let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
+        if self.houses {
+            for idx in 0..houses.len() {
+                let (i, k) = houses[idx];
+                let h = &self.slots[i].open[k];
+                if let Some((sh, inside)) = h.surface(x, y, z) {
+                    let sh = if inside { sh } else { sh.max(self.footing(x, y)) };
+                    if best.is_none() || sh > best.unwrap_or(0.0) {
+                        best = Some(sh);
+                    }
+                }
+                if let Some(rh) = self.roof_under(i, h, x, y, z) {
+                    if best.is_none() || rh > best.unwrap_or(0.0) {
+                        best = Some(rh);
+                    }
+                }
+            }
+        }
+        match best {
+            Some(h) => h,
+            None => self.footing(x, y),
+        }
+    }
+
     // Pushes a walker out of the walls, rails and stairs of the open houses near it. True if it moved.
     pub fn push_houses(&self, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
         let mut moved = false;
@@ -1110,9 +1193,70 @@ impl World {
         moved
     }
 
-    // The highest floor, stair or doorstep of an open house at (x, y) not more than a step above z; None away from them. Outside the
+    // The roof of the house that has this box, at (x, y), as one stands on it: its shape for aircraft (obstacle.rs), and the tiles.
+    pub(crate) fn roof_top(&self, o: &Obstacle, x: f64, y: f64) -> f64 {
+        let tiles = self.pal.rich && o.ridge != RIDGE_NONE && (o.civic == 0 || crate::barn::is(o.civic) || crate::lodge::is(o.civic));
+        o.roof_at(x, y) + if tiles { town::ROOF_THICK } else { 0.0 }
+    }
+
+    // The roof of the open house `h` of slot `i` at (x, y), if it is not more than a step above z: for who comes from above (off what the
+    // player built).
+    fn roof_under(&self, i: usize, h: &HouseWalk, x: f64, y: f64, z: f64) -> Option<f64> {
+        if z + STEP_UP < h.top() {
+            return None;
+        }
+        let (a, f) = housewalk::to_local(&h.spec, x, y);
+        let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
+        if a < a0 || a > a1 || f < f0 || f > f1 {
+            return None;
+        }
+        // (one that a ladder leads to is stood on where it is drawn: ladders.rs)
+        let mut roof = if crate::barn::is(h.spec.civic) { None } else { h.decks.first().map(|d| d.z1) };
+        for o in self.slots[i].obs.iter() {
+            if roof.is_some() {
+                break;
+            }
+            if o.house && !o.rooftop && o.lot_x == h.spec.lcx && o.lot_y == h.spec.lcy {
+                roof = Some(self.roof_top(o, x, y));
+                break;
+            }
+        }
+        // (a garden shed is no building to the others)
+        let roof = roof.unwrap_or_else(|| self.roof_top(&town::house_obstacle(&h.spec), x, y));
+        if roof <= z + STEP_UP {
+            Some(roof)
+        } else {
+            None
+        }
+    }
+
+    // Does one who was at (x, y, z), and now stands much lower, fall? Off what the player built, out of a hole in a wall upstairs and off a
+    // roof, yes. Else it is the ground that is steep there, as it always was.
+    pub fn may_fall(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) {
+            return true;
+        }
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    // The highest floor, stair, doorstep or roof of an open house at (x, y) not more than a step above z; None away from them. Outside the
     // footprint (on a doorstep) the ground counts too.
     pub fn house_surface(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        self.surface_of(x, y, z, true)
+    }
+
+    fn surface_of(&self, x: f64, y: f64, z: f64, roofs: bool) -> Option<f64> {
         // (what the player built is a floor like any)
         let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
         if !self.houses {
@@ -1133,6 +1277,11 @@ impl World {
                                 best = Some(h);
                             }
                         }
+                        if let Some(h) = if roofs { self.roof_under(i, &open[k], x, y, z) } else { None } {
+                            if best.is_none() || h > best.unwrap_or(0.0) {
+                                best = Some(h);
+                            }
+                        }
                     }
                 }
             }
@@ -1140,7 +1289,16 @@ impl World {
         best
     }
 
-    // The highest floor, stair or ground not more than a step above z: what a walker at (x, y) stands on.
+    // The same for who was in a house that has become a lower one (an edit file's, while somebody plays): through its roof, onto the floor
+    // that is there now.
+    pub fn floor_under(&self, x: f64, y: f64, z: f64) -> f64 {
+        match self.surface_of(x, y, z, false) {
+            Some(h) => h,
+            None => self.footing(x, y),
+        }
+    }
+
+    // The highest floor, stair, roof or ground not more than a step above z: what a walker at (x, y) stands on.
     pub fn stand(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.house_surface(x, y, z) {
             Some(h) => h,
@@ -1200,10 +1358,8 @@ impl World {
         const BLOCK: f64 = 40.0;
         let mut best = 1.0e9;
         let mut found = None;
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for h in self.slots[i].open.iter() {
                 if (h.cx - at.0).abs() > h.reach + BEFORE || (h.cy - at.1).abs() > h.reach + BEFORE {
                     continue;
@@ -1236,97 +1392,12 @@ impl World {
         found
     }
 
-    // The window that the line from a to b passes through first: how far along, and the middle and the way of the block that would close
-    // it, on the floor before it on a's side (a wide window takes a row of them). `z`: the height of that floor.
-    pub fn window_before(&self, a: [f64; 3], b: [f64; 3], z: f64) -> Option<(f64, (f64, f64, f64, f64))> {
-        const BLOCK: f64 = 40.0;
-        const HIGH: f64 = 90.0; // a sill higher than this is another floor's
-        let mut best = 1.0;
-        let mut found = None;
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
-            for h in self.slots[i].open.iter() {
-                let len = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
-                if (h.cx - a[0]).abs() > h.reach + len || (h.cy - a[1]).abs() > h.reach + len {
-                    continue;
-                }
-                let p = housewalk::to_local(&h.spec, a[0], a[1]);
-                let q = housewalk::to_local(&h.spec, b[0], b[1]);
-                for c in h.cuts.iter() {
-                    if c.door || c.z0 < z + 2.0 || c.z0 > z + HIGH {
-                        continue;
-                    }
-                    let (pu, pv, qu, qv) = if c.along_i { (p.0, p.1, q.0, q.1) } else { (p.1, p.0, q.1, q.0) };
-                    let side = if pv > (c.t0 + c.t1) * 0.5 { 1.0 } else { -1.0 };
-                    let face = if side > 0.0 { c.t1 } else { c.t0 };
-                    if (qv - pv).abs() < 1.0e-6 {
-                        continue;
-                    }
-                    let t = (face - pv) / (qv - pv);
-                    let (u, up) = (pu + (qu - pu) * t, a[2] + (b[2] - a[2]) * t);
-                    if t < 0.0 || t >= best || u < c.lo || u > c.hi || up < c.z0 || up > c.z1 {
-                        continue;
-                    }
-                    best = t;
-                    let row = ((c.hi - c.lo) / BLOCK).ceil().max(1.0);
-                    let first = (c.lo + c.hi) * 0.5 - (row - 1.0) * BLOCK * 0.5;
-                    let first = first + ((u - first) / BLOCK).round().max(0.0).min(row - 1.0) * BLOCK;
-                    let line = face + side * (BLOCK * 0.5 + 1.0);
-                    let m = if c.along_i { housewalk::to_world(&h.spec, first, line) } else { housewalk::to_world(&h.spec, line, first) };
-                    found = Some((t, (m.0, m.1, -h.spec.fy, h.spec.fx)));
-                }
-            }
-        }
-        found
-    }
-
-    // The wall that the line from a to b meets at `stop` of the way: the middle and the way of the block that stands against it there, on a's
-    // side, in line with the house.
-    pub fn wall_before(&self, a: [f64; 3], b: [f64; 3], stop: f64) -> Option<(f64, f64, f64, f64)> {
-        const BLOCK: f64 = 40.0;
-        let mut best = stop + 0.02;
-        let mut found = None;
-        let len = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
-            for h in self.slots[i].open.iter() {
-                if (h.cx - a[0]).abs() > h.reach + len || (h.cy - a[1]).abs() > h.reach + len {
-                    continue;
-                }
-                let p = housewalk::to_local(&h.spec, a[0], a[1]);
-                let q = housewalk::to_local(&h.spec, b[0], b[1]);
-                for w in h.walls.iter() {
-                    let t = housewalk::enter_box([p.0, p.1, a[2]], [q.0, q.1, b[2]], &w.b, 0.01);
-                    if t >= best || t <= 0.0 {
-                        continue;
-                    }
-                    let (pu, pv, qu, lo, hi) = if w.along_i { (p.0, p.1, q.0, w.b.f0, w.b.f1) } else { (p.1, p.0, q.1, w.b.a0, w.b.a1) };
-                    if pv > lo - 1.0 && pv < hi + 1.0 {
-                        continue; // (met at its end)
-                    }
-                    best = t;
-                    let line = if pv > hi { hi + BLOCK * 0.5 + 1.0 } else { lo - BLOCK * 0.5 - 1.0 };
-                    let u = ((pu + (qu - pu) * t) / BLOCK).round() * BLOCK;
-                    let m = if w.along_i { housewalk::to_world(&h.spec, u, line) } else { housewalk::to_world(&h.spec, line, u) };
-                    found = Some((t, (m.0, m.1, -h.spec.fy, h.spec.fx)));
-                }
-            }
-        }
-        found.filter(|m| m.0 > stop - 0.03).map(|m| m.1)
-    }
-
     // The open house whose walls are within `far` of (x, y): the middle of its lot, and the way along its front.
     pub fn house_beside(&self, x: f64, y: f64, far: f64) -> Option<(f64, f64, f64, f64)> {
         let mut best = 1.0e9;
         let mut found = None;
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for h in self.slots[i].open.iter() {
                 let d = ((h.cx - x) * (h.cx - x) + (h.cy - y) * (h.cy - y)).sqrt() - h.reach;
                 if d < far && d < best {
@@ -1354,27 +1425,6 @@ impl World {
             }
         }
         best
-    }
-
-    // The ceiling over (x, y, z) in an open house; far up where there is none.
-    pub fn ceiling_over(&self, x: f64, y: f64, z: f64) -> f64 {
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
-            for h in self.slots[i].open.iter() {
-                let (a, f) = housewalk::to_local(&h.spec, x, y);
-                if !h.inside_footprint(a, f) || z >= h.top() {
-                    continue;
-                }
-                for k in 0..h.storeys {
-                    if z < h.ceil_z(k) {
-                        return h.ceil_z(k);
-                    }
-                }
-            }
-        }
-        1.0e9
     }
 
     // Is (x, y, z) indoors in an open house?

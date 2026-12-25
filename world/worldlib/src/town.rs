@@ -613,6 +613,8 @@ fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat
     roof_on(b, &Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy }, pal, s, wall_mat);
 }
 
+pub(crate) const ROOF_THICK: f64 = 7.0; // a pitched one's tiles, over the shape that is met
+
 // The same, in a frame the caller has.
 pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
@@ -628,7 +630,7 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
     let top = s.top();
     if s.pitched {
         let rh = roof_rise(s);
-        let thick = 7.0;
+        let thick = ROOF_THICK;
         // half the span the roof slopes over, and half the length of the ridge
         let span = if s.ridge_lat { s.d * 0.5 } else { s.w * 0.5 };
         let len = (if s.ridge_lat { s.w * 0.5 } else { s.d * 0.5 }) + 18.0;
@@ -804,6 +806,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     walk.add_pieces(&slot.pieces);
     crate::barn::fit(&mut walk);
     crate::lodge::fit(&mut walk);
+    crate::ladders::fit(&mut walk, ctx);
     if pal.rich {
         light_doors(&mut walk, &slot.plan);
     }
@@ -826,6 +829,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
         let first = b.colors.len();
         crate::civic::exterior(b, &fr, pal, s, true);
         crate::breakwall::cut_out(b, first, &fr, &walk.holes);
+        crate::ladders::exterior(b, ctx, &fr, pal, s);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
     } else {
@@ -1060,6 +1064,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
         let ajar = front.open || !front.working && crate::barn::is(s.civic);
         crate::civic::closed(b, &fr, pal, s, near, ajar);
         crate::civic::exterior(b, &fr, pal, s, near);
+        if near {
+            crate::ladders::exterior(b, ctx, &fr, pal, s);
+        }
         b.mat = MAT_PLAIN;
         return;
     }

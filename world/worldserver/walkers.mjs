@@ -1,14 +1,17 @@
 // A full house: 32 players who walk about on a running worldserver, each its own way. Usage: node walkers.mjs PORT WORD SECONDS WORLD
 // WORLD is the world's stamp as the server prints it. Prints PASS and FAIL lines, "ALL PASS" last. Used by tools/check-container.sh.
+import { readFileSync } from 'node:fs';
+
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4], WORLD = parseInt(process.argv[5], 16);
+const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('src/main.rt', import.meta.url), 'utf8'))[1];
 const PLAYERS = 32, STEP = 1000 / 30, SPRINT = 1;
 let failed = 0;
 const check = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) failed++; };
 const text = (s) => { const b = Buffer.from(s); return Buffer.concat([Buffer.from([b.length]), b]); };
 function hello(name) {
   const head = Buffer.alloc(7);
-  head[0] = 1; head.writeUInt16LE(2, 1); head.writeUInt32LE(WORLD, 3);
-  return Buffer.concat([head, text(''), text(name), text(WORD)]);
+  head[0] = 1; head.writeUInt16LE(PROTOCOL, 1); head.writeUInt32LE(WORLD, 3);
+  return Buffer.concat([head, text(''), text(name), text(WORD), text('')]);
 }
 function step(seq, yaw, held) {
   const b = Buffer.alloc(13);

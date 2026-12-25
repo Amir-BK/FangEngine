@@ -27,7 +27,10 @@ use worldlib::character::Boom;
 use worldlib::game::{Game, MOUSE_SENS};
 use worldlib::housewalk::{self, HouseWalk, PlanSlot};
 use worldlib::survive::{Action, Aim, EventKind};
-use worldlib::survive_loot::{item_meshes, lay_house, place_vertex, things_in, BodyRef, Thing, NO_KEY};
+use worldlib::doorways::Seeker;
+use worldlib::shelves::{place_vertex, Shelves, Thing, NO_KEY, ON_GROUND};
+use worldlib::walker;
+use worldlib::survive_loot::{item_meshes, lay_house, things_in, BodyRef, Ground};
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
@@ -746,7 +749,7 @@ fn fronts_work(c: &mut Check) {
     quiet(&mut g, 0, 5);
     quiet(&mut g, KEY_F, 1);
     quiet(&mut g, 0, 30);
-    survival_mut(&mut g).loot.houses.clear();
+    survival_mut(&mut g).loot.shelves.houses.clear();
     quiet(&mut g, 0, 300);
     let near = open_specs(&g);
     let (mut houses, mut bare) = (0, 0);
@@ -812,6 +815,57 @@ fn order(c: &mut Check, case: &Case) {
         got.push(words);
     }
     c.line(got.len() == 2 && got[0] == got[1] && got[0].contains("taken true"), "the order of the visits and of the takings changes nothing");
+}
+
+// A batch's vertices and colours, to the bit.
+fn bits(b: &Batch) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    for v in b.positions.iter() {
+        out.push(v.x.to_bits());
+        out.push(v.y.to_bits());
+        out.push(v.z.to_bits());
+    }
+    for c in b.colors.iter() {
+        out.push(((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32);
+    }
+    out
+}
+
+// What lies on the ground in a shared world (shelves.rs), with no server: kept as told, found by E, and drawn as the game for one draws it.
+fn lies(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 5);
+    let (px, py, pz) = (g.ch.x, g.ch.y, g.ch.z);
+    let grid = |v: f64| (v * 256.0 + 2147483648.0).floor() as u32;
+    let at = [grid(px), grid(py), grid(pz)];
+    let (x, y, z) = walker::lies_at(at);
+    let mut shelves = Shelves::new(0);
+    shelves.lies(7, item::APPLE, 1, at);
+    shelves.lies(9, item::WATER, 2, at);
+    shelves.lies(7, item::WATER, 3, at);
+    let kept = shelves.lying.len() == 2 && shelves.lying[0].id == 7 && shelves.lying[0].stack.item == item::WATER && shelves.lying[0].stack.count == 3;
+    shelves.lies(9, item::WATER, 0, at);
+    shelves.lies(8, item::COUNT as u8, 1, at);
+    c.line(kept && shelves.lying.len() == 1 && shelves.lying[0].id == 7, "a shared world's ground keeps a thing by its id, and only one that the game has");
+
+    let who = Seeker { x: px, y: py, z: pz, gaze: 0.0, yaw: g.ch.yaw, struck: None };
+    let aim = Aim::from_eye(&g.cam);
+    let mut things = Vec::new();
+    shelves.near_things(&who, &mut things);
+    let found = shelves.find_target(&g.world, &who, &aim, &things, &Vec::new(), &mut Vec::new()).0;
+    let good = found.map_or(false, |t| t.key.what == ON_GROUND && t.key.n == 7 && shelves.words(&t) == Some("Take water".to_string()) && shelves.wish(&t).is_none());
+    c.line(good, "E would take what lies at the feet there, in the same words");
+
+    survival_mut(&mut g).loot.shelves.houses.clear();
+    survival_mut(&mut g).loot.ground.clear();
+    survival_mut(&mut g).loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: item::WATER, count: 3 } });
+    let (mut one, mut many) = (Batch::new(), Batch::new());
+    survival(&g).loot_props(px, py, &mut one);
+    let s = &survival(&g).player;
+    shelves.draw(s.x, s.y, px, py, None, &mut many);
+    c.line(one.triangle_count() > 0 && bits(&one) == bits(&many), "it is drawn as the game for one draws it");
+    shelves.forget_all();
+    c.line(shelves.lying.is_empty(), "a new line knows of nothing on the ground");
 }
 
 // A body before the player.
@@ -1399,6 +1453,7 @@ fn costs(c: &mut Check) {
 
 pub fn run(c: &mut Check) {
     dropped(c);
+    lies(c);
     underfoot(c);
     start(c);
     fronts_work(c);

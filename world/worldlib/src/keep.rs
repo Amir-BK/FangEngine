@@ -5,7 +5,7 @@
 //
 // The text, one thing a line, every number written so that it is read as the same one:
 //   world NAME SWITCHES                                     which world it is of: in another one nothing of it is taken
-//   block KIND X Y UX UY Z FOOT TURN OVER LEFT OPEN
+//   block KIND X Y UX UY Z FOOT TURN OVER LEFT
 //   door LOTX LOTY N FRONT OPEN HP BARRED MENDS
 //   wall LOTX LOTY FLOOR DOOR FRONT ALONG LO HI T0 T1 Z0 Z1 SIDE LEFT
 //   piece LOTX LOTY KIND FLOOR X Y LEFT
@@ -62,7 +62,6 @@ fn block_of(w: &mut SplitWhitespace) -> Option<Built> {
         turn: whole(w, 3.0)? as u8,
         over: flag(w)?,
         left: number(w)?,
-        open: flag(w)?,
         hid: 0,
     };
     if (b.ux * b.ux + b.uy * b.uy - 1.0).abs() < 1.0e-3 && b.left > 0.0 && b.left <= 1.0 { Some(b) } else { None }
@@ -112,7 +111,7 @@ fn lying_of(w: &mut SplitWhitespace) -> Option<Ground> {
 impl World {
     // Is (x, y) near enough to something built that it stays as it is?
     pub fn is_kept(&self, x: f64, y: f64) -> bool {
-        self.blocks.within(x, y, ROUND)
+        self.blocks.list.iter().any(|b| (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y) < ROUND * ROUND)
     }
 
     // Which world this is, as a word and its switches: things kept in one do not belong in another.
@@ -144,7 +143,9 @@ impl World {
 
     // Puts what was kept into a world that has nothing of the kind.
     fn put_kept(&mut self, blocks: Vec<Built>, doors: Vec<DoorRecord>, walls: Vec<WallHole>, pieces: Vec<Wreck>) {
-        self.blocks.fill(blocks);
+        for b in blocks {
+            self.blocks.add(b);
+        }
         // the houses there are made again with it
         let mut lots: Vec<(f64, f64)> = Vec::new();
         for r in doors.iter() {
@@ -180,7 +181,7 @@ impl Game {
         }
         s.push_str(&format!("world {}\n", w.mark()));
         for b in w.blocks.list.iter() {
-            s.push_str(&format!("block {} {} {} {} {} {} {} {} {} {} {}\n", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left, bit(b.open)));
+            s.push_str(&format!("block {} {} {} {} {} {} {} {} {} {}\n", b.kind, b.x, b.y, b.ux, b.uy, b.z, b.foot, b.turn, bit(b.over), b.left));
         }
         for r in w.doors.list.iter() {
             if w.is_kept(r.lot_x, r.lot_y) {

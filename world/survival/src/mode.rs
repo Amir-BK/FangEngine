@@ -1,0 +1,59 @@
+// mode - the ways to play survival, chosen when a game or a server is started (docs/design/modes.md). Arcade: somebody is sent after the player all the
+// time, and there is much to win by it. Hardcore: slow and quiet. The zombies live where they live and come only for what they see and hear;
+// nobody is sent, nothing falls from the sky, and nothing is made easier. What each has is told here and nowhere else.
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Mode {
+    pub number: u8,         // what a server tells its players; a number once given stays
+    pub key: &'static str,  // in a settings file, and what a server is started with
+    pub name: &'static str, // on the screen
+    pub hunts: bool,   // somebody is sent after the player: bands, hordes and brutes, the night's pack, the one that follows, the one in an empty house
+    pub crates: bool,  // supply crates
+    pub rewards: bool, // kills give breath and health back, and rounds for a row of them; the screen counts them
+    pub mercy: bool,   // softer bites at the start and when nearly dead, and a gun, a bat and bandages for the life after a death
+    pub guides: bool,  // the screen says where the nearest door, car and crowd are
+    pub fast: bool,    // zombies are faster than ZombieGame's, and more of them are ferals (foe.rs)
+    pub voxel_build: bool, // Voxel Build Mode: the player can build with cubes (building.rs); the switch FANG_VOXEL_BUILD=0 or 1 says otherwise
+}
+
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, fast: true, voxel_build: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, fast: false, voxel_build: false };
+
+// Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
+pub fn to_options(m: Mode) -> u16 {
+    ((m.number & 7) as u16) << 1
+}
+
+pub fn from_options(options: u16) -> Option<Mode> {
+    numbered(((options >> 1) & 7) as u8)
+}
+
+pub const ALL: [Mode; 2] = [ARCADE, HARDCORE];
+
+impl Mode {
+    // The same with Voxel Build Mode on or off, if somebody asked for that (`asked`: what the switch says).
+    pub fn with_voxel_build(self, asked: Option<bool>) -> Mode {
+        let mut m = self;
+        m.voxel_build = asked.unwrap_or(self.voxel_build);
+        m
+    }
+}
+
+// The mode with this key or this number; None for one that this program does not know.
+pub fn find(key: &str) -> Option<Mode> {
+    for m in ALL {
+        if m.key == key {
+            return Some(m);
+        }
+    }
+    None
+}
+
+pub fn numbered(number: u8) -> Option<Mode> {
+    for m in ALL {
+        if m.number == number {
+            return Some(m);
+        }
+    }
+    None
+}

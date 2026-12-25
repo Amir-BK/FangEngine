@@ -74,6 +74,9 @@ fn player(g: &Game) -> u64 {
         // (only then, so that older tapes agree)
         m.flag(g.ch.swimming);
     }
+    if g.ch.climbing {
+        m.int(if g.ch.heads_down { 2 } else { 1 }); // (only then, for the same reason)
+    }
     m.get()
 }
 
@@ -133,9 +136,6 @@ fn doors(g: &Game) -> u64 {
         m.long(b.y);
         m.long(b.z);
         m.long(b.left);
-        if b.open {
-            m.int(1);
-        }
     }
     m.get()
 }

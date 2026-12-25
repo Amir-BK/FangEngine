@@ -11,6 +11,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, K
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
+use survival::mode::{self, Mode};
 use survival::needs::{Consumed, End, Exertion, Needs};
 use survival::senses;
 use survival::weapon;
@@ -37,7 +38,8 @@ use crate::survive_stalk::Stalk;
 use crate::survive_window::Leap;
 use crate::survive_hide::Hide;
 use crate::survive_held::Overlay;
-use crate::survive_doors::{Barring, DoorUse, Slip};
+use crate::doorways::DoorUse;
+use crate::survive_doors::{Barring, Slip};
 use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
@@ -170,6 +172,7 @@ pub struct Player {
     pub indoors: bool,
     pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
     pub swimming: bool, // in deep water (World::sea): on foot, but with the hands busy
+    pub climbing: bool, // on a ladder (ladders.rs): the same
     pub loud: f64,      // the radius a boat's engine or oars are heard in; 0 on land
 }
 
@@ -193,6 +196,16 @@ pub struct Aim {
     pub eye: [f64; 3],    // the camera
     pub look: [f64; 3],   // unit, the camera's forward
     pub target: [f64; 3], // what the camera's ray first meets (world only, not zombies), else AIM_RANGE along it
+}
+
+impl Aim {
+    // The camera alone, for one who only looks: no figure, and nothing asked of what the ray meets.
+    pub fn from_eye(cam: &Cam) -> Aim {
+        let cp = cos(cam.pitch) as f64;
+        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
+        let eye = [cam.x, cam.y, cam.alt];
+        Aim { chest: eye, dir: look, eye: eye, look: look, target: eye }
+    }
 }
 
 // What a slice's step is given to read. What it may change comes beside it, as arguments: the world, the figure and the camera's boom.
@@ -227,6 +240,7 @@ impl Gait {
 }
 
 pub struct Survival {
+    pub mode: Mode, // arcade or hardcore (set_mode)
     pub needs: Needs,
     pub bag: Bag,
     pub hand: usize,     // the pocket in hand
@@ -304,6 +318,7 @@ pub struct Survival {
     // the searches (follow_houses)
     houses_seen: u32,
     houses_looked: u32,
+    caught_in: bool, // the player was indoors when they changed
     edits_seen: Edits,
     pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
@@ -327,6 +342,7 @@ impl Survival {
         key.word("survival");
         let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
+            mode: mode::ARCADE,
             needs: Needs::new(),
             bag: Bag::new(),
             hand: 0,
@@ -341,11 +357,11 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
-            loot: Loot::new(),
+            loot: Loot::new(seed),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
             barring: None,
@@ -402,9 +418,16 @@ impl Survival {
             prev_buttons: 0,
             houses_seen: world.edits_stamp,
             houses_looked: world.edits_stamp,
+            caught_in: false,
             edits_seen: world.cache.edits.clone(),
             pieces_seen: world.pieces_changed,
         }
+    }
+
+    // Arcade, which a new one is, or hardcore. Before start(): the zombies that live here follow from it.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.foes.fast = mode.fast;
     }
 
     // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
@@ -454,6 +477,7 @@ impl Survival {
             None => false,
         };
         let on_foot = !aboard && !driving && !boating;
+        let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -461,6 +485,9 @@ impl Survival {
         self.player.on_foot = on_foot;
         self.player.swimming = on_foot && ch.swimming;
         let swimming = self.player.swimming;
+        self.player.climbing = on_foot && ch.climbing;
+        let climbing = self.player.climbing;
+        let busy = swimming || climbing; // the hands
         let lay = self.loot.ground.len(); // what is dropped in this step comes after it
         let mut slow = true;
         if let Some(c) = cars {
@@ -489,7 +516,7 @@ impl Survival {
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
-        if on_foot && !self.dead {
+        if on_foot && !self.dead && !climbing {
             self.door_guide(world, ch, dt);
             self.slip_step(world, ch, dt);
             self.player.x = ch.x;
@@ -515,13 +542,24 @@ impl Survival {
                 }
             }
         }
-        self.build_keys(pressed, input.wheel, on_foot && !swimming && !self.hid);
+        self.build_keys(pressed, input.wheel, on_foot && !busy && !self.hid);
         let held = self.gait(input);
-        self.player.sneaking = self.sneaking && !swimming;
+        self.player.sneaking = self.sneaking && !busy;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !swimming && !self.ui_open() && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
+        }
+        if climbing && self.loot.ground.len() > lay {
+            // what is let go of on a ladder falls to its foot
+            if let Some(h) = world.ladder_by(ch.x, ch.y, ch.z) {
+                let (x, y) = h.at(0.0, 6.0);
+                for k in lay..self.loot.ground.len() {
+                    self.loot.ground[k].x = x;
+                    self.loot.ground[k].y = y;
+                    self.loot.ground[k].z = h.foot;
+                }
+            }
         }
         let turn = self.clock.advance(dt);
         if !self.dead {
@@ -541,7 +579,7 @@ impl Survival {
             }
         }
         let free = !self.ui_open() && !self.building.on; // (the buttons and the wheel are the builder's)
-        if self.dead || aboard || boating || swimming {
+        if self.dead || aboard || boating || busy {
             self.fight_rest(ch);
         } else if driving {
             ch.arms = Overlay::none();
@@ -549,19 +587,19 @@ impl Survival {
             self.fight.drop_swing();
         }
         let keys = Keys {
-            attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
-            attack_now: free && !swimming && clicked & BUTTON_LEFT != 0,
+            attack: free && !busy && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && !busy && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0 && !swimming && !self.building.on,
+            reload: pressed & KEY_R != 0 && !busy && !self.building.on,
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
-            interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
-            interact_held: input.keys & KEY_E != 0,
+            interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none()),
+            interact_held: input.keys & KEY_E != 0 && !climbing,
             wheel: if free { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
-        self.follow_houses(world);
+        self.follow_houses(world, ch, was_in);
         self.follow_furniture(world);
         self.stalk_step(&s, world);
         self.foes_step(&s, world, ch, boom);
@@ -570,10 +608,9 @@ impl Survival {
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
-        let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;
-        self.building.door = None;
         self.loot_keep(world, dt);
         if !self.dead {
             if on_foot && self.hide.is_some() {
@@ -581,19 +618,19 @@ impl Survival {
                 self.fight.held = None;
                 self.fight.drop_swing();
             } else if on_foot {
-                if !swimming {
+                if !busy {
                     self.shove_wait = (self.shove_wait - dt).max(0.0);
                     if pressed & KEY_V != 0 && !self.ui_open() {
                         self.shove(world, boom.yaw);
                     }
                     self.fight_step(&s, world, ch, boom);
-                    self.build_step(world, &s.aim, ch, input, clicked, dt);
+                    self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
                 }
                 self.loot_step(&s, world, ch, boom);
             } else if driving {
                 self.drive_fight(&s, world);
             }
-            self.bar_step(world, on_foot && !self.hid && pressed & KEY_B != 0, dt);
+            self.bar_step(world, on_foot && !climbing && !self.hid && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
@@ -631,8 +668,9 @@ impl Survival {
     // house's name goes at once: the searches of its furniture, what its cupboards held, the ways through it, and its residents are out
     // of doors. The rest waits until the chunks in view are built again, since what stands where is read from them. Then: nobody and
     // nothing is left in a new house's way; and what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
-    // the houses that are there then. (The player falls by Game::update, which holds nobody up.)
-    fn follow_houses(&mut self, world: &mut World) {
+    // the houses that are there then. The player too is on the floor that is there now, not on the roof of a lower house (`was_in`: indoors
+    // until now).
+    fn follow_houses(&mut self, world: &mut World, ch: &mut Character, was_in: bool) {
         if world.edits_stamp == self.houses_seen {
             return;
         }
@@ -647,6 +685,7 @@ impl Survival {
         let mut change = HouseChange::new(self.edits_seen.clone(), regions);
         if world.edits_stamp != self.houses_looked {
             self.houses_looked = world.edits_stamp;
+            self.caught_in = was_in;
             self.loot_forget_houses(world, &mut change);
             self.foes.turn_out(world, &mut change);
         }
@@ -657,6 +696,12 @@ impl Survival {
         }
         self.foes.follow_houses(world, &mut change);
         self.loot_follow_houses(world, &mut change);
+        if self.caught_in && self.player.on_foot && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
+            ch.z = world.floor_under(ch.x, ch.y, ch.z);
+            ch.drop = 0.0;
+            self.player.z = ch.z;
+        }
+        self.caught_in = false;
         self.houses_seen = world.edits_stamp;
         self.edits_seen = world.cache.edits.clone();
     }
@@ -745,6 +790,9 @@ impl Survival {
 
     // Every third kill of a row gives the breath back, and a little health; every tenth brings a crate.
     fn streak_step(&mut self, dt: f64, world: &World) {
+        if !self.mode.rewards {
+            return;
+        }
         self.streak_left -= dt;
         if self.streak_left <= 0.0 {
             self.streak = 0;
@@ -1023,10 +1071,11 @@ impl Survival {
         // through a car window they get at less of one
         let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
         // who has only just begun is reading what the keys do
-        let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
+        let mercy = self.mode.mercy;
+        let damage = if mercy && self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
         // nearly dead one gets a chance to run
-        let damage = if self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
-        if self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
+        let damage = if mercy && self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
+        if mercy && self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
             self.gasped = self.seconds;
             self.foes.bite_wait = GASP;
         }
@@ -1056,8 +1105,8 @@ impl Survival {
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
-        if self.player.swimming {
-            // the sprint key swims fast; no sneaking, aiming or facing where one looks
+        if self.player.swimming || self.player.climbing {
+            // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
             return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
         }
@@ -1066,9 +1115,7 @@ impl Survival {
     }
 
     fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
-        let cp = cos(cam.pitch) as f64;
-        let look = [-(sin(cam.yaw) as f64) * cp, -(cos(cam.yaw) as f64) * cp, sin(cam.pitch) as f64];
-        let eye = [cam.x, cam.y, cam.alt];
+        let Aim { eye, look, .. } = Aim::from_eye(cam);
         let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
         let along = ((chest[0] - eye[0]) * look[0] + (chest[1] - eye[1]) * look[1] + (chest[2] - eye[2]) * look[2]).max(0.0);
@@ -1161,6 +1208,10 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        let sent = word == "band" || word == "brute" || word == "horde" || word == "stalker";
+        if (sent && !self.mode.hunts) || (word == "crate" && !self.mode.crates) {
+            return Some("not in hardcore survival".to_string());
         }
         if word == "crate" {
             self.drops.called = true;

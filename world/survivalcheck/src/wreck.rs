@@ -91,7 +91,7 @@ fn hit_of(g: &Game, m: (usize, usize, usize), n: usize) -> PieceHit {
 fn count(g: &Game) -> u32 {
     let l = &survival(g).loot;
     let mut n = 0;
-    for h in l.houses.iter() {
+    for h in l.shelves.houses.iter() {
         for t in h.things.iter() {
             n += t.stack.count as u32;
         }
@@ -592,7 +592,8 @@ fn public(c: &mut Check) {
                     let (u, v) = if c.along_i { (a, f) } else { (f, a) };
                     c.door && u > c.lo - 6.0 && u < c.hi + 6.0 && v > c.t0 - 13.0 && v < c.t1 + 13.0 && m[2] < c.z1 + 6.0 && m[2] > c.z0
                 };
-                if size > 18.0 || h.cuts.iter().any(|c| frame(c)) {
+                // (and a ladder is held by the roof)
+                if size > 18.0 || h.cuts.iter().any(|c| frame(c)) || h.ladders.iter().any(|l| (l.a - a).abs() < 30.0 && (l.f - f).abs() < 30.0) {
                     continue;
                 }
                 for c in h.holes.iter() {

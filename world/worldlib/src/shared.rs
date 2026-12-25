@@ -1,19 +1,25 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
-// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no doors to shut, no editing.
+// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
+// a thing in a house or one on the ground: the server is asked, and does it.
 
-use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL};
+use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
 
+use crate::doorways::Seeker;
 use crate::game::Game;
-use crate::led::Led;
-use crate::survive::Gait;
+use crate::ladders;
+use crate::led::{Led, Wish};
+use crate::shelves::{Target, ON_GROUND};
+use crate::survive::{Aim, Gait};
+use crate::survive_loot::DOOR_FIRST;
 use crate::walker::{self, Press, FACE, SNEAK, SPRINT};
 
 const LEVEL: f32 = crate::character::LEVEL_TILT;
 
-fn gait(input: &Input, sneaks: bool, swims: bool) -> Gait {
-    let aim = input.buttons & BUTTON_RIGHT != 0 && !swims;
-    let sneaks = sneaks && !swims;
+// `busy`: the hands are, in the water or on a ladder.
+fn gait(input: &Input, sneaks: bool, busy: bool) -> Gait {
+    let aim = input.buttons & BUTTON_RIGHT != 0 && !busy;
+    let sneaks = sneaks && !busy;
     Gait { walk: sneaks, sprint: input.thrust() && !sneaks, sneak: sneaks, strafe_keys: false, look: true, inspect: aim, face_camera: aim, halt: false }
 }
 
@@ -28,7 +34,8 @@ impl Game {
         self.editor.sealed = true;
         self.char_mode = true;
         let mut led = Led::new();
-        led.stamp = walker::stamp(&mut self.world);
+        let stamp = walker::stamp(&mut self.world);
+        led.stamp = walker::sign(stamp, walker::rules(&self.world));
         self.led = Some(led);
         let (x, y) = walker::landing(&self.world);
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 3, 0);
@@ -58,7 +65,7 @@ impl Game {
         if sneak_key {
             led.sneaks = !led.sneaks;
         }
-        let g = gait(input, led.sneaks || input.has(KEY_CTRL), self.ch.swimming);
+        let g = gait(input, led.sneaks || input.has(KEY_CTRL), self.ch.swimming || self.ch.climbing);
         let (dx, dy) = (input.mouse_dx(), input.mouse_dy());
         let free = input.alt();
         if dx != 0 || dy != 0 {
@@ -106,6 +113,17 @@ impl Game {
                 self.world.stream(c[0], c[1], 1, 0);
             }
             self.ch.show_as(&s, &self.world);
+            if self.ch.climbing {
+                if let Some(h) = &self.ch.rungs {
+                    self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
+                }
+            }
+        }
+        self.world.step_doors(dt as f64);
+        if led.placed {
+            led.shelves.wait(dt);
+            led.shelves.keep(&self.world, self.ch.x, self.ch.y);
+            led.shelves.swing(&self.world, dt as f64);
         }
         self.ch.animate(dt);
         self.ch.float(&self.world, self.seconds, dt);
@@ -116,6 +134,40 @@ impl Game {
         self.cam.alt = v.alt;
         self.cam.yaw = v.yaw;
         self.cam.pitch = v.pitch;
+        self.hands(input.has(KEY_E));
         self.ch.speed
+    }
+    // What E would do here, as in the game for one (survive_loot.rs, loot_step); `e`: it is down.
+    fn hands(&mut self, e: bool) {
+        let led = match self.led.as_mut() {
+            Some(l) => l,
+            None => return,
+        };
+        led.door = None;
+        led.target = None;
+        if led.placed && !self.ch.swimming && !self.ch.climbing && !led.bag_open {
+            let who = Seeker { x: self.ch.x, y: self.ch.y, z: self.ch.z, gaze: self.boom.yaw, yaw: self.ch.yaw, struck: None };
+            let aim = Aim::from_eye(&self.cam);
+            let mut things: Vec<(Target, f64)> = Vec::new();
+            led.shelves.near_things(&who, &mut things);
+            let (target, score) = led.shelves.find_target(&self.world, &who, &aim, &things, &Vec::new(), &mut self.obs_scratch);
+            led.target = target;
+            let best = if score < 0.0 { score } else { score + DOOR_FIRST };
+            if let Some(u) = who.find(&self.world, best, &mut self.obs_scratch) {
+                led.door = Some((self.world.door_name(u.at), u.open));
+            }
+        }
+        if e && !led.pressed {
+            if let Some((name, open)) = led.door {
+                led.wishes.push(Wish::Door { name: name, open: !open });
+            } else if let Some(t) = led.target {
+                if t.key.what == ON_GROUND {
+                    led.wishes.push(Wish::Pick { id: t.key.n as u32 });
+                } else if let Some((lot_x, lot_y, id, want)) = led.shelves.wish(&t) {
+                    led.wishes.push(Wish::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want });
+                }
+            }
+        }
+        led.pressed = e;
     }
 }

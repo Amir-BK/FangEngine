@@ -1,0 +1,121 @@
+//! What lies on the ground of the island, and what becomes as it was when nobody has been near for long enough: houses are full again, doors as
+//! they were made, and what was dropped is gone. What may be put down, picked up or reset, and when, is proved in areas (ground.rt, resets.rt); this
+//! goes round and asks.
+
+use crate::houses::Houses;
+use areas::ground::Thing;
+use areas::resets::{self, Eye, DOORS_AFTER, HOUSES_AFTER, THINGS_AFTER};
+use areas::save::Door;
+use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::world::World;
+
+/// Of each kind: how many records are looked at in a step, and how many of them may become as they were.
+const LOOKS: usize = 64;
+const CHANGES: usize = 8;
+
+#[derive(Drop)]
+pub struct Ground {
+    pub things: Vec<Thing>,
+    /// How things lie since somebody last took this out of here; a count of 0: gone.
+    pub news: Vec<Thing>,
+    /// The id of the next one.
+    pub next: u32,
+}
+
+impl Ground {
+    pub fn new() -> Ground {
+        Ground { things: Vec::new(), news: Vec::new(), next: 1 }
+    }
+
+    /// What was saved.
+    pub fn recall(&mut self, things: Vec<Thing>) {
+        self.next = 1;
+        for t in things.iter() {
+            if t.id >= self.next {
+                self.next = t.id.wrapping_add(1);
+            }
+        }
+        self.things = things;
+    }
+}
+
+/// Goes round, a little each step.
+#[derive(Drop)]
+pub struct Rounds {
+    /// Everything comes back so many times sooner, for the checks.
+    pub sooner: u64,
+    house: usize,
+    door: usize,
+    thing: usize,
+}
+
+impl Rounds {
+    pub fn new() -> Rounds {
+        Rounds { sooner: 1, house: 0, door: 0, thing: 0 }
+    }
+
+    fn after(&self, seconds: u64) -> u64 {
+        if self.sooner == 0 { seconds } else { seconds / self.sooner }
+    }
+
+    /// True if a house is full again. Nobody has to be told: who comes back asks for it again.
+    pub fn houses(&mut self, houses: &mut Houses, eyes: &[Eye], now: u64) -> bool {
+        let after = self.after(HOUSES_AFTER);
+        let (mut looks, mut changes) = (0, 0);
+        while looks < LOOKS && looks < houses.list.len() && changes < CHANGES {
+            if self.house >= houses.list.len() {
+                self.house = 0;
+            }
+            if resets::house(&mut houses.list, self.house, eyes, after, now) {
+                changes += 1;
+            }
+            self.house = self.house.wrapping_add(1);
+            looks += 1;
+        }
+        changes > 0
+    }
+
+    /// Doors that leave the book are as they were made in the world, too. `shut` gets those of which the players have to be told.
+    #[unconfined]
+    pub fn doors(&mut self, book: &mut Vec<Door>, world: &mut World, shut: &mut Vec<Door>, eyes: &[Eye], now: u64) -> bool {
+        let after = self.after(DOORS_AFTER);
+        let (mut looks, mut changes) = (0, 0);
+        while looks < LOOKS && looks < book.len() && changes < CHANGES {
+            if self.door >= book.len() {
+                self.door = 0;
+            }
+            match resets::door(book, self.door, eyes, after, now) {
+                Some(d) => {
+                    let was = DoorLeft { state: d.state, points: d.points, mends: d.mends };
+                    if !world.is_as_made(&was) {
+                        let made = world.as_made(&was);
+                        world.leave_door(&DoorName { lot_x: d.lot_x, lot_y: d.lot_y, n: d.n }, &made);
+                        shut.push(Door { state: made.state, points: made.points, mends: made.mends, ..d });
+                    }
+                    changes += 1;
+                }
+                None => self.door = self.door.wrapping_add(1),
+            }
+            looks += 1;
+        }
+        changes > 0
+    }
+
+    pub fn things(&mut self, ground: &mut Ground, eyes: &[Eye], now: u64) {
+        let after = self.after(THINGS_AFTER);
+        let (mut looks, mut changes) = (0, 0);
+        while looks < LOOKS && looks < ground.things.len() && changes < CHANGES {
+            if self.thing >= ground.things.len() {
+                self.thing = 0;
+            }
+            match resets::thing(&mut ground.things, self.thing, eyes, after, now) {
+                Some(t) => {
+                    ground.news.push(Thing { count: 0, ..t });
+                    changes += 1;
+                }
+                None => self.thing = self.thing.wrapping_add(1),
+            }
+            looks += 1;
+        }
+    }
+}

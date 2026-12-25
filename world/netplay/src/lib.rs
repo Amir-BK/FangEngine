@@ -4,16 +4,19 @@
 
 pub mod clock;
 pub mod line;
+pub mod probe;
 
+use survival::bag::Stack;
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
-use worldlib::led::Led;
+use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::led::{Led, Wish};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 2;
+pub const PROTOCOL: u16 = 6;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -21,6 +24,7 @@ pub struct Player {
     pub name: String,
     pub word: String,
     pub key: Vec<u8>,
+    pub looks: Vec<u8>, // what it wears: people.rs's Outfit::to_bytes
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,8 +42,10 @@ pub struct Session {
     pub new_key: bool, // the server has given a key: to be kept, or the figure is lost with this session
     pub who: u16,
     pub company: Company,
+    pub notices: Vec<String>, // what the server's keeper said, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
+    pub doors: u32, // news of doors
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -48,27 +54,39 @@ pub struct Session {
 pub fn reason(why: u8) -> &'static str {
     match why {
         1 => "This game and the server are of different versions.",
-        2 => "The server asks for another invitation word.",
+        2 => "That is not the server's password.",
         3 => "The server does not take this name.",
         4 => "The server is full.",
         5 => "You have joined from somewhere else.",
+        6 => "You were sent off the server.",
         _ => "The server said no.",
     }
 }
 
 impl Session {
-    // `stamp` is walker::stamp of the world here: with another one than the server's one would walk through its walls.
+    // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), silent: 0.0, reports: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
     pub fn greet(&mut self) {
         let p = &self.player;
         self.out.clear();
-        self.out.push(ask::write(&Ask::Hello { protocol: PROTOCOL, world: self.stamp, key: p.key.clone(), name: p.name.as_bytes().to_vec(), word: p.word.as_bytes().to_vec() }));
+        self.out.push(ask::write(&Ask::Hello { protocol: PROTOCOL, world: self.stamp, key: p.key.clone(), name: p.name.as_bytes().to_vec(), word: p.word.trim().as_bytes().to_vec(), looks: p.looks.clone() }));
         self.stage = Stage::Greeted;
         self.silent = 0.0;
+    }
+
+    // What the player wears now; the others hear of it when it is something else.
+    pub fn wear(&mut self, looks: &[u8]) {
+        if self.player.looks.as_slice() == looks {
+            return;
+        }
+        self.player.looks = looks.to_vec();
+        if self.stage == Stage::Welcome || self.stage == Stage::Here {
+            self.out.push(ask::write(&Ask::Looks { looks: looks.to_vec() }));
+        }
     }
 
     // The line is gone. The figure stands where it is, and the others are out of sight.
@@ -97,12 +115,35 @@ impl Session {
                     self.new_key = true;
                 }
                 self.company = Company::new();
+                world.reset_doors(); // (the server says which are not as they were made)
                 self.stage = Stage::Welcome;
                 led.restart();
             }
             Tell::No { why } => self.stage = Stage::Refused(why),
-            Tell::Came { who, name } => self.company.came(who, String::from_utf8_lossy(&name).into_owned()),
+            Tell::Came { who, name, looks } => self.company.came(who, String::from_utf8_lossy(&name).into_owned(), looks),
+            Tell::Notice { text } => self.notices.push(String::from_utf8_lossy(&text).into_owned()),
+            Tell::Here { .. } | Tell::Kept { .. } => {} // (nobody asked)
             Tell::Left { who } => self.company.left(who),
+            Tell::Door { lot_x, lot_y, n, state, points, mends } => {
+                world.leave_door(&DoorName { lot_x: lot_x, lot_y: lot_y, n: n }, &DoorLeft { state: state, points: points, mends: mends });
+                self.doors += 1;
+                led.rewalk(world, body);
+            }
+            Tell::House { lot_x, lot_y, seed, marks } => {
+                let marks: Vec<(u64, u16)> = marks.iter().map(|m| (m.id, m.count)).collect();
+                led.shelves.told(lot_x, lot_y, seed, &marks);
+            }
+            Tell::Mark { lot_x, lot_y, id, count } => led.shelves.mark(lot_x, lot_y, id, count),
+            Tell::Lies { id, item, count, x, y, z } => led.shelves.lies(id, item, count, [x, y, z]),
+            Tell::Bag { pockets } => {
+                led.bag.clear();
+                led.bag.resize(pockets.len());
+                for i in 0..pockets.len().min(led.bag.slots.len()) {
+                    if pockets[i].count > 0 {
+                        led.bag.slots[i] = Some(Stack { item: pockets[i].item, count: pockets[i].count });
+                    }
+                }
+            }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -130,6 +171,18 @@ impl Session {
         self.company.advance(dt);
         for (seq, press) in led.out.drain(..) {
             self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
+        }
+        for w in led.wishes.drain(..) {
+            self.out.push(ask::write(&match w {
+                Wish::Door { name, open } => Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 },
+                Wish::Take { lot_x, lot_y, id, want } => Ask::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want },
+                Wish::Move { from, to } => Ask::Move { from: from, to: to },
+                Wish::Drop { from } => Ask::Drop { from: from },
+                Wish::Pick { id } => Ask::Pick { id: id },
+            }));
+        }
+        for (lot_x, lot_y) in led.shelves.ask.drain(..) {
+            self.out.push(ask::write(&Ask::House { lot_x: lot_x, lot_y: lot_y }));
         }
     }
 

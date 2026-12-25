@@ -14,7 +14,7 @@ const vec2 OUTLINE[32] = vec2[32](
     vec2(0.450, 0.157), vec2(0.580, 0.181), vec2(0.720, 0.170), vec2(0.870, 0.127),
     vec2(0.310, 0.160), vec2(0.480, 0.167), vec2(0.660, 0.125), vec2(0.840, 0.082),
     vec2(0.640, 0.127), vec2(0.730, 0.145), vec2(0.830, 0.157), vec2(0.920, 0.126),
-    vec2(0.000, 0.000), vec2(0.000, 0.000), vec2(0.000, 0.000), vec2(0.000, 0.000),
+    vec2(0.550, 0.091), vec2(0.660, 0.096), vec2(0.780, 0.082), vec2(0.890, 0.057),
     vec2(0.000, 0.060), vec2(0.350, 0.065), vec2(0.700, 0.065), vec2(0.950, 0.050));
 // how light the leaves are there (eztree.rs: FAR_SHADE)
 const vec4 SHADES[8] = vec4[8](
@@ -24,12 +24,12 @@ const vec4 SHADES[8] = vec4[8](
     vec4(0.79, 0.80, 0.85, 0.93),
     vec4(0.77, 0.76, 0.79, 0.89),
     vec4(0.80, 0.78, 0.84, 0.93),
-    vec4(1.00, 1.00, 1.00, 1.00),
+    vec4(0.68, 0.76, 0.84, 0.85),
     vec4(1.00, 1.00, 1.00, 1.00));
 // the trunk below the crown: its colour (sRGB, about grove.rs's BARKS) and in the fourth its radius
 const vec4 TRUNKS[8] = vec4[8](
     vec4(0.60, 0.40, 0.27, 0.012), vec4(0.40, 0.35, 0.29, 0.020), vec4(0.38, 0.30, 0.24, 0.013), vec4(0.80, 0.78, 0.74, 0.010),
-    vec4(0.32, 0.29, 0.25, 0.012), vec4(0.58, 0.59, 0.51, 0.011), vec4(0.0), vec4(0.0));
+    vec4(0.32, 0.29, 0.25, 0.012), vec4(0.58, 0.59, 0.51, 0.011), vec4(0.41, 0.34, 0.28, 0.011), vec4(0.0));
 const float KM = 1000.0 / 3.0; // renderer units
 const vec2 SWAP = vec2(880.0, 1120.0); // (trees.rs has the same) beyond a place of its own in here a tree has the lighter of the two shapes
 
@@ -76,10 +76,10 @@ void forest_tree() {
         return;
     }
     // such trees nearly touch, so it is the ground between them that has to be covered: wider, and higher only by the root of that, up to
-    // the 23 m a record can say
+    // the 30 m a record can say
     float wider = max(1.0, inversesqrt(kept * 0.94));
-    float height = in_tint.a * 255.0 * 0.03;
-    float tall = min(height * sqrt(wider), max(height, 7.65)) * grown;
+    float height = in_tint.a * 255.0 * 0.04;
+    float tall = min(height * sqrt(wider), max(height, 10.2)) * grown;
     float broad = height * wider * grown * (0.80 + 0.03 * float((w >> 4) & 15u));
     int ring = int(in_color.r * 255.0 + 0.5);
     float turn = float(w >> 13) * 0.785398;

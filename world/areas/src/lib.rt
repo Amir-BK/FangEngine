@@ -1,0 +1,9 @@
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod bag;
+pub mod book;
+pub mod goods;
+pub mod ground;
+pub mod resets;
+pub mod save;

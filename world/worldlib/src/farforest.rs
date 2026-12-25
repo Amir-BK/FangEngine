@@ -246,7 +246,8 @@ fn stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, height: f64, ratio: f
 // leaves out the trees that are gone at every distance it is for. `rank` (0 to 1) says how early the tree goes. The fourth number, from
 // the top: turn 3 bits, species 3 (CACTUS: a saguaro), the rank's low 2, how wide it is for its species 4 (0.80 to 1.25), the rank's high 4.
 fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, spread: f64, kind: usize, rank: f64, col: Color, turn_roll: f64) -> TreeInst {
-    let mut t = stand_in(x, y, ox, oy, ground, th.min(grove::TALLEST), 0.0, col, 0.0);
+    let mut t = stand_in(x, y, ox, oy, ground, th, 0.0, col, 0.0);
+    t.size = (th / TALL_STEP + 0.5).max(1.0).min(255.0) as u8;
     let turn = ((turn_roll * 8.0) as u16).min(7);
     let wide = ((spread - 0.80) / 0.03 + 0.5).max(0.0).min(15.0) as u16;
     let early = ((rank * 64.0) as u16).min(63);
@@ -254,6 +255,7 @@ fn tall_stand_in(x: f64, y: f64, ox: f64, oy: f64, ground: f64, th: f64, spread:
     t
 }
 
+pub const TALL_STEP: f64 = grove::TALLEST / 255.0; // of the height in the record of a branching tree (tree_forest.glsl), a plain one's is 3
 const CACTUS: usize = 7; // the species number of a saguaro among them
 
 // The stand-in of a saguaro `height` high, `scale` times that in its band (branching trees around it: tree.vert does that).
@@ -444,7 +446,7 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             let chunk = ((jj / 5) * TILE_CHUNKS + ii / 5) as usize;
             let in_forest = forest[chunk];
             // a tree, or in the desert a saguaro (one of the two is 0)
-            let p = grove::chance(pal, in_forest, bi) + cactus_chance(bi, x, y);
+            let p = grove::chance(pal, in_forest, bi, x, y) + cactus_chance(bi, x, y);
             if rt >= p * keep_b {
                 continue;
             }
