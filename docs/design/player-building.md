@@ -189,6 +189,7 @@ Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawin
 - **Planning.** T before the opening that is looked at, within 62 units of the wall: planks, at a window T again a plate, then nothing. A plan costs nothing; dropping it gives back all that was brought, onto the floor if the bag is full. With the bag open the rows of
   FORTIFY do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
 - **Building.** E brings all that is at hand, from the bag first and then from the floor within 85 units; held, it hammers. Letting go, a blow or stepping away stops the work where it is. With the key still down the next plank follows while there is material.
+  A new stage mends what is under it.
 - **Taking down.** E held at a finished piece, 0.9 s a stage: all of its materials if more than half of that stage is left, else what breaking it leaves.
 - **What it stops.** A patch stops bodies from its first stage, and sight and shots from the second. Planks stop sight each over its quarter of the window, a plate over all of it. Nobody climbs out of a window with anything on it.
 - **Zombies** beat on a patch or on boards as on a door. In the check a walker is through a whole patch in 74 s (an open hole: 1 s), and through a door with a plated beam in 65 s (without: 11 s). Stages go one by one, the last first, and leave some of their materials.

@@ -589,8 +589,26 @@ fn doors(c: &mut Check) -> Option<Place> {
     c.line(asked >= 3 && free == asked && up == asked, "behind a shut door T plans a beam, and B held puts it up");
     c.line(lift == asked && again == asked && held == asked, "E lifts it, B puts it back, and from outside the door stays shut");
     c.line(down == asked, "B held takes it down again, with all it cost");
-    // a walker outside, the player inside: it beats on the beam first
     let p = one?;
+    // metal on a beam that is nearly broken: both hold, and are kept
+    let mut g = start(HARDCORE);
+    calm(&mut g, 0, 60);
+    stand(&mut g, p.inside, p.z);
+    give(&mut g, 0, 0, 1, 0);
+    let at = door_at(&g, &p)?;
+    g.world.set_door(at, false);
+    calm(&mut g, 0, 40);
+    set(&mut g, &p, BAR, 1);
+    g.world.doors.forts[0].hp = 2.0;
+    calm(&mut g, 0, 2);
+    press(&mut g, KEY_T);
+    calm(&mut g, KEY_B, 130);
+    calm(&mut g, 0, 2);
+    let both = only(&g).map(|f| f.stage == 2 && f.hp == structure::strength(BAR, 2)).unwrap_or(false);
+    let mut h = start(HARDCORE);
+    let took = h.take_kept(&g.kept());
+    c.line(both && took == 1 && stage(&h) == 2, "metal on a nearly broken beam mends it, and both are there in the next session");
+    // a walker outside, the player inside: it beats on the beam first
     let mut times = [0.0; 2];
     let mut whole = true;
     for n in 0..2 {

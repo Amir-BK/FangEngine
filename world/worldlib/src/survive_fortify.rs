@@ -895,7 +895,8 @@ impl Survival {
         {
             let g = &mut world.doors.forts[i];
             g.stage += 1;
-            g.hp += next.hp;
+            // (what is under it is mended with it: a nearly broken beam under a plate would count as no beam)
+            g.hp = structure::strength(g.kind, g.stage);
             g.whole = g.hp;
             g.planned = false;
             g.filled = [0; MAX_PARTS];
