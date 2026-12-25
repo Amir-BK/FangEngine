@@ -253,6 +253,9 @@ pub struct Onslaught {
     cell_start: Vec<u32>,
     cell_pos: Vec<u32>,
     cell_items: Vec<u32>,
+    grid_dirty: bool,
+    grid_cx: f64,
+    grid_cy: f64,
     // the rig
     skel: Skeleton,
     clips: Vec<Clip>,
@@ -520,6 +523,9 @@ impl Onslaught {
             cell_start: cell_start,
             cell_pos: cell_pos,
             cell_items: Vec::new(),
+            grid_dirty: true,
+            grid_cx: 0.0,
+            grid_cy: 0.0,
             skel: skel,
             clips: clips,
             meshes: meshes,
@@ -745,6 +751,7 @@ impl Onslaught {
         self.drawn = 0;
         self.culled = 0;
         self.poses_used = 0;
+        self.grid_dirty = true;
     }
 
     pub fn start(&mut self, world: &World, cx: f64, cy: f64) {
@@ -831,6 +838,7 @@ impl Onslaught {
         };
         self.next_id = self.next_id.wrapping_add(1);
         self.zs.push(z);
+        self.grid_dirty = true;
         true
     }
 
@@ -932,39 +940,7 @@ impl Onslaught {
         }
         let n = self.zs.len();
         // the neighbour grid: a counting sort of the zombies by cell
-        let gx0 = cx - GRID_HALF;
-        let gy0 = cy - GRID_HALF;
-        for c in 0..(GRID * GRID + 1) {
-            self.cell_start[c] = 0;
-        }
-        self.cell_of.clear();
-        for i in 0..n {
-            let fx = ((self.zs[i].x - gx0) / CELL).floor();
-            let fy = ((self.zs[i].y - gy0) / CELL).floor();
-            let mut cell = NO_CELL;
-            if fx >= 0.0 && fy >= 0.0 && fx < (GRID as f64) && fy < (GRID as f64) {
-                cell = (fy as u32) * (GRID as u32) + (fx as u32);
-                self.cell_start[(cell as usize) + 1] += 1;
-            }
-            self.cell_of.push(cell);
-        }
-        for c in 0..(GRID * GRID) {
-            self.cell_start[c + 1] += self.cell_start[c];
-            self.cell_pos[c] = self.cell_start[c];
-        }
-        let placed = self.cell_start[GRID * GRID] as usize;
-        self.cell_items.clear();
-        for _k in 0..placed {
-            self.cell_items.push(0);
-        }
-        for i in 0..n {
-            let cell = self.cell_of[i];
-            if cell != NO_CELL {
-                let p = self.cell_pos[cell as usize];
-                self.cell_items[p as usize] = i as u32;
-                self.cell_pos[cell as usize] = p + 1;
-            }
-        }
+        self.rebuild_grid(cx, cy);
         // separation: pushed away from up to eight neighbours that overlap, up to SEP_SPEED at full overlap
         self.sepx.clear();
         self.sepy.clear();
@@ -1143,6 +1119,7 @@ impl Onslaught {
             }
             self.zs[i] = z;
         }
+        self.grid_dirty = true;
         self.slid = slid;
         if damage > 0.0 && self.stress == 0 && !self.safe {
             self.hp -= damage;
@@ -1153,10 +1130,51 @@ impl Onslaught {
         }
     }
 
+    fn rebuild_grid(&mut self, cx: f64, cy: f64) {
+        let n = self.zs.len();
+        let gx0 = cx - GRID_HALF;
+        let gy0 = cy - GRID_HALF;
+        for c in 0..(GRID * GRID + 1) {
+            self.cell_start[c] = 0;
+        }
+        self.cell_of.clear();
+        for i in 0..n {
+            let fx = ((self.zs[i].x - gx0) / CELL).floor();
+            let fy = ((self.zs[i].y - gy0) / CELL).floor();
+            let mut cell = NO_CELL;
+            if fx >= 0.0 && fy >= 0.0 && fx < (GRID as f64) && fy < (GRID as f64) {
+                cell = (fy as u32) * (GRID as u32) + (fx as u32);
+                self.cell_start[(cell as usize) + 1] += 1;
+            }
+            self.cell_of.push(cell);
+        }
+        for c in 0..(GRID * GRID) {
+            self.cell_start[c + 1] += self.cell_start[c];
+            self.cell_pos[c] = self.cell_start[c];
+        }
+        let placed = self.cell_start[GRID * GRID] as usize;
+        self.cell_items.clear();
+        for _k in 0..placed {
+            self.cell_items.push(0);
+        }
+        for i in 0..n {
+            let cell = self.cell_of[i];
+            if cell != NO_CELL {
+                let p = self.cell_pos[cell as usize];
+                self.cell_items[p as usize] = i as u32;
+                self.cell_pos[cell as usize] = p + 1;
+            }
+        }
+        self.grid_dirty = false;
+        self.grid_cx = cx;
+        self.grid_cy = cy;
+    }
+
     fn remove(&mut self, i: usize) {
         let last = self.zs.len() - 1;
         self.zs[i] = self.zs[last];
         self.zs.pop();
+        self.grid_dirty = true;
     }
 
     // The automatic weapon: aims at the nearest zombie in range that can be seen and fires its shots for this frame.
@@ -1185,21 +1203,41 @@ impl Onslaught {
     }
 
     // The nearest zombie in range that can be seen: its distance squared and its index.
+    // Uses the spatial grid (must be current for (cx, cy)).
     fn nearest_seen(&mut self, world: &World, cx: f64, cy: f64, cz: f64, range: f32) -> Option<(f32, usize)> {
         self.in_range.clear();
-        for i in 0..self.zs.len() {
-            let dx = (self.zs[i].x - cx) as f32;
-            let dy = (self.zs[i].y - cy) as f32;
-            let d2 = dx * dx + dy * dy;
-            if d2 < range * range {
-                self.in_range.push((d2, i));
+        let gx0 = cx - GRID_HALF;
+        let gy0 = cy - GRID_HALF;
+        let r = range as f64;
+        let r2 = range * range;
+        let cx_lo = (((cx - r - gx0) / CELL).floor() as i32).max(0);
+        let cx_hi = (((cx + r - gx0) / CELL).floor() as i32).min((GRID as i32) - 1);
+        let cy_lo = (((cy - r - gy0) / CELL).floor() as i32).max(0);
+        let cy_hi = (((cy + r - gy0) / CELL).floor() as i32).min((GRID as i32) - 1);
+        for gy in cy_lo..(cy_hi + 1) {
+            let row = (gy as usize) * GRID;
+            for gx in cx_lo..(cx_hi + 1) {
+                let c = row + (gx as usize);
+                let a = self.cell_start[c] as usize;
+                let b = self.cell_start[c + 1] as usize;
+                for k in a..b {
+                    let i = self.cell_items[k] as usize;
+                    let dx = (self.zs[i].x - cx) as f32;
+                    let dy = (self.zs[i].y - cy) as f32;
+                    let d2 = dx * dx + dy * dy;
+                    if d2 < r2 {
+                        self.in_range.push((d2, i));
+                    }
+                }
             }
         }
-        // the sight test is the dear part: nearest first, until one passes
+        // the sight test is the dear part: nearest first (lowest index on tie), until one passes
         while self.in_range.len() > 0 {
             let mut k = 0;
             for j in 1..self.in_range.len() {
-                if self.in_range[j].0 < self.in_range[k].0 {
+                let cur = self.in_range[j];
+                let best = self.in_range[k];
+                if cur.0 < best.0 || (cur.0 == best.0 && cur.1 < best.1) {
                     k = j;
                 }
             }
@@ -1219,6 +1257,9 @@ impl Onslaught {
     fn fire(&mut self, world: &World, cx: f64, cy: f64, cz: f64, w: usize) -> bool {
         let n = self.zs.len();
         let range = WEAPON_RANGE[w];
+        if self.grid_dirty || self.grid_cx != cx || self.grid_cy != cy {
+            self.rebuild_grid(cx, cy);
+        }
         let (best_d2, best) = match self.nearest_seen(world, cx, cy, cz, range) {
             Some(x) => x,
             None => return false,
@@ -1226,24 +1267,83 @@ impl Onslaught {
         let d = best_d2.sqrt().max(0.001);
         let tx = ((self.zs[best].x - cx) as f32) / d;
         let ty = ((self.zs[best].y - cy) as f32) / d;
-        // the zombies the ray passes through, nearest first
+        // Gather candidate zombies from grid cells overlapping the ray swept by max zombie radius.
+        let max_r = (KIND_RADIUS[BRUTE] as f64) + 1.0;
+        let gx0 = cx - GRID_HALF;
+        let gy0 = cy - GRID_HALF;
+        let end_ry = (ty as f64) * (range as f64);
+        let min_y = if end_ry < 0.0 { end_ry } else { 0.0 };
+        let max_y = if end_ry > 0.0 { end_ry } else { 0.0 };
+        let gy_lo = (((cy + min_y - max_r - gy0) / CELL).floor() as i32).max(0);
+        let gy_hi = (((cy + max_y + max_r - gy0) / CELL).floor() as i32).min((GRID as i32) - 1);
+        let dxf = tx as f64;
+        let dyf = ty as f64;
+        let rf = range as f64;
+        self.in_range.clear();
+        for gy in gy_lo..(gy_hi + 1) {
+            let y0 = gy0 + (gy as f64) * CELL - cy - max_r;
+            let y1 = y0 + CELL + 2.0 * max_r;
+            // Clip ray segment [0, rf] against row band [y0, y1].
+            let mut t0 = 0.0f64;
+            let mut t1 = rf;
+            if dyf > 1.0e-6 {
+                let a = y0 / dyf;
+                let b = y1 / dyf;
+                if a > t0 { t0 = a; }
+                if b < t1 { t1 = b; }
+            } else if dyf < -1.0e-6 {
+                let a = y1 / dyf;
+                let b = y0 / dyf;
+                if a > t0 { t0 = a; }
+                if b < t1 { t1 = b; }
+            } else if y0 > 0.0 || y1 < 0.0 {
+                continue;
+            }
+            if t0 > t1 {
+                continue;
+            }
+            let x_a = dxf * t0;
+            let x_b = dxf * t1;
+            let x_lo = (if x_a < x_b { x_a } else { x_b }) - max_r;
+            let x_hi = (if x_a > x_b { x_a } else { x_b }) + max_r;
+            let gx_lo = (((cx + x_lo - gx0) / CELL).floor() as i32).max(0);
+            let gx_hi = (((cx + x_hi - gx0) / CELL).floor() as i32).min((GRID as i32) - 1);
+            let row = (gy as usize) * GRID;
+            for gx in gx_lo..(gx_hi + 1) {
+                let c = row + (gx as usize);
+                let a = self.cell_start[c] as usize;
+                let b = self.cell_start[c + 1] as usize;
+                for k in a..b {
+                    let j = self.cell_items[k] as usize;
+                    let rx = (self.zs[j].x - cx) as f32;
+                    let ry = (self.zs[j].y - cy) as f32;
+                    let t = rx * tx + ry * ty;
+                    if t <= 0.0 || t > range {
+                        continue;
+                    }
+                    let perp = (rx * ty - ry * tx).abs();
+                    if perp < KIND_RADIUS[self.zs[j].kind as usize] {
+                        self.in_range.push((t, j));
+                    }
+                }
+            }
+        }
+        // the zombies the ray passes through, nearest first (lowest index on exact t tie)
         let mut hit: [usize; 2] = [n, n];
         let pierce = WEAPON_PIERCE[w];
+        let cand_len = self.in_range.len();
         for slot in 0..pierce {
             let mut pick = n;
             let mut pick_t = range + 100.0;
-            for j in 0..n {
+            for m in 0..cand_len {
+                let (t, j) = self.in_range[m];
                 if j == hit[0] || j == hit[1] {
                     continue;
                 }
-                let rx = (self.zs[j].x - cx) as f32;
-                let ry = (self.zs[j].y - cy) as f32;
-                let t = rx * tx + ry * ty;
-                if t <= 0.0 || t >= pick_t || t > range {
+                if t > pick_t || (t == pick_t && j >= pick) {
                     continue;
                 }
-                let perp = (rx * ty - ry * tx).abs();
-                if perp < KIND_RADIUS[self.zs[j].kind as usize] && (j == best || self.in_sight(world, j, cx, cy, cz)) {
+                if j == best || self.in_sight(world, j, cx, cy, cz) {
                     pick = j;
                     pick_t = t;
                 }

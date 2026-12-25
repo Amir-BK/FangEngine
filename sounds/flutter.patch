@@ -1,0 +1,29 @@
+patch flutter
+about A parachute's cloth in the air over one's head: it thrashes while it fills, and flutters softly at its edge after.
+
+in    flap       0      0..1            smooth 90 ms    How much the cloth is loose: 1 while it fills, little in the glide
+in    speed      0      m/s  0..80      smooth 150 ms   How fast the air goes past it
+
+knob  beat       15     Hz   4..40      How fast it slaps while it fills
+knob  soft       0.3    0..2            The flutter of the back edge in the glide
+knob  body_hz    620    Hz   100..3000  The cloth's voice
+knob  level      1      0..4            Loudness
+
+air     = noise     seed=11
+other   = noise     seed=12
+wander  = drift     seconds=0.3 seed=13
+slow    = drift     seconds=1.7 seed=14
+rate    = beat*(0.6+0.4*flap)*(1+0.35*wander)
+
+swing1  = sine      hz=rate
+slaps   = pow(0.5+0.5*swing1, 5)
+cloth   = bandpass  in=air hz=body_hz*(0.8+0.5*flap+0.2*wander) q=0.9
+thrash  = 1.5*flap*flap*cloth*slaps
+
+edge    = bandpass  in=other hz=1900+300*slow q=1.1
+swing2  = sine      hz=27+6*wander
+ripple  = pow(0.5+0.5*swing2, 2)
+hem     = soft*clamp(speed/14, 0, 1.4)*(0.4+0.6*ripple)*(0.7+0.3*slow)*edge
+
+both    = level*(thrash+0.5*hem)
+out     = limiter   in=both at=0.5

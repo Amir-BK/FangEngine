@@ -150,6 +150,7 @@ impl Built {
 
 pub struct Blocks {
     pub list: Vec<Built>,
+    pub stamp: u64,
     bins: Vec<Vec<u16>>, // which are in the squares that share a number
 }
 
@@ -163,7 +164,7 @@ fn bin_of(cx: i32, cy: i32) -> usize {
 
 impl Blocks {
     pub fn none() -> Blocks {
-        Blocks { list: Vec::new(), bins: Vec::new() }
+        Blocks { list: Vec::new(), stamp: 0, bins: Vec::new() }
     }
 
     pub fn any(&self) -> bool {
@@ -173,6 +174,7 @@ impl Blocks {
     pub fn clear(&mut self) {
         self.list.clear();
         self.bins.clear();
+        self.stamp = self.stamp.wrapping_add(1);
     }
 
     // Puts one there: is there room for it?
@@ -182,12 +184,14 @@ impl Blocks {
         }
         self.list.push(b);
         self.sort(b.x, b.y);
+        self.stamp = self.stamp.wrapping_add(1);
         true
     }
 
     pub fn remove(&mut self, i: usize) -> Built {
         let b = self.list.remove(i);
         self.sort(b.x, b.y);
+        self.stamp = self.stamp.wrapping_add(1);
         b
     }
 

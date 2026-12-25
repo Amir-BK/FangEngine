@@ -66,6 +66,7 @@ use worldlib::waves;
 use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
+mod skydraw; // the parachute
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -96,6 +97,7 @@ mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
+mod basefile; // what was built, in a file (FANG_BASE)
 mod onlinebag; // and what one has there
 mod menu;
 
@@ -640,6 +642,7 @@ struct Scene {
     camera: Camera,
     // the crowd (onslaught mode)
     horde_ready: bool,
+    horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     bones: Vec<Mat4>,
@@ -662,6 +665,7 @@ struct Scene {
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
     boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
+    sky: skydraw::SkyDraw,     // the parachute
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -701,6 +705,7 @@ impl Scene {
             skin_posed: Vec::new(),
             camera: camera,
             horde_ready: false,
+            horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
             bones: Vec::new(),
@@ -723,6 +728,7 @@ impl Scene {
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
             boats: boatdraw::BoatDraw::new(),
+            sky: skydraw::SkyDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -1004,6 +1010,7 @@ impl Scene {
             fail("cannot make the light of the hour", e);
         }
         gpu.look_rest(self.range > 0); // distances are read from the plain picture
+        gpu.skip_sky(self.far_on && self.far.is_some());
         let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
@@ -1065,6 +1072,7 @@ impl Scene {
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.sky.draw(gpu, game);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1078,7 +1086,8 @@ impl Scene {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
         }
-        for v in game.plane_views().iter() {
+        let planes = game.plane_views();
+        for v in planes.iter() {
             if let Some(f) = &game.flight {
                 let parts = f.parts(v);
                 for p in parts.iter() {
@@ -1115,7 +1124,7 @@ impl Scene {
             }
         }
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
-        for v in game.plane_views().iter() {
+        for v in planes.iter() {
             if let Some(f) = &game.flight {
                 if let Some(p) = f.disc_part(v) {
                     self.skin_verts.clear();
@@ -1161,18 +1170,20 @@ impl Scene {
                 if let Err(e) = gpu.horde_reserve(on.buckets(), most, on.horde_cap + 256) {
                     fail("cannot reserve the instancing buffer", e);
                 }
+                self.horde_kept = vec![0; on.buckets()];
                 self.horde_ready = true;
             }
             let t = Instant::now();
             for b in 0..on.buckets() {
                 let (a, e) = on.bucket_range(b);
-                if a == e {
+                let stamp = on.bucket_stamp(b);
+                if a == e || self.horde_kept[b] == stamp {
                     continue;
                 }
                 on.bucket_bones(b, &mut self.bones);
                 self.skin_verts.clear();
                 push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-                gpu.horde_set_pose(b, &self.skin_verts);
+                self.horde_kept[b] = if gpu.horde_set_pose(b, &self.skin_verts) { stamp } else { 0 };
             }
             self.t_pose = micros(t);
             let t = Instant::now();
@@ -1400,6 +1411,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_DIVE=n: out in the air n metres over where one starts, to skydive (the console's `jump n`)
+    game.dive_at_start = std::env::var("FANG_DIVE").ok().and_then(|v| v.trim().parse::<f64>().ok());
     // FANG_TRAFFIC=n: n other aeroplanes in the sky
     if let Some(n) = env_number("FANG_TRAFFIC") {
         game.set_traffic(n.max(0) as usize);
@@ -1588,6 +1601,9 @@ fn run_offscreen(width: i32, height: i32) {
     let mut game = new_game(false, None);
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
+    // (no settings here: only what FANG_BASE names)
+    let mut base = basefile::Base::new(None, game.led.is_none() && game.survival.is_some() && game.mode.voxel_build);
+    base.begin(&mut game);
     let mut scene = Scene::new(&game, None);
     let mut screen = screen::Screen::new();
     let mut console = console::Console::new();
@@ -1639,6 +1655,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.update += micros(t);
         let t = Instant::now();
         game.update_horde(&seen);
+        base.step(&mut game, input.dt);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         timing.sim += micros(t);
         frame += 1;
@@ -1725,6 +1742,7 @@ fn run_offscreen(width: i32, height: i32) {
         timing.frames += 1;
         timing.report(&mut timing_lines);
     }
+    base.write(&game);
     sound.close();
     for line in timing_lines.iter() {
         eprintln!("{}", line);
@@ -2176,6 +2194,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         };
         let leaving = act == menu::MenuAction::Launch || act == menu::MenuAction::Quit || limit_hit;
         let capturing = leaving && capture_path.is_some();
+        gpu.skip_sky(false);
         if let Err(e) = gpu.begin_frame(&cam, &env) {
             fail("begin_frame", e);
         }
@@ -2456,6 +2475,15 @@ fn open_session(
         None => map::load_markers(&mut game, save_path.as_deref()),
     }
     game.mouse_sens = settings.mouse_sens();
+    // (a tape brings its own)
+    let mut base = basefile::Base::new(save_path.as_deref(), play.is_none() && game.led.is_none() && game.survival.is_some() && game.mode.voxel_build);
+    let kept = match &play {
+        Some(p) => {
+            game.take_kept(&p.base);
+            p.base.clone()
+        }
+        None => base.begin(&mut game),
+    };
     let mut scene = Scene::new(&game, Some(settings));
     if let Some(led) = &game.led {
         scene.online = Some(online::Online::new(&mut settings.online, led.stamp));
@@ -2507,7 +2535,7 @@ fn open_session(
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
     let mut perf = perf::PerfLog::open(reports.as_ref().map(|r| r.session()), &settings.line(), &mut gpu);
-    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &game.markers.text()) };
+    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &game.markers.text(), &kept) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2960,8 +2988,26 @@ fn open_session(
             scene.air_placed = game.world.prefetch_airfields(game.ccx, game.ccy);
             air_us = micros(ta);
         }
+        let budget_us = (if script_started { stream_ms } else { 20.0 }) * 1000.0;
+        let mut near_missing = false;
+        if play.is_none() && air_us >= 1000 && (t.elapsed().as_micros() as f64) >= budget_us {
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    if !game.world.has(game.ccx + dx, game.ccy + dy) {
+                        near_missing = true;
+                        break;
+                    }
+                }
+                if near_missing {
+                    break;
+                }
+            }
+        }
         loop {
             if play.is_some() && built_now >= step.built {
+                break;
+            }
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= budget_us && (built_now > 0 || (air_us >= 1000 && !near_missing)) {
                 break;
             }
             let tb = Instant::now();
@@ -2970,7 +3016,7 @@ fn open_session(
             }
             build_us = build_us.max(micros(tb));
             built_now += 1;
-            if play.is_none() && (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= budget_us {
                 break;
             }
         }
@@ -2979,6 +3025,7 @@ fn open_session(
         let lag = ((game.world.radius + 1) as f64 - front).max(0.0);
         let t = Instant::now();
         game.update_horde(&seen);
+        base.step(&mut game, input.dt);
         follow_clock(&mut scene.day, &game, gpu.look_on());
         pointerdraw::aim(&mut game, &console);
         let sim_us = micros(t);
@@ -3152,6 +3199,7 @@ fn open_session(
         Some(p) => p.close(&game),
         None => true,
     };
+    base.write(&game);
     // the cursor is free during the report and the GPU teardown
     window.set_capture(false);
     sound.close();

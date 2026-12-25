@@ -401,6 +401,11 @@ impl Diving {
         None
     }
 
+    // How far the picture is between the last two steps, 0 to 1.
+    pub fn between(&self) -> f32 {
+        (self.since / (STEP as f64)).max(0.0).min(1.0) as f32
+    }
+
     // The figure between its last two steps: its place and the way it faces.
     pub fn shown(&self) -> ([f64; 3], f32) {
         let t = (self.since / (STEP as f64)).max(0.0).min(1.0);

@@ -85,7 +85,12 @@ a rise is a section of a tower, in the old 90s.
   The right offset gives way where a wall or door post is in its way. It shortens 8 short of any wall, floor or ceiling, and the figure is not
   drawn (no fade) when the camera is within 28 of the pivot. Furniture stops it as walls do, and so do the frames and sills that stand out of
   the outer walls. The point it looks from is kept that far off all of them too (`HouseWalk::stand_off`): a body stands nearer to a sill than
-  the camera may. `survivalcheck lens` looks round from every place in and beside the houses near the start.
+  the camera may. What is beside the figure all the same (a sill or a frame, when one leans on the wall) the camera goes past, if it does not touch it,
+  but does not come to rest there (`housewalk::Way`); before, it stopped at the first step and showed nothing but the wall. Beside a house the right
+  offset gives way outdoors too. `survivalcheck lens` looks round from every place in and beside the houses near the start.
+- What stops nobody but hides the view: a chunk keeps the broad triangles of signs, awnings, bands, eaves, wells and washing as it is drawn (`screens.rs`), and the
+  cameras behind the figure and the car stay before them. The figure's camera does not come to rest in a post, a trunk, a fence, a shed or a rock either, and looks over
+  a low one. The camera behind a car or a boat keeps 24 from the walls. `survivalcheck view` sends rays through the picture against what is drawn.
 - "No view through a wall": the camera may follow the figure in at an outer door. While the figure is less than 40 inside that door, also when it
   stands there, the camera can be on the porch looking in through the doorway, with the front wall round it. Farther in, the doorway counts as shut
   for the camera and it comes in (eased).
