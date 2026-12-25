@@ -40,12 +40,12 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | aim |
 | C | sneak on / off | R | reload |
-| E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door; held at a window: out of it | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
-| B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
+| B | bar a door or nail it up again, hide in a wardrobe | G | throw a fire bottle |
 
 At the wheel the left button shoots out of the window, and the hotbar's keys work for bandages. Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
@@ -498,7 +498,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
 - What stands between the camera and the player is seen through; a zombie right before the lens is not drawn; when the camera is squeezed against the player's back the player is not drawn.
-- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and B goes out of a window only so. A door beside one that is ahead does not
+- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and goes out of a window only so. For a window E is held for half a second; let go of sooner, it opens, takes or searches what else is there. A door beside one that is ahead does not
   come first because it is being beaten on, unless one looks that way too. Check: `survivalcheck lens`.
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets

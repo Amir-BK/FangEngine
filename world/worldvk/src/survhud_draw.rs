@@ -230,13 +230,25 @@ impl SurvHud {
             // (its own lines are there)
         } else if s.hide_at.is_some() {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
-        } else if let Some(w) = s.leap_at {
-            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+        } else if s.leap_at.is_some() {
+            // (below)
         } else if s.build_hint() && s.use_prompt().is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
+        let mut shove = 60.0;
+        if let (Some(w), false) = (s.leap_at, s.building.on) {
+            // over what else E and B do here
+            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { 30.0 } else { 60.0 };
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+            if let Some(done) = s.leap_progress() {
+                strip(gpu, &l, base + (30.0 * l.u) as i32, done, WHITE);
+            }
+            if up > 30.0 {
+                shove = 90.0;
+            }
+        }
         if s.beset && s.needs.stamina >= 22.0 {
-            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
+            prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
         }
         if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
             // what the player is breaking
