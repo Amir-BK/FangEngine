@@ -85,6 +85,10 @@ pub struct Loot {
     from_y: f64,
     noises: u32,
     closed: bool, // the window was closed in this step: E does not open it again
+    bodies_scratch: Vec<BodyRef>,
+    lying_scratch: Vec<Body>,
+    things_scratch: Vec<(Target, f64)>,
+    dead_scratch: Vec<Target>,
 }
 
 impl Loot {
@@ -136,7 +140,7 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+        Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
     }
 
     fn stored_at(&self, key: Key) -> Option<usize> {
@@ -653,18 +657,16 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
 
 impl Survival {
     // The dead that can be searched: the zombies lying about, and what a check has put into loot.bodies.
-    fn bodies(&self) -> Vec<BodyRef> {
-        let mut out: Vec<BodyRef> = Vec::new();
+    fn fill_bodies(&mut self) {
+        self.loot.bodies_scratch.clear();
         for i in 0..self.loot.bodies.len() {
-            out.push(self.loot.bodies[i]);
+            self.loot.bodies_scratch.push(self.loot.bodies[i]);
         }
-        let mut lying: Vec<Body> = Vec::new();
-        self.foes.bodies(&mut lying);
-        for i in 0..lying.len() {
-            let b = lying[i];
-            out.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
+        self.foes.bodies(&mut self.loot.lying_scratch);
+        for i in 0..self.loot.lying_scratch.len() {
+            let b = self.loot.lying_scratch[i];
+            self.loot.bodies_scratch.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
         }
-        out
     }
 
     // The loot seed of a house: the world's and the lot's.
@@ -727,30 +729,32 @@ impl Survival {
     // The thing or body E would act on, and its score.
     fn find_target(&mut self, world: &World, aim: &Aim) -> (Option<Target>, f64) {
         let who = self.seeker(None);
-        let mut things: Vec<(Target, f64)> = Vec::new();
+        self.loot.things_scratch.clear();
         for i in 0..self.loot.ground.len() {
             let g = self.loot.ground[i];
             if (g.x - who.x).abs() > loot::GROUND_REACH || (g.y - who.y).abs() > loot::GROUND_REACH {
                 continue;
             }
             let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u64 };
-            things.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
+            self.loot.things_scratch.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
         }
-        self.loot.shelves.near_things(&who, &mut things);
+        self.loot.shelves.near_things(&who, &mut self.loot.things_scratch);
         if let Some(c) = self.drops.lying {
             let key = Key { what: IN_CRATE, hx: 0, hy: 0, n: c.n as u64 };
             if c.high <= 0.0 && !self.emptied(key) {
-                things.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
+                self.loot.things_scratch.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
             }
         }
-        let mut dead: Vec<Target> = Vec::new();
-        for b in self.bodies().iter() {
+        self.fill_bodies();
+        self.loot.dead_scratch.clear();
+        for i in 0..self.loot.bodies_scratch.len() {
+            let b = self.loot.bodies_scratch[i];
             let key = Key { what: ON_BODY, hx: 0, hy: 0, n: b.id as u64 };
-            if !self.emptied(key) {
-                dead.push(Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, rx: b.x, ry: b.y });
+            if self.loot.stored_at(key).map_or(true, |idx| !self.loot.stored[idx].items.is_empty()) {
+                self.loot.dead_scratch.push(Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, rx: b.x, ry: b.y });
             }
         }
-        self.loot.shelves.find_target(world, &who, aim, &things, &dead, &mut self.scratch)
+        self.loot.shelves.find_target(world, &who, aim, &self.loot.things_scratch, &self.loot.dead_scratch, &mut self.scratch)
     }
 
     // Has supply crate `n` been opened?

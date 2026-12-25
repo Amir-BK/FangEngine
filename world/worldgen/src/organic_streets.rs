@@ -226,6 +226,10 @@ struct Piece {
     k: usize,
     v: i32,
     seen: i64,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
 }
 
 struct Near {
@@ -382,6 +386,12 @@ fn point_segment(p: Pt, a: Pt, b: Pt) -> f64 {
 }
 
 fn segments_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> Option<Pt> {
+    if a.x.max(b.x) + 1.0e-9 < c.x.min(d.x) || c.x.max(d.x) + 1.0e-9 < a.x.min(b.x) {
+        return None;
+    }
+    if a.y.max(b.y) + 1.0e-9 < c.y.min(d.y) || c.y.max(d.y) + 1.0e-9 < a.y.min(b.y) {
+        return None;
+    }
     let den = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x);
     if den.abs() < 1e-9 {
         return None;
@@ -482,12 +492,16 @@ fn index_street(l: &mut Layout, si: usize) {
     for k in 1..n {
         let a = l.streets[si].path.pts[k - 1];
         let b = l.streets[si].path.pts[k];
+        let x0 = a.x.min(b.x);
+        let x1 = a.x.max(b.x);
+        let y0 = a.y.min(b.y);
+        let y1 = a.y.max(b.y);
         let pid = l.pieces.len();
-        l.pieces.push(Piece { street: si, k: k, v: v, seen: 0 });
-        let i0 = floor_cell(a.x.min(b.x));
-        let i1 = floor_cell(a.x.max(b.x));
-        let j0 = floor_cell(a.y.min(b.y));
-        let j1 = floor_cell(a.y.max(b.y));
+        l.pieces.push(Piece { street: si, k: k, v: v, seen: 0, x0: x0, y0: y0, x1: x1, y1: y1 });
+        let i0 = floor_cell(x0);
+        let i1 = floor_cell(x1);
+        let j0 = floor_cell(y0);
+        let j1 = floor_cell(y1);
         let mut i = i0;
         while i <= i1 {
             let mut j = j0;
@@ -503,15 +517,23 @@ fn index_street(l: &mut Layout, si: usize) {
     }
 }
 
-// Every built street piece whose cell touches the box, once each, in the order the grid holds them.
+// Every built street piece whose cell touches the box and whose AABB overlaps it, once each, in the order the grid holds them.
 fn near(l: &mut Layout, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Near> {
     l.stamp += 1;
     let mark = l.stamp;
     let mut found: Vec<usize> = Vec::new();
-    let i0 = floor_cell(x0.min(x1));
-    let i1 = floor_cell(x0.max(x1));
-    let j0 = floor_cell(y0.min(y1));
-    let j1 = floor_cell(y0.max(y1));
+    let min_x = x0.min(x1);
+    let max_x = x0.max(x1);
+    let min_y = y0.min(y1);
+    let max_y = y0.max(y1);
+    let bx0 = min_x - 1.0e-9;
+    let bx1 = max_x + 1.0e-9;
+    let by0 = min_y - 1.0e-9;
+    let by1 = max_y + 1.0e-9;
+    let i0 = floor_cell(min_x);
+    let i1 = floor_cell(max_x);
+    let j0 = floor_cell(min_y);
+    let j1 = floor_cell(max_y);
     let mut i = i0;
     while i <= i1 {
         let mut j = j0;
@@ -521,9 +543,12 @@ fn near(l: &mut Layout, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Near> {
                 let cell = &l.cells[c as usize];
                 for e in 0..cell.len() {
                     let pid = cell[e];
-                    if l.pieces[pid].seen != mark {
-                        l.pieces[pid].seen = mark;
-                        found.push(pid);
+                    let pc = &mut l.pieces[pid];
+                    if pc.seen != mark {
+                        pc.seen = mark;
+                        if pc.x1 >= bx0 && pc.x0 <= bx1 && pc.y1 >= by0 && pc.y0 <= by1 {
+                            found.push(pid);
+                        }
                     }
                 }
             }
@@ -796,10 +821,16 @@ fn is_clear(l: &mut Layout, pts: &[Pt], gap: f64, ends: &[Pt], hosts: &[usize]) 
         if near_end && any_within(ends, p, NEAR_END_GAP) {
             continue;
         }
+        let rr = r + 1.0e-9;
         let found = near(l, p.x - r, p.y - r, p.x + r, p.y + r);
         for f in 0..found.len() {
+            let fa = found[f].a;
+            let fb = found[f].b;
+            if p.x < fa.x.min(fb.x) - rr || p.x > fa.x.max(fb.x) + rr || p.y < fa.y.min(fb.y) - rr || p.y > fa.y.max(fb.y) + rr {
+                continue;
+            }
             let known = if near_end { contains(&joined, found[f].street) } else { contains(hosts, found[f].street) };
-            if !known && point_segment(p, found[f].a, found[f].b) < r {
+            if !known && point_segment(p, fa, fb) < r {
                 return false;
             }
         }
@@ -1047,11 +1078,15 @@ fn grow(l: &mut Layout, host: usize, s: f64, side: f64, gen: i32) {
         }
         // a street alongside is kept a block's depth off, any other a lot's width
         let par = l.par;
+        let parr = par + 1.0e-9;
         let near_q = near(l, q.x - par, q.y - par, q.x + par, q.y + par);
         let mut crowded = false;
         for f in 0..near_q.len() {
             let hit = &near_q[f];
             if hit.street == host && length < END_REACH {
+                continue;
+            }
+            if q.x < hit.a.x.min(hit.b.x) - parr || q.x > hit.a.x.max(hit.b.x) + parr || q.y < hit.a.y.min(hit.b.y) - parr || q.y > hit.a.y.max(hit.b.y) + parr {
                 continue;
             }
             let d = point_segment(q, hit.a, hit.b);
