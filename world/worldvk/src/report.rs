@@ -289,9 +289,9 @@ fn form(gpu: &mut Gpu, text: &str, at: (i32, i32), thing: &str) {
 }
 
 // What a session writes its tape with: the reports' folder, else FANG_TAPE=FILE.
-pub fn recorder(reports: &Option<Reports>, settings: &str) -> Option<Recorder> {
+pub fn recorder(reports: &Option<Reports>, settings: &str, markers: &str) -> Option<Recorder> {
     match reports {
-        Some(r) => Recorder::new(&r.tape(), settings),
-        None => Recorder::new(&std::env::var("FANG_TAPE").unwrap_or(String::new()), settings),
+        Some(r) => Recorder::new(&r.tape(), settings, markers),
+        None => Recorder::new(&std::env::var("FANG_TAPE").unwrap_or(String::new()), settings, markers),
     }
 }
