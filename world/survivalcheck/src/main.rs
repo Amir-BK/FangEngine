@@ -6,6 +6,8 @@ mod balance;
 mod ballistics;
 mod director;
 mod boats;
+mod breaking;
+mod building;
 mod doors;
 mod edits;
 mod fight;
@@ -56,7 +58,7 @@ fn main() {
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
-    if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); }
+    if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); ladders::built(&mut c); }
     if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
@@ -65,6 +67,8 @@ fn main() {
     if part("rounds") { rounds::run(&mut c); }
     if part("sights") { sights::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
+    if part("breaking") { breaking::run(&mut c); }
+    if part("building") { building::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("loot") { loot::run(&mut c); }

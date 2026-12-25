@@ -6,7 +6,7 @@ Survival has guns that are aimed over the shoulder (right button held). This add
 ## Decisions
 
 - **Control: a tap.** Right button (pad: left trigger) **held**: over the shoulder, as before, from the first frame. **Tapped** (let go within 0.2 s): down the
-  sights, and they stay up without a button. Another press of it leaves them. So do running, another weapon, any window, water, a ladder, a car, a wardrobe and death. A reload
+  sights, and they stay up without a button. Another press of it leaves them. So do running, another weapon, any window, water, a ladder, building with cubes, a car, a wardrobe and death. A reload
   lowers the view and it comes back by itself. Ctrl sneaks and the middle button is hard to hold on many mice; a tap also works on a pad's trigger.
 - **The scoped rifle is the hunting rifle.** Its model and its picture in the bag always had a scope that did nothing. No new item, no change to the loot.
 - **A tape keeps its game.** A quick right click meant something else in recorded sessions. The sights are a switch of the full game, `FANG_SIGHTS` (settings.rs, `FULL`): a
@@ -107,6 +107,7 @@ The join (`survive_rounds.rs`: rounds in the world; `survive_steady.rs`: what it
 - A shot throws the view up by the gun's `climb` (0.008 for a round of the submachine gun, 0.055 for the shotgun); a third of that stays.
 - Near by it takes as many hits as without ballistics. The shotgun is better at 12 m (one shell, not two): more of its round pattern gets there than of the flat fan.
 - Shift held since one stood is the breath's: a step aside with it does not run and leaves the sights up.
+- A round that a wall or a tree stops wears it as a plain bullet does (`survive_break.rs`), by the damage it still has there.
 - Out of a car window the sights count as set to the distance of whoever is aimed at: nobody can hold over while driving.
 - The keys of aiming are shown the first three times one aims: over the shoulder that a tap looks down the sights, there what else can be done.
 - Not there: rounds that go through things or off them, a fuller sound for the scope, a zero for the pad (its sprint button holds the breath).

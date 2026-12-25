@@ -323,6 +323,10 @@ impl Daylight {
         }
     }
 
+    pub fn hour(&self) -> f32 {
+        self.hours
+    }
+
     // The hour is kept elsewhere (survival's clock): the light takes it, every frame.
     pub fn follow(&mut self, hour: f32, day: u32) {
         self.hours = hour;

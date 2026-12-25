@@ -12,6 +12,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `guides`: the screen points to the nearest door, car, crate and crowd | yes | no |
 | `ballistics`: bullets take time, drop, lose speed and drift ([aiming.md](aiming.md)); the setting "Advanced Ballistics" can say otherwise | no | yes |
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
+| `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
 torch; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
@@ -22,6 +23,8 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
+- **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
+  building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
 - **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
   and the console show it. It is not kept in the save. The world on a server has no zombies, crates or fights yet (slices 4 and 5 of
   [multiplayer.md](multiplayer.md)): until then the choice changes a word on the screen, and those slices must ask the mode what they may do.

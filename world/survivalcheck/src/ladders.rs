@@ -1,14 +1,18 @@
 // The dead and the ladders (worldlib's ladders.rs, survive_foes.rs): a hunter goes round a building to its ladder, up it and bites on the
 // roof, and comes down again after somebody who has left; several climb one behind the other; one grabs at the legs of a climber who hangs
-// over it; one shot off falls to the foot; who climbs has no hand for a weapon, so a gun's sights come down; and one shoots down from there. On a shop (`ladders`), and to a barn's loft (`loft`).
+// over it; one shot off falls to the foot; who climbs has no hand for a weapon, so a gun's sights come down; and one shoots down from there. On a shop (`ladders`),
+// and to a barn's loft (`loft`). And what the player builds: never in a ladder's way, and who falls off it falls past the ladder.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP};
+use survival::bag::Stack;
+use survival::building::{self, SIDE};
 use survival::item;
 use survival::needs::Needs;
 use survival::senses::Mind;
 use survival::weapon;
 use worldgen::civic::BARN;
 use worldgen::terrain::Ctx;
+use worldlib::blocks::{self, Built};
 use worldlib::character::Boom;
 use worldlib::game::Game;
 use worldlib::housewalk::{self, HouseWalk};
@@ -328,4 +332,100 @@ fn aiming(c: &mut Check, g: &mut Game, hold: &Hold, what: &str) {
     g.set_ballistics(None);
     let far = flat(x, y, hold.x, hold.y);
     c.line(took[0] == Some(0) && took[1].map_or(false, |n| n < 20), &format!("{}: from the edge, down the sights, one hits somebody {:.0} out and {:.0} under him, at once or when the round is there {:?}", what, far, hold.deck - g.world.footing(x, y), took));
+}
+
+// Voxel Build Mode by a ladder, at its foot and on the roof.
+pub fn built(c: &mut Check) {
+    let (mut g, _s, hold) = match bring(worldgen::civic::SHOP) {
+        Some(b) => b,
+        None => return c.line(false, "a shop to build at: found"),
+    };
+    put(&mut g, &hold, -hold.over - 40.0, hold.deck);
+    let lone = |g: &mut Game, keys: u64, buttons: u8, tilt: f32| -> f64 {
+        survival_mut(g).foes.list.clear();
+        g.boom.shoulder = true;
+        g.boom.tilt = tilt;
+        play(g, keys, buttons)
+    };
+    let mut off = 0.0f64;
+    for _n in 0..30 {
+        lone(&mut g, 0, 0, 0.0);
+        off = off.max((g.ch.z - hold.deck).abs());
+    }
+    c.line(off < 0.01, &format!("on a roof one stands on what is drawn there ({:.2} off it)", off));
+
+    // ---- nothing is built in its way
+    let (mut refused, mut placed, mut barred) = (0, 0, 0);
+    for (out, z, back) in [(95.0, hold.foot, 0.0f32), (-hold.over - 85.0, hold.deck, 3.1416f32)] {
+        put(&mut g, &hold, out, z);
+        let yaw = hold.facing() + back;
+        g.ch.yaw = yaw;
+        g.boom = Boom::new(yaw);
+        lone(&mut g, KEY_T, 0, 0.1);
+        for n in 0..60 {
+            let bag = &mut survival_mut(&mut g).bag;
+            bag.clear();
+            bag.slots[1] = Some(Stack { item: item::WOOD, count: 10 });
+            g.boom.yaw = yaw + 0.12 * ((n % 5) as f32 - 2.0);
+            let tilt = 0.45 - 0.07 * ((n / 5) as f32);
+            for _k in 0..12 {
+                lone(&mut g, 0, 0, tilt);
+            }
+            if let Some(s) = survival(&g).building.spot {
+                refused += (s.why == "a ladder is there") as u32;
+            }
+            let was = g.world.blocks.list.len();
+            lone(&mut g, 0, BUTTON_LEFT, tilt);
+            placed += g.world.blocks.list.len() - was;
+        }
+        lone(&mut g, KEY_T, 0, 0.0);
+    }
+    for b in g.world.blocks.list.iter() {
+        for k in 0..60 {
+            // (a climber, all the way up and over)
+            let t = k as f64 / 59.0 * (hold.crest - hold.foot + hold.over);
+            let over = (t - (hold.crest - hold.foot)).max(0.0);
+            let (x, y) = hold.at(0.0, -over);
+            let z = hold.foot + t.min(hold.crest - hold.foot);
+            let (u, v) = b.local(x, y);
+            if u.abs() < SIDE * 0.5 + 8.0 && v.abs() < SIDE * 0.5 + 8.0 && z < b.top() && z + 50.0 > b.z {
+                barred += 1;
+                break;
+            }
+        }
+    }
+    c.line(refused > 0 && placed > 0 && barred == 0, &format!("nothing is built in a ladder's way: {} times refused, {} built round it, {} in the way", refused, placed, barred));
+
+    // ---- up it, with the hands busy
+    put(&mut g, &hold, 4.0, hold.foot);
+    lone(&mut g, KEY_T, 0, 0.0);
+    let on = survival(&g).building.on;
+    let mut busy = true;
+    let mut n = 0;
+    while n < 900 && !(n > 30 && !g.ch.climbing) {
+        lone(&mut g, if n % 20 == 10 { KEY_UP | KEY_T } else { KEY_UP }, BUTTON_LEFT, 0.0);
+        busy = busy && (!g.ch.climbing || n < 3 || !survival(&g).building.on);
+        n += 1;
+    }
+    c.line(on && busy && (g.ch.z - hold.deck).abs() < 0.01, &format!("whoever takes hold of it stops building, and is on the roof after {:.1} s", n as f64 / 60.0));
+
+    // ---- off a pile before it
+    g.world.blocks.clear();
+    let (x, y) = hold.at(0.0, SIDE * 0.5 + 16.0);
+    for k in 0..3 {
+        let z = hold.foot + SIDE * k as f64;
+        g.world.blocks.add(Built { kind: building::WOOD, x: x, y: y, ux: hold.ox, uy: hold.oy, z: z, foot: z, turn: blocks::EAST, over: false, left: 1.0, hid: 0 });
+    }
+    let high = hold.foot + 3.0 * SIDE;
+    put(&mut g, &hold, SIDE * 0.5 + 16.0, high);
+    lone(&mut g, 0, 0, 0.0);
+    let stood = (g.ch.z - high).abs() < 1.0;
+    let (mut held, mut hurt, mut air, mut n) = (false, 0.0, 0, 0);
+    while n < 300 && hurt == 0.0 {
+        hurt += lone(&mut g, KEY_UP, 0, 0.0);
+        air += (g.ch.drop > 0.0) as u32;
+        held = held || (g.ch.climbing && g.ch.z > hold.foot + 20.0);
+        n += 1;
+    }
+    c.line(stood && air > 5 && !held && hurt > 0.0, &format!("whoever falls beside it falls past it: {} frames in the air, and it hurts ({:.0})", air, hurt));
 }

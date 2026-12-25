@@ -69,6 +69,7 @@ impl Survival {
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let mut t = world.sight_blocked(a, b, &mut self.scratch).unwrap_or(1.0);
         let mut stopped = t < 1.0;
+        let mut ground = false;
         let long = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let steps = ((long * t / GROUND_STEP).ceil() as i32).max(1);
         for i in 1..(steps + 1) {
@@ -76,6 +77,7 @@ impl Survival {
             if a[2] + d[2] * s < world.footing(a[0] + d[0] * s, a[1] + d[1] * s) {
                 t = s;
                 stopped = true;
+                ground = true;
                 break;
             }
         }
@@ -106,6 +108,10 @@ impl Survival {
         }
         if stopped {
             self.fight.mark(to, false);
+            if !ground && long > 0.0 {
+                // a wall or a tree wears by what force it has left
+                self.chip_by(world, to, [d[0] / long, d[1] / long, d[2] / long], ballistics::damage(&f.round));
+            }
         }
         stopped
     }

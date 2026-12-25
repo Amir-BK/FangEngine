@@ -14,10 +14,11 @@ pub struct Mode {
     pub guides: bool,  // the screen says where the nearest door, car and crowd are
     pub ballistics: bool, // bullets take time, drop and drift (ballistics.rs); a player may choose otherwise
     pub fast: bool,    // zombies are faster than ZombieGame's, and more of them are ferals (foe.rs)
+    pub voxel_build: bool, // Voxel Build Mode: the player can build with cubes (building.rs); the switch FANG_VOXEL_BUILD=0 or 1 says otherwise
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, voxel_build: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, voxel_build: false };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {
@@ -29,6 +30,15 @@ pub fn from_options(options: u16) -> Option<Mode> {
 }
 
 pub const ALL: [Mode; 2] = [ARCADE, HARDCORE];
+
+impl Mode {
+    // The same with Voxel Build Mode on or off, if somebody asked for that (`asked`: what the switch says).
+    pub fn with_voxel_build(self, asked: Option<bool>) -> Mode {
+        let mut m = self;
+        m.voxel_build = asked.unwrap_or(self.voxel_build);
+        m
+    }
+}
 
 // The mode with this key or this number; None for one that this program does not know.
 pub fn find(key: &str) -> Option<Mode> {

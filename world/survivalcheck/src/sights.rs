@@ -3,7 +3,7 @@
 
 use fang::batch::Batch;
 use fang::camera::Camera;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_C, KEY_I, KEY_R, KEY_THRUST, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_C, KEY_I, KEY_R, KEY_THRUST, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin, tan, Vec3, PI};
 use fang::rng::Rng;
 use survival::foe;
@@ -239,6 +239,11 @@ fn lowering(c: &mut Check) {
         let p = [g.ch.x, g.ch.y, g.ch.z];
         survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0 });
         hold(g, 1, 0, 0);
+    });
+    lowers(c, "building with cubes", &|g| {
+        hold(g, 1, KEY_T, 0);
+        hold(g, 4, 0, BUTTON_RIGHT);
+        hold(g, 2, 0, 0);
     });
     lowers(c, "death", &|g| {
         survival_mut(g).needs.health = 0.0;

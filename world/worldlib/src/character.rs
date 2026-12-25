@@ -18,6 +18,7 @@ use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::survive_sights;
 use crate::boats::Seated;
+use crate::housewalk::STEP_UP;
 use crate::body;
 use crate::ladders::Hold;
 use crate::motion::Motion;
@@ -46,6 +47,7 @@ const BACK_FACTOR: f32 = 0.55; // and backwards
 const HIPS_SHARE: f32 = 0.6; // how much of the way towards the direction of travel the hips and knees turn; the legs swing the rest of it
 const LEGS_RATE: f32 = 10.0; // radians per second at most
 pub const BODY_RADIUS: f64 = 12.0; // the figure's footprint for collision, game units (36 cm)
+const FALL_FASTER: f64 = 520.0; // coming down, game units a second each second
 const SUBSTEP: f64 = 6.0; // the figure moves in steps no longer than this against the obstacles, so that nothing is tunnelled
 
 // What the figure is doing, by the number of its clip (in rigdata's order).
@@ -107,6 +109,8 @@ pub struct Character {
     pub y: f64, // game units, the world's y (the renderer's z)
     pub z: f64, // height of the feet, game units
     pub(crate) road: f64, // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
+    pub drop: f64, // how fast it is coming down from where World::may_fall says that one falls; 0: it stands
+    drop_from: f64, // and from what height
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
     pub aside: f32, // the direction of travel from the heading, radians, left positive: 0 but for a step aside or back
@@ -164,7 +168,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -197,6 +201,7 @@ impl Character {
         self.y = y;
         self.yaw = yaw;
         self.road = 0.0;
+        self.drop = 0.0;
         self.speed = 0.0;
         self.aside = 0.0;
         self.legs = 0.0;
@@ -515,6 +520,26 @@ impl Character {
             }
         }
         self.fresh = false;
+    }
+
+    // Once a frame after ground(), which puts the feet on what is there: from the top of something the player built, a roof or a broken wall
+    // upstairs one comes down in time, not at once (World::may_fall). `was`: the height before. How far it was, in the frame in which the feet arrive; else 0.
+    pub fn come_down(&mut self, was: f64, dt: f32) -> f64 {
+        if self.swimming || (self.drop == 0.0 && was - self.z <= STEP_UP + 2.0) {
+            self.drop = 0.0;
+            return 0.0;
+        }
+        if self.drop == 0.0 {
+            self.drop_from = was;
+        }
+        self.drop += FALL_FASTER * dt as f64;
+        let z = was - self.drop * dt as f64;
+        if z > self.z {
+            self.z = z;
+            return 0.0;
+        }
+        self.drop = 0.0;
+        self.drop_from - self.z
     }
 
     // Once a frame after ground(): where the figure is drawn. In the water it lies in the surface and rides the swell of time `t`.

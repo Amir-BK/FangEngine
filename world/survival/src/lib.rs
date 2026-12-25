@@ -5,6 +5,8 @@
 
 pub mod bag;
 pub mod ballistics;
+pub mod breaking;
+pub mod building;
 pub mod door;
 pub mod foe;
 pub mod item;

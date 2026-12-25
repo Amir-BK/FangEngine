@@ -117,6 +117,8 @@ fn main() {
         if std::env::var("FANG_BALLISTICS").is_ok() {
             game.ballistics = Some(env_on("FANG_BALLISTICS"));
         }
+        // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
+        game.mode = game.mode.with_voxel_build(if env_on("FANG_VOXEL_BUILD") { Some(true) } else if env_off("FANG_VOXEL_BUILD") { Some(false) } else { None });
         game.newcomers = true;
         game.sights_on = env_on("FANG_SIGHTS");
         game.enable_survival();
@@ -207,6 +209,7 @@ fn main() {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
             game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
+            game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut props);
             props.finish();
             r.draw_batch(&props, Vec3::ZERO);
         }
