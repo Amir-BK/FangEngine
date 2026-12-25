@@ -1495,7 +1495,17 @@ impl Game {
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
             if !held && !climbed {
+                let was = self.ch.z;
                 self.ch.ground(&self.world);
+                // (out of a window one jumps by survive_window.rs)
+                if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
+                    self.ch.drop = 0.0;
+                } else if self.ch.drop > 0.0 || self.world.may_fall(ox, oy, was) {
+                    let high = self.ch.come_down(was, dt);
+                    if let Some(s) = self.survival.as_mut() {
+                        s.fell(high);
+                    }
+                }
             }
             self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);

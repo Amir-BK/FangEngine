@@ -1431,6 +1431,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
+        game.mode = game.mode.with_voxel_build(std::env::var("FANG_VOXEL_BUILD").ok().and_then(|v| settings::parse_bool(&v)));
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
