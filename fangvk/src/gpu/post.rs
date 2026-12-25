@@ -727,15 +727,18 @@ impl Gpu {
     // Ends the scene and whatever comes after it, up to the finished picture in the colour image (TRANSFER_SRC_OPTIMAL).
     pub(super) fn finish_picture(&mut self) {
         self.water_flush(); // (cloud_pass has done it in any frame with something see-through)
+        self.marks.mark(self.cmd, marks::SCENE); // if nothing see-through was drawn
         if !self.post.on {
             self.record_overlay();
             // SAFETY: recording, inside the render pass
             unsafe { vkCmdEndRenderPass(self.cmd) };
+            self.marks.mark(self.cmd, marks::POST);
             return;
         }
         self.cloud_pass(); // if nothing see-through was drawn
         // SAFETY: recording, inside the scene's pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.marks.mark(self.cmd, marks::CLOUDS);
         self.post_barriers();
         let ao = self.post.ao;
         if ao || !self.post.ao_ready {
@@ -764,6 +767,7 @@ impl Gpu {
         self.post_overlay();
         // SAFETY: recording, inside the final pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.marks.mark(self.cmd, marks::POST);
     }
 
     pub fn post_options(&self) -> (bool, bool, bool) {

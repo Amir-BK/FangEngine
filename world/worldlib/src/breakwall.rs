@@ -1,0 +1,630 @@
+// breakwall - the walls of an open house broken piece by piece, and which of the world's things can be broken (rules: survival::breaking;
+// who breaks them: survive_break.rs). Ours, not ZombieGame's.
+//
+// A wall is divided into columns about COLUMN wide, between its corners, doorways and the walls that meet it, which all stay; a column
+// into rows, or under and over a window. A broken piece is a hole like a doorway's (housewalk.rs, Cut), kept by the house's lot in
+// Doors::holes; HouseWalk::new cuts the holes into what stops walkers, sight and the camera, and interior.rs draws them.
+
+use survival::breaking;
+use worldgen::edits;
+use worldgen::terrain::Ctx;
+
+use crate::doors::Doors;
+use crate::grove::GroveTree;
+use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, OUTER_T, STEP_UP};
+use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE, KIND_TRUNK};
+use crate::sites;
+use crate::town;
+use crate::world::World;
+
+pub const COLUMN: f64 = 40.0; // about as wide as a doorway
+const ROW: f64 = 33.0;
+const SLIVER: f64 = 6.0; // a stretch of wall narrower than this is a post
+const POST: f64 = 14.0; // a blow on a post this near a piece is one on the piece
+const WAY_WIDE: f64 = 28.0; // a body gets through a hole this wide
+const WAY_HIGH: f64 = 56.0; // and this high
+const SPAN: f64 = 1000.0; // as world.rs: nothing of a house is farther than this from the chunk that draws it
+const MOST: usize = 4000; // broken pieces kept in a world
+
+// A piece of a house's wall that was struck. `left`: of its strength, 1 at first; 0 and below: it is a hole.
+#[derive(Clone, Copy)]
+pub struct WallHole {
+    pub lot_x: f64, // the house's lot, which names it
+    pub lot_y: f64,
+    pub cut: Cut,
+    pub left: f64,
+}
+
+// What a blow or a bullet met in a house.
+#[derive(Clone, Copy)]
+pub struct WallHit {
+    pub t: f64, // how far along the line
+    pub slot: usize,
+    pub house: usize,
+    pub cut: Cut,
+    pub stuff: u8,
+}
+
+fn same(a: &Cut, b: &Cut) -> bool {
+    a.floor == b.floor && a.along_i == b.along_i && (a.lo - b.lo).abs() < 0.01 && (a.hi - b.hi).abs() < 0.01 && (a.t0 - b.t0).abs() < 0.01 && (a.z0 - b.z0).abs() < 0.01 && (a.z1 - b.z1).abs() < 0.01
+}
+
+// Takes c0..c1 out of the stretches.
+fn without(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for k in 0..pieces.len() {
+        let (lo, hi) = pieces[k];
+        if c1 <= lo || c0 >= hi {
+            out.push((lo, hi));
+            continue;
+        }
+        if c0 - lo > 0.01 {
+            out.push((lo, c0));
+        }
+        if hi - c1 > 0.01 {
+            out.push((c1, hi));
+        }
+    }
+    *pieces = out;
+}
+
+impl HouseWalk {
+    // Along wall i: where it begins and ends; and its two faces.
+    fn run_of(&self, i: usize) -> (f64, f64, f64, f64) {
+        let b = self.walls[i].b;
+        if self.walls[i].along_i { (b.a0, b.a1, b.f0, b.f1) } else { (b.f0, b.f1, b.a0, b.a1) }
+    }
+
+    // The face of the footprint wall i is in, as Cut::side has it.
+    fn side_of(&self, i: usize) -> i32 {
+        let w = self.walls[i];
+        if w.along_i {
+            if w.b.f0 <= self.f0 + 0.01 { 0 } else if w.b.f1 >= self.f1 - 0.01 { 1 } else { -1 }
+        } else if w.b.a0 <= self.a0 + 0.01 {
+            2
+        } else if w.b.a1 >= self.a1 - 0.01 {
+            3
+        } else {
+            -1
+        }
+    }
+
+    // Is a hole in wall i?
+    fn in_wall(&self, i: usize, c: &Cut) -> bool {
+        let w = self.walls[i];
+        let (_u0, _u1, q0, q1) = self.run_of(i);
+        c.floor == w.floor && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5
+    }
+
+    // What wall i is made of; None: it cannot be broken. (The outside of a public building is hung with bands, signs and gates that
+    // hold on to its walls.)
+    pub fn wall_stuff(&self, i: usize) -> Option<u8> {
+        if sites::of_sites(self.spec.civic) {
+            return None;
+        }
+        // (steel, and a tower's masonry)
+        if crate::ship::is(self.spec.civic) || crate::lighthouse::is(self.spec.civic) {
+            return None;
+        }
+        if self.side_of(i) < 0 {
+            return Some(breaking::PARTITION);
+        }
+        if self.spec.civic != 0 {
+            return None;
+        }
+        let mat = town::wall_material(&self.spec);
+        Some(if mat == fang::batch::MAT_SIDING { breaking::SIDING } else if mat == fang::batch::MAT_BRICK { breaking::BRICK } else { breaking::RENDER })
+    }
+
+    // The columns wall i breaks in: from, to, and the window (in `cuts`) each is under and over.
+    fn columns(&self, i: usize) -> Vec<(f64, f64, Option<usize>)> {
+        let w = self.walls[i];
+        let (mut u0, mut u1, q0, q1) = self.run_of(i);
+        if w.along_i && self.side_of(i) >= 0 {
+            u0 += OUTER_T;
+            u1 -= OUTER_T;
+        }
+        let mut parts: Vec<(f64, f64)> = Vec::new();
+        parts.push((u0, u1));
+        for n in 0..self.walls.len() {
+            let v = self.walls[n];
+            if v.floor != w.floor || v.along_i == w.along_i {
+                continue;
+            }
+            let (p0, p1, r0, r1) = if w.along_i { (v.b.a0, v.b.a1, v.b.f0, v.b.f1) } else { (v.b.f0, v.b.f1, v.b.a0, v.b.a1) };
+            if r1.min(q1) - r0.max(q0) > 0.5 {
+                without(&mut parts, p0, p1);
+            }
+        }
+        let mut out: Vec<(f64, f64, Option<usize>)> = Vec::new();
+        for n in 0..self.cuts.len() {
+            let c = self.cuts[n];
+            if self.in_wall(i, &c) {
+                without(&mut parts, c.lo, c.hi);
+                if !c.door {
+                    split(c.lo, c.hi, Some(n), &mut out);
+                }
+            }
+        }
+        for k in 0..parts.len() {
+            split(parts[k].0, parts[k].1, None, &mut out);
+        }
+        out
+    }
+
+    // The piece of wall i at `u` along it and the height z, and whether it is the window itself.
+    fn piece_at(&self, i: usize, u: f64, z: f64) -> Option<(Cut, bool)> {
+        let w = self.walls[i];
+        let (_u0, _u1, q0, q1) = self.run_of(i);
+        let floor = self.floor_z(w.floor);
+        let top = self.ceil_z(w.floor);
+        let z = z.max(floor + 0.1).min(top - 0.1);
+        let list = self.columns(i);
+        // beside a corner or a doorway, whose post stays: the column next to it
+        let mut pick = list.len();
+        let mut near = POST;
+        for k in 0..list.len() {
+            let d = (list[k].0 - u).max(u - list[k].1).max(0.0);
+            if d < near {
+                near = d;
+                pick = k;
+            }
+        }
+        if pick < list.len() {
+            let (lo, hi, window) = list[pick];
+            let mut c = Cut { floor: w.floor, door: false, front: false, along_i: w.along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: top, side: self.side_of(i) };
+            if let Some(n) = window {
+                let win = self.cuts[n];
+                if z >= win.z0 && z <= win.z1 {
+                    return Some((win, true));
+                }
+                if z < win.z0 {
+                    c.z1 = win.z0;
+                } else {
+                    c.z0 = win.z1;
+                }
+                return Some((c, false));
+            }
+            let rows = ((top - floor) / ROW).round().max(1.0);
+            let at = ((z - floor) / (top - floor) * rows).floor().min(rows - 1.0);
+            c.z0 = floor + (top - floor) * at / rows;
+            c.z1 = floor + (top - floor) * (at + 1.0) / rows;
+            return Some((c, false));
+        }
+        None
+    }
+
+    // Is wall i open at `u` along it and the height z: a doorway, or a hole? Windows count when `glass` is false.
+    pub(crate) fn open_at(&self, i: usize, u: f64, z: f64, glass: bool) -> bool {
+        for n in 0..self.cuts.len() {
+            let c = &self.cuts[n];
+            if u >= c.lo && u <= c.hi && z >= c.z0 && z <= c.z1 && (c.door || !glass) && self.in_wall(i, c) {
+                return true;
+            }
+        }
+        for n in 0..self.holes.len() {
+            let c = &self.holes[n];
+            if u >= c.lo && u <= c.hi && z >= c.z0 && z <= c.z1 && self.in_wall(i, c) {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Does a line that enters wall i at `ta` of the way from p to q (house frame) and leaves it at `tb` go through its holes, broken ones
+    // among them?
+    pub(crate) fn through_holes(&self, i: usize, p: [f64; 3], q: [f64; 3], ta: f64, tb: f64) -> bool {
+        let k = if self.walls[i].along_i { 0 } else { 1 };
+        for t in [ta, (ta + tb) * 0.5, tb] {
+            if !self.open_at(i, p[k] + (q[k] - p[k]) * t, p[2] + (q[2] - p[2]) * t, false) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // The first piece of a wall that the line from p to q (world: x, y, height) meets, how far along, and what it is made of. A wall it
+    // meets that cannot be broken ends it. `glass`: a window is met too, not looked through.
+    pub fn piece_met(&self, p: [f64; 3], q: [f64; 3], glass: bool) -> Option<(f64, Cut, u8)> {
+        let (pa, pf) = to_local(&self.spec, p[0], p[1]);
+        let (qa, qf) = to_local(&self.spec, q[0], q[1]);
+        let from = [pa, pf, p[2]];
+        let to = [qa, qf, q[2]];
+        let mut best = 1.0f64;
+        let mut met = None;
+        for i in 0..self.walls.len() {
+            let ta = enter_box(from, to, &self.walls[i].b, 0.0);
+            if ta >= best {
+                continue;
+            }
+            let tb = (1.0 - enter_box(to, from, &self.walls[i].b, 0.0)).max(ta);
+            let k = if self.walls[i].along_i { 0 } else { 1 };
+            for s in 0..3 {
+                let t = ta + (tb - ta) * (s as f64) * 0.5;
+                let u = from[k] + (to[k] - from[k]) * t;
+                let z = from[2] + (to[2] - from[2]) * t;
+                if self.open_at(i, u, z, glass) {
+                    continue;
+                }
+                best = ta;
+                met = match (self.piece_at(i, u, z), self.wall_stuff(i)) {
+                    (Some((c, window)), Some(stuff)) => Some((ta, c, if window { breaking::WINDOW } else { stuff })),
+                    _ => None,
+                };
+                break;
+            }
+        }
+        met
+    }
+
+    // Is this window gone, with the wall round it?
+    pub fn window_gone(&self, c: &Cut) -> bool {
+        self.holes.iter().any(|h| same(h, c))
+    }
+
+    // The pieces of this house that are broken.
+    pub(crate) fn add_holes(&mut self, doors: &Doors) {
+        for n in 0..doors.holes.len() {
+            let h = &doors.holes[n];
+            if h.left <= 0.0 && h.lot_x == self.spec.lcx && h.lot_y == self.spec.lcy {
+                self.holes.push(h.cut);
+            }
+        }
+    }
+
+    // The stretches along wall i that have broken pieces, each with what of its height is open, from the bottom up.
+    pub(crate) fn hollows(&self, i: usize) -> Vec<(f64, f64, Vec<(f64, f64)>)> {
+        let mut edges: Vec<f64> = Vec::new();
+        for n in 0..self.holes.len() {
+            if self.in_wall(i, &self.holes[n]) {
+                for v in [self.holes[n].lo, self.holes[n].hi] {
+                    if !edges.iter().any(|e| (e - v).abs() < 0.01) {
+                        edges.push(v);
+                    }
+                }
+            }
+        }
+        // (few: put in order one by one)
+        for a in 1..edges.len() {
+            let mut k = a;
+            while k > 0 && edges[k - 1] > edges[k] {
+                edges.swap(k - 1, k);
+                k -= 1;
+            }
+        }
+        let mut out: Vec<(f64, f64, Vec<(f64, f64)>)> = Vec::new();
+        for k in 1..edges.len() {
+            let mid = (edges[k - 1] + edges[k]) * 0.5;
+            let mut open: Vec<(f64, f64)> = Vec::new();
+            for n in 0..self.holes.len() {
+                let c = self.holes[n];
+                if mid > c.lo && mid < c.hi && self.in_wall(i, &c) {
+                    join(&mut open, c.z0, c.z1);
+                }
+            }
+            if open.len() > 0 {
+                out.push((edges[k - 1], edges[k], open));
+            }
+        }
+        out
+    }
+
+    // What the broken pieces leave of a stretch of wall i, for add_solid: boxes over and under them.
+    pub(crate) fn add_hollow(&mut self, i: usize, lo: f64, hi: f64, open: &Vec<(f64, f64)>) {
+        let w = self.walls[i];
+        let mut left: Vec<(f64, f64)> = Vec::new();
+        left.push((w.b.z0, w.b.z1));
+        for k in 0..open.len() {
+            without(&mut left, open[k].0, open[k].1);
+        }
+        for k in 0..left.len() {
+            let (z0, z1) = left[k];
+            self.solid.push(if w.along_i { Block::new(lo, hi, w.b.f0, w.b.f1, z0, z1) } else { Block::new(w.b.a0, w.b.a1, lo, hi, z0, z1) });
+        }
+    }
+
+    // The holes somebody can walk through, as doorways without a door: whole columns side by side make one. In an outer wall only on the
+    // ground floor, and where the ground outside is no more than a step below.
+    pub(crate) fn add_ways(&mut self, ctx: &Ctx) {
+        if self.holes.is_empty() {
+            return;
+        }
+        for i in 0..self.walls.len() {
+            let w = self.walls[i];
+            let side = self.side_of(i);
+            if side >= 0 && w.floor > 0 {
+                continue;
+            }
+            let (_u0, _u1, q0, q1) = self.run_of(i);
+            let floor = self.floor_z(w.floor);
+            let list = self.hollows(i);
+            let mut run: Option<Cut> = None;
+            for k in 0..list.len() + 1 {
+                let mut high = 0.0;
+                if k < list.len() {
+                    for n in 0..list[k].2.len() {
+                        let (z0, z1) = list[k].2[n];
+                        if z0 <= floor + 0.01 {
+                            high = z1 - floor;
+                        }
+                    }
+                }
+                let goes = high >= WAY_HIGH;
+                if goes {
+                    let (lo, hi) = (list[k].0, list[k].1);
+                    match &mut run {
+                        Some(c) if (c.hi - lo).abs() < 0.02 => {
+                            c.hi = hi;
+                            c.z1 = c.z1.min(floor + high);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    self.add_way(ctx, run);
+                    run = Some(Cut { floor: w.floor, door: true, front: false, along_i: w.along_i, lo: lo, hi: hi, t0: q0, t1: q1, z0: floor, z1: floor + high, side: side });
+                } else {
+                    self.add_way(ctx, run);
+                    run = None;
+                }
+            }
+        }
+    }
+
+    fn add_way(&mut self, ctx: &Ctx, run: Option<Cut>) {
+        let c = match run {
+            Some(c) => c,
+            None => return,
+        };
+        if c.hi - c.lo < WAY_WIDE {
+            return;
+        }
+        if c.side >= 0 {
+            let v = if c.side == 0 || c.side == 2 { c.t0 - 16.0 } else { c.t1 + 16.0 };
+            let mid = (c.lo + c.hi) * 0.5;
+            let (x, y) = if c.along_i { to_world(&self.spec, mid, v) } else { to_world(&self.spec, v, mid) };
+            if self.floor_z(0) - ctx.ground(x, y) > STEP_UP - 1.0 {
+                return;
+            }
+        }
+        self.ways.push(c);
+    }
+}
+
+// The stretch from lo to hi in columns.
+fn split(lo: f64, hi: f64, window: Option<usize>, out: &mut Vec<(f64, f64, Option<usize>)>) {
+    if hi - lo < SLIVER {
+        return;
+    }
+    let n = ((hi - lo) / COLUMN).round().max(1.0);
+    for k in 0..(n as i32) {
+        out.push((lo + (hi - lo) * (k as f64) / n, lo + (hi - lo) * ((k + 1) as f64) / n, window));
+    }
+}
+
+// Adds z0..z1 to heights in order from the bottom, joining what touches.
+pub(crate) fn join(open: &mut Vec<(f64, f64)>, z0: f64, z1: f64) {
+    let mut lo = z0;
+    let mut hi = z1;
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut put = false;
+    for k in 0..open.len() {
+        let (p, q) = open[k];
+        if q < lo - 0.02 {
+            out.push((p, q));
+        } else if p > hi + 0.02 {
+            if !put {
+                out.push((lo, hi));
+                put = true;
+            }
+            out.push((p, q));
+        } else {
+            lo = lo.min(p);
+            hi = hi.max(q);
+        }
+    }
+    if !put {
+        out.push((lo, hi));
+    }
+    *open = out;
+}
+
+// What one of the world's things is made of, and how much stronger it is than others of its kind. None: it is not to be broken (a
+// village's pump and well, a power pole, whatever no edit takes away).
+pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
+    let high = o.top - o.z0;
+    if o.kind == KIND_TRUNK {
+        return Some((breaking::TREE, breaking::tree_size(o.hu)));
+    }
+    if !o.prop {
+        return None;
+    }
+    if crate::cardrive::is_lamp(o) {
+        return Some((breaking::LAMP, 1.0));
+    }
+    if crate::cardrive::is_heavy(o) {
+        return Some((breaking::SHED, 1.0));
+    }
+    if !crate::cardrive::breaks(o) {
+        return None;
+    }
+    if o.kind == KIND_FENCE {
+        // (townprops.rs: a hedge is as high as no fence is, and thick)
+        return Some((if (high - 46.0).abs() < 0.5 && o.hv > 5.0 { breaking::LEAVES } else { breaking::PLANKS }, 1.0));
+    }
+    Some((if (high - 35.0).abs() < 0.5 { breaking::LEAVES } else { breaking::POST }, 1.0))
+}
+
+// The removals that can take this thing out of the picture: which of them it is its obstacle does not say.
+pub(crate) fn removals_of(o: &Obstacle) -> &'static [u8] {
+    if o.kind == KIND_TRUNK {
+        &[edits::TREE]
+    } else if crate::cardrive::is_lamp(o) {
+        &[edits::LAMP]
+    } else if crate::cardrive::is_heavy(o) {
+        &[edits::SHED]
+    } else if o.kind == KIND_POLE {
+        &[edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING]
+    } else {
+        &[edits::FENCE, edits::HEDGE, edits::BENCH]
+    }
+}
+
+impl World {
+    // The first piece of a house's wall that the line from a to b meets.
+    pub fn wall_met(&self, a: [f64; 3], b: [f64; 3], glass: bool) -> Option<WallHit> {
+        if !self.houses {
+            return None;
+        }
+        let x0 = ((a[0].min(b[0]) - SPAN) / 1000.0).floor() as i32;
+        let x1 = ((a[0].max(b[0]) + SPAN) / 1000.0).floor() as i32;
+        let y0 = ((a[1].min(b[1]) - SPAN) / 1000.0).floor() as i32;
+        let y1 = ((a[1].max(b[1]) + SPAN) / 1000.0).floor() as i32;
+        let len = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
+        let mut best: Option<WallHit> = None;
+        for cy in y0..(y1 + 1) {
+            for cx in x0..(x1 + 1) {
+                let i = match self.get(cx, cy) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                for k in 0..self.slots[i].open.len() {
+                    let h = &self.slots[i].open[k];
+                    if (h.cx - a[0]).abs() > h.reach + len || (h.cy - a[1]).abs() > h.reach + len {
+                        continue;
+                    }
+                    if let Some((t, cut, stuff)) = h.piece_met(a, b, glass) {
+                        if best.map(|m| t < m.t).unwrap_or(true) {
+                            best = Some(WallHit { t: t, slot: i, house: k, cut: cut, stuff: stuff });
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    // Is the piece of wall that was met a hole by now? (The house is made again with it only in the next frame: until then a second pellet of
+    // the same shot still meets it.)
+    pub fn wall_gone(&self, m: &WallHit) -> bool {
+        let s = &self.slots[m.slot].open[m.house].spec;
+        self.doors.holes.iter().any(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy && same(&h.cut, &m.cut))
+    }
+
+    // Takes `part` of its strength off the piece of wall that was met. Answers what is left of it, 1 to 0; at 0 it is a hole, and the
+    // house is made again with it in this frame or the next. A window goes with the first piece that breaks under or over it.
+    pub fn hurt_wall(&mut self, m: &WallHit, part: f64) -> f64 {
+        let s = self.slots[m.slot].open[m.house].spec;
+        let mut at = None;
+        for n in 0..self.doors.holes.len() {
+            let h = &self.doors.holes[n];
+            if h.lot_x == s.lcx && h.lot_y == s.lcy && same(&h.cut, &m.cut) {
+                at = Some(n);
+            }
+        }
+        let n = match at {
+            Some(n) => n,
+            None => {
+                if self.doors.holes.len() >= MOST {
+                    return 1.0;
+                }
+                self.doors.holes.push(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: m.cut, left: 1.0 });
+                self.doors.holes.len() - 1
+            }
+        };
+        let left = self.doors.holes[n].left - part;
+        // (so many tenths are a whole, whatever the rounding)
+        self.doors.holes[n].left = if left < 1.0e-6 { 0.0 } else { left };
+        if self.doors.holes[n].left > 0.0 {
+            return left;
+        }
+        let mut windows: Vec<Cut> = Vec::new();
+        {
+            let h = &self.slots[m.slot].open[m.house];
+            for k in 0..h.cuts.len() {
+                let c = h.cuts[k];
+                let over = c.hi.min(m.cut.hi) - c.lo.max(m.cut.lo) > 0.5 && c.t1.min(m.cut.t1) - c.t0.max(m.cut.t0) > 0.5;
+                if !c.door && c.floor == m.cut.floor && c.along_i == m.cut.along_i && over && !same(&c, &m.cut) {
+                    windows.push(c);
+                }
+            }
+        }
+        for k in 0..windows.len() {
+            let c = windows[k];
+            self.doors.holes.retain(|h| h.lot_x != s.lcx || h.lot_y != s.lcy || !same(&h.cut, &c));
+            self.doors.holes.push(WallHole { lot_x: s.lcx, lot_y: s.lcy, cut: c, left: 0.0 });
+        }
+        self.slots[m.slot].stale = true;
+        0.0
+    }
+
+    // Every wall whole again (a new life).
+    pub fn mend_walls(&mut self) {
+        for i in 0..self.slots.len() {
+            if !self.slots[i].live {
+                continue;
+            }
+            let mut any = false;
+            for n in 0..self.doors.holes.len() {
+                let h = &self.doors.holes[n];
+                // (a closed house shows its holes too, and may be drawn by the chunk next to its lot's)
+                let near = (((h.lot_x / 1000.0).floor() as i32) - self.slots[i].cx).abs() <= 1 && (((h.lot_y / 1000.0).floor() as i32) - self.slots[i].cy).abs() <= 1;
+                any = any || (h.left <= 0.0 && near);
+            }
+            if any {
+                self.slots[i].stale = true;
+            }
+        }
+        self.doors.holes.clear();
+    }
+
+    // The branching tree whose foot is at (x, y).
+    pub fn grown_at(&self, x: f64, y: f64) -> Option<GroveTree> {
+        for i in 0..self.slots.len() {
+            let s = &self.slots[i];
+            let (lx, ly) = (x - (s.cx as f64) * 1000.0, y - (s.cy as f64) * 1000.0);
+            if !s.live || lx < -1.0 || ly < -1.0 || lx > 1001.0 || ly > 1001.0 {
+                continue;
+            }
+            for t in s.grove.trees.iter() {
+                if (t.x as f64 - lx).abs() < 0.5 && (t.y as f64 - ly).abs() < 0.5 {
+                    return Some(*t);
+                }
+            }
+        }
+        None
+    }
+
+    // The first thing on the way from a to b that can be broken, how far along it is, and what it is made of. Its height does not
+    // count, as long as somebody who stands there reaches it: one strikes down at a low fence.
+    pub fn thing_met(&self, a: [f64; 3], b: [f64; 3], feet: f64, scratch: &mut Vec<Obstacle>) -> Option<(f64, Obstacle, u8, f64)> {
+        let len = ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])).sqrt();
+        self.obstacles_near((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, len * 0.5 + 2.0, scratch);
+        let mut best = None;
+        let mut near = 1.0;
+        for k in 0..scratch.len() {
+            let o = scratch[k];
+            let (stuff, size) = match stuff_of(&o) {
+                Some(s) => s,
+                None => continue,
+            };
+            if o.top < feet + 4.0 || o.z0 > feet + 60.0 {
+                continue;
+            }
+            // flat, and a post a little thicker than it is
+            let mut q = o;
+            q.z0 = -1.0e6;
+            q.top = 1.0e6;
+            q.rise = 0.0;
+            if !o.is_box() {
+                q.hu = o.hu + 5.0;
+            }
+            let t = crate::collide::sight_enter(&q, a, [b[0] - a[0], b[1] - a[1], 0.0], false);
+            // (what one stands in, a shed, is not in front of one)
+            if t > 0.0 && t < near {
+                near = t;
+                best = Some((t, o, stuff, size));
+            }
+        }
+        best
+    }
+}

@@ -1152,6 +1152,8 @@ impl Gpu {
         // SAFETY: the command buffer is idle: begin_frame waited for the last frame
         let r = unsafe { vkBeginCommandBuffer(cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
+        self.marks.reset(cmd, marks::SHADOWS_BEGIN, marks::SHADOWS + 1);
+        self.marks.mark(cmd, marks::SHADOWS_BEGIN);
         let clear = VkClearValue { v: [1.0, 0.0, 0.0, 0.0] };
         let rp = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -1217,6 +1219,7 @@ impl Gpu {
         }
         // SAFETY: recording, inside the render pass
         unsafe { vkCmdEndRenderPass(cmd) };
+        self.marks.mark(cmd, marks::SHADOWS);
         // SAFETY: recording
         let r = unsafe { vkEndCommandBuffer(cmd) };
         vk("vkEndCommandBuffer", r)?;

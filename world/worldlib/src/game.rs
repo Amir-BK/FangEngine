@@ -47,6 +47,7 @@ use crate::boats::{self, Boats};
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
+use crate::markers::Markers;
 use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES, SWIM_DEPTH, SWIM_IN};
 use crate::flight::{self, Flight, PlaneView, GU};
@@ -160,6 +161,7 @@ pub struct Game {
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
+    pub markers: Markers,         // the places marked on the map (markers.rs)
     pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
@@ -228,6 +230,7 @@ impl Game {
             skies: None,
             editor: Editor::new(),
             island_choice: None,
+            markers: Markers::new(),
             pointer: Pointer::new(),
             alt_cap: 14000.0,
             host_streams: false,
@@ -1497,7 +1500,17 @@ impl Game {
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
             if !held && !climbed {
+                let was = self.ch.z;
                 self.ch.ground(&self.world);
+                // (out of a window one jumps by survive_window.rs)
+                if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
+                    self.ch.drop = 0.0;
+                } else if self.ch.drop > 0.0 || self.world.may_fall(ox, oy, was) {
+                    let high = self.ch.come_down(was, dt);
+                    if let Some(s) = self.survival.as_mut() {
+                        s.fell(high);
+                    }
+                }
             }
             self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);

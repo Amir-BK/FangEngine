@@ -27,6 +27,7 @@ use fang::math::Vec3;
 
 use crate::clouds::{self, CloudPass};
 use crate::compute::{self, Compute, Device};
+use crate::marks::{self, Marks, Passes};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -330,6 +331,7 @@ pub struct Gpu {
     blit_linear: bool,
     acquire_sem: u64,
     render_sems: Vec<u64>,
+    marks: Marks,
     submitted: bool, // a frame is on the queue and its fence not yet waited for
     rebuild: bool,   // the swapchain no longer fits the window (or does not exist yet)
     minimized: bool, // the window has no area: nothing to present to
@@ -567,6 +569,7 @@ impl Gpu {
             blit_linear: false,
             acquire_sem: 0,
             render_sems: Vec::new(),
+            marks: Marks::off(),
             submitted: false,
             rebuild: false,
             minimized: false,
@@ -1029,6 +1032,30 @@ impl Gpu {
         // SAFETY: valid physical device and out pointer
         unsafe { vkGetPhysicalDeviceProperties(dev, &mut p) };
         p
+    }
+
+    // From here on the GPU's time for the parts of a frame is measured (marks.rs), where the device can.
+    pub fn time_passes(&mut self) {
+        let mut n: u32 = self.family + 1;
+        let zero = VkQueueFamilyProperties { queue_flags: 0, queue_count: 0, timestamp_valid_bits: 0, min_image_transfer_granularity: VkExtent3D { width: 0, height: 0, depth: 0 } };
+        let mut fams: Vec<VkQueueFamilyProperties> = vec![zero; n as usize];
+        // SAFETY: `fams` has room for `n` entries, and there are at least so many
+        unsafe { vkGetPhysicalDeviceQueueFamilyProperties(self.phys, &mut n, fams.as_mut_ptr()) };
+        let props = self.properties(self.phys);
+        let at = &props.limits as *const VkPhysicalDeviceLimits as *const u8;
+        // SAFETY: the offset is the header's (tools/check-vk-layout.sh) and lies inside the struct
+        let period = unsafe { (at.add(LIMITS_TIMESTAMP_PERIOD_AT) as *const f32).read_unaligned() };
+        self.marks.start(self.device, fams[self.family as usize].timestamp_valid_bits, period);
+    }
+
+    // What the GPU took for the last frame that is done: in between begin_frame and end_frame that is the frame before.
+    // None: not measured.
+    pub fn pass_times(&self) -> Option<Passes> {
+        if self.marks.on() {
+            Some(self.marks.last)
+        } else {
+            None
+        }
     }
 
     fn graphics_family(&self, dev: VkPhysicalDevice) -> Option<u32> {
@@ -2151,6 +2178,9 @@ impl Gpu {
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
     fn cloud_pass(&mut self) {
         self.water_flush();
+        if self.in_frame {
+            self.marks.mark(self.cmd, marks::SCENE);
+        }
         if self.cloud.on && !self.cloud.done && self.in_frame {
             self.cloud.record(self.cmd);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
@@ -3248,6 +3278,7 @@ impl Gpu {
             waited_us = tw.elapsed().as_micros() as u64;
             self.free_pending();
         }
+        self.marks.read(self.device);
         let aspect = (self.width as f32) / (self.height as f32);
         let view = camera.view_matrix();
         let proj = camera.projection(aspect);
@@ -3353,6 +3384,8 @@ impl Gpu {
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
+        self.marks.reset(self.cmd, marks::BEGIN, marks::POST + 1);
+        self.marks.mark(self.cmd, marks::BEGIN);
         self.record_rows();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
@@ -3364,6 +3397,7 @@ impl Gpu {
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
         ];
+        self.marks.mark(self.cmd, marks::PREPARE);
         // with the look on the scene goes into a pass of its own, which the post passes read (post.rs)
         let (scene_pass, scene_target) = self.post_begin(camera.near, camera.far, tan_x, tan_y);
         let rp = VkRenderPassBeginInfo {
@@ -4462,6 +4496,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.marks.destroy(self.device);
             self.save_and_destroy_pipeline_cache();
             self.destroy_post();
             self.destroy_look();

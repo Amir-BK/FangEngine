@@ -6,12 +6,13 @@
 // is solid over some heights. A face is drawn only where a solid meets something that is not, so no two faces share a plane and nothing
 // is left open however the walls of a plan meet.
 
-use fang::batch::{grain_along, Batch, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
+use fang::batch::{grain_along, Batch, MAT_BRICK, MAT_CONCRETE, MAT_INDOOR, MAT_PLAIN, MAT_PLASTER, MAT_SHINGLE, MAT_SIDING, MAT_TILE, MAT_WOOD};
 use fang::color::Color;
 use fang::math::Vec3;
 use worldgen::houseplan::{HousePlan, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
 
 use crate::barn;
+use crate::breakwall::join;
 use crate::flats;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREADS, TREAD_RUN};
@@ -91,12 +92,28 @@ struct Cell {
     room: u8,
     hole: bool,    // the floor is open here (a stair comes up)
     up_hole: bool, // the ceiling is open here (a stair goes up)
+    gone: [(f64, f64); GONE], // and the heights broken out of it (breakwall.rs), from the bottom up: the first `gones`
+    gones: usize,
 }
+
+const GONE: usize = 6;
 
 // The heights over which a cell is solid.
 fn solid(c: &Cell, z0: f64, z1: f64, out: &mut Vec<(f64, f64)>) {
     out.clear();
     if !c.wall {
+        return;
+    }
+    if c.gones > 0 {
+        let mut take: Vec<(f64, f64)> = Vec::new();
+        if c.c0 < c.c1 {
+            take.push((c.c0, c.c1));
+        }
+        for n in 0..c.gones {
+            take.push(c.gone[n]);
+        }
+        out.push((z0, z1));
+        less(out, &take);
         return;
     }
     if c.c0 >= c.c1 {
@@ -141,6 +158,7 @@ struct Paint {
     ceiling: Color,
     wood: Color,
     tile: Color,
+    core: Color, // of a wall where it is broken
 }
 
 fn room_colour(pal: &Pal, room: u8) -> Color {
@@ -178,7 +196,7 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
         for i in 0..g.nx {
             let a = (g.xs[i] + g.xs[i + 1]) * 0.5;
             let f = (g.ys[j] + g.ys[j + 1]) * 0.5;
-            let mut c = Cell { wall: h.wall_at(k, a, f), c0: 1.0e9, c1: -1.0e9, door: false, room: ROOM_HALL, hole: false, up_hole: false };
+            let mut c = Cell { wall: h.wall_at(k, a, f), c0: 1.0e9, c1: -1.0e9, door: false, room: ROOM_HALL, hole: false, up_hole: false, gone: [(0.0, 0.0); GONE], gones: 0 };
             if c.wall {
                 for n in 0..h.cuts.len() {
                     let cut = h.cuts[n];
@@ -186,6 +204,18 @@ fn cells_of(g: &Grid, h: &HouseWalk, plan: &HousePlan, k: usize) -> Vec<Cell> {
                         c.c0 = c.c0.min(cut.z0);
                         c.c1 = c.c1.max(cut.z1);
                         c.door = c.door || cut.door;
+                    }
+                }
+                if h.holes.len() > 0 {
+                    let mut open: Vec<(f64, f64)> = Vec::new();
+                    for n in 0..h.holes.len() {
+                        if h.holes[n].floor == k && h.holes[n].covers(a, f) {
+                            join(&mut open, h.holes[n].z0, h.holes[n].z1);
+                        }
+                    }
+                    c.gones = open.len().min(GONE);
+                    for n in 0..c.gones {
+                        c.gone[n] = open[n];
                     }
                 }
             }
@@ -249,7 +279,10 @@ fn sides(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, cel
             }
             let other = cells[to as usize];
             let lo = lo.max(h.floor_z(k));
-            if other.wall {
+            if other.wall && (other.gones > 0 || cells[from as usize].gones > 0) {
+                b.mat = MAT_PLASTER;
+                face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.core);
+            } else if other.wall {
                 b.mat = MAT_PLAIN | MAT_INDOOR;
                 face(b, fr, axis, p, u0, u1, lo, hi, dir, paint.trim);
             } else {
@@ -288,7 +321,7 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
         for i in 0..nx {
             let c = cells[j * nx + i];
             let (u0, u1, v0, v1) = (g.xs[i], g.xs[i + 1], g.ys[j], g.ys[j + 1]);
-            let threshold = c.wall && c.door && c.c0 <= fz + 0.01;
+            let threshold = c.wall && (c.door && c.c0 <= fz + 0.01 || c.gones > 0 && c.gone[0].0 <= fz + 0.01);
             if (!c.wall || threshold) && !c.hole {
                 if c.room == ROOM_KITCHEN || c.room == ROOM_BATHROOM || c.room == flats::STAIRWELL || premises::tiled(c.room) {
                     b.mat = MAT_CONCRETE | MAT_INDOOR;
@@ -303,7 +336,21 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                 b.mat = MAT_PLASTER | MAT_INDOOR;
                 face(b, fr, FACE_H, cz, u0, u1, v0, v1, -1.0, paint.ceiling);
             }
-            if c.wall && c.c0 < c.c1 {
+            if c.wall && c.gones > 0 {
+                // over and under what is broken out of it
+                let mut left: Vec<(f64, f64)> = Vec::new();
+                solid(&c, h.wall_z0(k), h.wall_z1(k), &mut left);
+                b.mat = MAT_PLASTER;
+                for n in 0..left.len() {
+                    let (lo, hi) = left[n];
+                    if h.wall_z1(k) - hi > 0.01 && (hi - fz).abs() > 0.02 {
+                        face(b, fr, FACE_H, hi, u0, u1, v0, v1, 1.0, paint.core);
+                    }
+                    if lo - h.wall_z0(k) > 0.01 {
+                        face(b, fr, FACE_H, lo, u0, u1, v0, v1, -1.0, paint.core);
+                    }
+                }
+            } else if c.wall && c.c0 < c.c1 {
                 b.mat = MAT_PLAIN;
                 if !c.door && c.c0 - h.wall_z0(k) > 0.01 {
                     face(b, fr, FACE_H, c.c0, u0, u1, v0, v1, 1.0, paint.trim);
@@ -501,10 +548,53 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
     }
 }
 
+// The jagged edge of what is broken out of the walls: stumps of boards and lumps of plaster, each a little shorter or longer. They
+// stand in from the wall's faces, and nothing collides with them.
+fn ragged(b: &mut Batch, fr: &Frame, h: &HouseWalk, paint: &Paint) {
+    b.mat = MAT_PLASTER;
+    for i in 0..h.walls.len() {
+        let w = h.walls[i];
+        let (q0, q1) = if w.along_i { (w.b.f0 + 1.5, w.b.f1 - 1.5) } else { (w.b.a0 + 1.5, w.b.a1 - 1.5) };
+        let list = h.hollows(i);
+        for n in 0..list.len() {
+            let (lo, hi) = (list[n].0, list[n].1);
+            for m in 0..list[n].2.len() {
+                let (z0, z1) = list[n].2[m];
+                let mut k = 0;
+                let mut z = z0 + 1.0;
+                while z + 9.0 < z1 {
+                    for side in 0..2 {
+                        let u = if side == 0 { lo } else { hi };
+                        let beyond = if side == 0 { lo - 1.0 } else { hi + 1.0 };
+                        let len = 1.5 + 6.0 * uneven(u + q0, z);
+                        if !h.open_at(i, beyond, z + 4.0, true) && len < (hi - lo) * 0.4 {
+                            let (u0, u1) = if side == 0 { (u - 0.5, u + len) } else { (u - len, u + 0.5) };
+                            let high = 5.0 + 3.0 * uneven(z, u);
+                            if w.along_i {
+                                fr.cuboid(b, u0, u1, q0, q1, z, z + high, paint.core);
+                            } else {
+                                fr.cuboid(b, q0, q1, u0, u1, z, z + high, paint.core);
+                            }
+                        }
+                    }
+                    k += 1;
+                    z = z0 + 1.0 + 10.0 * (k as f64);
+                }
+            }
+        }
+    }
+}
+
+// A number from 0 to 1 that goes with a place.
+fn uneven(a: f64, b: f64) -> f64 {
+    let v = (a * 12.9898 + b * 78.233).abs() * 0.37;
+    v - v.floor()
+}
+
 // Everything of an open house but its roof. `fr` is the house's frame relative to the chunk. A top storey that stands out over the others
 // is left to sites.rs.
 pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &HousePlan, wall_mat: u8) {
-    let paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c) };
+    let paint = Paint { wall: crate::civic::wall_colour(pal, &h.spec), wall_mat: wall_mat, plinth: pal.plinth, trim: pal.marker, ceiling: pal.hex(0xf4f0e6), wood: pal.hex(0x957a60), tile: pal.hex(0xbba98c), core: pal.hex(if wall_mat == MAT_SIDING { 0x9b8058 } else if wall_mat == MAT_BRICK { 0x8a5140 } else { 0xa8a092 }) };
     // every edge of every wall, hole, room and stair cuts the grid, the same one for every storey, so that the storeys' faces meet
     let mut g = Grid { xs: Vec::new(), ys: Vec::new(), nx: 0, ny: 0 };
     add_line(&mut g.xs, h.a0, h.a0, h.a1);
@@ -520,6 +610,13 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
     }
     for n in 0..h.cuts.len() {
         let c = h.cuts[n];
+        let lines = if c.along_i { &mut g.xs } else { &mut g.ys };
+        let (lo, hi) = if c.along_i { (h.a0, h.a1) } else { (h.f0, h.f1) };
+        add_line(lines, c.lo, lo, hi);
+        add_line(lines, c.hi, lo, hi);
+    }
+    for n in 0..h.holes.len() {
+        let c = h.holes[n];
         let lines = if c.along_i { &mut g.xs } else { &mut g.ys };
         let (lo, hi) = if c.along_i { (h.a0, h.a1) } else { (h.f0, h.f1) };
         add_line(lines, c.lo, lo, hi);
@@ -561,10 +658,13 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
     }
     for n in 0..h.cuts.len() {
         let c = h.cuts[n];
-        if c.floor >= storeys {
+        if c.floor >= storeys || h.window_gone(&c) {
             continue;
         }
         frame(b, fr, pal, &c, h.rich);
+    }
+    if h.holes.len() > 0 {
+        ragged(b, fr, h, &paint);
     }
     for n in 0..h.leaves.len() {
         leaf(b, fr, h, pal, n, h.rich);

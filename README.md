@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`).
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -112,7 +112,7 @@ The project is also a test of how agents build software together.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
   and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
-  proofs, flight, default pictures) in about four minutes.
+  proofs, flight, the server, default pictures) in about twenty minutes, once a day; `--branch` is the three-minute part.
 - **Sessions that can be played again.** A session in the window is recorded as a tape and replays exactly. F8 files a report
   with that tape; `tools/report.sh` then replays it, searches the commits for the one that broke it, shortens it to what
   matters, and makes a clip of before and after ([docs/design/feedback.md](docs/design/feedback.md)).
@@ -595,6 +595,12 @@ Press **R** to load, hold the right mouse button to aim and click the left butto
 
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
+**Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees and, piece by piece, the walls and windows of homes; bullets
+go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
+
+**Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
+wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
 In the F1 console, `heli` or `plane` puts both back on the nearest apron and takes you to that one. **F** boards or exits on the ground.

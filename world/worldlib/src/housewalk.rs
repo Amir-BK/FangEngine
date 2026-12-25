@@ -230,6 +230,8 @@ pub struct HouseWalk {
     pub walls: Vec<WallRun>,
     pub cuts: Vec<Cut>,
     pub stairs: Vec<Flight>,
+    pub holes: Vec<Cut>,    // the pieces of its walls that are broken (breakwall.rs), windows among them; none of them is in `cuts`
+    pub ways: Vec<Cut>,     // and where one can walk through them
     pub solid: Vec<Block>,  // walls with the doorways cut out of them, what is over the doorways, and door leaves standing free
     pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
@@ -564,7 +566,7 @@ fn minus(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
 }
 
 // Pushes a disc of radius r at (a, f) out of a box's plan. True if it moved.
-fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
+pub(crate) fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     let ea = *a - (*a).max(b.a0).min(b.a1);
     let ef = *f - (*f).max(b.f0).min(b.f1);
     let d2 = ea * ea + ef * ef;
@@ -682,6 +684,15 @@ impl HouseWalk {
         }
     }
 
+    // Every way through a wall: the holes in it, doorways among them, and then those broken into it.
+    pub fn passages(&self) -> usize {
+        self.cuts.len() + self.ways.len()
+    }
+
+    pub fn passage(&self, n: usize) -> Cut {
+        if n < self.cuts.len() { self.cuts[n] } else { self.ways[n - self.cuts.len()] }
+    }
+
     // Is there a wall of storey k at a point of the plan (holes not considered)?
     pub fn wall_at(&self, k: usize, a: f64, f: f64) -> bool {
         for i in 0..self.walls.len() {
@@ -720,11 +731,14 @@ impl HouseWalk {
         barn::reshape(&mut h);
         crate::transmitter::reshape(&mut h); // its ground floor's tall windows
         h.add_stairs(plan);
+        h.add_holes(doors);
+        h.add_ways(ctx);
         h.add_solid();
         h.add_leaves(doors);
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
+        h.add_trim();
         h.hollow = doors.worked;
         h
     }
@@ -753,6 +767,8 @@ impl HouseWalk {
             walls: Vec::new(),
             cuts: Vec::new(),
             stairs: Vec::new(),
+            holes: Vec::new(),
+            ways: Vec::new(),
             solid: Vec::new(),
             rails: Vec::new(),
             floors: Vec::new(),
@@ -785,7 +801,7 @@ impl HouseWalk {
     fn add_trim(&mut self) {
         for n in 0..self.cuts.len() {
             let c = self.cuts[n];
-            if c.side < 0 || !self.rich {
+            if c.side < 0 || !self.rich || self.window_gone(&c) {
                 continue;
             }
             let far = if c.door { 5.0 } else { 9.0 };
@@ -802,7 +818,9 @@ impl HouseWalk {
                 self.trim.push(if c.along_i { Block::new(lo, hi, v0, v1, z0, z1) } else { Block::new(v0, v1, lo, hi, z0, z1) });
             }
         }
-        if self.spec.civic == 0 {
+        // (these have fronts of their own, without them)
+        let civic = self.spec.civic;
+        if civic == 0 || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::sites::of_sites(civic) {
             return;
         }
         let (z, roof) = (self.spec.base, self.top());
@@ -1028,6 +1046,13 @@ impl HouseWalk {
                 let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
                 if c.door && c.floor == w.floor && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5 {
                     minus(&mut pieces, c.lo, c.hi);
+                }
+            }
+            if self.holes.len() > 0 {
+                let list = self.hollows(i);
+                for n in 0..list.len() {
+                    minus(&mut pieces, list[n].0, list[n].1);
+                    self.add_hollow(i, list[n].0, list[n].1, &list[n].2);
                 }
             }
             for n in 0..pieces.len() {
@@ -1671,6 +1696,9 @@ impl HouseWalk {
                     through = true;
                     break;
                 }
+            }
+            if !through && self.holes.len() > 0 {
+                through = self.through_holes(i, from, to, ta, tb.max(ta));
             }
             if !through {
                 best = ta;

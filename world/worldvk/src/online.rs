@@ -78,7 +78,7 @@ fn bytes_of(hex: &str) -> Vec<u8> {
 }
 
 // A file beside the settings'.
-fn beside(settings: &str, file: &str) -> String {
+pub fn beside(settings: &str, file: &str) -> String {
     match settings.rfind(|c: char| c == '/' || c == '\\') {
         Some(i) => format!("{}{}", &settings[..i + 1], file),
         None => file.to_string(),
