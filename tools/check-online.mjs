@@ -43,6 +43,10 @@ const dressed = (words) => (words ?? '').split('  ').filter((w) => !/^(pack|hat|
 // The bag as the log has it, without the clothes of the start: what the checks mean by having something. Each thing is place.x.y:item x count.
 const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.0.0:54x1', '4.0.0:55x1'].includes(p)));
 const what = (thing) => thing.split(':')[1];
+// (the word for a thing, as the label of what would be taken has it: survival's item.rs)
+const WORDS = [...readFileSync('world/survival/src/item.rs', 'utf8').match(/pub const WORDS[^=]*= \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+// A medkit or a submachine gun in the hands of one who has only jeans with pockets has no other place to go.
+const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && ['13', '52'].includes(what(p).split('x')[0]));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
@@ -313,6 +317,9 @@ try {
     const [x, y] = pages.map((p) => last(p.log));
     check('the first takes it all, and it is gone for the second', held(x.bag).length > 0 && held(y.bag).length === 0 && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
     console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
+    // (a thing that cannot be moved tells little about the window: then once more, in another world)
+    unlucky = stuck(x.bag) && !failed && process.env.FANG_AGAIN !== '1';
+    if (unlucky) throw new Error('all that was found has no other place to go');
     // the bag's window: the thing the mark starts on goes into another cell, by keys
     const map = () => /map open (\w+)/.exec(ann.log.findLast((l) => l.includes('map open ')) ?? '')?.[1];
     await tap(ann, 'KeyM');
@@ -330,7 +337,7 @@ try {
     check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
     const sorted = (bag) => held(bag).sort().join();
     const things = (bag) => held(bag).map(what).sort().join();
-    check('in the window of the bag a thing goes into another cell', sorted(now) !== sorted(x.bag) && things(now) === things(x.bag), [x.bag, now]);
+    check('in the window of the bag a thing goes into another cell', (stuck(x.bag) || sorted(now) !== sorted(x.bag)) && things(now) === things(x.bag), [x.bag, now]);
 
     // ---- what one drops (X, on the marked thing), the other sees lie there and picks up
     await tap(ann, 'KeyI');
@@ -355,10 +362,12 @@ try {
     await ann.evaluate('fang.input.move(-260, -160)');
     // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
     let turns = 0;
+    const wanted = dropped && `Take_${WORDS[+dropped.split('x')[0]]}`;
     const from = lies[1];
     const beside = () => Math.atan2(from.at[0] - lies[0].at[0], from.at[1] - lies[0].at[1]);
     const seek = async () => {
-      for (let n = 0; n < 24 && !last(bob.log).hand.startsWith('Take_'); n++, turns++) {
+      // (what lies there, not some other thing of the house that can be taken on the way)
+      for (let n = 0; n < 24 && last(bob.log).hand !== wanted; n++, turns++) {
         if (n === 12) {
           // nearer: to where the first stands
           await face(bob, lies[0].at);
