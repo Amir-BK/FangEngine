@@ -797,7 +797,11 @@ impl Survival {
                 // through the scope there is no gun, no hand and no flash
                 self.scope_props(ox, oy, out);
             } else {
+                let from = out.mats.len();
                 survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0, h.on, self.player.lying);
+                if !self.player.indoors {
+                    survive_held::keep_whole(out, from);
+                }
                 if self.sights.view {
                     self.sights_props(h, place(h.at), out);
                 }

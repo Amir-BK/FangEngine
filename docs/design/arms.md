@@ -210,6 +210,8 @@ What differs from the plan above, and what was settled on the way.
   (`breaking.rs`). On furniture, doors, rocks, cars and concrete too: the sledgehammer is the best on what is hard, fire axe, crowbar and sledgehammer take a door in 3 blows, and the machete does nothing to metal, stone and pottery.
 - **Held:** the revolver as the pistol is; it and the sawn-off sway as short guns do. The carbine has a carrying handle, the AK and the carbine change magazines, the revolver swings its cylinder out, the
   sawn-off breaks open, the crossbow is drawn and a bolt laid in (a sound of its own, `cock`).
+- **Whole from every side.** Outdoors the look thins out what stands between the camera and the player, and a sledgehammer's head over the shoulder counted as that. What one holds is left out of it
+  (`survive_held::keep_whole`), the older weapons too, with the switch off as well.
 - **A shared world** has them in its houses, on the server and the clients alike (`rules()` rolls them).
 - **For the fitted parts:** where each gun's parts sit is its `muzzle`, its sights' line (`survive_sights::gun`) and its well (`survive_held::magazine_of`); the carbine's sight has to go over or in place of the handle.
   The parts have only their shapes on the ground and in the bag, and their places in the table.

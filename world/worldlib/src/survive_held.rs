@@ -873,6 +873,17 @@ pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot:
     draw_sized(b, w, o, forward, up, shot, reload, empty, on, lying, 0.01);
 }
 
+// What was added since triangle `from` stays whole. Outdoors the look thins out what stands between the camera and the player (look.frag), and
+// anything plain counts as that: the head of a sledgehammer over the shoulder was half gone. The glass of a lamp without its light looks as
+// a plain thing does, and is left alone there.
+pub fn keep_whole(b: &mut Batch, from: usize) {
+    for m in b.mats[from..].iter_mut() {
+        if *m == MAT_PLAIN {
+            *m = MAT_LAMP;
+        }
+    }
+}
+
 // Only what is fitted to the gun `w`, placed as draw_action places it (posecheck looks at it alone).
 pub fn build_parts(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, on: [Option<ItemId>; SLOTS], lying: bool, size: f32) {
     let x = forward.normalized();

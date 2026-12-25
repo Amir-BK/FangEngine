@@ -1,7 +1,7 @@
 // The newer weapons (docs/design/arms.md): that no weapon and no item falls through to somebody else's numbers or shape, that with the switch off every
 // room and every body gives what it gave before them, and that with it on each new thing turns up about as often as the table says.
 
-use fang::batch::Batch;
+use fang::batch::{Batch, MAT_PLAIN};
 use fang::math::Vec3;
 use survival::fit;
 use survival::item;
@@ -13,7 +13,8 @@ use worldlib::survive_loot::{place_arms, roll_for, roll_with, shaped};
 use worldlib::survive_sights::gun_of;
 use worldlib::survive_sounds::{shot_name, swing_name};
 
-use crate::harness::Check;
+use crate::harness::{survival, survival_mut, Check};
+use crate::sights::fresh;
 
 // What `rooms` and `bodies` gave before there were any of these.
 const ROOMS_BEFORE: u64 = 0x05f884f3c6d8c407;
@@ -167,6 +168,26 @@ fn own_lines(c: &mut Check) {
     c.line(of == (1..weapon::COUNT as u8).collect::<Vec<u8>>(), "and every weapon is one item");
 }
 
+// The look thins out what is plain between the camera and the player (look.frag). It leaves what one holds alone: outdoors no triangle of that is
+// plain. Indoors, where another rule clears the view, it is as it was made.
+fn whole(c: &mut Check) {
+    let mut thinned: Vec<&str> = Vec::new();
+    for w in [weapon::BAT, weapon::MACHETE, weapon::FIRE_AXE, weapon::CROWBAR, weapon::SLEDGE, weapon::AK] {
+        let mut g = fresh(w);
+        let mut plain = [0usize; 2];
+        for i in 0..2 {
+            survival_mut(&mut g).player.indoors = i == 1;
+            let mut b = Batch::new();
+            survival(&g).fight_props(g.ox, g.oy, &mut b);
+            plain[i] = b.mats.iter().filter(|m| **m == MAT_PLAIN).count();
+        }
+        if plain[0] > 0 || plain[1] == 0 {
+            thinned.push(weapon::def(w).name);
+        }
+    }
+    c.line(thinned.is_empty(), &format!("outdoors what one holds is drawn whole, whatever way the camera looks at it ({})", thinned.join(", ")));
+}
+
 // ---- where they are found -------------------------------------------------------------------------------------------------
 
 const ROOMS: u32 = 20000;
@@ -255,6 +276,7 @@ pub fn run(c: &mut Check) {
     c.line(r == ROOMS_BEFORE, "with the switch off every room holds what it did before the newer weapons");
     c.line(b == BODIES_BEFORE, "and every body");
     own_lines(c);
+    whole(c);
     found(c);
     carried(c);
 }
