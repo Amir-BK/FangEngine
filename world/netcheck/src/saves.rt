@@ -173,6 +173,43 @@ impl Dice {
         }
         Whole { kept, graves }
     }
+
+    /// Twelve players with the numbers 1 to 12, each of whom stood somewhere.
+    fn people(&mut self) -> Vec<Folk>
+        ensures { (length result ≤ 12) × specs.all_of specs.folk_short result }
+    {
+        let mut v: Vec<Folk> = Vec::new();
+        'people: while v.len() < 12 {
+            let who = v.len() as u16 + 1;
+            let f = self.folk();
+            v.push(Folk { who, hash: f.hash, name: f.name, looks: f.looks, placed: 1, feet: f.feet, spent: f.spent });
+        }
+        v
+    }
+
+    /// And a bag for each of them.
+    fn bags(&mut self) -> Vec<Bagged>
+        ensures { (length result ≤ 12) × specs.all_of specs.bagged_short result }
+    {
+        let mut v: Vec<Bagged> = Vec::new();
+        'bags: while v.len() < 12 {
+            let who = v.len() as u16 + 1;
+            v.push(Bagged { who, pockets: self.pockets() });
+        }
+        v
+    }
+
+    /// An island that these have lived on: with doors, houses, things on the ground and dead.
+    fn lived(&mut self) -> Whole
+        ensures { specs.whole_short result }
+    {
+        let w = self.whole();
+        let (folk, bags) = (self.people(), self.bags());
+        let k = w.kept;
+        let s = k.save;
+        let save = Save { stamp: s.stamp, at: s.at, word: s.word, given: s.given, folk, doors: s.doors };
+        Whole { kept: Kept { save, secret: k.secret, rules: k.rules, bags, houses: k.houses, things: k.things }, graves: w.graves }
+    }
 }
 
 fn same_feet(a: &Own, b: &Own) -> bool {
@@ -363,6 +400,87 @@ pub fn third(file: &String) -> bool {
         },
         Err(_) => false,
     }
+}
+
+/// The save of an island that somebody has lived on, in one of the four formats, in FILE. No island has its stamp.
+#[unconfined]
+pub fn moved(format: u32, file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let w = d.lived();
+    let bytes = if format == 1 {
+        save::write(&w.kept.save)
+    } else if format == 2 {
+        save::write_second(&w.kept)
+    } else if format == 3 {
+        save::write_third(&w.kept)
+    } else {
+        save::write_all(&w)
+    };
+    fs::write(file, bytes).is_ok()
+}
+
+fn is_empty(bag: &[Pocket]) -> bool {
+    for p in bag {
+        if p.count > 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Has the server that was given that save left in FILE what stays when the island is another one? The players, each with its bag, and nobody stands
+/// anywhere. No door, no house, nothing on the ground and nobody dead: those were of the island before. If not: what is wrong.
+#[unconfined]
+pub fn stayed(format: u32, file: &String) -> Option<&'static str> {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let was = d.lived();
+    let w = match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(w) => w,
+            None => return Some("it cannot be read"),
+        },
+        Err(_) => return Some("it is not there"),
+    };
+    if w.kept.save.stamp == was.kept.save.stamp {
+        return Some("it is still the island before");
+    }
+    if w.kept.save.doors.len() > 0 || w.kept.houses.len() > 0 {
+        return Some("doors or houses of the island before");
+    }
+    if w.kept.things.len() > 0 {
+        return Some("things on the ground of the island before");
+    }
+    if w.graves.len() > 0 {
+        return Some("the dead of the island before");
+    }
+    let (old, new) = (&was.kept.save.folk, &w.kept.save.folk);
+    if old.len() != new.len() || was.kept.bags.len() != old.len() || w.kept.bags.len() != old.len() {
+        return Some("not as many players or bags");
+    }
+    let mut i = 0;
+    while i < old.len() {
+        if i >= new.len() || i >= was.kept.bags.len() || i >= w.kept.bags.len() {
+            return Some("not as many players or bags");
+        }
+        let (a, b) = (&old[i], &new[i]);
+        if a.who != b.who || a.hash != b.hash || a.name != b.name || a.looks != b.looks || a.spent != b.spent {
+            return Some("another player");
+        }
+        if b.placed != 0 {
+            return Some("a player who stands where it stood");
+        }
+        let (had, has) = (&was.kept.bags[i], &w.kept.bags[i]);
+        if has.who != a.who {
+            return Some("a bag that is not this player's");
+        }
+        // (format 1 has no bags, and who had none gets one with nothing in it)
+        let kept = if format == 1 || had.pockets.len() == 0 { is_empty(&has.pockets) } else { same_pockets(&had.pockets, &has.pockets) };
+        if !kept {
+            return Some("a bag with something else in it");
+        }
+        i += 1;
+    }
+    None
 }
 
 /// n saves through the file: how many came back equal, and how many of the three times n spoilt ones were refused. A file that

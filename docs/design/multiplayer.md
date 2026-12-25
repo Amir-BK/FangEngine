@@ -215,8 +215,8 @@ walls are mostly gone becomes "gone" and leaves rubble. The last step needs geom
 - The whole state every 30 s and at the end (`SIGTERM`, by `std::signal::Signals`, which must be made before any thread is started): written to a new file, `fsync`, renamed over the old one, which is kept as `.prev`; a copy each hour, 24 of them. Writing is on a second thread, putting the bytes together is not.
 - **No journal.** A crash loses at most 30 s, for everything alike: a thing cannot be both in the bag and back in the cupboard.
 - The file has a format, the generator's version, a length and a checksum. If it cannot be read the server takes `.prev`, and says so. If neither can, it stops. It never starts an empty world over a save.
-- **The generator becomes a promise.** Records name houses by their lots. A change that moves lots makes them meaningless. `worldgen` gets a `WORLD_VERSION`; when it goes up, areas start over and players keep their bags. On staging that is fine. On a
-  production server it is a new season, announced.
+- **The generator becomes a promise.** Records name houses by their lots. A change that moves lots makes them meaningless. The world's stamp says so by itself, without a version to count up: under another one areas start over and players keep their bags. On staging that is fine. On a
+  production server it is a new season, announced. Whoever uploads runs `--check` on a copy of the save first, and tells the owner what would start over.
 
 ### Resets (for now)
 
@@ -331,7 +331,8 @@ Written on 24 December 2026, before any of it. The aim is small: E opens a cupbo
 ### Slice 3c: on the ground, and again
 
 Written on 25 December 2026, before any of it. X in the bag's window drops a stack, everybody sees it lie there, E picks it up; and houses, doors and dropped things become as they were when nobody has been near for long enough. Of the table under
-"Resets" the rows of zombies, cars, buildings, barricades and bodies wait for their slices. Protocol 6, save format 3. The world's stamp and `rules` stay as they are, or the doors and houses of staging would be lost.
+"Resets" the rows of zombies, cars, buildings, barricades and bodies wait for their slices. Protocol 6, save format 3. The world's stamp and `rules` stay as they are within a slice, for nothing in it needs another island. A change of the island itself (a new town, other clearings) brings a new stamp, and that is as it should be:
+players and bags stay, everybody arrives anew, and doors, houses, what lies on the ground and the dead start over. So no code, check or document names a stamp's number.
 
 - **The rule for a reset: it touches only what no client can still hold.** A client lets go of a house 2 chunks from it, and a reset keeps 5 chunks from everybody, so a house needs no news: whoever comes back asks again and is told another seed.
   A door is different: a client holds what it was told of a door until its next Welcome. So all who are on are told of a door that is as it was made again, wherever they are, and then the server forgets its record. The book of doors shrinks that way.
@@ -389,7 +390,7 @@ format 4. Fights, wounds, needs and death stay in slice 5. In three steps, each 
 - **What it takes now** (`check-horde.sh`, 16 players in 16 towns on a server that is kept to one processor of the owner's PC, their arrival among it): 4.7 ms a step in the mean, of 33, the worst of 1,500 steps 18 ms (21 ms in another run), no chunk late, 116 MB of memory. (The check lets 1 step in 100 be longer than 33 ms, for the PC is shared, but no chunk be late.) Everybody has 15 reports a second, 12 KB a second each,
   with 55 zombies in the mean and 143 at most. In the container, 32 players near each other: 1.3 ms a step, 93 MB.
 - **How it is checked** (`check-horde.sh`, five servers at once): two in one town are told the same of every zombie at every step; one goes for the player that is near, and for the other one when that player leaves; none appears within 9 m or in sight, none leaps, none stands in a wall; after a restart the same live there. With a
-  server 60 times sooner the killed come back by thirds, none of them near the player who stayed, and the dead stay dead over a restart. Hardcore's walkers are slower than arcade's. Eighteen planted bugs were refused by the prover, and three in the unproved order of things were caught by this check. `check-online.mjs` has two browsers draw the same zombies.
+  server 60 times sooner the killed come back by thirds, none of them near the player who stayed, and the dead stay dead over a restart. Hardcore's walkers are slower than arcade's. Eighteen planted bugs were refused by the prover, and three in the unproved order of things were caught by this check. `check-online.mjs` has two browsers draw the same zombies. `check-saves.sh` gives the server saves of another island in all four formats: the players are there with their bags, and nothing else.
 - **Not in it:** climbing ladders after somebody, beating at doors, the night's pack, the director's hordes. A shut door holds them; that they break it belongs to the blows of slice 5.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller

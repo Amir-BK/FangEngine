@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.netcheck.crate.given use
-    saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given, wires-impl-Dice-bytes-given,
+    saves-impl-Dice-bags-given, saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-people-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given, wires-impl-Dice-bytes-given,
     wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pockets-given, wires-impl-Dice-zombies-given
 from Rattle.netcheck.specs use all_of, bagged_short, folk_short, house_short
 
@@ -18,6 +18,12 @@ saves-impl-Dice-save = record {
 
 abbrev pub saves-impl-Dice-whole {𝓁} : saves-impl-Dice-whole-given {𝓁, _}
 saves-impl-Dice-whole = record { graves = λ now. length now.graves ≤ now.dead }
+
+abbrev pub saves-impl-Dice-people {𝓁} : saves-impl-Dice-people-given {𝓁, _}
+saves-impl-Dice-people = record { people = λ now. (length now.v ≤ 12) × all_of folk_short now.v }
+
+abbrev pub saves-impl-Dice-bags {𝓁} : saves-impl-Dice-bags-given {𝓁, _}
+saves-impl-Dice-bags = record { bags = λ now. (length now.v ≤ 12) × all_of bagged_short now.v }
 
 abbrev pub wires-impl-Dice-bytes {𝓁} : wires-impl-Dice-bytes-given {𝓁, _}
 wires-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }

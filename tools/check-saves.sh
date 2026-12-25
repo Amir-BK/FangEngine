@@ -51,6 +51,29 @@ verdict $? "a save of format 3: it is read, with what lies on the ground, and no
 [ "$(od -An -tu1 -j8 -N2 "$T/other" | tr -d ' ')" = 40 ] && build/worldserver --check "$T/other" | grep -q ", [1-9][0-9]* zombies dead,"
 verdict $? "one of today's format says how many are dead"
 
+# ---- the island has changed since: whoever was there comes back with the bag, and what stood or lay on the old one is gone, its dead, too. From every format
+moved() { # moved FORMAT PORT WHAT-IT-HAD
+  local d=$T/moved$1 stamp said
+  mkdir "$d"
+  build/netcheck moved $1 "$d/world" > /dev/null
+  cp "$d/world" "$d/was"
+  said=$(build/worldserver --check "$d/was")
+  stamp=$(sed -n 's/.*: world \([0-9a-f]*\),.*/\1/p' <<< "$said")
+  grep -q "$3" <<< "$said" || { echo "FAIL the made-up save of format $1 has not what it is to have: $said"; return 1; }
+  start $2 "$d/world" "$d/log" && finish
+  said=$(build/netcheck stayed $1 "$d/world")
+  if [ "$said" = "stayed: all that has to, and nothing else" ] && cmp -s "$d/was" "$d/world.$stamp"; then echo "PASS the island has changed since a save of format $1: $4"
+  else echo "FAIL the island has changed since a save of format $1: $said"; return 1; fi
+}
+some='[1-9][0-9]*'
+moves=()
+moved 4 $((BASE + 34)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things and the dead are gone" > "$T/moved4.txt" & moves+=($!)
+moved 3 $((BASE + 33)) ", 12 players, $some doors, $some houses, $some things on the ground, 0 zombies dead," "its 12 players have their bags; doors, houses and things are gone" > "$T/moved3.txt" & moves+=($!)
+moved 2 $((BASE + 32)) ", 12 players, $some doors, $some houses, 0 things on the ground, 0 zombies dead," "its 12 players have their bags; doors and houses are gone" > "$T/moved2.txt" & moves+=($!)
+moved 1 $((BASE + 31)) ", 12 players, $some doors, 0 houses, 0 things on the ground, 0 zombies dead," "its 12 players are known; its doors are gone" > "$T/moved1.txt" & moves+=($!)
+for m in "${moves[@]}"; do wait $m || status=1; done
+cat "$T"/moved[1-4].txt
+
 # ---- killed while it saves. One lane is one world, over and over
 lane() {
   local d=$T/lane$1 i out=$T/lane$1.txt

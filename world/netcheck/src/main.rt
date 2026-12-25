@@ -106,6 +106,14 @@ fn main() {
                 if let Some(file) = file {
                     println!("third {}", if saves::third(&file) { "is read" } else { "is not read" });
                 }
+            } else if w == "moved" {
+                if let (Ok(n), Some(file)) = (n.parse::<u32>(), file) {
+                    println!("moved {}", if saves::moved(n, &file) { "is written" } else { "is not written" });
+                }
+            } else if w == "stayed" {
+                if let (Ok(n), Some(file)) = (n.parse::<u32>(), file) {
+                    println!("stayed: {}", saves::stayed(n, &file).unwrap_or("all that has to, and nothing else"));
+                }
             }
         }
         (Some(w), None) => {
@@ -115,6 +123,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | third 1 FILE"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | third 1 FILE | moved FORMAT FILE | stayed FORMAT FILE"),
     }
 }

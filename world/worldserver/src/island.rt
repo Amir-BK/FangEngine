@@ -672,8 +672,8 @@ impl Island {
         }
     }
 
-    /// What was saved. The doors and what lies on the ground are only those of the same world; in another one nobody stands where they stood. What was taken out of the houses
-    /// counts only while the same things are rolled for them. What is in a bag stays there, and what lies on the ground too.
+    /// What was saved. The players and their bags are always taken. The doors, the houses, what lies on the ground and the dead only if they are of the same world;
+    /// in another one nobody stands where they stood. And what was taken out of the houses counts only while the same things are rolled for them.
     #[unconfined]
     pub fn recall(&mut self, w: Whole) {
         let k = w.kept;
