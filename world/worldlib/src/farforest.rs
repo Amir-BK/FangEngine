@@ -161,16 +161,15 @@ pub fn tile_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, air: bool, p
 }
 
 // The regions whose lake can matter to the ground of tile (tx, ty): the cover of its water may come within WET_BIN of the tile.
-fn lake_regions(seed: &Seed, tx: i32, ty: i32) -> Vec<(i32, i32)> {
+fn lake_regions(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> Vec<(i32, i32)> {
     let ox = (tx as f64) * TILE_GU;
     let oy = (ty as f64) * TILE_GU;
     let x1 = ox + TILE_GU;
     let y1 = oy + TILE_GU;
     let mut out: Vec<(i32, i32)> = Vec::new();
-    let mut towns = TownCache::new();
     for ry in (((oy - WET_BIN) / REGION).floor() as i32)..(((y1 + WET_BIN) / REGION).floor() as i32 + 1) {
         for rx in (((ox - WET_BIN) / REGION).floor() as i32)..(((x1 + WET_BIN) / REGION).floor() as i32 + 1) {
-            if let Some(l) = lake_with(seed, &mut towns, rx, ry) {
+            if let Some(l) = lake_with(seed, towns, rx, ry) {
                 if rect_distance(l.x, l.y, ox, oy, x1, y1) < l.r + WET_BIN {
                     out.push((rx, ry));
                 }
@@ -182,7 +181,7 @@ fn lake_regions(seed: &Seed, tx: i32, ty: i32) -> Vec<(i32, i32)> {
 
 // tile_ready for the lake shapes that a tile of band 0 reads (a few milliseconds each, once; the chunks near the camera make the same).
 pub fn lakes_ready(seed: &Seed, cache: &mut Cache, tx: i32, ty: i32, may_make: &mut bool) -> bool {
-    let regions = lake_regions(seed, tx, ty);
+    let regions = lake_regions(seed, &mut cache.towns, tx, ty);
     for k in 0..regions.len() {
         let (rx, ry) = regions[k];
         if !cache.lakes.is_cached(seed, rx, ry) {
@@ -728,7 +727,7 @@ impl TileGround {
 
     // The lakes near the tile (lake_regions), as terrain.rs has them for its chunks (zones::lakes_near).
     fn add_lakes(&mut self, seed: &Seed, cache: &mut Cache, tx: i32, ty: i32) {
-        let regions = lake_regions(seed, tx, ty);
+        let regions = lake_regions(seed, &mut cache.towns, tx, ty);
         for n in 0..regions.len() {
             let (rx, ry) = regions[n];
             let si = cache.lakes.slot(seed, rx, ry);

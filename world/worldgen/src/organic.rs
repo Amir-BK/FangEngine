@@ -338,8 +338,16 @@ pub fn rect_seg(cx: f64, cy: f64, ux: f64, uy: f64, hu: f64, hv: f64, ax: f64, a
     m
 }
 
-// Do two rectangles (centre, unit axis, half extents) overlap (separating axis test)?
-pub fn rects_overlap(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
+// Conservative axis-aligned bounding box [min_x, min_y, max_x, max_y] of an oriented rectangle [cx, cy, ux, uy, hu, hv].
+fn rect_aabb(c: &[f64; 6]) -> [f64; 4] {
+    let ux = c[2].abs();
+    let uy = c[3].abs();
+    let ex = c[4] * ux + c[5] * uy + 1.0e-9;
+    let ey = c[4] * uy + c[5] * ux + 1.0e-9;
+    [c[0] - ex, c[1] - ey, c[0] + ex, c[1] + ey]
+}
+
+fn rects_overlap_sat(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
     // c = [cx, cy, ux, uy, hu, hv]
     let dx = c2[0] - c1[0];
     let dy = c2[1] - c1[1];
@@ -361,6 +369,16 @@ pub fn rects_overlap(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
         }
     }
     true
+}
+
+// Do two rectangles (centre, unit axis, half extents) overlap (separating axis test)?
+pub fn rects_overlap(c1: &[f64; 6], c2: &[f64; 6]) -> bool {
+    let a1 = rect_aabb(c1);
+    let a2 = rect_aabb(c2);
+    if a1[2] < a2[0] || a1[0] > a2[2] || a1[3] < a2[1] || a1[1] > a2[3] {
+        return false;
+    }
+    rects_overlap_sat(c1, c2)
 }
 
 // Distance from (x, y) to the nearest lake cover rectangle, 1e12 when none (Ctx::water_dist).
@@ -526,7 +544,9 @@ struct Job {
     rects: Vec<[f64; 4]>,
     frontages: Vec<Frontage>,
     at: usize, // the next of them, or of `near`
+    piece_aabbs: Vec<[f64; 4]>, // conservative padded AABBs of plan.pieces for Place::fits
     boxes: Vec<[f64; 6]>, // Place::boxes
+    box_aabbs: Vec<[f64; 4]>, // Place::box_aabbs
     rng: Mulberry,        // the lots'
 }
 
@@ -575,7 +595,7 @@ impl Job {
         key.int(t.ty as i64);
         let plan = OrganicTown { live: true, sh: seed.sh, island: seed.island, tx: t.tx, ty: t.ty, laid: seed.laid(), ok: true, cx: cxw, cy: cyw, r: limit, pieces: Vec::new(), nodes: Vec::new(), gates: gates, lots: Vec::new(), stamp: 0 };
         // (now and then a hamlet with one road to it is left without a street: another draw)
-        Job { t: *t, plan: plan, stage: GATES, gl: gl, begun: streets, streets: None, more: if seed.laid() { 8 } else { 0 }, near: Vec::new(), lakes: Lakes::none(), rects: Vec::new(), frontages: Vec::new(), at: 0, boxes: Vec::new(), rng: Mulberry { a: key.hash() } }
+        Job { t: *t, plan: plan, stage: GATES, gl: gl, begun: streets, streets: None, more: if seed.laid() { 8 } else { 0 }, near: Vec::new(), lakes: Lakes::none(), rects: Vec::new(), frontages: Vec::new(), at: 0, piece_aabbs: Vec::new(), boxes: Vec::new(), box_aabbs: Vec::new(), rng: Mulberry { a: key.hash() } }
     }
 
     fn is_for(&self, seed: &Seed, tx: i32, ty: i32) -> bool {
@@ -648,13 +668,14 @@ impl Job {
             return false;
         }
         let limit = self.plan.r;
-        let mut pl = Place { pieces: &self.plan.pieces, lakes: &self.lakes, rects: &self.rects, boxes: std::mem::replace(&mut self.boxes, Vec::new()), inner: limit - 150.0, cxw: self.plan.cx, cyw: self.plan.cy };
+        let mut pl = Place { pieces: &self.plan.pieces, piece_aabbs: &self.piece_aabbs, lakes: &self.lakes, rects: &self.rects, boxes: std::mem::replace(&mut self.boxes, Vec::new()), box_aabbs: std::mem::replace(&mut self.box_aabbs, Vec::new()), inner: limit - 150.0, cxw: self.plan.cx, cyw: self.plan.cy };
         let mut tries = 0;
         while self.at < self.frontages.len() && tries < 300 {
             tries += place_lots(seed, &self.t, &self.frontages[self.at], &mut pl, &mut self.rng, &mut self.plan.lots);
             self.at += 1;
         }
         self.boxes = pl.boxes;
+        self.box_aabbs = pl.box_aabbs;
         if self.at < self.frontages.len() {
             return false;
         }
@@ -680,7 +701,14 @@ impl Job {
         if seed.laid() {
             self.plan.gates.clear(); // the roads reach the gates themselves: no stub
         }
+        let mut piece_aabbs: Vec<[f64; 4]> = Vec::new();
+        for i in 0..pieces.len() {
+            let p = pieces[i];
+            let pad = p.hw + SHOULDER + 50.0 + 1.0e-9;
+            piece_aabbs.push([p.x1.min(p.x2) - pad, p.y1.min(p.y2) - pad, p.x1.max(p.x2) + pad, p.y1.max(p.y2) + pad]);
+        }
         self.plan.pieces = pieces;
+        self.piece_aabbs = piece_aabbs;
         self.plan.nodes = nodes;
         self.frontages = lay.frontages;
     }
@@ -734,7 +762,13 @@ fn make_nodes(pieces: &Vec<OPiece>, gates: &Vec<OGate>, cxw: f64, cyw: f64) -> (
             let mut found: i32 = -1;
             for k in 0..pos.len() {
                 let dx = pos[k].0 - x;
+                if dx.abs() >= 1.0 {
+                    continue;
+                }
                 let dy = pos[k].1 - y;
+                if dy.abs() >= 1.0 {
+                    continue;
+                }
                 if dx * dx + dy * dy < 1.0 {
                     found = k as i32;
                     break;
@@ -808,10 +842,15 @@ fn make_nodes(pieces: &Vec<OPiece>, gates: &Vec<OGate>, cxw: f64, cyw: f64) -> (
 fn make_dashes(pieces: &mut Vec<OPiece>, nodes: &Vec<ONode>, node_of: &Vec<[i32; 2]>) {
     let n = pieces.len();
     let mut clear = [0.0f64; 2];
+    let mut lens: Vec<f64> = Vec::new();
+    let mut aabbs: Vec<[f64; 4]> = Vec::new();
     let mut cand: Vec<[f64; 2]> = Vec::new();
     for i in 0..n {
         let p = pieces[i];
         let len = ((p.x2 - p.x1) * (p.x2 - p.x1) + (p.y2 - p.y1) * (p.y2 - p.y1)).sqrt();
+        lens.push(len);
+        let pad = p.hw + 12.0 + 1.0e-9;
+        aabbs.push([p.x1.min(p.x2) - pad, p.y1.min(p.y2) - pad, p.x1.max(p.x2) + pad, p.y1.max(p.y2) + pad]);
         for e in 0..2 {
             let nd = nodes[node_of[i][e] as usize];
             // a node where the street just carries on (not a gate) needs no clearance
@@ -821,7 +860,7 @@ fn make_dashes(pieces: &mut Vec<OPiece>, nodes: &Vec<ONode>, node_of: &Vec<[i32;
     }
     for i in 0..n {
         let p = pieces[i];
-        let len = ((p.x2 - p.x1) * (p.x2 - p.x1) + (p.y2 - p.y1) * (p.y2 - p.y1)).sqrt();
+        let len = lens[i];
         let d0 = cand[i][0];
         let d1 = cand[i][1];
         if d1 - d0 < 100.0 || len < 1.0 {
@@ -833,26 +872,30 @@ fn make_dashes(pieces: &mut Vec<OPiece>, nodes: &Vec<ONode>, node_of: &Vec<[i32;
         let ay = p.y1 + uy * d0;
         let bx = p.x1 + ux * d1;
         let by = p.y1 + uy * d1;
+        let aminx = ax.min(bx);
+        let amaxx = ax.max(bx);
+        let aminy = ay.min(by);
+        let amaxy = ay.max(by);
+        let n0 = node_of[i][0];
+        let n1 = node_of[i][1];
+        let nd0 = nodes[n0 as usize];
+        let nd1 = nodes[n1 as usize];
+        let same0 = nd0.kind == 1 && !nd0.gate;
+        let same1 = nd1.kind == 1 && !nd1.gate;
         let mut clean = true;
         for j in 0..n {
             if j == i {
                 continue;
             }
-            // a piece that carries the same street on at a bend of this one is no obstacle
-            let mut same = false;
-            for e in 0..2 {
-                let nd = nodes[node_of[i][e] as usize];
-                if nd.kind == 1 && !nd.gate && (node_of[j][0] == node_of[i][e] || node_of[j][1] == node_of[i][e]) {
-                    same = true;
-                }
+            let qa = aabbs[j];
+            if qa[0] > amaxx || qa[2] < aminx || qa[1] > amaxy || qa[3] < aminy {
+                continue;
             }
-            if same {
+            // a piece that carries the same street on at a bend of this one is no obstacle
+            if (same0 && (node_of[j][0] == n0 || node_of[j][1] == n0)) || (same1 && (node_of[j][0] == n1 || node_of[j][1] == n1)) {
                 continue;
             }
             let q = pieces[j];
-            if q.x1.min(q.x2) - q.hw - 30.0 > ax.max(bx) || q.x1.max(q.x2) + q.hw + 30.0 < ax.min(bx) || q.y1.min(q.y2) - q.hw - 30.0 > ay.max(by) || q.y1.max(q.y2) + q.hw + 30.0 < ay.min(by) {
-                continue;
-            }
             if seg_seg(ax, ay, bx, by, q.x1, q.y1, q.x2, q.y2) < q.hw + 12.0 {
                 clean = false;
                 break;
@@ -870,9 +913,11 @@ fn make_dashes(pieces: &mut Vec<OPiece>, nodes: &Vec<ONode>, node_of: &Vec<[i32;
 // What a candidate lot has to clear: the town's circle, water, every street and the lots placed before.
 struct Place<'a> {
     pieces: &'a Vec<OPiece>,
+    piece_aabbs: &'a Vec<[f64; 4]>,
     lakes: &'a Lakes,
     rects: &'a Vec<[f64; 4]>,
     boxes: Vec<[f64; 6]>, // local rect of every lot placed, grown by 30
+    box_aabbs: Vec<[f64; 4]>, // conservative AABBs of `boxes`
     inner: f64,
     cxw: f64,
     cyw: f64,
@@ -903,26 +948,27 @@ impl<'a> Place<'a> {
             }
         }
         // clear of every street (the own street keeps its setback)
+        let la = rect_aabb(&[rcx, rcy, lx, ly, hu, hv]);
         for pi in 0..self.pieces.len() {
-            let p = self.pieces[pi];
-            if p.x1.min(p.x2) - 700.0 > rcx + 700.0 || p.x1.max(p.x2) + 700.0 < rcx - 700.0 || p.y1.min(p.y2) - 700.0 > rcy + 700.0 || p.y1.max(p.y2) + 700.0 < rcy - 700.0 {
+            let pa = self.piece_aabbs[pi];
+            if pa[0] > la[2] || pa[2] < la[0] || pa[1] > la[3] || pa[3] < la[1] {
                 continue;
             }
+            let p = self.pieces[pi];
             if rect_seg(rcx, rcy, lx, ly, hu, hv, p.x1, p.y1, p.x2, p.y2) < p.hw + SHOULDER + 50.0 {
                 return false;
             }
         }
         // clear of the lots already placed
         let me = [rcx, rcy, lx, ly, hu + 30.0, hv + 30.0];
+        let ma = rect_aabb(&me);
         for bi in 0..self.boxes.len() {
-            let o = self.boxes[bi];
-            let dx = o[0] - rcx;
-            let dy = o[1] - rcy;
-            let rr = (hu + 30.0 + hv + 30.0) + (o[4] + o[5]);
-            if dx * dx + dy * dy > rr * rr {
+            let ba = self.box_aabbs[bi];
+            if ba[2] < ma[0] || ba[0] > ma[2] || ba[3] < ma[1] || ba[1] > ma[3] {
                 continue;
             }
-            if rects_overlap(&me, &o) {
+            let o = self.boxes[bi];
+            if rects_overlap_sat(&me, &o) {
                 return false;
             }
         }
@@ -999,7 +1045,9 @@ fn place_lots(seed: &Seed, t: &Town, f: &Frontage, pl: &mut Place, rng: &mut Mul
                 let alt = altitude_at(seed, wx, wy, wd);
                 let idx = lots.len() as i32;
                 lots.push(OLot { civic: 0, through: f.cls <= crate::organic_streets::MAIN, x: ox + pl.cxw, y: oy + pl.cyw, fx: fx, fy: fy, w: w, d: d, front_b: front_b, shift: shift, alt: alt, idx: idx, tx: t.tx, ty: t.ty, px: wx, py: wy, phw: hu + 60.0, phd: hv + 60.0 });
-                pl.boxes.push([rcx, rcy, lx, ly, hu + 30.0, hv + 30.0]);
+                let b = [rcx, rcy, lx, ly, hu + 30.0, hv + 30.0];
+                pl.box_aabbs.push(rect_aabb(&b));
+                pl.boxes.push(b);
                 placed = true;
                 break;
             }
