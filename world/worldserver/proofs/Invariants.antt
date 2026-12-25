@@ -16,4 +16,5 @@ island-impl-Island-remember = record {
   bags = λ now. (length now.bags ≤ 65535) × all_of bagged_short now.bags;
   houses = λ now. (length now.houses ≤ 65535) × all_of house_short now.houses;
   doors = λ now. length now.doors ≤ 65535;
+  things = λ now. length now.things ≤ 65535;
 }

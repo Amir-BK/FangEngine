@@ -275,7 +275,17 @@ impl World {
         DoorLeft { state: state, points: d.hp.max(0.0).min(60000.0).round() as u16, mends: d.mends }
     }
 
-    // It is so from now on, whether its house is there or not.
+    // Shut, whole and mended by nobody: there is no more to say of it.
+    pub fn is_as_made(&self, left: &DoorLeft) -> bool {
+        left.state & !FRONT == 0 && left.points as f64 >= self.doors.full && left.mends == 0
+    }
+
+    // How a door is that is as it was made, front door or not.
+    pub fn as_made(&self, left: &DoorLeft) -> DoorLeft {
+        DoorLeft { state: left.state & FRONT, points: self.doors.full.max(0.0).min(60000.0).round() as u16, mends: 0 }
+    }
+
+    // It is so from now on, whether its house is there or not. One that is as it was made is not kept in the list.
     pub fn leave_door(&mut self, name: &DoorName, left: &DoorLeft) {
         let area = match name.area() {
             Some(a) => a,
@@ -283,9 +293,13 @@ impl World {
         };
         let (x, y) = name.lot();
         let r = DoorRecord { lot_x: x, lot_y: y, n: name.n as usize, front: left.state & FRONT != 0, open: left.state & OPEN != 0, hp: left.points as f64, barred: left.state & BARRED != 0, mends: left.mends };
-        match self.doors.list.iter().position(|d| d.lot_x == x && d.lot_y == y && d.n == r.n) {
-            Some(i) => self.doors.list[i] = r,
-            None => self.doors.list.push(r),
+        match (self.doors.list.iter().position(|d| d.lot_x == x && d.lot_y == y && d.n == r.n), self.is_as_made(left)) {
+            (Some(i), true) => {
+                self.doors.list.swap_remove(i);
+            }
+            (Some(i), false) => self.doors.list[i] = r,
+            (None, true) => {}
+            (None, false) => self.doors.list.push(r),
         }
         if let Some(at) = self.door_named(name) {
             let d = &mut self.slots[at.slot].open[at.house].doors[at.n];

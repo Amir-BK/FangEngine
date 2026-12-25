@@ -1,8 +1,8 @@
 # The multiplayer server
 
 Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
-walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and the world is still as
-it was left when the server is started again. There is nothing else on it yet: no zombies, and nothing to do with what is in one's bag.
+walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and dropped for others, and the world is still as
+it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. There is nothing else on it yet: no zombies, and what is in one's bag can be carried and dropped but not used.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
@@ -31,7 +31,7 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 | [`gate`](../gate) | WebSocket for one connection, its limits, SHA-1, SHA-256, base64 | No bytes can crash it or keep it busy for ever. A message has at most 4096 bytes and costs one from the allowance. A line that waits has room for more bytes, or has used up its allowance |
 | [`gate`'s `pace`](../gate/src/pace.rt) | how many steps a player gets | In n ticks at most n + 3, whatever is sent |
 | `worldserver` | sockets, clock, who is here and where | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
-| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving stacks about changes no count |
+| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving stacks about changes no count. A dropped or picked up stack is in the bag or on the ground, never in both or in neither. Nothing is reset before its time or with a player within 5 chunks |
 | [`netcheck`](../netcheck) | made-up messages and saves, for the check | the same as `worldserver` |
 | [`wire_rs`](../wire_rs) | `wire` without its contracts, for the clients, which `rustc` builds | Nothing. `tools/strip.sh` writes it; never edit it. `tools/check-server.sh` compares it with `wire` on 160,000 messages |
 
@@ -63,11 +63,11 @@ others use. A restart needs something that starts the server again (Docker's res
 
 ## Messages
 
-A WebSocket binary frame holds one message. Numbers have their lowest byte first; a text has its length in one byte before it. `PROTOCOL` in `src/main.rt` goes up with every change here.
+A WebSocket binary frame holds one message. Numbers have their lowest byte first; a text has its length in one byte before it. `PROTOCOL` in `src/main.rt` (and in `world/netplay`) goes up with every change here.
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 5), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`) |
+| 1 hello | protocol u16 (now 6), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
@@ -76,6 +76,8 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 7 house | a lot as above: what is in this house? Answered only for a house within 3 chunks (90 m) of one's figure |
 | 8 take | lot, id u64, u8: 1 takes the thing, or opens the front; 0 shuts the front |
 | 9 move | from u8, to u8: a stack of the bag into another pocket |
+| 10 drop | from u8: all of a pocket to the ground |
+| 11 pick | id u32: what lies there, as much of it as there is room for |
 
 | From the server | |
 |---|---|
@@ -91,6 +93,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 10 house | lot, seed u32, count u16 (up to 1024), that many marks: id u64, count u16 |
 | 11 mark | lot, id u64, count u16: one mark is so from now on |
 | 12 bag | count u8 (up to 20), that many pockets: item u8, count u16. One's own, all of it, whenever it has changed |
+| 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.
@@ -105,6 +108,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
   has never seen are new players who keep that key.
 - **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
+- **Being sent away:** a line whose key comes on another line, or whose player the keeper sends off, is told why and kept for a second more, in which nothing it says counts. Closed at once it could lose that word (4 of 20 did), and the game would come back by itself.
 - **Others are told of** within 1 km, 15 times a second.
 
 ## Doors
@@ -125,16 +129,35 @@ A wish to take something is worked like one for a door, and waits in the same li
 within reach (25 units more than the game allows, since it walks on meanwhile) with nothing between, is there room in the bag? If not, nothing happens. If so, the bag and the mark change in one step, everybody near hears of the mark, and
 the player of the bag. Two who reach for the same thing get it once: the claim is proved in [`areas`](../areas) (`goods.rt`).
 
+## On the ground, and again
+
+What a player drops lies beside its feet, a little way round from the one before, or at its feet where a wall or water is in the way. A swimmer drops nothing. At most 4096 things lie there in all, and 64 in one chunk: what does not go there stays
+in the bag. To pick a thing up one needs it within reach with nothing between, as in a house. A client has just what lies within 8 chunks of the place that its news go by, which follows it every 4 chunks: it is told of what comes within that, and that the rest is
+gone.
+
+What nobody has touched for long enough becomes as it was, by real time, so also while the server is off:
+
+| | after |
+|---|---|
+| a house is full again, with other things in it, and its fronts are shut | 45 min |
+| a door is shut and whole | 2 h |
+| what was dropped is gone | 30 min |
+
+**Never near anybody:** nothing within 5 chunks (150 m) of a figure changes, whoever's it is and however long it has stood there. That is one function, `is_due` in [`areas`](../areas)' `resets.rt`, and proved. A client lets go of a house long before it is so far away, so it need not be told; a door it
+keeps, so everybody on the island hears of one that is as it was made. Each step looks at 64 records of each kind and changes 8 at most.
+
+`--sooner N` makes all of it come N times sooner, to try it out: with `--sooner 60` a house is full again after 45 s.
+
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, clothes, place), what each has in the bag, the doors and houses that somebody has touched, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, clothes, place), what each has in the bag, the doors and houses that somebody has touched, what lies on the ground, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
-- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors and houses are left out, and the file is put aside with that world's stamp in its name.
+- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses and what lies on its ground are left out, and the file is put aside with that world's stamp in its name.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
-- A save of the version before, without bags and houses, is read as one with empty bags.
+- The file is of format 3. One of format 2, without the things on the ground, is read as one with nothing lying there; one of format 1 has no bags or houses either, and is read as one with empty bags.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.
 
