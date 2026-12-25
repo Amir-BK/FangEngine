@@ -5,6 +5,7 @@
 //!   netcheck saves N FILE   N saves through FILE and back, each then spoilt three ways: one line of counts
 //!   netcheck first 1 FILE   a save of the first format, without bags and houses, in FILE
 //!   netcheck second 1 FILE  a save of format 2, without things on the ground, in FILE
+//!   netcheck crossed N FILE a save with a list that is not in order, in FILE: of a player (N 1), of a garment on the ground (2)
 
 #![targets("x86_64-linux")]
 
@@ -97,6 +98,10 @@ fn main() {
                 if let Some(file) = file {
                     println!("first {}", if saves::first(&file) { "is read" } else { "is not read" });
                 }
+            } else if w == "crossed" {
+                if let (Ok(n), Some(file)) = (n.parse::<u32>(), file) {
+                    println!("crossed {}", if saves::crossed(n, &file) { "is refused" } else { "is not refused" });
+                }
             } else if w == "second" {
                 if let Some(file) = file {
                     println!("second {}", if saves::second(&file) { "is read" } else { "is not read" });
@@ -110,6 +115,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | crossed N FILE"),
     }
 }
