@@ -192,7 +192,10 @@ try {
   });
   const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[1700,0,0,0,1],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
-  check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
+  // (when six places so far from the first have a zombie within 30 m, it is by the landing instead, where the first is, too: island.rt, `somewhere`.
+  // So nearer than 60 m only when there are zombies about)
+  const foe = Math.min(...[...last(ann.log).zombies.near.values()].map((z) => Math.hypot(z[0] - a0.at[0], z[1] - a0.at[1]))) / METRE;
+  check(`the second arrives 60 to 150 m from the first, or nearer when zombies are about there (${apart.toFixed(0)} m; a zombie at ${foe.toFixed(0)} m)`, apart < 151 && (apart > 59 || foe < 180), [apart, foe]);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
 
   // ---- into one house
