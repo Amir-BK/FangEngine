@@ -28,7 +28,6 @@ const TOWER_HIGH: f64 = 900.0; // and not from above this
 pub const LONG_NIGHT: f64 = 200.0 * METRE; // a pulse that falls due this near the tower at full power brings all of itself
 const SWITCH_REACH: f64 = 70.0;
 const SWITCH_FACING: f64 = 0.7;
-const LINE_STAYS: f64 = 6.0; // seconds after the last letter
 const ANSWER_AGAIN: f64 = 10.0; // seconds of silence before an answer that nobody heard comes again
 const CRATE_LEAST: f64 = 1000.0 * METRE; // where the answer's crate comes down, from the player,
 const CRATE_MOST: f64 = 1500.0 * METRE;
@@ -89,11 +88,9 @@ pub struct Signal {
     answering: bool,      // the message under way is the answer
     answer: Option<String>, // what somebody has to say, until it has been heard
     text: String,         // the message under way
-    line: String,         // and what of it got through
     chars: usize,         // of it have gone out
-    got: usize,           // and so many of those could be read
+    pub got: usize,       // and so many of those could be read, by one who knows Morse: no text says it
     listened: bool,
-    line_left: f64,       // seconds the line stays after its end
     serial: u32,          // messages sent
     pub heard: u32,       // and how many of the tower's own were listened to
     told: bool,           // what full power means has been said
@@ -104,7 +101,7 @@ pub struct Signal {
 
 impl Signal {
     pub fn new() -> Signal {
-        Signal { full: false, radio: false, station: None, source: SILENT, quality: 0.0, in_hall: false, at_switch: false, t: 0.0, sending: false, answering: false, answer: None, text: String::new(), line: String::new(), chars: 0, got: 0, listened: false, line_left: 0.0, serial: 0, heard: 0, told: false, note_found: false, stood: 0, dawn: false }
+        Signal { full: false, radio: false, station: None, source: SILENT, quality: 0.0, in_hall: false, at_switch: false, t: 0.0, sending: false, answering: false, answer: None, text: String::new(), chars: 0, got: 0, listened: false, serial: 0, heard: 0, told: false, note_found: false, stood: 0, dawn: false }
     }
 
     // Is the tower at full power? (Its lamp stays lit then.)
@@ -139,14 +136,6 @@ impl Signal {
 
     pub fn other_sender(&self) -> bool {
         self.sending && self.answering
-    }
-
-    // What the screen shows of a message: the letters so far, a dot for each that was lost.
-    pub fn line(&self) -> Option<&str> {
-        if self.source == SILENT || !self.listened || !(self.sending || self.line_left > 0.0) || self.line.is_empty() {
-            return None;
-        }
-        Some(&self.line)
     }
 
     // For Game::fingerprint, once anybody has had to do with it (tapes from before stay as they were).
@@ -219,7 +208,6 @@ impl Survival {
         let seed = self.seed;
         let s = &mut self.signal;
         s.t += dt;
-        s.line_left = (s.line_left - dt).max(0.0);
         if !s.sending {
             let answer = s.answer.clone();
             let due = if answer.is_some() { ANSWER_AGAIN } else { signal::gap(seed, s.serial) };
@@ -233,15 +221,9 @@ impl Survival {
             s.listened = true;
         }
         while s.chars < sent.chars {
-            let c = s.text.as_bytes()[s.chars];
-            if c == b' ' {
-                s.line.push(' ');
+            let space = s.text.as_bytes()[s.chars] == b' ';
+            if space || s.source != SILENT && signal::gets(seed, s.serial, s.chars, s.quality) {
                 s.got += 1;
-            } else if s.source != SILENT && signal::gets(seed, s.serial, s.chars, s.quality) {
-                s.line.push(c as char);
-                s.got += 1;
-            } else {
-                s.line.push('.');
             }
             s.chars += 1;
         }
@@ -255,7 +237,6 @@ impl Survival {
                 }
             }
             s.sending = false;
-            s.line_left = LINE_STAYS;
             s.t = 0.0;
             s.serial = s.serial.wrapping_add(1);
         }
@@ -317,7 +298,6 @@ impl Signal {
             Some(a) => a,
             None => signal::MESSAGES[signal::which(self.heard)].to_string(),
         };
-        self.line.clear();
         self.chars = 0;
         self.got = 0;
         self.listened = false;

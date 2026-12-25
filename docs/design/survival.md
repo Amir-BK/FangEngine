@@ -416,7 +416,7 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
 
 M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/worldmap.rs`: what is on it), on foot, in a car and in the air, in survival and without it, with the richer look. It began as the map of the town-names slice, which has the names.
 
-- **What it shows** is asked of the functions the world is made of, so it is true: the road lattice or the organic towns' plans, the houses, the lakes, the runways, woods, biomes and mountains, and the towns' names. It does not show police stations, bases and the like: those are for finding (or for a better map).
+- **What it shows** is asked of the functions the world is made of, so it is true: the road lattice or the organic towns' plans, the houses, the lakes, the runways, woods, biomes and mountains, and the names of the towns, of the places an island has one of and of its ski lodge ([landmarks.md](landmarks.md)). It does not show police stations, bases and the like: those are for finding (or for a better map).
 - **Five zooms**, 1.5 to 32 km across, by the wheel or - and +. Houses and true shores to 4 km, streets to 8 km, runways and lakes to 16 km. The left button drags.
 - **The world goes on.** One walks and drives with it open, but the mouse buttons and the wheel are the map's (`MapView::for_game` takes them out of the input before the game sees it). The bars, the red edge, the weapon and the plane's warnings stay on the screen. In a car or a plane the map is smaller and at the top, clear of the instruments. The bag takes its place, and the dead have none.
 - **Two items to be.** `Survival::map` (without it M does nothing) and `Survival::gps` (the arrow, the nearest town in the title, the map following the player; without it the map stays where it was dragged to, at first round the start). Both are true for everybody now; making them items means setting them from the bag. `FANG_SURVHUD_DEMO=nomap` and `nogps` show the game without.
@@ -497,7 +497,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
 
-- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Days are clear unless the weather says otherwise; mist at night until half past ten in the morning
+- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Days are clear unless the weather says otherwise; mist at night until half past ten in the morning (it lies on the ground: from 24 m up it thins, and from 150 m the ground is seen as by day, but dark)
   (where the weather of `weather.md` is on, that decides the sky and the haze instead).
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
