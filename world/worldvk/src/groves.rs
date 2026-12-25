@@ -54,6 +54,7 @@ struct Kept {
     lists: Vec<List>,
     home: (i64, i64),
     frame: u64, // 0: never made
+    defer: bool, // shifted by <= 1 chunk on the previous frame: rebuild on the next
 }
 
 struct Shape {
@@ -226,7 +227,7 @@ impl Groves {
         gpu.grove_reserve(ROOM)?;
         let mut kept = Vec::new();
         for _m in LASTING..MAPS {
-            kept.push(Kept { lists: empty_lists(), home: (0, 0), frame: 0 });
+            kept.push(Kept { lists: empty_lists(), home: (0, 0), frame: 0, defer: false });
         }
         let timing = match std::env::var("FANG_VK_TIMING") {
             Ok(v) => v == "1",
@@ -459,14 +460,33 @@ impl Groves {
                 let m = pass - 1 - LASTING;
                 std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
                 let k = &mut self.kept[m];
+                let same_home = k.home == home;
+                let near_step = (home.0 - k.home.0).abs() <= 1 && (home.1 - k.home.1).abs() <= 1;
                 // the maps take turns
-                if k.frame != 0 && k.home == home && (self.frame + 2 * m as u64) % REUSE != 0 {
+                if k.frame != 0 && same_home && !k.defer && (self.frame + 2 * m as u64) % REUSE != 0 {
+                    self.send(gpu, time, map);
+                    std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
+                    continue;
+                }
+                // on a single-chunk step, rebuild cascade 2 now and defer cascade 3 by one frame (within DRIFT slack)
+                if m == 1 && k.frame != 0 && !same_home && !k.defer && near_step {
+                    let sx = ((k.home.0 - home.0) as f32) * 10.0;
+                    let sz = ((k.home.1 - home.1) as f32) * 10.0;
+                    for l in self.lists.iter_mut() {
+                        for t in l.trees.iter_mut() {
+                            t.foot[0] += sx;
+                            t.foot[2] += sz;
+                        }
+                    }
+                    k.home = home;
+                    k.defer = true;
                     self.send(gpu, time, map);
                     std::mem::swap(&mut self.lists, &mut self.kept[m].lists);
                     continue;
                 }
                 k.home = home;
                 k.frame = self.frame;
+                k.defer = false;
                 slack = DRIFT;
             }
             self.clear();

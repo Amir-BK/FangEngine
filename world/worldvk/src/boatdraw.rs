@@ -32,44 +32,52 @@ impl BoatDraw {
         BoatDraw { resident: Vec::new(), verts: Vec::new(), lids: Vec::new() }
     }
 
-    // Before begin_frame: the meshes of the boats that came into view go up, the others that left it go.
-    pub fn upload(&mut self, gpu: &mut Gpu, game: &Game) -> Result<(), String> {
-        let boats = match &game.boats {
-            Some(b) => b,
+    // Before begin_frame: the meshes of the boats that came into view go up, the others that were taken or dropped go.
+    pub fn upload(&mut self, gpu: &mut Gpu, game: &mut Game) -> Result<(), String> {
+        let count = match &game.boats {
+            Some(b) => b.group_count(),
             None => return Ok(()), // the switch is off
         };
-        while self.resident.len() < boats.group_count() {
+        while self.resident.len() < count {
             self.resident.push(Resident { mesh: None, far: None, stamp: 0 });
         }
         for i in 0..self.resident.len() {
-            let want = if i < boats.group_count() { boats.group(i, game.ccx, game.ccy, game.world.radius) } else { None };
-            let r = self.resident[i];
-            if let Some(m) = r.mesh {
-                let keep = match &want {
-                    Some(w) => w.2 == r.stamp,
-                    None => false,
+            let mut uploaded = false;
+            {
+                let boats = match &game.boats {
+                    Some(b) => b,
+                    None => return Ok(()),
                 };
-                if !keep {
-                    gpu.release_mesh(m);
-                    self.resident[i].mesh = None;
-                    if let Some(f) = r.far {
-                        gpu.release_mesh(f);
-                        self.resident[i].far = None;
+                let r = self.resident[i];
+                if let Some(m) = r.mesh {
+                    if !boats.group_is_same(i, r.stamp) {
+                        gpu.release_mesh(m);
+                        self.resident[i].mesh = None;
+                        if let Some(f) = r.far {
+                            gpu.release_mesh(f);
+                            self.resident[i].far = None;
+                        }
+                    }
+                }
+                if i < count && self.resident[i].mesh.is_none() {
+                    if let Some(w) = boats.group(i, game.ccx, game.ccy, game.world.radius) {
+                        self.verts.clear();
+                        push_batch(w.3, &mut self.verts);
+                        let mesh = gpu.upload_mesh(&self.verts)?;
+                        let mut far = None;
+                        if let Some(b) = boats.group_far(i) {
+                            self.verts.clear();
+                            push_batch(b, &mut self.verts);
+                            far = Some(gpu.upload_mesh(&self.verts)?);
+                        }
+                        self.resident[i] = Resident { mesh: Some(mesh), far: far, stamp: w.2 };
+                        uploaded = true;
                     }
                 }
             }
-            if let Some(w) = want {
-                if self.resident[i].mesh.is_none() {
-                    self.verts.clear();
-                    push_batch(w.3, &mut self.verts);
-                    let mesh = gpu.upload_mesh(&self.verts)?;
-                    let mut far = None;
-                    if let Some(b) = boats.group_far(i) {
-                        self.verts.clear();
-                        push_batch(b, &mut self.verts);
-                        far = Some(gpu.upload_mesh(&self.verts)?);
-                    }
-                    self.resident[i] = Resident { mesh: Some(mesh), far: far, stamp: w.2 };
+            if uploaded {
+                if let Some(b) = game.boats.as_mut() {
+                    b.drop_group_batches(i);
                 }
             }
         }
