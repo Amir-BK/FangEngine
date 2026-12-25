@@ -21,19 +21,18 @@ use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 18; // of what was said, over the line being typed: all of `help` in survival
+const LINES: usize = 14; // of what was said, over the line being typed: more would cover the middle, which `what` looks at
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 14] = [
+const HELP: [&str; 13] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
-    "tp car         beside the nearest parked car, tp boat: beside the nearest boat at a shore (F gets in)",
+    "tp car         beside the nearest parked car    tp boat: the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
-    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)    tp tower, memorial, port, village, ferry, lodge: an island's",
+    "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows    tp marker NAME: a marker of the map",
     "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
-    "map            the map, open or closed (as M does)",
-    "where          where you are",
+    "map            the map, open or closed (as M does)    where: where you are",
     "time 21:30     the time of day (with the richer look)",
     "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
     "onslaught      the zombie horde begins (as O does)",
@@ -47,18 +46,17 @@ const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambula
 // survival_run() or the editor goes in here too.
 fn commands(game: &Game, look: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}back or X Y   heli  plane  towns  markers  where  map", if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
+    // (an island's own places, which HELP leaves out)
+    let mut own = String::new();
     if let Some(net) = game.world.cache.laid(&game.world.seed) {
-        let mut words: Vec<&str> = Vec::new();
         for n in named(net) {
-            if !words.contains(&n.word) {
-                words.push(n.word);
+            if !own.contains(n.word) {
+                own.push_str(n.word);
+                own.push_str(", ");
             }
         }
-        if !words.is_empty() {
-            out.push(format!("       tp {}", words.join(", ")));
-        }
     }
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}{}back or X Y   heli  plane  towns  markers  where  map", own, if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
     out.push(format!("DRIVE  car {} (and a paint, 0 to 7)", CARS));
     if look {
         out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
@@ -66,13 +64,13 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
         out.push("SKY    time 21:30".to_string());
     }
     if game.survival.is_some() {
-        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5, the items:".to_string());
+        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5:".to_string());
         out.push(item::WORDS.join(" "));
     } else {
         out.push("FIGHT  onslaught".to_string());
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
-    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
+    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]  pack NAME  hat NAME".to_string());
     out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
     out
 }
