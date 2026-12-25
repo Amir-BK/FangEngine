@@ -144,7 +144,7 @@ Not in wave 0: senses (the walkers just know where the player is), searching cup
 
 ## As built: screen
 
-`worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `survhud_icons.rs` (12 x 12 things made in code). Only the richer look draws it; without it the report line stays. No change in fangvk.
+`worldvk/src/survhud.rs` (state, `Layout`, mouse and keys), `survhud_draw.rs` (the pictures), `invpics.rs` (the things and the figure as small pictures). Only the richer look draws it; without it the report line stays. No change in fangvk.
 
 - On the screen: health, food, water and stamina low left (faint while full, red when low), bleeding and sneaking over them (hidden, caution when one searches for you, spotted when one sees you); the weapon and its rounds and reload low right; the hotbar of nine low in the middle, dim when nothing changes; day and hour on top;
   the cross-hair, a mark on a hit, the red edge towards a blow, a dark edge near death; what E would do and the search bar; "It is getting dark", "Night", "Dawn"; the keys for the first ten seconds of a life; the death screen. In the car and plane only health (top left) and the clock.

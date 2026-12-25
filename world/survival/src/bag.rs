@@ -8,8 +8,8 @@ use crate::needs::{Consumed, Needs};
 use gamerules_rs::pack;
 use gamerules_rs::things;
 
-pub use gamerules_rs::pack::{join, part, shape, shift, take, Entry};
-pub use gamerules_rs::things::{grid, slot, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
+pub use gamerules_rs::pack::{add, join, part, shape, shift, spot, take, Entry};
+pub use gamerules_rs::things::{grid, slot, stack, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
 
 // Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
 pub const LYING: u8 = INSIDE + PLACES;
@@ -614,7 +614,7 @@ impl Bag {
     }
 
     // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next.
-    fn bind_first(&mut self, what: ItemId) {
+    pub fn bind_first(&mut self, what: ItemId) {
         let g = group(what);
         if g == 0 {
             return;

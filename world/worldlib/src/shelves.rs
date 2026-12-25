@@ -231,6 +231,7 @@ pub struct Lying {
     pub x: f64,
     pub y: f64,
     pub z: f64,
+    pub at: [u32; 3], // as the server has it, for its own test of who can reach it
     pub stack: Stack,
 }
 
@@ -410,7 +411,7 @@ impl Shelves {
             return; // (this game has no such thing)
         }
         let (x, y, z) = walker::lies_at(at);
-        let l = Lying { id: id, x: x, y: y, z: z, stack: Stack { item: item, count: count } };
+        let l = Lying { id: id, x: x, y: y, z: z, at: at, stack: Stack { item: item, count: count } };
         match had {
             Some(i) => self.lying[i] = l,
             None => self.lying.push(l),

@@ -6,7 +6,7 @@ use fang::color::Color;
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Cell, Verdict, HANDS};
 use survival::item::ItemId;
-use worldlib::invwin::{key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
+use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
 
 use crate::invpics::Pictures;
 use crate::screen::WHITE;
@@ -231,6 +231,9 @@ fn hint(view: &View, win: &Window) -> &'static str {
         return "Arrows move   M put down   R turn   Ctrl half   I close";
     }
     let loot = view.found.is_some() || view.opened.is_some();
+    if view.shared.is_some() {
+        return shared_hint(view, win, loot);
+    }
     match win.mark {
         Spot::Near(id) => {
             let open = view.opened.map_or(false, |o| o.id == id);
@@ -251,6 +254,33 @@ fn hint(view: &View, win: &Window) -> &'static str {
                 "Drag or M move   E use   R turn   X drop   I close"
             }
         }
+    }
+}
+
+// The same in a shared world, where nothing can be eaten, drunk or bound up yet: what is used is taken in hand, clothes are worn.
+fn shared_hint(view: &View, win: &Window, loot: bool) -> &'static str {
+    match win.mark {
+        Spot::Cell(c) => {
+            let wear = view.thing(view.named(c)).map_or(false, |e| bag::is_clothing(e.item) && c.place != bag::slot(e.item));
+            if loot {
+                if wear { "Enter wear   M move   X drop   E take all   I close" } else { "Enter in hand   M move   X drop   E take all   I close" }
+            } else if wear {
+                "Drag or M move   E wear   R turn   X drop   I close"
+            } else {
+                "Drag or M move   E in hand   R turn   X drop   I close"
+            }
+        }
+        Spot::Near(id) => {
+            if view.opened.map_or(false, |o| o.id == id) {
+                "Double click or Enter take   M move   drag to a cell   I close"
+            } else if view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) {
+                "Click or Enter open   double click take   M move   I close"
+            } else {
+                "Click or Enter take   M move   drag to a cell   I close"
+            }
+        }
+        Spot::All => "Enter or E take all   I close",
+        _ => "M move   I close",
     }
 }
 
@@ -281,7 +311,7 @@ fn target(gpu: &mut Gpu, l: &Layout, view: &View, win: &Window, held: &Held, hal
             (r, inside, verdict(view, held, to, n))
         }
         Some(Goes::Key(k)) => (l.keys[k], l.keys[k], key_verdict(view, held)),
-        Some(Goes::Ground) => (Rect::new(l.ground.x, l.ground.y, l.ground.w, l.ground.h), l.views[LEFT as usize], Verdict::Fits),
+        Some(Goes::Ground) => (Rect::new(l.ground.x, l.ground.y, l.ground.w, l.ground.h), l.views[LEFT as usize], drop_verdict(view, held, n)),
         None => return,
     };
     let c = match answer {
@@ -332,12 +362,12 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
         let alpha = if is_held(held, t.spot) { 0.3 } else { 1.0 };
         thing(gpu, l, pics, t.at, t.item, t.count, t.turned, left, alpha);
         if t.holds {
-            // a garment with room: full or empty, and open
+            // a garment with room: full or empty, and open. (A shared world does not say what is in one that is not open.)
             let d = (l.cell / 5).max(4);
             let mark = Rect::new(t.at.x + 3, t.at.y + 3, d, d);
             if t.full {
                 fill(gpu, mark, left, WHITE, 0.9);
-            } else {
+            } else if view.shared.is_none() || t.open {
                 edge(gpu, mark, 1, left, WHITE, 0.9);
             }
         }

@@ -325,7 +325,7 @@ impl Online {
     // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
     pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
         match game.led.as_mut() {
-            Some(led) => self.bag.input(led, input, (game.ch.x, game.ch.y, game.ch.z), width, height),
+            Some(led) => self.bag.input(led, &game.world, &game.ch, input, width, height),
             None => *input,
         }
     }

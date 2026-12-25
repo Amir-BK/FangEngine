@@ -5,12 +5,11 @@
 
 use fang::math::exp2;
 use survival::bag::{self, Bag, Cell, Entry};
-use survival::loot;
 
 use crate::character::{wrap_angle, Character};
 use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
-use crate::shelves::{distance_to, Shelves, Target};
+use crate::shelves::{Shelves, Target};
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
 
@@ -80,7 +79,7 @@ pub struct Led {
     pub target: Option<Target>, // what else E would do: a thing of a house, or a front
     pub wishes: Vec<Wish>, // for the server to do; whoever sends them empties it
     pub shelves: Shelves, // what lies in the houses, as the server says
-    pub bag: Bag, // and what the player wears and carries, as the server says (the keys of `hot` are not used)
+    pub bag: Bag, // and what the player wears and carries, as the server says (the keys of `hot` are the client's: invshared.rs)
     pub told: bool, // it has said so since the line is open
     pub looking: u32, // the garment on the ground that one has asked to look into (0: none),
     pub cargo: Option<Cargo>, // and what the server says is in it
@@ -112,7 +111,10 @@ impl Led {
         self.door = None;
         self.target = None;
         self.shelves.forget_all();
+        // (the keys are one's own, not the server's: they stay)
+        let hot = self.bag.hot;
         self.bag = Bag::empty();
+        self.bag.hot = hot;
         self.told = false;
         self.looking = 0;
         self.cargo = None;
@@ -138,20 +140,6 @@ impl Led {
             self.wishes.push(Wish::Open { id: id });
         }
         self.looking = id;
-    }
-
-    // The nearest thing with room inside that lies within reach of (x, y, z); 0: there is none.
-    pub fn garment_near(&self, x: f64, y: f64, z: f64) -> u32 {
-        let mut near = loot::GROUND_REACH;
-        let mut found = 0;
-        for l in self.shelves.lying.iter() {
-            let d = distance_to(l.x, l.y, x, y);
-            if bag::grid(l.stack.item) != (0, 0) && d <= near && (l.z - z).abs() < loot::GROUND_REACH {
-                near = d;
-                found = l.id;
-            }
-        }
-        found
     }
 
     // How many inputs waited at the server when it last answered.

@@ -22,7 +22,6 @@ use worldlib::survive_sights;
 use crate::screen::{banner, keys, prompt, size, RED, WHITE};
 use crate::invdraw;
 use crate::survhud::{Layout, Rect, SurvHud, FLASH, HIT, HOT, HOTBAR_AWAKE};
-use crate::survhud_icons as icons;
 use crate::invpics::Pictures;
 
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
@@ -599,21 +598,6 @@ pub fn titled(what: ItemId, count: u16) -> String {
     title
 }
 
-// Under the windows: what the marked thing is and does, and the keys. `at`: the frame's width, its u, the words' font pixel and the pad.
-pub fn about(gpu: &mut Gpu, at: (i32, f32, i32, i32), lower: i32, title: &str, what: &str, hint: &str) {
-    let (w, u, text, pad) = at;
-    let line = 11 * text;
-    let widest = gpu.hud_label_width(text, hint).max(gpu.hud_label_width(text, what));
-    let wide = (widest + 2 * pad).min(w);
-    let x = (w - wide) / 2;
-    let y = lower + (8.0 * u) as i32;
-    gpu.hud_panel(x, y, wide, 3 * line + pad, BLACK, 0.68);
-    let y = y + pad * 3 / 4;
-    centred(gpu, w / 2, y, text, title, WHITE, w);
-    centred(gpu, w / 2, y + line, text, what, GREY, w);
-    centred(gpu, w / 2, y + 2 * line, text, hint, GREY, w);
-}
-
 // What a thing does, in a line.
 pub fn does(what: ItemId) -> String {
     let d = item::def(what);
@@ -658,35 +642,9 @@ pub fn does(what: ItemId) -> String {
     parts.join(", ")
 }
 
-fn centred(gpu: &mut Gpu, cx: i32, y: i32, scale: i32, text: &str, c: Color, width: i32) {
-    let mut s = scale;
-    while s > 1 && gpu.hud_label_width(s, text) > width {
-        s -= 1;
-    }
-    let x = cx - gpu.hud_label_width(s, text) / 2;
-    gpu.hud_label(x, y, s, c, 1.0, text);
-}
-
 pub fn word(gpu: &mut Gpu, l: &Layout, cx: i32, y: i32, text: &str, c: Color, alpha: f32) {
     let x = cx - gpu.hud_label_width(l.text, text) / 2;
     gpu.hud_label(x, y, l.text, c, alpha, text);
-}
-
-pub fn outline(gpu: &mut Gpu, r: Rect, t: i32, alpha: f32) {
-    gpu.hud_panel(r.x, r.y, r.w, t, WHITE, alpha);
-    gpu.hud_panel(r.x, r.y + r.h - t, r.w, t, WHITE, alpha);
-    gpu.hud_panel(r.x, r.y + t, t, r.h - 2 * t, WHITE, alpha);
-    gpu.hud_panel(r.x + r.w - t, r.y + t, t, r.h - 2 * t, WHITE, alpha);
-}
-
-// A stack in a box: its picture, and its count in the lower right corner.
-pub fn stack(gpu: &mut Gpu, what: ItemId, count: u16, r: Rect, px: i32, scale: i32, alpha: f32) {
-    icons::draw(gpu, what, r.x + (r.w - icons::ICON * px) / 2, r.y + (r.h - icons::ICON * px) / 2, px, alpha);
-    if count > 1 {
-        let n = count.to_string();
-        let x = r.x + r.w - gpu.hud_label_width(scale, &n) - 2;
-        gpu.hud_label(x, r.y + r.h - 7 * scale - 3, scale, WHITE, alpha, &n);
-    }
 }
 
 // An arrow with its tip at (x, y).

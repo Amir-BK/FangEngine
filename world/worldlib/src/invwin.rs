@@ -1,6 +1,7 @@
 // invwin - survival's inventory window, without its drawing: where everything sits (`Layout`), and what mouse, keys and pad do
 // in it (`Window`). It is told what there is to show by a `View`, and asks for things with a list of survive::Action: it knows no
-// Survival, so that another game (a shared world) can have the same window. worldvk's survhud.rs drives it, invdraw.rs draws it.
+// Survival, so that another game (a shared world) can have the same window. worldvk's survhud.rs drives it, or onlinebag.rs in a shared
+// world (with invshared.rs for what that asks of its server); invdraw.rs draws it.
 //
 // Left the vicinity: the open container or the garment opened where it lies, and what lies on the ground within reach. In the
 // middle the figure with the places on the body around it, the hands below. Right the grids of all that is worn, one under
@@ -17,6 +18,7 @@ use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_L
 use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
 use survival::item::{self, ItemId};
 
+use crate::invshared;
 use crate::people::Outfit;
 use crate::survive::Action;
 use crate::survive_bag::there;
@@ -90,6 +92,12 @@ pub struct View<'a> {
     pub near: Vec<Near<'a>>, // the opened garment among them
     pub outfit: Outfit,      // of the figure
     pub mark: Cell,          // the marked cell when the window opens
+    pub shared: Option<Shared>, // a world shared with others: its server says what may be done (invshared.rs)
+}
+
+#[derive(Clone, Copy)]
+pub struct Shared {
+    pub swims: bool, // nothing can be let fall in deep water
 }
 
 impl<'a> View<'a> {
@@ -578,6 +586,9 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
     if held.from == Spot::Cell(to) && held.turned == held.was {
         return Verdict::Fits;
     }
+    if view.shared.is_some() {
+        return invshared::verdict(view, held, to, n);
+    }
     let mut list: Vec<Entry> = Vec::new();
     for e in view.list.iter() {
         list.push(*e);
@@ -649,6 +660,9 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
 // What letting a held thing go on a key of the hotbar would do: a thing of one's own is bound there; one of the vicinity is taken
 // first, and there may be no room for it.
 pub fn key_verdict(view: &View, held: &Held) -> Verdict {
+    if view.shared.is_some() {
+        return invshared::key_verdict(view, held);
+    }
     let (what, count, cargo) = match held.from {
         Spot::Near(id) => match view.near_of(id) {
             Some(t) => (t.item, t.count, t.cargo),
@@ -683,6 +697,14 @@ pub fn key_verdict(view: &View, held: &Held) -> Verdict {
     } else {
         Verdict::No
     }
+}
+
+// What letting `n` of a held thing of one's own fall would do: it falls, in single player always.
+pub fn drop_verdict(view: &View, held: &Held, n: u16) -> Verdict {
+    if view.shared.is_some() {
+        return invshared::drop_verdict(view, held, n);
+    }
+    Verdict::Fits
 }
 
 // Where a held thing would go if it were let go of now.

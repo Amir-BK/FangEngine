@@ -342,7 +342,7 @@ impl Survival {
                 near.push(Near { id: g.id, item: g.stack.item, count: g.stack.count, cargo: &g.cargo });
             }
         }
-        View { list: &self.bag.list, hot: self.bag.hot, home: self.hand_from, bag_open: self.bag_open, found: found, opened: opened, near: near, outfit: outfit, mark: self.selected }
+        View { list: &self.bag.list, hot: self.bag.hot, home: self.hand_from, bag_open: self.bag_open, found: found, opened: opened, near: near, outfit: outfit, mark: self.selected, shared: None }
     }
 
     // Can a thing on the ground be reached from where the player stands?
