@@ -1,0 +1,110 @@
+//! What becomes as it was: houses are full again, doors are as they were made, and what lies on the ground is gone. One gate is before all three, and
+//! it says when: the time is up since somebody last touched it, and nobody is near. A client that could still have it in view is none the wiser then.
+
+use crate::goods::House;
+use crate::ground::Thing;
+use crate::save::Door;
+
+ghost { from native.List use get_elem?, set };
+
+/// The chunk that somebody is in, each number plus 32768.
+#[derive(Clone, Copy)]
+pub struct Eye {
+    pub area_x: u16,
+    pub area_y: u16,
+}
+
+/// Nothing is reset within so many chunks of an eye, both ways. (specs' `sees` has the same number.)
+pub const NEAR: u32 = 5;
+
+/// Seconds since the last touch: a house is full again, a door as it was made, a thing on the ground gone.
+pub const HOUSES_AFTER: u64 = 2700;
+pub const DOORS_AFTER: u64 = 7200;
+pub const THINGS_AFTER: u64 = 1800;
+
+/// The gate.
+pub fn is_due(eyes: &[Eye], area_x: u16, area_y: u16, touched: u64, after: u64, now: u64) -> bool
+    ensures yes { result ≡ true → specs.Due eyes.now area_x area_y touched after now }
+    ensures no { result ≡ false → specs.Due eyes.now area_x area_y touched after now → ⊥ }
+{
+    if now < touched || now - touched < after {
+        return false;
+    }
+    let (x, y) = (area_x as u32, area_y as u32);
+    for e in eyes {
+        let (ex, ey) = (e.area_x as u32, e.area_y as u32);
+        if x <= ex + NEAR && ex <= x + NEAR && y <= ey + NEAR && ey <= y + NEAR {
+            return false;
+        }
+    }
+    true
+}
+
+/// The door at `i` leaves the book if it is due. Answers how it was.
+pub fn door(doors: &mut Vec<Door>, i: usize, eyes: &[Eye], after: u64, now: u64) -> Option<Door>
+    ensures due {
+        (d : types.save-Door) → result ≡ Some d →
+        (get_elem? doors.old i ≡ Some d) × specs.Due eyes.now d.area_x d.area_y d.touched after now × (doors.new ≡ specs.but doors.old i)
+    }
+    ensures nothing { result ≡ None → doors.new ≡ doors.old }
+    ensures waits {
+        result ≡ None → (d : types.save-Door) → get_elem? doors.old i ≡ Some d → specs.Due eyes.now d.area_x d.area_y d.touched after now → ⊥
+    }
+{
+    if i >= doors.len() {
+        return None;
+    }
+    let d = doors[i];
+    if !is_due(eyes, d.area_x, d.area_y, d.touched, after, now) {
+        return None;
+    }
+    let _ = doors.remove(i);
+    Some(d)
+}
+
+/// The thing at `i` is gone if it is due. Answers how it lay.
+pub fn thing(things: &mut Vec<Thing>, i: usize, eyes: &[Eye], after: u64, now: u64) -> Option<Thing>
+    ensures due {
+        (t : types.ground-Thing) → result ≡ Some t →
+        (get_elem? things.old i ≡ Some t) × specs.Due eyes.now t.area_x t.area_y t.touched after now × (things.new ≡ specs.but things.old i)
+    }
+    ensures nothing { result ≡ None → things.new ≡ things.old }
+    ensures waits {
+        result ≡ None → (t : types.ground-Thing) → get_elem? things.old i ≡ Some t → specs.Due eyes.now t.area_x t.area_y t.touched after now → ⊥
+    }
+{
+    if i >= things.len() {
+        return None;
+    }
+    let t = things[i];
+    if !is_due(eyes, t.area_x, t.area_y, t.touched, after, now) {
+        return None;
+    }
+    let _ = things.remove(i);
+    Some(t)
+}
+
+/// The house at `i` is full again if it is due and something was taken or left open in it: no marks, and another round, so that other things are in it.
+pub fn house(houses: &mut Vec<House>, i: usize, eyes: &[Eye], after: u64, now: u64) -> bool
+    ensures due {
+        result ≡ true →
+        (h : types.goods-House) × (get_elem? houses.old i ≡ Some h) × specs.Due eyes.now h.area_x h.area_y h.touched after now
+            × (0 < length h.marks) × (houses.new ≡ set houses.old i (specs.refilled h))
+    }
+    ensures nothing { result ≡ false → houses.new ≡ houses.old }
+    ensures waits {
+        result ≡ false → (h : types.goods-House) → get_elem? houses.old i ≡ Some h →
+        specs.Due eyes.now h.area_x h.area_y h.touched after now → length h.marks ≡ 0
+    }
+{
+    if i >= houses.len() {
+        return false;
+    }
+    let h = &houses[i];
+    if h.marks.len() == 0 || !is_due(eyes, h.area_x, h.area_y, h.touched, after, now) {
+        return false;
+    }
+    let full = House { lot_x: h.lot_x, lot_y: h.lot_y, area_x: h.area_x, area_y: h.area_y, round: h.round.wrapping_add(1), touched: h.touched, marks: Vec::new() };
+    houses[i] = full;
+    true
+}

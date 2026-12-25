@@ -2,6 +2,7 @@
 //! was given; this sees that the program which runs does it, and through a file on the disk.
 
 use areas::goods::House;
+use areas::ground::Thing;
 use areas::save::{self, Bagged, Door, Folk, Kept, Save};
 use std::fs;
 use wire::tell::{Mark, Own, Pocket};
@@ -126,7 +127,13 @@ impl Dice {
         House { lot_x, lot_y, area_x, area_y, round, touched, marks }
     }
 
-    /// The same with up to 20 bags and 30 houses.
+    fn thing(&mut self) -> Thing {
+        let (id, item, count, area_x, area_y) = (self.u32(), self.u8(), self.u16(), self.u16(), self.u16());
+        let (x, y, z, touched) = (self.u32(), self.u32(), self.u32(), self.next());
+        Thing { id, item, count, area_x, area_y, x, y, z, touched }
+    }
+
+    /// The same with up to 20 bags, 30 houses and 40 things on the ground.
     fn kept(&mut self) -> Kept
         ensures { specs.kept_short result }
     {
@@ -143,7 +150,13 @@ impl Dice {
             let h = self.house();
             houses.push(h);
         }
-        Kept { save, secret, rules, bags, houses }
+        let lie = self.below(41) as usize;
+        let mut things: Vec<Thing> = Vec::new();
+        'things: while things.len() < lie {
+            let t = self.thing();
+            things.push(t);
+        }
+        Kept { save, secret, rules, bags, houses, things }
     }
 }
 
@@ -214,7 +227,29 @@ fn same_marks(a: &[Mark], b: &[Mark]) -> bool {
     true
 }
 
-fn same_all(a: &Kept, b: &Kept) -> bool {
+fn same_things(a: &[Thing], b: &[Thing]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        let (s, t) = (&a[i], &b[i]);
+        if s.id != t.id || s.item != t.item || s.count != t.count || s.area_x != t.area_x || s.area_y != t.area_y {
+            return false;
+        }
+        if s.x != t.x || s.y != t.y || s.z != t.z || s.touched != t.touched {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// All that a file of format 2 holds: everything but the things on the ground.
+fn same_second(a: &Kept, b: &Kept) -> bool {
     if !same(&a.save, &b.save) || a.secret != b.secret || a.rules != b.rules || a.bags.len() != b.bags.len() || a.houses.len() != b.houses.len() {
         return false;
     }
@@ -242,7 +277,11 @@ fn same_all(a: &Kept, b: &Kept) -> bool {
     true
 }
 
-/// A save of the format before, without bags and houses, in FILE: for a server that has to read it.
+fn same_all(a: &Kept, b: &Kept) -> bool {
+    same_second(a, b) && same_things(&a.things, &b.things)
+}
+
+/// A save of the first format, without bags and houses, in FILE: for a server that has to read it.
 #[unconfined]
 pub fn first(file: &String) -> bool {
     let mut d = Dice { x: 0x9e3779b97f4a7c15 };
@@ -252,7 +291,24 @@ pub fn first(file: &String) -> bool {
     }
     match fs::read(file) {
         Ok(bytes) => match save::read_all(&bytes) {
-            Some(k) => same(&s, &k.save) && k.secret.len() == 0 && k.rules == 0 && k.bags.len() == 0 && k.houses.len() == 0,
+            Some(k) => same(&s, &k.save) && k.secret.len() == 0 && k.rules == 0 && k.bags.len() == 0 && k.houses.len() == 0 && k.things.len() == 0,
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// A save of format 2, without things on the ground, in FILE: the same for the format before.
+#[unconfined]
+pub fn second(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.kept();
+    if fs::write(file, save::write_second(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(k) => same_second(&s, &k) && k.things.len() == 0,
             None => false,
         },
         Err(_) => false,

@@ -35,6 +35,10 @@ pub enum Ask {
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
     /// Moves a stack from a pocket to another.
     Move { from: u8, to: u8 },
+    /// Puts all of a pocket down on the ground.
+    Drop { from: u8 },
+    /// Picks up a thing that lies on the ground, as much of it as there is room for.
+    Pick { id: u32 },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8>
@@ -94,6 +98,14 @@ pub fn write(ask: &Ask) -> Vec<u8>
             out.push(9);
             out.push(*from);
             out.push(*to);
+        }
+        Ask::Drop { from } => {
+            out.push(10);
+            out.push(*from);
+        }
+        Ask::Pick { id } => {
+            out.push(11);
+            put_u32(&mut out, *id);
         }
     }
     out
@@ -221,6 +233,8 @@ pub fn read(bytes: &[u8]) -> Option<Ask>
         7 => return house(r),
         8 => return take(r),
         9 => return shift(r),
+        10 => return Some(Ask::Drop { from: r.last_u8()? }),
+        11 => return Some(Ask::Pick { id: r.last_u32()? }),
         _ => return None,
     }
 }

@@ -4,8 +4,8 @@ Several players on the same island, on a server that owns the truth: who stands 
 cupboard. It keeps running, and what players did to the world is still there tomorrow. The server and its simulation are **plain Rattle**
 (`.rt`, proved), run on Linux in a container, and are reached by the browser build and the Windows exe.
 
-**State: slices 1a, 1b, 2, 3a and 3b are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
-them and the players when it is started again. What lies in the houses can be taken into a bag, once; nothing can be done with it yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
+**State: slices 1a, 1b, 2 and 3 are built.** Players walk about on one island together, from a browser and from Windows, on a proved server that walks every figure itself. They open and shut doors, and the server remembers
+them and the players when it is started again. What lies in the houses can be taken into a bag, once, and dropped for others; and where nobody has been for a while all is as it was. Nothing else can be done with things yet, and there are no zombies. Slice 2 is on staging since 24 December 2026. A spike (`probes/server/`) came first.
 
 **Added after the owner had played it with a second player** (24 December 2026, protocol 3): everybody is seen in the clothes that they chose themselves; the launcher lists servers and takes a server's password; the
 server's owner has a [console](../../world/worldserver/README.md#the-console); and a server on one's own machine appears in the list by itself. Protocol 4 (slice 3a) came the same day, before 3 was on staging, and so did 5 (slice 3b).
@@ -279,7 +279,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 2 (done) | **Walk together.** `worldserver`, players, prediction, others drawn as figures, browser and Windows ways in, the key, arrival | two browsers walk through one house; a cheating client gets nowhere. First version for staging |
 | 3a (done) | **A world that remembers.** `areas`, saving, `SIGTERM`, `--check`; players keep their place, doors work and stay as they were left | stop it, start it: the same world. Killed while saving, a hundred times: always a whole one |
 | 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
-| 3c | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
+| 3c (done) | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
@@ -327,6 +327,30 @@ Written on 24 December 2026, before any of it. The aim is small: E opens a cupbo
 - **One set of rules for what E would do.** `survive_loot.rs` has it inside `Survival`. What asks only for the houses (keeping, fronts, the search for the target, drawing) moves into `shelves.rs` with the `Seeker` of doors, and both games use it. Single player
   must not change by a bit: `check-survival`, the tapes and `check-frames` say so.
 - **Bags of the window.** I opens the pockets (the window of single player, without what one cannot do yet), and what E would take is said as there.
+
+### Slice 3c: on the ground, and again
+
+Written on 25 December 2026, before any of it. X in the bag's window drops a stack, everybody sees it lie there, E picks it up; and houses, doors and dropped things become as they were when nobody has been near for long enough. Of the table under
+"Resets" the rows of zombies, cars, buildings, barricades and bodies wait for their slices. Protocol 6, save format 3. The world's stamp and `rules` stay as they are, or the doors and houses of staging would be lost.
+
+- **The rule for a reset: it touches only what no client can still hold.** A client lets go of a house 2 chunks from it, and a reset keeps 5 chunks from everybody, so a house needs no news: whoever comes back asks again and is told another seed.
+  A door is different: a client holds what it was told of a door until its next Welcome. So all who are on are told of a door that is as it was made again, wherever they are, and then the server forgets its record. The book of doors shrinks that way.
+- **One gate for all three** (`areas`, `resets.rt`): `is_due` is true exactly if `touched + after <= now` and no eye is within 5 chunks both ways. Eyes are the chunks of all figures on the island, also of those that only stand on. The times are arguments, their values constants beside it.
+- **A house that is full again** keeps its record: no marks, `round` one more. One without marks is not filled again. What was only left open is shut by it, too.
+- **Little at a time.** Each step looks at 64 records of each kind, from where the last one stopped, and changes 8 of each at most. After a night without the server everything is due at once.
+- **A thing on the ground** is a record: id, item, count, place (256ths of a unit from the corner, as other figures), chunk, when. It lies beside the feet, each a little way round from the one before, where a figure could stand and with nothing between; else at the feet.
+  Not while swimming: then nothing happens. At most 4096 in all and 64 in a chunk; what does not go there stays in the bag. The next id is one more than the highest in the save.
+- **What a client has is what lies within 8 chunks of the middle that its news go by** (`Guest::knows`, which moves on after 4), no more and no less: when the middle moves it is told of what is new in there, and that what is out of it is gone. So it needs no rule of its own and
+  keeps no ghosts.
+- **The messages.** `Ask::Drop { from }` (10) and `Ask::Pick { id }` (11) are wishes like Take. `Tell::Lies { id, item, count, x, y, z }` (13) says how a thing lies from now on; with a count of 0 it is gone.
+- **Proved in `areas`** (`ground.rt`): with `put` and `pick`, what is in the bag and on the ground together is of every item as much as before; if they say that nothing was done, nothing was. `resets.rt`: nothing changes near an eye or before its time; what goes is that one record.
+- **The save** is format 3: the body of format 2, then the things on the ground. Files of formats 2 and 1 are still read (staging has one of format 2).
+- **`--sooner N`** makes everything come back N times sooner, for the checks and for trying it out.
+- **How it is checked** (`check-together.sh`): two reach for one thing at the same moment and one has it; 24 stacks go down and up again and the bags hold what they held; the thing lies there after a restart. On a server 540 times sooner one player stands in a house for longer than all three times
+  and nothing comes back. Another, on the same line all the while, goes 12 chunks off and knows neither the thing nor the house any more, hears of the thing again on its way back, and of the doors and the thing when the first has gone; in the house it then finds another seed and no marks, as one who joins does.
+  `check-online.mjs` has two real browsers drop and pick up by keys.
+- **From a ladder** a thing falls to the foot, as in the game for one, and a swimmer lets go of nothing: `check-step.sh` looks at both at every step of its tours.
+- **Not tried:** the limits of 64 in a chunk and 4096 in all (proved of `put`, but no client has run into them).
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

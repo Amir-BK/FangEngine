@@ -38,4 +38,5 @@ abbrev pub saves-impl-Dice-kept {𝓁} : saves-impl-Dice-kept-given {𝓁, _}
 saves-impl-Dice-kept = record {
   bags = λ now. (length now.bags ≤ now.have) × all_of bagged_short now.bags;
   houses = λ now. (length now.houses ≤ now.touched) × all_of house_short now.houses;
+  things = λ now. length now.things ≤ now.lie;
 }

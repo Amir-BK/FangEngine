@@ -1,0 +1,115 @@
+//! What lies on the ground: a record for everything that somebody has let go of. With what is in the bags it always adds up: a stack goes
+//! from a pocket to the ground and from there into a bag, and is never in both or in neither.
+
+use crate::bag::add;
+use wire::tell::Pocket;
+
+ghost { from native.List use get_elem?, set };
+
+/// One thing, or a stack of them.
+#[derive(Clone, Copy)]
+pub struct Thing {
+    /// Names it: no two that lie there have the same.
+    pub id: u32,
+    pub item: u8,
+    pub count: u16,
+    /// The chunk it lies in, each number plus 32768.
+    pub area_x: u16,
+    pub area_y: u16,
+    /// Where, as wire's Lies has it.
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    /// When it was dropped or last picked from, in seconds since 1970.
+    pub touched: u64,
+}
+
+/// The most that may lie on the ground, in all and in one chunk.
+pub const THINGS_MOST: usize = 4096;
+pub const CROWD_MOST: usize = 64;
+
+/// Where the first thing of that id is.
+pub fn find(things: &[Thing], id: u32) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → (i < length things.now) × specs.FirstThing things.now i id }
+    ensures miss { result ≡ None → specs.NoThing things.now id }
+{
+    let mut i = 0;
+    while i < things.len() {
+        if things[i].id == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// How many lie in a chunk.
+pub fn crowd(things: &[Thing], area_x: u16, area_y: u16) -> usize
+    ensures { result ≡ specs.crowd area_x area_y things.now }
+{
+    let mut n = 0;
+    for t in things {
+        if t.area_x == area_x && t.area_y == area_y {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// All of a pocket goes to the ground as the thing `at`, whose item and count are the pocket's. False, and nothing changed: the pocket is empty,
+/// there is no more room on the ground, or something of that id lies there.
+pub fn put(bag: &mut Vec<Pocket>, things: &mut Vec<Thing>, from: u8, at: Thing) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures placed {
+        result ≡ true →
+        (t : types.ground-Thing) × (things.new ≡ things.old ++ [ t ]) × (t.id ≡ at.id) × (0 < t.count) × specs.NoThing things.old at.id
+    }
+    ensures room { length things.old ≤ 4096 → length things.new ≤ 4096 }
+    ensures crowd { (x y : ℕ) → specs.crowd x y things.old ≤ 64 → specs.crowd x y things.new ≤ 64 }
+    ensures long { length bag.new ≡ length bag.old }
+{
+    let i = from as usize;
+    if i >= bag.len() {
+        return false;
+    }
+    let p = bag[i];
+    if p.count == 0 || things.len() >= THINGS_MOST || crowd(things, at.area_x, at.area_y) >= CROWD_MOST || find(things, at.id).is_some() {
+        return false;
+    }
+    let t = Thing { id: at.id, item: p.item, count: p.count, area_x: at.area_x, area_y: at.area_y, x: at.x, y: at.y, z: at.z, touched: at.touched };
+    bag[i] = Pocket { item: 0, count: 0 };
+    things.push(t);
+    true
+}
+
+/// As much of a thing as fits goes into the bag. Answers how it lies from now on, with a count of 0 if it is gone; None, and nothing changed: there is no
+/// such thing, or no room for any of it.
+pub fn pick(bag: &mut Vec<Pocket>, things: &mut Vec<Thing>, id: u32, stack: u16, now: u64) -> Option<Thing>
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ None → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures picked {
+        (t : types.ground-Thing) → result ≡ Some t →
+        (i : ℕ) × (was : types.ground-Thing) × specs.FirstThing things.old i id × (get_elem? things.old i ≡ Some was) × (t.id ≡ id)
+            × (t.item ≡ was.item) × (t.count < was.count)
+            × ((t.count ≡ 0 → things.new ≡ specs.but things.old i) × (0 < t.count → things.new ≡ set things.old i t))
+    }
+    ensures long { length bag.new ≡ length bag.old }
+{
+    let i = match find(things, id) {
+        Some(i) => i,
+        None => return None,
+    };
+    let t = things[i];
+    let got = add(bag, t.item, t.count, stack);
+    if got == 0 {
+        return None;
+    }
+    let left = Thing { id: t.id, item: t.item, count: t.count - got, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
+    if left.count == 0 {
+        let _ = things.remove(i);
+    } else {
+        things[i] = left;
+    }
+    Some(left)
+}
