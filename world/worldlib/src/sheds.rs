@@ -99,7 +99,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     } else if kind == BENCH {
         piece(seed, floor, room, TABLE, 46.0, 176.0, [62.0, 34.0, 25.0], 1, out);
         piece(seed, floor, room, CHAIR, 80.0, 164.0, [15.0, 15.0, 30.0], 1, out);
-        piece(seed, floor, room, COUNTER, 92.0, OUTER_T + 14.0, [80.0, 26.0, 27.0], 0, out);
+        piece(seed, floor, room, COUNTER, 94.0, OUTER_T + 14.0, [80.0, 26.0, 27.0], 0, out); // (its end not in line with the end of the sill over it)
         piece(seed, floor, room, WARDROBE, 134.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
     } else {
         piece(seed, floor, room, TABLE, w - OUTER_T - 17.0, 150.0, [72.0, 30.0, 25.0], 3, out);

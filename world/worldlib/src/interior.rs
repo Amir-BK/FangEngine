@@ -474,7 +474,8 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
     cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
     cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
     cut_box(b, fr, c, c.lo - 5.0, c.hi + 5.0, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
-    cut_box(b, fr, c, c.lo - 8.0, c.hi + 8.0, v_out + out * 9.0, v_in - out * 3.0, c.z0 - 3.0, c.z0 + 0.6, trim);
+    // (inside 3.3 deep: counters, rails and other things along the wall have faces 3 from it)
+    cut_box(b, fr, c, c.lo - 8.0, c.hi + 8.0, v_out + out * 9.0, v_in - out * 3.3, c.z0 - 3.0, c.z0 + 0.6, trim);
     // the bars across the opening: the closed window's one for every 42 units
     let panes = (((c.hi - c.lo) / 42.0 + 0.5) as i32).max(2);
     for p in 1..panes {
