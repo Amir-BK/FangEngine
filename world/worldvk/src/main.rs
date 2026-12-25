@@ -79,6 +79,7 @@ mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod ridges; // the far ground's fine heights on the mountains
+mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -2485,6 +2486,7 @@ fn open_session(
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
+    let mut perf = perf::PerfLog::open(reports.as_ref().map(|r| r.session()), &settings.line(), &mut gpu);
     let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line()) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
@@ -3002,6 +3004,9 @@ fn open_session(
         log.add(&cost);
         if let Some(r) = reports.as_mut() {
             r.frame(&cost);
+        }
+        if let Some(p) = perf.as_mut() {
+            p.frame(&cost, &gpu, &game, scene.day.hour());
         }
         hud_count += 1;
         hud_sum_ms += ms;

@@ -60,6 +60,10 @@ impl Reports {
         }
     }
 
+    pub fn session(&self) -> &str {
+        &self.session.name
+    }
+
     pub fn tape(&self) -> String {
         self.session.tape()
     }
