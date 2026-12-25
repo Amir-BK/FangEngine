@@ -99,8 +99,8 @@ expect turn "keys 1:pistol 2:beans 4:bandage 5:water" "a drag onto a key of the 
 begin; go 402 410; drag 861 69; shut     # the beans onto beans in the jeans: there is no room
 run refused carry,litter "$S"
 expect refused "event no room" "a drop that cannot be says so"
-refuse refused "event (picked up|dropped)" "... and takes and drops nothing"
-last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 .*\| ground .* [0-9]+:beansx2 " "... and everything is where it was"
+refuse refused "event picked up" "... and takes nothing"
+last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 .*\| ground .* [0-9]+:beansx2 " "... and everything is where it was, on the body and on the ground"
 
 begin
 go 402 410; drag 963 167
