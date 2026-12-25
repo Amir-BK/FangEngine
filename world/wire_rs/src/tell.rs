@@ -140,6 +140,9 @@ pub enum Tell {
     /// How a record is now: what it is and which of the seed's it was (as Ask's Board has them), how it is (gone, stands, lies, rolls), where
     /// and which way (the bits of f64), what it looks like, and who sits in each place (0: nobody).
     Stands { id: u32, kind: u8, area_x: u16, area_y: u16, n: u16, how: u8, x: u64, y: u64, angle: u64, style: u8, look: u8, paint: u8, seats: Vec<u16> },
+    /// Something near one that is heard once, at a place as Other has it: 1 a bicycle's bell, 2 somebody comes off a bicycle, 3 a car hits
+    /// something. `loud`: how fast it was, in metres a second.
+    Heard { what: u8, loud: u8, x: u32, y: u32, z: u32 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -413,6 +416,14 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(*paint);
             out.push(seats.len() as u8);
             put_seats(&mut out, seats);
+        }
+        Tell::Heard { what, loud, x, y, z } => {
+            out.push(21);
+            out.push(*what);
+            out.push(*loud);
+            put_u32(&mut out, *x);
+            put_u32(&mut out, *y);
+            put_u32(&mut out, *z);
         }
     }
     out
@@ -706,6 +717,18 @@ fn stands(mut r: Rest) -> Option<Tell> {
     Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats: them })
 }
 
+fn heard(mut r: Rest) -> Option<Tell> {
+    let what = r.u8()?;
+    let loud = r.u8()?;
+    let x = r.u32()?;
+    let y = r.u32()?;
+    let z = r.u32()?;
+    if !r.done() {
+        return None;
+    }
+    Some(Tell::Heard { what, loud, x, y, z })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -730,6 +753,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         18 => return ride(r),
         19 => return rolling(r),
         20 => return stands(r),
+        21 => return heard(r),
         _ => return None,
     }
 }

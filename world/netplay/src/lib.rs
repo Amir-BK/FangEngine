@@ -31,6 +31,19 @@ pub struct Player {
     pub looks: Vec<u8>, // what it wears: people.rs's Outfit::to_bytes
 }
 
+// Something that is heard once (Tell::Heard): a bell, somebody who comes off a bicycle, a car that hits something.
+pub const BELL: u8 = 1;
+pub const FALL: u8 = 2;
+pub const CRASH: u8 = 3;
+const HEARD_MOST: usize = 16; // that wait to be taken
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Heard {
+    pub what: u8,
+    pub loud: u8, // metres a second
+    pub at: [f64; 3],
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Stage {
     Away,         // no line, or nothing said yet
@@ -52,6 +65,7 @@ pub struct Session {
     pub reports: u32,
     pub doors: u32, // news of doors
     pub caught: u32, // times that a zombie has caught the player
+    pub heard: Vec<Heard>, // what is heard once, for the sounds to take
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -80,7 +94,7 @@ pub fn moved(why: u8) -> &'static str {
 impl Session {
     // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, heard: Vec::new(), stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -178,13 +192,28 @@ impl Session {
                 self.notices.push(moved(why).to_string());
             }
             // How a record of a car or bicycle is now: what is solid here is as the server has it.
-            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, .. } => {
+            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats } => {
                 let home = fleet::Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
-                world.fleet_put(id, &fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint });
+                let stand = fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint };
+                // (one that the world does not take is no vehicle)
+                if world.fleet_put(id, &stand) {
+                    led.convoy.stands(id, &stand, &seats);
+                }
                 led.rewalk(world, body);
             }
-            // (getting in, driving and seeing others drive are not here yet)
-            Tell::Seated { .. } | Tell::Ride { .. } | Tell::Rolls { .. } => {}
+            Tell::Rolls { step, list } => {
+                for r in list.iter() {
+                    led.convoy.rolls(step, r.id, &fleet::Rolled { x: r.x, y: r.y, z: r.z, yaw: r.angle, pitch: r.pitch, roll: r.roll, wheel: r.steer, speed: r.speed });
+                }
+            }
+            Tell::Seated { id, place, .. } => led.convoy.seated(id, place),
+            // (driving is not here yet)
+            Tell::Ride { .. } => {}
+            Tell::Heard { what, loud, x, y, z } => {
+                if self.heard.len() < HEARD_MOST {
+                    self.heard.push(Heard { what: what, loud: loud, at: Seen { x: x, y: y, z: z, yaw: 0, speed: 0, aside: 0, state: 0 }.place() });
+                }
+            }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -213,6 +242,7 @@ impl Session {
         if let Some(at) = self.company.now() {
             self.throng.advance(at);
         }
+        led.convoy.advance(self.company.now());
         for (seq, press) in led.out.drain(..) {
             self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch, turn: 0 }));
         }

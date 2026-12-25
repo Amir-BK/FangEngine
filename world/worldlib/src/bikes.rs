@@ -25,6 +25,7 @@ use crate::bikemodel::{bike_mesh, bone_rest, KINDS, PAINTS};
 use crate::cardrive::{self, hits_box, CarState};
 use crate::cars::{Cars, CAR_RADIUS};
 use crate::character::{eased_back, Pedals, BODY_RADIUS};
+use crate::convoy::Convoy;
 use crate::fingerprint::Mix;
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
@@ -71,6 +72,7 @@ const AROUND: f64 = 120.0; // obstacles are looked for this far round
 
 pub(crate) const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
 pub(crate) const LYING: f64 = 1.42; // radians over, of one that was fallen off
+pub(crate) const ON_ITS_STAND: f32 = -0.14; // ... and of one that was left standing
 pub const DOWN: f32 = 0.8; // seconds before the rider who came off is on their feet
 pub const BELL_AGAIN: f32 = 0.4; // seconds: the bell rings no oftener
 pub const HEIGHT: f64 = 1.05 * U; // the obstacle of one that stands,
@@ -623,7 +625,20 @@ pub struct BikeView {
     pub model: Mat4,
 }
 
+// The bicycle one rides in a shared world, between its last two steps (led.rs): `part` of the way from `was` to `now`.
+#[derive(Clone, Copy)]
+pub struct Saddle {
+    pub id: u32,
+    pub was: BikeState,
+    pub now: BikeState,
+    pub part: f64,
+    pub kind: u8,
+    pub paint: u8,
+}
+
 pub struct Bikes {
+    pub shared: bool, // the server has them: what stands where is fleet.rs's, what rolls convoy.rs's, and nothing here moves one
+    under: u32,       // the record of the one that is shown as one's own there
     meshes: Vec<SkinMesh>, // every kind in every paint, near and far
     groups: Vec<Group>,
     taken: Vec<Taken>,
@@ -789,7 +804,7 @@ impl Bikes {
         for _i in 0..(RING * RING) {
             groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
         }
-        Bikes { meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, near: Vec::new() }
+        Bikes { shared: false, under: 0, meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, near: Vec::new() }
     }
 
     // For Game::fingerprint.
@@ -902,6 +917,9 @@ impl Bikes {
     // Puts group i's bicycles into its chunk's obstacle list where they are not there (a chunk built again has lost them). The cars of
     // cars.rs stay the last of the list.
     fn sync(&mut self, i: usize, world: &mut World) {
+        if self.shared {
+            return;
+        }
         let g = &mut self.groups[i];
         if !g.live || (!g.dirty && g.bikes.len() == 0) {
             return;
@@ -1050,7 +1068,7 @@ impl Bikes {
     pub fn leave_at(&mut self, world: &mut World, x: f64, y: f64, angle: f64, lies: bool, kind: u8, paint: u8) {
         self.retag(world);
         self.next_left = self.next_left.wrapping_add(1);
-        let lean = if !lies { -0.14 } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
+        let lean = if !lies { ON_ITS_STAND } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
         self.falls_left = false;
         self.left.push(LeftBike { tag: self.tag, id: self.next_left, x: x, y: y, angle: angle, lean: lean, kind: kind, paint: paint });
         if let Some(i) = self.group_at(chunk_of(x), chunk_of(y)) {
@@ -1107,6 +1125,32 @@ impl Bikes {
         }
         self.ridden = Some(r);
     }
+
+    // A frame in a shared world: the bicycle one rides is there, or (None) one rides none. It moves nothing, and the camera follows.
+    // `eye`: the camera as it is and its heading, which the chase camera eases from when one has got on.
+    pub fn show(&mut self, world: &World, on: Option<&Saddle>, eye: (f64, f64, f64, f32), input: &Input, mouse_sens: f32) {
+        let s = match on {
+            Some(s) if (s.kind as usize) < KINDS && (s.paint as usize) < PAINTS => s,
+            _ => {
+                self.ridden = None;
+                self.under = 0;
+                return;
+            }
+        };
+        if self.ridden.is_none() || self.under != s.id {
+            self.put_ridden(world, s.now.x, s.now.y, s.now.angle, s.kind, s.paint);
+            self.under = s.id;
+            self.off = [eye.0 - s.now.x, eye.1 - s.now.y, eye.2 - (s.now.z + CAM_UP)];
+            self.follow_yaw = eye.3;
+            self.cam_yaw = eye.3;
+        }
+        self.ridden = Some(Ridden { state: s.now, before: s.was, kind: s.kind, paint: s.paint });
+        self.since = s.part * DT;
+        self.chase(input, mouse_sens);
+    }
+
+    // Once a frame in a shared world, after `stream`: the others' bicycles that roll.
+    pub fn others(&mut self, _world: &World, _convoy: &Convoy, _dt: f32) {}
 
     // Once a frame, dt seconds after the last: the bell rings on a press of its button, from the saddle, when nothing else has the
     // buttons (`free`). Not part of the step: nothing of the ride goes by it.

@@ -12,11 +12,14 @@
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::terrain::Ctx;
 
+use crate::bikemodel;
 use crate::bikes::{self, BikeState, Placed};
+use crate::carbody;
 use crate::cardrive::{self, car_obstacle, world_point, CarState};
-use crate::carmodel::{roof_top, ALL_STYLES, SPORTS, WHEEL_X, WHEEL_Y};
+use crate::carmodel::{self, roof_top, ALL_STYLES, SPORTS, WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::character::BODY_RADIUS;
+use crate::fingerprint::Mix;
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked, MAX_PER_CHUNK, STATION_N};
 use crate::ride::{self, BikeRide, Car, CarRide};
@@ -76,18 +79,28 @@ pub struct Stand {
 // A vehicle of the seed's as its chunk has it.
 #[derive(Clone, Copy)]
 pub(crate) struct Own {
-    home: Home,
+    stand: Stand,
+    lean: f32,
     obs: Obstacle,
+}
+
+// A vehicle that stands or lies in a chunk, for who draws it or wants to get in: `id` 0 is the seed's own, which no record names yet.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Standing {
+    pub id: u32,
+    pub stand: Stand,
+    pub lean: f32, // a bicycle's: against a wall, on its stand, or over
 }
 
 pub struct Fleet {
     pub(crate) on: bool,
     list: Vec<(u32, Stand)>, // the records, by id
+    version: u32, // goes up with every change of them
 }
 
 impl Fleet {
     pub(crate) fn new() -> Fleet {
-        Fleet { on: false, list: Vec::new() }
+        Fleet { on: false, list: Vec::new(), version: 0 }
     }
 
     fn hides(&self, home: &Home) -> bool {
@@ -112,6 +125,15 @@ impl Stand {
     fn sound(&self) -> bool {
         let (x, y, angle) = self.at();
         x.abs() < 4000000.0 && y.abs() < 4000000.0 && angle.is_finite()
+    }
+
+    // Is there a mesh that looks so?
+    fn is_drawn(&self) -> bool {
+        let (style, look, paint) = (self.style as usize, self.look as usize, self.paint as usize);
+        if self.home.kind == CAR {
+            return style < ALL_STYLES && look < carbody::LOOKS && paint < carmodel::PAINTS;
+        }
+        style < bikemodel::KINDS && paint < bikemodel::PAINTS
     }
 
     // Is it in a chunk's list, and which?
@@ -145,6 +167,14 @@ fn box_of(world: &World, kind: u8, x: f64, y: f64, angle: f64, style: u8, lies: 
     car_obstacle(&state, z, roof_top(style))
 }
 
+fn parked_at(home: &Home, p: &Parked) -> Stand {
+    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.style, look: p.look, paint: p.paint }
+}
+
+fn placed_at(home: &Home, p: &Placed) -> Stand {
+    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.kind, look: 0, paint: p.paint }
+}
+
 // The seed's vehicles of a chunk that has its ring: the parked cars, then the bicycles, each by its number (parked_cars makes the kerb's,
 // the car park's, the police's and the ferry's in this order, so they come by their numbers).
 fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
@@ -159,7 +189,7 @@ fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
         let p = parked[k];
         if let Some(n) = car_number(p.n) {
             let obs = box_of(world, CAR, p.x, p.y, p.angle, p.style, false);
-            out.push(Own { home: Home { kind: CAR, cx: cx, cy: cy, n: n }, obs: obs });
+            out.push(Own { stand: parked_at(&Home { kind: CAR, cx: cx, cy: cy, n: n }, &p), lean: 0.0, obs: obs });
         }
     }
     let mut stood: Vec<Placed> = Vec::new();
@@ -167,7 +197,7 @@ fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
     for k in 0..stood.len() {
         let p = stood[k];
         let obs = box_of(world, BIKE, p.x, p.y, p.angle, p.kind, false);
-        out.push(Own { home: Home { kind: BIKE, cx: cx, cy: cy, n: p.n as u16 }, obs: obs });
+        out.push(Own { stand: placed_at(&Home { kind: BIKE, cx: cx, cy: cy, n: p.n as u16 }, &p), lean: p.lean, obs: obs });
     }
     out
 }
@@ -185,10 +215,10 @@ impl World {
     }
 
     // How the record `id` is from now on. GONE: there is none, and the seed's stands there again. Other numbers than one can stand at, or a
-    // kind, a `how` or a car's style that there is none of, are not taken.
-    pub fn fleet_put(&mut self, id: u32, s: &Stand) {
-        if s.how > ROLLS || (s.how != GONE && (s.home.kind > BIKE || !s.sound() || (s.home.kind == CAR && s.style as usize >= ALL_STYLES))) {
-            return;
+    // kind, a `how` or looks that there are none of, are not taken (false): whoever draws it asks no more.
+    pub fn fleet_put(&mut self, id: u32, s: &Stand) -> bool {
+        if s.how > ROLLS || (s.how != GONE && (s.home.kind > BIKE || !s.sound() || !s.is_drawn())) {
+            return false;
         }
         let mut at = 0;
         while at < self.fleet.list.len() && self.fleet.list[at].0 < id {
@@ -215,13 +245,14 @@ impl World {
             }
             None => {
                 if s.how == GONE {
-                    return;
+                    return true;
                 }
                 self.fleet.list.insert(at, (id, *s));
             }
         }
+        self.fleet.version = self.fleet.version.wrapping_add(1);
         if !self.fleet.on {
-            return;
+            return true;
         }
         // (at once, as a door is; where the ring is not there now, settle puts them in when it is)
         for k in 0..touched.len() {
@@ -229,6 +260,63 @@ impl World {
                 self.fleet_strip(i);
                 self.fleet_dress(touched[k][0], touched[k][1]);
             }
+        }
+        true
+    }
+
+    // Goes up with every change of the records.
+    pub fn fleet_version(&self) -> u32 {
+        self.fleet.version
+    }
+
+    // A number that is another one when the records have something else standing in that chunk, or hide another of its own.
+    pub fn fleet_mark(&self, cx: i32, cy: i32) -> u64 {
+        let mut m = Mix::new();
+        for (id, s) in self.fleet.list.iter() {
+            let stands = s.listed_in() == Some([cx, cy]);
+            if stands || (s.home.cx == cx && s.home.cy == cy) {
+                m.word(*id as u64);
+                m.word(((s.how as u64) << 1) | (stands as u64));
+                for v in [s.x, s.y, s.angle] {
+                    m.word(if stands { v } else { 0 });
+                }
+            }
+        }
+        m.get()
+    }
+
+    // What stands and lies in a chunk, into `out`: the seed's that no record hides, then the records. Of a chunk that is there in full
+    // (Cars::ready); one that has its vehicles in its list costs nothing but the going through it, for another the seed is asked.
+    pub fn fleet_in(&mut self, cx: i32, cy: i32, out: &mut Vec<Standing>) {
+        out.clear();
+        let i = match self.get(cx, cy) {
+            Some(i) => i,
+            None => return,
+        };
+        let had = self.slots[i].seeds.take();
+        let kept = had.is_some();
+        let own = match had {
+            Some(own) => own,
+            None => own_of(self, cx, cy),
+        };
+        for o in own.iter() {
+            if !self.fleet.hides(&o.stand.home) {
+                out.push(Standing { id: 0, stand: o.stand, lean: o.lean });
+            }
+        }
+        for (id, s) in self.fleet.list.iter() {
+            if s.listed_in() == Some([cx, cy]) {
+                let lean = match s.how {
+                    _ if s.home.kind != BIKE => 0.0,
+                    LIES_LEFT => -(bikes::LYING as f32),
+                    LIES_RIGHT => bikes::LYING as f32,
+                    _ => bikes::ON_ITS_STAND,
+                };
+                out.push(Standing { id: *id, stand: *s, lean: lean });
+            }
+        }
+        if kept {
+            self.slots[i].seeds = Some(own);
         }
     }
 
@@ -292,7 +380,7 @@ impl World {
         self.fleet_strip(i);
         for kind in [CAR, BIKE] {
             for k in 0..own.len() {
-                if own[k].home.kind == kind && !self.fleet.hides(&own[k].home) {
+                if own[k].stand.home.kind == kind && !self.fleet.hides(&own[k].stand.home) {
                     self.slots[i].obs.push(own[k].obs);
                 }
             }
@@ -351,7 +439,7 @@ pub fn seeded(world: &mut World, home: &Home) -> Option<Stand> {
         parked_cars(&ctx, &mut parked);
         for p in parked.iter() {
             if car_number(p.n) == Some(home.n) {
-                return Some(Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.style, look: p.look, paint: p.paint });
+                return Some(parked_at(home, p));
             }
         }
     } else if home.kind == BIKE {
@@ -362,7 +450,7 @@ pub fn seeded(world: &mut World, home: &Home) -> Option<Stand> {
         bikes::standing_bikes(&seed, &mut world.cache, home.cx, home.cy, &mut stood);
         for p in stood.iter() {
             if p.n == home.n as i32 {
-                return Some(Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.kind, look: 0, paint: p.paint });
+                return Some(placed_at(home, p));
             }
         }
     }

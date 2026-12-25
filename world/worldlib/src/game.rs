@@ -176,7 +176,7 @@ pub struct Game {
     prev_fire: bool,            // space in the last frame: the parachute is opened by a press
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub boats: Option<Boats>,   // the boats (boats.rs); present while the deep sea is on (set_sea)
-    pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, never in a shared world
+    pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, and in a shared world
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
@@ -1338,6 +1338,9 @@ impl Game {
 
     // F: board a plane within reach; aboard, leave it (on the ground, nearly stopped) or, after a crash, start with a fresh one.
     fn press_board(&mut self) {
+        if self.led.is_some() {
+            return; // (the server is asked: shared.rs)
+        }
         if self.dive.is_some() {
             return;
         }
@@ -1665,7 +1668,11 @@ impl Game {
         let speed_now: f32;
         let mouse_dx = input.mouse_dx();
         let mouse_dy = input.mouse_dy();
-        if flying {
+        if self.led.is_some() {
+            // (before all the others: in a shared world the server's step has every frame, also aboard)
+            speed_now = self.walk_shared(input, sneak_key);
+            ground = self.ch.z;
+        } else if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
             if let Some(f) = self.flight.as_mut() {
                 f.step_aboard(&mut self.world, &hands, self.mouse_sens / MOUSE_SENS);
@@ -1758,9 +1765,6 @@ impl Game {
             }
         } else if self.dive.is_some() {
             speed_now = self.dive_frame(&hands);
-            ground = self.ch.z;
-        } else if self.led.is_some() {
-            speed_now = self.walk_shared(input, sneak_key);
             ground = self.ch.z;
         } else if self.char_mode {
             // what the keys do on foot: survival changes some of them
@@ -2112,6 +2116,14 @@ impl Game {
         if let Some(b) = self.bikes.as_mut() {
             b.stream(&mut self.world, ccx, ccy);
             b.bell(input.buttons & BUTTON_LEFT != 0, free, input.dt);
+        }
+        if let Some(led) = &self.led {
+            if let Some(c) = self.cars.as_mut() {
+                c.others(&self.world, &led.convoy, input.dt);
+            }
+            if let Some(b) = self.bikes.as_mut() {
+                b.others(&self.world, &led.convoy, input.dt);
+            }
         }
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water

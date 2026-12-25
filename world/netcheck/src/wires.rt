@@ -204,7 +204,12 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(21) {
+        match self.below(22) {
+            21 => {
+                let (what, loud) = (self.u8(), self.u8());
+                let (x, y, z) = (self.u32(), self.u32(), self.u32());
+                return Tell::Heard { what, loud, x, y, z };
+            }
             17 => {
                 let (turn, id, place) = (self.u8(), self.u32(), self.u8());
                 return Tell::Seated { turn, id, place };
@@ -366,7 +371,7 @@ pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
         let mut junk = d.bytes(40);
         // (half of them begin as a message would)
         if junk.len() > 0 && i % 2 == 0 {
-            junk[0] = 1 + junk[0] % 20;
+            junk[0] = 1 + junk[0] % 21;
         }
         spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
         i += 1;

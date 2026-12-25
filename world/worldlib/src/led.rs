@@ -7,6 +7,7 @@ use fang::math::exp2;
 use survival::bag::{self, Bag, Cell, Entry};
 
 use crate::character::{wrap_angle, Character};
+use crate::convoy::Convoy;
 use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
 use crate::shelves::{Shelves, Target};
@@ -87,6 +88,7 @@ pub struct Led {
     pub bag_open: bool, // its window is: E does nothing then
     pub strikes: bool, // the player wants a blow with the fists: it comes in the next step if it may (standin.rs)
     pub blows: Blows, // those there have been
+    pub convoy: Convoy, // what one sits in, and the vehicles that roll
     pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
@@ -101,7 +103,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), pressed: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -121,6 +123,7 @@ impl Led {
         self.told = false;
         self.looking = 0;
         self.cargo = None;
+        self.convoy.forget();
         self.slow = false;
         self.queue = 0;
     }

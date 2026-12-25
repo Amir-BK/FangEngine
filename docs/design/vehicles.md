@@ -413,44 +413,20 @@ Not built yet: an eye in a vehicle still asks for rooms like one on foot (nothin
 
 #### The players' side (V4b)
 
-Two pieces that are built side by side, and between them one file with what they share, `worldlib/src/convoy.rs`. The server's last part (noise, saves, resets) goes on beside both; it alone changes `.rt` files.
+Two pieces that are built side by side on one frame that they share. The server's last part (noise, saves, resets) goes on beside both; it alone changes `.rt` files.
 
-**What is heard once** (built with the server's last part): `Tell::Heard { what, x, y, z }`, in protocol 9, since that is on no server yet. 1 the bell, 2 somebody comes off a bicycle, 3 a car hits something (`loud`: its speed in m/s). Told to everybody within 100 m but the one who did it: his own game has rung already. A bell counts when its bit (16) goes down,
-and no oftener than every 12 steps. `netplay` puts them into `Session::heard`.
+**What is heard once:** `Tell::Heard { what, loud, x, y, z }`, message 21 of protocol 9 (which is on no server yet). `what`: 1 the bell, 2 somebody comes off a bicycle, 3 a car hits something; `loud`: how fast it was, in m/s. Told to everybody within 100 m but the one who did it: his own game has rung already. A bell counts when its bit (16) goes down,
+and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; whoever plays the sounds takes them out. The message is there; the server sends none before its last part.
 
-**`convoy.rs`: the vehicles of a shared world as a client has them.** Data only.
+**The frame** (built, by the lead; the three pieces stand on it):
 
-```rust
-pub struct Rolling {            // a vehicle in use, as it is to be drawn now
-    pub id: u32, pub kind: u8, pub looks: [u8; 3],
-    pub x: f64, pub y: f64, pub z: f64, pub angle: f64, pub pitch: f64, pub roll: f64,   // radians; a bicycle's lean is its roll
-    pub steer: f64,             // -1 to 1, as the ride has it
-    pub speed: f64,             // game units a second along the heading
-    pub slows: bool,            // the brake lamps
-    pub seats: Vec<u16>,        // who sits where, 0 for nobody
-}
-pub struct Convoy {
-    pub mine: Option<Mine>,     // what one sits in: id, place, kind, looks
-    pub rolling: Vec<Rolling>,  // the others', and one's own as a passenger; made anew by `advance`
-    ..
-}
-impl Convoy {
-    pub fn forget(&mut self);                                           // Welcome, or the line is gone
-    pub fn stands(&mut self, id: u32, s: &Stand, seats: &[u16]);        // every record, as told
-    pub fn rolls(&mut self, step: u32, id: u32, r: &Rolled);
-    pub fn seated(&mut self, id: u32, place: u8);
-    pub fn seat_of(&self, who: u16) -> Option<(u32, u8)>;
-    pub fn stand(&self, id: u32) -> Option<&Stand>;
-    pub fn advance(&mut self, at: Option<f64>);                         // `at`: Company::now, the server's step that is drawn
-}
-```
+- `worldlib/src/convoy.rs`, `Convoy`, kept in `Led::convoy`: `mine` (the record one sits in and the place), `rolling` (every vehicle in use as it is to be drawn now, `Rolling`, without the one that one drives), `seat_of(who)`, `seats(id)`, `stand(id)`. `netplay` fills it. A vehicle in use is drawn between two `Rolls`, at the same moment in the past as the other players. One in use that no `Rolls`
+  has named for a second is too far off and is not in `rolling`. Height and tilt are the server's.
+- `World::fleet_in(cx, cy, out)`: what stands and lies in a chunk (`Standing`: the record's number, 0 for the seed's own; the `Stand`; a bicycle's lean), for the picture and for F. `fleet_version` goes up with every change of the records, and `fleet_mark(cx, cy)` is another number when that chunk's have changed.
+- `Cars` and `Bikes` have a switch, `shared`, that `enable_shared` sets: then they put nothing into the obstacle lists and take nothing out. One's own vehicle comes in through `Cars::show` and `Bikes::show`, once a frame: `driven` or `ridden` is set with the pose, the wheels and the engine for the ear and the dials, nothing is moved, and the chase camera follows. `others(world, convoy, dt)` is called once a frame after `stream`; it is empty.
+- **Whose frame it is.** In a shared world `Led` has every frame, also aboard: `Game::update` asks for `led` before `flying`, `driving` and `riding`, and `press_board` too, or the game for one would drive the car by itself and no input would go out.
 
-`Game::convoy: Option<Convoy>`, there in a shared world only. A vehicle in use is drawn between two `Rolls`, at the same moment in the past as the other players; before the second one has come, where its record says. One in use that no `Rolls` has named for a second is too far off and is not drawn. Its height and tilt are the server's.
-
-**Whose frame it is.** In a shared world `Led` has every frame, also aboard. `Game::update` asks for `driving` and `riding` before it asks for `led`, and `press_board` for both: there `led` comes first from now on, or the game for one would drive the car by itself (`Cars::step` with the frame's time, `go_through`, `work_free`, `abandon_bike`) and no input would go out.
-`Cars` and `Bikes` have in a shared world one way in for one's own vehicle, `show(..)`: it sets `driven` or `ridden` with its pose, the turn of its wheels and the engine for the ear and the dials, and moves nothing. The chase cameras (`chase`, `camera`) stay as they are and go by it. `enable_shared` makes both keepers with `shared` set (`enable_bikes` goes on refusing there).
-
-**Who has which file**, since three go on at once. First, on `fleet`, by the lead: `convoy.rs`, `Game::convoy`, the empty `show` of both keepers and `World::fleet_in`, `Session::heard`, and an arm in `Session::hear` for each message, so that nobody has to add one. Then piece one has `led.rs`, `shared.rs`, `game.rs`, `netplay` and `netwalk`; piece two the keepers, `fleet_in`, `worldvk` and the sounds, and never `game.rs`; the server's last part has `worldserver`, `areas`, `wire` and `netcheck`.
+**Who has which file**, since three go on at once. Piece one has `led.rs`, `shared.rs`, `game.rs`, `netplay` and `netwalk`; piece two the keepers (`cars.rs`, `bikes.rs`), `worldvk` and the sounds, and never `game.rs`; the server's last part has `worldserver`, `areas`, `minds`, `wire` and `netcheck`. `fleet.rs` and `convoy.rs` are the lead's: who needs something there adds a function and changes none.
 
 **Piece one: going ahead** (`led.rs`, `shared.rs`, `game.rs`, `netplay`, `netwalk`).
 
@@ -465,9 +441,8 @@ impl Convoy {
 
 **Piece two: seen and heard** (`cars.rs`, `bikes.rs`, `cardraw.rs`, `bikedraw.rs`, `sounding.rs`, `survive_sounds.rs`, `online.rs`, `dash.rs`).
 
-- `Cars` and `Bikes` are the same keepers with a switch, `shared`: what stands in a chunk they ask of the world (`World::fleet_in(cx, cy)`: the seed's that no record hides, and the records, each with its looks and, for a bicycle against a wall, its lean), and make a group anew when that chunk's list has changed. They put nothing into the obstacle lists and take nothing out: `fleet` does. A chunk far off, where nobody
-  steps, gets its list for the picture too; it is the same one whatever happened before.
-- One's own vehicle at the wheel is `Cars::driven` or `Bikes::ridden`, set every frame from `Led` between its last two steps. So the camera, the dials, the engine, the tyres, the lamps and the rider's figure are the game's for one, and not a second copy. The same for a passenger, from `Rolling`; the wheel is not in his hands and his dials are not drawn.
+- What stands in a chunk `Cars` and `Bikes` ask of the world when `shared` (`World::fleet_in`), and make a group anew when that chunk's `fleet_mark` has changed.
+- One's own vehicle at the wheel is `Cars::driven` or `Bikes::ridden`, set every frame from `Led` between its last two steps (piece one calls `show`). So the camera, the dials, the engine, the tyres, the lamps and the rider's figure are the game's for one, and not a second copy. The same for a passenger, from `Rolling`; the wheel is not in his hands and his dials are not drawn.
 - The others': the same meshes, moved by the graphics card's dynamic buffer as the driven one is, the far mesh beyond 60 m (a bicycle 30), nothing beyond the chunks that cars are drawn in, and none when the buffer is short (as `Online::draw` has it). Wheels turn by the way gone; the cranks while a bicycle does not slow down.
 - **Who sits in them:** on a bicycle the figure rides (`Character::ride`). In a car the figures sit and are seen through the glass, if that looks right with the car's own seats; if it does not, only the names stand over the car. Whoever sits somewhere is not drawn on foot. The names of all who sit in a car stand over its roof in one line.
 - **Sounds:** the engine, tyres and freewheel of the nearest three others (`Emitter`, with their own movement, so that a car that goes by is heard to), the engine's speed worked out from how fast it goes and gathers speed. The bell, the clatter and the crash from `Session::heard`.

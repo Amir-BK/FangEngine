@@ -29,6 +29,7 @@ pub mod clock;
 pub mod clothes; // what the figure of single player wears
 pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
+pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
 pub mod fishers;

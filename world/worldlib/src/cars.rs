@@ -21,6 +21,7 @@ use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacl
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
+use crate::convoy::{Convoy, Rolling};
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
@@ -142,6 +143,8 @@ pub struct Smashed {
 }
 
 pub struct Cars {
+    pub shared: bool, // the server has them: what stands where is fleet.rs's, what rolls convoy.rs's, and nothing here moves one
+    under: u32,       // the record of the one that is shown as one's own there
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
@@ -321,6 +324,8 @@ impl Cars {
             groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
         }
         Cars {
+            shared: false,
+            under: 0,
             meshes: meshes,
             rich: false,
             shapes: Vec::new(),
@@ -525,6 +530,9 @@ impl Cars {
 
     // Puts group i's cars into its chunk's obstacle list where they are not there (a chunk built again has lost them).
     fn sync(&mut self, i: usize, world: &mut World) {
+        if self.shared {
+            return;
+        }
         let g = &mut self.groups[i];
         if !g.live || (!g.dirty && g.cars.len() == 0) {
             return;
@@ -948,6 +956,51 @@ impl Cars {
         self.driven = Some(d);
         self.chase(&d, input, mouse_sens);
     }
+
+    // A frame in a shared world: the car one sits in is there, or (None) one sits in none. It moves nothing, and the camera follows.
+    // `pedal`: what the driver presses, -1 to 1, for the engine; `bump`: the speed it ran into something at, else 0; `eye`: the camera
+    // as it is and its heading, which the chase camera eases from when one has got in.
+    pub fn show(&mut self, world: &World, v: Option<&Rolling>, pedal: f64, bump: f64, eye: (f64, f64, f64, f32), input: &Input, mouse_sens: f32) {
+        let v = match v {
+            Some(v) if (v.looks[0] as usize) < ALL_STYLES && (v.looks[1] as usize) < carbody::LOOKS && (v.looks[2] as usize) < PAINTS => v,
+            _ => {
+                self.driven = None;
+                self.under = 0;
+                return;
+            }
+        };
+        if self.driven.is_none() || self.under != v.id {
+            self.put_driven_look(world, v.x, v.y, v.angle, v.looks[0], v.looks[1], v.looks[2]);
+            self.under = v.id;
+            self.off = [eye.0 - v.x, eye.1 - v.y, eye.2 - (v.z + CAM_UP)];
+            self.follow_yaw = eye.3;
+            self.cam_yaw = eye.3;
+            self.unseen = 1.0;
+            self.seen = 1.0;
+        }
+        let mut d = match self.driven {
+            Some(d) => d,
+            None => return,
+        };
+        let before = d.state;
+        d.state = CarState::at(v.x, v.y, v.angle);
+        d.state.speed = v.speed;
+        d.state.steer = v.steer;
+        d.z = v.z;
+        d.pitch = v.pitch;
+        d.roll = v.roll;
+        d.bump = bump;
+        d.braking = v.slows;
+        d.train.step(rules_of(d.style), v.speed as f32, cardrive::vehicle_spec(d.style).max_speed as f32, pedal as f32, v.steer as f32, input.dt);
+        let h = world_point(&d.state, 1.0, 0.0);
+        let along = (d.state.x - before.x) * (h.0 - d.state.x) + (d.state.y - before.y) * (h.1 - d.state.y);
+        d.spin = wrap64(d.spin + along / WHEEL_R);
+        self.driven = Some(d);
+        self.chase(&d, input, mouse_sens);
+    }
+
+    // Once a frame in a shared world, after `stream`: the others' cars that roll.
+    pub fn others(&mut self, _world: &World, _convoy: &Convoy, _dt: f32) {}
 
     // The chase camera: its heading eases after the car's, the mouse turns and tilts it, and it comes back when the mouse rests.
     fn chase(&mut self, d: &Driven, input: &Input, mouse_sens: f32) {

@@ -1,11 +1,13 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
-// survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
+// survival, and nothing is here that the server does not have: no boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
 // a thing in a house or one on the ground: the server is asked, and does it.
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
 use survival::weapon::FISTS;
 
+use crate::bikes::Bikes;
+use crate::cars::Cars;
 use crate::doorways::Seeker;
 use crate::game::Game;
 use crate::ladders;
@@ -31,7 +33,13 @@ impl Game {
         walker::dress(&mut self.world);
         self.flight = None;
         self.boats = None;
-        self.cars = None;
+        // (the same keepers as in the game for one, which draw what the server has and move nothing)
+        let mut cars = Cars::new();
+        cars.shared = true;
+        self.cars = Some(cars);
+        let mut bikes = Bikes::new();
+        bikes.shared = true;
+        self.bikes = Some(bikes);
         self.traffic = None;
         self.editor.sealed = true;
         self.char_mode = true;
