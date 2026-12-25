@@ -15,6 +15,7 @@ use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BO
 use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use worldlib::editor;
 use worldlib::game::Game;
+use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
 
@@ -27,8 +28,8 @@ const HELP: [&str; 14] = [
     "tp car         beside the nearest parked car, tp boat: beside the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
-    "tp X Y         a place, in the units that where shows",
-    "towns          the towns around, nearest first",
+    "tp X Y         a place, in the units that where shows    tp marker NAME: a marker of the map",
+    "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
     "map            the map, open or closed (as M does)",
     "where          where you are",
     "time 21:30     the time of day (with the richer look)",
@@ -44,7 +45,7 @@ const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambula
 // survival_run() or the editor goes in here too.
 fn commands(game: &Game, look: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, {}back or X Y   heli  plane  towns  where  map", if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}back or X Y   heli  plane  towns  markers  where  map", if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
     out.push(format!("DRIVE  car {} (and a paint, 0 to 7)", CARS));
     if look {
         out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
@@ -263,7 +264,9 @@ impl Console {
                 }
                 self.say("no airfield nearby");
             }
+            "tp" if arg.eq_ignore_ascii_case("marker") => return self.to_marker(&words[2..].join(" "), game),
             "tp" => return self.travel(arg, arg2, game),
+            "markers" => self.list_markers(game),
             "car" => return self.spawn_car(arg, arg2, game),
             "onslaught" => {
                 if game.survival.is_some() {
@@ -436,6 +439,49 @@ impl Console {
         false
     }
 
+    // `tp marker NAME`; without a name to the only one there is.
+    fn to_marker(&mut self, name: &str, game: &mut Game) -> bool {
+        let i = match game.markers.find(&world_of(&game.world), name) {
+            Found::One(i) => i,
+            Found::Several => {
+                self.say(if name.is_empty() { "which one? tp marker NAME" } else { "more than one marker is called that" });
+                self.list_markers(game);
+                return false;
+            }
+            Found::Nothing => {
+                if !name.is_empty() {
+                    self.say(&format!("no marker {}", name));
+                }
+                self.list_markers(game);
+                return false;
+            }
+        };
+        let from = game.at();
+        let (x, y) = (game.markers.list[i].x, game.markers.list[i].y);
+        if game.teleport(x, y, 0.0) {
+            self.back = Some(from);
+            return true;
+        }
+        self.say("there is no place to stand there");
+        false
+    }
+
+    fn list_markers(&mut self, game: &Game) {
+        let here = game.markers.here(&world_of(&game.world));
+        if here.is_empty() {
+            self.say("no markers here: open the map (M) and right click on it");
+            return;
+        }
+        let p = game.at();
+        let mut rows: Vec<String> = Vec::new();
+        for i in here.iter() {
+            let m = &game.markers.list[*i];
+            let (dx, dy) = (m.x - p.0, m.y - p.1);
+            rows.push(format!("{} ({} m {})", m.name, ((dx * dx + dy * dy).sqrt() * 0.03) as i64, compass(dx, dy)));
+        }
+        self.say(&format!("markers: {}", rows.join(", ")));
+    }
+
     fn travel(&mut self, arg: &str, arg2: &str, game: &mut Game) -> bool {
         let from = game.at();
         let mut done = false;
@@ -513,7 +559,7 @@ impl Console {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town, airfield, car, boat, spawn, coast, back or X Y");
+            self.say("tp town, airfield, car, boat, spawn, coast, marker NAME, back or X Y");
             return false;
         }
         if done {

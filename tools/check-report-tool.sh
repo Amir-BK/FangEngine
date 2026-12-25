@@ -271,6 +271,31 @@ out=$(rep list); contains "$out" "R21  new again x2  S5 frame 2"; ok "list: agai
 out=$(rep folder 2>&1); [ "$out" = "$F" ]; ok "folder: prints the folder" $?
 out=$(rep --help 2>&1); rc=$?
 [ "$rc" = 0 ] && contains "$out" "report.sh list"; ok "--help: the usage lines, exit 0" $?
+# performance logs: two of session S3 (its number was given again), ten seconds of which 7 and 8 are slow
+perf_file() {  # FILE SESSION FAST SLOW
+  local i ms
+  { printf 'perf 1\nsession %s\nbuild commit=0123456789ab changed=no\n' "$2"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      ms=$3; case $i in 7|8) ms=$4 ;; esac
+      echo "s clock=$((1766620000 + i)) frame=$((i * 50)) n=50 ms=$ms worst=$ms over33=0 record=5000 present=3000 gpu=8000 g.scene=6000 machine=$((ms * 2)) own=3 hour=19.50 x=-10 y=20 triangles=2000000"
+    done; } > "$1"
+}
+rep perf > /dev/null 2>&1; rc=$?
+[ "$rc" = 2 ]; ok "perf: no log yet, exit 2" $?
+mkdir -p "$F/perf"; perf_file "$F/perf/P9.txt" S3 10 30; perf_file "$F/perf/P10.txt" S3 12 40; perf_file "$F/perf/P11.txt" S8 11 11
+out=$(rep perf S3); rc=$?
+[ "$rc" = 0 ] && contains "$out" "/P10.txt" && contains "$out" "10 seconds, 2 of them slow (over 20.0 ms a frame; the median second 12.0 ms, 83 fps)"; ok "perf: the newest log of a session, its slow seconds" $?
+printf '%s\n' "$out" | grep -qE '^  frame +12\.0 +40\.0 +\+28\.0$' && printf '%s\n' "$out" | grep -qE '^    everything +24\.0 +80\.0 +\+56\.0$'; ok "perf: usual beside slow, and the machine's load" $?
+[ "$(printf '%s\n' "$out" | grep -cE '^[0-9]+:[0-9]+:[0-9]+ ')" = 1 ] && contains "$out" "19:30  -10 20"; ok "perf: slow seconds in a row are one line" $?
+out=$(rep perf R2); [ $? = 0 ] && contains "$out" "/P10.txt"; ok "perf: by a report" $?
+out=$(rep perf); [ $? = 0 ] && contains "$out" "/P11.txt" && contains "$out" " 0 of them slow"; ok "perf: without a name the newest (P11 after P9), none slow" $?
+[ "$(rep perf P9 --all | grep -cE '^[0-9]+:[0-9]+:[0-9]+ ')" = 10 ]; ok "perf --all: every second" $?
+[ "$(rep perf list | wc -l)" = 3 ]; ok "perf list" $?
+printf 'perf 1\nsession %s]0;x\ns clock=1 ms=%s[31m n=x\n' "$esc" "$esc" > "$F/perf/P12.txt"
+out=$(rep perf P12 --all 2>&1); noesc "$out"; ok "perf: a log's control characters do not reach the terminal" $?
+rep perf S77 > /dev/null 2>&1; rc=$?
+[ "$rc" = 2 ]; ok "perf: a session without a log, exit 2" $?
+
 rep > /dev/null 2>&1; rc=$?
 [ "$rc" = 2 ]; ok "no command: exit 2" $?
 rep bogus > /dev/null 2>&1; rc=$?

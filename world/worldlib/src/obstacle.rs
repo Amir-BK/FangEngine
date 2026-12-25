@@ -14,6 +14,7 @@ pub const KIND_CAR: u8 = 4; // a car that stands (cars.rs puts them into the chu
 pub const KIND_FENCE: u8 = 5; // a fence, hedge, shed or bench of the towns (townprops.rs): a low box, no roof (not a building)
 pub const KIND_BOAT: u8 = 6; // a boat that lies about (boats.rs): a low box, flat on top
 pub const KIND_STAND: u8 = 7; // a post, pump or price board of a petrol station (premises.rs): a box that stops shots too, not a building
+pub const KIND_BLOCK: u8 = 8; // what the player has built (blocks.rs), for cars, boats, aircraft and the fallen; walkers and sight ask the blocks themselves
 
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
@@ -70,7 +71,7 @@ impl Obstacle {
 
     // Is the footprint a rectangle (else a circle)?
     pub fn is_box(&self) -> bool {
-        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND
+        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND || self.kind == KIND_BLOCK
     }
 
     // The farthest the obstacle reaches from its centre in plan (a crown counts).
@@ -91,6 +92,15 @@ impl Obstacle {
         } else {
             self.rise
         }
+    }
+
+    // The height of a box's roof at (x, y), or beside the box at the point of its edge that is nearest.
+    pub fn roof_at(&self, x: f64, y: f64) -> f64 {
+        let dx = x - self.x;
+        let dy = y - self.y;
+        let lu = (dx * self.ux + dy * self.uy).max(-self.hu).min(self.hu);
+        let lv = (-dx * self.uy + dy * self.ux).max(-self.hv).min(self.hv);
+        self.top + self.rise_at(lu, lv)
     }
 
     // Pushes a circle (x, y, r) out of the obstacle's footprint (walls, trunk, rock: the crown is above a walker) if it overlaps it.
