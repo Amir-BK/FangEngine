@@ -1,12 +1,13 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
 # players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
-# server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; and four do
-# by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs). Two and a half minutes.
+# server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; four do
+# by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
+# through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs). Four minutes.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
@@ -85,8 +86,32 @@ ladder() {
   return $rc
 }
 # (3: something was not judged, because the machine was held up: once more)
-{ ladder "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; ladder "${1:-100}" "${2:-40}"; }; } > "$O/climb.txt" 2>&1 &
+{ ladder "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; ladder "${1:-100}" "${2:-40}"; rc=$?; }; exit $rc; } > "$O/climb.txt" 2>&1 &
 climb=$!
+# (and a fourth: cars and bicycles, a port and a save of its own. Four come, are put beside a car and a bicycle of a town, and drive them)
+rides() {
+  local url=ws://127.0.0.1:$((PORT + 4))/ s rc
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 4)) --word sesame --caught stay --save "$T/rides" --steps "$2" --log 900 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  rm -f "$T/rides" "$T"/rides.*
+  serve rides-come 3000
+  timeout 120 "$O/netwalk" come $url sesame "$O/rides-kept.txt" 4; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" rides-carry "$T/rides" "$O/rides-kept.txt" || return 1
+  serve rides 12000
+  NETWALK_SERVER=$s timeout 320 "$O/netwalk" rides $url sesame "$O/rides-kept.txt" "$@"; rc=$?
+  kill $s; wait $s
+  # the steps with all that going on, Board as fast as the line takes it included: as long as they may be (check-horde.sh's line for 16)
+  awk '/^step /{ split($0, w, " "); match($0, /mean [0-9]+/); m = substr($0, RSTART + 5, RLENGTH - 5) + 0; match($0, /[0-9]+ longer/); o = substr($0, RSTART, RLENGTH - 7) + 0; n += 900; over += o; if (m > worst) worst = m }
+    END { ok = n > 0 && worst < 33333 && over * 100 < n; printf "%s the server keeps its steps: the worst mean of %d us, %d of %d longer than a step\n", ok ? "PASS" : "FAIL", worst, over, n; exit !ok }' "$O/server-rides.txt" || rc=1
+  return $rc
+}
+{ rides "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; rides "${1:-100}" "${2:-40}"; rc=$?; }; exit $rc; } > "$O/rides.txt" 2>&1 &
+rides=$!
 for try in 1 2; do
   start server
   NETWALK_SERVER=$server timeout 150 "$O/netwalk" ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" "${1:-100}" "${2:-40}" | tee "$O/netwalk.txt"
@@ -110,6 +135,8 @@ timeout 60 "$O/netwalk" back ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" | tee "$
 [ "$(grep -c '^PASS' "$O/back.txt")" = 6 ] || rc=1
 wait $climb || rc=1
 cat "$O/climb.txt"
+wait $rides || rc=1
+cat "$O/rides.txt"
 wait $window || rc=1
 cat "$O/window.txt"
 [ $main != 3 ] || echo "NOT JUDGED twice: see the lines above for why (that is not a failure of the game, and not a pass)" >&2

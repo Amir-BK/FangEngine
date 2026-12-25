@@ -408,6 +408,23 @@ fn solid(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
         }
         let far = place(spot.0 + 200.0, spot.1, z);
         check.line(well && fleet::clear(a, &far, &mut near).is_none(), &format!("fleet: a figure inside a standing {} is put beside it, and one that is not stays", name));
+
+        // one comes to rest on a figure that stands still: the next step pushes it out
+        let still = Press { ahead: 128, aside: 128, held: 0, yaw: 0, pitch: 16384 };
+        let mut body = Character::new();
+        body.place(spot.0 + 3.0, spot.1 + 2.0, 0.0);
+        body.ground(a);
+        let (mut p, mut q) = (body.feet(), body.feet());
+        walker::walk(a, &mut body, &mut p, &still, &mut near);
+        walker::walk(b, &mut body, &mut q, &still, &mut near);
+        apart += (p != q) as u32;
+        let at = p.place();
+        let (mut x, mut y) = (at[0], at[1]);
+        let off = (at[0] - spot.0).hypot(at[1] - spot.1);
+        check.line(off > 3.0 + BODY_RADIUS && !a.collide_circle(&mut x, &mut y, BODY_RADIUS - 0.001, at[2], &mut near), &format!("fleet: a {} that has come to rest on a figure that stands still pushes it out ({:.0} units from its middle)", name, off));
+        for v in [p.x, p.y, p.z] {
+            hash.word(v);
+        }
     }
     let gone = record(Home { kind: CAR, cx: 900, cy: 900, n: 0 }, GONE, 0.0, 0.0, 0.0);
     a.fleet_put(9, &gone);
@@ -492,8 +509,8 @@ fn one_ride(a: &mut World, b: &mut World, s: &Stand, drive: u32, sprint: bool, m
     for seat in 0..fleet::places(ra.kind(), s.style) {
         let at = fleet::seat(a, &ra, seat);
         met.unfit += (!at.sound() || at != fleet::seat(b, &rb, seat)) as u32;
-        let out = fleet::beside(a, &ra, seat, &mut near);
-        if out != fleet::beside(b, &rb, seat, &mut near) {
+        let out = fleet::beside(a, &ra, seat, false, &mut near);
+        if out != fleet::beside(b, &rb, seat, false, &mut near) {
             met.apart += 1;
         }
         match out {
@@ -583,12 +600,75 @@ fn rides(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
     for _t in 0..30 {
         fleet::step(a, &mut r, Some(&press), &mut near);
     }
-    let fast = fleet::beside(a, &r, 0, &mut near).is_none() && fleet::rolls(&r).speed > 32768 + (8.0 * cars::EXIT_SPEED) as u16;
+    let fast = fleet::beside(a, &r, 0, false, &mut near).is_none() && !r.slow() && fleet::rolls(&r).speed > 32768 + (8.0 * cars::EXIT_SPEED) as u16;
+    // (one that has to, gets out all the same)
+    let forced = match fleet::beside(a, &r, 0, true, &mut near) {
+        Some(f) => {
+            let p = f.place();
+            let (mut x, mut y) = (p[0], p[1]);
+            f.sound() && !a.collide_circle(&mut x, &mut y, BODY_RADIUS, p[2], &mut near)
+        }
+        None => false,
+    };
     for _t in 0..45 {
         fleet::step(a, &mut r, None, &mut near);
     }
-    check.line(fast && fleet::beside(a, &r, 0, &mut near).is_some(), "fleet: nobody gets out of a car that goes fast, and does once it stands");
+    check.line(fast && r.slow() && fleet::beside(a, &r, 0, false, &mut near).is_some(), "fleet: nobody gets out of a car that goes fast, and does once it stands");
+    check.line(forced, "fleet: and one who has to get out of it does so beside it, in nothing");
     a.fleet_put(1, &record(s.home, GONE, 0.0, 0.0, 0.0));
+    round_about(check, a, b);
+    reset(check, a);
+}
+
+// A bicycle that something big stands round: there is no room beside it, and its rider is put farther off.
+fn round_about(check: &mut Check, a: &mut World, b: &mut World) {
+    let mut near: Vec<Obstacle> = Vec::new();
+    let (mut tried, mut far, mut wrong) = (0u32, 0u32, 0u32);
+    let mut hash = Mix::new();
+    for c in towns(a, 6).iter() {
+        settle(a, *c);
+        settle(b, *c);
+        let boxes: Vec<(f64, f64)> = match a.get(c[0], c[1]) {
+            Some(i) => a.slots[i].obs.iter().filter(|o| !is_vehicle(o) && o.hu > 40.0 && o.hv > 40.0 && o.hu < 160.0 && o.hv < 160.0).map(|o| (o.x, o.y)).collect(),
+            None => Vec::new(),
+        };
+        for p in boxes.iter().take(6) {
+            let s = record(Home { kind: BIKE, cx: 900, cy: 900, n: 0 }, STANDS, p.0, p.1, 0.5);
+            settle(a, chunk_at(p.0, p.1));
+            settle(b, chunk_at(p.0, p.1));
+            let (ra, rb) = (fleet::starts(a, &s), fleet::starts(b, &s));
+            let out = fleet::beside(a, &ra, 0, false, &mut near);
+            wrong += (out != fleet::beside(b, &rb, 0, false, &mut near)) as u32;
+            tried += 1;
+            if let Some(f) = out {
+                let q = f.place();
+                if (q[0] - p.0).hypot(q[1] - p.1) > 46.0 {
+                    far += 1;
+                    let (mut x, mut y) = (q[0], q[1]);
+                    wrong += a.collide_circle(&mut x, &mut y, BODY_RADIUS, q[2], &mut near) as u32;
+                }
+                hash.word(f.x);
+                hash.word(f.y);
+            }
+        }
+    }
+    println!("      walled in: {} bicycles, {} riders put round about, hash {:016x}", tried, far, hash.get());
+    check.line(far >= 1 && wrong == 0, &format!("fleet, bicycles: with no room beside one, its rider is put round about, the same in both worlds ({} not so)", wrong));
+}
+
+// What a client does when it joins: every record forgotten, and the lists as the seed has them.
+fn reset(check: &mut Check, a: &mut World) {
+    let p = towns(a, 1)[0];
+    settle(a, p);
+    let before = list_of(a, p[0], p[1]);
+    let s = record(Home { kind: CAR, cx: 900, cy: 900, n: 0 }, STANDS, (p[0] as f64) * 1000.0 + 500.0, (p[1] as f64) * 1000.0 + 500.0, 0.0);
+    a.fleet_put(1, &s);
+    a.fleet_put(7, &record(Home { kind: BIKE, cx: 900, cy: 900, n: 1 }, STANDS, (p[0] as f64) * 1000.0 + 300.0, (p[1] as f64) * 1000.0 + 300.0, 0.0));
+    settle(a, p);
+    let with = list_of(a, p[0], p[1]);
+    a.reset_fleet();
+    settle(a, p);
+    check.line(with != before && list_of(a, p[0], p[1]) == before, "fleet: with every record forgotten the lists are as before them");
 }
 
 // Homes as a line may name them: any numbers.

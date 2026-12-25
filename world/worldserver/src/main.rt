@@ -26,6 +26,7 @@ mod horde;
 mod houses;
 mod island;
 mod keeper;
+mod rides;
 mod standin;
 mod store;
 
@@ -36,6 +37,7 @@ use gate::digest::sha256;
 use guest::Guest;
 use island::{index_of, pieces_of, shifted, Asked, Island, Player, Work};
 use keeper::Desk;
+use rides::Want;
 use std::env;
 use std::fs;
 use std::io;
@@ -285,7 +287,9 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
     match old {
         Some(i) => {
             if i < isle.players.len() {
-                isle.players[i].joins();
+                isle.comes(i);
+            }
+            if i < isle.players.len() {
                 isle.players[i].name = name.clone();
                 isle.players[i].looks = looks.clone();
             }
@@ -306,6 +310,14 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
         return false;
     }
     guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: signs(desk) });
+    // every car and bicycle that somebody has touched, before the first report
+    let mut i = 0;
+    while i < isle.rides.len() && at < guests.len() {
+        if let Some(t) = isle.rides.stands_at(i) {
+            guests[at].tell(&t);
+        }
+        i += 1;
+    }
     for p in isle.players.iter() {
         if p.here && p.who != who && at < guests.len() {
             guests[at].tell(&came(p.who, &p.name, &p.shown));
@@ -370,10 +382,10 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
             continue;
         }
         match a {
-            Ask::Step { seq, ahead, aside, held, yaw, pitch, turn: _ } => {
+            Ask::Step { seq, ahead, aside, held, yaw, pitch, turn } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
-                        isle.players[i].ask(Asked { seq, press: Press { ahead, aside, held, yaw, pitch } });
+                        isle.players[i].ask(Asked { seq, press: Press { ahead, aside, held, yaw, pitch }, turn });
                     }
                 }
             }
@@ -442,8 +454,20 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                     }
                 }
             }
-            // there are no vehicles to get into yet
-            Ask::Board { .. } | Ask::Leave => {}
+            Ask::Board { kind, area_x, area_y, n, id, place } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].work(Work::Board { want: Want { kind, area_x, area_y, n, id, place } });
+                    }
+                }
+            }
+            Ask::Leave => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].work(Work::Leave);
+                    }
+                }
+            }
             // nobody says hello twice
             _ => return false,
         }
@@ -473,7 +497,8 @@ fn others(players: &[Player], at: usize) -> Vec<Other>
     out
 }
 
-/// Tells those who are somewhere else now that they are, and why: before the report that says where.
+/// Tells those who are in another seat now, or out of one, and those who are somewhere else now, and why: before the report that says
+/// where.
 #[unconfined]
 fn tell_moved(guests: &mut Vec<Guest>, isle: &mut Island) {
     for g in guests.iter_mut() {
@@ -481,6 +506,12 @@ fn tell_moved(guests: &mut Vec<Guest>, isle: &mut Island) {
             continue;
         }
         if let Some(i) = index_of(&isle.players, g.who) {
+            if i < isle.players.len() && isle.players[i].seat.news {
+                let p = &isle.players[i];
+                let (id, place) = isle.rides.seated(p.who);
+                g.tell(&Tell::Seated { turn: p.seat.turn, id, place: if id == 0 { p.seat.how } else { place } });
+                isle.players[i].seat.news = false;
+            }
             if i < isle.players.len() && isle.players[i].moved != 0 {
                 g.tell(&Tell::Moved { why: isle.players[i].moved });
                 isle.players[i].moved = 0;
@@ -491,7 +522,7 @@ fn tell_moved(guests: &mut Vec<Guest>, isle: &mut Island) {
 
 /// Tells every guest how things stand.
 #[unconfined]
-fn report(guests: &mut Vec<Guest>, isle: &Island, step: u32) {
+fn report(guests: &mut Vec<Guest>, isle: &mut Island, step: u32) {
     for g in guests.iter_mut() {
         if g.who == 0 || g.behind {
             continue;
@@ -502,9 +533,38 @@ fn report(guests: &mut Vec<Guest>, isle: &Island, step: u32) {
                 g.tell(&Tell::Now { step, answered: p.answered, waiting: p.waits(), own: own(&p.feet), others: others(&isle.players, i) });
                 let c = p.feet.chunk();
                 g.tell(&isle.horde.told(step, shifted(c[0]), shifted(c[1])));
+                if let Some(t) = isle.rides.ride_told(p.who, step, p.answered) {
+                    g.tell(&t);
+                }
+                // (also the list of nobody, once, so that the last of them are taken away)
+                let had = p.seat.rolled;
+                let list = isle.rolling(i);
+                if i < isle.players.len() {
+                    isle.players[i].seat.rolled = list.len() > 0;
+                }
+                if list.len() > 0 || had {
+                    g.tell(&Tell::Rolls { step, list });
+                }
             }
         }
     }
+}
+
+/// Tells every guest of the vehicles whose records have changed, wherever it is: right after a report, as of a door.
+#[unconfined]
+fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
+    let mut k = 0;
+    while k < isle.rides.news_len() {
+        if let Some(t) = isle.rides.news_at(k) {
+            for g in guests.iter_mut() {
+                if g.who != 0 {
+                    g.tell(&t);
+                }
+            }
+        }
+        k += 1;
+    }
+    isle.rides.told_all();
 }
 
 /// Tells every guest of the doors and the things on the ground that have changed near it, and of those that it has come near to.
@@ -634,10 +694,11 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
             }
         }
     }
-    // (a door that has changed is told of right after a report, so that a client knows which of its inputs came before it)
-    if step % 2 == 0 || isle.changed.len() > 0 {
+    // (a door or a vehicle that has changed is told of right after a report, so that a client knows which of its inputs came before it)
+    if step % 2 == 0 || isle.changed.len() > 0 || isle.rides.has_news() {
         report(guests, isle, step);
     }
+    tell_fleet(guests, isle);
     tell_near(guests, isle, desk);
     tell_goods(guests, isle, desk);
     for g in guests.iter_mut() {

@@ -1,11 +1,12 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
 //! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so. What
-//! lies in the houses is in houses.rt, and what lies on the ground in ground.rt.
+//! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars and bicycles and who sits in them in rides.rt.
 
 use crate::dice::Dice;
 use crate::ground::{seen, Ground, Rounds};
 use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
+use crate::rides::{Out, Rides, Seating, Want};
 use areas::book;
 use areas::carry::{self, Cell, Owed};
 use areas::graves::Grave;
@@ -23,6 +24,7 @@ use wire::tell::{Own, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::fleet;
 use worldlib::obstacle::Obstacle;
 use worldlib::people::Outfit;
 use worldlib::standin::{every, SWING};
@@ -88,6 +90,10 @@ pub enum Work {
     Drop { from: Cell },
     /// A thing from the ground: into that cell, turned or not, or wherever there is room.
     Pick { id: u32, to: Option<(Cell, bool)> },
+    /// Into a vehicle, or over to another place of the one it is in.
+    Board { want: Want },
+    /// Out of the vehicle it is in.
+    Leave,
 }
 
 /// An input with its number.
@@ -95,6 +101,8 @@ pub enum Work {
 pub struct Asked {
     pub seq: u32,
     pub press: Press,
+    /// The turn it was pressed in (rides.rt).
+    pub turn: u8,
 }
 
 #[derive(Drop)]
@@ -135,6 +143,8 @@ pub struct Player {
     fresh: bool,
     /// Steps until it has a hand free for the next thing.
     busy: u32,
+    /// Its turn, and what else it has of its own about seats. Where it sits is in the rides.
+    pub seat: Seating,
     pace: Pace,
     tries: u32,
     /// The stand-in for fights: its fists, and the way that it looks.
@@ -151,7 +161,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
+        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, seat: Seating::new(), pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0, left: None }
     }
 
     /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
@@ -159,8 +169,13 @@ impl Player {
         self.placed && self.set
     }
 
-    /// Its player is there (again), with a new line: what the old one still had to say is void.
-    pub fn joins(&mut self) {
+    /// Its player is there (again), with a new line: what the old one still had to say is void. Its turn is 0 again; one that still sits
+    /// somewhere (`aboard`) gets the next, and is told.
+    pub fn joins(&mut self, aboard: bool) {
+        self.seat = Seating::new();
+        if aboard {
+            self.seat.changes(0);
+        }
         if !self.here {
             self.since = 0;
             self.set = false;
@@ -178,6 +193,14 @@ impl Player {
     /// A zombie has caught it: a spot is looked for, as for one who has only just come. What it wears and carries stays with it.
     #[unconfined]
     pub fn is_caught(&mut self) {
+        self.is_lost();
+        self.moved = 1;
+        let s = self.feet.seen();
+        self.left = Some(Place { x: s.x, y: s.y, z: s.z });
+    }
+
+    /// It stands nowhere any more: a spot is looked for, as for one who has only just come.
+    pub fn is_lost(&mut self) {
         self.placed = false;
         self.set = false;
         self.since = 0;
@@ -191,9 +214,6 @@ impl Player {
         self.opened = 0;
         self.told.clear();
         self.fists.wants = false;
-        self.moved = 1;
-        let s = self.feet.seen();
-        self.left = Some(Place { x: s.x, y: s.y, z: s.z });
     }
 
     /// Its client looks into the garment of that id from now on, or into none (0).
@@ -245,6 +265,8 @@ impl Player {
         if self.waiting.len() >= WAITING_MOST {
             while self.waiting.len() > SAVED_MOST as usize {
                 let old = self.waiting.remove(0);
+                // (one that is let go counts among those that a fall takes)
+                let _ = self.seat.counts(old.turn);
                 self.answered = old.seq;
             }
         }
@@ -281,6 +303,7 @@ pub struct Island {
     pub horde: Horde,
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
+    pub rides: Rides,
 }
 
 /// A place where something is worn.
@@ -458,7 +481,9 @@ impl Island {
         let stamp = walker::stamp(&mut world);
         let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
+        // (after the stamp: from here on the chunks have their cars and bicycles in them)
+        world.set_fleet(true);
+        Island { rides: Rides::new(), world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -644,6 +669,7 @@ impl Island {
                 self.players[at].set = true;
                 // (the time in which no zombie notices it begins only now)
                 self.players[at].since = 0;
+                self.clear_of_vehicles(at);
             }
         }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
@@ -651,19 +677,169 @@ impl Island {
                 break;
             }
             let a = self.players[at].waiting.remove(0);
-            let mut feet = self.players[at].feet;
-            let c = feet.chunk();
-            self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
-            let _ = walker::walk(&self.world, &mut self.body, &mut feet, &a.press, &mut self.near);
+            let press = if self.players[at].seat.counts(a.turn) { a.press } else { fleet::still(&a.press) };
+            let who = self.players[at].who;
+            let (inside, place) = self.rides.seated(who);
+            let mut fell = false;
+            if inside == 0 {
+                let mut feet = self.players[at].feet;
+                let c = feet.chunk();
+                self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+                let _ = walker::walk(&self.world, &mut self.body, &mut feet, &press, &mut self.near);
+                if at < self.players.len() {
+                    self.players[at].feet = feet;
+                    if press.held & SWING != 0 {
+                        self.players[at].fists.wants = true;
+                    }
+                }
+            } else if place == 0 && self.players[at].alone == 0 {
+                fell = self.rides.drive(&mut self.world, who, &press, &mut self.near, &mut self.late);
+            }
             if at < self.players.len() {
-                self.players[at].feet = feet;
                 self.players[at].answered = a.seq;
-                self.players[at].aim = a.press.yaw;
-                if a.press.held & SWING != 0 {
-                    self.players[at].fists.wants = true;
+                self.players[at].aim = press.yaw;
+                if fell {
+                    // (the rest of its inputs wait for the next step: it is out of its seat only when everybody has moved)
+                    self.players[at].seat.falls();
+                    break;
                 }
             }
         }
+    }
+
+    /// Saved in a seat, or in a world without vehicles: where a car or bicycle stands now, it is put beside it.
+    #[unconfined]
+    fn clear_of_vehicles(&mut self, at: usize) {
+        if at >= self.players.len() || self.rides.aboard(self.players[at].who) {
+            return;
+        }
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+        if let Some(beside) = fleet::clear(&self.world, &feet, &mut self.near) {
+            if at < self.players.len() {
+                self.players[at].feet = beside;
+            }
+        }
+    }
+
+    /// Where players are, or are looked for a spot.
+    #[unconfined]
+    fn eyes(&self) -> Vec<Eye> {
+        let mut eyes: Vec<Eye> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && (p.placed || p.tries > 0) {
+                let c = p.feet.chunk();
+                eyes.push(Eye { area_x: shifted(c[0]), area_y: shifted(c[1]) });
+            }
+        }
+        eyes
+    }
+
+    /// The player at `at` has come in, on a new line.
+    pub fn comes(&mut self, at: usize) {
+        if at >= self.players.len() {
+            return;
+        }
+        let aboard = self.rides.aboard(self.players[at].who);
+        if at < self.players.len() {
+            self.players[at].joins(aboard);
+        }
+    }
+
+    /// The player at `at` gets into a vehicle, or over to another place of its own.
+    #[unconfined]
+    fn board(&mut self, at: usize, want: Want, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let eyes = self.eyes();
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        // (every try costs, whatever comes of it)
+        p.busy = HANDS;
+        let free = p.alone == 0 && p.feet.state & (SWIMS | CLIMBS) == 0 && !p.seat.is_down();
+        if let Some(seat) = self.rides.board(&mut self.world, p.who, &p.feet, free, want, &eyes, now, &mut self.near) {
+            p.feet = seat;
+            p.seat.changes(0);
+            p.fists.wants = false;
+        }
+    }
+
+    /// The player at `at` wants out: it gets out if it is slow enough and there is room.
+    #[unconfined]
+    fn leave(&mut self, at: usize, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        p.busy = HANDS;
+        if let Out::Beside(feet) = self.rides.out(&mut self.world, p.who, false, &mut self.near, now) {
+            p.feet = feet;
+            p.seat.changes(0);
+        }
+    }
+
+    /// The player at `at` has to get out of its seat, if it sits in one: it goes, it has come off, or a zombie has it. `how`: what its client
+    /// is told (rides.rt's Seating).
+    #[unconfined]
+    fn put_out(&mut self, at: usize, how: u8, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        match self.rides.out(&mut self.world, p.who, true, &mut self.near, now) {
+            Out::Beside(feet) => {
+                p.feet = feet;
+                p.seat.changes(how);
+            }
+            // (no room anywhere: looked for a spot as one that arrives)
+            Out::Nowhere => {
+                p.seat.changes(how);
+                p.is_lost();
+            }
+            Out::Not | Out::Stays => {}
+        }
+    }
+
+    /// What rolls by itself takes its step, everybody aboard goes with its seat, and riders who have come off get out.
+    #[unconfined]
+    fn carry(&mut self, now: u64) {
+        let mut lines: Vec<u16> = Vec::new();
+        for p in self.players.iter() {
+            if p.here && p.alone == 0 {
+                lines.push(p.who);
+            }
+        }
+        self.rides.roll(&mut self.world, &lines, &mut self.near, &mut self.late);
+        for (who, feet) in self.rides.carry(&self.world) {
+            if let Some(i) = index_of(&self.players, who) {
+                if i < self.players.len() {
+                    self.players[i].feet = feet;
+                }
+            }
+        }
+        let mut at = 0;
+        while at < self.players.len() {
+            if self.players[at].seat.off {
+                self.players[at].seat.off = false;
+                self.put_out(at, 1, now);
+            }
+            at += 1;
+        }
+    }
+
+    /// The vehicles that the player at `at` is told roll near it.
+    #[unconfined]
+    pub fn rolling(&self, at: usize) -> Vec<wire::tell::Roll>
+        ensures { length result ≤ 64 }
+    {
+        if at >= self.players.len() {
+            return Vec::new();
+        }
+        self.rides.rolling(&self.world, self.players[at].who, &self.players[at].feet)
     }
 
     /// The fists of the player at `at`: a blow, if it wants one and it is time.
@@ -672,8 +848,12 @@ impl Island {
         if at >= self.players.len() {
             return;
         }
+        let aboard = self.rides.aboard(self.players[at].who);
+        if at >= self.players.len() {
+            return;
+        }
         let p = &mut self.players[at];
-        let can = p.set && p.alone == 0 && p.feet.state & SWIMS == 0 && p.feet.state & CLIMBS == 0;
+        let can = p.set && p.alone == 0 && p.feet.state & SWIMS == 0 && p.feet.state & CLIMBS == 0 && !aboard;
         let (fists, falls) = strikes(&p.fists, can, every());
         p.fists = fists;
         if falls {
@@ -684,13 +864,16 @@ impl Island {
 
     /// Those whom a zombie has caught in this step are looked for a spot, and no zombie is after them any more.
     #[unconfined]
-    fn take_away(&mut self) {
+    fn take_away(&mut self, now: u64) {
         let mut caught: Vec<u16> = Vec::new();
         std::mem::swap(&mut caught, &mut self.horde.standin.caught);
         for &who in caught.iter() {
             if let Some(i) = index_of(&self.players, who) {
                 if i < self.players.len() && self.players[i].placed {
-                    self.players[i].is_caught();
+                    self.put_out(i, 2, now);
+                    if i < self.players.len() {
+                        self.players[i].is_caught();
+                    }
                 }
             }
             self.horde.forget(who);
@@ -741,11 +924,22 @@ impl Island {
         if at >= self.players.len() || self.players[at].works.len() == 0 {
             return;
         }
+        // (from a seat one opens no door and no cupboard; `spot` and `reaches` see to what lies on the ground)
+        let aboard = self.rides.aboard(self.players[at].who);
+        if at >= self.players.len() || self.players[at].works.len() == 0 {
+            return;
+        }
         match self.players[at].works.remove(0) {
-            Work::Door { name, opens } => self.work_door(at, name, opens, now),
+            Work::Door { name, opens } => {
+                if !aboard {
+                    self.work_door(at, name, opens, now);
+                }
+            }
+            Work::Board { want } => self.board(at, want, now),
+            Work::Leave => self.leave(at, now),
             Work::Take { lot_x, lot_y, id, want } => {
                 // (first of all: a house far away is not laid out for a wish that cannot be)
-                if !self.is_by(at, lot_x, lot_y) || at >= self.players.len() {
+                if aboard || !self.is_by(at, lot_x, lot_y) || at >= self.players.len() {
                     return;
                 }
                 let p = &mut self.players[at];
@@ -765,7 +959,7 @@ impl Island {
     /// Can the figure of the player at `at` reach what lies at that place?
     #[unconfined]
     fn reaches(&mut self, at: usize, x: u32, y: u32, z: u32) -> bool {
-        if at >= self.players.len() {
+        if at >= self.players.len() || self.rides.aboard(self.players[at].who) || at >= self.players.len() {
             return false;
         }
         let feet = self.players[at].feet;
@@ -868,10 +1062,10 @@ impl Island {
         self.ground.next = after(spot.id);
     }
 
-    /// Where the next thing that the player at `at` lets go of comes to lie. None: it swims.
+    /// Where the next thing that the player at `at` lets go of comes to lie. None: it swims, or it sits in a vehicle.
     #[unconfined]
     fn spot(&mut self, at: usize, now: u64) -> Option<Spot> {
-        if at >= self.players.len() {
+        if at >= self.players.len() || self.rides.aboard(self.players[at].who) || at >= self.players.len() {
             return None;
         }
         let feet = self.players[at].feet;
@@ -985,13 +1179,7 @@ impl Island {
     /// What nobody has been near for long enough becomes as it was, a little each step. Near is where a figure is, or a spot is looked for.
     #[unconfined]
     fn renew(&mut self, now: u64) {
-        let mut eyes: Vec<Eye> = Vec::new();
-        for p in self.players.iter() {
-            if p.here && (p.placed || p.tries > 0) {
-                let c = p.feet.chunk();
-                eyes.push(Eye { area_x: shifted(c[0]), area_y: shifted(c[1]) });
-            }
-        }
+        let eyes = self.eyes();
         if self.rounds.houses(&mut self.houses, &eyes, now) {
             self.renewed = true;
         }
@@ -1140,7 +1328,9 @@ impl Island {
     pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
         let begins = Instant::now();
         let mut gone: Vec<u16> = Vec::new();
-        for p in self.players.iter_mut() {
+        let mut at = 0;
+        while at < self.players.len() {
+            let p = &mut self.players[at];
             if p.here && p.alone == 0 {
                 p.spent = p.spent.saturating_add(1);
             }
@@ -1150,21 +1340,29 @@ impl Island {
             if p.here && p.alone > 0 {
                 p.alone = p.alone.saturating_add(1);
                 if p.alone > STANDS_ON || !p.placed {
-                    p.here = false;
-                    p.alone = 0;
-                    gone.push(p.who);
+                    // (out of its seat first)
+                    self.put_out(at, 2, now);
+                    if at < self.players.len() {
+                        let p = &mut self.players[at];
+                        p.here = false;
+                        p.alone = 0;
+                        gone.push(p.who);
+                    }
                 }
             }
+            at += 1;
         }
         let mut eyes: Vec<[i32; 2]> = Vec::new();
         for p in self.players.iter() {
-            if p.here && (p.placed || p.tries > 0) {
+            // (who sits in a vehicle looks out of the vehicle's own eyes, below)
+            if p.here && (p.placed || p.tries > 0) && !self.rides.aboard(p.who) {
                 // (a chunk's border is crossed in one step, and then the rooms of five more chunks have to be there: made in that step they took 43 ms)
                 for c in p.feet.chunks_soon() {
                     eyes.push(c);
                 }
             }
         }
+        self.rides.eyes(&mut eyes);
         self.world.set_eyes(&eyes);
         // (-1: nothing that has to be there in this very step, not even an eye's own chunk. Who has come stands until it is)
         let _ = self.world.stream_many(-1, CHUNKS_A_STEP);
@@ -1186,6 +1384,7 @@ impl Island {
             }
             at += 1;
         }
+        self.carry(now);
         // (when everybody has walked: so one report says where they all were before a door changed, and what they do next they do after it)
         at = 0;
         while at < self.players.len() {
@@ -1195,9 +1394,10 @@ impl Island {
             }
             at += 1;
         }
+        self.rides.rest(&mut self.world);
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &self.home);
-        self.take_away();
+        self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));
         self.renew(now);
