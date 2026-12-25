@@ -94,7 +94,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         // ПОРТ on the front, and on the end toward the street
         let word = [18, 17, 19, 21];
         board(b, fr, pal, mid, front + 5.0, top + 10.0, 0.0, 1.0, 76.0, 28.0, &word, 0x24435c);
-        board(b, fr, pal, mid - half, mid + front - s.d * 0.5, s.level(1) + 4.0, -1.0, 0.0, 80.0, 34.0, &word, 0x24435c);
+        board(b, fr, pal, mid - half, mid + front - s.d * 0.5, s.level(1) + 10.5, -1.0, 0.0, 80.0, 34.0, &word, 0x24435c); // (between the windows' frames)
         // the mast on the roof with its yard, and a vane
         b.mat = MAT_PLAIN;
         let (ma, mf) = (mid + 140.0, back + 90.0);
@@ -198,7 +198,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
             cube(b, fr, at(GALLERY_FROM, GALLERY_FROM + 8.0, y, y + 8.0, floor, deck - 18.0), timber);
         }
         cube(b, fr, at(GALLERY_FROM, GALLERY_FROM + 4.0, 64.0, s.d - OUTER_T, deck + 27.0, deck + 30.0), timber);
-        for n in 0..14 {
+        for n in 0..13 { // (a fourteenth would stand in the front wall)
             let y = 64.0 + (n as f64) * 36.0;
             cube(b, fr, at(GALLERY_FROM + 0.5, GALLERY_FROM + 3.5, y, y + 3.0, deck - 0.4, deck + 27.0), timber);
         }
@@ -223,7 +223,7 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
         let ceil = s.top() - 1.0;
         b.mat = MAT_WOOD | MAT_INDOOR;
         for x in [200.0, 420.0, 620.0] {
-            cube(b, fr, at(x - 6.0, x + 6.0, OUTER_T, s.d - OUTER_T, ceil - 16.0, ceil - 0.4), timber);
+            cube(b, fr, at(x - 6.0, x + 6.0, OUTER_T + 0.5, s.d - OUTER_T - 0.5, ceil - 16.0, ceil - 0.4), timber);
         }
         b.mat = MAT_PLAIN | MAT_INDOOR;
         for (x, y) in [(200.0, 280.0), (420.0, 280.0)] {

@@ -194,5 +194,6 @@ A hamlet's jetty and what belongs to it. The yard is `a` -1700 to -600, `o` ±13
 
 - `tools/check-roads.sh`: on nine seeds all five are there, and a road comes to every gate.
 - `tools/check-civic.sh` has the sixteen houses on every seed: level, dry, clear of roads and lots, a way in, rooms and supplies; alone and fast: `build/civiccheck-rustc places SEED`.
+- `tools/check-planes.sh outsides`: no two faces that look different in one plane, on all of it, with the houses shut and opened.
 - `survivalcheck ferry`: one steps aboard, the rails hold, F takes the wheel, and she is steered to the islet and home on two seeds.
 - `survivalcheck places`: nothing grows there, one walks dry to the end of every floor, is not held back by the sea, does not get up from the water, and a boat floats beside.

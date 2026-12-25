@@ -544,8 +544,9 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
             }
             let glass = if k == 0 { TALL } else { GLASS };
             let foot = s.level(k as i32) + SILL;
-            let (lo, hi) = (o.from * wharf::CELL - 8.0, o.to * wharf::CELL + 8.0);
-            for (z0, z1, out) in [(foot - 8.0, foot - 3.5, 7.0), (foot + glass + 5.5, foot + glass + 12.0, 4.0)] {
+            // (the sill holds the lower part of `rich_window`'s wooden one in it, and touches the thinner one of the opened house)
+            for (z0, z1, out, more) in [(foot - 8.8, foot - 3.5, 10.0, 9.5), (foot + glass + 5.5, foot + glass + 12.0, 4.0, 8.0)] {
+                let (lo, hi) = (o.from * wharf::CELL - more, o.to * wharf::CELL + more);
                 if o.along_i {
                     let (v0, v1) = if o.at == 0.0 { (f0 - out, f0) } else { (f1, f1 + out) };
                     fr.cuboid(b, a0 + lo, a0 + hi, v0, v1, z0, z1, stone);

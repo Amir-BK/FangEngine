@@ -6,12 +6,15 @@
 //              cross (BAND)
 //   lift       the dead cable car's stations, towers and cabins from outside: everything there but the ground and what grows. Where one of the two lies
 //              inside another body nobody sees it, and it does not count
-//   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge: only by name, they still have such faces
+//   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge, their houses first shut and then opened, with
+//              their rooms
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
 // names (furniture, lattice, ...) check only those parts.
 use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
+use worldgen::civic::LODGE;
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
+use worldgen::places::{Spot, FERRY, FISHERS, PARK_FROM, PARK_HALF, PORT, TOWER_YARD};
 use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
 use worldlib::game::SEEDS;
 use worldlib::gfx::Pal;
@@ -181,13 +184,30 @@ fn first_hit(b: &Batch, from: [f64; 3], way: [f64; 3]) -> Option<(f64, bool)> {
     first
 }
 
+// Whether a face that looks up passes through `at`: what stands there stands on a floor.
+fn floor_at(b: &Batch, at: [f64; 3]) -> bool {
+    let above = [at[0], at[1] + 0.1, at[2]];
+    (0..b.colors.len()).any(|t| {
+        let n = b.normals[t];
+        n.y > 0.9 && tri_of(b, t).map_or(false, |q| {
+            let h = (q.d - q.n[0] * at[0] - q.n[2] * at[2]) / q.n[1];
+            let side = |i: usize, j: usize| (q.p[j][0] - q.p[i][0]) * (at[2] - q.p[i][2]) - (q.p[j][2] - q.p[i][2]) * (at[0] - q.p[i][0]);
+            let s = [side(0, 1), side(1, 2), side(2, 0)];
+            (h - above[1]).abs() < 0.2 && (s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0))
+        })
+    })
+}
+
 // Whether no eye gets to where it could see a face at `at`: it is under the ground, or an underside closer to it than LOW, or inside a body or
-// a shut house. From outside one never sees the back of a face, from inside mostly (but not downwards: a shut house has no floor).
+// a shut house, or an underside that lies on a floor. From outside one never sees the back of a face, from inside mostly (but not downwards: a shut house has no floor).
 fn buried(b: &Batch, face: usize, at: [f64; 3]) -> bool {
     const LOW: f64 = 20.0;
     let n = b.normals[face];
     let n = [n.x as f64, n.y as f64, n.z as f64];
     let from = [at[0] + n[0] * 0.3, at[1] + n[1] * 0.3, at[2] + n[2] * 0.3];
+    if n[1] < -0.7 && floor_at(b, at) {
+        return true;
+    }
     match first_hit(b, from, [0.0013, -1.0, 0.0017]) {
         None => return true,
         Some((far, _)) => {
@@ -350,6 +370,18 @@ fn name(m: u8) -> String {
     }
 }
 
+// Builds the rooms of the houses round a chunk, as the game does for who stands there.
+fn open_houses(w: &mut World, cx: i32, cy: i32) {
+    let (mut idle, mut rounds) = (0, 0);
+    while idle < 3 && rounds < 20000 {
+        rounds += 1;
+        let made = w.plans_made;
+        w.prefetch_house(cx, cy);
+        let built = w.build_next(cx, cy);
+        idle = if built || w.plans_made != made || w.plans.iter().any(|p| !p.ready()) { 0 } else { idle + 1 };
+    }
+}
+
 fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool) -> usize {
     let mut w = World::with_max(SEEDS[0], reach + 3);
     if island {
@@ -363,15 +395,7 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     w.radius = reach;
     let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
     w.stream(cx, cy, reach, 0);
-    // the rooms of the houses round the middle
-    let (mut idle, mut rounds) = (0, 0);
-    while idle < 3 && rounds < 20000 {
-        rounds += 1;
-        let made = w.plans_made;
-        w.prefetch_house(cx, cy);
-        let built = w.build_next(cx, cy);
-        idle = if built || w.plans_made != made || w.plans.iter().any(|p| !p.ready()) { 0 } else { idle + 1 };
-    }
+    open_houses(&mut w, cx, cy);
     let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
     let mut bad = 0;
     for part in 0..2 {
@@ -418,6 +442,23 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     bad
 }
 
+// The chunks that a place reaches into: the rectangle a0..a1 by o0..o1 of its frame, and what stands on its edge.
+fn cells_of(at: &Spot, r: [f64; 4]) -> Vec<(i32, i32)> {
+    const EDGE: f64 = 200.0;
+    let mut out: Vec<(i32, i32)> = Vec::new();
+    let (na, no) = (((r[1] - r[0] + 2.0 * EDGE) / 250.0) as i32 + 1, ((r[3] - r[2] + 2.0 * EDGE) / 250.0) as i32 + 1);
+    for i in 0..na + 1 {
+        for j in 0..no + 1 {
+            let p = at.at(r[0] - EDGE + (r[1] - r[0] + 2.0 * EDGE) * i as f64 / na as f64, r[2] - EDGE + (r[3] - r[2] + 2.0 * EDGE) * j as f64 / no as f64);
+            let c = ((p.0 / 1000.0).floor() as i32, (p.1 / 1000.0).floor() as i32);
+            if !out.contains(&c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
 // The outsides of what an island has only once or twice: the cable car, or the other places.
 fn outsides(lift: bool, list_all: bool) -> usize {
     let mut w = World::with_max(SEEDS[0], 4);
@@ -434,54 +475,78 @@ fn outsides(lift: bool, list_all: bool) -> usize {
             return 1;
         }
     };
-    // name, the middle, how many chunks round it
-    let mut spots: Vec<(&str, f64, f64, i32)> = Vec::new();
-    match &net.lift {
-        Some(l) if lift => {
+    // name, and the chunks it is in
+    let mut spots: Vec<(&str, Vec<(i32, i32)>)> = Vec::new();
+    let round = |x: f64, y: f64, half: f64| cells_of(&Spot { x: x, y: y, z: 0.0, ux: 1.0, uy: 0.0 }, [-half, half, -half, half]);
+    if lift {
+        if let Some(l) = &net.lift {
             for (k, s) in l.stands.iter().enumerate() {
                 let end = k == 0 || k == l.stands.len() - 1;
-                spots.push((if k == 0 { "valley-station" } else if end { "summit-station" } else { "tower" }, s.x, s.y, 0));
+                spots.push((if k == 0 { "valley-station" } else if end { "summit-station" } else { "tower" }, vec![((s.x / 1000.0).floor() as i32, (s.y / 1000.0).floor() as i32)]));
             }
             let at = worldlib::skilift::hung(l);
-            spots.push(("cabins", at[0], at[1], 1));
+            spots.push(("cabins", round(at[0], at[1], 800.0)));
         }
-        _ => spots.extend(worldlib::landmarks::named(&net).iter().map(|n| (n.name, n.x, n.y, 1))),
+    } else {
+        if let Some(t) = &net.places.tower {
+            spots.push(("tower", cells_of(&t.at, TOWER_YARD)));
+        }
+        if let Some(p) = &net.places.park {
+            spots.push(("park", cells_of(&p.at, [-PARK_FROM, p.terraces[4].a1, -PARK_HALF, PARK_HALF])));
+        }
+        for q in net.places.quays.iter() {
+            let out = q.decks.iter().fold(0.0f64, |m, d| m.max(d.a1));
+            spots.push((match q.kind { PORT => "port", FISHERS => "village", FERRY => "ferry", _ => "ferry-isle" }, cells_of(&q.at, [-q.back, out, -q.half, q.half])));
+        }
+        if let Some(l) = net.lots.iter().find(|l| l.civic == LODGE) {
+            spots.push(("lodge", round(l.px, l.py, 800.0)));
+        }
     }
     let part = if lift { "lift" } else { "outsides" };
     let grows = |m: u8| m == MAT_GROUND || m == MAT_FOLIAGE || m == MAT_LEAF || m == MAT_GRASS || m == MAT_WATER;
     let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
-    let take = |m: u8| !grows(m) && !road(m) && m & MAT_INDOOR == 0;
+    let take = |m: u8| !grows(m) && !road(m);
     let mut bad = 0;
-    let mut done: Vec<(i32, i32)> = Vec::new();
-    for (what, x, y, reach) in spots.iter() {
-        let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
-        w.radius = *reach;
-        w.stream(cx, cy, *reach, 0);
-        let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
-        for at in 0..(2 * reach + 1) * (2 * reach + 1) {
-            let (qx, qy) = (cx + at % (2 * reach + 1) - reach, cy + at / (2 * reach + 1) - reach);
-            let c = match w.get(qx, qy) {
-                Some(i) if !done.contains(&(qx, qy)) => &w.slots[i],
-                _ => continue,
-            };
-            done.push((qx, qy));
-            let b = &c.land;
-            faces += b.mats.iter().filter(|m| take(**m)).count();
-            for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
-                if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
-                    continue;
+    // the houses as one sees them from afar, shut, and then as they are close by, with their rooms
+    for open in [false, true] {
+        if open && lift {
+            break; // (nothing there has rooms)
+        }
+        for (what, cells) in spots.iter() {
+            let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
+            let mut round = (i32::MIN, i32::MIN);
+            for (qx, qy) in cells.iter().copied() {
+                // (the eye goes on when it comes to a chunk that is not beside it)
+                if round.0 == i32::MIN || (qx - round.0).abs() > 1 || (qy - round.1).abs() > 1 {
+                    round = (qx, qy);
+                    w.radius = 1;
+                    w.stream(qx, qy, 1, 0);
+                    if open {
+                        open_houses(&mut w, qx, qy);
+                    }
                 }
-                pairs += 1;
-                area += f.area;
-                if list_all || pairs <= 3 {
-                    let (p, q) = (b.colors[f.a], b.colors[f.b]);
-                    println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", what, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+                let c = match w.get(qx, qy) {
+                    Some(i) => &w.slots[i],
+                    None => continue,
+                };
+                let b = &c.land;
+                faces += b.mats.iter().filter(|m| take(**m)).count();
+                for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
+                    if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
+                        continue;
+                    }
+                    pairs += 1;
+                    area += f.area;
+                    if list_all || pairs <= 3 {
+                        let (p, q) = (b.colors[f.a], b.colors[f.b]);
+                        println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", if open { format!("{}, opened", what) } else { what.to_string() }, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+                    }
                 }
             }
+            let ok = pairs == 0 && faces > 0;
+            bad += if ok { 0 } else { 1 };
+            println!("{} {}.{}{} no two different faces in one plane, of {} in {} chunks: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, part, what, if open { ", opened," } else { "" }, faces, cells.len(), pairs, area);
         }
-        let ok = pairs == 0 && faces > 0;
-        bad += if ok { 0 } else { 1 };
-        println!("{} {}.{} no two different faces in one plane, of {}: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, part, what, faces, pairs, area);
     }
     if spots.is_empty() {
         println!("FAIL {}: nothing to look at", part);
@@ -517,7 +582,7 @@ fn main() {
         bad += outsides(true, list_all);
         done += 1;
     }
-    if only.iter().any(|a| *a == "outsides") {
+    if wanted("outsides") {
         bad += outsides(false, list_all);
         done += 1;
     }
