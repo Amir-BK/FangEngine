@@ -41,6 +41,9 @@ use worldlib::townprops::{list_props, PROP_YARD};
 use worldlib::survive_loot::things_in;
 use worldlib::town::{openable_lots, organic_spec_of, HouseSpec};
 
+const PLANS: usize = 5 + SEEDS.len(); // density to kinds, and the farms of each seed
+const PARTS: usize = PLANS + SEEDS.len() + 3; // the plans; the lodge and the places of each seed; the towns of the grid; the organic ones; the country's sites
+
 // What the far view draws of a site (outposts::pieces) must be in the site's own chunks, vertex for vertex, and be there at all.
 fn afar(seed: &Seed, cache: &mut Cache, s: &Site) -> bool {
     let pal = Pal::new();
@@ -750,11 +753,10 @@ fn density() -> bool {
     ok
 }
 
-// Every seed's island: the barns beside its farmhouses, against the world itself.
-fn farms() -> bool {
+// The island of one seed: the barns beside its farmhouses, against the world itself.
+fn farms(name: &str) -> bool {
     let mut ok = true;
-    let (mut all_houses, mut all_barns) = (0, 0);
-    for name in SEEDS.iter() {
+    {
         let world = |civic: bool| {
             let mut s = Seed::new(name);
             s.relief = true;
@@ -967,8 +969,6 @@ fn farms() -> bool {
             }
         }
         let barns = ends - houses;
-        all_houses += houses;
-        all_barns += barns;
         levels.sort_by(|a, b| a.total_cmp(b));
         let of = |q: f64| levels.get(((levels.len() as f64 - 1.0) * q) as usize).copied().unwrap_or(0.0);
         println!("{}: {} farmhouses, {} barns ({:.0} %), {} with a field, the farthest {:.0} from its house: {} wrong", name, houses, barns, 100.0 * barns as f64 / houses as f64, fields, farthest, wrong.len());
@@ -985,7 +985,6 @@ fn farms() -> bool {
         }
         ok = ok && wrong.is_empty() && barns * 3 > houses;
     }
-    println!("barns beside {} of {} farmhouses", all_barns, all_houses);
     ok
 }
 
@@ -1006,20 +1005,43 @@ fn main() {
         println!("{}", if ok { "PASS" } else { "FAIL" });
         return;
     }
+    // civiccheck part K: one of its PARTS alone, for tools/check-civic.sh, which runs them side by side and joins what they print; without a
+    // number: how many there are
+    let mut only = PARTS;
+    if args.len() > 1 && args[1] == "part" {
+        only = if args.len() > 2 { args[2].parse().unwrap_or(PARTS) } else { PARTS };
+        if only >= PARTS {
+            println!("{}", PARTS);
+            return;
+        }
+    }
+    let asked = |k: usize| only == PARTS || only == k;
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
-    let mut ok = density();
-    ok = layouts(&seed) && ok;
-    ok = flat_layouts(&seed) && ok;
-    ok = loot(&seed) && ok;
-    ok = kinds() && ok;
-    ok = farms() && ok;
-    for name in SEEDS.iter() {
-        ok = skilift::run(name) && ok;
-        ok = places::run(name) && ok;
+    let mut ok = true;
+    for k in 0..PLANS {
+        if asked(k) {
+            ok = match k {
+                0 => density(),
+                1 => layouts(&seed),
+                2 => flat_layouts(&seed),
+                3 => loot(&seed),
+                4 => kinds(),
+                _ => farms(SEEDS[k - 5]),
+            } && ok;
+        }
+    }
+    for k in 0..SEEDS.len() {
+        if asked(PLANS + k) {
+            ok = skilift::run(SEEDS[k]) && ok;
+            ok = places::run(SEEDS[k]) && ok;
+        }
     }
     for organic in [false, true] {
+        if !asked(PARTS - 3 + organic as usize) {
+            continue;
+        }
         seed.grown = organic; // as the game has them
         let mut cache = Cache::new();
         cache.air.on = true;
@@ -1121,6 +1143,14 @@ fn main() {
                 ok = false;
             }
         }
+    }
+    if !asked(PARTS - 1) {
+        if !ok {
+            println!("FAIL civic buildings");
+            std::process::exit(1);
+        }
+        println!("ALL PASS");
+        return;
     }
     seed.grown = false;
     let mut cache = Cache::new();

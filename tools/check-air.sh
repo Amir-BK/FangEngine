@@ -7,6 +7,7 @@
 # agree bit for bit) is required to pass too, with the same text from the three builds: build/air/check-relief-{rustc,dev,o3}.txt.
 # `aircheck roads` (islands with their own roads, where the airfields are fenced compounds: parked, taxi, take-off both ways and the circuit)
 # is run by the rustc and -O3 builds: build/air/check-roads-{rustc,o3}.txt. So are both with the tall trees (`relief forest`, `roads forest`).
+# The two on roads take longest: each runs as four processes (`part 0` to `part 3`, a seed each and the mountain), put together in their order.
 #   bash tools/check-air.sh            build and check
 #   bash tools/check-air.sh --no-build check the binaries already in build/
 # Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
@@ -48,12 +49,20 @@ for v in rustc dev o3; do
   "$bin" relief > "$O/check-relief-$v.txt" & run[relief-$v]=$!
   if [ $v != dev ]; then
     "$bin" relief forest > "$O/check-forest-$v.txt" & run[forest-$v]=$!
-    "$bin" roads > "$O/check-roads-$v.txt" & run[roads-$v]=$!
-    "$bin" roads forest > "$O/check-roads-forest-$v.txt" & run[roads-forest-$v]=$!
+    for p in 0 1 2 3; do
+      "$bin" roads part $p > "$O/part-roads-$v-$p.txt" & run[roads-$v-$p]=$!
+      "$bin" roads forest part $p > "$O/part-roads-forest-$v-$p.txt" & run[roads-forest-$v-$p]=$!
+    done
   fi
 done
 for k in "${!run[@]}"; do
   wait "${run[$k]}" || { echo "$k: exit status $?" >&2; status=1; }
+done
+for v in rustc o3; do
+  for k in roads roads-forest; do
+    cat "$O/part-$k-$v-"[0-3].txt | grep -v '^ALL PASS$' > "$O/check-$k-$v.txt" || true
+    if [ "$(cat "$O/part-$k-$v-"[0-3].txt | grep -c '^ALL PASS$')" = 4 ]; then echo "ALL PASS" >> "$O/check-$k-$v.txt"; fi
+  done
 done
 for v in rustc dev o3; do
   echo "== $v: $(grep -c '^PASS' "$O/check-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-$v.txt") FAIL"
