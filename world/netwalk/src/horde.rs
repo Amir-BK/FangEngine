@@ -584,13 +584,16 @@ struct Light {
     longest: f64,
     at: Option<(f64, f64)>,
     way: f64,
+    known: HashSet<u32>,
+    born: u32,
+    nearest: f64, // that one has come into the world
 }
 
 // As many players as have come, each in a town of its own, on a server that is kept to one processor. What it says of its steps is for the script.
 pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
     let mut check = Check { failures: 0 };
     let mut dice = Dice { s: 5 };
-    let mut all: Vec<Light> = players(kept).into_iter().enumerate().map(|(k, (key, _))| Light { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, yaw: (k as u16) * 4096, reports: 0, zombies: 0, most: 0, after: 0, bytes: 0, last: 0.0, longest: 0.0, at: None, way: 0.0 }).collect();
+    let mut all: Vec<Light> = players(kept).into_iter().enumerate().map(|(k, (key, _))| Light { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, yaw: (k as u16) * 4096, reports: 0, zombies: 0, most: 0, after: 0, bytes: 0, last: 0.0, longest: 0.0, at: None, way: 0.0, known: HashSet::new(), born: 0, nearest: 1.0e9 }).collect();
     let from = Instant::now();
     let mut steps = 0u32;
     let mut start = 0.0;
@@ -622,6 +625,14 @@ pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
                         c.reports += 1;
                     }
                     Some(Tell::Herd { list, .. }) => {
+                        if let Some(p) = c.at {
+                            for z in Report::of(now, &m).list {
+                                if c.known.insert(z.id) {
+                                    c.born += 1;
+                                    c.nearest = c.nearest.min((z.at[0] - p.0).hypot(z.at[1] - p.1));
+                                }
+                            }
+                        }
                         c.zombies += list.len() as u64;
                         c.most = c.most.max(list.len());
                         c.after += list.iter().filter(|z| z.state == SEES || z.state == HUNTS).count() as u64;
@@ -671,6 +682,8 @@ pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
     let told: Vec<f64> = all.iter().map(|c| c.zombies as f64 / (c.reports.max(1) as f64)).collect();
     let least = told.iter().cloned().fold(1.0e9, f64::min);
     check.line(least > 5.0, &format!("each is told of {:.0} zombies or more ({:.0} on the average, {} at the most), {:.1} of them after somebody", least, told.iter().sum::<f64>() / told.len() as f64, all.iter().map(|c| c.most).max().unwrap_or(0), all.iter().map(|c| c.after as f64 / (c.reports.max(1) as f64)).sum::<f64>()));
+    let nearest = all.iter().map(|c| c.nearest).fold(1.0e9, f64::min);
+    check.line(nearest > NEVER - 20.0, &format!("{} came into the world round them, the nearest {:.1} m from its player", all.iter().map(|c| c.born).sum::<u32>(), nearest * 0.03));
     println!("     they walked {:.0} m on the average; {:.1} KB a second to each", all.iter().map(|c| c.way).sum::<f64>() * 0.03 / all.len() as f64, all.iter().map(|c| c.bytes).sum::<u64>() as f64 / 1024.0 / took / all.len() as f64);
     end(&check);
 }
