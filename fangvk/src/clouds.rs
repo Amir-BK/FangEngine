@@ -3,7 +3,7 @@
 // as an input attachment (every sample of it, so silhouettes stay antialiased), blends the clouds over the colour (premultiplied), then
 // draws what goes on top (the see-through blend draw, the HUD) and resolves. With the switch off nothing here is used and the render
 // pass, the pipelines and every frame are what they were.
-// Large frames (more pixels than HALF_ABOVE) march the sky at half size: a render pass of its own,
+// Large frames (more pixels than HALF_ABOVE) march the sky at half size (above THIRD_ABOVE at a third): a render pass of its own,
 // recorded before the scene's (record_low), fills a target half as wide and high without reading any depth, and the cloud subpass takes
 // its pixels from there wherever no surface lies within the ray's band of cloud (cloud.frag). The low pass is always begun and ended, so
 // that the target's layout is right for the descriptor; on small frames the target is one pixel and nothing is drawn.
@@ -20,6 +20,7 @@ pub const PERIOD: f64 = 7680.0; // renderer units (23 km): the weather map repea
 pub const PARAM_BYTES: usize = 224; // fourteen vec4, see cloud.frag
 pub const SHADE_SIDE: i32 = 1024; // the map of what the clouds do to the light (cloud.frag with SHADOW): texels across one PERIOD
 const HALF_ABOVE: i64 = 1280 * 720; // pixels of the frame
+const THIRD_ABOVE: i64 = 2560 * 1440; // and from here on at a third: the clouds are soft enough
 pub const WEATHER_N: usize = 512; // texels of the weather map (15 units, 45 m each), stored with a border of one texel
 pub const VOLUME_N: usize = 64; // voxels a side of the noise volume, stored as 8 x 8 slices with a border of one texel
 pub const ATLAS_SIZE: usize = 8 * (VOLUME_N + 2);
@@ -140,7 +141,8 @@ impl CloudPass {
     // The size of the half-size target for a frame of width x height (and whether the march is at half size at all).
     pub fn low_size(&mut self, width: i32, height: i32) -> (i32, i32) {
         self.half = (width as i64) * (height as i64) > HALF_ABOVE;
-        let (w, h) = if self.half { ((width + 1) / 2, (height + 1) / 2) } else { (1, 1) };
+        let k = if (width as i64) * (height as i64) > THIRD_ABOVE { 3 } else { 2 };
+        let (w, h) = if self.half { ((width + k - 1) / k, (height + k - 1) / k) } else { (1, 1) };
         self.low_extent = VkExtent2D { width: w as u32, height: h as u32 };
         let p = &mut self.params;
         p[52] = width as f32;
@@ -1123,6 +1125,9 @@ pub fn weather_map() -> Vec<u8> {
     stretch(&mut cells);
     stretch(&mut tall);
     equalize(&mut cover);
+    // spread evenly, a small cloud's edge is a cliff: too steep for the billows to shape, and thinner than the march's steps
+    soften(&mut cover, n);
+    soften(&mut cover, n);
     let skip: usize = SKIP;
     let mut wide: Vec<f32> = vec![0.0; n * n];
     let mut far: Vec<f32> = vec![0.0; n * n];
@@ -1160,6 +1165,22 @@ pub fn weather_map() -> Vec<u8> {
 }
 
 pub const SKIP: usize = 12; // texels: the reach of the blue channel (cloud.frag's CLEAR_REACH is it in units, less a margin)
+
+// Every value becomes the mean of the 3 x 3 round it (the map wraps).
+fn soften(v: &mut Vec<f32>, n: usize) {
+    let old: Vec<f32> = v.clone();
+    for y in 0..n {
+        for x in 0..n {
+            let mut sum: f32 = 0.0;
+            for j in 0..3 {
+                for i in 0..3 {
+                    sum += old[((y + n + j - 1) % n) * n + (x + n + i - 1) % n];
+                }
+            }
+            v[y * n + x] = sum / 9.0;
+        }
+    }
+}
 
 // Replaces every value by its rank, 0 to 1 (by a histogram of 4096 steps).
 fn equalize(v: &mut Vec<f32>) {

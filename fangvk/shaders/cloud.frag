@@ -76,6 +76,7 @@ float g_deep;       // out: how far inside the cloud's outline the point is, 0 t
 float g_crease;     // out: 1 on top of the lumps, 0 in the folds between them
 float g_high;       // out: how high up its own column
 bool g_soft = false; // in: for the way to the sun, a softer edge, so that the shadows on a cloud have no hard rims
+float g_field;      // out: the cloud's shape before it is cut off at 0: how close to one a point outside is (at most 0 there)
 bool g_near;        // out: the point is in or close to a cloud's smooth shape: where the march takes short steps
 
 vec4 weather4(vec2 share) {
@@ -104,6 +105,7 @@ vec3 noise3(vec3 q) {
 float cloud_density(vec3 world_pos, float time) {
     g_clear = false;
     g_near = false;
+    g_field = -1.0;
     float base = c.v[8].x;
     float h = (world_pos.y - base) / (c.v[8].y - base);
     vec2 w = world_pos.xz - WIND * time;
@@ -123,14 +125,16 @@ float cloud_density(vec3 world_pos, float time) {
     vec3 m = 0.5 * (weather(at + vec2(5.2, 2.1)) + weather(at - vec2(5.2, 2.1)));
     float s = (m.r - threshold) / max(1.0 - threshold, 0.02);
     // a rim is near before the ray is in it: a long step would jump over a thin one, here in one pixel and there not in the next
-    g_near = s > -0.16;
+    g_near = s > -0.6;
     if (s <= 0.0) {
+        g_field = -0.5 + 0.5 * max(s, -1.0);
         return 0.0;
     }
     float tall = clamp(0.10 + 0.14 * s + 0.88 * m.g, 0.14, 1.0);
     float hp = h / tall;
     if (hp >= 1.0) {
-        g_near = hp < 1.25;
+        g_near = hp < 1.6;
+        g_field = max(-0.5 * hp, -1.0);
         return 0.0;
     }
     g_deep = s;
@@ -139,11 +143,13 @@ float cloud_density(vec3 world_pos, float time) {
     // a flat base, a dome above it: the footprint shrinks going up
     float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.07, h);
     if (body <= 0.0) {
+        g_field = -0.5;
         return 0.0;
     }
     // the billows bite harder higher up: the base stays flat and whole, the tops and sides are cauliflower
     float bite = mix(0.55, 1.0, smoothstep(0.02, 0.2, h));
     float d = body - (1.0 - smoothstep(0.2, 0.85, broad.x)) * 0.95 * bite;
+    g_field = max(d, -0.45);
     if (d <= -0.25) {
         return 0.0;
     }
@@ -155,6 +161,7 @@ float cloud_density(vec3 world_pos, float time) {
         d += lump * (lumps - 0.52) * 0.95 * bite * (lumps > 0.52 ? min(body * 2.2, 1.0) : 1.0);
         g_crease = mix(0.6, lumps, lump);
     }
+    g_field = d;
     if (d <= 0.0) {
         return 0.0;
     }
@@ -164,18 +171,22 @@ float cloud_density(vec3 world_pos, float time) {
         d -= detail * (1.0 - fine) * 0.32 * (1.0 - smoothstep(0.1, 0.55, d));
     }
     // the rim frays into threads, more so high up and where the cloud is thin
-    if (lump > 0.0 && d < 0.4) {
-        d -= lump * smoothstep(0.35, 0.75, noise3(q.zxy / 240.0).z) * 0.16 * (1.0 - d / 0.4) * (0.5 + 0.5 * hp);
+    if (lump > 0.0 && d < 0.6 && !g_soft) {
+        // (drawn out along the wind, three times as long; every length across the ground divides PERIOD)
+        float thread = 0.6 * noise3(vec3(q.x / 480.0, q.yz / 160.0)).z + 0.4 * noise3(vec3(q.z / 64.0, q.x / 192.0, q.y / 64.0)).z;
+        d -= lump * smoothstep(0.30, 0.70, thread) * 0.42 * (1.0 - d / 0.6) * (0.55 + 0.45 * hp);
     }
+    g_field = d;
     if (g_soft) {
         return clamp(0.75 * d, 0.0, 0.8);
     }
-    // thin at the rim, so that it is soft, and softer far away, where an edge is thinner than a step
-    return clamp(d * smoothstep(-0.05, 0.34, d) * mix(1.7, 1.2, smoothstep(900.0, 4500.0, g_dist)), 0.0, 1.0);
+    // a veil at the rim that thickens slowly inwards; and a small cloud, or the outskirts of a large one, is a veil all through
+    return clamp(d * smoothstep(-0.05, 0.75, d) * 1.7, 0.0, 1.0) * mix(0.22, 1.0, smoothstep(0.10, 0.75, s));
 }
 
 // ---- the march --------------------------------------------------------------------------------------------------------------
-const float EXTINCTION = 0.14;      // per unit at density 1
+const float EXTINCTION = 0.075;     // per unit at density 1, for the eye
+const float SHADING = 0.12;         // and for the light on its way in: a little more, or the thinner clouds have no form
 const float T_MAX = 9000.0;         // 27 km: the clouds fade out before it
 #ifdef LOW
 const float STEP_BASE = 8.0;        // the half-size rays are twice as far apart, and their steps longer: about a quarter fewer
@@ -188,7 +199,10 @@ const float REFINE = 0.5;           // inside and at the edge of a cloud the ste
 const float STEP_LONG = 36.0;       // no step is longer: far away they jumped over whole small clouds, in one pixel and not the next
 const int MAX_STEPS = 480;          // (only rays along the layer come near it; with 200 they ended inside a bank, and it had holes)
 const int BISECT = 6;               // (with 3 the skin still lay by the jitter, and a cloud near by had a weave)
+const int PEAK = 5;               // rounds of the search for a sliver of cloud between two of the short steps' places
 const int LIGHT_STEPS = 7;
+const float THIN_NEAR = 0.07;       // of the density, at the eye: in a cloud one still sees its folds go by, and the aeroplane
+const float THIN_FAR = 170.0;       // units: from here on a cloud is as dense as it looks from outside
 const float OPAQUE = 0.03;          // the march stops when this little still comes through
 
 float haze(float t, float a, float b) {
@@ -218,7 +232,11 @@ float light_depth(vec3 p, vec3 light, float time) {
     }
     g_soft = false;
     g_dist = dist;
-    return sum * EXTINCTION;
+    return sum * SHADING;
+}
+
+float extinction(float t) {
+    return EXTINCTION * mix(THIN_NEAR, 1.0, smoothstep(0.0, THIN_FAR, t));
 }
 
 // The next of the short steps' fixed places after t: every ray has them where steps of REFINE * (STEP_BASE + STEP_GROW * t) from the
@@ -251,7 +269,7 @@ vec2 slab(vec3 eye, vec3 ray) {
 
 // The clouds along the ray from the eye up to t_far: rgb their light, a what they let through; and in near_sum the same up to t_near
 // (the same thing unless the pixel is a silhouette). eye is in world coordinates.
-vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
+vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
     float base = c.v[8].x;
     float top = c.v[8].y;
     float time = c.v[8].w;
@@ -278,13 +296,16 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
         vec3 under = mix(mix(side, up, 0.55), veil, 0.12) * 0.80; // the light from around at the base and at the top
         vec3 over = mix(side, up, 0.6) * 0.80;
 #endif
-        // Coarse steps through empty air (their places jittered). The first sample near a cloud (in its smooth shape, which is much
+        // Coarse steps through empty air (at the same places for all rays: jittered, a thin rim was found in one pixel and not in the next). The first sample near a cloud (in its smooth shape, which is much
         // thicker than a step) goes back one step and looks on in short ones at fixed places; the first of those inside the cloud is
         // followed back to the surface by halving, and the short steps inside start there. So the edge is where it is and not where a
         // long step happened to fall, and there is no grain (there is no history to average over).
         float t = t_in;
         float done = t_in; // what the short steps have summed up to
         float air = t_in;  // the last place found outside
+        float air_field = -1.0; // and the field there, and at the one before
+        float air2 = t_in;
+        float air2_field = -1.0;
         bool fine = false;
         bool inside = false;
         int empty = 0;
@@ -295,10 +316,10 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 break;
             }
             float dt = min(STEP_BASE + STEP_GROW * t, STEP_LONG);
-            float next = !fine ? t + dt : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.0) : // (short at the skin: a thin rim is not stepped over)
+            float next = !fine ? t + dt : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.25) * mix(2.0, 1.0, smoothstep(0.0, THIN_FAR, t)) : // (short at the skin: a thin rim is not stepped over; long close to the eye, where the cloud is thin)
                 next_place(t);
             float seg = min(next, t_end) - t;
-            float at = t + seg * (fine ? 0.5 : jitter);
+            float at = t + seg * 0.5;
             vec3 p = eye + ray * at;
             g_dist = at;
             float d = cloud_density(p, time) * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
@@ -318,12 +339,44 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                     t = max(at - dt, 0.0);
                     t = max(next_place(max(t - 1.5 * REFINE * dt, 0.0)), done); // (on one of the fixed places: from a jittered one the first look differs from pixel to pixel)
                     air = t;
+                    air2 = t;
+                    air_field = -1.0;
+                    air2_field = -1.0;
                     continue;
                 }
                 empty = 0;
-                if (d > 0.0 && !inside) {
+                float in_it = at;
+                float field = g_field;
+                bool found = d > 0.0;
+                if (!found && !inside && air_field > -0.45 && air_field >= air2_field && air_field >= field) {
+                    // the ray came nearest to a cloud round the last place and is going away from it: does it cut a sliver off in between?
+                    // (without this look slivers thinner than a step came and went, and the rim was a stack of shells)
+                    float a = air2;
+                    float b = at;
+                    for (int k = 0; k < PEAK; k++) {
+                        float u = mix(a, b, 0.4);
+                        float v = mix(a, b, 0.6);
+                        g_dist = u;
+                        float du = cloud_density(eye + ray * u, time);
+                        float fu = g_field;
+                        g_dist = v;
+                        float dv = cloud_density(eye + ray * v, time);
+                        float fv = g_field;
+                        if (du > 0.0 || dv > 0.0) {
+                            found = true;
+                            in_it = du > 0.0 ? u : v;
+                            air = air2;
+                            break;
+                        }
+                        if (fu > fv) {
+                            b = v;
+                        } else {
+                            a = u;
+                        }
+                    }
+                }
+                if (found && !inside) {
                     float out_of = air;
-                    float in_it = at;
                     for (int k = 0; k < BISECT; k++) {
                         float mid = 0.5 * (out_of + in_it);
                         g_dist = mid;
@@ -340,8 +393,11 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 }
                 done = t + seg;
                 if (d <= 0.0) {
-                    inside = false;
+                    air2 = inside ? at : air;
+                    air2_field = inside ? -1.0 : air_field;
                     air = at;
+                    air_field = field;
+                    inside = false;
                     if (!passed && done >= t_near) {
                         near_sum = vec4(col, through);
                         passed = true;
@@ -381,9 +437,9 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
                 vec3 lit = ambient + c.v[10].rgb * (e * 0.50);
                 lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
 #endif
-                float keep = exp(-d * EXTINCTION * seg);
+                float keep = exp(-d * extinction(at) * seg);
                 if (!passed && t + seg >= t_near) {
-                    float part = exp(-d * EXTINCTION * max(t_near - t, 0.0));
+                    float part = exp(-d * extinction(at) * max(t_near - t, 0.0));
                     near_sum = vec4(col + lit * (through * (1.0 - part)), through * part);
                     passed = true;
                 }
@@ -395,7 +451,10 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4
             } else if (fine) {
                 done = t + seg;
                 inside = false;
+                air2 = at;
                 air = at;
+                air_field = -1.0;
+                air2_field = -1.0;
                 empty++;
                 if (empty > 4) {
                     fine = false;
@@ -544,8 +603,8 @@ vec2 all_bands(vec3 eye, vec3 ray) {
 }
 
 // All the layers along the ray, as march() gives the heaps alone.
-vec4 march_all(vec3 eye, vec3 ray, float t_near, float t_far, float jitter, out vec4 near_sum) {
-    vec4 far_sum = march(eye, ray, t_near, t_far, jitter, near_sum);
+vec4 march_all(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
+    vec4 far_sum = march(eye, ray, t_near, t_far, near_sum);
     float a = crossing(DECK_Y - eye.y, ray.y);
     float b = crossing(ICE_Y - eye.y, ray.y);
     // from the farthest to the nearest: going up the ice is behind, going down in front
@@ -613,7 +672,7 @@ float ground_shade(vec3 p) {
         g_dist = LUMP_FAR; // the broad shapes only
         sum += cloud_density(p + light * ((y - p.y) / light.y), c.v[8].w);
     }
-    return c.v[8].z * (1.0 - exp(-sum * (span / 3.0) * EXTINCTION * 0.6));
+    return c.v[8].z * (1.0 - exp(-sum * (span / 3.0) * SHADING * 0.6));
 }
 
 // ---- the compositing --------------------------------------------------------------------------------------------------------
@@ -627,6 +686,11 @@ vec4 composite(vec4 far_sum, vec4 near_sum, float near_share, float shade) {
 // The unit ray through a point of the frame in normalised device coordinates.
 vec3 ray_at(vec2 ndc) {
     return normalize(c.v[0].xyz + (ndc.x * c.v[0].w) * c.v[1].xyz - (ndc.y * c.v[1].w) * c.v[2].xyz);
+}
+
+// How many pixels of the frame one of the half-size target is wide: 2, or 3 on the largest frames (clouds.rs low_size).
+float low_scale() {
+    return floor(c.v[13].x / c.v[13].z + 0.5);
 }
 
 // interleaved gradient noise: the same offset in a pixel every frame (there is no history to average over)
@@ -651,16 +715,16 @@ void main() {
         sum += cloud_density(vec3(q.x + lean.x * up, base + up, q.y + lean.y * up), c.v[8].w);
         above += cloud_density(vec3(q.x, base + up, q.y), c.v[8].w);
     }
-    float k = (span / 3.0) * EXTINCTION * 0.6;
+    float k = (span / 3.0) * SHADING * 0.6;
     out_color = vec4(1.0 - exp(-sum * k), 1.0 - exp(-above * k), 0.0, 1.0);
 }
 #elif defined(LOW)
-// A pixel of the half-size target stands for the four of the frame round its centre; its ray runs through the whole band.
+// A pixel of the half-size target stands for the four (or nine) of the frame round its centre; its ray runs through the whole band.
 void main() {
-    vec3 ray = ray_at(gl_FragCoord.xy * 4.0 / c.v[13].xy - 1.0);
+    vec3 ray = ray_at(gl_FragCoord.xy * (2.0 * low_scale()) / c.v[13].xy - 1.0);
     vec3 origin = vec3(c.v[4].x, 0.0, c.v[4].y);
     vec4 near_sum;
-    out_color = march_all(c.v[3].xyz + origin, ray, 1.0e9, 1.0e9, jitter_here(), near_sum);
+    out_color = march_all(c.v[3].xyz + origin, ray, 1.0e9, 1.0e9, near_sum);
 }
 #else
 void main() {
@@ -712,12 +776,12 @@ void main() {
     bool within = (t_far > band.x && t_far < band.y) || (edge && t_near > band.x && t_near < band.y);
     if (c.v[5].w > 0.5 && !within) {
         // each sum is the whole band (from the half-size march) or nothing
-        vec4 low = textureLod(u_low, gl_FragCoord.xy / (2.0 * c.v[13].zw), 0.0);
+        vec4 low = textureLod(u_low, gl_FragCoord.xy / (low_scale() * c.v[13].zw), 0.0);
         bool some = band.x < band.y;
         far_sum = some && t_far >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
         near_sum = !edge ? far_sum : some && t_near >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
     } else {
-        far_sum = march_all(eye + origin, ray, edge ? t_near : 1.0e9, t_far, jitter_here(), near_sum);
+        far_sum = march_all(eye + origin, ray, edge ? t_near : 1.0e9, t_far, near_sum);
     }
 
     float shade = 0.0;
