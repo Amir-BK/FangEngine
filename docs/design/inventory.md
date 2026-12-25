@@ -58,9 +58,9 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 | `room(list, item, place, x, y, turned, but) -> bool` | may it lie there: the place takes it, inside the grid, on nothing but `but` |
 | `add(list, item, count) -> u16` | onto stacks, then the first free cells of top, vest, legs, back (both ways round), then shoulder, side, hands; how many went in |
 | `shift(list, i, count, place, x, y, turned) -> bool` | moves, splits or merges; false: nothing was done |
-| `take(list, i, count) -> u16`, `spend(list, item, n) -> u32`, `count(list, item) -> u32` | |
+| `take(list, i, count) -> u16`, `spend(list, item, n) -> u16`, `count(list, item) -> u64` | |
 | `part(list, i) -> Vec<Entry>` | an entry with all that is in it leaves: it first, its things behind |
-| `join(list, parted, place) -> bool` | and comes back, onto the body |
+| `join(list, parted, place, x, y, turned) -> bool` | and comes back; onto the body, or into a grid if nothing is in it |
 
 **Proved:**
 
@@ -68,11 +68,13 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 2. No two entries of a place overlap, and all lie inside their grid (`Neat`): kept by every function. If that proof costs more than it is worth, the server checks it after each change and refuses the change; decided after the trial (slice 1).
 3. An answer of "no" changes nothing.
 
+**As built (the proof).** All three are proved for `pack.rt` and `things.rt`, with no axiom, nothing left unproved and no `requires` on any function, and so are memory safety and that every loop ends. `room` answering yes means that the place takes the thing, that it lies inside the grid and that it is on nothing but `but`. `Neat` (which also says that no entry is empty and that a place on the body holds only what belongs there) is kept by `add`, `take`, `spend` and `shift`; `part` leaves a neat list and hands out a `Loose` one (a thing and what was in it), and `join` of a `Loose` list into a neat one is neat. So the trial converged. What the proof does not say is that a list read from a save or from the wire is neat, or that a garment's contents read from there are `Loose`: whoever reads one has to see to that, or nothing is promised about it. The proof found one fault: a garment lying in the upper left cell of a grid gave a grid of its own, two deep.
+
 **Looks follow the clothes.** `Outfit` stays as the bytes on the wire, but top, trousers, hat and pack are worked out from the list (`worn(list, chosen) -> Outfit`). On a server the server does that, so nobody looks other than they are dressed.
 A vest is drawn over the top, which `people.rs` cannot do yet; bare arms, chest and legs neither.
 
 **Online.** Protocol 7. `Tell::Bag` carries entries (7 bytes each, at most 250: 1.8 kB of the 4 kB a frame may have). `Ask::Move` names cells and a count, `Ask::Drop` a cell; `Ask::Open { id }` asks what is in a garment that lies near, `Tell::Cargo` answers
-and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
+and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `rules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
 Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dropped once, as with every change of the loot.
 
 ## What it touches that is easy to forget

@@ -1101,7 +1101,7 @@ impl Survival {
     }
 
     // The same for what `rules_rs::pack::part` gave: the thing first, what is in it behind.
-    pub(crate) fn drop_parted(&mut self, parted: &[Entry], x: f64, y: f64, z: f64) {
+    pub fn drop_parted(&mut self, parted: &[Entry], x: f64, y: f64, z: f64) {
         if parted.len() == 0 {
             return;
         }
@@ -1216,9 +1216,9 @@ impl Survival {
                 let (bx, by) = housechange::beside(&h, x, y, 8.0);
                 x = bx;
                 y = by;
-                z = world.stand(x, y, z);
+                z = world.floor_under(x, y, z);
             } else if change.over(world, x, y, 8.0, false).is_some() {
-                z = world.stand(x, y, z);
+                z = world.floor_under(x, y, z);
             } else {
                 // (a new house's ground may have come up over it)
                 z = z.max(world.footing(x, y));

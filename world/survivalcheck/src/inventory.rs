@@ -68,8 +68,15 @@ fn lying_holds(g: &Game, garment: ItemId, what: ItemId) -> u32 {
     n
 }
 
-fn entry(what: ItemId, count: u16, x: u8, y: u8) -> Entry {
-    Entry { item: what, count: count, place: INSIDE, x: x, y: y, turned: false }
+// A garment with these things in it, as one that was filled and taken off gives it (the garment first).
+fn filled(garment: ItemId, things: &[(ItemId, u16)]) -> Vec<Entry> {
+    let mut b = Bag::empty();
+    b.add(garment, 1);
+    for t in things.iter() {
+        b.add(t.0, t.1);
+    }
+    let at = b.find(garment).unwrap_or(Cell::on(HANDS));
+    b.lift(at)
 }
 
 fn garments(c: &mut Check) {
@@ -270,14 +277,8 @@ fn many(c: &mut Check) {
     give(&mut g, item::AMMO_9, 90);
     give(&mut g, item::NAILS, 120);
     let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
-    let mut cargo: Vec<Entry> = Vec::new();
-    cargo.push(entry(item::BEANS, 1, 0, 0));
-    cargo.push(entry(item::AMMO_9, 20, 2, 0));
-    cargo.push(entry(item::MEDKIT, 1, 3, 0));
-    let _ = survival_mut(&mut g).loot.lay(x, y, z, Stack { item: item::DAYPACK, count: 1 }, cargo);
-    let mut cargo: Vec<Entry> = Vec::new();
-    cargo.push(entry(item::BANDAGE, 2, 0, 0));
-    let _ = survival_mut(&mut g).loot.lay(x, y, z, Stack { item: item::CARGO_PANTS, count: 1 }, cargo);
+    survival_mut(&mut g).drop_parted(&filled(item::DAYPACK, &[(item::BEANS, 1), (item::AMMO_9, 20), (item::MEDKIT, 1)]), x, y, z);
+    survival_mut(&mut g).drop_parted(&filled(item::CARGO_PANTS, &[(item::BANDAGE, 2)]), x, y, z);
     frame(&mut g, &input(0, 0));
 
     let mut want = totals(survival(&g));

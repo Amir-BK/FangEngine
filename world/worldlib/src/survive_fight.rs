@@ -115,7 +115,7 @@ impl Fight {
         self.spread
     }
 
-    fn mark(&mut self, at: [f64; 3], flesh: bool) {
+    pub fn mark(&mut self, at: [f64; 3], flesh: bool) {
         if self.marks.len() >= MARKS {
             self.marks.remove(0);
         }
@@ -449,7 +449,7 @@ impl Survival {
         }
         if lands {
             // where the camera looks now, not where it did at the click
-            self.strike(world, boom.yaw, w);
+            self.strike(world, &s.aim, boom.yaw, w);
         }
     }
 
@@ -604,6 +604,7 @@ impl Survival {
                 let at = [from[0] + d[0] * reach * t, from[1] + d[1] * reach * t, from[2] + d[2] * reach * t];
                 if t < 1.0 {
                     self.fight.mark(at, false);
+                    self.chip(world, at, d, w);
                 }
                 at
             }
@@ -612,7 +613,8 @@ impl Survival {
     }
 
     // A blow goes where the camera looks: the nearest zombie in the weapon's arc, with no wall between.
-    fn strike(&mut self, world: &mut World, yaw: f32, w: u8) {
+    // Where there is nobody it goes into what stands there (survive_break.rs).
+    fn strike(&mut self, world: &mut World, aim: &Aim, yaw: f32, w: u8) {
         let def = weapon::def(w);
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         self.loud(NOISE_MELEE);
@@ -640,6 +642,8 @@ impl Survival {
             let at = [z.x - (z.x - px) / d * kind.radius * 0.6, z.y - (z.y - py) / d * kind.radius * 0.6, z.z + 38.0 * kind.scale];
             self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
             self.fight.mark(at, true);
+            self.fight.met = true;
+        } else if self.hack(world, aim, fx, fy, w) {
             self.fight.met = true;
         }
     }

@@ -886,11 +886,14 @@ fn demo(s: &mut Survival, what: &str) {
         } else if part == "nogps" {
             s.gps = false;
         } else if part == "jacket" {
-            let mut cargo: Vec<bag::Entry> = Vec::new();
-            cargo.push(bag::Entry { item: item::BEANS, count: 1, place: INSIDE, x: 0, y: 0, turned: false });
-            cargo.push(bag::Entry { item: item::BANDAGE, count: 2, place: INSIDE, x: 2, y: 0, turned: false });
+            // (filled as one would fill it, then dropped)
+            let mut with = bag::Bag::empty();
+            with.add(item::JACKET, 1);
+            with.add(item::BEANS, 1);
+            with.add(item::BANDAGE, 2);
+            let parted = with.lift(Cell::on(TOP));
             let (x, y, z) = (s.player.x, s.player.y, s.player.z);
-            let _ = s.loot.lay(x, y, z, Stack { item: item::JACKET, count: 1 }, cargo);
+            s.drop_parted(&parted, x, y, z);
         } else if part == "carry" {
             s.bag.add(item::DAYPACK, 1);
             s.bag.add(item::PISTOL, 1);

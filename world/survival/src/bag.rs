@@ -8,7 +8,7 @@ use crate::needs::{Consumed, Needs};
 use rules_rs::pack;
 use rules_rs::things;
 
-pub use rules_rs::pack::{part, shape, shift, take, Entry};
+pub use rules_rs::pack::{join, part, shape, shift, take, Entry};
 pub use rules_rs::things::{grid, slot, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
 
 // Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
@@ -106,16 +106,21 @@ pub fn transfer(src: &mut Vec<Entry>, from: Cell, n: u16, dst: &mut Vec<Entry>, 
         let b = dst[j];
         let most = things::stack(e.item);
         if b.item == e.item && b.count < most {
+            // (the stack leaves and comes back bigger: the lists change by the rules alone, which is what their proof is about)
             let k = n.min(most - b.count);
-            dst[j] = Entry { item: b.item, count: b.count + k, place: b.place, x: b.x, y: b.y, turned: b.turned };
+            let mut with = dst.clone();
+            let _ = pack::take(&mut with, j, b.count);
+            if !pack::join(&mut with, &[loose(b.item, b.count + k)], b.place, b.x, b.y, b.turned) {
+                return false;
+            }
+            *dst = with;
             let _ = pack::take(src, i, k);
             return true;
         }
     }
-    if !pack::room(dst, e.item, to.place, to.x, to.y, turned, None) {
+    if !pack::join(dst, &[loose(e.item, n)], to.place, to.x, to.y, turned) {
         return false;
     }
-    dst.push(Entry { item: e.item, count: n, place: to.place, x: to.x, y: to.y, turned: turned });
     let _ = pack::take(src, i, n);
     true
 }

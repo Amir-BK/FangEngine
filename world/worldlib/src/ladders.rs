@@ -5,7 +5,7 @@
 // climber is follows from where he is, so a step needs nothing but the place and two flags (Character::climbing, heads_down), and the
 // server and its clients take the same one (walker.rs).
 //
-// Decks (what is stood on up there) and edges (what holds a walker there: nothing falls in this game) are lists of HouseWalk's own
+// Decks (what is stood on up there) and edges (what holds a walker there: nobody walks off an edge by mistake) are lists of HouseWalk's own
 // beside `floors` and `solid`: the world's stamp reads those, and a save is only good for its stamp. `mix` is for the handshake's other half.
 
 use fang::anim::Pose;
@@ -317,6 +317,35 @@ impl World {
         None
     }
 
+    // Would something between the heights z0 and z1 be in the way of a climber, on a ladder near (x, y) or over the edge at its top? `gap` says how
+    // far a place is from it.
+    pub fn ladder_barred(&self, x: f64, y: f64, z0: f64, z1: f64, gap: &dyn Fn(f64, f64) -> f64) -> bool {
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        for q in 0..9 {
+            let slot = match self.get(cx + q % 3 - 1, cy + q / 3 - 1) {
+                Some(i) => i,
+                None => continue,
+            };
+            for h in self.slots[slot].open.iter() {
+                for n in 0..h.ladders.len() {
+                    let hold = h.hold(n);
+                    if z0 >= hold.crest + 2.0 * HEAD || z1 <= hold.foot {
+                        continue;
+                    }
+                    let steps = (hold.over / 10.0).ceil() as i32;
+                    for k in 0..(steps + 1) {
+                        let (px, py) = hold.at(0.0, -hold.over * (k as f64) / (steps as f64));
+                        if (k == 0 || z1 > hold.deck) && gap(px, py) < BODY_RADIUS {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     // Is (x, y) by a building that has a ladder but no rooms yet? (An edit or a door has its chunk built again: a climber waits.)
     pub fn ladder_waits(&self, x: f64, y: f64) -> bool {
         let cx = (x / 1000.0).floor() as i32;
@@ -441,7 +470,8 @@ impl Character {
             Some(d) => d,
             None => return false,
         };
-        if self.swimming || self.limp || self.seated() {
+        // (who falls falls past it)
+        if self.swimming || self.limp || self.seated() || self.drop > 0.0 {
             return false;
         }
         let hold = match world.ladder_by(self.x, self.y, self.z) {

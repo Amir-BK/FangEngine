@@ -17,6 +17,7 @@ pub struct Entry {
 
 /// The cells it takes, wide and high.
 pub fn shape(item: u8, turned: bool) -> (u8, u8)
+    ensures cells { result ≡ (specs.wide item turned, specs.high item turned) }
 {
     let (w, h) = size(item);
     if turned { (h, w) } else { (w, h) }
@@ -24,6 +25,8 @@ pub fn shape(item: u8, turned: bool) -> (u8, u8)
 
 /// The entry whose upper left cell that is.
 pub fn at(list: &[Entry], place: u8, x: u8, y: u8) -> Option<usize>
+    ensures below { (i : ℕ) → result ≡ Some i → i < length list.now }
+    ensures first { specs.AtCell list.now place x y result }
 {
     let mut i = 0;
     while i < list.len() {
@@ -36,10 +39,11 @@ pub fn at(list: &[Entry], place: u8, x: u8, y: u8) -> Option<usize>
     None
 }
 
-/// The grid of a place: of the garment that is worn or held there.
+/// The grid of a place: of the garment that is worn or held there. A garment that lies in a grid gives no room: there is no deeper nesting.
 pub fn grid_of(list: &[Entry], place: u8) -> (u8, u8)
+    ensures of { result ≡ specs.room_in list.now place }
 {
-    if place < INSIDE {
+    if place < INSIDE || place >= INSIDE + PLACES {
         return (0, 0);
     }
     match at(list, place - INSIDE, 0, 0) {
@@ -50,6 +54,8 @@ pub fn grid_of(list: &[Entry], place: u8) -> (u8, u8)
 
 /// Is there anything inside what is in this place on the body?
 pub fn filled(list: &[Entry], place: u8) -> bool
+    ensures body { result ≡ true → place < 8 }
+    ensures empty { result ≡ false → place < 8 → specs.Every (λ e. e.place ≡ place + 16 → ⊥) list.now }
 {
     if place >= PLACES {
         return false;
@@ -66,12 +72,15 @@ pub fn filled(list: &[Entry], place: u8) -> bool
 
 /// Do a and b, each from a cell on and that long, have a cell in common?
 fn meet(a: u8, a_long: u8, b: u8, b_long: u8) -> bool
+    ensures apart { result ≡ false → (a + a_long ≤ b) ⊎ (b + b_long ≤ a) }
 {
     if a <= b { b - a < a_long } else { a - b < b_long }
 }
 
 /// Could it lie there? The place takes such a thing, it is inside the grid, and on nothing but the entry `but`.
 pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but: Option<usize>) -> bool
+    ensures takes { result ≡ true → specs.Fits list.now item place x y turned }
+    ensures clear { result ≡ true → specs.Clear list.now item place x y turned but }
 {
     let (w, h) = shape(item, turned);
     if place < INSIDE {
@@ -107,6 +116,7 @@ pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but
 
 /// The first free cells of a place for it, as it is or turned: (x, y, turned).
 pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)>
+    ensures free { specs.SpotIn list.now item place result }
 {
     if place < INSIDE {
         return if room(list, item, place, 0, 0, false, None) { Some((0, 0, false)) } else { None };
@@ -132,6 +142,7 @@ pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)>
 /// Where a new thing goes: what is worn first (so that long guns are on the shoulder), then the grids from top to back, then the hands.
 /// Clothes are not put on by themselves.
 pub fn spot(list: &[Entry], item: u8) -> Option<Entry>
+    ensures free { specs.SpotFound list.now item result }
 {
     let order = [SHOULDER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
     let mut i = 0;
@@ -146,6 +157,7 @@ pub fn spot(list: &[Entry], item: u8) -> Option<Entry>
 }
 
 pub fn count(list: &[Entry], item: u8) -> u64
+    ensures sum { result ≡ min (specs.count_in item list.now) 18446744073709551615 }
 {
     let mut n: u64 = 0;
     let mut i = 0;
@@ -160,6 +172,11 @@ pub fn count(list: &[Entry], item: u8) -> u64
 
 /// Puts up to `n` of an item in: onto its stacks, then into free cells. Answers how many went in.
 pub fn add(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
+    ensures most { result ≤ n }
+    ensures counted { specs.count_in item list.new ≡ specs.count_in item list.old + result }
+    ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
+    ensures none { result ≡ 0 → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     let most = stack(item);
     let mut left = n;
@@ -187,6 +204,11 @@ pub fn add(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
 
 /// Takes up to `n` out of one entry. Answers how many. One that is empty then is gone; a garment with things in it is left alone (`part` takes it).
 pub fn take(list: &mut Vec<Entry>, i: usize, n: u16) -> u16
+    ensures most { result ≤ n }
+    ensures long { length list.old ≤ length list.new + 1 }
+    ensures counted { (x : ℕ) → specs.count_in x list.new + specs.taken x list.old i result ≡ specs.count_in x list.old }
+    ensures absent { length list.old ≤ i → result ≡ 0 }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     if i >= list.len() {
         return 0;
@@ -205,6 +227,10 @@ pub fn take(list: &mut Vec<Entry>, i: usize, n: u16) -> u16
 
 /// Takes up to `n` of an item out, wherever it is, the last entries first. Answers how many.
 pub fn spend(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
+    ensures most { result ≤ n }
+    ensures counted { specs.count_in item list.new + result ≡ specs.count_in item list.old }
+    ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     let mut left = n;
     let mut i = list.len();
@@ -220,6 +246,9 @@ pub fn spend(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
 /// Moves `n` of an entry to another cell: onto a stack of the same item as many as fit, else into free cells. A garment takes its things along to another
 /// place on the body, and goes into no grid while it has any. False: nothing was done.
 pub fn shift(list: &mut Vec<Entry>, i: usize, n: u16, place: u8, x: u8, y: u8, turned: bool) -> bool
+    ensures counted { (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     if i >= list.len() {
         return false;
@@ -267,6 +296,7 @@ pub fn shift(list: &mut Vec<Entry>, i: usize, n: u16, place: u8, x: u8, y: u8, t
 
 /// All that is in the place `from` is in `to` from now on.
 fn relabel(list: &mut Vec<Entry>, from: u8, to: u8)
+    ensures all { list.new ≡ specs.relabelled from to list.old }
 {
     let mut i = 0;
     while i < list.len() {
@@ -280,6 +310,9 @@ fn relabel(list: &mut Vec<Entry>, from: u8, to: u8)
 
 /// An entry leaves with all that is in it: it comes first, as if in the hands, its things behind it in place INSIDE. Empty: there is no such entry.
 pub fn part(list: &mut Vec<Entry>, i: usize) -> Vec<Entry>
+    ensures counted { (k : ℕ) → specs.count_in k list.new + specs.count_in k result ≡ specs.count_in k list.old }
+    ensures nothing { length result ≡ 0 → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new × specs.Loose result }
 {
     let mut out: Vec<Entry> = Vec::new();
     if i >= list.len() {
@@ -307,6 +340,9 @@ pub fn part(list: &mut Vec<Entry>, i: usize) -> Vec<Entry>
 
 /// What `part` gave comes in, to that cell. One with things in it only goes on the body. False: nothing was done.
 pub fn join(list: &mut Vec<Entry>, parted: &[Entry], place: u8, x: u8, y: u8, turned: bool) -> bool
+    ensures counted { result ≡ true → (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old + specs.count_in k parted.now }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Loose parted.now → specs.Neat list.new }
 {
     if parted.len() == 0 {
         return false;

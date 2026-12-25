@@ -79,6 +79,7 @@ mod screen; // the clean overlay of the richer look
 mod weather; // rain, snow, storms (FANG_WEATHER)
 mod sound; // what is heard (FANG_VK_SOUND=1)
 mod ridges; // the far ground's fine heights on the mountains
+mod perf; // what the frames of a session cost, second by second (FANG_REPORT, FANG_PERF)
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
@@ -1431,6 +1432,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
+        game.mode = game.mode.with_voxel_build(std::env::var("FANG_VOXEL_BUILD").ok().and_then(|v| settings::parse_bool(&v)));
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
@@ -2432,6 +2435,10 @@ fn open_session(
     };
     let mut game = new_game(true, Some(settings));
     game.editor.sealed = play.is_some();
+    match &play {
+        Some(p) => game.markers.read(&p.markers),
+        None => map::load_markers(&mut game, save_path.as_deref()),
+    }
     game.mouse_sens = settings.mouse_sens();
     let mut scene = Scene::new(&game, Some(settings));
     if let Some(led) = &game.led {
@@ -2483,7 +2490,8 @@ fn open_session(
     let mut step_ms: [f64; STEP_MEAN] = [16.0; STEP_MEAN];
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
-    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line()) };
+    let mut perf = perf::PerfLog::open(reports.as_ref().map(|r| r.session()), &settings.line(), &mut gpu);
+    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &game.markers.text()) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();
@@ -2493,6 +2501,8 @@ fn open_session(
     let mut prev_left = false; // the left button was down at the last frame
     let mut swallow_left = false; // the click that captured is still down: the game does not see it
     let mut swallow_esc = false; // the Escape that released the capture is still down
+    let mut pointer = window.cursor(); // the system's, at the last frame, for the map's own
+    let mut map_shown = false; // the map was open then
     let mut window_esc = false; // the Escape that closed the map, or survival's bag or container, is still down
     let menu_enabled = interactive || env_on("FANG_VK_MENU") || settings.from_launcher;
     let mut pause_menu = menu::Menu::new(menu::MenuKind::Pause, game.world.rmax);
@@ -2618,7 +2628,12 @@ fn open_session(
                 r.typed(&typed);
             }
         }
-        if game.led.is_none() {
+        // while a marker of the map is named, what is typed is its name, and no key is the game's until it is let go
+        let naming = screen.map.naming();
+        if naming {
+            screen.map.typed(&typed, &mut game);
+            muted = !KEY_ESCAPE;
+        } else if game.led.is_none() {
             console.feed(&typed, &mut game, &mut scene.day, gpu.look_on()); // (the console changes the world, and a shared one is the server's)
         }
         if console.take_menu() {
@@ -2643,7 +2658,11 @@ fn open_session(
         let escape = (win_keys | seg.keys) & KEY_ESCAPE != 0;
         if (escape && !window_esc && !pause_menu.open && play.is_none()) || step.shut_window {
             if screen.map.open {
-                screen.map.toggle();
+                if naming {
+                    screen.map.stop_naming();
+                } else {
+                    screen.map.toggle();
+                }
                 window_esc = true;
                 step.shut_window = true;
             } else if let Some(s) = game.survival.as_mut() {
@@ -2693,7 +2712,8 @@ fn open_session(
                 eprintln!("worldvk: menu: open (esc) {}", settings.summary());
             }
         }
-        if window.can_capture() && !headless && !pause_menu.open && !console.open {
+        // (over the open map a mouse that is free stays free: it points there)
+        if window.can_capture() && !headless && !pause_menu.open && !console.open && (window.captured() || !screen.map.open) {
             if window.captured() {
                 if win_keys & KEY_ESCAPE != 0 {
                     window.set_capture(false);
@@ -2816,6 +2836,23 @@ fn open_session(
         let poll_us = micros(t);
 
         let (mut wdx, mut wdy, mut wwheel) = window.take_mouse();
+        let before = pointer;
+        pointer = window.cursor();
+        if screen.map.open && !window.captured() && !headless && play.is_none() {
+            wdx = 0;
+            wdy = 0;
+            if pointer != before || window.buttons() != 0 || !map_shown {
+                let (fx, fy) = gpu.window_to_frame(pointer.0, pointer.1);
+                (wdx, wdy) = screen.map.toward(fx, fy, &game);
+                screen.map.system = true;
+            }
+        } else {
+            screen.map.system = false;
+        }
+        if pad.dx != 0 || pad.dy != 0 {
+            screen.map.system = false;
+        }
+        map_shown = screen.map.open;
         wdx += pad.dx;
         wdy += pad.dy;
         wwheel += pad.wheel;
@@ -2825,7 +2862,7 @@ fn open_session(
             wwheel = 0;
         }
         let mut frame_keys = mask & !KEY_ESCAPE;
-        if still {
+        if still || naming {
             frame_keys = 0;
         }
         if start_onslaught && !paused {
@@ -2885,6 +2922,9 @@ fn open_session(
             screen.set_size(step.width, step.height);
             screen.map.can_draw = gpu.look_on();
             screen.update(&input, &mut game);
+            if play.is_none() {
+                map::save_markers(&mut game, save_path.as_deref());
+            }
             scene.day.update(&input, gpu.look_on());
             screen.dash.lamps = scene.day.lamps_on();
             scene.weather_step(&mut gpu, &game, input.dt);
@@ -3000,6 +3040,9 @@ fn open_session(
         log.add(&cost);
         if let Some(r) = reports.as_mut() {
             r.frame(&cost);
+        }
+        if let Some(p) = perf.as_mut() {
+            p.frame(&cost, &gpu, &game, scene.day.hour());
         }
         hud_count += 1;
         hud_sum_ms += ms;

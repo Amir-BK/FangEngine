@@ -349,23 +349,33 @@ impl Survival {
     fn lying_list(&self) -> Option<Vec<Entry>> {
         let i = self.opened_at()?;
         let g = &self.loot.ground[i];
-        let mut list: Vec<Entry> = Vec::new();
-        list.push(bag::loose(g.stack.item, g.stack.count));
+        let mut parted: Vec<Entry> = Vec::new();
+        parted.push(bag::loose(g.stack.item, g.stack.count));
         for k in 0..g.cargo.len() {
-            list.push(g.cargo[k]);
+            parted.push(g.cargo[k]);
+        }
+        let mut list: Vec<Entry> = Vec::new();
+        if !bag::join(&mut list, &parted, HANDS, 0, 0, false) {
+            return None;
         }
         Some(list)
     }
 
+    // What is in it from now on: what `part` gives behind the garment.
     fn set_lying(&mut self, list: &[Entry]) {
         if let Some(i) = self.opened_at() {
-            let mut cargo: Vec<Entry> = Vec::new();
+            let mut with: Vec<Entry> = Vec::new();
             for k in 0..list.len() {
-                if list[k].place == INSIDE {
-                    cargo.push(list[k]);
-                }
+                with.push(list[k]);
             }
-            self.loot.ground[i].cargo = cargo;
+            if let Some(head) = bag::index_in(&with, Cell::on(HANDS)) {
+                let parted = bag::part(&mut with, head);
+                let mut cargo: Vec<Entry> = Vec::new();
+                for k in 1..parted.len() {
+                    cargo.push(parted[k]);
+                }
+                self.loot.ground[i].cargo = cargo;
+            }
         }
     }
 
