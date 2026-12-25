@@ -528,7 +528,7 @@ fn strike(s: &mut Stage3, check: &mut Check, dead: &str) {
 }
 
 pub fn part(world: World, stamp: u32, part: &str, url: &str, word: &str, kept: &str, dead: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 20.0, 5.0);
     let who: &[usize] = match part {
         "caught" => &[0],

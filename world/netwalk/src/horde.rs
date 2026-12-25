@@ -106,7 +106,7 @@ fn open_spots(s: &mut Stage3, at: (f64, f64), count: usize) -> Vec<(f64, f64, f6
 
 // The k-th player who has come is put into the town named k-th.
 pub fn towns(world: World, save: &str, kept: &str, which: &[String]) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let which: Vec<usize> = which.iter().map(|w| w.parse().unwrap()).collect();
     let mids = middles(&world);
     let mut s = Stage3::new(world, 0.0, 0.0);
@@ -194,7 +194,7 @@ pub fn draw_one(s: &mut Stage3) -> bool {
 
 // Three players: two in one town, the third in another.
 pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 20.0, 5.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     check.line(there, "two players stand in one town and a third in another");
@@ -475,7 +475,7 @@ fn paces_of(s: &Stage3) -> (Vec<((u8, u32), f64, usize)>, u32) {
 // Every player is in a town of its own, and goes to where zombies are and away again: for 45 s, and on until three walkers were after them
 // (who is near and sees them is by chance), 135 s at the most.
 pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     s.until(15.0, |s| s.clients.iter().all(|c| latest(c).len() > 4));
@@ -522,7 +522,7 @@ pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &s
 
 // The server has been started again: the same ones live there.
 pub fn again(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     s.until(15.0, |s| latest(&s.clients[2]).len() > 4);
@@ -586,7 +586,7 @@ fn comes_in(s: &mut Stage3, k: usize, url: &str, word: &str, stamp: u32, kept: &
 // All round two players in two towns are killed, on a server where they are back 60 times sooner: a third each after 20, 30 and 40 s. The first player is sent off and
 // comes back between; the third stays, and none comes back round it. Then all are killed once more and the server ends: `dead` gets who that was.
 pub fn killed(world: World, stamp: u32, url: &str, word: &str, kept: &str, dead: &str, secret: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     let who: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
@@ -658,7 +658,7 @@ pub fn killed(world: World, stamp: u32, url: &str, word: &str, kept: &str, dead:
 
 // The server has been started again: they are still dead.
 pub fn dead(world: World, stamp: u32, url: &str, word: &str, kept: &str, dead: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     let dead: HashSet<u32> = std::fs::read_to_string(dead).unwrap().lines().map(|l| l.parse().unwrap()).collect();
@@ -699,7 +699,7 @@ struct Light {
 
 // As many players as have come, each in a town of its own, on a server that is kept to one processor. What it says of its steps is for the script.
 pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut dice = Dice { s: 5 };
     let mut all: Vec<Light> = players(kept).into_iter().enumerate().map(|(k, (key, _))| Light { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, yaw: (k as u16) * 4096, reports: 0, zombies: 0, most: 0, after: 0, bytes: 0, last: 0.0, longest: 0.0, at: None, way: 0.0, known: HashSet::new(), born: 0, nearest: 1.0e9 }).collect();
     let from = Instant::now();

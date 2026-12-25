@@ -19,12 +19,15 @@ pub fn end(check: &Check) {
     if check.failures > 0 {
         std::process::exit(1);
     }
+    if check.unjudged > 0 {
+        std::process::exit(3);
+    }
 }
 
 // KEPT: a player a line, the key and the bits of its place.
 // `full`: on a server with window.rs's save; the first four have what it gives them.
 pub fn come(world: World, stamp: u32, url: &str, word: &str, kept: &str, count: usize, full: bool) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     for k in 0..count {
         s.clients.push(Client::new(url, &format!("L{}", k), word, window::key(k).filter(|_| full).unwrap_or(Vec::new()), stamp));
@@ -98,7 +101,7 @@ pub fn put_in(save: &str, kept: &str, spots: &[(f64, f64, f64)]) -> usize {
 
 // The two before a ladder.
 pub fn carry(world: World, save: &str, kept: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let home = walker::landing(&world);
     let seed = world.seed;
     let mut s = Stage3::new(world, 0.0, 0.0);
@@ -196,7 +199,7 @@ fn go(s: &mut Stage3, yaw: f32, z: f64, room: f64) -> (bool, Look) {
 }
 
 pub fn climb(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f64, jitter: f64) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, delay, jitter);
     let folk = players(kept);
     for (k, (key, _)) in folk.iter().enumerate() {
@@ -223,7 +226,7 @@ pub fn climb(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay:
     check.line(down && saw.seen > 60, &format!("and down again, head first at it ({} looks)", saw.seen));
     let answered: u32 = s.clients.iter().map(|c| c.session.reports).sum();
     let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
-    check.line(answered > 200 && wrong == 0, &format!("of {} answers {} found a figure elsewhere than the client had it", answered, wrong));
+    check.timed(answered > 200 && wrong == 0, &format!("of {} answers {} found a figure elsewhere than the client had it", answered, wrong));
     for f in s.clients.iter().flat_map(|c| c.fixes.iter()).take(4) {
         println!("     {}", f);
     }
