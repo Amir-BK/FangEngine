@@ -23,6 +23,7 @@ layout(set = 0, binding = 0) uniform sampler2DShadow u_shadow;
 layout(location = 0) in vec3 v_rel;
 layout(location = 1) in vec4 v_data;  // depth (game units), shore distance, swell share, 1 above the sea's level
 layout(location = 2) in vec2 v_slope; // of the swell
+layout(location = 3) in vec3 v_flow;  // which way the water runs (renderer units a second), and how white it is
 
 layout(location = 0) out vec4 out_color;
 
@@ -74,6 +75,31 @@ float foam_cover(vec2 p, float t, float thick, float pixel) {
         white = mix(near * min(0.55 + thick, 1.0), white, far);
     }
     return white;
+}
+
+// Water that runs (docs/design/flow.md). A pattern carried along by a flow that differs from place to place would be drawn out without end, so
+// there are two of them, each carried for RUN_T seconds round its own place and then begun again, and each is out of sight when it does.
+const float RUN_T = 2.0;
+
+// Streaks along the flow: noise that is smeared the way the water goes.
+float run_streaks(vec2 q, vec2 way, float pixel) {
+    float sum = 0.0;
+    for (int i = -2; i <= 2; i++) {
+        sum += lk_noise(q + way * (0.21 * float(i)), 4.0);
+    }
+    return mix(0.5, 0.5 + (sum * 0.2 - 0.5) * 1.7, clamp(1.6 - 9.0 * pixel, 0.0, 1.0));
+}
+
+// The sheet of a fall: threads that come down faster than the eye follows. `way` is the river's, h the height.
+float fall_threads(vec2 p, vec2 way, float h, float t, float white, float pixel) {
+    float u = abs(way.x) > abs(way.y) ? p.y : p.x; // (along the lip, near enough, and without a swing where the way turns)
+    float down = h + mod(t, 1024.0) * 3.0;
+    u += 0.16 * (lk_noise(vec2(u * 2.0, down * 1.1), 1.0) - 0.5); // (they part and join again on the way)
+    float broad = lk_noise(vec2(u * 2.3 + 0.37, down * 0.35), 1.0);
+    float mid = lk_noise(vec2(u * 7.1, down * 0.9 + 9.0), 1.0);
+    float fine = mix(0.5, lk_noise(vec2(u * 23.0, down * 2.2 + 5.0), 1.0), clamp(1.8 - 30.0 * pixel, 0.0, 1.0));
+    float spray = mix(0.5, lk_noise(vec2(u * 9.0, down * 6.0), 2.0), clamp(1.8 - 30.0 * pixel, 0.0, 1.0));
+    return smoothstep(0.22, 0.85, 0.30 * broad + 0.32 * mid + 0.24 * fine + 0.14 * spray + 0.42 * (white - 0.40));
 }
 
 // The wake at `at` (renderer units): x the foam's thickness, yz the slope of the waves that spread from it.
@@ -150,8 +176,16 @@ void main() {
     vec2 off = abs(det) > 1.0e-12 ? vec2(ds.x * ay.y - ds.y * ax.y, ds.y * ax.x - ds.x * ay.x) / det : vec2(0.0);
     off /= max(length(off), 1.0e-3);
 
+    float run = length(v_flow.xy);
+    bool runs = run > 0.004;
+    float falling = 0.0; // 1 on the sheet of a fall
+    if (runs) {
+        vec3 face_n = cross(dFdx(v_rel), dFdy(v_rel));
+        falling = 1.0 - smoothstep(0.62, 0.86, abs(face_n.y) / max(length(face_n), 1.0e-9));
+    }
     float near = 1.0 - smoothstep(40.0, 200.0, dist);
     float farness = max(smoothstep(50.0, 170.0, dist), 1.0 - smoothstep(0.02, 0.09, -view.y)); // (nothing is seen through it at a glance)
+    farness = mix(farness, smoothstep(50.0, 170.0, dist), falling);
     float rough_a = mix(0.5, lk_noise(p, 1.0), clamp(1.6 - 3.2 * pixel, 0.0, 1.0));
     float rough_b = mix(0.5, lk_noise(p + 5.0, 8.0), clamp(1.6 - 25.6 * pixel, 0.0, 1.0));
     float s = shore + near * (26.0 * (rough_a - 0.5) + 9.0 * (rough_b - 0.5)); // the shore distance, made uneven
@@ -230,12 +264,45 @@ void main() {
     }
     vec3 wake = wake_at(pos.xz);
     thick = max(thick, wake.x * surf_far);
-    float foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
+    vec2 way = vec2(0.0);
+    vec2 at_a = p;
+    vec2 at_b = p;
+    float share = 0.5; // of the second pattern
+    float foam;
+    if (runs) {
+        way = v_flow.xy / run;
+        float beat = t / RUN_T + lk_noise(p + 31.0, 0.25); // (not everywhere at once)
+        float a = fract(beat);
+        float b = fract(beat + 0.5);
+        at_a = p - v_flow.xy * ((a - 0.5) * RUN_T);
+        at_b = p + vec2(5.0, 11.0) - v_flow.xy * ((b - 0.5) * RUN_T);
+        share = abs(2.0 * a - 1.0);
+        float streaks = mix(run_streaks(at_a, way, pixel), run_streaks(at_b, way, pixel), share);
+        float white = clamp(v_flow.z, 0.0, 1.0) * smoothstep(-2.0, 10.0, depth);
+        // white water, broken along the flow; and on quiet water a thread of foam here and there
+        float torn = white * (0.02 + 1.05 * streaks) + 0.22 * white * white * white * white;
+        torn = max(torn, 0.42 * smoothstep(0.66, 0.86, streaks) * smoothstep(0.05, 0.3, run));
+        torn = max(torn, 0.33 * smoothstep(0.02, 0.2, white) * streaks);
+        thick = clamp(max(thick, torn), 0.0, 1.0);
+        foam = mix(foam_cover(at_a, 0.0, thick, pixel), foam_cover(at_b, 0.0, thick, pixel), share) * there;
+        foam = mix(foam, fall_threads(p, way, pos.y, t, v_flow.z, pixel), falling);
+    } else {
+        foam = foam_cover(p, t, clamp(thick, 0.0, 1.0), pixel) * there;
+    }
 
     // ---- the surface ----
     float lost;
-    vec3 ripple = lk_water_normal(p, t, pixel, lost);
+    vec3 ripple = lk_water_normal(at_a, runs ? 0.25 * t : t, pixel, lost);
+    if (runs) {
+        float lost_b;
+        ripple = mix(ripple, lk_water_normal(at_b, 0.25 * t, pixel, lost_b), share);
+    }
     vec2 slope = -ripple.xz / ripple.y * smoothstep(0.0, 18.0, depth + 3.0);
+    if (runs) {
+        // the faster it runs, the rougher
+        float rough = (0.05 * smoothstep(0.1, 0.6, run) + 0.30 * v_flow.z) * clamp(1.6 - 6.0 * pixel, 0.0, 1.0) * (1.0 - falling);
+        slope = slope * (1.0 + smoothstep(0.1, 0.5, run)) + rough * mix(lk_noised(at_a, 2.0).yz + 0.6 * lk_noised(at_a, 4.0).yz, lk_noised(at_b, 2.0).yz + 0.6 * lk_noised(at_b, 4.0).yz, share);
+    }
     slope += v_slope * (1.0 - smoothstep(8.0, 70.0, dist)) + off * hump * surf_far + wake.yz * surf_far;
 #ifdef LK_TIME
     if (day.air.z > 0.0) {
@@ -247,7 +314,7 @@ void main() {
     lost = mix(lost, 1.0, max(farness, smoothstep(12.0, 80.0, dist)));
     float mirrored = lk_water_fresnel(n, view, lost);
     // the shaded front of a swell mirrors less and looks deeper
-    mirrored *= 1.0 - 0.6 * face;
+    mirrored *= 1.0 - max(0.6 * face, 0.85 * falling);
     float down = max(-view.y, 0.0);
     float below = max(depth, 0.0);
     vec3 through = vec3(1.0 - mirrored) * (1.0 - farness);

@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
-import { sleep, children, wsl, until, last, shown, laid, button, onto, click, twice, drag, tap, hold } from './online-page.mjs';
+import { sleep, children, wsl, answer, until, last, shown, laid, button, onto, click, twice, drag, tap, hold } from './online-page.mjs';
 import { wait, step, helloOf, open, clientOn } from '../world/worldserver/talk.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
@@ -39,10 +39,12 @@ const [ANN, SEES, BOB] = [0, 1, 2]; // which of the save's players: Ann, one tha
 const POCKETS = { [ANN]: [['nails', 40], ['bandage', 3], ['water', 1], ['apple', 1], ['beanie', 1]], [BOB]: [['cap', 1], ['vest', 1], ['field_pack', 1]] };
 
 // A save of format 3 (areas' save.rt): the head is 8 bytes of name, the format, the body's length and checksum.
-function prepared() {
+// It becomes one of the island `stamp`, the server's own: of another one it would keep the bags, but not where the players stand.
+function prepared(stamp) {
   const bytes = readFileSync('tools/fixtures/save3-full.bin');
   if (bytes.subarray(0, 8).toString() !== 'FANGSAVE' || bytes.readUInt16LE(8) !== 3) throw new Error('no save of format 3');
   const body = Buffer.from(bytes.subarray(22));
+  body.writeUInt32LE(stamp, 0);
   let i = 0;
   const u8 = () => body[i++], u16 = () => (i += 2, body.readUInt16LE(i - 2)), skip = (n) => { i += n; };
   const text = () => { const n = u8(); skip(n); return body.subarray(i - n, i); };
@@ -145,7 +147,10 @@ let pages = [], server = null, watcher = null, alive = null;
 const started = Date.now();
 try {
   const save = `${OUT}/window.bin`;
-  writeFileSync(save, prepared());
+  // (a server that has only begun and ended says which island is its own)
+  await wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} 1`).over;
+  const stamp = parseInt(await answer(`bash tools/server-parts.sh ${OUT} stamp ${PORT}`), 16);
+  writeFileSync(save, prepared(stamp));
   await wsl(`bash tools/server-parts.sh ${OUT} load ${PORT} ${save}`).over;
   server = wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${300 * 30}`);
   await until('the server', 30, () => / from \/tmp\//.test(server.text));

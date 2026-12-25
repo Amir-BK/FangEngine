@@ -5,13 +5,16 @@
 #   server-parts.sh OUT mode                 whether the server refuses a mode that there is not
 #   server-parts.sh OUT load PORT FILE       FILE is the world of the next server on that PORT
 #   server-parts.sh OUT stop PORT [forget]  stops that server, and waits for its end; forget: its world too
+#   server-parts.sh OUT stamp PORT           the number of the island in the world that it keeps
 #   server-parts.sh OUT kill PORT            kills it where it stands: it saves nothing more
-[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=$1
 if [ $# = 4 ] && [ "$2" = load ]; then
   rm -f "/tmp/fang-check-$3-world"* && cp "$4" "/tmp/fang-check-$3-world"
+elif [ $# = 3 ] && [ "$2" = stamp ]; then
+  build/worldserver --check "/tmp/fang-check-$3-world" | sed -n 's/.*: world \([0-9a-f]*\),.*/\1/p'
 elif [ $# = 3 ] && [ "$2" = kill ]; then
   if [ -s "$O/server-$3.pid" ]; then
     p=$(cat "$O/server-$3.pid")

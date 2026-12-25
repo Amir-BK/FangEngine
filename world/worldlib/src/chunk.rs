@@ -41,6 +41,7 @@ pub struct Chunk {
     pub water: Batch, // the see-through water of the richer look with a sea (empty otherwise: the water is in `land`)
     pub hn: [f32; 121], // mesh height of every node, game units
     pub wn: [f32; 121], // the height of the water's surface at every node: WATER_Y but for the lakes and rivers of the rolling land (World::water)
+    pub falls: Vec<crate::falls::Brink>, // where that water comes down over a ledge (falls.rs)
     pub rn: [f32; 121], // the mesh the roads are laid on: hn, but for a bridge (bridge.rs)
     pub lift: Vec<u8>,  // how far the road surface stands above the terrain in each 20-unit cell (LIFT_N x LIFT_N), 0 off the roads
     pub obs: Vec<Obstacle>, // what stops a walker or an aeroplane here: houses that reach into the chunk, trees, rocks, the hangar
@@ -68,7 +69,7 @@ pub const LIFT_N: usize = 50;
 
 impl Chunk {
     pub fn empty() -> Chunk {
-        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
+        Chunk { live: false, cx: 0, cy: 0, land: Batch::new(), water: Batch::new(), hn: [0.0f32; 121], wn: [WATER_Y as f32; 121], falls: Vec::new(), rn: [0.0f32; 121], lift: Vec::new(), obs: Vec::new(), detail: true, tris: 0, lots: Vec::new(), open: Vec::new(), inner: false, sheds: 0, ajar: 0, made: 0, stale: false, gcol: Vec::new(), forest: false, air: Vec::new(), keep: Vec::new(), grove: Grove::empty(), lamps: Vec::new() }
     }
 }
 
@@ -191,16 +192,28 @@ fn water_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> Color {
 // The same for the see-through water (fangvk's water.vert). The colour: red the depth of the still water over the mesh's bed (-12 to 52
 // units), green the distance into the water from the shore (-200 to 800), blue the share of the swell (World::openness). The "normal":
 // x the depth beyond 52 units (in 384ths), z 1 for water above the sea's level, which look.frag does not colour from below.
-fn sea_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64) -> (Color, Vec3) {
+//
+// Where the water runs (Seed::flow) there is more in the same bytes, which water.vert takes apart: y is the flow to the east; z, still 0 or 1 at
+// rest, has the flow to the south in its size, 1 to 126 of 127 with 63.5 for none, and is below zero at the sea's level; blue above the lake's share is how white the water is.
+fn sea_data(ctx: &Ctx, x: f64, y: f64, h: f64, level: f64, white: f64) -> (Color, Vec3) {
     let depth = level - h;
     let fine = (depth + 12.0) / 64.0;
     let shore = (ctx.depth(x, y) + 200.0) / 1000.0;
     // (dry nodes of the beach are the sea's too, or the sheet would end in a straight line; no swell moves them, having no depth)
     let s = worldgen::island::sea_depth(&ctx.seed, x, y);
     let open = if s > 0.0 || (depth <= 0.0 && level < WATER_Y + 0.5 && s > -FILM_REACH - 200.0) { 1.0 } else { crate::waves::LAKE };
-    let c = Color::rgb((fine.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (open * 255.0 + 0.5) as u8);
+    let mut c = Color::rgb((fine.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (shore.max(0.0).min(1.0) * 255.0 + 0.5) as u8, (open * 255.0 + 0.5) as u8);
     let deep = ((depth - 52.0) / 384.0).max(0.0).min(1.0);
     let fresh = if level > WATER_Y + 0.5 { 1.0 } else { 0.0 };
+    if ctx.seed.flow && open < 1.0 && !ctx.fresh.none {
+        let f = ctx.fresh.flow(x, y);
+        if f.x != 0.0 || f.y != 0.0 || white > 0.0 {
+            let most = worldgen::islerivers::FASTEST;
+            let south = (63.5 + 62.5 * (f.y / most).max(-1.0).min(1.0)).round() / 127.0;
+            c.b = (c.b as f64 + 200.0 * f.white.max(white) + 0.5) as u8;
+            return (c, Vec3::new(deep as f32, (f.x / most) as f32, if fresh > 0.0 { south as f32 } else { -south as f32 }));
+        }
+    }
     (c, Vec3::new(deep as f32, 0.0, fresh))
 }
 
@@ -250,6 +263,14 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
                     let px = ox + (ii as f64) * 100.0;
                     let py = oy + (jj as f64) * 100.0;
                     h[k] = ((ctx.ground(px, py) + ctx.bed(px, py)) as f32) as f64;
+                    if ctx.seed.flow && !ctx.fresh.none {
+                        // the steep sides of a river would show the seam: there the land goes on as it is inside, and the river as it is
+                        let here = hn[(j * n + i) as usize] as f64;
+                        let inner = hn[((2 * j - jj) * n + 2 * i - ii) as usize] as f64;
+                        if let Some(g) = ctx.fresh.beyond(px, py, 2.0 * here - inner) {
+                            h[k] = g;
+                        }
+                    }
                 }
             }
             let gx = (h[1] - h[0]) / 200.0;
@@ -320,6 +341,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     let mut known = [false; 121];
     let see = pal.rich && seed.sea;
     let mut sea = Batch::new();
+    let falls = crate::falls::near(&ctx, ox, oy);
     for j in 0..CELLS {
         for i in 0..CELLS {
             let k = j * NODES + i;
@@ -353,6 +375,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
+            let mut cut = None;
+            for f in 0..falls.len() {
+                if falls[f].cuts((i as f64) * 100.0, (j as f64) * 100.0) {
+                    cut = Some(f);
+                }
+            }
             if see {
                 let corners = [k, k + NODES, k + 1, k + NODES + 1];
                 let mut under = false;
@@ -366,7 +394,27 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                     beach = beach || s > -FILM_REACH * 0.8;
                     high = high || h >= w4[q] + FILM_HIGH;
                 }
-                if under || (beach && !high && ctx.road_near(xc, yc) > ROAD_HALF + 90.0) {
+                if let (true, Some(f)) = (under, cut) {
+                    // the two levels at a fall, cut along its lip
+                    let f = &falls[f];
+                    let parts = crate::falls::split(f, (i as f64) * 100.0, (j as f64) * 100.0);
+                    sea.mat = MAT_WATER;
+                    for s in 0..2 {
+                        let at = sea.positions.len() as u32;
+                        for q in 0..parts[s].len() {
+                            let (x, y) = parts[s][q];
+                            let h = surf(&ch.hn, x, y);
+                            let z = f.corner(s, x, y, h, &ch.wn);
+                            sea.add_vertex(pt(x, z, y));
+                            let (c, data) = sea_data(&ctx, ox + x, oy + y, if s == 0 { crate::falls::bed(&falls, x, y, h) } else { h }, z, 0.0);
+                            sea.smooth_colors.push(c);
+                            sea.smooth_normals.push(data);
+                        }
+                        for q in 2..parts[s].len() {
+                            tri_out(&mut sea, at, at + (q as u32) - 1, at + (q as u32), up, Color::BLACK);
+                        }
+                    }
+                } else if under || (beach && !high && ctx.road_near(xc, yc) > ROAD_HALF + 90.0) {
                     let at = sea.positions.len() as u32;
                     for q in 0..4 {
                         let n = corners[q];
@@ -375,7 +423,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                         let h = ch.hn[n] as f64;
                         let level = ch.wn[n] as f64;
                         sea.add_vertex(pt(((n % NODES) as f64) * 100.0, film_level(&ctx, x, y, h, level), ((n / NODES) as f64) * 100.0));
-                        let (c, data) = sea_data(&ctx, x, y, h, level);
+                        let (c, data) = sea_data(&ctx, x, y, crate::falls::bed(&falls, x - ox, y - oy, h), level, 0.0);
                         sea.smooth_colors.push(c);
                         sea.smooth_normals.push(data);
                     }
@@ -386,6 +434,30 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             } else if h00 < w4[0] || h01 < w4[1] || h10 < w4[2] || h11 < w4[3] {
                 let x0 = (i as f64) * 100.0;
                 let y0 = (j as f64) * 100.0;
+                if let Some(f) = cut {
+                    // the same in opaque water
+                    let f = &falls[f];
+                    let parts = crate::falls::split(f, x0, y0);
+                    b.mat = MAT_WATER;
+                    let colour = if pal.rich { Color::BLACK } else { water_colour(pal, ctx.deepness(xc, yc)) };
+                    for s in 0..2 {
+                        let at = b.positions.len() as u32;
+                        for q in 0..parts[s].len() {
+                            let (x, y) = parts[s][q];
+                            let h = surf(&ch.hn, x, y);
+                            let z = f.corner(s, x, y, h, &ch.wn);
+                            b.add_vertex(pt(x, z, y));
+                            if pal.rich {
+                                b.smooth_colors.push(water_data(&ctx, ox + x, oy + y, h, z));
+                                b.smooth_normals.push(Vec3::new(0.0, 1.0, 0.0));
+                            }
+                        }
+                        for q in 2..parts[s].len() {
+                            tri_out(&mut b, at, at + (q as u32) - 1, at + (q as u32), up, colour);
+                        }
+                    }
+                    continue;
+                }
                 let a = b.add_vertex(pt(x0, w4[0], y0));
                 let c = b.add_vertex(pt(x0, w4[1], y0 + 100.0));
                 let d = b.add_vertex(pt(x0 + 100.0, w4[2], y0));
@@ -415,11 +487,26 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             }
         }
     }
+    if see && falls.len() > 0 {
+        sea.mat = MAT_WATER;
+        crate::falls::add_sheets(&mut sea, &falls, Color::BLACK, |sea, x, y, z, white| {
+            let at = sea.add_vertex(pt(x, z, y));
+            let (mut c, data) = sea_data(&ctx, ox + x, oy + y, z - 14.0, z, white);
+            c.g = 255; // (it has no shore)
+            sea.smooth_colors.push(c);
+            sea.smooth_normals.push(data);
+            at
+        });
+    }
     b.mat = MAT_PLAIN;
+    if !see && falls.len() > 0 {
+        crate::falls::add_sheets(&mut b, &falls, Color::rgb(206, 222, 232), |b, x, y, z, _| b.add_vertex(pt(x, z, y)));
+    }
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
+    let mut obs: Vec<Obstacle> = Vec::new();
+    crate::falls::add_ledges(&mut b, &falls, pal, &ch.hn, &mut lift, &mut obs, ox, oy);
     town::add_roads(&mut b, &ctx, pal, &ch.rn, &mut lift, cx, cy, detail);
     town::add_organic_roads(&mut b, &ctx, pal, &ch.rn, &mut lift, cx, cy, detail);
-    let mut obs: Vec<Obstacle> = Vec::new();
     if !ctx.fresh.none {
         crate::bridge::add(&mut b, &ctx, pal, &ch.hn, &ch.rn, &mut lift, &mut obs, ox, oy, detail);
     }
@@ -458,6 +545,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     let mut empty: Vec<(i32, i32)> = Vec::new();
     scatter::add_scatter(&mut b, &ctx, pal, &ch.hn, &mut obs, cx, cy, detail, &mut empty, &mut ch.grove);
+    if seed.flow && !ctx.fresh.none {
+        scatter::add_boulders(&mut b, &ctx, pal, &ch.hn, &ch.wn, &falls, &mut obs, cx, cy, detail);
+    }
     if pal.rich {
         // fences, lamps, gardens
         let mut moved = townprops::Moved::new();
@@ -487,5 +577,6 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     ch.obs = obs;
     ch.land = b;
     ch.water = sea;
+    ch.falls = falls;
     ch
 }

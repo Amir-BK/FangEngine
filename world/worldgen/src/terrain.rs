@@ -212,10 +212,11 @@ impl Cache {
         }
         let mut have = false;
         if let Some(r) = &self.isle {
-            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown;
+            have = r.sh == seed.sh && r.island == seed.island && r.organic == self.towns.organic && r.air == self.air.on && r.grown == seed.grown && r.flow == seed.flow;
         }
         if !have {
             self.isle = Some(crate::islerivers::IsleRivers::build(seed, self.towns.organic, self.air.on));
+            self.roads = None; // laid round other rivers
         }
         if let Some(r) = &self.isle {
             self.air.fixed = r.fields.clone();
@@ -347,9 +348,10 @@ fn kept_level(seed: &Seed, cache: &Cache, x: f64, y: f64) -> Option<f64> {
 // lake or river over it or beside it (NO_WATER: neither), whether it is meant to be under water, and whether that is a lake's.
 pub struct Fresh {
     pub none: bool, // there is no water in or near the chunk
+    runs: bool,     // Seed::flow
     cx: i32,
     cy: i32,
-    segs: Vec<crate::islerivers::Seg>,
+    pub segs: Vec<crate::islerivers::Seg>,
     pub level: [f64; 121],
     pub under: [bool; 121],
     lake: [bool; 121],
@@ -358,12 +360,13 @@ pub struct Fresh {
 
 impl Fresh {
     pub fn empty(cx: i32, cy: i32) -> Fresh {
-        Fresh { none: true, cx: cx, cy: cy, segs: Vec::new(), level: [NO_WATER; 121], under: [false; 121], lake: [false; 121], deck: [0.0; 121] }
+        Fresh { none: true, runs: false, cx: cx, cy: cy, segs: Vec::new(), level: [NO_WATER; 121], under: [false; 121], lake: [false; 121], deck: [0.0; 121] }
     }
 
     // What the island's network has for chunk (cx, cy). The nodes at rivers follow with `dig`.
     pub fn of(net: &crate::islerivers::IsleRivers, cx: i32, cy: i32) -> Fresh {
         let mut f = Fresh::empty(cx, cy);
+        f.runs = net.flow;
         let mut near: Vec<u32> = Vec::new();
         net.near(cx, cy, crate::islerivers::VALLEY, &mut near);
         for k in 0..near.len() {
@@ -416,7 +419,7 @@ impl Fresh {
         let y = ((self.cy * 10 + (b as i32)) as f64) * NODE;
         // (no bank is raised in a lake nor at the sea)
         let open = self.lake[k] || crate::island::main_dist(seed.sh, seed.island, x, y) < 150.0;
-        let (g, level, edge) = crate::islerivers::shape(&self.segs, x, y, h, open);
+        let (g, level, edge) = crate::islerivers::shape(&self.segs, x, y, h, open, self.runs);
         if level > NO_WATER && !self.lake[k] {
             self.level[k] = if edge <= 0.0 { level } else { self.level[k].max(level) };
             self.under[k] = edge <= 0.0;
@@ -447,6 +450,17 @@ impl Fresh {
             return l;
         }
         l.min(h - 1.0)
+    }
+
+    // The ground at a node just outside the chunk, by a river: its bed, banks and valley are known there. `h`: what the land would be. None: no river near.
+    pub fn beyond(&self, x: f64, y: f64, h: f64) -> Option<f64> {
+        let (g, _, edge) = crate::islerivers::shape(&self.segs, x, y, h, false, self.runs);
+        if edge < 500.0 { Some(g) } else { None }
+    }
+
+    // How the water at (x, y) runs (Seed::flow).
+    pub fn flow(&self, x: f64, y: f64) -> crate::islerivers::Flow {
+        crate::islerivers::flow(&self.segs, x, y)
     }
 
     // How deep (x, y), whose ground stands at `h`, lies under the lakes and rivers, as if their shores were all as steep: units from the shore,

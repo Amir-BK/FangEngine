@@ -1,0 +1,35 @@
+patch river
+about Running water: a brook's babble where it is quiet, the wash of rapids, and the roar of a fall, deeper and heavier the higher it is.
+
+in    rapid      0         0..1    smooth 300 ms   How white the water is
+in    fall       0         0..1    smooth 300 ms   How high a fall it is, 1 at some 6 m
+in    wide       0         0..1    smooth 300 ms   How wide the river is
+
+knob  babble     1         0..3         The brook
+knob  wash       1         0..3         The rapids
+knob  roar       1         0..3         The fall
+knob  roar_hz    620  Hz   150..3000    how bright it is,
+knob  deep_hz    110  Hz   40..400      and how deep
+knob  spray_hz   3600 Hz   1000..8000   What splashes at its foot
+knob  sway       0.16      0..0.6       How much it comes and goes
+knob  level      1         0..4         Loudness
+
+air     = noise     seed=21
+low     = noise     seed=22
+come    = drift     seconds=0.9 seed=23
+slow    = drift     seconds=2.7 seed=24
+
+# single gulps and drops
+gulp    = grains    rate=9+22*rapid hz=620 spread=0.7 length=0.035 seed=25
+drop    = grains    rate=14+60*rapid+50*fall hz=1700 spread=0.7 length=0.014 seed=26
+brook   = bandpass  in=air hz=900*(1+0.25*come) q=1.1
+
+white   = bandpass  in=air hz=1500*(1+0.12*come) q=0.5
+body    = lowpass   in=low hz=roar_hz*(1+0.25*wide) q=0.6
+deep    = bandpass  in=low hz=deep_hz*(1.25-0.4*fall) q=0.7
+spray   = bandpass  in=air hz=spray_hz q=0.6
+
+calm    = babble*(1-0.7*fall)*(0.030*brook+0.075*gulp+0.040*drop)
+rush    = wash*rapid*(1+sway*come)*(0.10*white+0.05*body)
+pour    = roar*fall*(1+sway*slow)*(0.16*body+0.22*deep+0.045*spray+0.05*white)
+out     = limiter   in=level*(calm+rush+pour) at=0.5

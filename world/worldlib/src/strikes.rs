@@ -67,12 +67,12 @@ const SLASH: [[f32; NUMBERS]; 9] = [
 ];
 
 pub fn two_handed(w: u8) -> bool {
-    w == weapon::BAT
+    w == weapon::BAT || w == weapon::NAIL_BAT
 }
 
 // How it is held: as a blow ends.
 pub fn ready(w: u8, sprint: bool) -> Key {
-    if sprint && w == weapon::BAT {
+    if sprint && (w == weapon::BAT || w == weapon::NAIL_BAT) {
         return Key::from(&BAT_RUN);
     }
     let k = keys(w, 0);
@@ -82,7 +82,7 @@ pub fn ready(w: u8, sprint: bool) -> Key {
 // The keys of the blow number `n`: the knife stabs and cuts by turns.
 pub fn keys(w: u8, n: u32) -> &'static [[f32; NUMBERS]] {
     match w {
-        weapon::BAT => &BAT,
+        weapon::BAT | weapon::NAIL_BAT => &BAT,
         weapon::HATCHET => &HATCHET,
         _ => if n % 2 == 1 { &STAB } else { &SLASH },
     }

@@ -23,7 +23,7 @@ pub fn size(item: u8) -> (u8, u8)
         9 | 10 => (2, 3),              // cereal, an MRE
         11 => (1, 3),                  // a water bottle
         13 => (3, 3),                  // a medkit
-        14 => (1, 5),                  // the bat
+        14 | 56 | 57 => (1, 5),         // the bat, nail bat, wooden spear
         15 => (1, 2),                  // a knife
         16 => (2, 4),                  // a hatchet
         17 => (3, 2),                  // the pistol
@@ -34,7 +34,7 @@ pub fn size(item: u8) -> (u8, u8)
         23 => (1, 4),                  // wood
         26 | 27 => (2, 2),             // scrap, dirty clothes
         31 | 34 => (2, 2),             // bread, jam
-        32 => (2, 1),                  // cheese
+        32 | 58 | 59 => (2, 1),        // cheese, jam bread, cheese bread
         41 => (4, 4),                  // the packs
         42 => (5, 5),
         43 | 44 => (6, 6),
@@ -80,7 +80,7 @@ pub fn slot(item: u8) -> u8
         51 | 55 => LEGS,
         41 | 42 | 43 | 44 => BACK,
         18 | 19 | 28 | 29 | 30 => SHOULDER,
-        14 | 16 => SIDE,
+        14 | 16 | 56 | 57 => SIDE,
         _ => HANDS,
     }
 }

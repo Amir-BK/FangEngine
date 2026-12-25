@@ -1,0 +1,2211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fangworld — Diegetic Blueprint Building Mockup (B1 / B2 / B3)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .blueprint-canvas {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .mat-pill[draggable="true"] {
+      cursor: grab;
+    }
+    .mat-pill[draggable="true"]:active {
+      cursor: grabbing;
+    }
+    .tab-scroll::-webkit-scrollbar {
+      height: 4px;
+    }
+    .tab-scroll::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+
+    <!-- Header & Mode Switcher -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight text-[var(--foreground)]">
+              Fangworld · Diegetic Blueprint Building Lab
+            </h1>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium">
+              Hardcore Survival (voxel_build = false)
+            </span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-1">
+            Plan translucent world blueprints for <strong class="text-[var(--foreground)]">0 materials</strong>, then drag or click scavenged <code class="text-[var(--code-foreground)]">item.rs</code> supplies to construct stage-by-stage.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button id="btn-night" type="button" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:border-[var(--primary)] font-medium transition">
+            Time: Day
+          </button>
+          <button id="btn-rain" type="button" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:border-[var(--primary)] font-medium transition">
+            Weather: Clear
+          </button>
+          <button id="btn-wave" type="button" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--warning)] bg-[var(--warning)] text-[var(--primary-foreground)] font-semibold hover:opacity-90 transition">
+            Simulate Zombie Wave
+          </button>
+          <button id="btn-compare" type="button" class="text-xs px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)] font-medium transition">
+            Compare B1 / B2 / B3
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode Tabs -->
+      <div class="flex gap-2 overflow-x-auto tab-scroll pb-1 border-t border-[var(--card-border)] pt-3">
+        <button data-mode="B1" type="button" class="mode-tab shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-lg border font-medium transition">
+          B1: Snap-Frame &amp; Fortification <span class="ml-1 opacity-80">★ Recommended</span>
+        </button>
+        <button data-mode="B2" type="button" class="mode-tab shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-lg border font-medium transition">
+          B2: Modular Prefab Kits
+        </button>
+        <button data-mode="B3" type="button" class="mode-tab shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-lg border font-medium transition">
+          B3: Pure House Reclamation
+        </button>
+        <div class="ml-auto flex items-center gap-2 shrink-0 pl-2">
+          <button id="btn-preset" type="button" class="text-xs px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)] transition">
+            Quick Fortify Sample
+          </button>
+          <button id="btn-reset" type="button" class="text-xs px-2.5 py-2 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--error)] transition">
+            Reset Yard
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Interactive Workspace -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+
+      <!-- Left: Canvas + Material Bar (8 cols) -->
+      <div class="xl:col-span-8 space-y-3 min-w-0">
+
+        <!-- Canvas Card -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+          <!-- Status Strip -->
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[var(--card-border)] bg-[var(--content)] text-xs">
+            <div class="flex flex-wrap items-center gap-3 min-w-0">
+              <span id="status-tool" class="font-medium text-[var(--foreground)] truncate">Mode: Plan Blueprint</span>
+              <span id="status-noise" class="text-[var(--muted-foreground)] tabular-nums">Noise: Quiet (0 u)</span>
+              <span id="status-wave" class="text-[var(--muted-foreground)] tabular-nums">Hostiles: 0</span>
+            </div>
+            <span id="status-hint" class="text-[var(--muted-foreground)]">
+              Pick a blueprint, click glowing snaps or yard ground
+            </span>
+          </div>
+
+          <!-- Responsive Isometric Canvas -->
+          <div class="relative w-full overflow-hidden">
+            <canvas id="scene" width="920" height="520" class="blueprint-canvas block w-full h-auto"></canvas>
+            <!-- Subtle Mode Watermark Badge inside bottom-left -->
+            <div id="canvas-overlay-info" class="pointer-events-none absolute left-3 bottom-3 max-w-[92%] px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground)]">
+              <span id="mode-summary-line">B1: East-European house corner · 40 u (1.2 m) thin-wall grid · Built::foot slope stilts</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Material Drag/Feed Bar -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+                Material Feed Bar (Drag onto Blueprint OR Click → Click Blueprint)
+              </h2>
+              <span id="armed-mat-badge" class="hidden text-xs px-2 py-0.5 rounded-full bg-[var(--primary)] text-[var(--primary-foreground)] font-medium"></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btn-scavenge" type="button" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:border-[var(--success)] font-medium transition">
+                + Scavenge Crate
+              </button>
+              <button id="btn-clear-arm" type="button" class="hidden text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition">
+                Cancel Feed
+              </button>
+            </div>
+          </div>
+
+          <div id="material-bar" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2"></div>
+        </section>
+
+      </div>
+
+      <!-- Right: Blueprint Palette + Selected Inspector + Event Log (4 cols) -->
+      <aside class="xl:col-span-4 space-y-3 min-w-0">
+
+        <!-- Blueprint Palette -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+              Blueprint Palette (<span id="palette-mode-label">B1</span>)
+            </h2>
+            <span class="text-xs text-[var(--success)] font-medium">0 mats to plan</span>
+          </div>
+          <div id="palette" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-1.5 max-h-[300px] overflow-y-auto pr-0.5"></div>
+        </section>
+
+        <!-- Selected Structure Inspector -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+              Selected Structure
+            </h2>
+            <button id="btn-demolish" type="button" class="hidden text-xs px-2 py-0.5 rounded border border-[var(--error)] text-[var(--error)] hover:bg-[var(--error)] hover:text-[var(--primary-foreground)] transition">
+              Remove / Salvage
+            </button>
+          </div>
+          <div id="inspector" class="text-xs text-[var(--muted-foreground)] space-y-2">
+            <p>Click any placed blueprint or built structure on the canvas to inspect its stage, HP, noise rating, and feed materials.</p>
+          </div>
+        </section>
+
+        <!-- Noise & Wave Alert Log -->
+        <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+              World &amp; Sound Log
+            </h2>
+            <span class="text-xs text-[var(--muted-foreground)] tabular-nums">door::THUD = 300 u</span>
+          </div>
+          <ul id="event-log" class="space-y-1 text-xs font-mono max-h-[145px] overflow-y-auto pr-1"></ul>
+        </section>
+
+      </aside>
+    </div>
+
+    <!-- Comparison View (B1 vs B2 vs B3) -->
+    <section id="compare-section" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-[var(--foreground)]">Comparison: B1 vs B2 vs B3</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">
+            Grounded in <code class="text-[var(--code-foreground)]">docs/design/modes.md</code>, <code class="text-[var(--code-foreground)]">breakwall.rs</code>, <code class="text-[var(--code-foreground)]">door.rs</code>, <code class="text-[var(--code-foreground)]">ladders.md</code>, and <code class="text-[var(--code-foreground)]">weather.md</code>. Click any option button to test it above.
+          </p>
+        </div>
+        <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--success)] border border-[var(--success)] font-medium">
+          Recommended: B1 (F1 → F2 → F3 rollout)
+        </span>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left border-collapse min-w-[680px]">
+          <thead>
+            <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)]">
+              <th class="py-2 pr-3 font-semibold w-44">Dimension</th>
+              <th class="py-2 px-3 font-semibold text-[var(--foreground)]">B1 · Snap-Frame &amp; Fortification ★</th>
+              <th class="py-2 px-3 font-semibold text-[var(--foreground)]">B2 · Modular Prefab Kits</th>
+              <th class="py-2 pl-3 font-semibold text-[var(--foreground)]">B3 · Pure House Reclamation</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--card-border)]">
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Solves Voxel Clash</td>
+              <td class="py-2 px-3 text-[var(--success)] font-medium">100% — 12 cm stud frames, planks, scrap plates</td>
+              <td class="py-2 px-3 text-[var(--warning)]">Mostly — larger stamped kit silhouettes</td>
+              <td class="py-2 pl-3 text-[var(--success)] font-medium">100% — uses existing house architecture only</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Project Zomboid Feel</td>
+              <td class="py-2 px-3">Highest — plank 1→4 windows, stud → clad → metal</td>
+              <td class="py-2 px-3">Low — whole prefab delivered as one unit</td>
+              <td class="py-2 pl-3">High — tight indoor airlocks &amp; opening seals</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Reuses Existing Houses</td>
+              <td class="py-2 px-3">Full — snaps to windows, doors &amp; <code class="text-[var(--code-foreground)]">WallHole</code></td>
+              <td class="py-2 px-3">Minimal — outdoor perimeter compounds</td>
+              <td class="py-2 pl-3">Full — core loop + <code class="text-[var(--code-foreground)]">ladders.md</code> escape</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Standalone Base Freedom</td>
+              <td class="py-2 px-3">High — extensions, rooms, decks w/ <code class="text-[var(--code-foreground)]">Built::foot</code> stilts</td>
+              <td class="py-2 px-3">High — palisades, gates, watchtowers, lean-tos</td>
+              <td class="py-2 pl-3 text-[var(--muted-foreground)]">Low — no freestanding walls or cabins</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Engineering Complexity</td>
+              <td class="py-2 px-3">Medium — thin-wall sweeps + 4 stage meshes</td>
+              <td class="py-2 px-3 text-[var(--success)]">Low — reuses <code class="text-[var(--code-foreground)]">pointerdraw.rs</code> ghosts</td>
+              <td class="py-2 pl-3">Low-Medium — no outdoor wall grid</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Co-op Blueprint Value</td>
+              <td class="py-2 px-3 text-[var(--success)] font-medium">Best — granular parallel feeding &amp; hammering</td>
+              <td class="py-2 px-3">Good — bulk material drop-off</td>
+              <td class="py-2 pl-3">Good — squad siege prep of one town house</td>
+            </tr>
+            <tr>
+              <td class="py-2 pr-3 font-medium text-[var(--muted-foreground)]">Try Live</td>
+              <td class="py-2 px-3">
+                <button data-jump-mode="B1" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] transition">Switch to B1</button>
+              </td>
+              <td class="py-2 px-3">
+                <button data-jump-mode="B2" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] transition">Switch to B2</button>
+              </td>
+              <td class="py-2 pl-3">
+                <button data-jump-mode="B3" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] transition">Switch to B3</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="text-xs text-[var(--muted-foreground)] pt-1 border-t border-[var(--card-border)]">
+        <strong class="text-[var(--foreground)]">Note on Multiplayer Co-op:</strong> Zero-cost translucent blueprints placed on the shared world naturally enable squad planning, parallel feeding, and combined hammering noise. See companion <code class="text-[var(--code-foreground)]">coop-systems-design.md</code> for squads, permissions, wire sync, and plain <code class="text-[var(--code-foreground)]">.rt</code> conservation proofs.
+      </p>
+    </section>
+
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // -------------------------------------------------------------------------
+  // Grounded Fangworld Data (item.rs, door.rs, breaking.rs, breakwall.rs)
+  // -------------------------------------------------------------------------
+  const MATERIALS = [
+    { id: "WOOD",      itemId: 23, label: "Wood",        short: "W",  start: 28, color: "#a47148" },
+    { id: "NAILS",     itemId: 24, label: "Nails",       short: "N",  start: 60, color: "#9ca3af" },
+    { id: "SCRAP",     itemId: 26, label: "Scrap metal", short: "S",  start: 16, color: "#64748b" },
+    { id: "TAPE",      itemId: 38, label: "Duct tape",   short: "T",  start: 10, color: "#4b5563" },
+    { id: "BATTERIES", itemId: 39, label: "Batteries",   short: "B",  start: 6,  color: "#d97706" },
+    { id: "CLOTH",     itemId: 25, label: "Cloth",       short: "C",  start: 12, color: "#cbd5e1" },
+    { id: "TWINE",     itemId: 37, label: "Twine",       short: "Tw", start: 12, color: "#b6986c" }
+  ];
+
+  // Blueprint catalog filtered by mode (B1, B2, B3)
+  // Stages describe real sequential visual construction steps fed by materials.
+  const CATALOG = {
+    window_barricade: {
+      id: "window_barricade",
+      name: "Window Barricade",
+      tier: "Tier 0 · Opening Snap",
+      modes: ["B1", "B3"],
+      snapType: "window",
+      noise: 210,
+      desc: "Plank 1→4 staggered boards, then corrugated scrap plate.",
+      stages: [
+        { label: "Plank 1", need: { WOOD: 1, NAILS: 2 }, hp: 4, blocksSight: false, metal: false },
+        { label: "Plank 2", need: { WOOD: 1, NAILS: 2 }, hp: 8, blocksSight: false, metal: false },
+        { label: "Plank 3", need: { WOOD: 1, NAILS: 2 }, hp: 12, blocksSight: true, metal: false },
+        { label: "Plank 4", need: { WOOD: 1, NAILS: 2 }, hp: 16, blocksSight: true, metal: false },
+        { label: "Scrap Plate", need: { SCRAP: 1, NAILS: 2, TAPE: 1 }, hp: 28, blocksSight: true, metal: true }
+      ]
+    },
+    wallhole_patch: {
+      id: "wallhole_patch",
+      name: "WallHole Patch",
+      tier: "Tier 0 · Opening Snap",
+      modes: ["B1", "B3"],
+      snapType: "wallhole",
+      noise: 240,
+      desc: "Seals ~40×33 u breakwall.rs cuts: studs → planks → scrap plate.",
+      stages: [
+        { label: "Nailer Studs", need: { WOOD: 1, NAILS: 2 }, hp: 7, blocksSight: false, metal: false },
+        { label: "Plank Patch", need: { WOOD: 1, NAILS: 2 }, hp: 14, blocksSight: true, metal: false },
+        { label: "Scrap Plate", need: { SCRAP: 2, NAILS: 2 }, hp: 32, blocksSight: true, metal: true }
+      ]
+    },
+    door_bar: {
+      id: "door_bar",
+      name: "Reinforced Door Bar",
+      tier: "Tier 0 · Opening Snap",
+      modes: ["B1", "B3"],
+      snapType: "door",
+      noise: 220,
+      desc: "Upgrades quick B-bar (door::BARS 9.0) with lockable crossbar & plate.",
+      stages: [
+        { label: "Bar Bracket", need: { WOOD: 1, NAILS: 2 }, hp: 15, blocksSight: true, metal: false },
+        { label: "Metal Plate", need: { SCRAP: 1, NAILS: 2, TAPE: 1 }, hp: 27, blocksSight: true, metal: true }
+      ]
+    },
+    stud_wall: {
+      id: "stud_wall",
+      name: "Thin Stud Wall (12 cm)",
+      tier: "Tier 1 · Structural Grid",
+      modes: ["B1"],
+      snapType: "wall_grid",
+      noise: 220,
+      desc: "40 u wall-line frame w/ Built::foot stilts. Studs → Planks → Metal.",
+      stages: [
+        { label: "Timber Stud Frame", need: { WOOD: 2, NAILS: 4 }, hp: 10, blocksSight: false, metal: false },
+        { label: "Plank Cladding", need: { WOOD: 2, NAILS: 4 }, hp: 18, blocksSight: true, metal: false },
+        { label: "Scrap Reinforcement", need: { SCRAP: 2, NAILS: 2, TAPE: 1 }, hp: 36, blocksSight: true, metal: true }
+      ]
+    },
+    airlock_gate: {
+      id: "airlock_gate",
+      name: "Interior Airlock Gate",
+      tier: "Reclamation · Choke",
+      modes: ["B1", "B3"],
+      snapType: "interior_gate",
+      noise: 220,
+      desc: "Swinging indoor hallway barricade that funnels house intruders.",
+      stages: [
+        { label: "Gate Frame", need: { WOOD: 1, NAILS: 2 }, hp: 8, blocksSight: false, metal: false },
+        { label: "Reinforced Gate", need: { WOOD: 1, NAILS: 2, TWINE: 1 }, hp: 14, blocksSight: true, metal: false }
+      ]
+    },
+    rope_ladder: {
+      id: "rope_ladder",
+      name: "2nd-Story Rope Ladder",
+      tier: "Reclamation · ladders.md",
+      modes: ["B3"],
+      snapType: "rope_ladder",
+      noise: 120,
+      desc: "Retractable upper-floor escape using Fangworld ladder rules.",
+      stages: [
+        { label: "Anchor & Ropes", need: { CLOTH: 2, TWINE: 2 }, hp: 4, blocksSight: false, metal: false },
+        { label: "Timber Rungs", need: { WOOD: 2 }, hp: 8, blocksSight: false, metal: false }
+      ]
+    },
+    campfire: {
+      id: "campfire",
+      name: "Campfire Ring",
+      tier: "Tier 2 · Utility (night.glsl)",
+      modes: ["B1", "B3"],
+      snapType: "free_yard",
+      noise: 110,
+      emitsLight: "fire",
+      desc: "Warm flickering night.glsl lamp slot. Visible on dark nights.",
+      stages: [
+        { label: "Stone Ring & Logs", need: { WOOD: 2 }, hp: 4, blocksSight: false, metal: false },
+        { label: "Lit Campfire", need: { WOOD: 1, CLOTH: 1 }, hp: 6, blocksSight: false, metal: false }
+      ]
+    },
+    work_light: {
+      id: "work_light",
+      name: "Battery Work Light",
+      tier: "Tier 2 · Utility (night.glsl)",
+      modes: ["B1", "B3"],
+      snapType: "free_yard",
+      noise: 90,
+      emitsLight: "led",
+      desc: "Directional LED tripod powered by Batteries. No fire smoke.",
+      stages: [
+        { label: "Tripod Mount", need: { SCRAP: 2, TAPE: 1 }, hp: 3, blocksSight: false, metal: true },
+        { label: "Powered Beam", need: { BATTERIES: 2 }, hp: 5, blocksSight: false, metal: true }
+      ]
+    },
+    spike_barricade: {
+      id: "spike_barricade",
+      name: "Spike Barricade",
+      tier: "Tier 2 · Yard Trap",
+      modes: ["B1", "B3"],
+      snapType: "free_yard",
+      noise: 180,
+      isSpike: true,
+      desc: "Slows walkers to 45% speed & deals 1.5 DPS inside the stakes.",
+      stages: [
+        { label: "Driven Stakes", need: { WOOD: 2, TWINE: 2 }, hp: 6, blocksSight: false, metal: false },
+        { label: "Barbed Braces", need: { WOOD: 1, NAILS: 4 }, hp: 10, blocksSight: false, metal: false }
+      ]
+    },
+    rain_barrel: {
+      id: "rain_barrel",
+      name: "Rain Barrel",
+      tier: "Tier 2 · weather.md",
+      modes: ["B1", "B3"],
+      snapType: "free_yard",
+      noise: 170,
+      isBarrel: true,
+      desc: "Collects water automatically during Rain spells under open sky.",
+      stages: [
+        { label: "Barrel Staves", need: { WOOD: 3 }, hp: 5, blocksSight: false, metal: false },
+        { label: "Lined Collector", need: { CLOTH: 2, TAPE: 1 }, hp: 8, blocksSight: false, metal: false }
+      ]
+    },
+    storage_crate: {
+      id: "storage_crate",
+      name: "Wooden Storage Crate",
+      tier: "Tier 2 · Base Utility",
+      modes: ["B1", "B3"],
+      snapType: "free_yard",
+      noise: 210,
+      desc: "Stashes extra loot & hauled planks in the yard or hallway.",
+      stages: [
+        { label: "Crate Box", need: { WOOD: 2, NAILS: 3 }, hp: 8, blocksSight: false, metal: false },
+        { label: "Lidded Crate", need: { WOOD: 1, NAILS: 3 }, hp: 14, blocksSight: false, metal: false }
+      ]
+    },
+    workbench: {
+      id: "workbench",
+      name: "Field Workbench",
+      tier: "Tier 2 · Base Utility",
+      modes: ["B1"],
+      snapType: "free_yard",
+      noise: 240,
+      desc: "Surface unlocking advanced recipes & fast tool repairs.",
+      stages: [
+        { label: "Timber Trestles", need: { WOOD: 2, NAILS: 3 }, hp: 8, blocksSight: false, metal: false },
+        { label: "Equipped Bench", need: { WOOD: 2, NAILS: 3, SCRAP: 2 }, hp: 16, blocksSight: false, metal: false }
+      ]
+    },
+    // B2 Prefab Kits
+    palisade: {
+      id: "palisade",
+      name: "Palisade Wall (2.4 m)",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_palisade",
+      noise: 290,
+      desc: "Complete log perimeter unit; feed materials into one ghost.",
+      stages: [
+        { label: "Staked Scaffold", need: { WOOD: 3, TWINE: 1 }, hp: 12, blocksSight: false, metal: false },
+        { label: "Finished Palisade", need: { WOOD: 3, NAILS: 6, TWINE: 1 }, hp: 28, blocksSight: true, metal: false }
+      ]
+    },
+    timber_gate: {
+      id: "timber_gate",
+      name: "Double Timber Gate",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_gate",
+      noise: 300,
+      desc: "Wide car-passable double gate (reuses OVERHEAD rule).",
+      stages: [
+        { label: "Gate Posts", need: { WOOD: 3, NAILS: 4 }, hp: 10, blocksSight: false, metal: false },
+        { label: "Finished Gate", need: { WOOD: 3, NAILS: 4, SCRAP: 2 }, hp: 24, blocksSight: true, metal: false }
+      ]
+    },
+    lean_to: {
+      id: "lean_to",
+      name: "Lean-To Shelter",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_leanto",
+      noise: 280,
+      desc: "Corrugated sloped roof; shields weather.md rain beneath.",
+      stages: [
+        { label: "Post Frame", need: { WOOD: 3, NAILS: 3 }, hp: 9, blocksSight: false, metal: false },
+        { label: "Roofed Shelter", need: { WOOD: 3, SCRAP: 4, NAILS: 3 }, hp: 20, blocksSight: false, metal: true }
+      ]
+    },
+    watchtower: {
+      id: "watchtower",
+      name: "Watchtower (2-Story)",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_tower",
+      noise: 320,
+      desc: "Elevated lookout with built-in ladders.md climb & parapet.",
+      stages: [
+        { label: "Tower Scaffold", need: { WOOD: 6, NAILS: 8, TWINE: 2 }, hp: 18, blocksSight: false, metal: false },
+        { label: "Finished Watchtower", need: { WOOD: 6, NAILS: 8, TWINE: 2 }, hp: 40, blocksSight: false, metal: false }
+      ]
+    },
+    spike_fence: {
+      id: "spike_fence",
+      name: "Spike Fence Kit",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_spike",
+      noise: 210,
+      isSpike: true,
+      desc: "Pre-braced chevaux-de-frise slowing & hurting approaching foes.",
+      stages: [
+        { label: "Placed Stakes", need: { WOOD: 2, TWINE: 2 }, hp: 6, blocksSight: false, metal: false },
+        { label: "Braced Fence", need: { WOOD: 1, NAILS: 4 }, hp: 12, blocksSight: false, metal: false }
+      ]
+    },
+    barricade_horse: {
+      id: "barricade_horse",
+      name: "Barricade Horse",
+      tier: "B2 · Prefab Kit",
+      modes: ["B2"],
+      snapType: "b2_horse",
+      noise: 190,
+      desc: "Movable timber roadblock sawhorse for sealing alleys.",
+      stages: [
+        { label: "Sawhorse Legs", need: { WOOD: 1, NAILS: 2 }, hp: 6, blocksSight: false, metal: false },
+        { label: "Finished Horse", need: { WOOD: 1, NAILS: 2 }, hp: 12, blocksSight: false, metal: false }
+      ]
+    }
+  };
+
+  // Predefined Snap Anchors (u, v in isometric grid space; house sits u:[0..4], v:[0..3])
+  const SNAP_ANCHORS = [
+    // Opening snaps (B1 & B3)
+    { id: "door",     type: "door",          label: "Front Door",        u: 1.5, v: 3.0, orient: "south", z: 0 },
+    { id: "win1",     type: "window",        label: "South Window",      u: 3.1, v: 3.0, orient: "south", z: 0 },
+    { id: "wallhole", type: "wallhole",      label: "Broken WallHole",   u: 4.0, v: 1.0, orient: "east",  z: 0 },
+    { id: "win2",     type: "window",        label: "East Window",       u: 4.0, v: 2.35, orient: "east", z: 0 },
+    // Interior & vertical (B3/B1)
+    { id: "airlock",  type: "interior_gate", label: "Hallway Airlock",   u: 1.6, v: 2.1, orient: "south", z: 0 },
+    { id: "ladder1",  type: "rope_ladder",   label: "Upper Window Ledge",u: 3.1, v: 3.1, orient: "south", z: 0 },
+    // B1 40u (1.2 m) thin-wall grid snaps extending off the house corner
+    { id: "wg1", type: "wall_grid", label: "Wall Line E-1",  u: 4.0, v: 3.5, orient: "east",  z: 0, slope: 0.0 },
+    { id: "wg2", type: "wall_grid", label: "Wall Line E-2",  u: 4.0, v: 4.5, orient: "east",  z: 0, slope: 0.0 },
+    { id: "wg3", type: "wall_grid", label: "Wall Line S-1",  u: 4.5, v: 3.0, orient: "south", z: 0, slope: 0.0 },
+    { id: "wg4", type: "wall_grid", label: "Wall Line S-2",  u: 5.5, v: 3.0, orient: "south", z: 0, slope: 0.14 },
+    { id: "wg5", type: "wall_grid", label: "Wall Line S-3",  u: 6.5, v: 3.0, orient: "south", z: 0, slope: 0.28 },
+    { id: "wg6", type: "wall_grid", label: "Porch Corner",   u: 3.5, v: 5.0, orient: "south", z: 0, slope: 0.0 },
+    { id: "wg7", type: "wall_grid", label: "Porch West",     u: 2.5, v: 5.0, orient: "south", z: 0, slope: 0.0 },
+    { id: "wg8", type: "wall_grid", label: "Yard Return",    u: 6.0, v: 4.5, orient: "east",  z: 0, slope: 0.22 },
+    // B2 Prefab snaps
+    { id: "b2_p1",    type: "b2_palisade", label: "Palisade N",       u: 5.2, v: 1.5, orient: "east",  z: 0 },
+    { id: "b2_p2",    type: "b2_palisade", label: "Palisade E",       u: 6.0, v: 3.3, orient: "south", z: 0 },
+    { id: "b2_p3",    type: "b2_palisade", label: "Palisade S",       u: 2.6, v: 5.6, orient: "south", z: 0 },
+    { id: "b2_gate1", type: "b2_gate",     label: "Driveway Gate",    u: 4.7, v: 5.4, orient: "south", z: 0 },
+    { id: "b2_lt1",   type: "b2_leanto",   label: "Lean-To Pad",      u: 5.0, v: 0.6, orient: "south", z: 0 },
+    { id: "b2_tw1",   type: "b2_tower",    label: "Watchtower Pad",   u: 6.8, v: 1.4, orient: "south", z: 0 },
+    { id: "b2_sp1",   type: "b2_spike",    label: "Spike Line A",     u: 4.8, v: 6.3, orient: "south", z: 0 },
+    { id: "b2_sp2",   type: "b2_spike",    label: "Spike Line B",     u: 6.7, v: 4.1, orient: "east",  z: 0 },
+    { id: "b2_hr1",   type: "b2_horse",    label: "Alley Roadblock",  u: 1.5, v: 4.4, orient: "south", z: 0 }
+  ];
+
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+  const state = {
+    mode: "B1",
+    night: false,
+    rain: false,
+    selectedTool: "window_barricade",
+    armedMat: null,
+    selectedId: null,
+    hoverPos: null,
+    hoverAnchor: null,
+    hoverStructId: null,
+    draggingMat: null,
+    inventory: {},
+    structures: [],
+    nextId: 1,
+    zombies: [],
+    noiseRings: [],
+    particles: [],
+    rainDrops: [],
+    lastNoise: 0,
+    logs: [],
+    t: 0,
+    waveActive: false
+  };
+
+  // Isometric projection
+  const CANVAS_W = 920;
+  const CANVAS_H = 520;
+  const ORIGIN_X = 415;
+  const ORIGIN_Y = 92;
+  const TILE_X = 52;
+  const TILE_Y = 27;
+  const SCALE_Z = 44;
+
+  function iso(u, v, z) {
+    const zz = z || 0;
+    return {
+      x: ORIGIN_X + (u - v) * TILE_X,
+      y: ORIGIN_Y + (u + v) * TILE_Y - zz * SCALE_Z
+    };
+  }
+
+  function screenToGround(sx, sy) {
+    const dx = sx - ORIGIN_X;
+    const dy = sy - ORIGIN_Y;
+    const u = (dx / TILE_X + dy / TILE_Y) * 0.5;
+    const v = (dy / TILE_Y - dx / TILE_X) * 0.5;
+    return { u, v };
+  }
+
+  function groundSlopeAt(u, v) {
+    // Gentle drop-off along the far-right yard corner so Built::foot stilts appear
+    const d = Math.max(0, (u - 4.7) * 0.14 + Math.max(0, v - 2.6) * 0.04);
+    return Math.min(0.45, d);
+  }
+
+  // Theme colors read dynamically on every themechange
+  function getThemePalette() {
+    const isLight = document.documentElement.classList.contains("light");
+    const cs = getComputedStyle(document.documentElement);
+    const getVar = (k, fb) => (cs.getPropertyValue(k) || "").trim() || fb;
+    return {
+      isLight,
+      primary: getVar("--primary", "#3b82f6"),
+      success: getVar("--success", "#22c55e"),
+      warning: getVar("--warning", "#f59e0b"),
+      error: getVar("--error", "#ef4444"),
+      fg: getVar("--foreground", isLight ? "#18181b" : "#f4f4f5"),
+      muted: getVar("--muted-foreground", isLight ? "#52525b" : "#a1a1aa"),
+      card: getVar("--card", isLight ? "#ffffff" : "#18181b"),
+      border: getVar("--border", isLight ? "#d4d4d8" : "#3f3f46"),
+      grassA: isLight ? "#8aa36a" : "#445435",
+      grassB: isLight ? "#7f9860" : "#3d4c30",
+      grassLine: isLight ? "rgba(40,56,28,0.16)" : "rgba(180,210,150,0.10)",
+      dirt: isLight ? "#b8a081" : "#665947",
+      skyBg: isLight ? "#cbd5e1" : "#1f2937",
+      houseWallL: isLight ? "#c9c3b6" : "#878175",
+      houseWallR: isLight ? "#b3aca0" : "#6e685e",
+      houseWallIn: isLight ? "#9f9484" : "#554e45",
+      houseFloor: isLight ? "#8f7154" : "#594432",
+      houseTrim: isLight ? "#7a6d5d" : "#463d33",
+      roofCut: isLight ? "#5f646b" : "#35393f",
+      ghostFill: isLight ? "rgba(37, 99, 235, 0.25)" : "rgba(96, 165, 250, 0.28)",
+      ghostStroke: isLight ? "#2563eb" : "#93c5fd"
+    };
+  }
+
+  let palette = getThemePalette();
+
+  // -------------------------------------------------------------------------
+  // Init / Inventory / Logging
+  // -------------------------------------------------------------------------
+  function resetInventory() {
+    MATERIALS.forEach(m => { state.inventory[m.id] = m.start; });
+  }
+
+  function addLog(msg, kind) {
+    state.logs.unshift({ msg, kind: kind || "info", time: state.t });
+    if (state.logs.length > 26) state.logs.pop();
+    renderLog();
+  }
+
+  function emitNoise(u, v, radius, label) {
+    state.lastNoise = radius;
+    state.noiseRings.push({ u, v, r: 0.15, maxR: radius / 75, life: 1.0, label });
+    const el = document.getElementById("status-noise");
+    if (el) el.textContent = "Noise: " + radius + " u (" + label + ")";
+    // Nearby zombies hear loud noises
+    state.zombies.forEach(z => {
+      const dist = Math.hypot(z.u - u, z.v - v) * 80;
+      if (dist <= radius * (state.rain ? 0.6 : 1.0)) {
+        z.alerted = true;
+      }
+    });
+  }
+
+  function stageProgressInfo(st) {
+    const def = CATALOG[st.kind];
+    if (st.stage >= def.stages.length) {
+      return { complete: true, nextStage: null, missing: {} };
+    }
+    const next = def.stages[st.stage];
+    const missing = {};
+    Object.keys(next.need).forEach(k => {
+      const got = st.fed[k] || 0;
+      if (got < next.need[k]) missing[k] = next.need[k] - got;
+    });
+    return { complete: false, nextStage: next, missing };
+  }
+
+  function maxHpOf(st) {
+    if (st.stage <= 0) return 0;
+    const def = CATALOG[st.kind];
+    return def.stages[Math.min(st.stage - 1, def.stages.length - 1)].hp;
+  }
+
+  function isSolidOrTrap(st) {
+    return st.stage > 0;
+  }
+
+  function spawnStructure(kind, u, v, orient, anchorId, slope, initialStage) {
+    const st = {
+      id: state.nextId++,
+      kind,
+      u, v,
+      orient: orient || "south",
+      anchorId: anchorId || null,
+      slope: slope !== undefined ? slope : groundSlopeAt(u, v),
+      stage: initialStage || 0,
+      fed: {},
+      hp: 0,
+      maxHp: 0,
+      hitFlash: 0,
+      water: 0,
+      lightOn: true,
+      retracted: false
+    };
+    if (st.stage > 0) {
+      const mx = maxHpOf(st);
+      st.maxHp = mx;
+      st.hp = mx;
+    }
+    state.structures.push(st);
+    return st;
+  }
+
+  function resetYard() {
+    state.structures = [];
+    state.zombies = [];
+    state.noiseRings = [];
+    state.particles = [];
+    state.waveActive = false;
+    state.selectedId = null;
+    state.lastNoise = 0;
+    resetInventory();
+    // Place one subtle ghost hint on the broken WallHole in B1/B3 so first impression teaches zero-cost blueprints
+    if (state.mode === "B1" || state.mode === "B3") {
+      spawnStructure("wallhole_patch", 4.0, 1.0, "east", "wallhole", 0, 0);
+      addLog("Yard reset. WallHole blueprint ghost placed (0 mats).", "info");
+    } else {
+      spawnStructure("palisade", 5.2, 1.5, "east", "b2_p1", 0, 0);
+      addLog("Yard reset. Palisade kit ghost placed (0 mats).", "info");
+    }
+    renderAllUI();
+  }
+
+  function loadQuickFortify() {
+    state.structures = [];
+    state.zombies = [];
+    state.waveActive = false;
+    resetInventory();
+    if (state.mode === "B1") {
+      spawnStructure("window_barricade", 3.1, 3.0, "south", "win1", 0, 3); // 3 planks
+      spawnStructure("window_barricade", 4.0, 2.35, "east", "win2", 0, 5); // scrap plate!
+      spawnStructure("wallhole_patch", 4.0, 1.0, "east", "wallhole", 0, 2); // plank patch
+      spawnStructure("door_bar", 1.5, 3.0, "south", "door", 0, 1);
+      spawnStructure("stud_wall", 4.5, 3.0, "south", "wg3", 0, 1); // Stage 1 open studs
+      spawnStructure("stud_wall", 5.5, 3.0, "south", "wg4", 0.14, 2); // Stage 2 planks w/ stilts
+      spawnStructure("stud_wall", 6.5, 3.0, "south", "wg5", 0.28, 3); // Stage 3 metal w/ stilts
+      spawnStructure("campfire", 3.2, 4.9, "south", null, 0, 2);
+      spawnStructure("work_light", 5.3, 4.4, "south", null, 0.08, 2);
+      spawnStructure("spike_barricade", 4.8, 5.7, "south", null, 0.04, 2);
+      spawnStructure("rain_barrel", 2.0, 4.1, "south", null, 0, 2);
+      spawnStructure("workbench", 5.0, 1.8, "east", null, 0.04, 2);
+      addLog("Loaded B1 showcase: 3-plank & metal windows, stud→plank→metal walls w/ stilts, lit camp.", "ok");
+    } else if (state.mode === "B2") {
+      spawnStructure("palisade", 5.2, 1.5, "east", "b2_p1", 0, 2);
+      spawnStructure("palisade", 6.0, 3.3, "south", "b2_p2", 0.18, 1); // scaffold
+      spawnStructure("palisade", 2.6, 5.6, "south", "b2_p3", 0, 2);
+      spawnStructure("timber_gate", 4.7, 5.4, "south", "b2_gate1", 0.08, 2);
+      spawnStructure("lean_to", 5.0, 0.6, "south", "b2_lt1", 0.04, 2);
+      spawnStructure("watchtower", 6.8, 1.4, "south", "b2_tw1", 0.26, 2);
+      spawnStructure("spike_fence", 4.8, 6.3, "south", "b2_sp1", 0.08, 2);
+      spawnStructure("barricade_horse", 1.5, 4.4, "south", "b2_hr1", 0, 2);
+      addLog("Loaded B2 prefab showcase: palisade, gate, lean-to, watchtower, spike fence.", "ok");
+    } else {
+      spawnStructure("window_barricade", 3.1, 3.0, "south", "win1", 0, 4);
+      spawnStructure("window_barricade", 4.0, 2.35, "east", "win2", 0, 5);
+      spawnStructure("wallhole_patch", 4.0, 1.0, "east", "wallhole", 0, 3);
+      spawnStructure("door_bar", 1.5, 3.0, "south", "door", 0, 2);
+      spawnStructure("airlock_gate", 1.6, 2.1, "south", "airlock", 0, 2);
+      spawnStructure("rope_ladder", 3.1, 3.1, "south", "ladder1", 0, 2);
+      spawnStructure("campfire", 3.4, 5.0, "south", null, 0, 2);
+      spawnStructure("work_light", 5.2, 3.7, "south", null, 0.07, 2);
+      spawnStructure("spike_barricade", 4.7, 5.3, "south", null, 0.03, 2);
+      spawnStructure("rain_barrel", 2.2, 4.0, "south", null, 0, 2);
+      addLog("Loaded B3 house reclamation: sealed openings, hallway airlock, rope ladder, camp craft.", "ok");
+    }
+    renderAllUI();
+  }
+
+  // -------------------------------------------------------------------------
+  // Feeding & Construction Logic
+  // -------------------------------------------------------------------------
+  function feedMaterial(structId, matId, feedAll) {
+    const st = state.structures.find(s => s.id === structId);
+    if (!st) return false;
+    const info = stageProgressInfo(st);
+    if (info.complete) {
+      addLog(CATALOG[st.kind].name + " is already fully built.", "info");
+      return false;
+    }
+    const keys = feedAll ? Object.keys(info.missing) : [matId];
+    let fedAny = false;
+    keys.forEach(k => {
+      const want = info.missing[k] || 0;
+      const have = state.inventory[k] || 0;
+      if (want > 0 && have > 0) {
+        const give = Math.min(want, have);
+        state.inventory[k] -= give;
+        st.fed[k] = (st.fed[k] || 0) + give;
+        fedAny = true;
+      }
+    });
+    if (!fedAny) {
+      const neededList = Object.keys(info.missing).map(k => info.missing[k] + " " + k).join(", ");
+      addLog("Need " + neededList + " (not " + matId + ") for next stage of " + CATALOG[st.kind].name + ".", "warn");
+      return false;
+    }
+
+    // Check stage advance
+    const after = stageProgressInfo(st);
+    const def = CATALOG[st.kind];
+    if (Object.keys(after.missing).length === 0) {
+      const oldMax = maxHpOf(st);
+      st.stage += 1;
+      st.fed = {};
+      const newMax = maxHpOf(st);
+      st.maxHp = newMax;
+      st.hp = Math.min(newMax, st.hp + (newMax - oldMax));
+      emitNoise(st.u, st.v, def.noise, "BUILD " + def.stages[st.stage - 1].label);
+      burstParticles(st.u, st.v, 0.45, def.stages[st.stage - 1].metal ? "#cbd5e1" : "#c89d66", 10);
+      addLog("Built " + def.name + " → " + def.stages[st.stage - 1].label + " (HP " + st.hp + ", noise " + def.noise + " u).", "ok");
+    } else {
+      burstParticles(st.u, st.v, 0.35, "#93c5fd", 5);
+      addLog("Fed " + matId + " into " + def.name + " blueprint.", "info");
+    }
+    state.selectedId = st.id;
+    renderAllUI();
+    return true;
+  }
+
+  function burstParticles(u, v, z, color, count) {
+    for (let i = 0; i < count; i++) {
+      state.particles.push({
+        u: u + (Math.random() - 0.5) * 0.25,
+        v: v + (Math.random() - 0.5) * 0.25,
+        z: z + Math.random() * 0.25,
+        vu: (Math.random() - 0.5) * 0.8,
+        vv: (Math.random() - 0.5) * 0.8,
+        vz: 0.6 + Math.random() * 1.1,
+        color,
+        life: 0.45 + Math.random() * 0.35
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Zombie Wave Simulation (door.rs blow cadences: Walker 1/2s, Brute 3/2s)
+  // -------------------------------------------------------------------------
+  function spawnZombieWave() {
+    const wave = [
+      { kind: "walker", u: 8.1, v: 3.1, speed: 0.52, hp: 30, maxHp: 30, dmg: 1.0, rate: 2.0 },
+      { kind: "walker", u: 7.4, v: 5.5, speed: 0.48, hp: 30, maxHp: 30, dmg: 1.0, rate: 2.0 },
+      { kind: "walker", u: 3.2, v: 7.3, speed: 0.55, hp: 30, maxHp: 30, dmg: 1.0, rate: 2.0 },
+      { kind: "walker", u: 6.2, v: 6.8, speed: 0.50, hp: 30, maxHp: 30, dmg: 1.0, rate: 2.0 },
+      { kind: "brute",  u: 7.9, v: 4.5, speed: 0.38, hp: 85, maxHp: 85, dmg: 3.0, rate: 2.0 }
+    ];
+    wave.forEach((w, idx) => {
+      state.zombies.push({
+        id: state.nextId++,
+        ...w,
+        nextSwing: state.t + 0.5 + idx * 0.2,
+        slowed: false,
+        alerted: true,
+        targetId: null,
+        swingAnim: 0
+      });
+    });
+    state.waveActive = true;
+    emitNoise(6.5, 4.5, 420, "WAVE ALERT");
+    addLog("Zombie wave spawned: 4 walkers (1 dmg/2s) + 1 Brute (3 dmg/2s)!", "warn");
+    renderStatus();
+  }
+
+  function stepSimulation(dt) {
+    state.t += dt;
+
+    // Rain accumulation in built rain barrels (weather.md)
+    if (state.rain) {
+      if (state.rainDrops.length < 75) {
+        for (let i = 0; i < 4; i++) {
+          state.rainDrops.push({ x: Math.random() * CANVAS_W, y: Math.random() * CANVAS_H, s: 260 + Math.random() * 140 });
+        }
+      }
+      state.rainDrops.forEach(r => {
+        r.x -= r.s * 0.14 * dt;
+        r.y += r.s * dt;
+        if (r.y > CANVAS_H) { r.y = -12; r.x = Math.random() * (CANVAS_W + 120); }
+      });
+      state.structures.forEach(st => {
+        if (CATALOG[st.kind].isBarrel && st.stage >= 2 && st.water < 100) {
+          st.water = Math.min(100, st.water + dt * 6.5);
+        }
+      });
+    } else {
+      state.rainDrops.length = 0;
+    }
+
+    // Update particles & noise rings
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.u += p.vu * dt;
+      p.v += p.vv * dt;
+      p.z = Math.max(0, p.z + p.vz * dt);
+      p.vz -= 2.8 * dt;
+      p.life -= dt;
+      if (p.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.noiseRings.length - 1; i >= 0; i--) {
+      const nr = state.noiseRings[i];
+      nr.r += (nr.maxR - nr.r) * Math.min(1, dt * 3.0) + dt * 0.6;
+      nr.life -= dt * 0.65;
+      if (nr.life <= 0) state.noiseRings.splice(i, 1);
+    }
+    state.structures.forEach(st => {
+      if (st.hitFlash > 0) st.hitFlash = Math.max(0, st.hitFlash - dt * 4);
+    });
+
+    // Update zombies
+    const goalU = 2.1, goalV = 2.4;
+    let aliveCount = 0;
+    for (let i = state.zombies.length - 1; i >= 0; i--) {
+      const z = state.zombies[i];
+      if (z.hp <= 0) {
+        burstParticles(z.u, z.v, 0.25, "#7f1d1d", 8);
+        state.zombies.splice(i, 1);
+        continue;
+      }
+      aliveCount++;
+      z.slowed = false;
+      z.swingAnim = Math.max(0, z.swingAnim - dt * 3.5);
+
+      // Spike barricade slow & damage check
+      for (let s = 0; s < state.structures.length; s++) {
+        const st = state.structures[s];
+        if (st.stage > 0 && CATALOG[st.kind].isSpike) {
+          if (Math.hypot(z.u - st.u, z.v - st.v) < 0.72) {
+            z.slowed = true;
+            z.hp -= (st.stage >= 2 ? 9.0 : 5.5) * dt;
+            if (Math.random() < dt * 4) {
+              burstParticles(z.u, z.v, 0.2, "#b91c1c", 2);
+            }
+          }
+        }
+      }
+
+      // Find nearest blocking built structure along path to house door/interior
+      let blocker = null;
+      let bestDist = 0.72;
+      for (let s = 0; s < state.structures.length; s++) {
+        const st = state.structures[s];
+        if (!isSolidOrTrap(st)) continue;
+        const def = CATALOG[st.kind];
+        if (def.isSpike) continue; // walkers step into spikes!
+        if (def.id === "rope_ladder" && st.retracted) continue;
+        const d = Math.hypot(z.u - st.u, z.v - st.v);
+        if (d < bestDist) {
+          bestDist = d;
+          blocker = st;
+        }
+      }
+
+      if (blocker) {
+        z.targetId = blocker.id;
+        if (state.t >= z.nextSwing) {
+          z.nextSwing = state.t + z.rate;
+          z.swingAnim = 1.0;
+          blocker.hp -= z.dmg;
+          blocker.hitFlash = 1.0;
+          const def = CATALOG[blocker.kind];
+          const isMetal = blocker.stage > 0 && def.stages[Math.min(blocker.stage - 1, def.stages.length - 1)].metal;
+          burstParticles(blocker.u, blocker.v, 0.45, isMetal ? "#e2e8f0" : "#b88954", isMetal ? 7 : 5);
+          emitNoise(blocker.u, blocker.v, isMetal ? 340 : 300, isMetal ? "METAL CLANG" : "THUD");
+          if (blocker.hp <= 0) {
+            addLog(z.kind.toUpperCase() + " smashed " + def.name + " (CRASH 480 u)!", "error");
+            emitNoise(blocker.u, blocker.v, 480, "CRASH");
+            // Downgrade one stage or break back to blueprint ghost
+            if (blocker.stage > 1 && (blocker.kind === "window_barricade" || blocker.kind === "stud_wall" || blocker.kind === "wallhole_patch")) {
+              blocker.stage -= 1;
+              blocker.maxHp = maxHpOf(blocker);
+              blocker.hp = blocker.maxHp * 0.85;
+            } else {
+              blocker.stage = 0;
+              blocker.hp = 0;
+              blocker.maxHp = 0;
+              blocker.fed = {};
+            }
+            if (state.selectedId === blocker.id) renderInspector();
+          } else if (state.selectedId === blocker.id) {
+            renderInspector();
+          }
+        }
+      } else {
+        // Move toward house doorway (u=1.5, v=3.0) or nearest built light/target
+        const dx = (goalU - z.u);
+        const dy = (goalV - z.v);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.35) {
+          const sp = z.speed * (z.slowed ? 0.45 : 1.0) * (state.rain ? 0.88 : 1.0);
+          z.u += (dx / dist) * sp * dt;
+          z.v += (dy / dist) * sp * dt;
+        } else if (state.t >= z.nextSwing) {
+          z.nextSwing = state.t + z.rate;
+          z.swingAnim = 1.0;
+          emitNoise(z.u, z.v, 300, "DOOR BASH");
+        }
+      }
+    }
+    if (state.waveActive && aliveCount === 0) {
+      state.waveActive = false;
+      addLog("Wave cleared! Spikes & walls held the line.", "ok");
+    }
+    const waveEl = document.getElementById("status-wave");
+    if (waveEl) waveEl.textContent = "Hostiles: " + aliveCount;
+  }
+
+  // -------------------------------------------------------------------------
+  // Rendering Helpers (2.5D Isometric House, Structures, Ghosts, Night Light)
+  // -------------------------------------------------------------------------
+  function poly(ctx, pts, fill, stroke, lw) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+  }
+
+  function drawIsoBox(ctx, u0, u1, v0, v1, z0, z1, topC, leftC, rightC, strokeC) {
+    const p000 = iso(u0, v0, z0), p100 = iso(u1, v0, z0), p110 = iso(u1, v1, z0), p010 = iso(u0, v1, z0);
+    const p001 = iso(u0, v0, z1), p101 = iso(u1, v0, z1), p111 = iso(u1, v1, z1), p011 = iso(u0, v1, z1);
+    // South face (v=v1)
+    if (leftC) poly(ctx, [p010, p110, p111, p011], leftC, strokeC, 1);
+    // East face (u=u1)
+    if (rightC) poly(ctx, [p100, p110, p111, p101], rightC, strokeC, 1);
+    // Top face
+    if (topC) poly(ctx, [p001, p101, p111, p011], topC, strokeC, 1);
+  }
+
+  function drawHouseAndYard(ctx) {
+    // Yard ground diamond
+    const g0 = iso(-0.5, -0.5, 0), g1 = iso(8.5, -0.5, 0), g2 = iso(8.5, 7.2, 0), g3 = iso(-0.5, 7.2, 0);
+    poly(ctx, [g0, g1, g2, g3], palette.grassA, null);
+
+    // Alternating subtle grass tiles + slope tinting on far right
+    for (let u = 0; u < 8; u++) {
+      for (let v = 0; v < 7; v++) {
+        const s = groundSlopeAt(u + 0.5, v + 0.5);
+        const a = iso(u, v, -s), b = iso(u + 1, v, -s), c = iso(u + 1, v + 1, -s), d = iso(u, v + 1, -s);
+        const checker = ((u + v) % 2 === 0) ? palette.grassA : palette.grassB;
+        poly(ctx, [a, b, c, d], checker, palette.grassLine, 1);
+        if (s > 0.08) {
+          poly(ctx, [a, b, c, d], "rgba(15, 23, 42, " + (s * 0.35).toFixed(2) + ")", null);
+        }
+      }
+    }
+
+    // Subtle dirt path leading to front door
+    poly(ctx, [
+      iso(1.1, 3.0, 0), iso(2.0, 3.0, 0),
+      iso(2.4, 7.0, -0.04), iso(1.2, 7.0, -0.04)
+    ], palette.dirt, "rgba(0,0,0,0.08)", 1);
+
+    // Back-left wooden fence corner (environmental storytelling)
+    for (let i = 0; i < 4; i++) {
+      drawIsoBox(ctx, i + 0.05, i + 0.95, -0.25, -0.15, 0, 0.72, "#785a3d", "#664b31", "#573f28", "rgba(0,0,0,0.22)");
+    }
+
+    // Interior house floor (u:0..4, v:0..3)
+    const f0 = iso(0, 0, 0.04), f1 = iso(4, 0, 0.04), f2 = iso(4, 3, 0.04), f3 = iso(0, 3, 0.04);
+    poly(ctx, [f0, f1, f2, f3], palette.houseFloor, palette.houseTrim, 1.5);
+    // Floorboard lines
+    ctx.strokeStyle = "rgba(0,0,0,0.18)";
+    ctx.lineWidth = 1;
+    for (let v = 0.4; v < 3; v += 0.4) {
+      const a = iso(0.1, v, 0.045), b = iso(3.9, v, 0.045);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+
+    // Small interior table & shelf prop
+    drawIsoBox(ctx, 0.4, 1.3, 0.4, 1.0, 0.05, 0.52, "#735339", "#5c422c", "#4d3623", "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 2.3, 3.6, 0.12, 0.55, 0.05, 1.05, "#6b6e72", "#52555a", "#43464b", "rgba(0,0,0,0.25)");
+
+    // Back cutaway walls (NW & NE interior faces)
+    drawIsoBox(ctx, 0, 4, 0, 0.14, 0, 1.75, palette.roofCut, palette.houseWallIn, palette.houseWallR, "rgba(0,0,0,0.22)");
+    drawIsoBox(ctx, 0, 0.14, 0, 3, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallIn, "rgba(0,0,0,0.22)");
+
+    // Subtle interior partition stub (leads into B3 airlock gate)
+    drawIsoBox(ctx, 0.14, 1.05, 2.02, 2.16, 0.04, 1.55, palette.roofCut, palette.houseWallIn, palette.houseWallR, "rgba(0,0,0,0.22)");
+    drawIsoBox(ctx, 2.15, 3.85, 2.02, 2.16, 0.04, 1.55, palette.roofCut, palette.houseWallIn, palette.houseWallR, "rgba(0,0,0,0.22)");
+
+    // Front SOUTH wall (v=2.88..3.0, u=0..4) with doorway (1.05..1.95) & Window 1 (2.65..3.55)
+    // Segment A
+    drawIsoBox(ctx, 0, 1.05, 2.86, 3.0, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Door lintel & closed wooden door leaf
+    drawIsoBox(ctx, 1.05, 1.95, 2.86, 3.0, 1.25, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 1.08, 1.92, 2.91, 2.97, 0.04, 1.25, "#5c422c", "#6c4b30", "#553b25", "rgba(0,0,0,0.35)");
+    // Segment B between door and window 1
+    drawIsoBox(ctx, 1.95, 2.65, 2.86, 3.0, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Window 1 sill & header + glass
+    drawIsoBox(ctx, 2.65, 3.55, 2.86, 3.0, 0, 0.56, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 2.65, 3.55, 2.86, 3.0, 1.32, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 2.66, 3.54, 2.92, 2.96, 0.56, 1.32, "#7dd3fc", "rgba(125,211,252,0.32)", "rgba(56,189,248,0.25)", "#334155");
+    // Segment C corner
+    drawIsoBox(ctx, 3.55, 4.0, 2.86, 3.0, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Concrete doorstep
+    drawIsoBox(ctx, 1.0, 2.0, 3.0, 3.38, -0.02, 0.14, "#9ca3af", "#7c828d", "#646973", "rgba(0,0,0,0.25)");
+
+    // Front EAST wall (u=3.86..4.0, v=0..3.0) with broken WallHole (v=0.55..1.45) & Window 2 (v=1.9..2.8)
+    // Back stub
+    drawIsoBox(ctx, 3.86, 4.0, 0.0, 0.55, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Broken WallHole lower rubble rim & lintel
+    drawIsoBox(ctx, 3.86, 4.0, 0.55, 1.45, 0, 0.16, "#78716c", palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 3.86, 4.0, 0.55, 1.45, 1.28, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Jagged dark gap behind WallHole
+    const h0 = iso(3.93, 0.55, 0.16), h1 = iso(3.93, 1.45, 0.16), h2 = iso(3.93, 1.45, 1.28), h3 = iso(3.93, 0.55, 1.28);
+    poly(ctx, [h0, h1, h2, h3], "rgba(18,16,14,0.68)", "#44403c", 1);
+    // Scattered rubble on grass
+    const rb = [[4.25, 0.72], [4.38, 1.05], [4.18, 1.28], [4.55, 0.88]];
+    rb.forEach(([ru, rv]) => {
+      const rp = iso(ru, rv, 0);
+      ctx.fillStyle = "#9ca3af";
+      ctx.fillRect(rp.x - 4, rp.y - 2, 7, 4);
+      ctx.fillStyle = "#78716c";
+      ctx.fillRect(rp.x + 2, rp.y - 1, 5, 3);
+    });
+    // Middle pillar
+    drawIsoBox(ctx, 3.86, 4.0, 1.45, 1.9, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    // Window 2
+    drawIsoBox(ctx, 3.86, 4.0, 1.9, 2.8, 0, 0.56, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 3.86, 4.0, 1.9, 2.8, 1.32, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+    drawIsoBox(ctx, 3.92, 3.96, 1.92, 2.78, 0.56, 1.32, "#7dd3fc", "rgba(125,211,252,0.28)", "rgba(56,189,248,0.28)", "#334155");
+    // Corner post
+    drawIsoBox(ctx, 3.86, 4.0, 2.8, 3.0, 0, 1.75, palette.roofCut, palette.houseWallL, palette.houseWallR, "rgba(0,0,0,0.25)");
+
+    // Subtle B1 40u (1.2 m) structural grid lines when B1 mode active
+    if (state.mode === "B1") {
+      ctx.strokeStyle = "rgba(96, 165, 250, 0.20)";
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      for (let u = 4; u <= 7; u++) {
+        const a = iso(u, 3, -groundSlopeAt(u, 3)), b = iso(u, 6, -groundSlopeAt(u, 6));
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      for (let v = 3; v <= 6; v++) {
+        const a = iso(2, v, -groundSlopeAt(2, v)), b = iso(7, v, -groundSlopeAt(7, v));
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    // Small architectural callouts (12px min)
+    ctx.font = "600 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    const lblWall = iso(4.15, 1.0, 1.9);
+    ctx.fillStyle = "rgba(0,0,0,0.55)";
+    ctx.fillRect(lblWall.x - 46, lblWall.y - 13, 92, 18);
+    ctx.fillStyle = "#f4f4f5";
+    ctx.fillText("WallHole 40×33", lblWall.x, lblWall.y);
+
+    if (state.mode === "B1") {
+      const lblSlope = iso(6.3, 3.6, -0.2);
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillRect(lblSlope.x - 42, lblSlope.y - 11, 84, 17);
+      ctx.fillStyle = "#e4e4e7";
+      ctx.fillText("Slope / Stilts", lblSlope.x, lblSlope.y + 1);
+    }
+  }
+
+  function drawSnapAnchors(ctx) {
+    const def = CATALOG[state.selectedTool];
+    if (!def || state.armedMat) return;
+    if (def.snapType === "free_yard") return;
+    SNAP_ANCHORS.forEach(a => {
+      if (a.type !== def.snapType) return;
+      const occupied = state.structures.some(s => s.anchorId === a.id);
+      if (occupied) return;
+      const s = a.slope !== undefined ? a.slope : groundSlopeAt(a.u, a.v);
+      const p = iso(a.u, a.v, 0.35 - s);
+      const hovered = state.hoverAnchor && state.hoverAnchor.id === a.id;
+      const pulse = 0.65 + 0.35 * Math.sin(state.t * 4.5);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, hovered ? 16 : 12, 0, Math.PI * 2);
+      ctx.fillStyle = hovered ? "rgba(59,130,246,0.45)" : ("rgba(59,130,246," + (0.18 * pulse).toFixed(2) + ")");
+      ctx.fill();
+      ctx.strokeStyle = hovered ? "#ffffff" : palette.ghostStroke;
+      ctx.lineWidth = hovered ? 2.5 : 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (hovered) {
+        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(0,0,0,0.72)";
+        ctx.fillRect(p.x - 58, p.y - 38, 116, 19);
+        ctx.fillStyle = "#f4f4f5";
+        ctx.fillText(a.label, p.x, p.y - 24);
+      }
+    });
+  }
+
+  function drawStructure(ctx, st) {
+    const def = CATALOG[st.kind];
+    const isSel = state.selectedId === st.id;
+    const isHov = state.hoverStructId === st.id;
+    const isGhost = st.stage === 0;
+    const baseZ = -st.slope;
+    const flash = st.hitFlash > 0.1;
+
+    ctx.save();
+    if (isGhost) {
+      ctx.globalAlpha = 0.72;
+    }
+
+    const stroke = isSel ? palette.primary : (isHov ? "#f8fafc" : (isGhost ? palette.ghostStroke : "rgba(0,0,0,0.42)"));
+    const lw = isSel ? 2.2 : (isHov ? 2.0 : 1.1);
+
+    // Helper for thin wall bounds
+    const drawThinWall = (u, v, orient, height, thick, stage) => {
+      const half = 0.48;
+      const u0 = orient === "east" ? u - thick : u - half;
+      const u1 = orient === "east" ? u + thick : u + half;
+      const v0 = orient === "east" ? v - half : v - thick;
+      const v1 = orient === "east" ? v + half : v + thick;
+
+      // Built::foot slope stilts dropping below wall to ground!
+      if (st.slope > 0.02 && stage > 0) {
+        const stiltPositions = orient === "east" ? [[u, v0 + 0.05], [u, v1 - 0.05]] : [[u0 + 0.05, v], [u1 - 0.05, v]];
+        stiltPositions.forEach(([su, sv]) => {
+          drawIsoBox(ctx, su - 0.04, su + 0.04, sv - 0.04, sv + 0.04, baseZ, 0, "#5c422c", "#6f4e37", "#4d3623", "rgba(0,0,0,0.4)");
+        });
+      }
+
+      if (stage === 0) {
+        drawIsoBox(ctx, u0, u1, v0, v1, 0, height, palette.ghostFill, palette.ghostFill, palette.ghostFill, palette.ghostStroke);
+        return;
+      }
+      if (stage === 1) {
+        // Open timber 2×4 stud frame (sight/bullets pass between studs!)
+        drawIsoBox(ctx, u0, u1, v0, v1, 0, 0.08, "#a47148", "#8f613c", "#764f30", stroke);
+        drawIsoBox(ctx, u0, u1, v0, v1, height - 0.08, height, "#a47148", "#8f613c", "#764f30", stroke);
+        const studs = 4;
+        for (let i = 0; i <= studs; i++) {
+          const t = i / studs;
+          if (orient === "east") {
+            const sv = v0 + (v1 - v0 - 0.06) * t;
+            drawIsoBox(ctx, u0, u1, sv, sv + 0.06, 0.08, height - 0.08, "#b08256", "#9a6c43", "#815836", "rgba(0,0,0,0.35)");
+          } else {
+            const su = u0 + (u1 - u0 - 0.06) * t;
+            drawIsoBox(ctx, su, su + 0.06, v0, v1, 0.08, height - 0.08, "#b08256", "#9a6c43", "#815836", "rgba(0,0,0,0.35)");
+          }
+        }
+        return;
+      }
+      if (stage === 2) {
+        // Plank cladding
+        const top = flash ? "#fca5a5" : "#9c6e46";
+        const l = flash ? "#ef4444" : "#8b603b";
+        const r = flash ? "#dc2626" : "#704d2f";
+        drawIsoBox(ctx, u0, u1, v0, v1, 0, height, top, l, r, stroke);
+        // Horizontal board seams
+        ctx.strokeStyle = "rgba(0,0,0,0.32)";
+        ctx.lineWidth = 1;
+        for (let z = 0.25; z < height; z += 0.25) {
+          const a = orient === "east" ? iso(u1, v0, z) : iso(u0, v1, z);
+          const b = orient === "east" ? iso(u1, v1, z) : iso(u1, v1, z);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
+        return;
+      }
+      // Stage 3: Corrugated Scrap-Metal Reinforcement
+      const topM = flash ? "#fde68a" : "#94a3b8";
+      const lM = flash ? "#f59e0b" : "#64748b";
+      const rM = flash ? "#d97706" : "#475569";
+      drawIsoBox(ctx, u0, u1, v0, v1, 0, height, topM, lM, rM, stroke);
+      // Corrugation ribs on metal sheet
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      for (let i = 1; i < 6; i++) {
+        const f = i / 6;
+        const a = orient === "east" ? iso(u1 + 0.01, v0 + (v1 - v0) * f, 0.04) : iso(u0 + (u1 - u0) * f, v1 + 0.01, 0.04);
+        const b = orient === "east" ? iso(u1 + 0.01, v0 + (v1 - v0) * f, height - 0.04) : iso(u0 + (u1 - u0) * f, v1 + 0.01, height - 0.04);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    };
+
+    if (st.kind === "window_barricade") {
+      if (isGhost) {
+        if (st.orient === "south") {
+          drawIsoBox(ctx, st.u - 0.44, st.u + 0.44, st.v - 0.03, st.v + 0.06, 0.56, 1.32, palette.ghostFill, palette.ghostFill, palette.ghostFill, palette.ghostStroke);
+        } else {
+          drawIsoBox(ctx, st.u - 0.03, st.u + 0.06, st.v - 0.44, st.v + 0.44, 0.56, 1.32, palette.ghostFill, palette.ghostFill, palette.ghostFill, palette.ghostStroke);
+        }
+      } else if (st.stage >= 5) {
+        // Scrap Metal Sheet with rivets
+        if (st.orient === "south") {
+          drawIsoBox(ctx, st.u - 0.46, st.u + 0.46, st.v - 0.02, st.v + 0.07, 0.54, 1.34, "#94a3b8", flash ? "#f59e0b" : "#64748b", "#475569", stroke);
+          ctx.strokeStyle = "rgba(255,255,255,0.22)";
+          for (let i = 1; i < 5; i++) {
+            const su = st.u - 0.46 + (0.92 * i) / 5;
+            const a = iso(su, st.v + 0.08, 0.56), b = iso(su, st.v + 0.08, 1.32);
+            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          }
+        } else {
+          drawIsoBox(ctx, st.u - 0.02, st.u + 0.07, st.v - 0.46, st.v + 0.46, 0.54, 1.34, "#94a3b8", "#64748b", flash ? "#f59e0b" : "#475569", stroke);
+          ctx.strokeStyle = "rgba(255,255,255,0.22)";
+          for (let i = 1; i < 5; i++) {
+            const sv = st.v - 0.46 + (0.92 * i) / 5;
+            const a = iso(st.u + 0.08, sv, 0.56), b = iso(st.u + 0.08, sv, 1.32);
+            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          }
+        }
+      } else {
+        // Plank-by-plank (1 → 4 staggered horizontal boards!)
+        for (let p = 0; p < st.stage; p++) {
+          const z0 = 0.62 + p * 0.17;
+          const z1 = z0 + 0.12;
+          const off = (p % 2 === 0 ? 0.03 : -0.02);
+          if (st.orient === "south") {
+            drawIsoBox(ctx, st.u - 0.46 + off, st.u + 0.46 + off, st.v - 0.02, st.v + 0.07, z0, z1, "#b48356", flash ? "#ef4444" : "#9c6e46", "#7a5232", stroke);
+          } else {
+            drawIsoBox(ctx, st.u - 0.02, st.u + 0.07, st.v - 0.46 + off, st.v + 0.46 + off, z0, z1, "#b48356", "#9c6e46", flash ? "#ef4444" : "#7a5232", stroke);
+          }
+        }
+      }
+    } else if (st.kind === "wallhole_patch") {
+      // Snaps into East WallHole
+      drawThinWall(st.u, st.v, "east", 1.26, 0.06, st.stage);
+    } else if (st.kind === "door_bar") {
+      if (isGhost) {
+        drawIsoBox(ctx, st.u - 0.42, st.u + 0.42, st.v - 0.02, st.v + 0.08, 0.55, 0.72, palette.ghostFill, palette.ghostFill, palette.ghostFill, palette.ghostStroke);
+      } else if (st.stage === 1) {
+        drawIsoBox(ctx, st.u - 0.44, st.u + 0.44, st.v - 0.02, st.v + 0.10, 0.52, 0.68, "#b08256", flash ? "#ef4444" : "#8f613c", "#704b2d", stroke);
+        drawIsoBox(ctx, st.u - 0.44, st.u + 0.44, st.v - 0.02, st.v + 0.10, 0.90, 1.04, "#b08256", "#8f613c", "#704b2d", stroke);
+      } else {
+        drawIsoBox(ctx, st.u - 0.44, st.u + 0.44, st.v - 0.02, st.v + 0.09, 0.12, 1.20, "#94a3b8", flash ? "#f59e0b" : "#64748b", "#475569", stroke);
+      }
+    } else if (st.kind === "stud_wall" || st.kind === "airlock_gate") {
+      drawThinWall(st.u, st.v, st.orient, st.kind === "airlock_gate" ? 1.25 : 1.45, 0.06, st.stage);
+    } else if (st.kind === "rope_ladder") {
+      const pTop = iso(st.u, st.v + 0.08, 1.55);
+      const pBot = iso(st.u, st.v + 0.08, st.retracted ? 1.15 : 0.05);
+      ctx.strokeStyle = isGhost ? palette.ghostStroke : "#d6c3a5";
+      ctx.lineWidth = isGhost ? 2 : 3;
+      ctx.beginPath(); ctx.moveTo(pTop.x - 10, pTop.y); ctx.lineTo(pBot.x - 10, pBot.y); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pTop.x + 10, pTop.y); ctx.lineTo(pBot.x + 10, pBot.y); ctx.stroke();
+      const rungs = st.stage >= 2 ? (st.retracted ? 2 : 7) : 0;
+      ctx.strokeStyle = isGhost ? palette.ghostStroke : "#9c6e46";
+      ctx.lineWidth = 3;
+      for (let r = 0; r < rungs; r++) {
+        const f = (r + 0.5) / rungs;
+        const ry = pTop.y + (pBot.y - pTop.y) * f;
+        ctx.beginPath(); ctx.moveTo(pTop.x - 11, ry); ctx.lineTo(pTop.x + 11, ry); ctx.stroke();
+      }
+    } else if (st.kind === "campfire") {
+      const p = iso(st.u, st.v, baseZ + 0.04);
+      // Stone ring
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 18, 10, 0, 0, Math.PI * 2);
+      ctx.fillStyle = isGhost ? palette.ghostFill : "#57534e";
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+      if (st.stage >= 1) {
+        drawIsoBox(ctx, st.u - 0.18, st.u + 0.18, st.v - 0.06, st.v + 0.06, baseZ + 0.02, baseZ + 0.14, "#6f4e37", "#5c3d28", "#472f1e", "rgba(0,0,0,0.4)");
+      }
+      if (st.stage >= 2 && st.lightOn) {
+        const flick = Math.sin(state.t * 11 + st.id) * 3;
+        ctx.beginPath();
+        ctx.moveTo(p.x - 9, p.y);
+        ctx.quadraticCurveTo(p.x - 2, p.y - 24 - flick, p.x, p.y - 28 - flick);
+        ctx.quadraticCurveTo(p.x + 5, p.y - 22 + flick, p.x + 9, p.y);
+        ctx.closePath();
+        ctx.fillStyle = "#f97316";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 8, 5, 0, Math.PI * 2);
+        ctx.fillStyle = "#fde047";
+        ctx.fill();
+      }
+    } else if (st.kind === "work_light") {
+      const pBase = iso(st.u, st.v, baseZ);
+      const pTop = iso(st.u, st.v, baseZ + 1.05);
+      ctx.strokeStyle = isGhost ? palette.ghostStroke : "#475569";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(pBase.x - 9, pBase.y + 4); ctx.lineTo(pTop.x, pTop.y); ctx.lineTo(pBase.x + 9, pBase.y + 4); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pBase.x, pBase.y - 3); ctx.lineTo(pTop.x, pTop.y); ctx.stroke();
+      ctx.fillStyle = isGhost ? palette.ghostFill : (st.stage >= 2 && st.lightOn ? "#fef9c3" : "#64748b");
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(pTop.x - 8, pTop.y - 6, 16, 10);
+      ctx.strokeRect(pTop.x - 8, pTop.y - 6, 16, 10);
+    } else if (st.kind === "spike_barricade" || st.kind === "spike_fence") {
+      const cnt = st.kind === "spike_fence" ? 5 : 4;
+      for (let i = 0; i < cnt; i++) {
+        const off = -0.34 + (i / (cnt - 1)) * 0.68;
+        const p0 = st.orient === "east" ? iso(st.u, st.v + off, baseZ) : iso(st.u + off, st.v, baseZ);
+        const p1 = st.orient === "east" ? iso(st.u + 0.14, st.v + off, baseZ + 0.56) : iso(st.u + off, st.v + 0.14, baseZ + 0.56);
+        ctx.strokeStyle = isGhost ? palette.ghostStroke : (flash ? "#ef4444" : "#8b603b");
+        ctx.lineWidth = isGhost ? 2 : 4;
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        // Sharpened tip
+        if (!isGhost && st.stage >= 2) {
+          ctx.fillStyle = "#cbd5e1";
+          ctx.beginPath(); ctx.arc(p1.x, p1.y, 2.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      if (!isGhost) {
+        const a = st.orient === "east" ? iso(st.u, st.v - 0.36, baseZ + 0.22) : iso(st.u - 0.36, st.v, baseZ + 0.22);
+        const b = st.orient === "east" ? iso(st.u, st.v + 0.36, baseZ + 0.22) : iso(st.u + 0.36, st.v, baseZ + 0.22);
+        ctx.strokeStyle = "#b6986c";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    } else if (st.kind === "rain_barrel") {
+      const pBot = iso(st.u, st.v, baseZ);
+      const pTop = iso(st.u, st.v, baseZ + 0.72);
+      ctx.fillStyle = isGhost ? palette.ghostFill : "#7c5534";
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      ctx.fillRect(pTop.x - 14, pTop.y, 28, pBot.y - pTop.y);
+      ctx.strokeRect(pTop.x - 14, pTop.y, 28, pBot.y - pTop.y);
+      ctx.beginPath();
+      ctx.ellipse(pTop.x, pTop.y, 14, 7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = isGhost ? palette.ghostFill : (st.water > 10 ? "#38bdf8" : "#3f2e1f");
+      ctx.fill();
+      ctx.stroke();
+      if (st.stage >= 2) {
+        // Fill meter arc
+        ctx.fillStyle = "#e4e4e7";
+        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        if (st.water > 0) ctx.fillText(Math.round(st.water) + "%", pTop.x, pTop.y - 10);
+      }
+    } else if (st.kind === "storage_crate") {
+      drawIsoBox(ctx, st.u - 0.28, st.u + 0.28, st.v - 0.28, st.v + 0.28, baseZ, baseZ + (st.stage >= 2 ? 0.56 : 0.36),
+        isGhost ? palette.ghostFill : "#a47148",
+        isGhost ? palette.ghostFill : "#8b5e38",
+        isGhost ? palette.ghostFill : "#6f4a2b", stroke);
+    } else if (st.kind === "workbench") {
+      drawIsoBox(ctx, st.u - 0.45, st.u + 0.45, st.v - 0.25, st.v + 0.25, baseZ, baseZ + 0.56,
+        isGhost ? palette.ghostFill : "#9c7450",
+        isGhost ? palette.ghostFill : "#7c5838",
+        isGhost ? palette.ghostFill : "#62442a", stroke);
+      if (st.stage >= 2) {
+        drawIsoBox(ctx, st.u + 0.1, st.u + 0.35, st.v - 0.1, st.v + 0.1, baseZ + 0.56, baseZ + 0.72, "#94a3b8", "#64748b", "#475569", "rgba(0,0,0,0.4)");
+      }
+    } else if (st.kind === "palisade") {
+      drawThinWall(st.u, st.v, st.orient, st.stage >= 2 ? 1.55 : 0.9, 0.10, st.stage === 0 ? 0 : (st.stage === 1 ? 1 : 2));
+    } else if (st.kind === "timber_gate") {
+      drawThinWall(st.u, st.v, st.orient, 1.45, 0.08, st.stage === 0 ? 0 : (st.stage === 1 ? 1 : 2));
+      if (st.stage >= 2) {
+        const gA = iso(st.u - 0.42, st.v + 0.09, 0.15), gB = iso(st.u + 0.42, st.v + 0.09, 1.3);
+        ctx.strokeStyle = "#475569"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(gA.x, gA.y); ctx.lineTo(gB.x, gB.y); ctx.stroke();
+      }
+    } else if (st.kind === "lean_to") {
+      drawIsoBox(ctx, st.u - 0.75, st.u + 0.75, st.v - 0.45, st.v + 0.45, baseZ + 1.05, baseZ + 1.16,
+        isGhost ? palette.ghostFill : (st.stage >= 2 ? "#64748b" : "#9c6e46"),
+        isGhost ? palette.ghostFill : "#475569",
+        isGhost ? palette.ghostFill : "#334155", stroke);
+      [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]].forEach(([du, dv]) => {
+        drawIsoBox(ctx, st.u + du - 0.04, st.u + du + 0.04, st.v + dv - 0.04, st.v + dv + 0.04, baseZ, baseZ + 1.05, "#7a5232", "#6b472b", "#52351f", stroke);
+      });
+    } else if (st.kind === "watchtower") {
+      const h = st.stage >= 2 ? 2.25 : 1.5;
+      // Stilts
+      [[-0.45, -0.45], [0.45, -0.45], [-0.45, 0.45], [0.45, 0.45]].forEach(([du, dv]) => {
+        drawIsoBox(ctx, st.u + du - 0.05, st.u + du + 0.05, st.v + dv - 0.05, st.v + dv + 0.05, baseZ, baseZ + h, "#8b603b", "#6f4a2b", "#543720", stroke);
+      });
+      // Deck
+      drawIsoBox(ctx, st.u - 0.55, st.u + 0.55, st.v - 0.55, st.v + 0.55, baseZ + 1.45, baseZ + 1.58,
+        isGhost ? palette.ghostFill : "#a47148",
+        isGhost ? palette.ghostFill : "#8b603b",
+        isGhost ? palette.ghostFill : "#704d2f", stroke);
+      if (st.stage >= 2) {
+        // Roof
+        drawIsoBox(ctx, st.u - 0.58, st.u + 0.58, st.v - 0.58, st.v + 0.58, baseZ + h, baseZ + h + 0.12, "#64748b", "#475569", "#334155", stroke);
+      }
+    } else if (st.kind === "barricade_horse") {
+      drawIsoBox(ctx, st.u - 0.42, st.u + 0.42, st.v - 0.08, st.v + 0.08, baseZ + 0.36, baseZ + 0.56,
+        isGhost ? palette.ghostFill : "#b48356",
+        isGhost ? palette.ghostFill : "#9c6e46",
+        isGhost ? palette.ghostFill : "#7a5232", stroke);
+      drawIsoBox(ctx, st.u - 0.34, st.u - 0.24, st.v - 0.12, st.v + 0.12, baseZ, baseZ + 0.36, "#7a5232", "#634126", "#4d321d", stroke);
+      drawIsoBox(ctx, st.u + 0.24, st.u + 0.34, st.v - 0.12, st.v + 0.12, baseZ, baseZ + 0.36, "#7a5232", "#634126", "#4d321d", stroke);
+    }
+
+    ctx.restore();
+
+    // Drag / feed highlight ring when material is armed or being dragged
+    const info = stageProgressInfo(st);
+    if ((state.armedMat || state.draggingMat) && !info.complete) {
+      const p = iso(st.u, st.v, baseZ + 0.6);
+      const wantMat = state.armedMat || state.draggingMat;
+      const matches = Boolean(info.missing[wantMat]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, matches ? 22 : 14, 0, Math.PI * 2);
+      ctx.strokeStyle = matches ? palette.success : palette.warning;
+      ctx.lineWidth = matches ? 2.5 : 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Live HP Bar when damaged or selected
+    if (st.stage > 0 && (st.hp < st.maxHp || isSel)) {
+      const p = iso(st.u, st.v, baseZ + 1.6);
+      const bw = 46, bh = 6;
+      const frac = Math.max(0, Math.min(1, st.hp / Math.max(1, st.maxHp)));
+      ctx.fillStyle = "rgba(0,0,0,0.65)";
+      ctx.fillRect(p.x - bw / 2 - 1, p.y - 1, bw + 2, bh + 2);
+      ctx.fillStyle = frac > 0.5 ? "#22c55e" : (frac > 0.25 ? "#f59e0b" : "#ef4444");
+      ctx.fillRect(p.x - bw / 2, p.y, bw * frac, bh);
+    }
+
+    // Compact Blueprint Badge if still Stage 0
+    if (isGhost && (isHov || isSel)) {
+      const p = iso(st.u, st.v, baseZ + 1.45);
+      const next = info.nextStage;
+      const req = Object.keys(next.need).map(k => (st.fed[k] || 0) + "/" + next.need[k] + " " + k).join(" · ");
+      ctx.font = "600 12px system-ui, sans-serif";
+      const tw = ctx.measureText(req).width + 14;
+      ctx.fillStyle = "rgba(15,23,42,0.88)";
+      ctx.fillRect(p.x - tw / 2, p.y - 14, tw, 20);
+      ctx.strokeStyle = palette.ghostStroke;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(p.x - tw / 2, p.y - 14, tw, 20);
+      ctx.fillStyle = "#e0f2fe";
+      ctx.textAlign = "center";
+      ctx.fillText(req, p.x, p.y);
+    }
+  }
+
+  function drawNightOverlay(ctx) {
+    if (!state.night) return;
+    // Offscreen darkness mask with dynamic light cutouts (night.glsl lamp slots!)
+    if (!drawNightOverlay.mask) {
+      drawNightOverlay.mask = document.createElement("canvas");
+      drawNightOverlay.mask.width = CANVAS_W;
+      drawNightOverlay.mask.height = CANVAS_H;
+    }
+    const mc = drawNightOverlay.mask;
+    const mctx = mc.getContext("2d");
+    mctx.globalCompositeOperation = "source-over";
+    mctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    mctx.fillStyle = "rgba(5, 8, 18, 0.87)";
+    mctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    // Cut holes for player narrow doorway torch + built Campfires + Battery Work Lights
+    mctx.globalCompositeOperation = "destination-out";
+
+    // Faint player torch near front door
+    const torchP = iso(1.5, 3.05, 0.7);
+    const tg = mctx.createRadialGradient(torchP.x, torchP.y, 6, torchP.x, torchP.y, 115);
+    tg.addColorStop(0, "rgba(0,0,0,0.85)");
+    tg.addColorStop(1, "rgba(0,0,0,0)");
+    mctx.fillStyle = tg;
+    mctx.beginPath(); mctx.arc(torchP.x, torchP.y, 115, 0, Math.PI * 2); mctx.fill();
+
+    // Dynamic lights from built Campfire & Battery Work Light
+    const warmPools = [];
+    const ledPools = [];
+    state.structures.forEach(st => {
+      const def = CATALOG[st.kind];
+      if (!def.emitsLight || st.stage < 2 || !st.lightOn) return;
+      const p = iso(st.u, st.v, -st.slope + (def.emitsLight === "led" ? 0.9 : 0.25));
+      if (def.emitsLight === "fire") {
+        const rad = 165 + Math.sin(state.t * 9 + st.id) * 14;
+        const g = mctx.createRadialGradient(p.x, p.y, 12, p.x, p.y, rad);
+        g.addColorStop(0, "rgba(0,0,0,1)");
+        g.addColorStop(0.55, "rgba(0,0,0,0.75)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        mctx.fillStyle = g;
+        mctx.beginPath(); mctx.arc(p.x, p.y, rad, 0, Math.PI * 2); mctx.fill();
+        warmPools.push({ x: p.x, y: p.y, rad });
+      } else if (def.emitsLight === "led") {
+        const rad = 190;
+        const g = mctx.createRadialGradient(p.x + 35, p.y + 15, 10, p.x + 35, p.y + 15, rad);
+        g.addColorStop(0, "rgba(0,0,0,1)");
+        g.addColorStop(0.65, "rgba(0,0,0,0.85)");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        mctx.fillStyle = g;
+        mctx.beginPath(); mctx.arc(p.x + 35, p.y + 15, rad, 0, Math.PI * 2); mctx.fill();
+        ledPools.push({ x: p.x, y: p.y, rad });
+      }
+    });
+
+    ctx.drawImage(mc, 0, 0);
+
+    // Warm orange & cool LED tint glow
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    warmPools.forEach(lp => {
+      const wg = ctx.createRadialGradient(lp.x, lp.y, 4, lp.x, lp.y, lp.rad);
+      wg.addColorStop(0, "rgba(251, 146, 60, 0.42)");
+      wg.addColorStop(0.5, "rgba(234, 88, 12, 0.16)");
+      wg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = wg;
+      ctx.beginPath(); ctx.arc(lp.x, lp.y, lp.rad, 0, Math.PI * 2); ctx.fill();
+    });
+    ledPools.forEach(lp => {
+      const lg = ctx.createRadialGradient(lp.x + 25, lp.y + 10, 6, lp.x + 25, lp.y + 10, lp.rad);
+      lg.addColorStop(0, "rgba(224, 242, 254, 0.36)");
+      lg.addColorStop(0.5, "rgba(125, 211, 252, 0.12)");
+      lg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.arc(lp.x + 25, lp.y + 10, lp.rad, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  function renderScene() {
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+
+    // Background sky/backdrop
+    ctx.fillStyle = state.night ? "#090d16" : palette.skyBg;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+    drawHouseAndYard(ctx);
+
+    // Depth-sorted entities: structures + zombies
+    const items = [];
+    state.structures.forEach(st => items.push({ depth: st.u + st.v, type: "st", ref: st }));
+    state.zombies.forEach(z => items.push({ depth: z.u + z.v + 0.12, type: "z", ref: z }));
+    items.sort((a, b) => a.depth - b.depth);
+
+    items.forEach(it => {
+      if (it.type === "st") drawStructure(ctx, it.ref);
+      else {
+        // draw single zombie
+        const z = it.ref;
+        const s = groundSlopeAt(z.u, z.v);
+        const p = iso(z.u, z.v, -s);
+        const isBrute = z.kind === "brute";
+        const r = isBrute ? 13 : 9;
+        const h = isBrute ? 36 : 25;
+        const bob = Math.sin(state.t * 8 + z.id) * 2 + z.swingAnim * 4;
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 2, r + 2, r * 0.45, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(0,0,0,0.38)";
+        ctx.fill();
+        ctx.fillStyle = z.slowed ? "#dc2626" : (isBrute ? "#581c87" : "#4d7c0f");
+        ctx.strokeStyle = "#18181b";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(p.x - r, p.y - h - bob, r * 2, h);
+        ctx.strokeRect(p.x - r, p.y - h - bob, r * 2, h);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - h - 7 - bob, isBrute ? 8.5 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = isBrute ? "#a855f7" : "#84cc16";
+        ctx.fill();
+        ctx.stroke();
+        if (isBrute) {
+          ctx.font = "700 12px system-ui, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillStyle = "#f3e8ff";
+          ctx.fillText("BRUTE", p.x, p.y - h - 20 - bob);
+        }
+        if (z.hp < z.maxHp) {
+          const bw = isBrute ? 34 : 22;
+          ctx.fillStyle = "rgba(0,0,0,0.72)";
+          ctx.fillRect(p.x - bw / 2, p.y - h - 18 - bob, bw, 4);
+          ctx.fillStyle = "#ef4444";
+          ctx.fillRect(p.x - bw / 2, p.y - h - 18 - bob, bw * Math.max(0, z.hp / z.maxHp), 4);
+        }
+      }
+    });
+
+    // Snap anchor guides
+    drawSnapAnchors(ctx);
+
+    // Free-placement cursor ghost
+    if (!state.armedMat && state.hoverPos && CATALOG[state.selectedTool] && CATALOG[state.selectedTool].snapType === "free_yard") {
+      const { u, v } = state.hoverPos;
+      const inYard = (u >= 0.4 && u <= 7.8 && v >= 3.2 && v <= 6.8) || (u >= 4.2 && u <= 7.8 && v >= 0.4 && v <= 6.8);
+      if (inYard) {
+        const p = iso(u, v, -groundSlopeAt(u, v));
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y, 20, 11, 0, 0, Math.PI * 2);
+        ctx.fillStyle = palette.ghostFill;
+        ctx.fill();
+        ctx.strokeStyle = palette.ghostStroke;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Noise rings
+    state.noiseRings.forEach(nr => {
+      const p = iso(nr.u, nr.v, 0);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, nr.r * TILE_X * 0.9, nr.r * TILE_Y * 0.9, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(251, 191, 36, " + (nr.life * 0.8).toFixed(2) + ")";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      if (nr.life > 0.45) {
+        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(254, 243, 199, " + nr.life.toFixed(2) + ")";
+        ctx.fillText(nr.label, p.x, p.y - nr.r * TILE_Y * 0.65);
+      }
+    });
+
+    // Debris / wood-chip / spark particles
+    state.particles.forEach(pt => {
+      const pp = iso(pt.u, pt.v, pt.z - groundSlopeAt(pt.u, pt.v));
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pp.x - 2, pp.y - 2, 4, 4);
+    });
+
+    // Pitch-Black Night Overlay with dynamic light cutouts
+    drawNightOverlay(ctx);
+
+    // Rain streaks (weather.md)
+    if (state.rain) {
+      ctx.strokeStyle = state.night ? "rgba(186,230,253,0.32)" : "rgba(226,232,240,0.52)";
+      ctx.lineWidth = 1.2;
+      state.rainDrops.forEach(r => {
+        ctx.beginPath();
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x - 3, r.y + 14);
+        ctx.stroke();
+      });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Hit Testing on Canvas
+  // -------------------------------------------------------------------------
+  function canvasCoords(evt) {
+    const rect = evt.currentTarget.getBoundingClientRect();
+    return {
+      x: (evt.clientX - rect.left) * (CANVAS_W / rect.width),
+      y: (evt.clientY - rect.top) * (CANVAS_H / rect.height)
+    };
+  }
+
+  function hitTestStructure(sx, sy) {
+    let best = null;
+    let bestDist = 34;
+    state.structures.forEach(st => {
+      const p = iso(st.u, st.v, -st.slope + 0.55);
+      const d = Math.hypot(sx - p.x, sy - p.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = st;
+      }
+    });
+    return best;
+  }
+
+  function hitTestAnchor(sx, sy) {
+    const def = CATALOG[state.selectedTool];
+    if (!def || def.snapType === "free_yard") return null;
+    let best = null;
+    let bestDist = 36;
+    SNAP_ANCHORS.forEach(a => {
+      if (a.type !== def.snapType) return;
+      if (state.structures.some(s => s.anchorId === a.id)) return;
+      const s = a.slope !== undefined ? a.slope : groundSlopeAt(a.u, a.v);
+      const p = iso(a.u, a.v, 0.35 - s);
+      const d = Math.hypot(sx - p.x, sy - p.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = a;
+      }
+    });
+    return best;
+  }
+
+  // -------------------------------------------------------------------------
+  // DOM UI Rendering
+  // -------------------------------------------------------------------------
+  function renderTabs() {
+    document.querySelectorAll(".mode-tab").forEach(btn => {
+      const active = btn.getAttribute("data-mode") === state.mode;
+      btn.className = "mode-tab shrink-0 whitespace-nowrap text-xs px-3 py-2 rounded-lg border font-medium transition " +
+        (active
+          ? "bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]"
+          : "bg-[var(--content)] text-[var(--foreground)] border-[var(--border)] hover:border-[var(--primary)]");
+    });
+    const labels = {
+      B1: "B1: East-European house corner · 40 u (1.2 m) thin-wall grid · Built::foot slope stilts",
+      B2: "B2: Modular prefab kits · pointerdraw.rs ghosts · bulk unit feeding",
+      B3: "B3: Pure house reclamation · openings, interior airlock, retractable rope ladder"
+    };
+    document.getElementById("mode-summary-line").textContent = labels[state.mode];
+    document.getElementById("palette-mode-label").textContent = state.mode;
+  }
+
+  function renderPalette() {
+    const container = document.getElementById("palette");
+    container.innerHTML = "";
+    const tools = Object.values(CATALOG).filter(d => d.modes.includes(state.mode));
+    if (!tools.some(t => t.id === state.selectedTool)) {
+      state.selectedTool = tools[0].id;
+    }
+    tools.forEach(def => {
+      const active = state.selectedTool === def.id && !state.armedMat;
+      const s0 = def.stages[0];
+      const costStr = Object.keys(s0.need).map(k => s0.need[k] + " " + k).join(" + ");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "w-full text-left px-2.5 py-2 rounded-lg border text-xs transition " +
+        (active
+          ? "border-[var(--primary)] bg-[var(--secondary)] text-[var(--foreground)] ring-1 ring-[var(--primary)]"
+          : "border-[var(--card-border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]");
+      btn.innerHTML =
+        '<div class="flex items-center justify-between gap-2">' +
+          '<span class="font-semibold truncate">' + def.name + '</span>' +
+          '<span class="text-xs text-[var(--muted-foreground)] shrink-0">' + def.stages.length + ' stg</span>' +
+        '</div>' +
+        '<div class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">' + def.tier + ' · Stage 1: ' + costStr + '</div>';
+      btn.addEventListener("click", () => {
+        state.selectedTool = def.id;
+        state.armedMat = null;
+        renderAllUI();
+      });
+      container.appendChild(btn);
+    });
+  }
+
+  function renderMaterials() {
+    const bar = document.getElementById("material-bar");
+    bar.innerHTML = "";
+    const badge = document.getElementById("armed-mat-badge");
+    const clrBtn = document.getElementById("btn-clear-arm");
+    if (state.armedMat) {
+      badge.classList.remove("hidden");
+      clrBtn.classList.remove("hidden");
+      badge.textContent = "Feeding: " + state.armedMat + " (click a blueprint)";
+    } else {
+      badge.classList.add("hidden");
+      clrBtn.classList.add("hidden");
+    }
+
+    MATERIALS.forEach(m => {
+      const qty = state.inventory[m.id] || 0;
+      const armed = state.armedMat === m.id;
+      const el = document.createElement("div");
+      el.draggable = qty > 0;
+      el.setAttribute("data-mat", m.id);
+      el.className = "mat-pill flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg border text-xs select-none transition " +
+        (armed
+          ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold"
+          : "border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]") +
+        (qty === 0 ? " opacity-45" : "");
+      el.innerHTML =
+        '<div class="flex items-center gap-1.5 min-w-0">' +
+          '<span class="inline-block w-2.5 h-2.5 rounded-sm shrink-0" style="background:' + m.color + '"></span>' +
+          '<span class="truncate font-medium">' + m.id + '</span>' +
+        '</div>' +
+        '<span class="font-mono tabular-nums font-semibold">' + qty + '</span>';
+
+      el.addEventListener("click", () => {
+        if (qty <= 0) return;
+        state.armedMat = (state.armedMat === m.id) ? null : m.id;
+        renderMaterials();
+        renderPalette();
+        renderStatus();
+      });
+      el.addEventListener("dragstart", ev => {
+        if (qty <= 0) { ev.preventDefault(); return; }
+        state.draggingMat = m.id;
+        ev.dataTransfer.setData("text/plain", m.id);
+      });
+      el.addEventListener("dragend", () => {
+        state.draggingMat = null;
+      });
+      bar.appendChild(el);
+    });
+  }
+
+  function renderInspector() {
+    const box = document.getElementById("inspector");
+    const demBtn = document.getElementById("btn-demolish");
+    const st = state.structures.find(s => s.id === state.selectedId);
+    if (!st) {
+      demBtn.classList.add("hidden");
+      box.innerHTML = '<p>Click any placed blueprint or built structure on the canvas to inspect its stage, HP, noise rating, and feed materials.</p>';
+      return;
+    }
+    demBtn.classList.remove("hidden");
+    const def = CATALOG[st.kind];
+    const info = stageProgressInfo(st);
+    const curStageLabel = st.stage === 0 ? "Stage 0 · Blueprint Ghost (0 collision)" : def.stages[st.stage - 1].label;
+
+    let html =
+      '<div class="space-y-1.5">' +
+        '<div class="flex items-center justify-between gap-2">' +
+          '<span class="font-semibold text-[var(--foreground)]">' + def.name + '</span>' +
+          '<span class="px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] font-mono tabular-nums">Stage ' + st.stage + '/' + def.stages.length + '</span>' +
+        '</div>' +
+        '<div class="text-[var(--muted-foreground)]">' + curStageLabel + ' · Noise: <span class="text-[var(--foreground)] tabular-nums">' + def.noise + ' u</span></div>' +
+        (st.stage > 0 ? (
+          '<div class="flex items-center gap-2">' +
+            '<div class="flex-1 h-2 rounded-full bg-[var(--content)] border border-[var(--border)] overflow-hidden">' +
+              '<div class="h-full transition-all" style="width:' + Math.round((st.hp / Math.max(1, st.maxHp)) * 100) + '%;background:' + (st.hp / st.maxHp > 0.5 ? 'var(--success)' : 'var(--warning)') + '"></div>' +
+            '</div>' +
+            '<span class="font-mono tabular-nums text-[var(--foreground)]">' + Math.ceil(st.hp) + '/' + st.maxHp + ' HP</span>' +
+          '</div>'
+        ) : '') +
+      '</div>';
+
+    if (def.emitsLight && st.stage >= 2) {
+      html += '<button id="insp-light" type="button" class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]">' +
+        (st.lightOn ? 'Switch Light OFF' : 'Switch Light ON') + '</button>';
+    }
+    if (def.id === "rope_ladder" && st.stage >= 2) {
+      html += '<button id="insp-ladder" type="button" class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]">' +
+        (st.retracted ? 'Drop Rope Ladder' : 'Pull Up Ladder (Block Climbers)') + '</button>';
+    }
+    if (def.isBarrel && st.stage >= 2) {
+      html += '<div class="text-[var(--foreground)]">Rainwater: <span class="font-mono tabular-nums">' + Math.round(st.water) + '%</span> ' + (state.rain ? '(filling...)' : '(toggle Rain)') + '</div>';
+    }
+
+    if (!info.complete) {
+      html += '<div class="pt-2 border-t border-[var(--card-border)] space-y-1.5">';
+      html += '<div class="font-medium text-[var(--foreground)]">Next: ' + info.nextStage.label + '</div>';
+      html += '<div class="flex flex-wrap gap-1.5">';
+      Object.keys(info.nextStage.need).forEach(k => {
+        const got = st.fed[k] || 0;
+        const tot = info.nextStage.need[k];
+        const done = got >= tot;
+        html += '<button data-feed-mat="' + k + '" type="button" ' + (done ? 'disabled ' : '') +
+          'class="text-xs px-2 py-1 rounded border transition ' +
+          (done
+            ? 'border-[var(--success)] bg-[var(--secondary)] text-[var(--success)]'
+            : 'border-[var(--border)] bg-[var(--content)] text-[var(--foreground)] hover:border-[var(--primary)]') + '">' +
+          (done ? '✓ ' : '+ ') + got + '/' + tot + ' ' + k + '</button>';
+      });
+      html += '</div>';
+      html += '<button id="insp-feed-all" type="button" class="w-full text-xs px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium hover:opacity-90 transition">' +
+        'Feed All Needed for ' + info.nextStage.label + '</button>';
+      html += '</div>';
+    } else {
+      html += '<div class="pt-1 text-[var(--success)] font-medium">✓ Maximum fortification stage reached.</div>';
+    }
+
+    box.innerHTML = html;
+
+    box.querySelectorAll("[data-feed-mat]").forEach(btn => {
+      btn.addEventListener("click", () => feedMaterial(st.id, btn.getAttribute("data-feed-mat"), false));
+    });
+    const feedAllBtn = document.getElementById("insp-feed-all");
+    if (feedAllBtn) feedAllBtn.addEventListener("click", () => feedMaterial(st.id, null, true));
+    const lightBtn = document.getElementById("insp-light");
+    if (lightBtn) lightBtn.addEventListener("click", () => {
+      st.lightOn = !st.lightOn;
+      renderInspector();
+    });
+    const ladderBtn = document.getElementById("insp-ladder");
+    if (ladderBtn) ladderBtn.addEventListener("click", () => {
+      st.retracted = !st.retracted;
+      addLog("Rope ladder " + (st.retracted ? "pulled up (climbers blocked)." : "dropped."), "info");
+      renderInspector();
+    });
+  }
+
+  function renderLog() {
+    const ul = document.getElementById("event-log");
+    ul.innerHTML = "";
+    state.logs.slice(0, 12).forEach(entry => {
+      const li = document.createElement("li");
+      let col = "text-[var(--muted-foreground)]";
+      if (entry.kind === "ok") col = "text-[var(--success)]";
+      if (entry.kind === "warn") col = "text-[var(--warning)]";
+      if (entry.kind === "error") col = "text-[var(--error)]";
+      li.className = col + " leading-snug";
+      li.textContent = "• " + entry.msg;
+      ul.appendChild(li);
+    });
+  }
+
+  function renderStatus() {
+    const toolEl = document.getElementById("status-tool");
+    const hintEl = document.getElementById("status-hint");
+    if (state.armedMat) {
+      toolEl.textContent = "Feed Mode: " + state.armedMat;
+      hintEl.textContent = "Click any outlined blueprint on the canvas to feed " + state.armedMat;
+    } else {
+      const def = CATALOG[state.selectedTool];
+      toolEl.textContent = "Blueprint: " + (def ? def.name : "");
+      hintEl.textContent = def && def.snapType === "free_yard"
+        ? "Click open yard ground to place blueprint (0 mats)"
+        : "Click a glowing snap circle on the house/yard (0 mats)";
+    }
+  }
+
+  function renderAllUI() {
+    renderTabs();
+    renderPalette();
+    renderMaterials();
+    renderInspector();
+    renderStatus();
+    renderLog();
+  }
+
+  // -------------------------------------------------------------------------
+  // Wire Canvas Events (Mouse + Touch + Drag-and-Drop!)
+  // -------------------------------------------------------------------------
+  const canvas = document.getElementById("scene");
+
+  canvas.addEventListener("mousemove", evt => {
+    const pt = canvasCoords(evt);
+    state.hoverPos = screenToGround(pt.x, pt.y);
+    const st = hitTestStructure(pt.x, pt.y);
+    state.hoverStructId = st ? st.id : null;
+    state.hoverAnchor = st ? null : hitTestAnchor(pt.x, pt.y);
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    state.hoverPos = null;
+    state.hoverAnchor = null;
+    state.hoverStructId = null;
+  });
+
+  canvas.addEventListener("click", evt => {
+    const pt = canvasCoords(evt);
+    const hitSt = hitTestStructure(pt.x, pt.y);
+
+    // If feeding material by click fallback
+    if (state.armedMat && hitSt) {
+      feedMaterial(hitSt.id, state.armedMat, false);
+      if ((state.inventory[state.armedMat] || 0) <= 0) state.armedMat = null;
+      renderMaterials();
+      renderStatus();
+      return;
+    }
+
+    // Select existing structure
+    if (hitSt) {
+      state.selectedId = hitSt.id;
+      renderInspector();
+      return;
+    }
+
+    // Place a zero-cost blueprint on valid snap anchor
+    const def = CATALOG[state.selectedTool];
+    if (!def) return;
+    if (def.snapType === "free_yard") {
+      const g = screenToGround(pt.x, pt.y);
+      const inYard = (g.u >= 0.4 && g.u <= 7.8 && g.v >= 3.2 && g.v <= 6.8) || (g.u >= 4.2 && g.u <= 7.8 && g.v >= 0.4 && g.v <= 6.8);
+      if (!inYard) {
+        addLog("Place free yard utilities on grassy ground outside the walls.", "warn");
+        return;
+      }
+      const su = Math.round(g.u * 4) / 4;
+      const sv = Math.round(g.v * 4) / 4;
+      const created = spawnStructure(def.id, su, sv, "south", null, groundSlopeAt(su, sv), 0);
+      state.selectedId = created.id;
+      addLog("Placed blueprint: " + def.name + " (0 mats, 0 noise).", "info");
+      renderInspector();
+    } else {
+      const anchor = hitTestAnchor(pt.x, pt.y);
+      if (anchor) {
+        const slope = anchor.slope !== undefined ? anchor.slope : groundSlopeAt(anchor.u, anchor.v);
+        const created = spawnStructure(def.id, anchor.u, anchor.v, anchor.orient, anchor.id, slope, 0);
+        state.selectedId = created.id;
+        addLog("Snapped blueprint: " + def.name + " @ " + anchor.label + " (0 mats).", "info");
+        renderInspector();
+      }
+    }
+  });
+
+  // Drag-and-Drop material pills directly onto canvas blueprints
+  canvas.addEventListener("dragover", evt => {
+    evt.preventDefault();
+    const pt = canvasCoords(evt);
+    const st = hitTestStructure(pt.x, pt.y);
+    state.hoverStructId = st ? st.id : null;
+  });
+
+  canvas.addEventListener("drop", evt => {
+    evt.preventDefault();
+    const matId = evt.dataTransfer.getData("text/plain") || state.draggingMat;
+    if (!matId) return;
+    const pt = canvasCoords(evt);
+    const st = hitTestStructure(pt.x, pt.y);
+    if (st) {
+      feedMaterial(st.id, matId, false);
+    } else {
+      addLog("Drop " + matId + " directly onto a blueprint ghost on the house or yard.", "warn");
+    }
+    state.draggingMat = null;
+  });
+
+  // -------------------------------------------------------------------------
+  // Header & Control Buttons
+  // -------------------------------------------------------------------------
+  function switchMode(mode) {
+    state.mode = mode;
+    const tools = Object.values(CATALOG).filter(d => d.modes.includes(mode));
+    state.selectedTool = tools[0].id;
+    state.armedMat = null;
+    loadQuickFortify();
+    renderAllUI();
+  }
+
+  document.querySelectorAll(".mode-tab").forEach(btn => {
+    btn.addEventListener("click", () => switchMode(btn.getAttribute("data-mode")));
+  });
+  document.querySelectorAll("[data-jump-mode]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      switchMode(btn.getAttribute("data-jump-mode"));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+
+  document.getElementById("btn-night").addEventListener("click", evt => {
+    state.night = !state.night;
+    evt.currentTarget.textContent = state.night ? "Time: Pitch-Black Night" : "Time: Day";
+    addLog(state.night ? "Pitch-black nightfall: Campfire & Work Light project dynamic light pools." : "Dawn broke.", "info");
+  });
+
+  document.getElementById("btn-rain").addEventListener("click", evt => {
+    state.rain = !state.rain;
+    evt.currentTarget.textContent = state.rain ? "Weather: Rain" : "Weather: Clear";
+    addLog(state.rain ? "Rain began: Rain Barrels fill & zombie sight/hearing drop (weather.md)." : "Skies cleared.", "info");
+  });
+
+  document.getElementById("btn-wave").addEventListener("click", spawnZombieWave);
+  document.getElementById("btn-preset").addEventListener("click", loadQuickFortify);
+  document.getElementById("btn-reset").addEventListener("click", resetYard);
+
+  document.getElementById("btn-scavenge").addEventListener("click", () => {
+    state.inventory.WOOD += 10;
+    state.inventory.NAILS += 20;
+    state.inventory.SCRAP += 6;
+    state.inventory.TAPE += 4;
+    state.inventory.BATTERIES += 2;
+    state.inventory.CLOTH += 4;
+    state.inventory.TWINE += 4;
+    addLog("Scavenged shed crate (+10 Wood, +20 Nails, +6 Scrap, +4 Tape, +2 Bat, +4 Cloth, +4 Twine).", "ok");
+    renderMaterials();
+  });
+
+  document.getElementById("btn-clear-arm").addEventListener("click", () => {
+    state.armedMat = null;
+    renderMaterials();
+    renderPalette();
+    renderStatus();
+  });
+
+  document.getElementById("btn-demolish").addEventListener("click", () => {
+    const idx = state.structures.findIndex(s => s.id === state.selectedId);
+    if (idx === -1) return;
+    const st = state.structures[idx];
+    const def = CATALOG[st.kind];
+    // Salvage partial wood/nails if built (WHOLE = 0.5 rule)
+    if (st.stage > 0) {
+      state.inventory.WOOD += 1;
+      state.inventory.NAILS += 2;
+      addLog("Removed " + def.name + " (salvaged +1 WOOD, +2 NAILS).", "info");
+    } else {
+      addLog("Cleared blueprint ghost: " + def.name + ".", "info");
+    }
+    state.structures.splice(idx, 1);
+    state.selectedId = null;
+    renderAllUI();
+  });
+
+  document.getElementById("btn-compare").addEventListener("click", () => {
+    document.getElementById("compare-section").scrollIntoView({ behavior: "smooth" });
+  });
+
+  // Live theme sync per generative_ui/SKILL.md
+  window.addEventListener("themechange", () => {
+    palette = getThemePalette();
+    renderScene();
+  });
+
+  // Animation loop
+  let lastTs = performance.now();
+  function loop(ts) {
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    stepSimulation(dt);
+    renderScene();
+    requestAnimationFrame(loop);
+  }
+
+  // Boot into B1 Quick Fortify so the user immediately sees thin frames, planks, metal, stilts, and camp utilities
+  loadQuickFortify();
+  renderAllUI();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
