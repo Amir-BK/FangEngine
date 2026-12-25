@@ -104,6 +104,8 @@ pub mod survive_foes;
 pub mod survive_held;
 pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
+pub mod survive_sights;
+pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
@@ -116,6 +118,7 @@ pub mod survive_stalk;
 pub mod survive_window;
 pub mod survive_night;
 pub mod survive_notes;
+pub mod survive_rounds;
 pub mod survive_signal;
 pub mod survive_sounds;
 pub mod things;

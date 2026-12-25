@@ -134,10 +134,15 @@ impl Survival {
 
     // A bullet of weapon `w` that was stopped at `at` on its way along the unit vector `d`.
     pub fn chip(&mut self, world: &mut World, at: [f64; 3], d: [f64; 3], w: u8) {
+        self.chip_by(world, at, d, weapon::def(w).damage);
+    }
+
+    // The same with the damage it does there (survive_rounds.rs).
+    pub(crate) fn chip_by(&mut self, world: &mut World, at: [f64; 3], d: [f64; 3], damage: f64) {
         let a = [at[0] - d[0] * 3.0, at[1] - d[1] * 3.0, at[2] - d[2] * 3.0];
         let b = [at[0] + d[0] * 5.0, at[1] + d[1] * 5.0, at[2] + d[2] * 5.0];
         if let Some(m) = world.wall_met(a, b, false) {
-            let part = breaking::bullet(w, m.stuff, 1.0);
+            let part = breaking::worn(damage, m.stuff, 1.0);
             self.hit_wall(world, &m, part, at, (d[0], d[1]), false);
             return;
         }
@@ -145,7 +150,7 @@ impl Survival {
         let a = [at[0] - d[0] * 12.0, at[1] - d[1] * 12.0, at[2] - d[2] * 12.0];
         if let Some((_t, o, stuff, size)) = world.thing_met(a, b, at[2] - 20.0, &mut self.scratch) {
             if stuff == breaking::TREE {
-                let part = breaking::bullet(w, stuff, size);
+                let part = breaking::worn(damage, stuff, size);
                 self.hit_thing(world, &o, stuff, size, part, at, (d[0], d[1]), false);
             }
         }
