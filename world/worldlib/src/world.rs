@@ -24,9 +24,9 @@ use crate::doors::Doors;
 use crate::grove::Grove;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
-use crate::housewalk::{self, PlanSlot};
+use crate::housewalk::{self, HouseWalk, PlanSlot, STEP_UP};
 use crate::manyeyes::Places;
-use crate::obstacle::{Obstacle, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_TRUNK, RIDGE_NONE};
 use crate::sites;
 use crate::town;
 use fang::batch::Batch;
@@ -1076,7 +1076,60 @@ impl World {
         moved
     }
 
-    // The highest floor, stair or doorstep of an open house at (x, y) not more than a step above z; None away from them. Outside the
+    // The roof of the house that has this box, at (x, y), as one stands on it: its shape for aircraft (obstacle.rs), and the tiles.
+    pub(crate) fn roof_top(&self, o: &Obstacle, x: f64, y: f64) -> f64 {
+        let tiles = self.pal.rich && o.ridge != RIDGE_NONE && (o.civic == 0 || crate::barn::is(o.civic) || crate::lodge::is(o.civic));
+        o.roof_at(x, y) + if tiles { town::ROOF_THICK } else { 0.0 }
+    }
+
+    // The roof of the open house `h` of slot `i` at (x, y), if it is not more than a step above z: for who comes from above (off what the
+    // player built).
+    fn roof_under(&self, i: usize, h: &HouseWalk, x: f64, y: f64, z: f64) -> Option<f64> {
+        if z + STEP_UP < h.top() {
+            return None;
+        }
+        let (a, f) = housewalk::to_local(&h.spec, x, y);
+        let (a0, a1, f0, f1) = h.foot(h.storeys - 1);
+        if a < a0 || a > a1 || f < f0 || f > f1 {
+            return None;
+        }
+        let mut roof = None;
+        for o in self.slots[i].obs.iter() {
+            if o.house && !o.rooftop && o.lot_x == h.spec.lcx && o.lot_y == h.spec.lcy {
+                roof = Some(self.roof_top(o, x, y));
+                break;
+            }
+        }
+        // (a garden shed is no building to the others)
+        let roof = roof.unwrap_or_else(|| self.roof_top(&town::house_obstacle(&h.spec), x, y));
+        if roof <= z + STEP_UP {
+            Some(roof)
+        } else {
+            None
+        }
+    }
+
+    // Does one who was at (x, y, z), and now stands much lower, fall? Off what the player built, out of a hole in a wall upstairs and off a
+    // roof, yes. Else it is the ground that is steep there, as it always was.
+    pub fn may_fall(&self, x: f64, y: f64, z: f64) -> bool {
+        if self.blocks.any() || self.doors.holes.iter().any(|h| h.left <= 0.0) {
+            return true;
+        }
+        let cx = (x / 1000.0).floor() as i32;
+        let cy = (y / 1000.0).floor() as i32;
+        for dy in -1..2 {
+            for dx in -1..2 {
+                if let Some(i) = self.get(cx + dx, cy + dy) {
+                    if self.houses && self.slots[i].open.iter().any(|h| self.roof_under(i, h, x, y, z).is_some()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    // The highest floor, stair, doorstep or roof of an open house at (x, y) not more than a step above z; None away from them. Outside the
     // footprint (on a doorstep) the ground counts too.
     pub fn house_surface(&self, x: f64, y: f64, z: f64) -> Option<f64> {
         // (what the player built is a floor like any)
@@ -1099,6 +1152,11 @@ impl World {
                                 best = Some(h);
                             }
                         }
+                        if let Some(h) = self.roof_under(i, &open[k], x, y, z) {
+                            if best.is_none() || h > best.unwrap_or(0.0) {
+                                best = Some(h);
+                            }
+                        }
                     }
                 }
             }
@@ -1106,7 +1164,7 @@ impl World {
         best
     }
 
-    // The highest floor, stair or ground not more than a step above z: what a walker at (x, y) stands on.
+    // The highest floor, stair, roof or ground not more than a step above z: what a walker at (x, y) stands on.
     pub fn stand(&self, x: f64, y: f64, z: f64) -> f64 {
         match self.house_surface(x, y, z) {
             Some(h) => h,

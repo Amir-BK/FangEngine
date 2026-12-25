@@ -107,7 +107,7 @@ pub struct Character {
     pub y: f64, // game units, the world's y (the renderer's z)
     pub z: f64, // height of the feet, game units
     pub(crate) road: f64, // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
-    pub drop: f64, // how fast it is coming down from something the player built; 0: it stands
+    pub drop: f64, // how fast it is coming down from where World::may_fall says that one falls; 0: it stands
     drop_from: f64, // and from what height
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
@@ -510,8 +510,8 @@ impl Character {
         self.fresh = false;
     }
 
-    // Once a frame after ground(), which puts the feet on what is there: from the top of something the player built one comes down in
-    // time, not at once. `was`: the height before. How far it was, in the frame in which the feet arrive; else 0.
+    // Once a frame after ground(), which puts the feet on what is there: from the top of something the player built, a roof or a broken wall
+    // upstairs one comes down in time, not at once (World::may_fall). `was`: the height before. How far it was, in the frame in which the feet arrive; else 0.
     pub fn come_down(&mut self, was: f64, dt: f32) -> f64 {
         if self.swimming || (self.drop == 0.0 && was - self.z <= STEP_UP + 2.0) {
             self.drop = 0.0;

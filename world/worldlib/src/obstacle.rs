@@ -94,6 +94,15 @@ impl Obstacle {
         }
     }
 
+    // The height of a box's roof at (x, y), or beside the box at the point of its edge that is nearest.
+    pub fn roof_at(&self, x: f64, y: f64) -> f64 {
+        let dx = x - self.x;
+        let dy = y - self.y;
+        let lu = (dx * self.ux + dy * self.uy).max(-self.hu).min(self.hu);
+        let lv = (-dx * self.uy + dy * self.ux).max(-self.hv).min(self.hv);
+        self.top + self.rise_at(lu, lv)
+    }
+
     // Pushes a circle (x, y, r) out of the obstacle's footprint (walls, trunk, rock: the crown is above a walker) if it overlaps it.
     // True if it moved. A centre inside the rectangle is pushed out through the nearest side.
     pub fn push_out(&self, x: &mut f64, y: &mut f64, r: f64) -> bool {

@@ -160,6 +160,9 @@ impl Survival {
 
     // `blow`: by hand, which is heard as a blow; a bullet is heard as a shot.
     fn hit_wall(&mut self, world: &mut World, m: &WallHit, part: f64, at: [f64; 3], way: (f64, f64), blow: bool) {
+        if world.wall_gone(m) {
+            return; // (another pellet of the shot that broke it)
+        }
         if blow {
             self.event(EventKind::Chop, at[0], at[1], at[2], m.stuff as f64);
             self.loud(breaking::KNOCK);

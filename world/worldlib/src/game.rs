@@ -1479,7 +1479,7 @@ impl Game {
                 // (out of a window one jumps by survive_window.rs)
                 if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
                     self.ch.drop = 0.0;
-                } else if self.world.blocks.any() || self.ch.drop > 0.0 {
+                } else if self.ch.drop > 0.0 || self.world.may_fall(ox, oy, was) {
                     let high = self.ch.come_down(was, dt);
                     if let Some(s) = self.survival.as_mut() {
                         s.fell(high);

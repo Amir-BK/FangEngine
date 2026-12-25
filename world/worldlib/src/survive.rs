@@ -606,7 +606,7 @@ impl Survival {
                         self.shove(world, boom.yaw);
                     }
                     self.fight_step(&s, world, ch, boom);
-                    self.build_step(world, &s.aim, ch, input, clicked, dt);
+                    self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
                 }
                 self.loot_step(&s, world, ch, boom);
             } else if driving {

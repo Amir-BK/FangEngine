@@ -13,6 +13,7 @@ use survival::item;
 
 use crate::blocks::{self, Blocks, Built};
 use crate::character::{Character, BODY_RADIUS};
+use crate::flight::Flight;
 use crate::obstacle::{KIND_BLOCK, KIND_BOAT, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_POLE};
 use crate::survive::{Aim, EventKind, Survival};
 use crate::world::World;
@@ -81,12 +82,12 @@ impl Survival {
         }
     }
 
-    pub fn build_step(&mut self, world: &mut World, aim: &Aim, ch: &mut Character, input: &Input, clicked: u8, dt: f64) {
+    pub fn build_step(&mut self, world: &mut World, aim: &Aim, flight: Option<&Flight>, ch: &mut Character, input: &Input, clicked: u8, dt: f64) {
         self.building.wait -= dt;
         if !self.building.on || self.ui_open() {
             return;
         }
-        self.seek_spot(world, aim);
+        self.seek_spot(world, aim, flight);
         if self.building.wait > 0.0 && clicked & (BUTTON_LEFT | BUTTON_RIGHT) == 0 {
             return;
         }
@@ -95,20 +96,20 @@ impl Survival {
                 if s.why.len() == 0 {
                     self.put_block(world, &s, ch);
                     self.building.wait = building::EVERY;
-                    self.seek_spot(world, aim);
+                    self.seek_spot(world, aim, flight);
                 }
             }
         } else if input.buttons & BUTTON_RIGHT != 0 {
             if let Some(i) = self.building.back {
                 self.take_block(world, i);
                 self.building.wait = building::EVERY;
-                self.seek_spot(world, aim);
+                self.seek_spot(world, aim, flight);
             }
         }
     }
 
     // Finds the place for the next block, and the block that would be taken back.
-    fn seek_spot(&mut self, world: &World, aim: &Aim) {
+    fn seek_spot(&mut self, world: &World, aim: &Aim, flight: Option<&Flight>) {
         self.building.spot = None;
         self.building.back = None;
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
@@ -224,12 +225,12 @@ impl Survival {
         }
         b.foot = if low < b.z - 0.5 && low > b.z - GAP - SIDE * 0.5 { low - 2.0 } else { b.z };
         b.over = Blocks::is_over(b.foot, world.footing(b.x, b.y));
-        let (why, lift) = self.against(world, &b, high);
+        let (why, lift) = self.against(world, &b, high, flight);
         self.building.spot = Some(Spot { block: b, why: why, lift: lift });
     }
 
     // What is against a block there, and whether it raises the player. `ground`: the highest ground under it.
-    fn against(&mut self, world: &World, b: &Built, ground: f64) -> (&'static str, bool) {
+    fn against(&mut self, world: &World, b: &Built, ground: f64, flight: Option<&Flight>) -> (&'static str, bool) {
         let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         let (cx, cy) = ((b.x / 1000.0).floor() as i32, (b.y / 1000.0).floor() as i32);
         if world.blocks.taken(b) || !world.has(cx, cy) || b.z + BURIED < ground {
@@ -255,6 +256,16 @@ impl Survival {
             let (mut x, mut y) = (b.x, b.y);
             if low < b.top() && o.push_out(&mut x, &mut y, SIDE * 0.5 - 2.0) {
                 return ("something stands there", false);
+            }
+        }
+        if let Some(f) = flight {
+            let gap = |x: f64, y: f64| -> f64 {
+                let (u, v) = b.local(x, y);
+                let (u, v) = ((u.abs() - SIDE * 0.5).max(0.0), (v.abs() - SIDE * 0.5).max(0.0));
+                (u * u + v * v).sqrt()
+            };
+            if f.in_parked(b.foot.min(b.z), b.top(), &gap) {
+                return ("an aircraft stands there", false);
             }
         }
         for z in self.foes.list.iter() {

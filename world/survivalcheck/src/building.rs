@@ -3,7 +3,7 @@
 // that nothing is left of them in a new life.
 
 use fang::batch::Batch;
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_R, KEY_T, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_F, KEY_FIRE, KEY_THRUST, KEY_R, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin};
 use survival::bag::Stack;
 use survival::building::{self, SIDE};
@@ -482,4 +482,137 @@ pub fn run(c: &mut Check) {
     g.world.set_rich(true);
     calm(&mut g, 0, 0, 0.0, 300);
     doorways(c, &mut g);
+    roofs(c, &mut g);
+    aircraft(c);
+}
+
+// A tower beside a home: off it one steps onto the roof, not through it, walks over it and falls off its far edge; and nobody goes in through
+// the gable. Indoors no roof is in the way.
+fn roofs(c: &mut Check, g: &mut Game) {
+    let mut list = Vec::new();
+    let mut floors = 0;
+    let mut lifted = 0;
+    for i in 0..g.world.slots.len() {
+        for h in g.world.slots[i].open.iter() {
+            for k in 0..h.storeys {
+                let (a0, a1, f0, f1) = h.foot(k);
+                for n in 0..25 {
+                    let (a, f) = (a0 + (a1 - a0) * (0.1 + 0.2 * (n % 5) as f64), f0 + (f1 - f0) * (0.1 + 0.2 * (n / 5) as f64));
+                    let p = to_world(&h.spec, a, f);
+                    if let Some((z, true)) = h.surface(p.0, p.1, h.floor_z(k)) {
+                        floors += 1;
+                        if g.world.house_surface(p.0, p.1, h.floor_z(k)).map(|s| s > z + 1.0).unwrap_or(true) {
+                            lifted += 1;
+                        }
+                    }
+                }
+            }
+            if h.spec.civic == 0 {
+                list.push((h.spec, h.a0, h.a1, h.f0, h.f1, h.top(), h.floor_z(0)));
+            }
+        }
+    }
+    c.line(floors > 200 && lifted == 0, &format!("indoors one stands on the floor: {} places, {} of them not", floors, lifted));
+    let mut tried = [0, 0]; // (from over the ridge, from the top of the walls)
+    let mut held = [0, 0];
+    let mut off = 0;
+    for (spec, a0, a1, f0, f1, top, floor) in list.into_iter() {
+        for way in 0..2 {
+            let mid = (f0 + f1) * 0.5;
+            let p = to_world(&spec, a0 - 45.0, mid);
+            let q = to_world(&spec, (a0 + a1) * 0.5, mid);
+            let d = ((q.0 - p.0) * (q.0 - p.0) + (q.1 - p.1) * (q.1 - p.1)).sqrt();
+            let (fx, fy) = ((q.0 - p.0) / d, (q.1 - p.1) / d);
+            if tried[way] >= 6 || g.world.water_over(p.0, p.1) > 0.0 {
+                continue;
+            }
+            g.world.blocks.clear();
+            // (so that its top is level with the walls', or well over the ridge)
+            let z = g.world.footing(p.0, p.1);
+            let want = if way == 0 { top + 170.0 } else { top - 2.0 };
+            let n = ((want - z) / SIDE).ceil();
+            for k in 0..n as i32 {
+                let mut b = cube(g, building::WOOD, p.0, p.1, want - SIDE * (n - k as f64));
+                b.ux = fx;
+                b.uy = fy;
+                g.world.blocks.add(b);
+            }
+            let yaw = atan2(-fx as f32, -fy as f32);
+            g.ch.place(p.0, p.1, yaw);
+            g.ch.z = want;
+            g.boom = Boom::new(yaw);
+            calm(g, 0, 0, 0.0, 3);
+            let stood = (g.ch.z - want).abs() < 1.0;
+            let mut through = false;
+            let mut jump = 0.0f64;
+            let mut on = 0;
+            for n in 0..400 {
+                let was = g.ch.z;
+                // a rest halfway, on the roof if there is one under the feet
+                calm(g, if n < 60 || n > 120 { KEY_UP } else { 0 }, 0, 0.0, 1);
+                jump = jump.max((g.ch.z - was).abs());
+                through = through || g.world.indoors(g.ch.x, g.ch.y, g.ch.z + 30.0);
+                let (a, f) = worldlib::housewalk::to_local(&spec, g.ch.x, g.ch.y);
+                on += if g.ch.drop == 0.0 && a > a0 && a < a1 && f > f0 && f < f1 && g.ch.z >= top - 1.0 { 1 } else { 0 };
+            }
+            tried[way] += 1;
+            // (at a gable one is kept out, or walks up over a low one)
+            if stood && !through && jump < 30.0 && (way == 1 || on > 60) {
+                held[way] += 1;
+                off += if way == 0 && (g.ch.z - g.world.stand(g.ch.x, g.ch.y, floor)).abs() < 1.0 { 1 } else { 0 };
+            } else {
+                println!("      way {}: stood {}, indoors {}, {:.1} in one frame, {} frames on the roof, now {:.0} over the floor", way, stood, through, jump, on, g.ch.z - floor);
+            }
+        }
+    }
+    g.world.blocks.clear();
+    c.line(tried[0] >= 4 && held[0] == tried[0], &format!("off a tower one steps onto the roof of a home: {} of {}, and {} came down on the far side", held[0], tried[0], off));
+    c.line(tried[1] >= 4 && held[1] == tried[1], &format!("and from the height of its walls nobody gets in under the roof: {} of {}", held[1], tried[1]));
+}
+
+// No block is put into an aircraft that stands there, but beside it there is room; and with blocks beside it one starts it up unharmed.
+fn aircraft(c: &mut Check) {
+    for rotor in [false, true] {
+        let name = if rotor { "helicopter" } else { "aeroplane" };
+        let mut g = new_game();
+        g.world.set_rich(true);
+        let there = g.select_aircraft(rotor);
+        let g = &mut g;
+        calm(g, 0, 0, 0.0, 60);
+        let p = match &g.flight {
+            Some(f) => f.pos_game(),
+            None => {
+                c.line(false, "there is an aircraft");
+                continue;
+            }
+        };
+        let d = ((p.0 - g.ch.x) * (p.0 - g.ch.x) + (p.1 - g.ch.y) * (p.1 - g.ch.y)).sqrt();
+        let yaw = atan2(-((p.0 - g.ch.x) / d) as f32, -((p.1 - g.ch.y) / d) as f32);
+        g.ch.yaw = yaw;
+        g.boom = Boom::new(yaw);
+        calm(g, KEY_UP, 0, 0.0, 30);
+        calm(g, KEY_T, 0, 0.2, 1);
+        let mut refused = 0;
+        let mut inside = 0;
+        for n in 0..24 {
+            // straight at it, and then away to both sides
+            g.boom.yaw = yaw + if n < 12 { 0.0 } else if n % 2 == 0 { 1.9 } else { -1.9 };
+            fill(g);
+            calm(g, 0, 0, 0.05 + 0.02 * (n as f32), 12);
+            if let Some(s) = survival(g).building.spot {
+                refused += if s.why == "an aircraft stands there" { 1 } else { 0 };
+            }
+            calm(g, 0, BUTTON_LEFT, 0.05 + 0.02 * (n as f32), 1);
+        }
+        let list: Vec<Built> = g.world.blocks.list.clone();
+        for b in list.iter() {
+            let (mut x, mut y) = (b.x, b.y);
+            inside += if g.flight.as_ref().map(|f| f.push_walker(&mut x, &mut y, SIDE * 0.5 - 1.0)).unwrap_or(true) { 1 } else { 0 };
+        }
+        c.line(there && refused > 0 && inside == 0 && list.len() > 0, &format!("no block is put into the {} that stands there: {} times refused, {} built beside it, {} in it", name, refused, list.len(), inside));
+        calm(g, KEY_T, 0, 0.0, 1);
+        calm(g, KEY_F, 0, 0.0, 1);
+        calm(g, KEY_THRUST | KEY_FIRE, 0, 0.0, 80);
+        c.line(g.aboard() && g.flight.as_ref().map(|f| !f.crashed()).unwrap_or(false), &format!("and the {} starts up among them unharmed", name));
+    }
 }
