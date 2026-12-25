@@ -12,11 +12,11 @@
 use fang::host::{Input, KEY_CTRL};
 use survival::senses::Mind;
 use fang::math::{cos, sin};
-use survival::bag::{self, Cell, Stack, BACK, HANDS, INSIDE, LYING, PLACES, TOP};
+use survival::bag::{self, Bag, Cell, Stack, BACK, HANDS, INSIDE, LYING, PLACES, TOP};
 use survival::item;
 use survival::weapon;
 use worldlib::game::Game;
-use worldlib::invwin::{Spot, Window, NOWHERE, PLACE_WORDS};
+use worldlib::invwin::{self, Spot, Window, NOWHERE, PLACE_WORDS};
 use worldlib::survive::{EventKind, Survival};
 use worldlib::survive_loot::{Container, Search};
 
@@ -122,6 +122,58 @@ fn bag_stamp(s: &Survival) -> u64 {
         n = n.wrapping_mul(1000003).wrapping_add(v);
     }
     n
+}
+
+// The log's words, a shared world's too (onlinebag.rs): the checks read them.
+
+// "bag legs:jeansx1 ... | keys 2:beans | mark hands open 1".
+pub fn bag_words(bag: &Bag, mark: Cell, open: bool) -> String {
+    let mut line = String::from("bag");
+    for e in bag.list.iter() {
+        line.push_str(&format!(" {}:{}x{}{}", cell_words(Cell::of(e)), item::WORDS[e.item as usize], e.count, if e.turned { " turned" } else { "" }));
+    }
+    line.push_str(" | keys");
+    for k in 0..bag.hot.len() {
+        if let Some(what) = bag.hot[k] {
+            line.push_str(&format!(" {}:{}", k + 1, item::WORDS[what as usize]));
+        }
+    }
+    line.push_str(&format!(" | mark {} open {}", cell_words(mark), if open { 1 } else { 0 }));
+    line
+}
+
+// " at in-back@0,0 scroll 0,0": where the open window's own mark is.
+pub fn window_words(win: &Window) -> String {
+    let at = match win.mark {
+        Spot::Cell(c) => cell_words(c),
+        Spot::Near(id) => format!("near {}", id),
+        Spot::Found(i) => format!("found {}", i),
+        Spot::All => "all".to_string(),
+        Spot::Ground => "ground".to_string(),
+        Spot::Key(k) => format!("key {}", k + 1),
+    };
+    format!(" at {} scroll {},{}", at, win.scroll[0], win.scroll[1])
+}
+
+// (for the checks, which aim at cells: where the window's parts are)
+pub fn layout_words(l: &invwin::Layout) -> String {
+    let mut parts = format!("layout cell {} panel {},{},{},{}", l.cell, l.panel.x, l.panel.y, l.panel.w, l.panel.h);
+    for p in l.panes.iter() {
+        parts.push_str(&format!(" {}={},{}", cell_words(Cell::new(p.place, 0, 0)), p.at.x, p.at.y));
+    }
+    for t in l.tiles.iter() {
+        let name = match t.spot {
+            Spot::Near(id) => format!("near{}", id),
+            Spot::Found(i) => format!("found{}", i),
+            _ => "tile".to_string(),
+        };
+        parts.push_str(&format!(" {}={},{}", name, t.at.x, t.at.y));
+    }
+    if let Some(a) = l.all {
+        parts.push_str(&format!(" all={},{}", a.x, a.y));
+    }
+    parts.push_str(&format!(" ground={},{} key1={},{}", l.ground.x, l.ground.y, l.keys[0].x, l.keys[0].y));
+    parts
 }
 
 // A cell in the log: "legs", "in-legs@2,0", "lying@0,0".
@@ -434,27 +486,9 @@ impl SurvHud {
             let what = if e.kind == EventKind::PickedUp || e.kind == EventKind::Used || e.kind == EventKind::Dropped || e.kind == EventKind::NoRoom { item::def(e.amount as u8).name.to_string() } else { (e.amount as i64).to_string() };
             eprintln!("survhud: event {}: {}", name, what);
         }
-        let mut line = String::from("bag");
-        for e in s.bag.list.iter() {
-            line.push_str(&format!(" {}:{}x{}{}", cell_words(Cell::of(e)), item::WORDS[e.item as usize], e.count, if e.turned { " turned" } else { "" }));
-        }
-        line.push_str(" | keys");
-        for k in 0..s.bag.hot.len() {
-            if let Some(what) = s.bag.hot[k] {
-                line.push_str(&format!(" {}:{}", k + 1, item::WORDS[what as usize]));
-            }
-        }
-        line.push_str(&format!(" | mark {} open {}", cell_words(s.selected), if s.ui_open() { 1 } else { 0 }));
+        let mut line = bag_words(&s.bag, s.selected, s.ui_open());
         if self.win.open {
-            let at = match self.win.mark {
-                Spot::Cell(c) => cell_words(c),
-                Spot::Near(id) => format!("near {}", id),
-                Spot::Found(i) => format!("found {}", i),
-                Spot::All => "all".to_string(),
-                Spot::Ground => "ground".to_string(),
-                Spot::Key(k) => format!("key {}", k + 1),
-            };
-            line.push_str(&format!(" at {} scroll {},{}", at, self.win.scroll[0], self.win.scroll[1]));
+            line.push_str(&window_words(&self.win));
         }
         if let Some(c) = &s.loot.container {
             line.push_str(" | found");
@@ -479,25 +513,8 @@ impl SurvHud {
             eprintln!("survhud: {}", line);
             eprintln!("survhud: report {}", s.report());
             if self.win.open {
-                // (for the checks, which aim at cells: where the window's parts are)
                 let l = self.win.layout(&s.window_view(worldlib::people::Outfit::default()), self.width, self.height, Layout::new(self.width, self.height).keys(true));
-                let mut parts = format!("layout cell {} panel {},{},{},{}", l.cell, l.panel.x, l.panel.y, l.panel.w, l.panel.h);
-                for p in l.panes.iter() {
-                    parts.push_str(&format!(" {}={},{}", cell_words(Cell::new(p.place, 0, 0)), p.at.x, p.at.y));
-                }
-                for t in l.tiles.iter() {
-                    let name = match t.spot {
-                        Spot::Near(id) => format!("near{}", id),
-                        Spot::Found(i) => format!("found{}", i),
-                        _ => "tile".to_string(),
-                    };
-                    parts.push_str(&format!(" {}={},{}", name, t.at.x, t.at.y));
-                }
-                if let Some(a) = l.all {
-                    parts.push_str(&format!(" all={},{}", a.x, a.y));
-                }
-                parts.push_str(&format!(" ground={},{} key1={},{}", l.ground.x, l.ground.y, l.keys[0].x, l.keys[0].y));
-                eprintln!("survhud: {}", parts);
+                eprintln!("survhud: {}", layout_words(&l));
             }
             self.logged = line;
         }

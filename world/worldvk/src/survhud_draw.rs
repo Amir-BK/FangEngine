@@ -5,7 +5,7 @@
 use fang::color::Color;
 use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
-use survival::bag::{self, BACK, HEAD, VEST};
+use survival::bag::{self, Bag, BACK, HEAD, VEST};
 use survival::ballistics;
 use survival::breaking;
 use survival::building;
@@ -15,6 +15,7 @@ use survival::senses::Mind;
 use survival::weapon;
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
+use worldlib::invwin::{self, View, Window};
 use worldlib::survive::Survival;
 use worldlib::survive_sights;
 
@@ -22,6 +23,7 @@ use crate::screen::{banner, keys, prompt, size, RED, WHITE};
 use crate::invdraw;
 use crate::survhud::{Layout, Rect, SurvHud, FLASH, HIT, HOT, HOTBAR_AWAKE};
 use crate::survhud_icons as icons;
+use crate::invpics::Pictures;
 
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
 const BLACK: Color = Color { r: 0, g: 0, b: 0 };
@@ -244,7 +246,7 @@ impl SurvHud {
             return;
         }
         clock(gpu, s, &l);
-        self.hotbar(gpu, s, &l);
+        hotbar(gpu, self.pics.as_ref(), &s.bag, false, self.hotbar_awake, &l);
         self.cross(gpu, game, s, &l);
         let base = l.h - (PROMPT * l.u) as i32;
         if s.building.on {
@@ -506,55 +508,62 @@ impl SurvHud {
         };
         // (before its first update the window has nothing to show)
         if !self.win.open {
-            self.hotbar(gpu, s, l);
+            hotbar(gpu, self.pics.as_ref(), &s.bag, true, self.hotbar_awake, l);
             return;
         }
         let view = s.window_view(game.ch.outfit);
-        let layout = self.win.layout(&view, l.w, l.h, l.keys(true));
         let said = if self.message_left > 0.0 { Some(self.message) } else { None };
-        invdraw::draw(gpu, &self.win, &view, &layout, pics, self.half, said, |gpu| self.hotbar(gpu, s, l));
+        let layout = window(gpu, &self.win, &view, pics, &s.bag, self.half, said, l);
         status(gpu, s, layout.status, layout.small);
     }
+}
 
-    // The nine keys, low in the middle: what each names and how many of it there are. With a window open the free ones show too: a thing
-    // dragged onto one binds it.
-    fn hotbar(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
-        let keys = l.keys(s.ui_open());
-        // bright for a while after a change, or while a window is open
-        let a = if s.ui_open() { 1.0 } else { 0.35 + 0.65 * (self.hotbar_awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
-        let held = s.bag.hand();
-        for i in 0..HOT {
-            let r = keys[i];
-            let what = match s.bag.hot[i] {
-                Some(w) => w,
-                None => {
-                    if s.ui_open() {
-                        gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, 0.45);
-                        gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8, &(i + 1).to_string());
-                    }
-                    continue;
+// The nine keys, low in the middle: what each names and how many of it there are. With a window open the free ones show too: a thing
+// dragged onto one binds it.
+pub fn hotbar(gpu: &mut Gpu, pics: Option<&Pictures>, bag: &Bag, open: bool, awake: f32, l: &Layout) {
+    let keys = l.keys(open);
+    // bright for a while after a change, or while a window is open
+    let a = if open { 1.0 } else { 0.35 + 0.65 * (awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
+    let held = bag.hand();
+    for i in 0..HOT {
+        let r = keys[i];
+        let what = match bag.hot[i] {
+            Some(w) => w,
+            None => {
+                if open {
+                    gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, 0.45);
+                    gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8, &(i + 1).to_string());
                 }
-            };
-            let count = s.bag.count(what);
-            let in_hand = held.map(|e| e.item == what).unwrap_or(false);
-            let dark: f32 = if in_hand { 0.55 } else { 0.3 };
-            gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, dark * a);
-            if in_hand {
-                gpu.hud_panel(r.x, r.y + r.h + (2.0 * l.u) as i32, r.w, ((3.0 * l.u) as i32).max(2), WHITE, a.max(0.7));
+                continue;
             }
-            let shown = if count > 0 { a } else { 0.3 * a };
-            if let Some(pics) = &self.pics {
-                let inner = Rect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
-                pics.item_within(gpu, what, inner, r.w / 2, shown);
-            }
-            gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8 * a, &(i + 1).to_string());
-            if count > 1 {
-                let n = count.to_string();
-                let scale = 1.max(l.text - 1);
-                gpu.hud_label(r.x + r.w - gpu.hud_label_width(scale, &n) - 2, r.y + r.h - 7 * scale - 3, scale, WHITE, shown, &n);
-            }
+        };
+        let count = bag.count(what);
+        let in_hand = held.map(|e| e.item == what).unwrap_or(false);
+        let dark: f32 = if in_hand { 0.55 } else { 0.3 };
+        gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, dark * a);
+        if in_hand {
+            gpu.hud_panel(r.x, r.y + r.h + (2.0 * l.u) as i32, r.w, ((3.0 * l.u) as i32).max(2), WHITE, a.max(0.7));
+        }
+        let shown = if count > 0 { a } else { 0.3 * a };
+        if let Some(pics) = pics {
+            let inner = Rect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
+            pics.item_within(gpu, what, inner, r.w / 2, shown);
+        }
+        gpu.hud_label(r.x + 2, r.y + 2, 1.max(l.text / 2), GREY, 0.8 * a, &(i + 1).to_string());
+        if count > 1 {
+            let n = count.to_string();
+            let scale = 1.max(l.text - 1);
+            gpu.hud_label(r.x + r.w - gpu.hud_label_width(scale, &n) - 2, r.y + r.h - 7 * scale - 3, scale, WHITE, shown, &n);
         }
     }
+}
+
+// The inventory window (invdraw.rs) with the hotbar under it, of single player's view or a shared world's; where its parts are comes
+// back. `said`: a line that goes before the keys'.
+pub fn window(gpu: &mut Gpu, win: &Window, view: &View, pics: &Pictures, bag: &Bag, half: bool, said: Option<&str>, l: &Layout) -> invwin::Layout {
+    let layout = win.layout(view, l.w, l.h, l.keys(true));
+    invdraw::draw(gpu, win, view, &layout, pics, half, said, |gpu| hotbar(gpu, Some(pics), bag, true, 0.0, l));
+    layout
 }
 
 // How one is, over the window: the words of the bars with their numbers, red when low.
@@ -658,7 +667,7 @@ fn centred(gpu: &mut Gpu, cx: i32, y: i32, scale: i32, text: &str, c: Color, wid
     gpu.hud_label(x, y, s, c, 1.0, text);
 }
 
-fn word(gpu: &mut Gpu, l: &Layout, cx: i32, y: i32, text: &str, c: Color, alpha: f32) {
+pub fn word(gpu: &mut Gpu, l: &Layout, cx: i32, y: i32, text: &str, c: Color, alpha: f32) {
     let x = cx - gpu.hud_label_width(l.text, text) / 2;
     gpu.hud_label(x, y, l.text, c, alpha, text);
 }
