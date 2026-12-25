@@ -72,7 +72,8 @@ impl Survival {
 
     // The next drawer is searched.
     pub fn find_note(&mut self, world: &World) {
-        if self.signal.in_hall && !self.signal.note_found {
+        // (it is about the switch, which is dead in some modes)
+        if self.signal.in_hall && self.mode.beacon && !self.signal.note_found {
             self.signal.note_found = true;
             self.note = HALL_NOTE;
             self.note_left = SHOWN;

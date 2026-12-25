@@ -210,6 +210,8 @@ impl SurvHud {
                 prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
             } else if p == "Doorway blocked" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+            } else if p == "The switch is dead" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "the switch is dead", GREY, 1.0);
             } else {
                 let mut words = if front { p.replace(" door", " front door") } else { p };
                 if s.door.is_some() && s.loot.container.is_none() && !ahead {
