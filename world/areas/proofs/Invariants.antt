@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from native.List use take
 from native.List use get_elem?
 from Rattle.areas.crate.given use
     book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
@@ -10,7 +11,10 @@ from Rattle.areas.crate.given use
     save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given,
     save-put_things-given, save-things-given, save-put_graves-given, save-graves-given, graves-is_dead-given, graves-bury-given,
     carry-outfit-given, save-all_loose-given, save-all_neat-given, save-entries-given, save-holders-given, save-migrate-given, save-placeds-given,
-    save-put_entries-given, save-put_holders-given, save-put_placeds-given
+    save-put_entries-given, save-put_holders-given, save-put_placeds-given,
+    fleet-ids_with-given, fleet-homes_with-given, fleet-find-given, fleet-at_home-given, fleet-place_in-given, fleet-seat_of-given,
+    fleet-vacant-given, fleet-sat_in-given, fleet-twice-given, fleet-copy_bytes-given, fleet-copy_seats-given, fleet-copy-given,
+    fleet-passes-given, fleet-is_sound-given, fleet-empty_seats-given, fleet-all_empty-given
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
     OfLot, Quiet, Unnamed, crowd, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
@@ -18,6 +22,9 @@ from Rattle.areas.specs use
     thing_bytes, thing_fits, grave_bytes, grave_fits, mourned, within, without,
     Neat, after, before, count_in, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, holder_short, loose_thing, lying, neat_holder,
     owed_in, placed_bytes, placed_fits, placed_short, starter
+from Rattle.areas.specs use
+    blank, holds, home_is, homes, id_is, ids, passes, places, sat_once, seat_is, sound_fleet, total, unseated, vacant, well
+from Rattle.areas.types use fleet-Vehicle as Vehicle
 from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, carry-Owed as Owed, save-Bagged as Bagged
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
@@ -313,3 +320,74 @@ graves-bury = record {
   each = λ now. (now.all ++ mourned now.area_x now.area_y now.now now.each-iterator ≡ mourned now.area_x now.area_y now.now now.graves.old)
     × (length now.all + length now.each-iterator ≡ length now.graves.old);
 }
+
+-- Vehicles (fleet.rt).
+
+abbrev pub fleet-ids_with {𝓁} : fleet-ids_with-given {𝓁, _}
+fleet-ids_with = record { loop-v = λ now. now.n + ids now.id now.v-iterator ≡ ids now.id now.fleet.now; }
+
+abbrev pub fleet-homes_with {𝓁} : fleet-homes_with-given {𝓁, _}
+fleet-homes_with = record {
+  loop-v = λ now. now.n + homes now.home.kind now.home.area_x now.home.area_y now.home.n now.v-iterator
+    ≡ homes now.home.kind now.home.area_x now.home.area_y now.home.n now.fleet.now;
+}
+
+abbrev pub fleet-find {𝓁} : fleet-find-given {𝓁, _}
+fleet-find = record {
+  loop-i = λ now. total (id_is now.id) (take now.i now.fleet.now) ≡ 0;
+  loop-i-measure = λ now. length now.fleet - now.i;
+}
+
+abbrev pub fleet-at_home {𝓁} : fleet-at_home-given {𝓁, _}
+fleet-at_home = record {
+  loop-i = λ now. total (home_is now.home.kind now.home.area_x now.home.area_y now.home.n) (take now.i now.fleet.now) ≡ 0;
+  loop-i-measure = λ now. length now.fleet - now.i;
+}
+
+abbrev pub fleet-place_in {𝓁} : fleet-place_in-given {𝓁, _}
+fleet-place_in = record {
+  loop-p = λ now. total (seat_is now.who) (take now.p now.seats.now) ≡ 0;
+  loop-p-measure = λ now. 8 - now.p;
+}
+
+abbrev pub fleet-seat_of {𝓁} : fleet-seat_of-given {𝓁, _}
+fleet-seat_of = record {
+  loop-i = λ now. (0 < now.who) × (all_of well now.fleet.now → places now.who (take now.i now.fleet.now) ≡ 0);
+  loop-i-measure = λ now. length now.fleet - now.i;
+}
+
+abbrev pub fleet-vacant {𝓁} : fleet-vacant-given {𝓁, _}
+fleet-vacant = record {
+  loop-s = λ now. (vacant now.s-iterator → vacant now.seats.now) × (vacant now.seats.now → vacant now.s-iterator);
+}
+
+abbrev pub fleet-sat_in {𝓁} : fleet-sat_in-given {𝓁, _}
+fleet-sat_in = record { loop-s = λ now. now.n + total (seat_is now.who) now.s-iterator ≡ total (seat_is now.who) now.seats.now; }
+
+abbrev pub fleet-twice {𝓁} : fleet-twice-given {𝓁, _}
+fleet-twice = record { loop-v = λ now. (now.n + places now.who now.v-iterator ≡ places now.who now.fleet.now) × (now.n ≤ 1); }
+
+abbrev pub fleet-copy_bytes {𝓁} : fleet-copy_bytes-given {𝓁, _}
+fleet-copy_bytes = record { loop-x = λ now. now.out ++ now.x-iterator ≡ now.b.now; }
+
+abbrev pub fleet-copy_seats {𝓁} : fleet-copy_seats-given {𝓁, _}
+fleet-copy_seats = record { loop-s = λ now. now.out ++ now.s-iterator ≡ now.seats.now; }
+
+abbrev pub fleet-copy {𝓁} : fleet-copy-given {𝓁, _}
+fleet-copy = record { loop-v = λ now. now.out ++ now.v-iterator ≡ now.fleet.now; }
+
+abbrev pub fleet-passes {𝓁} : fleet-passes-given {𝓁, _}
+fleet-passes = record { loop-s = λ now. all_of (sat_once now.fleet.now) now.s-iterator → all_of (sat_once now.fleet.now) now.v.now.seats; }
+
+abbrev pub fleet-is_sound {𝓁} : fleet-is_sound-given {𝓁, _}
+fleet-is_sound = record {
+  loop-v = λ now. (length now.fleet.now ≤ 256)
+    × (all_of (passes now.fleet.now) now.v-iterator → all_of (passes now.fleet.now) now.fleet.now)
+    × (sound_fleet now.fleet.now → all_of well now.v-iterator);
+}
+
+abbrev pub fleet-empty_seats {𝓁} : fleet-empty_seats-given {𝓁, _}
+fleet-empty_seats = record { loop-_s = λ now. now.out ++ blank now._s-iterator ≡ blank now.seats.now; }
+
+abbrev pub fleet-all_empty {𝓁} : fleet-all_empty-given {𝓁, _}
+fleet-all_empty = record { loop-v = λ now. now.all ++ unseated now.v-iterator ≡ unseated now.fleet.now; }

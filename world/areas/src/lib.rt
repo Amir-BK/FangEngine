@@ -3,6 +3,7 @@
 
 pub mod book;
 pub mod carry;
+pub mod fleet;
 pub mod goods;
 pub mod graves;
 pub mod ground;
