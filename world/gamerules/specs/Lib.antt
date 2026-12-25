@@ -231,3 +231,7 @@ Full list item = (j : ℕ) (e : Entry) → get_elem? list j ≡ Some e → e.ite
 -- What holds more of the item's measure than a stack was there before, as it is.
 abbrev pub Within : ℕ → List Entry → List Entry → Type 0
 Within item old new = (j : ℕ) (e : Entry) → get_elem? new j ≡ Some e → stack_size item < e.count → get_elem? old j ≡ Some e
+
+-- An entry as `join` puts it down in the cell it is given.
+abbrev pub landed : ℕ → ℕ → ℕ → Bool → Entry → Entry
+landed place x y turned e = record { item = e.item; count = e.count; place = place; x = x; y = y; turned = turned; }

@@ -29,7 +29,7 @@ from Rattle.gamerules.crate.needs use
     pack-shift-returns-then-count-most-clause-counted-goal, pack-shift-returns-then-n-count-2-clause-counted-goal,
     pack-shift-returns-clause-counted-goal, pack-relabel-loop-i-preserved-goal, pack-relabel-returns-clause-all-goal,
     pack-part-loop-j-preserved-goal, pack-part-returns-clause-counted-goal, pack-join-loop-i-preserved-goal,
-    pack-join-returns-clause-counted-goal, pack-grid_of-returns-clause-of-goal, pack-filled-returns-clause-empty-goal,
+    pack-join-returns-clause-counted-goal, pack-join-returns-clause-single-goal, pack-grid_of-returns-clause-of-goal, pack-filled-returns-clause-empty-goal,
     pack-room-loop-i-preserved-goal, pack-room-returns-clause-clear-goal, pack-take-returns-then-n-count-clause-neat-goal,
     pack-take-returns-clause-neat-goal, pack-shift-returns-then-count-most-clause-neat-goal,
     pack-shift-returns-then-n-count-2-clause-neat-goal, pack-shift-returns-clause-neat-goal,
@@ -525,6 +525,25 @@ pack-join-returns-clause-counted known _ k =
   let first : count_in k parted ≡ held k e + count_in k (drop 1 parted) = ap (count_in k) (head_split parted e known.element-parted.is) in
   let same : held k head ≡ held k e = refl in
   omega (now, sum, apart, all, first, same)
+
+pub pack-join-returns-clause-single {𝓁} : pack-join-returns-clause-single-goal {𝓁}
+pack-join-returns-clause-single known one _ is =
+  let parted = known.args.parted.now in
+  let place = known.args.place in
+  let start = known.args.list.old in
+  let i = known.loop-i.i in
+  let e = known.element-parted.value in
+  let inside = inside_of place in
+  let head = laid place known.args.x known.args.y known.args.turned e in
+  let past : known.len-3.result ≤ i = known.loop-i-test.is in
+  let seen : known.len-3.result ≡ length parted = grind (known.len-3.ensures.value) in
+  let done : drop i parted ≡ [] = drop_all parted i (omega (past, seen)) in
+  let whole : known.loop-i.list ≡ start ++ head ∷ all_to inside (drop 1 parted) =
+    sym (append-nil known.loop-i.list) ∙ ap (λ l. known.loop-i.list ++ all_to inside l) (sym done) ∙ known.loop-i.invariant in
+  let same : e ≡ one = grind (head_split parted e known.element-parted.is, is) in
+  let none : all_to inside (drop 1 parted) ≡ [] = ap (λ l. all_to inside (drop 1 l)) is in
+  known.end-list ∙ whole ∙ ap (λ t. start ++ head ∷ t) none
+    ∙ ap (λ f. start ++ [ laid place known.args.x known.args.y known.args.turned f ]) same
 
 -- The room of a place, and what is in the way of a thing.
 

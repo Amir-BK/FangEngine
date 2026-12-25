@@ -388,6 +388,7 @@ pub fn join(list: &mut Vec<Entry>, parted: &[Entry], place: u8, x: u8, y: u8, tu
     ensures counted { result ≡ true → (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old + specs.count_in k parted.now }
     ensures nothing { result ≡ false → list.new ≡ list.old }
     ensures neat { specs.Neat list.old → specs.Loose parted.now → specs.Neat list.new }
+    ensures single { (e : types.pack-Entry) → result ≡ true → parted.now ≡ [ e ] → list.new ≡ list.old ++ [ specs.landed place x y turned e ] }
 {
     if parted.len() == 0 {
         return false;
