@@ -37,6 +37,9 @@ const STREET_REACH: f32 = 75.0; // and no farther than this from the point the c
 const PORCH_REACH: f32 = 36.0;
 const MIST_FROM: f32 = 5.0; // where the mist of the night begins, renderer units of 3 m,
 const MIST_TO: f32 = 62.0; // and where nothing is seen through it
+const MIST_UNDER: f32 = 8.0; // it lies on the ground: a camera higher over it than this begins to see over the mist,
+const MIST_OVER: f32 = 50.0; // and from here it is gone, so that the ground is seen from an aircraft
+const MIST_EASE: f32 = 0.04; // of the way in a frame, as the ground under the camera rises and falls
 const FIRE_FLAMES: usize = 34; // of one fire
 const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
@@ -220,6 +223,7 @@ pub struct Daylight {
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
+    risen: f32, // how far the camera has come out of the mist, 0 to 1
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -274,6 +278,7 @@ impl Daylight {
             label: 0.0,
             inside: 0.0,
             used: 0.0,
+            risen: 0.0,
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -561,6 +566,11 @@ impl Daylight {
         if game.survival.is_some() {
             // mist: thick at night and in the first hours of the morning
             let much = night.max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
+            let x = (camera_at.x as f64) * 100.0 + game.ox;
+            let y = (camera_at.z as f64) * 100.0 + game.oy;
+            let over = camera_at.y - (game.world.surface(x, y).max(game.world.water(x, y)) * 0.01) as f32;
+            self.risen += (smooth(MIST_UNDER, MIST_OVER, over) - self.risen) * MIST_EASE;
+            let much = much * (1.0 - self.risen);
             env.fog_start *= exp2(log2(MIST_FROM / env.fog_start.max(MIST_FROM)) * much);
             env.fog_end *= exp2(log2(MIST_TO / env.fog_end.max(MIST_TO)) * much);
         }

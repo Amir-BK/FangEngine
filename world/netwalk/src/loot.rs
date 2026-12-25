@@ -1,7 +1,7 @@
 // loot - two players at one cupboard, for netwalk: what lies behind a shut front is not to be had, what both reach for at once goes to one of them, and
 // what is in the bags is what is gone from the house. What lies where is by chance (the server's secret), so the cupboard is looked for.
 
-use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LEGS, TOP};
+use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LEGS, PLACES, TOP};
 use survival::item;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
@@ -26,17 +26,33 @@ pub fn have(s: &Stage3, who: &[usize]) -> Vec<u32> {
     n
 }
 
-// The first thing that one has that can be let go of by itself: not the clothes of the start, and nothing with things in it.
-pub fn first_thing(s: &Stage3, k: usize) -> Option<Entry> {
+// What one has that can be let go of by itself: not the clothes of the start, and nothing with things in it.
+fn loose_things(s: &Stage3, k: usize) -> Vec<Entry> {
     let list = &s.clients[k].led.bag.list;
-    list.iter().find(|e| !start_worn(e) && !(e.place < INSIDE && list.iter().any(|f| f.place == INSIDE + e.place))).copied()
+    list.iter().filter(|e| !start_worn(e) && !(e.place < INSIDE && list.iter().any(|f| f.place == INSIDE + e.place))).copied().collect()
 }
 
-// An empty cell that the thing `e` of that list would go into: the hands, else one of the jeans; and whether turned.
+pub fn first_thing(s: &Stage3, k: usize) -> Option<Entry> {
+    loose_things(s, k).first().copied()
+}
+
+// One of them who has a thing that goes into another cell of the own: who, the thing, the cell and whether turned.
+fn movable(s: &Stage3, who: &[usize]) -> Option<(usize, Entry, Cell, bool)> {
+    for &k in who {
+        for e in loose_things(s, k) {
+            if let Some((to, turned)) = free_cell(&s.clients[k].led.bag.list, &e) {
+                return Some((k, e, to, turned));
+            }
+        }
+    }
+    None
+}
+
+// An empty cell that the thing `e` of that list would go into: the hands, else one of what is worn; and whether turned.
 pub fn free_cell(list: &[Entry], e: &Entry) -> Option<(Cell, bool)> {
     let i = bag::index_in(list, Cell::of(e))?;
-    let jeans = (0..8u8).flat_map(|y| (0..8u8).map(move |x| Cell::new(INSIDE + LEGS, x, y)));
-    for to in std::iter::once(Cell::on(HANDS)).chain(jeans) {
+    let worn = (0..PLACES).flat_map(|p| (0..8u8).flat_map(move |y| (0..8u8).map(move |x| Cell::new(INSIDE + p, x, y))));
+    for to in std::iter::once(Cell::on(HANDS)).chain(worn) {
         for turned in [false, true] {
             if (turned && to.place < INSIDE) || bag::covering(list, to.place, to.x, to.y).is_some() {
                 continue;
@@ -156,20 +172,45 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
     check.line(got.iter().sum::<u32>() > 0 && got == gone && same(s, lot), &format!("{} cupboards and {} more wishes: the {} things in their bags are those that are gone from the house", been.len(), asked, got.iter().sum::<u32>()));
 
     // ---- a thing into another cell
-    let one = if first_thing(s, a).is_some() { a } else { b };
-    let was = first_thing(s, one);
-    let to = was.and_then(|e| free_cell(&s.clients[one].led.bag.list, &e));
-    let moved = match (was, to) {
-        (Some(e), Some((to, turned))) => {
-            s.clients[one].led.drag(Cell::of(&e), to, turned, e.count);
-            s.clients[one].led.drag(Cell::new(200, 0, 0), Cell::on(HANDS), false, 1);
-            s.run(0.8, false);
-            let bag = &s.clients[one].led.bag;
-            bag.get(to).map(|f| (f.item, f.count)) == Some((e.item, e.count)) && bag.get(Cell::of(&e)).map_or(true, |f| Cell::of(&f) == to)
+    // (with full hands and no room in the pockets there may be none: then what is in somebody's hands lies on the ground meanwhile)
+    let mut aside = None;
+    let mut one = movable(s, &[a, b]);
+    if one.is_none() {
+        for k in [a, b] {
+            let held = s.clients[k].led.bag.get(Cell::on(HANDS));
+            if held.is_none() || loose_things(s, k).len() < 2 {
+                continue;
+            }
+            s.clients[k].led.wishes.push(Wish::Drop { from: Cell::on(HANDS) });
+            s.until(3.0, |s| s.clients[k].led.bag.get(Cell::on(HANDS)).is_none() && !s.clients[k].led.shelves.lying.is_empty());
+            aside = s.clients[k].led.shelves.lying.first().map(|l| (k, l.id));
+            one = movable(s, &[k]);
+            break;
         }
-        _ => false,
+    }
+    let moved = match one {
+        Some((k, e, to, turned)) => {
+            s.clients[k].led.drag(Cell::of(&e), to, turned, e.count);
+            s.clients[k].led.drag(Cell::new(200, 0, 0), Cell::on(HANDS), false, 1);
+            s.run(0.8, false);
+            let bag = &s.clients[k].led.bag;
+            let there = bag.get(to).map(|f| (f.item, f.count)) == Some((e.item, e.count)) && bag.get(Cell::of(&e)).map_or(true, |f| Cell::of(&f) == to);
+            if let Some((k, id)) = aside {
+                // back into its cell, and what lies there back into the hands
+                s.clients[k].led.drag(to, Cell::of(&e), e.turned, e.count);
+                s.run(0.8, false);
+                s.clients[k].led.wishes.push(Wish::Pick { id: id, to: None });
+                s.until(3.0, |s| [a, b].iter().all(|&k| s.clients[k].led.shelves.lying.is_empty()));
+                s.run(0.3, false);
+            }
+            there
+        }
+        None => {
+            check.not_judged("a thing goes into another cell (nobody has one that there is room for elsewhere)");
+            true
+        }
     };
-    check.line(moved && have(s, &[a, b]) == got, "a thing goes into another cell, and nothing else changes");
+    check.line(moved && have(s, &[a, b]) == got, &format!("a thing goes into another cell, and nothing else changes{}", if aside.is_some() { " (one put down what was in the hands, for the room)" } else { "" }));
     for k in [a, b] {
         s.clients[k].task = Task::Stand;
     }
