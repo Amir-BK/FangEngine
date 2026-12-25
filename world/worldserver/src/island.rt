@@ -111,6 +111,8 @@ pub struct Player {
     spent: u32,
     /// Steps that its figure has stood on the island without a break: who has only just come is not noticed by the zombies.
     pub since: u32,
+    /// The world round it has been there since it came, and it may walk.
+    set: bool,
     waiting: Vec<Asked>,
     works: Vec<Work>,
     /// What it has, and whether its client has yet to hear of a change.
@@ -125,13 +127,14 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
     pub fn joins(&mut self) {
         if !self.here {
             self.since = 0;
+            self.set = false;
         }
         self.here = true;
         self.alone = 0;
@@ -454,14 +457,19 @@ impl Island {
             return;
         }
         self.players[at].pace.tick();
-        if self.players[at].since < SETTLES && !self.is_made(self.players[at].feet.chunk()) {
-            if at < self.players.len() {
-                if let Some(a) = self.players[at].waiting.pop() {
-                    self.players[at].answered = a.seq;
+        if !self.players[at].set {
+            if self.players[at].since < SETTLES && !self.is_made(self.players[at].feet.chunk()) {
+                if at < self.players.len() {
+                    if let Some(a) = self.players[at].waiting.pop() {
+                        self.players[at].answered = a.seq;
+                    }
+                    self.players[at].waiting.clear();
                 }
-                self.players[at].waiting.clear();
+                return;
             }
-            return;
+            if at < self.players.len() {
+                self.players[at].set = true;
+            }
         }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
             if !self.players[at].pace.take() {

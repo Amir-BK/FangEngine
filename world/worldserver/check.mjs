@@ -56,7 +56,10 @@ function read(b) {
   else if (b[0] === 11) { m = { is: 'mark' }; i += 26; }
   else if (b[0] === 12) { m = { is: 'bag', pockets: [] }; for (let n = u8(); n > 0; n--) m.pockets.push([u8(), u16()]); }
   else if (b[0] === 13) m = { is: 'lies', id: u32(), item: u8(), count: u16(), x: u32(), y: u32(), z: u32() };
-  else throw new Error('unknown message ' + b[0]);
+  else if (b[0] === 14) {
+    m = { is: 'herd', step: u32(), area: [u16(), u16()], list: [] };
+    for (let n = u16(); n > 0; n--) m.list.push({ id: u32(), x: u16(), y: u16(), z: u16(), turn: u8(), kind: u8(), state: u8() });
+  } else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
 }
@@ -225,7 +228,7 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   await wait(300);
   for (const m of [pick(1), pick(4294967295), drop(9)]) c.ws.send(m);
   await wait(500);
-  const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'came' && m.is !== 'left');
+  const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'herd' && m.is !== 'came' && m.is !== 'left');
   check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty pockets: nothing happens (${after.map(m => m.is)})`);
   c.ws.close();
 }
@@ -274,6 +277,10 @@ const answer = async (c, line, secret) => {
   for (const x of [now, free, who]) x.ws.close();
   const log = await answer(k, 'log');
   check(['Rude was sent off', 'tried the console', 'the password was changed', 'Ann joined'].every(t => log.some(l => l.includes(t))), `the log has it (${log.length} lines)`);
+  check(/^\d+$/.test(status.zombies) && status.dead === '0', `it has ${status.zombies} zombies about and none dead`);
+  let none = true;
+  for (const line of ['clear', 'clear 0', 'clear 65535', 'clear -1', 'clear 99999999999', 'clear x y']) none &&= (await answer(k, line))[0] === '0 dead';
+  check(none, 'zombies round nobody cannot be killed');
   check((await answer(k, 'dance'))[0].startsWith('status, players'), 'an unknown word is answered with those there are');
   await wait(10500);
   check(!k.closed && (await answer(k, 'status')).length > 5, 'the keeper may stay longer than ten seconds without a player');
@@ -289,6 +296,12 @@ await wait(3000);
 const f1 = a.last('now'), secs = (f1.at - f0.at) / 1000, rate = (f1.step - f0.step) / secs;
 check(Math.abs(rate - 30) < 0.6, 'thirty steps a second');
 check(Math.abs(a.all('now').filter(m => m.at > t0).length / secs - 15) < 1.5, 'fifteen reports a second');
+{
+  const herds = a.all('herd').filter(m => m.at > t0), nows = new Map(a.all('now').map(m => [m.step, m]));
+  const chunk = v => Math.floor(v / 1000) + 32768;
+  check(Math.abs(herds.length / secs - 15) < 1.5 && herds.every(h => { const n = nows.get(h.step); return n && Math.abs(chunk(n.x) - h.area[0]) <= 1 && Math.abs(chunk(n.y) - h.area[1]) <= 1; }),
+    'and each says which zombies are round the player');
+}
 check(seq - f1.answered >= 0 && seq - f1.answered < 12 && f1.answered > 60, 'the last input is answered soon');
 
 // ---- doors that are none, or far away
