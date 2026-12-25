@@ -202,7 +202,7 @@ pub struct Player {
     pub moving: bool,
     pub sprinting: bool,
     pub sneaking: bool,
-    pub lying: bool, // flat on the ground, or on the way there or up (docs/design/arms.md)
+    pub lying: bool, // flat on the ground, not on the way there or up (docs/design/arms.md): so it hides, and a bipod stands
     pub low: f64,    // and how far down it is, 0..1,
     pub rise: f64,   // and how much higher the ground is under its head than under its middle
     pub aiming: bool,

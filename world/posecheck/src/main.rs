@@ -366,7 +366,7 @@ fn low_faults(f: &Figure, w: u8, d: &Doing, h: &Held, own: Vec3) -> [f32; LOW] {
         out[3] = out[3].max(degrees(between(ch, bones[1]).1.dot(between(ch, bones[2]).1)));
         out[4] = out[4].max(rig_roll(ch, bones).abs());
     }
-    if d.lie && ch.prone >= 1.0 && gun && w != weapon::PISTOL && d.reload < 0.0 {
+    if d.lie && ch.prone >= 1.0 && lying::kind(w) == lying::LONG && d.reload < 0.0 {
         let v = fist(ch, LEFT[2]) - h.grip;
         out[2] = (v - h.x * v.dot(h.x)).length();
     }

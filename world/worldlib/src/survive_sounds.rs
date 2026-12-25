@@ -5,6 +5,7 @@
 use fang::rng::Rng;
 use survival::breaking;
 use survival::building;
+use survival::fit;
 use survival::foe;
 use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
@@ -358,7 +359,7 @@ impl Once {
             EventKind::Shot => {
                 // through a suppressor: duller, quieter, and heard less far
                 let w = e.amount as u8;
-                let hushed = !s.tuned(w).flash;
+                let hushed = s.fitted.on(w)[fit::MUZZLE].is_some();
                 let i = if hushed { self.ring(game, "gun", "hushed", chest, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), chest, 8.0, 1.0) };
                 let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
                 self.rings[i].inputs.push(("indoors", inside));

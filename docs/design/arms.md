@@ -131,12 +131,12 @@ Rounds of these guns alone: 7.62 and 5.56 in the base 60 each, .44 in a bedroom 
 Rules in `survival/src/fit.rs` (`Fitted`, `Tuned`, `put_on`, `take_off`, `let_go`; each move is made on copies), the game's side in `worldlib/src/survive_fit.rs`, the window in `invwin.rs` and `invdraw.rs`. Where it differs from the plan above or adds to it:
 
 - "Rifles 0.5" are the hunting rifle, the Mosin, the Garand, the AK and the service rifle.
-- The service rifle's bloom is not slowed: with nothing fitted every number stays what `plain` gave, which has 1.0.
+- What a gun does by itself is `fit::plain`: the service rifle's bloom of 0.7 and the crossbow's missing flash are there, and a part multiplies them. Only a part on the muzzle makes a shot sound suppressed.
 - A part goes on only from one's own things, not straight from the ground, a container or an opened garment. Dragged to a place, it must be that part's place. The hotbar key of a part fits it (not aboard a vehicle).
 - A part that comes off never goes into the hands. The extended magazine's surplus rounds go into the bag also when the magazine is dragged to the ground; with no room for them it stays on.
 - A fitting or a removal breaks off a reload of that gun.
 - The homemade suppressor is the 13th recipe; without the arms switch the list has the 12 it had.
-- The suppressed shot is the preset `hushed` in `sounds/gun.presets`; it is used for whatever has no flash because of a part.
+- The suppressed shot is the preset `hushed` in `sounds/gun.presets`, for a gun with a part on its muzzle.
 - A part is drawn in one cell on the gun, whatever its size in the bag. A small frame gives the row part of the hands' height; where the name of an empty place has no room, the part that goes there is drawn faintly (`fit::usual`).
 - Not yet: parts seen on the gun and down the sights (`Survival.fitted.on(w)` is there for it).
 - Checked: `survivalcheck fit` (in `check-survival.sh`).

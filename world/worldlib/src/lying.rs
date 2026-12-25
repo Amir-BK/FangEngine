@@ -47,7 +47,7 @@ pub fn kind(w: u8) -> u8 {
         NOTHING
     } else if !weapon::def(w).gun {
         HAFT
-    } else if w == weapon::PISTOL {
+    } else if w == weapon::PISTOL || w == weapon::REVOLVER {
         PISTOL
     } else {
         LONG

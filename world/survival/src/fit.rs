@@ -141,10 +141,10 @@ pub struct Tuned {
     pub dot: bool,     // or a red dot (neither: its own irons)
 }
 
-// A gun as it is found, with nothing on it.
+// A gun as it is found, with nothing on it. (A crossbow has no flash, and the service rifle's burst spreads more slowly, as in the original.)
 pub fn plain(w: u8) -> Tuned {
     let d = weapon::def(w);
-    Tuned { noise: d.noise, flash: true, magazine: d.magazine, reload: d.reload, sway: 1.0, climb: ballistics::climb(w), bloom: 1.0, stray: 0.0, scope: w == weapon::RIFLE, dot: false }
+    Tuned { noise: d.noise, flash: w != weapon::CROSSBOW, magazine: d.magazine, reload: d.reload, sway: 1.0, climb: ballistics::climb(w), bloom: if w == weapon::CARBINE { 0.7 } else { 1.0 }, stray: 0.0, scope: w == weapon::RIFLE, dot: false }
 }
 
 // A suppressor takes less off a rifle's noise than off a pistol's.
