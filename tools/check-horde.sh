@@ -81,6 +81,7 @@ full() {
   # one of the processors it may use, not the first, where much of a machine's own work is
   serve full-1 $((PORT + 1)) $(( $(nproc) - 1 ))
   timeout 150 $N full $url sesame "$O/full-kept.txt" "$SECONDS_OF_WALKING" || rc=1
+  echo "     memory at the most: $(awk '/^VmHWM/ { print int($2 / 1024) }' /proc/$s/status) MB"
   stop || rc=1
   # (the ten seconds in which they come and the towns round them are made are among them)
   grep '^step.* 16 players' "$O/full-1.txt" > "$O/full-steps.txt"
