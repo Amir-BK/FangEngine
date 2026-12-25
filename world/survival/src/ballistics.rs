@@ -23,6 +23,7 @@ const LEAST_DAMAGE: f64 = 0.35; // ... but never under this share of the muzzle'
 const SHOT_PELLETS: u8 = 9;
 const SHOT_DAMAGE: f64 = 0.62; // of one pellet
 const SHOT_PATTERN: f64 = 0.05;
+const SAWN_PATTERN: f64 = 0.10;
 
 #[derive(Clone, Copy)]
 pub struct Load {
@@ -41,39 +42,64 @@ fn made(w: u8, speed: f64, lost: f64, scatter: f64) -> Load {
 
 // The load of a gun (anything that is not one of the others: the hunting rifle, as in weapon::def).
 pub fn load(w: u8) -> Load {
-    match w {
+    load_of(w).unwrap_or(made(weapon::RIFLE, 840.0, 0.00087, 0.0005))
+}
+
+// A shell's load: the shotgun's and the sawn-off's.
+fn buckshot(w: u8, speed: f64, pattern: f64) -> Load {
+    let mut shot = made(w, speed, 0.009, 0.0);
+    shot.pellets = SHOT_PELLETS;
+    shot.damage = SHOT_DAMAGE;
+    shot.pattern = pattern;
+    shot
+}
+
+// The load a gun has a line of its own for (survivalcheck walks them all).
+pub fn load_of(w: u8) -> Option<Load> {
+    Some(match w {
         weapon::PISTOL => made(w, 360.0, 0.0022, 0.003),
         weapon::SMG => made(w, 400.0, 0.0022, 0.004),
-        weapon::SHOTGUN => {
-            let mut shot = made(w, 400.0, 0.009, 0.0);
-            shot.pellets = SHOT_PELLETS;
-            shot.damage = SHOT_DAMAGE;
-            shot.pattern = SHOT_PATTERN;
-            shot
-        }
+        weapon::SHOTGUN => buckshot(w, 400.0, SHOT_PATTERN),
+        weapon::SAWN_OFF => buckshot(w, 380.0, SAWN_PATTERN),
         weapon::MOSIN => made(w, 860.0, 0.00087, 0.0005),
         weapon::GARAND => made(w, 853.0, 0.00087, 0.0005),
         weapon::WINCHESTER => made(w, 680.0, 0.0017, 0.0009),
-        _ => made(weapon::RIFLE, 840.0, 0.00087, 0.0005),
-    }
+        weapon::RIFLE => made(w, 840.0, 0.00087, 0.0005),
+        weapon::AK => made(w, 715.0, 0.0014, 0.0011),
+        weapon::CARBINE => made(w, 880.0, 0.0013, 0.0006),
+        weapon::REVOLVER => made(w, 430.0, 0.0024, 0.0025),
+        weapon::CROSSBOW => made(w, 110.0, 0.0012, 0.0012),
+        _ => return None,
+    })
 }
 
 const SHORT_ZEROS: [f64; 3] = [15.0, 25.0, 50.0];
 const SHOT_ZEROS: [f64; 1] = [15.0];
 const IRON_ZEROS: [f64; 4] = [25.0, 50.0, 75.0, 100.0];
 const SCOPE_ZEROS: [f64; 4] = [50.0, 75.0, 100.0, 150.0];
+const BOW_ZEROS: [f64; 3] = [10.0, 20.0, 30.0];
 
 // The distances in metres its sights can be set to.
 pub fn zeros(w: u8) -> &'static [f64] {
-    match w {
+    zeros_of(w).unwrap_or(&SCOPE_ZEROS)
+}
+
+pub fn zeros_of(w: u8) -> Option<&'static [f64]> {
+    Some(match w {
         weapon::PISTOL => &SHORT_ZEROS,
         weapon::SMG => &SHORT_ZEROS,
         weapon::SHOTGUN => &SHOT_ZEROS,
         weapon::MOSIN => &IRON_ZEROS,
         weapon::GARAND => &IRON_ZEROS,
         weapon::WINCHESTER => &IRON_ZEROS,
-        _ => &SCOPE_ZEROS,
-    }
+        weapon::RIFLE => &SCOPE_ZEROS,
+        weapon::AK => &IRON_ZEROS,
+        weapon::CARBINE => &IRON_ZEROS,
+        weapon::REVOLVER => &SHORT_ZEROS,
+        weapon::SAWN_OFF => &SHOT_ZEROS,
+        weapon::CROSSBOW => &BOW_ZEROS,
+        _ => return None,
+    })
 }
 
 // Which of them a gun is found with: the second, but for the shotgun's bead, which has one.
@@ -109,15 +135,25 @@ pub fn lift(w: u8, zero: f64) -> f64 {
 pub const KEPT: f64 = 1.0 / 3.0;
 
 pub fn climb(w: u8) -> f64 {
-    match w {
+    climb_of(w).unwrap_or(0.042)
+}
+
+pub fn climb_of(w: u8) -> Option<f64> {
+    Some(match w {
         weapon::PISTOL => 0.022,
         weapon::SMG => 0.008,
         weapon::SHOTGUN => 0.055,
         weapon::MOSIN => 0.045,
         weapon::GARAND => 0.034,
         weapon::WINCHESTER => 0.038,
-        _ => 0.042,
-    }
+        weapon::RIFLE => 0.042,
+        weapon::AK => 0.013,
+        weapon::CARBINE => 0.009,
+        weapon::REVOLVER => 0.040,
+        weapon::SAWN_OFF => 0.065,
+        weapon::CROSSBOW => 0.012,
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Copy)]

@@ -76,7 +76,7 @@ pub struct Home<'a> {
 
 // Long things that lean in a corner.
 pub fn leans(id: ItemId) -> bool {
-    id == item::BAT || id == item::SHOTGUN || id == item::RIFLE || id == item::MOSIN || id == item::GARAND || id == item::WINCHESTER
+    id == item::BAT || id == item::SHOTGUN || id == item::RIFLE || id == item::MOSIN || id == item::GARAND || id == item::WINCHESTER || id == item::AK || id == item::CARBINE || id == item::FIRE_AXE || id == item::CROWBAR || id == item::SLEDGE
 }
 
 // A thing on the floor is drawn a little larger than life so that it is seen; on a piece of furniture that looks silly, so it is
@@ -88,7 +88,7 @@ pub fn furniture_scale(id: ItemId) -> f64 {
         0.8
     } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS || id == item::CLOTH || id == item::DIRTY_CLOTHES {
         0.8
-    } else if id == item::MEDKIT || id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::KNIFE || id == item::HATCHET {
+    } else if id == item::MEDKIT || id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::KNIFE || id == item::HATCHET || id == item::MACHETE {
         0.75
     } else if id == item::WOOD {
         0.6

@@ -56,17 +56,28 @@ pub struct Gun {
 }
 
 pub fn gun(w: u8) -> Gun {
+    gun_of(w).unwrap_or(Gun { eye: -16.0, line: 2.65, scope: false })
+}
+
+// A gun's own line (survivalcheck walks them all).
+pub fn gun_of(w: u8) -> Option<Gun> {
     // (the eye so far back that the near plane cuts nothing that is in the frame)
     let (eye, line) = match w {
         weapon::PISTOL => (-15.0, 2.65),
         weapon::SHOTGUN => (-16.0, 2.65),
         weapon::SMG => (-16.0, 3.2),
         weapon::RIFLE => (-17.0, 2.8),
+        weapon::MOSIN => (-16.0, 2.65),
         weapon::GARAND => (-15.0, 2.8),
         weapon::WINCHESTER => (-15.0, 2.75),
-        _ => (-16.0, 2.65),
+        weapon::AK => (-17.0, 3.0),
+        weapon::CARBINE => (-16.0, 3.9),
+        weapon::REVOLVER => (-14.0, 2.9),
+        weapon::SAWN_OFF => (-14.0, 2.25),
+        weapon::CROSSBOW => (-16.0, 2.9),
+        _ => return None,
     };
-    Gun { eye: eye, line: line, scope: w == weapon::RIFLE }
+    Some(Gun { eye: eye, line: line, scope: w == weapon::RIFLE })
 }
 
 fn smooth(s: f32) -> f32 {
@@ -123,7 +134,14 @@ fn placed(w: u8, eye: [f64; 3], look: [f64; 3], shot: f32) -> InHand {
     let u = r.cross(f).normalized();
     let back = (1.0 - shot / 0.16).max(0.0);
     let kick = back * back;
-    let forward = (f + u * (kick * if w == weapon::PISTOL { 0.08 } else { 0.04 })).normalized();
+    let lift = match w {
+        weapon::PISTOL => 0.08,
+        weapon::REVOLVER => 0.11,
+        weapon::SAWN_OFF => 0.10,
+        weapon::CROSSBOW => 0.02,
+        _ => 0.04,
+    };
+    let forward = (f + u * (kick * lift)).normalized();
     let up = r.cross(forward).normalized();
     let d = u * (0.25 * kick - g.line) - f * (g.eye + 0.9 * kick);
     InHand { weapon: w, at: [eye[0] + d.x as f64, eye[1] + d.z as f64, eye[2] + d.y as f64], forward: forward, up: up }
@@ -242,7 +260,7 @@ impl Survival {
         let c = |v: [u8; 3]| Color::rgb(v[0], v[1], v[2]);
         let (skin, sleeve, cuff) = (c(self.sights.skin), c(self.sights.sleeve), c(self.sights.cuff));
         let m = self.sights.hand;
-        let long = w != weapon::PISTOL;
+        let long = survive_held::gun_hold(w).map_or(true, |g| g.0);
         // the right hand, round the grip: its half width, and how high the thumb goes over it
         let classic = weapon::classic(w) || w == weapon::RIFLE;
         let (half, over, behind) = if classic { (0.65, 0.95, -0.5) } else { (0.52, 0.3, -0.4) };
@@ -269,6 +287,11 @@ impl Survival {
             weapon::MOSIN => (12.5, -0.3, 0.68),
             weapon::GARAND => (12.0, -0.3, 0.68),
             weapon::WINCHESTER => (10.5, -0.2, 0.68),
+            weapon::AK => (8.0, 0.1, 0.68),
+            // (round the grip under its handguard)
+            weapon::CARBINE => (7.7, -1.1, 0.45),
+            weapon::SAWN_OFF => (4.2, -0.3, 0.82),
+            weapon::CROSSBOW => (7.0, 0.5, 0.55),
             _ => (0.2, -1.6, 0.5),
         };
         if long {
@@ -420,6 +443,37 @@ fn irons(b: &mut Batch, s: Space, w: u8) {
             notch(b, s, 7.0, 2.2, line, 0.2, 0.3, dark);
             slab(b, s, 6.8, 7.2, 1.2, 1.8, -0.2, 0.2, dark);
             post(b, s, 21.85, 2.3, line, 0.15, dark);
+        }
+        weapon::AK => {
+            // a notch on the block over the receiver, a post in its hood at the muzzle
+            slab(b, s, 4.3, 5.1, 2.4, line - 0.4, -0.3, 0.3, dark);
+            notch(b, s, 4.6, line - 0.15, line, 0.2, 0.28, dark);
+            post(b, s, 17.5, 2.0, line, 0.11, dark);
+            for side in [-1.0f32, 1.0] {
+                slab(b, s, 17.3, 17.7, 2.0, line + 0.25, side * 0.38 - 0.08, side * 0.38 + 0.08, dark);
+            }
+        }
+        weapon::CARBINE => {
+            // the ring on the carrying handle, the post on the tower
+            slab(b, s, -1.5, -1.1, 3.3, line - 0.45, -0.25, 0.25, dark);
+            peep(b, s, -1.3, line, 0.3, 0.56, dark);
+            post(b, s, 12.2, 3.1, line, 0.11, dark);
+            for side in [-1.0f32, 1.0] {
+                slab(b, s, 12.0, 12.4, 2.9, line + 0.25, side * 0.4 - 0.08, side * 0.4 + 0.08, dark);
+            }
+        }
+        weapon::REVOLVER => {
+            notch(b, s, -0.7, 2.5, line, 0.17, 0.3, dark);
+            post(b, s, 6.65, 2.3, line, 0.11, dark);
+        }
+        weapon::SAWN_OFF => {
+            // a bead between the two muzzles
+            post(b, s, 10.9, 1.7, line - 0.15, 0.07, dark);
+            slab(b, s, 10.75, 11.05, line - 0.18, line + 0.18, -0.18, 0.18, brass);
+        }
+        weapon::CROSSBOW => {
+            notch(b, s, 2.9, 2.25, line, 0.2, 0.3, dark);
+            post(b, s, 11.6, 1.9, line, 0.13, dark);
         }
         _ => {} // the scope's rifle has none
     }

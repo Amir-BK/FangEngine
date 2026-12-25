@@ -40,15 +40,25 @@ pub fn name(stuff: u8) -> &'static str {
 // How many blows of weapon `w` it bears; 0: it takes no harm from them. An axe is for wood, a bat breaks plaster nearly as well, and
 // fists get through a hedge or a fence at most, and in time through a wall between rooms.
 pub fn blows(w: u8, stuff: u8) -> f64 {
-    let row: [f64; STUFFS] = match w {
+    let row = row_of(w).unwrap_or([0.0; STUFFS]);
+    row[stuff as usize % STUFFS]
+}
+
+// A weapon's line of that, if it has one (a gun has none).
+pub fn row_of(w: u8) -> Option<[f64; STUFFS]> {
+    Some(match w {
         weapon::BAT | weapon::NAIL_BAT => [3.0, 4.0, 5.0, 24.0, 12.0, 12.0, 1.0, 6.0, 10.0, 10.0, 20.0, 16.0],
         weapon::HATCHET => [2.0, 2.0, 4.0, 8.0, 14.0, 6.0, 1.0, 4.0, 5.0, 8.0, 16.0, 18.0],
         weapon::SPEAR => [2.0, 8.0, 0.0, 0.0, 0.0, 0.0, 1.0, 12.0, 0.0, 0.0, 0.0, 0.0],
         weapon::KNIFE => [2.0, 12.0, 0.0, 0.0, 0.0, 0.0, 1.0, 16.0, 0.0, 0.0, 0.0, 0.0],
         weapon::FISTS => [6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 2.0, 20.0, 0.0, 0.0, 0.0, 0.0],
-        _ => [0.0; STUFFS],
-    };
-    row[stuff as usize % STUFFS]
+        // leaves, planks, post, tree, lamp, shed, window, partition, siding, render, brick, plate
+        weapon::MACHETE => [2.0, 5.0, 12.0, 24.0, 0.0, 20.0, 1.0, 12.0, 20.0, 0.0, 0.0, 0.0],
+        weapon::FIRE_AXE => [1.0, 2.0, 3.0, 5.0, 10.0, 4.0, 1.0, 3.0, 4.0, 6.0, 11.0, 12.0],
+        weapon::CROWBAR => [3.0, 1.0, 2.0, 16.0, 9.0, 3.0, 1.0, 5.0, 7.0, 8.0, 14.0, 12.0],
+        weapon::SLEDGE => [3.0, 2.0, 3.0, 16.0, 6.0, 4.0, 1.0, 3.0, 4.0, 4.0, 9.0, 9.0],
+        _ => return None,
+    })
 }
 
 // How much damage of bullets it bears (weapon::WeaponDef::damage each); 0: they do it no harm.

@@ -146,8 +146,12 @@ fn view_of(id: ItemId) -> (f32, f32) {
         (0.0, 40.0)
     } else if id == item::MEDKIT {
         (0.0, 68.0)
-    } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 {
+    } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 || id == item::AMMO_762 || id == item::AMMO_556 || id == item::AMMO_44 {
         (25.0, 48.0)
+    } else if id == item::BOLTS {
+        (0.0, 72.0)
+    } else if id == item::RED_DOT || id == item::MUFFLER || id == item::SUPPRESSOR || id == item::SCOPE {
+        (25.0, 30.0)
     } else if id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK {
         (68.0, 16.0)
     } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE {
@@ -333,8 +337,10 @@ fn item_picture(id: ItemId, mesh: &Batch, chosen: &Outfit) -> Picture {
         return garment_picture(&shape, main, &paint);
     }
     let held = weapon_mesh(id);
+    // (what is broad across rather than high is seen from above)
+    let side = if id == item::CROSSBOW || id == item::FIRE_AXE || id == item::SLEDGE { (0.0, 90.0) } else { (0.0, 0.0) };
     let (mesh, (turn, above)) = match &held {
-        Some(b) => (b, (0.0, 0.0)),
+        Some(b) => (b, side),
         None => (mesh, view_of(id)),
     };
     let view = View::new(turn, above);

@@ -34,6 +34,11 @@ pub fn classic(w: u8) -> bool {
     w == MOSIN || w == GARAND || w == WINCHESTER
 }
 
+// One pull of the trigger is one shot, however long it is held (docs/design/arms.md).
+pub fn one_pull(w: u8) -> bool {
+    classic(w) || w == REVOLVER || w == SAWN_OFF || w == CROSSBOW
+}
+
 pub const BULLET_SPEED: f64 = 1100.0; // a gun's range is BULLET_SPEED * its life
 pub const BULLET_TICK: f64 = 1.0 / 30.0; // a bullet is followed in the original's server ticks
 pub const DRY_WAIT: f64 = 0.4; // between two clicks of an empty gun
@@ -154,7 +159,15 @@ pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
 // Ours, not the original's, whose blows all land with the click: seconds from the click until a heavy weapon has come round. The
 // cooldown counts from the click, so the rate is the original's.
 pub fn wind_up(w: u8) -> f64 {
-    if w == BAT || w == HATCHET || w == NAIL_BAT { 0.1 } else { 0.0 }
+    if w == BAT || w == HATCHET || w == NAIL_BAT || w == CROWBAR {
+        0.1
+    } else if w == FIRE_AXE {
+        0.18
+    } else if w == SLEDGE {
+        0.25
+    } else {
+        0.0
+    }
 }
 
 // Ours: one that has hold of the player is struck wherever it stands but behind the back, this near and this far round.
@@ -180,6 +193,15 @@ pub fn pellet_offset(w: u8, k: u8) -> f64 {
 
 pub fn bloom_after_shot(bloom: f64) -> f64 {
     (bloom + BLOOM_STEP).min(BLOOM_MAX)
+}
+
+// The same for weapon `w`: the service rifle's grows 0.7 times as fast (as in the original).
+pub fn bloom_after(w: u8, bloom: f64) -> f64 {
+    if w == CARBINE {
+        (bloom + BLOOM_STEP * 0.7).min(BLOOM_MAX)
+    } else {
+        bloom_after_shot(bloom)
+    }
 }
 
 // The bloom left `idle` seconds after a shot.

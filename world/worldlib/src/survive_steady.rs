@@ -71,7 +71,7 @@ impl Survival {
         st.walk = towards(st.walk, if moving { 1.0 } else { 0.0 }, dt / SETTLE);
         self.steady = st;
         let w = self.weapon();
-        let mut hold = Hold { crouch: crouch, moving: false, stamina: self.needs.stamina, breath: st.breath, heavy: w != weapon::PISTOL && w != weapon::SMG };
+        let mut hold = Hold { crouch: crouch, moving: false, stamina: self.needs.stamina, breath: st.breath, heavy: w != weapon::PISTOL && w != weapon::SMG && w != weapon::REVOLVER && w != weapon::SAWN_OFF };
         let still = ballistics::sway(self.seconds, hold);
         hold.moving = true;
         let walking = ballistics::sway(self.seconds, hold);

@@ -222,6 +222,11 @@ impl Motion {
             weapon::MOSIN => 1.0,
             weapon::GARAND => 0.75,
             weapon::WINCHESTER => 0.8,
+            weapon::AK => 0.7,
+            weapon::CARBINE => 0.6,
+            weapon::REVOLVER => 0.75,
+            weapon::SAWN_OFF => 1.0,
+            weapon::CROSSBOW => 0.2,
             _ => 0.0,
         };
     }
