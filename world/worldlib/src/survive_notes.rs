@@ -12,6 +12,9 @@ const SHOWN: f64 = 6.0; // seconds
 const EVERY: u32 = 3; // every third drawer has none
 const STORY: u32 = 100; // the notes from this number on are the story
 const GIVES: u32 = 6; // the part with which one finds the gun
+// the one in the transmitter hall beside the radio tower, the first drawer opened there; it is none of the others
+const HALL_NOTE: u32 = 200;
+const AT_THE_SWITCH: (&str, &str) = ("The switch in the hall wakes all of them.", "It also wakes whoever is left. - the night shift");
 
 const MISHA: [(&str, &str); 8] = [
     ("Dear teacher, Misha cannot come to school.", "His father says there is no school."),
@@ -69,6 +72,12 @@ impl Survival {
 
     // The next drawer is searched.
     pub fn find_note(&mut self, world: &World) {
+        if self.signal.in_hall && !self.signal.note_found {
+            self.signal.note_found = true;
+            self.note = HALL_NOTE;
+            self.note_left = SHOWN;
+            return;
+        }
         self.drawers += 1;
         if self.drawers % EVERY == 0 {
             return;
@@ -96,6 +105,9 @@ impl Survival {
     pub fn note_text(&self) -> (&'static str, &'static str) {
         if self.note == 0 {
             return ("", "");
+        }
+        if self.note == HALL_NOTE {
+            return AT_THE_SWITCH;
         }
         if self.note > STORY {
             return MISHA[((self.note - STORY - 1) as usize) % MISHA.len()];

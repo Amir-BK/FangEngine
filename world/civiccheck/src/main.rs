@@ -13,6 +13,7 @@ use survival::item;
 // the world: level, on dry land, clear of roads, water and other lots, its door to be walked to from a road; and no farmhouse and no road
 // sign moves for them.
 // The ski lodge and the cable car of every island: skilift.rs.
+mod places;
 mod skilift;
 
 use worldgen::civic::{blocks_of_flats, grid_sites, organic_sites, BARN, DINER, FIRE, FLATS, FLATS_DEEP, FLATS_WIDE, UNFLATTED, FUEL, FUEL_DEEP, FUEL_OUT, LODGE, OLDER, ORDER, PLAYGROUND, POLICE, POWER, SCHOOL, SHOP, SQUARE};
@@ -770,9 +771,9 @@ fn farms() -> bool {
         let (plain, before) = world(false);
         let (seed, mut cache) = world(true);
         let old = before.laid(&plain).unwrap();
-        let (lots, pieces) = {
+        let (lots, pieces, standing) = {
             let net = cache.laid(&seed).unwrap();
-            (net.lots.clone(), net.pieces.clone())
+            (net.lots.clone(), net.pieces.clone(), net.places.lots().len())
         };
         let houses = old.lots.len();
         let mut wrong: Vec<String> = Vec::new();
@@ -789,10 +790,10 @@ fn farms() -> bool {
                 wrong.push(format!("the road signs are not what they were: {} and {}", was.len(), now.len()));
             }
         }
-        // (the last lot is the ski lodge's: skilift.rs)
+        // (after the barns come the ski lodge's, skilift.rs, and the places', places.rs)
         let ends = lots.iter().position(|l| l.civic == LODGE).unwrap_or(lots.len());
-        if ends + 1 != lots.len() {
-            wrong.push("the lodge is not the last lot".to_string());
+        if ends + 1 + standing != lots.len() {
+            wrong.push(format!("{} lots after the lodge, and {} on the places", lots.len() - ends - 1, standing));
         }
         let mut fields = 0;
         let mut levels: Vec<f64> = Vec::new();
@@ -993,6 +994,17 @@ fn main() {
         println!("{}", if skilift::run(&args[2]) { "PASS" } else { "FAIL" });
         return;
     }
+    // civiccheck places [SEED]: only the houses of the places, on one seed (3 s) or all of them
+    if args.len() > 1 && args[1] == "places" {
+        let mut ok = true;
+        for name in SEEDS.iter() {
+            if args.len() < 3 || args[2] == *name {
+                ok = places::run(name) && ok;
+            }
+        }
+        println!("{}", if ok { "PASS" } else { "FAIL" });
+        return;
+    }
     let mut seed = Seed::new(SEEDS[0]);
     seed.civic = true;
     seed.relief = true;
@@ -1004,6 +1016,7 @@ fn main() {
     ok = farms() && ok;
     for name in SEEDS.iter() {
         ok = skilift::run(name) && ok;
+        ok = places::run(name) && ok;
     }
     for organic in [false, true] {
         seed.grown = organic; // as the game has them

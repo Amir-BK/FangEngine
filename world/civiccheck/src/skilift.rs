@@ -86,12 +86,13 @@ pub fn run(name: &str) -> bool {
         }
     };
     let mut wrong: Vec<String> = Vec::new();
-    let l = lots[lots.len() - 1];
+    let at = lots.iter().position(|l| l.civic == LODGE).unwrap_or(0);
+    let l = lots[at];
     println!("{}: lodge at {:.0} {:.0}, {:.0} m up, facing {:.2} {:.2}; {} stands, the cabins on span {}", name, l.x, l.y, l.alt * 0.03, l.fx, l.fy, lift.stands.len(), lift.span);
     let (v, e, h) = (lift.stands[0], lift.stands[lift.stands.len() - 1], skilift::hung(&lift));
     println!("  the line from {:.0} {:.0} {:.0} to {:.0} {:.0} {:.0}, the hanging cabin at {:.0} {:.0} {:.0}", v.x, v.y, v.z, e.x, e.y, e.z, h[0], h[1], h[2]);
     if l.civic != LODGE || lots.iter().filter(|o| o.civic == LODGE).count() != 1 {
-        wrong.push("the last lot is not the only lodge".to_string());
+        wrong.push("there is no lodge, or more than one".to_string());
     }
     // the lodge: level ground under it and a step around, its rooms and what is in them
     for i in 0..5 {

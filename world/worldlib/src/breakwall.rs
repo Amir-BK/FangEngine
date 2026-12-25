@@ -102,6 +102,10 @@ impl HouseWalk {
         if sites::of_sites(self.spec.civic) {
             return None;
         }
+        // (steel, and a tower's masonry)
+        if crate::ship::is(self.spec.civic) || crate::lighthouse::is(self.spec.civic) {
+            return None;
+        }
         if self.side_of(i) < 0 {
             return Some(breaking::PARTITION);
         }

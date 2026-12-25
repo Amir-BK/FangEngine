@@ -44,6 +44,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_signal::Signal;
 use crate::world::World;
 
 pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
@@ -110,6 +111,7 @@ pub enum EventKind {
     Creak,        // somebody shifts his feet in the house
     Rises,        // what lay there like a dead one gets up
     Siren,        // one wail of the police car's
+    FullPower,    // the radio tower's switch: 2 up for the first time, 1 up, 0 down
     Reward,       // a crate for `amount` kills one soon after the other
     Shove,        // `amount` zombies pushed back
     Chop,         // a blow met a thing or a wall: what it is made of (survival::breaking)
@@ -303,6 +305,7 @@ pub struct Survival {
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
     pub fires: Fires,
+    pub signal: Signal, // the radio tower's (survive_signal.rs)
     siren_t: f64,        // seconds until it wails again
     pub streak: u32,     // kills one soon after the other,
     streak_left: f64,    // and seconds until that ends
@@ -405,6 +408,7 @@ impl Survival {
             siren_yaw: 0.0,
             siren_left: 0.0,
             fires: Fires::new(),
+            signal: Signal::new(),
             siren_t: 0.0,
             streak: 0,
             streak_left: 0.0,
@@ -636,6 +640,7 @@ impl Survival {
             self.night_step(&s, world, ch, boom, turn);
             self.director_step(&s, world);
             self.crate_step(&s, world);
+            self.signal_step(world, cars, pressed, dt);
             self.haunt_step(&s, world);
             self.streak_step(dt, world);
             self.heard_left -= dt;
@@ -1208,6 +1213,20 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        if word == "tower" {
+            let full = match arg {
+                "on" => true,
+                "off" => false,
+                _ => return Some("tower on|off".to_string()),
+            };
+            if self.signal.station.is_none() {
+                return Some("no radio tower here".to_string());
+            }
+            if full != self.signal.full() {
+                self.throw_switch();
+            }
+            return Some(if full { "the tower is at full power" } else { "the tower hums" }.to_string());
         }
         let sent = word == "band" || word == "brute" || word == "horde" || word == "stalker";
         if (sent && !self.mode.hunts) || (word == "crate" && !self.mode.crates) {

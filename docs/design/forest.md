@@ -31,6 +31,18 @@ as 440 m in fast flight, shows as little as it can. They throw shadows into the 
 **Beyond, trees go one by one.** Each has a rank from its spot; `tree_forest.glsl` (`forest_kept`) says what share stands at a distance,
 and a tree near the limit shrinks while the others widen. The tiles' bands only leave out what can never be drawn.
 
+## Clearings (`world/worldgen/src/clearings.rs`)
+
+An island has open country: meadows from some hundred metres to a few kilometres wide, on the low ground, through the forests and between them. A forest
+lobe is 240 m from the next and what lies between had a tree every 15 m, so that it was all one wood from the air, and of 157 places on three seeds not one had
+300 m to put an An-2 down on. With the clearings about one in four has, and half the trees are left (`tools/check-open.sh`).
+
+- `trees` and `rocks` say what share of them is left at a spot, `open` how open it is. A meadow has no rocks either: an aeroplane runs into them. Some have copses.
+- Between the woods the trees stand in groups. The mountains keep their woods and rocks.
+- Only the spots know (`scatter.rs`: `grows`), and what shows the same trees elsewhere: `farforest.rs`, the tint of the far map, the map on M, `townprops.rs`.
+  The zones do not, so the ground, the roads and the towns are as they were. `treecheck-rustc island` compares the chunks with the stand-ins.
+- The endless world has none of this and is as it was.
+
 ## The generator (`world/worldlib/src/eztree.rs`)
 
 Pure: no Vulkan, no clock, the same result on every run and with both compilers.

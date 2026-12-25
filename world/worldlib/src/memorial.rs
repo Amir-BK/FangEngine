@@ -1,4 +1,4 @@
-// The sword memorial. Sculpt in 30 cm units, facing south. The figure is
+// The sword memorial. Sculpt in 30 cm units, facing +y (south), or down its park where it has one (statuepark.rs). The figure is
 // drawn once by the plinth's chunk. Neighbours also need its flight obstacles.
 use fang::batch::{Batch, MAT_CONCRETE, MAT_PLAIN};
 use fang::color::Color;
@@ -13,10 +13,20 @@ struct Figure {
     x: f64,
     y: f64,
     z: f64,
+    face: (f64, f64), // the unit vector its own +y looks along
+}
+
+// The cast's own (x, y) turned so that +y looks along `face`: a rotation, so nothing is mirrored; (0, 1) leaves every number as it is.
+fn turned(face: (f64, f64), x: f64, y: f64) -> (f64, f64) {
+    if face.0 == 0.0 && face.1 == 1.0 {
+        return (x, y);
+    }
+    (x * face.1 + y * face.0, y * face.1 - x * face.0)
 }
 
 impl Figure {
     fn at(&self, x: f64, y: f64, h: f64) -> Vec3 {
+        let (x, y) = turned(self.face, x, y);
         pt(self.x+x*10.0, self.z+h*10.0, self.y+y*10.0)
     }
 
@@ -54,8 +64,9 @@ impl Figure {
         let fold = pal.hex(0xb7b2a4);
         let shade = pal.hex(0x979383);
         let p = |x,y,h| self.at(x,y,h);
-        let frame = Local { origin: p(0.0,0.0,0.0), front: Vec3::new(0.0,0.0,1.0),
-            side: Vec3::new(1.0,0.0,0.0), up: Vec3::new(0.0,1.0,0.0) };
+        let (fx, fy) = (self.face.0 as f32, self.face.1 as f32);
+        let frame = Local { origin: p(0.0,0.0,0.0), front: Vec3::new(fx,0.0,fy),
+            side: Vec3::new(fy,0.0,-fx), up: Vec3::new(0.0,1.0,0.0) };
         // A stride, the front knee just breaking through the folds.
         for (x,y) in [(-21.0,-11.0),(22.0,12.0)] {
             frame.oval(b, p(x,y+4.0,3.0), 146.0, 48.0, 61.0, stone);
@@ -164,7 +175,7 @@ impl Figure {
     }
 }
 
-pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, ox: f64, oy: f64) {
+pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, ox: f64, oy: f64, face: (f64, f64)) {
     let x = s.x - ox;
     let y = s.y - oy;
     // The arms and sword are only solid at altitude. Walkers can approach
@@ -174,6 +185,7 @@ pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, 
         (500.0,65.0,160.0,1360.0,1560.0), (746.0,125.0,136.0,1450.0,1630.0),
         (-40.0,30.0,124.0,1540.0,1890.0), (-355.0,34.0,120.0,1500.0,1810.0),
         (-462.0,90.0,85.0,1800.0,2210.0), (-517.0,100.0,65.0,2210.0,3000.0)] {
+        let (a, f) = turned(face, a, f);
         if (x+a-500.0).abs().max((y+f-500.0).abs()) < r+720.0 {
             obs.push(Obstacle::circle(KIND_POLE, s.x+a, s.y+f, r, s.z+lo, s.z+hi));
         }
@@ -197,7 +209,7 @@ pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, 
         (449.0,57.0,149.0,0x78483e), (462.0,149.0,160.0,0x483f3c), (455.0,160.0,170.0,0x938b7e)] {
         prism(b,x,y,s.z+lo,r,hi-lo,32,true,pal.hex(c));
     }
-    let figure = Figure { x: x, y: y, z: s.z+170.0 };
+    let figure = Figure { x: x, y: y, z: s.z+170.0, face: face };
     figure.sculpt(b,pal);
     b.mat = MAT_PLAIN;
 }

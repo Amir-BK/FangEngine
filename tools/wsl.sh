@@ -15,4 +15,6 @@ envs=()
 while [ $# -gt 0 ] && [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
 s=$1; shift
 export MSYS_NO_PATHCONV=1
+# what loads the machine waits while a timed comparison runs (tools/quiet-timing.sh)
+case "$s" in tools/build-*|tools/prove*|tools/check-*) wsl -d rattle -u root -- bash "$W/tools/quiet-gate.sh" < /dev/null || true ;; esac
 exec wsl -d rattle -u root -- env RUSTUP_TOOLCHAIN=nightly-2026-08-15 "${envs[@]}" bash -l "$W/$s" "$@"
