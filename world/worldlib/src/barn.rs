@@ -271,7 +271,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     if near {
         b.mat = MAT_PLAIN;
         for q in [[-34.0, -30.0, 14.0, 74.0], [30.0, 34.0, 14.0, 74.0], [-30.0, 30.0, 70.0, 74.0], [-30.0, 30.0, 10.0, 14.0], [-2.0, 2.0, 14.0, 70.0]] {
-            fr.cuboid(b, a + q[0], a + q[1], f - 0.5, f + 2.4, top + q[2], top + q[3], pal.marker);
+            fr.cuboid(b, a + q[0], a + q[1], f - 0.2, f + 2.4, top + q[2], top + q[3], pal.marker); // (its back is inside the door)
         }
     }
     b.mat = MAT_PLAIN;

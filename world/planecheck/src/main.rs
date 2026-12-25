@@ -2,15 +2,17 @@
 // with where the eye is (they flicker, or one spot of a road shows another surface from every side).
 //   furniture  every size of every kind furnish.rs has, shut, hollow and with its fronts drawn: no such pair within GAP_PIECE
 //   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
-//              houses with their rooms. No such pair within GAP_ROAD, however the roads meet, but for sides that
-//              cross (BAND)
+//              houses with their rooms, and all that stands there from outside (as below). No such pair within GAP_ROAD, however the roads
+//              meet, but for sides that cross (BAND)
+//   town-N     the same for the Nth town of the island, for a look at more kinds of things than those few have; not in the default run
 //   lift       the dead cable car's stations, towers and cabins from outside: everything there but the ground and what grows. Where one of the two lies
 //              inside another body nobody sees it, and it does not count
 //   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge, their houses first shut and then opened, with
 //              their rooms
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
-// names (furniture, lattice, ...) check only those parts.
+// names (furniture, lattice, ...) check only those parts. `worked`: the houses as survival has them, with doors that are shut and furniture
+// that is hollow; without it the doors stand open for good.
 use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
 use worldgen::civic::LODGE;
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
@@ -382,8 +384,26 @@ fn open_houses(w: &mut World, cx: i32, cy: i32) {
     }
 }
 
-fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool) -> usize {
+// Everything that is neither the ground, a road nor grown.
+fn made(m: u8) -> bool {
+    !(m == MAT_GROUND || m == MAT_FOLIAGE || m == MAT_LEAF || m == MAT_GRASS || m == MAT_WATER || m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT)
+}
+
+// The pairs of a chunk that somebody can see.
+fn seen(b: &Batch) -> Vec<Clash> {
+    let mut found = clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &made);
+    found.retain(|f| !(buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q))));
+    found
+}
+
+fn tell(b: &Batch, f: &Clash, what: &str, cx: i32, cy: i32) {
+    let (p, q, n) = (b.colors[f.a], b.colors[f.b], b.normals[f.a]);
+    println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", what, f.area, cx as f64 * 1000.0 + f.at[0], cy as f64 * 1000.0 + f.at[2], f.at[1], n.x, n.y, n.z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+}
+
+fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool, worked: bool) -> usize {
     let mut w = World::with_max(SEEDS[0], reach + 3);
+    w.doors.worked = worked;
     if island {
         w.set_relief(true);
         w.set_island(worldgen::island::DEFAULT_RADIUS);
@@ -439,6 +459,26 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
         bad += if ok { 0 } else { 1 };
         println!("{} {}.{} no two different faces in one plane, of {}", if ok { "PASS" } else { "FAIL" }, what, if part == 0 { "roads" } else { "rooms" }, faces);
     }
+    // what stands there, from outside: the houses in the middle opened, those at the edge shut
+    let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
+    for dy in -reach..reach + 1 {
+        for dx in -reach..reach + 1 {
+            let c = match w.get(cx + dx, cy + dy) {
+                Some(i) => &w.slots[i],
+                None => continue,
+            };
+            faces += c.land.mats.iter().filter(|m| made(**m)).count();
+            for f in seen(&c.land).iter() {
+                pairs += 1;
+                area += f.area;
+                if list_all || pairs <= 3 {
+                    tell(&c.land, f, what, c.cx, c.cy);
+                }
+            }
+        }
+    }
+    bad += if pairs == 0 { 0 } else { 1 };
+    println!("{} {}.outsides no two different faces in one plane, of {}: {} pairs, {:.0} square units", if pairs == 0 { "PASS" } else { "FAIL" }, what, faces, pairs, area);
     bad
 }
 
@@ -460,8 +500,9 @@ fn cells_of(at: &Spot, r: [f64; 4]) -> Vec<(i32, i32)> {
 }
 
 // The outsides of what an island has only once or twice: the cable car, or the other places.
-fn outsides(lift: bool, list_all: bool) -> usize {
+fn outsides(lift: bool, list_all: bool, worked: bool) -> usize {
     let mut w = World::with_max(SEEDS[0], 4);
+    w.doors.worked = worked;
     w.set_relief(true);
     w.set_island(worldgen::island::DEFAULT_RADIUS);
     w.set_roads(true);
@@ -503,9 +544,6 @@ fn outsides(lift: bool, list_all: bool) -> usize {
         }
     }
     let part = if lift { "lift" } else { "outsides" };
-    let grows = |m: u8| m == MAT_GROUND || m == MAT_FOLIAGE || m == MAT_LEAF || m == MAT_GRASS || m == MAT_WATER;
-    let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
-    let take = |m: u8| !grows(m) && !road(m);
     let mut bad = 0;
     // the houses as one sees them from afar, shut, and then as they are close by, with their rooms
     for open in [false, true] {
@@ -530,16 +568,12 @@ fn outsides(lift: bool, list_all: bool) -> usize {
                     None => continue,
                 };
                 let b = &c.land;
-                faces += b.mats.iter().filter(|m| take(**m)).count();
-                for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
-                    if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
-                        continue;
-                    }
+                faces += b.mats.iter().filter(|m| made(**m)).count();
+                for f in seen(b).iter() {
                     pairs += 1;
                     area += f.area;
                     if list_all || pairs <= 3 {
-                        let (p, q) = (b.colors[f.a], b.colors[f.b]);
-                        println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", if open { format!("{}, opened", what) } else { what.to_string() }, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+                        tell(b, f, &if open { format!("{}, opened", what) } else { what.to_string() }, qx, qy);
                     }
                 }
             }
@@ -570,7 +604,8 @@ const SITES: [(&str, f64, f64, bool, bool, i32); 7] = [
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let list_all = args.iter().any(|a| a == "list");
-    let only: Vec<&String> = args.iter().filter(|a| *a != "list").collect();
+    let worked = args.iter().any(|a| a == "worked");
+    let only: Vec<&String> = args.iter().filter(|a| *a != "list" && *a != "worked").collect();
     let wanted = |n: &str| only.is_empty() || only.iter().any(|a| *a == n);
     let mut bad = 0;
     let mut done = 0;
@@ -579,17 +614,33 @@ fn main() {
         done += 1;
     }
     if wanted("lift") {
-        bad += outsides(true, list_all);
+        bad += outsides(true, list_all, worked);
         done += 1;
     }
     if wanted("outsides") {
-        bad += outsides(false, list_all);
+        bad += outsides(false, list_all, worked);
         done += 1;
     }
     for s in SITES.iter() {
         if wanted(s.0) {
-            bad += chunks(s.0, s.1, s.2, s.3, s.4, s.5, list_all);
+            bad += chunks(s.0, s.1, s.2, s.3, s.4, s.5, list_all, worked);
             done += 1;
+        }
+    }
+    for a in only.iter() {
+        if let Some(n) = a.strip_prefix("town-").and_then(|n| n.parse::<usize>().ok()) {
+            let mut w = World::with_max(SEEDS[0], 4);
+            w.set_relief(true);
+            w.set_island(worldgen::island::DEFAULT_RADIUS);
+            w.set_roads(true);
+            w.set_organic(true);
+            let towns = worldgen::isleroads::towns_of(&w.seed);
+            if let Some(t) = towns.get(n) {
+                bad += chunks(a, t.cx as f64 * worldgen::roads::OMT_F, t.cy as f64 * worldgen::roads::OMT_F, true, true, 4, list_all, worked);
+                done += 1;
+            } else {
+                println!("{}: there are {} towns", a, towns.len());
+            }
         }
     }
     if done == 0 {

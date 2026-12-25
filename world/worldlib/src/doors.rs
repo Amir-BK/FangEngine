@@ -249,7 +249,7 @@ fn draw_door(b: &mut Batch, fr: &Frame, h: &HouseWalk, n: usize, full: f64, pal:
     leaf.cuboid(b, (0.0, len), (-half, half), z, mats, wood);
     // a knob on each side, near the free end
     let knob = [MAT_PLAIN | faces[0], MAT_PLAIN | faces[1], MAT_PLAIN | into];
-    leaf.cuboid(b, (len - 7.5, len - 4.5), (-half - 2.5, half + 2.5), (z.0 + 32.0, z.0 + 35.0), knob, brass);
+    leaf.cuboid(b, (len - 7.5, len - 4.5), (-half - 2.3, half + 2.3), (z.0 + 32.0, z.0 + 35.0), knob, brass);
     // three boards across it, on both sides; the last to go is the lowest
     let bars = ((d.hp - full) / survival::door::BARS * 3.0).ceil().max(0.0) as usize;
     for k in 0..bars.min(3) {

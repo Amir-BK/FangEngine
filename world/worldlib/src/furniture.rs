@@ -521,7 +521,8 @@ fn plant(k: &Kit, b: &mut Batch, c: &Paints, tint: u32) {
     for n in 0..9u32 {
         let a = n as f32 * TWO_PI / 9.0 + (mix(tint, n) % 100) as f32 * 0.006;
         let (cu, cv) = (cos(a) as f64, sin(a) as f64);
-        let up = k.h * (0.45 + (mix(tint, n + 20) % 40) as f64 * 0.01);
+        // (the light ones higher than the dark ones beside them, or two could lie in one plane)
+        let up = k.h * (0.45 + 0.24 * (n % 2) as f64 + (mix(tint, n + 20) % 17) as f64 * 0.01);
         let root = k.p(0.0, 0.0, k.h * 0.34);
         let tip = k.p(cu * r, cv * r, up);
         let left = k.p(cu * r * 0.45 - cv * r * 0.28, cv * r * 0.45 + cu * r * 0.28, up * 0.86);
