@@ -1,8 +1,8 @@
 // ride - one step of a vehicle as the multiplayer server and its clients can both take it (docs/design/vehicles.md, V3), as walker.rs
 // is for a figure on foot: always walker::STEP long, from what the driver presses (walker's Press, read another way, below), from the
-// vehicle's state as bits (CarRide, BoatRide, AirRide; DiveRide is somebody who has jumped out) and from the world, and from nothing else: no frame time, camera, clock or dice.
-// The rules are those of the game for one, called and not copied: cardrive::drive_style, boats::step_on, flightlib's Player and Plane
-// and flight.rs's sweep. World::settle has to have been asked for walker::NEAR chunks round `chunk()` before each step.
+// vehicle's state as bits (CarRide, BoatRide, AirRide, BikeRide; DiveRide is somebody who has jumped out) and from the world, and from nothing else: no frame time, camera, clock or dice.
+// The rules are those of the game for one, called and not copied: cardrive::drive_style, boats::step_on, bikes::ride_step, flightlib's
+// Player and Plane and flight.rs's sweep. World::settle has to have been asked for walker::NEAR chunks round `chunk()` before each step.
 //
 // Not in a step, because the game for one does these outside those rules: a car knocking down fences and posts and being freed after
 // a while of pushing (Cars::go_through and work_free, which change the world and keep a timer), a car or an aircraft running into a
@@ -15,6 +15,7 @@
 //   yaw, pitch     aircraft: where the mouse's stick is, roll (right positive) and pitch (pull positive), each an i16 of -32767 to 32767
 //                  (`turn_of_stick`). The client keeps the stick (flightlib's VirtualStick: mouse motion, sensitivity, the creeping
 //                  back to the middle, freelook), so none of that is in the state. Car and boat: not read.
+// On a bicycle: ahead, aside as keys; held: walker's SPRINT pedals hard; yaw, pitch not read.
 // And for a dive: ahead, aside as keys; yaw, pitch where one looks, as on foot; held: OPEN, which may stay down (a lost press costs nothing).
 
 use flightlib::helicopter::{HeliControls, HeliState};
@@ -24,6 +25,7 @@ use worldgen::airfield::Airfield;
 
 use fang::math::{clamp, Quat, Vec3, PI};
 
+use crate::bikes::{self, BikeState};
 use crate::boats::{self, BoatState};
 use crate::cardrive::{self, CarState};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
@@ -273,6 +275,79 @@ pub fn sail(world: &World, body: &mut Boat, ride: &mut BoatRide, press: &Press, 
         return false;
     }
     *ride = next;
+    true
+}
+
+// ---------------------------------------------------------------- the bicycle
+
+// All of a BikeState. Nothing but the picture reads the lean, the cranks and the wheels.
+#[derive(Clone, Copy, PartialEq)]
+pub struct BikeRide {
+    pub at: [u64; 3],
+    pub vz: u64,
+    pub angle: u64,
+    pub speed: u64,
+    pub steer: u64,
+    pub lean: u64,
+    pub crank: u64,
+    pub spin: u64,
+    pub pedals: bool,
+    pub hard: bool,
+}
+
+impl BikeRide {
+    pub fn of(s: &BikeState) -> BikeRide {
+        BikeRide {
+            at: [s.x.to_bits(), s.y.to_bits(), s.z.to_bits()],
+            vz: s.vz.to_bits(),
+            angle: s.angle.to_bits(),
+            speed: s.speed.to_bits(),
+            steer: s.steer.to_bits(),
+            lean: s.lean.to_bits(),
+            crank: s.crank.to_bits(),
+            spin: s.spin.to_bits(),
+            pedals: s.pedals,
+            hard: s.hard,
+        }
+    }
+
+    pub fn state(&self) -> BikeState {
+        let f = f64::from_bits;
+        BikeState { x: f(self.at[0]), y: f(self.at[1]), z: f(self.at[2]), vz: f(self.vz), angle: f(self.angle), speed: f(self.speed), steer: f(self.steer), lean: f(self.lean), crank: f(self.crank), spin: f(self.spin), pedals: self.pedals, hard: self.hard }
+    }
+
+    pub fn chunk(&self) -> [i32; 2] {
+        chunk_of(f64::from_bits(self.at[0]), f64::from_bits(self.at[1]))
+    }
+
+    pub fn sound(&self) -> bool {
+        let mut ok = true;
+        for k in 0..3 {
+            ok = ok && f64::from_bits(self.at[k]).abs() < FAR;
+        }
+        for v in [self.vz, self.angle, self.speed, self.steer, self.lean, self.crank, self.spin] {
+            ok = ok && f64::from_bits(v).is_finite();
+        }
+        ok
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        for v in [self.at[0], self.at[1], self.at[2], self.vz, self.angle, self.speed, self.steer, self.lean, self.crank, self.spin] {
+            put64(out, v);
+        }
+        out.push(self.pedals as u8 | (self.hard as u8) << 1);
+    }
+}
+
+// One step of a bicycle. `off`: the speed at which the rider came off it with this step.
+pub fn pedal(world: &World, ride: &mut BikeRide, press: &Press, near: &mut Vec<Obstacle>, off: &mut Option<f64>) -> bool {
+    let (s, fell) = bikes::ride_step(&ride.state(), press, world, None, near);
+    let next = BikeRide::of(&s);
+    if !next.sound() {
+        return false;
+    }
+    *ride = next;
+    *off = fell;
     true
 }
 

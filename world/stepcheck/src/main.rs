@@ -448,6 +448,7 @@ fn main() {
     check.line(!walker::walk(&t.many, &mut t.server, &mut bad, &press, &mut t.near) && bad == kept, "a step from no number is not taken");
     let ridden = rides::run(&mut check, &mut t.many, &mut t.ring, land);
     rides::dives(&mut check, &mut t.many, &mut t.ring, land);
+    rides::bicycles(&mut check, &mut t.many, &mut t.ring, land);
     if times {
         rides::times(&ridden, SEEDS[walker::SEED], VIEW);
         eprintln!("a step: {:.1} us over {} steps", t.micros as f64 / 10.0 / (t.steps as f64), t.steps);

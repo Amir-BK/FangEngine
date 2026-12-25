@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks the step on foot that the multiplayer server and its clients share (worldlib's walker.rs): world/stepcheck walks figures through streets,
-# houses, surf and sea in both kinds of world, rides cars, boats, the An-2 and the helicopter there (ride.rs), and four builds of it have to print the same text to the last bit of every step: the Rattle
+# houses, surf and sea in both kinds of world, rides cars, boats, bicycles, the An-2 and the helicopter there (ride.rs), and four builds of it have to print the same text to the last bit of every step: the Rattle
 # compiler -O3 (the server's side), rustc for Linux, for Windows and for the browser (wasm, run by node). Two minutes, builds included.
 #   bash tools/check-step.sh              build and check
 #   bash tools/check-step.sh --no-build   check the programs already in build/step/

@@ -185,6 +185,8 @@ The chunk builds are counts along straight lines from the middle of the island; 
 
 **Somebody who has jumped out** steps to the same bits too (`ride::dive`, 45100 steps in 53 dives, 0 apart, 86 bytes): pressed by dice, the parachute pulled or left to the device, down onto the ground, roofs and water, and eight without it. A `Press` is read as on foot, and `OPEN` may stay down, so that a lost one costs nothing.
 
+**A bicycle** too (`ride::pedal`, 43200 steps in 24 rides, 0 apart, 81 bytes): over roads, grass and sand, into walls and fences, into the sea, and set down from a height. A `Press` is read as on foot, `SPRINT` pedals hard. Both kinds of world name the same standing bicycles (`bikes::bikes_in`, 102 in 450 chunks).
+
 **Building for a vehicle at top speed** is cheap: 0.02 s of work for a second of car, 0.03 s for a second of aircraft (Rattle -O3, a world with a view of 4 chunks). So an aircraft costs a server about 3 % of a core.
 
 **A `Press` in a vehicle** keeps its shape. `ahead` and `aside` are throttle and steering (car, boat) or the arrow keys (aircraft); `held` has the rudder, lever up and down, brake, flaps and assist, and the wheel's notches in its high byte; `yaw` and `pitch` are **where the mouse's stick

@@ -2,7 +2,7 @@
 // figures. Each scripted ride is pressed by its own dice and by a driver that looks at the third vehicle, the one that is never put
 // into bits and back. After every step the server's world and a client's have to agree to the last bit, and so does that third one.
 // A hash of the state is printed for every second of ride, so that a difference between two builds says where it starts.
-// `dives` does the same for somebody who has jumped out (skydive.rs).
+// `dives` does the same for somebody who has jumped out (skydive.rs), `bicycles` for a bicycle, and asks both worlds which ones stand there.
 
 use std::time::Instant;
 
@@ -11,6 +11,7 @@ use flightlib::helicopter::HeliState;
 use flightlib::model::{Crash, Plane};
 use worldgen::airfield::Airfield;
 use worldgen::isleroads::towns_of;
+use worldlib::bikes::{self, BikeState, Placed};
 use worldlib::boatmodel::{FERRY, MOTOR, ROW};
 use worldlib::boats::{self, BoatState};
 use worldlib::cardrive::{self, CarState};
@@ -18,7 +19,7 @@ use worldlib::carmodel::{roof_top, ALL_STYLES, SPORTS, SUV, TRUCK};
 use worldlib::fingerprint::Mix;
 use worldlib::flight::{self, GU};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_FENCE};
-use worldlib::ride::{self, Aircraft, AirRide, Boat, BoatRide, Car, CarRide, DiveRide};
+use worldlib::ride::{self, Aircraft, AirRide, BikeRide, Boat, BoatRide, Car, CarRide, DiveRide};
 use worldlib::skydive::{self, Dive};
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
@@ -1053,6 +1054,116 @@ pub fn dives(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, 
     check.line(unsound == 0 && aloft == 0, "dives: every step ends in a sound state, and every dive on something");
     check.line(on[0] >= 5 && on[1] >= 6 && on[2] >= 5 && bare >= 8 && auto_opened >= 10 && flared >= 10, &format!("they came down on the ground ({}), on roofs ({}) and on water ({}), {} of them without a canopy; the device opened for {}, and there were {} flares", on[0], on[1], on[2], bare, auto_opened, flared));
     println!("      a dive's state {} bytes", size);
+}
+
+// Rides on bicycles, from where the seed stands them in towns and from the landing down to the sea, pressed by dice, mostly ahead: roads, grass,
+// sand, kerbs, walls and fences. Who has come off rides on from there.
+pub fn bicycles(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f64)) {
+    let mut dice = Dice { s: 20261228 };
+    let towns = towns_of(&many.seed);
+    let (mut steps, mut apart, mut bent, mut unsound) = (0u32, 0u32, 0u32, 0u32);
+    let (mut asked, mut stood, mut other) = (0u32, 0u32, 0u32);
+    let (mut thrown, mut stopped, mut fell, mut chunks, mut wet, mut fast) = (0u32, 0u32, 0u32, 0u32, 0u32, 0.0f64);
+    let mut size = 0;
+    let (mut near, mut near2): (Vec<Obstacle>, Vec<Obstacle>) = (Vec::new(), Vec::new());
+    let (mut here, mut there): (Vec<Placed>, Vec<Placed>) = (Vec::new(), Vec::new());
+    for n in 0..24u32 {
+        let seaward = n % 4 == 3;
+        let mut start = None;
+        if !seaward {
+            // the first that stands round a town's middle: both worlds have to name the same ones
+            let q = &towns[(n as usize * 7) % towns.len()];
+            let mid = [((q.cx as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32, ((q.cy as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32];
+            for k in 0..25 {
+                let c = [mid[0] + k % 5 - 2, mid[1] + k / 5 - 2];
+                settle(many, ring, c, &None);
+                let (one, two) = (bikes::bikes_in(many, c[0], c[1], &mut here), bikes::bikes_in(ring, c[0], c[1], &mut there));
+                asked += 1;
+                stood += here.len() as u32;
+                let same = one && two && here.len() == there.len() && here.iter().zip(there.iter()).all(|(a, b)| a.x == b.x && a.y == b.y && a.angle == b.angle && a.n == b.n && a.kind == b.kind && a.paint == b.paint);
+                other += !same as u32;
+                if start.is_none() && here.len() > 0 {
+                    start = Some((here[0].x, here[0].y, here[0].angle));
+                }
+            }
+        }
+        let up = worldgen::island::inland(&many.seed, land.0, land.1);
+        let to_sea = atan2(-up.1 as f32, -up.0 as f32) as f64;
+        // (from a little above the water's edge)
+        let (mut sx, mut sy) = (land.0 + (dice.below(400) as f64) - 200.0, land.1 + (dice.below(400) as f64) - 200.0);
+        let mut far = 0;
+        while far < 2000 && worldgen::island::sea_depth(&many.seed, sx, sy) < -500.0 {
+            sx -= up.0 * 50.0;
+            sy -= up.1 * 50.0;
+            far += 1;
+        }
+        let (x, y, angle) = start.unwrap_or((sx, sy, to_sea));
+        settle(many, ring, [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32], &None);
+        let mut straight = BikeState::at(ring, x, y, angle);
+        // two begin in the air: one comes down softly, one so hard that the rider comes off
+        let high = if n == 4 { 30.0 } else if n == 5 { 90.0 } else { 0.0 };
+        straight.z += high;
+        let mut first = BikeState::at(many, x, y, angle);
+        first.z += high;
+        let mut a = BikeRide::of(&first);
+        let mut b = a;
+        let mut held = press(255, 128, 0, 0.0, 0.0);
+        let mut left = 45;
+        let mut hash = Mix::new();
+        for t in 1..60 * STEPS + 1 {
+            let c = a.chunk();
+            settle(many, ring, c, &None);
+            if left == 0 {
+                left = 10 + dice.below(60);
+                held.ahead = [255, 255, 255, 255, 128, 0][dice.below(6) as usize];
+                held.aside = if seaward && t < 20 * STEPS { 128 } else { [128, 128, 128, 255, 0][dice.below(5) as usize] };
+                held.held = if dice.below(2) == 0 { walker::SPRINT } else { 0 };
+            }
+            left -= 1;
+            let was = a.state().speed;
+            let (mut e1, mut e2) = (None, None);
+            unsound += !ride::pedal(many, &mut a, &held, &mut near, &mut e1) as u32;
+            unsound += !ride::pedal(ring, &mut b, &held, &mut near2, &mut e2) as u32;
+            let (next, e3) = bikes::ride_step(&straight, &held, ring, None, &mut near2);
+            straight = next;
+            steps += 1;
+            if a != b || e1 != e2 {
+                apart += 1;
+                b = a;
+            }
+            bent += (BikeRide::of(&straight) != a || e3 != e1) as u32;
+            let s = a.state();
+            thrown += e1.is_some() as u32;
+            stopped += (e1.is_none() && was > 1.0 && s.speed == 0.0 && held.ahead == 255) as u32;
+            fell += (s.vz < 0.0) as u32;
+            chunks += (a.chunk() != c) as u32;
+            wet += (many.water_over(s.x, s.y) > 0.0) as u32;
+            fast = fast.max(s.speed);
+            if (e1.is_some() || s.speed == 0.0) && left > 20 {
+                // back from it a little, turning
+                held = press(0, if dice.below(2) == 0 { 0 } else { 255 }, 0, 0.0, 0.0);
+                left = 20;
+            }
+            let mut bytes: Vec<u8> = Vec::new();
+            a.put(&mut bytes);
+            size = bytes.len();
+            for k in 0..bytes.len() {
+                hash.word(bytes[k] as u64);
+            }
+            if t % (10 * STEPS) == 0 {
+                println!("      bicycle {} {:3} s {:016x}", n, t / STEPS, hash.get());
+            }
+        }
+    }
+    check.line(steps > 0 && apart == 0, &format!("bicycles: the server's world and a client's agree on every step ({} of {} apart)", apart, steps));
+    check.line(bent == 0, &format!("bicycles: put into bits and back it goes as one that never was ({} apart)", bent));
+    check.line(unsound == 0, "bicycles: every step ends in a sound state");
+    check.line(stood >= 10 && other == 0, &format!("bicycles: both worlds name the same ones that stand there ({} in {} chunks, {} chunks apart)", stood, asked, other));
+    check.line(
+        thrown >= 5 && stopped >= 10 && chunks >= 50 && fell > 0 && wet > 0 && fast > 7.0 * bikes::U, // (pedalled hard on a road: grass gives 6.7)
+        &format!("they came off {} times, were stopped {} times, went over {} chunk borders, fell for {} steps, stood in water for {}, and did {:.1} m/s at the most", thrown, stopped, chunks, fell, wet, fast / bikes::U),
+    );
+    println!("      a bicycle's state {} bytes", size);
 }
 
 // For `stepcheck times`: what a step costs and how many chunks it asks for, and how many a server with a view of VIEW chunks would
