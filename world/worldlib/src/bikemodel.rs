@@ -179,7 +179,7 @@ impl Make {
             // (tyre and rim as one band, in a colour between them: what the near wheel averages to)
             let worn = Color::rgb(46, 46, 50);
             for side in [-1.0, 1.0] {
-                self.ring(bone, cx, cy, 0.018 * side, 0.27, WHEEL_R, 8, worn, side);
+                self.ring(bone, cx, cy, 0.018 * side, 0.283, WHEEL_R, 12, worn, side);
             }
             // three thin crossed strips for the spokes, so that a wheel far off is not a bare ring
             for k in 0..3 {

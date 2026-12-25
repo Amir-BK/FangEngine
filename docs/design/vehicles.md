@@ -118,7 +118,8 @@ Bicycles stand, are ridden and are seen; the finer looks and every sound (the be
 - **"A station"** is the police station; the ferry's landing is the terminal.
 - **Where they stand:** a bicycle's end may reach a quarter of its length past a house's corner; in the checked worlds a town's share is 0.12 (grid) and 0.16 (organic), a village's 0.27.
 - **One list for the game and a server:** `bikes::bikes_in` takes a world whose chunk and the eight round it are built, and leaves out what
-  something built there stands in; the keeper uses it, and a server must. `standing_bikes` under it is a pure function of the seed and the chunk.
+  something built there stands in; the keeper uses it, and a server must. A server has every chunk with its detail, a game may ask while the
+  next chunk has none yet (a trunk there may reach over the edge): online the server's list counts. `standing_bikes` under it is a pure function of the seed and the chunk.
 - **Cost:** most chunks have no bicycle, so `standing_bikes` first asks every lot there may be (`terrain::lots_round`) and only then makes a
   context, without the ground's nodes (`Ctx::plan`).
 - **Houses** stay solid to a rider, open door or not.
