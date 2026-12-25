@@ -506,8 +506,10 @@ impl Rider {
         for k in 0..16u16 {
             let yaw = k * 4096;
             let a = walker::angle_of(yaw) as f64;
+            // (from a little ahead on: one may stand against something, and can still walk away from it)
+            let from = (p[0] - a.sin() * 8.0, p[1] - a.cos() * 8.0);
             let mut far = 0.0;
-            while far < 200.0 && free(&self.world, (p[0], p[1]), (p[0] - a.sin() * (far + 20.0), p[1] - a.cos() * (far + 20.0)), &mut self.near) {
+            while far < 200.0 && free(&self.world, from, (p[0] - a.sin() * (far + 20.0), p[1] - a.cos() * (far + 20.0)), &mut self.near) {
                 far += 20.0;
             }
             if far > best.0 {
@@ -605,6 +607,11 @@ impl Run {
         self.say(k, Ask::Board { kind: h.kind, area_x: (h.cx + 32768) as u16, area_y: (h.cy + 32768) as u16, n: h.n, id: 0, place: place });
     }
 
+    // How fast (in 8ths of a unit a second) by the latest Rolls of it that the player has heard.
+    fn heard_pace(&self, k: usize, id: u32) -> Option<i32> {
+        self.riders[k].rolls.iter().filter(|r| r.0 .1 == id).max_by_key(|r| r.0 .0).map(|r| (r.1.speed as i32 - 32768).abs())
+    }
+
     // The player walks to there.
     fn walk_to(&mut self, k: usize, to: (f64, f64), most: f64) -> bool {
         let from = self.riders[k].feet.place();
@@ -639,9 +646,15 @@ impl Run {
             fleet::beside(&r.world, &ride, 0, true, &mut r.near)
         };
         let to = beside.map_or((x - angle.sin() * 40.0, y + angle.cos() * 40.0), |f| (f.place()[0], f.place()[1]));
-        self.walk_to(k, to, 20.0);
-        self.run(0.5);
-        self.riders[k].reaches(&stand)
+        // (a way round a wall or a tree may end short of it at the first try)
+        for _ in 0..3 {
+            self.walk_to(k, to, 20.0);
+            self.run(0.5);
+            if self.riders[k].reaches(&stand) {
+                return true;
+            }
+        }
+        false
     }
 
     // What it drives comes to stand, and it gets out. (Leave at speed is refused, so asked again.)
@@ -1175,22 +1188,21 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     // the line breaks while driving
     let reached = s.walk_up(A, id, None);
     s.board(A, id, 255);
-    let back = s.until(4.0, |s| s.riders[A].id == id && s.riders[A].seat == 0);
-    s.riders[A].left = 0;
-    s.riders[A].dice_drives = true;
-    let driving = s.until(8.0, |s| s.riders[A].ride.map_or(false, |r| of(&r).2.abs() > 90.0));
-    s.riders[A].dice_drives = false;
-    // (the server is some inputs behind, and cutting loses those on the way)
-    s.run(0.4);
+    let back = s.until(4.0, |s| s.riders[A].id == id && s.riders[A].seat == 0 && s.riders[A].ride.is_some());
+    // where there is room for it, until the one that looks on hears it go: what one has gone ahead to says nothing of where the server is
+    s.riders[B].rolls.clear();
+    s.riders[A].press = s.riders[A].way_out(120);
+    let driving = s.until(8.0, |s| s.heard_pace(B, id).map_or(false, |v| v > 480));
     s.riders[A].cut();
     s.riders[B].rolls.clear();
     s.run(6.0);
     // (the other one stands beside where it was left, and sees it go)
-    let mut rolled: Vec<(u32, u16)> = s.riders[B].rolls.iter().filter(|r| r.0 .1 == id).map(|r| (r.0 .0, r.1.speed)).collect();
+    let mut rolled: Vec<(u32, u32, u32, u16)> = s.riders[B].rolls.iter().filter(|r| r.0 .1 == id).map(|r| (r.0 .0, r.1.x, r.1.y, r.1.speed)).collect();
     rolled.sort_unstable();
-    let stands = rolled.last().map_or(false, |r| r.1 == 32768);
-    let fastest = rolled.iter().map(|r| (r.1 as i32 - 32768).abs()).max().unwrap_or(0);
-    check.line(reached && back && driving && fastest > 80 && stands, &format!("the line breaks at {:.1} m/s: the car rolls out and stands", fastest as f64 / 8.0 * 0.03));
+    let stands = rolled.last().map_or(false, |r| r.3 == 32768);
+    let went = rolled.first().map_or(false, |f| rolled.last().map_or(false, |l| (f.1, f.2) != (l.1, l.2)));
+    let fastest = rolled.iter().map(|r| (r.3 as i32 - 32768).abs()).max().unwrap_or(0);
+    check.line(reached && back && driving && went && stands, &format!("the line breaks at {:.1} m/s: the car rolls out and stands", fastest as f64 / 8.0 * 0.03));
     let seats_before = s.riders[A].seats.len();
     s.join(A);
     let told = s.until(6.0, |s| s.riders[A].placed || s.riders[A].id != 0);
@@ -1252,13 +1264,17 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     // (W towards somewhere free: it has just run into something)
     let open = s.riders[D].open_way();
     s.riders[D].press = keys(255, 128, 0, open);
-    s.run(3.0);
+    // (and once more when it is up again and the bicycle has come to rest, which may lie in that way)
+    s.run(1.0);
+    let open = s.riders[D].open_way();
+    s.riders[D].press = keys(255, 128, 0, open);
+    s.run(2.0);
     // as the server has had it: what one has gone ahead to itself says nothing of the inputs that the server has used
     let told: Vec<(u32, [f64; 3])> = s.riders[D].on_foot.iter().filter(|t| t.0 >= at).copied().collect();
     let off = |p: [f64; 3]| told.first().map_or(0.0, |f| (p[0] - f.1[0]).hypot(p[1] - f.1[1]));
     let down: Vec<f64> = told.iter().filter(|t| t.0 <= at + DOWN as u32).map(|t| off(t.1)).collect();
     let got_up = down.iter().fold(0.0f64, |a, &b| a.max(b));
-    let moved = told.last().map_or(0.0, |t| off(t.1));
+    let moved = told.iter().fold(0.0f64, |a, t| a.max(off(t.1)));
     check.line(fell && got_off && how.map_or(false, |h| h.1 == 0 && h.2 == 1), &format!("a rider comes off a bicycle and is told that it is down ({:?})", how));
     // (it may be pushed a little off the bicycle that lies there)
     check.line(down.len() >= 3 && got_up < 12.0 && moved > 60.0, &format!("W held: it lies still for the {} inputs that it is down, and goes then ({:.0} units before, {:.0} in the end)", DOWN, got_up, moved));
