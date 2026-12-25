@@ -1,15 +1,16 @@
-// survive_notes - what people left behind: now and then a cupboard or drawer in a house has a note in it when it is opened, two lines that the screen shows
-// for a while. Some tell what happened here, some how to stay alive. No note comes twice before all have been found. Every other one
+// survive_notes - what people left behind: now and then a cupboard or drawer in a house has a note in it when it is first opened, two lines that the
+// screen shows for a while, with what it was in. Some tell what happened here, some how to stay alive. No note comes twice before all have been found. Every other one
 // is the next part of one story, which goes on from life to life; with its sixth part one finds what it speaks of.
 
 use survival::bag::Stack;
 use survival::item;
 
+use crate::shelves::piece_word;
 use crate::survive::Survival;
 use crate::world::World;
 
 const SHOWN: f64 = 6.0; // seconds
-const EVERY: u32 = 3; // every third drawer has none
+const EVERY: u32 = 4; // one drawer in so many has one, the second first
 const STORY: u32 = 100; // the notes from this number on are the story
 const GIVES: u32 = 6; // the part with which one finds the gun
 // the one in the transmitter hall beside the radio tower, the first drawer opened there; it is none of the others
@@ -80,11 +81,11 @@ impl Survival {
             return;
         }
         self.drawers += 1;
-        if self.drawers % EVERY == 0 {
+        if self.drawers % EVERY != 2 {
             return;
         }
         self.note_left = SHOWN;
-        let told = self.drawers - self.drawers / EVERY; // this is so many-th note of this life
+        let told = self.drawers / EVERY + 1; // this is so many-th note of this life
         if told % 2 == 1 && (self.story as usize) < MISHA.len() {
             self.story += 1;
             self.note = STORY + self.story;
@@ -101,6 +102,11 @@ impl Survival {
         let n = NOTES.len() as u32;
         let k = told / 2;
         self.note = 1 + (self.seed.wrapping_mul(2654435761) % n + k * 5) % n;
+    }
+
+    // Where the note was, for the line over it.
+    pub fn note_place(&self) -> String {
+        format!("a note in the {}", piece_word(self.drawer_kind))
     }
 
     pub fn note_text(&self) -> (&'static str, &'static str) {

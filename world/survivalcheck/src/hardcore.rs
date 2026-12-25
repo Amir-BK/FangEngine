@@ -143,6 +143,19 @@ pub fn run(c: &mut Check) {
         c.line(false, "one that hears something goes to look (nobody was there)");
     }
 
+    // half a day without a drink: all of it in arcade, half in hardcore
+    let after = |m: Mode| -> (f64, f64) {
+        let mut n = survival::needs::Needs::new();
+        n.pace = m.appetite;
+        for _i in 0..9000 {
+            let _ = n.tick(0.1, survival::needs::Exertion { sprinting: false, moving: true });
+        }
+        (n.food, n.water)
+    };
+    let (quick, slow) = (after(ARCADE), after(HARDCORE));
+    println!("      after 15 minutes (12 hours of the clock) food and water: arcade {:.0} {:.0}, hardcore {:.0} {:.0}", quick.0, quick.1, slow.0, slow.1);
+    c.line(quick.1 < 0.1 && (slow.1 - 50.0).abs() < 0.1 && slow.0 > slow.1 && g.survival.as_ref().map_or(false, |s| s.needs.pace == HARDCORE.appetite), "in hardcore water lasts a day, in arcade half of one");
+
     c.line(bite(HARDCORE, 90.0, 5.0) == 20.0 && bite(ARCADE, 90.0, 5.0) < 20.0, "a bite in the first minute is a whole one");
     c.line(bite(HARDCORE, 30.0, 500.0) == 20.0 && bite(ARCADE, 30.0, 500.0) < 20.0, "and so is one when nearly dead");
 

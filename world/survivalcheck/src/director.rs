@@ -304,7 +304,7 @@ fn story(c: &mut Check) {
     let mut parts = 0;
     let mut gun_at = 0;
     let mut told = true;
-    for n in 0..30 {
+    for n in 0..80 {
         if n == 5 {
             survival_mut(&mut g).drawers = 0;
         }
@@ -321,7 +321,7 @@ fn story(c: &mut Check) {
             }
         }
     }
-    println!("      30 drawers: {} parts of the story, the gun with part {}", parts, gun_at);
+    println!("      80 drawers: {} parts of the story, the gun with part {}", parts, gun_at);
     c.line(told && parts == 8 && gun_at == 6, "the story is told in order, and its gun is there");
 }
 

@@ -487,7 +487,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   After the scene it darkens corners (ambient occlusion), lets the sun glow and tones the greens down (the menu
   switches each off). The screen shows a short key hint and, in the car and the plane,
   instrument dials (speed, revs and gear; airspeed, horizon, height, climb, heading, throttle, flaps; without them, in the menu, the
-  plain numbers); **Tab** brings back the full debug text.
+  plain numbers); **Tab** adds the numbers of the debug text at the top left, under whatever window is open.
 - **Time of day** (in the richer look; `FANG_TIME=HH:MM`, `FANG_DAY=MINUTES`, the `.` key; `world/worldvk/src/daylight.rs`,
   `fangvk/shaders/night.glsl`): `FANG_TIME` sets the hour, `.` steps it on by one (with Shift back; tap it, Shift also climbs while
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
@@ -612,8 +612,8 @@ Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-auto
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
 
 **The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
-things on the ground within reach), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
-**Mouse:** a click takes what lies near (on a garment with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
+things within reach: on the ground, on furniture, and in cupboards that stand open), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
+**Mouse:** a click takes what lies near (on a garment on the ground with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
 thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
 fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open

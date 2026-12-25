@@ -1,7 +1,8 @@
 // screen - the words on the screen with the richer look (FANG_VK_LOOK=1). The picture is left clean: the speed (and in the plane the
 // height) when driving or flying, what F would do here, the warnings of the plane, the onslaught's score, and a line of keys that fades
 // away after a few seconds of the game's own time (it comes back when you change between walking, free-fly, a car and the plane).
-// Tab brings the full debug text back, every line of it (worldlib's Game::hud_items). Without the look nothing here runs.
+// Tab adds the numbers of the debug text (worldlib's Game::hud_items) at the top left, under whatever window is open. Without the look
+// nothing here runs.
 
 use fang::color::Color;
 use fang::host::Input;
@@ -36,7 +37,7 @@ const KEY_GAP: i32 = 5; // font pixels between a key and what it does, and to th
 const PAIR_GAP: i32 = 12;
 
 pub struct Screen {
-    pub debug: bool, // Tab: the debug text instead of the clean overlay
+    pub debug: bool, // Tab: the numbers of the debug text too
     pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
     pub map: MapView, // the map on M (map.rs)
     prev_tab: bool,
@@ -89,20 +90,25 @@ impl Screen {
         }
     }
 
-    // The whole overlay of one frame, between the last draw and the end of the frame: the debug text or the clean one.
+    // The whole overlay of one frame, between the last draw and the end of the frame.
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, scale: i32) {
-        if !self.debug || self.map.open {
-            self.clean(gpu, game);
-            return;
+        if self.numbers() {
+            self.items.clear();
+            game.hud_items(gpu.width(), gpu.height(), scale, gpu.stats.triangles as i32, &mut self.items);
+            top_left(game, gpu.width(), scale, &mut self.items);
+            for it in self.items.iter() {
+                // its values and notices are tinted; here they are white, but for the red ones
+                let c = it.color;
+                let plain = if c.r > 128 && c.g >= 128 { WHITE } else { c };
+                gpu.hud_text(it.x, it.y, it.scale, plain, &it.text);
+            }
         }
-        self.items.clear();
-        game.hud_items(gpu.width(), gpu.height(), scale, gpu.stats.triangles as i32, &mut self.items);
-        for it in self.items.iter() {
-            // its values and notices are tinted; here they are white, but for the red ones
-            let c = it.color;
-            let plain = if c.r > 128 && c.g >= 128 { WHITE } else { c };
-            gpu.hud_text(it.x, it.y, it.scale, plain, &it.text);
-        }
+        self.clean(gpu, game);
+    }
+
+    // Are Tab's numbers on the screen? (The map fills it.)
+    pub fn numbers(&self) -> bool {
+        self.debug && !self.map.open
     }
 
     pub fn clean(&mut self, gpu: &mut Gpu, game: &Game) {
@@ -221,6 +227,19 @@ impl Screen {
             keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "G", "airfield", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
         } else {
             keys(gpu, u, shown, &["WASD", "move", "Shift", "walk", "Space", "sprint", "C", "fly", "M", "map", "F1", "console", ".", "time", "Tab", "info"]);
+        }
+    }
+}
+
+// Of the debug text only the numbers at the top left, and survival's own numbers below them: its other lines are where the clean overlay
+// says the same.
+pub fn top_left(game: &Game, width: i32, scale: i32, items: &mut Vec<HudText>) {
+    items.retain(|it| it.y < 88 * scale);
+    if let Some(s) = &game.survival {
+        // (no wider than the clock in the middle leaves)
+        let lines = s.report_lines((width * 3 / 10 / (6 * scale)).max(20) as usize);
+        for i in 0..lines.len() {
+            items.push(HudText { x: 8 * scale, y: (88 + 10 * i as i32) * scale, scale: scale, color: WHITE, text: lines[i].clone() });
         }
     }
 }

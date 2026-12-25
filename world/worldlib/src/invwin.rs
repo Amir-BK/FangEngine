@@ -22,6 +22,7 @@ use crate::invshared;
 use crate::people::Outfit;
 use crate::survive::Action;
 use crate::survive_bag::there;
+use crate::survive_within::OF_HOUSE;
 
 pub const VICINITY_COLUMNS: u8 = 9; // the longest thing there is lies flat in so many
 pub const KEYS: usize = 9;
@@ -57,7 +58,7 @@ impl Rect {
     }
 }
 
-// A thing on the ground within reach.
+// A thing within reach: on the ground, or in a house (survive_within.rs).
 #[derive(Clone, Copy)]
 pub struct Near<'a> {
     pub id: u32,
@@ -108,6 +109,11 @@ impl<'a> View<'a> {
             }
         }
         None
+    }
+
+    // Has a thing within reach a grid that can be looked into where it lies? (One in a wardrobe or on a table is taken first.)
+    fn opens(&self, t: &Near) -> bool {
+        bag::grid(t.item).0 > 0 && (self.shared.is_some() || t.id & OF_HOUSE == 0)
     }
 
     // The thing named by a cell, one's own or of the opened garment (place LYING).
@@ -396,7 +402,7 @@ impl Layout {
             y += title + c / 4;
         }
         let ground_top = y;
-        heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "on the ground".to_string(), note: String::new(), column: LEFT, place: false });
+        heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "within reach".to_string(), note: String::new(), column: LEFT, place: false });
         y += title;
         let mut things: Vec<ItemId> = Vec::new();
         for n in view.near.iter() {
@@ -407,7 +413,7 @@ impl Layout {
             let (tx, ty, turned) = places_of[i];
             let n = view.near[i];
             let (tw, th) = bag::shape(n.item, turned);
-            let holds = bag::grid(n.item).0 > 0;
+            let holds = view.opens(&n);
             let open = view.opened.map_or(false, |o| o.id == n.id);
             tiles.push(Tile { spot: Spot::Near(n.id), item: n.item, count: n.count, turned: turned, holds: holds, open: open, full: n.cargo.len() > 0, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw.min(VICINITY_COLUMNS) as i32 * c, th as i32 * c) });
         }
@@ -676,16 +682,12 @@ pub fn key_verdict(view: &View, held: &Held) -> Verdict {
         list.push(*e);
     }
     let mut own = Bag { list: list, hot: view.hot };
-    let near = match held.from {
-        Spot::Near(_) => true,
-        _ => false,
-    };
-    // (as survive_loot's take_ground and take_from_container do it)
-    let went = if near && bag::is_clothing(what) {
+    // (as survive_bag's take_garment and take_in do it)
+    let went = if bag::is_clothing(what) {
         match bag::held_list(what, count, cargo) {
             Some(mut parted) => {
                 parted[0].place = HANDS;
-                own.receive(&parted)
+                own.change(&parted).is_some() || own.receive(&parted)
             }
             None => false,
         }
@@ -998,7 +1000,7 @@ impl Window {
         match from {
             Spot::Found(i) => out.push(Action::Take(i)),
             Spot::Near(id) => {
-                let holds = view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0);
+                let holds = view.near_of(id).map_or(false, |t| view.opens(&t));
                 let open = view.opened.map_or(false, |o| o.id == id);
                 if holds && !open {
                     out.push(Action::Open(id));
