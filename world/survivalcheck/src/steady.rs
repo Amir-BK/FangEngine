@@ -1,10 +1,11 @@
 // The checks of what advanced ballistics asks of the shooter (worldlib's survive_steady.rs): the muzzle that wanders down the sights, the breath, the
 // sights' distance, the climb of a shot, and that with all that a shot from the sights hits. Without ballistics nothing of it is there.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_THRUST, KEY_UP, KEY_Z};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_THRUST, KEY_UP, KEY_Z};
 use fang::math::{atan2, cos, sin, PI};
 use survival::ballistics;
 use survival::foe;
+use survival::mode;
 use survival::senses::Mind;
 use survival::weapon;
 use worldlib::game::Game;
@@ -241,10 +242,111 @@ fn hits(c: &mut Check) {
     c.line(survival(&g).fight.spread_now() == before, "not where there are no sights to look down");
 }
 
+// How far the view wanders from where the player holds it over some seconds with this button, and its longest way in one frame, radians.
+pub fn wander_with(g: &mut Game, frames: u32, keys: u64, buttons: u8, last: &mut f64) -> (f64, f64) {
+    let (mut most, mut jump) = (0.0f64, 0.0f64);
+    for _f in 0..frames {
+        hold(g, 1, keys, buttons);
+        let off = turned(g.cam.yaw, g.boom.yaw);
+        most = most.max(off.abs());
+        jump = jump.max((off - *last).abs());
+        *last = off;
+    }
+    (most, jump)
+}
+
+// With arms (docs/design/arms.md) a gun wanders whenever it is aimed, without ballistics too.
+fn armed(c: &mut Check) {
+    let mut down = [0.0f64; 2];
+    let mut over = [0.0f64; 2];
+    let mut jump = 0.0f64;
+    for (i, m) in [mode::HARDCORE, mode::ARCADE].iter().enumerate() {
+        let mut g = fresh(weapon::MOSIN);
+        survival_mut(&mut g).set_mode(*m);
+        g.arms_on = true;
+        g.set_ballistics(Some(false));
+        hold(&mut g, 30, 0, 0);
+        let mut last = 0.0;
+        let (rest, a) = wander_with(&mut g, 60, 0, 0, &mut last);
+        let (most, b) = wander_with(&mut g, 600, 0, BUTTON_RIGHT, &mut last);
+        over[i] = most;
+        let (_, d) = wander_with(&mut g, 60, 0, 0, &mut last);
+        let still = turned(g.cam.yaw, g.boom.yaw);
+        raise(&mut g);
+        last = turned(g.cam.yaw, g.boom.yaw);
+        down[i] = wander_with(&mut g, 600, 0, 0, &mut last).0;
+        let (_, e) = wander_with(&mut g, 4, 0, BUTTON_RIGHT, &mut last);
+        let (_, f) = wander_with(&mut g, 60, 0, 0, &mut last);
+        jump = jump.max(a).max(b).max(d).max(e).max(f);
+        c.line(rest == 0.0 && still == 0.0 && !up(&g), &format!("arms, {}: a gun that is not aimed does not wander", m.name));
+    }
+    println!("      at 30 m without ballistics: hardcore {:.1} units down the sights and {:.1} over the shoulder, arcade {:.1} and {:.1}; {:.2} at most from one frame to the next", down[0] * 1000.0, over[0] * 1000.0, down[1] * 1000.0, over[1] * 1000.0, jump * 1000.0);
+    c.line(down[0] > 0.0015 && over[0] > 2.0 * down[0] && over[0] < 3.0 * down[0], "arms: it wanders without ballistics too, some 2.5 times as much over the shoulder");
+    c.line(down[1] > 0.45 * down[0] && down[1] < 0.75 * down[0] && over[1] > 0.45 * over[0] && over[1] < 0.75 * over[0], "arms: less in arcade than in hardcore");
+    c.line(jump * 1000.0 < 2.5, "arms: and it never jumps, nor when the gun is raised or lowered");
+
+    let mut g = fresh(weapon::RIFLE);
+    g.arms_on = true;
+    g.set_ballistics(Some(false));
+    hold(&mut g, 30, 0, BUTTON_RIGHT);
+    let before = survival(&g).needs.stamina;
+    let mut last = 0.0;
+    let free = wander_with(&mut g, 200, 0, BUTTON_RIGHT, &mut last).0;
+    hold(&mut g, 60, KEY_THRUST, BUTTON_RIGHT);
+    last = turned(g.cam.yaw, g.boom.yaw);
+    let held = wander_with(&mut g, 150, KEY_THRUST, BUTTON_RIGHT, &mut last).0;
+    let cost = before - survival(&g).needs.stamina;
+    c.line(survival(&g).steady.breath >= 1.0 && held < 0.4 * free && cost > 10.0, "arms: Shift holds the breath over the shoulder, and it costs stamina");
+    hold(&mut g, 40, KEY_THRUST | KEY_UP, BUTTON_RIGHT);
+    let walks = !survival(&g).player.sprinting && g.ch.speed > 1.0 && g.ch.speed < 200.0;
+    hold(&mut g, 30, 0, 0);
+    hold(&mut g, 40, KEY_THRUST | KEY_UP, 0);
+    c.line(walks && survival(&g).player.sprinting, "arms: a step with the key held since then does not run; pressed anew it runs");
+    arm(&mut g, weapon::KNIFE);
+    hold(&mut g, 60, 0, 0);
+    let mut last = turned(g.cam.yaw, g.boom.yaw);
+    c.line(wander_with(&mut g, 120, 0, BUTTON_RIGHT, &mut last).0 == 0.0, "arms: a blade does not wander");
+
+    arm(&mut g, weapon::RIFLE);
+    hold(&mut g, 5, 0, 0);
+    let press = |g: &mut Game, key: u64| {
+        hold(g, 1, key, 0);
+        hold(g, 1, 0, 0);
+    };
+    let zero = |g: &Game| survival(g).zero_of(weapon::RIFLE);
+    let all = ballistics::zeros(weapon::RIFLE);
+    let usual = all[ballistics::usual(weapon::RIFLE)];
+    press(&mut g, KEY_PAGE_UP);
+    press(&mut g, KEY_PAGE_DOWN);
+    let without = zero(&g);
+    g.set_ballistics(Some(true));
+    let start = zero(&g);
+    press(&mut g, KEY_Z);
+    let z = zero(&g);
+    let mut up_to = true;
+    for _k in 0..all.len() {
+        press(&mut g, KEY_PAGE_UP);
+    }
+    up_to = up_to && zero(&g) == all[all.len() - 1];
+    for k in (0..all.len() - 1).rev() {
+        press(&mut g, KEY_PAGE_DOWN);
+        up_to = up_to && zero(&g) == all[k];
+    }
+    press(&mut g, KEY_PAGE_DOWN);
+    up_to = up_to && zero(&g) == all[0];
+    press(&mut g, KEY_PAGE_UP);
+    up_to = up_to && zero(&g) == all[1];
+    c.line(without == usual && start == usual && z == usual && up_to, "arms: Page Up and Page Down set the sights and stop at the ends; Z does not");
+    g.arms_on = false;
+    press(&mut g, KEY_PAGE_UP);
+    c.line(zero(&g) == all[1], "without arms the page keys do nothing");
+}
+
 pub fn run(c: &mut Check) {
     sways(c);
     breathes(c);
     zeroes(c);
     climbs(c);
     hits(c);
+    armed(c);
 }

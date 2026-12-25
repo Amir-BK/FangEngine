@@ -614,9 +614,17 @@ wardrobe and death lower the sights too, and a reload lowers them while it lasts
 rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the window it is `FANG_SIGHTS` (on; `0` turns it off).
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
-much as real ones, since nobody is farther than about 100 m). Then a gun wanders a little down its sights and climbs with every shot, and one aims better
-through them than over the shoulder. Standing in the sights, **Shift** holds the breath for up to four seconds, which costs stamina; **Z** sets the sights to the
-next distance, which the screen shows beside the weapon. "Advanced Ballistics" in the menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.
+**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced Ballistics" in the
+menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+
+**A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
+Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
+
+**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). Lying one is hard to see and to hear, a gun wanders
+a quarter as much, and one crawls, slowly. There is no lying down against a wall, on a steep slope or in deep water; a click with anything that is no gun, a blow,
+a ladder or a car gets one up. (`FANG_ARMS=0` takes all this back: then a gun wanders only with ballistics and only down the sights, and **Z** sets the sights'
+distance.)
 
 **Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees and, piece by piece, the walls and windows of homes; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.

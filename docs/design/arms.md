@@ -138,7 +138,7 @@ Rules in `survival/src/fit.rs` (`Fitted`, `Tuned`, `put_on`, `take_off`, `let_go
 - The homemade suppressor is the 13th recipe; without the arms switch the list has the 12 it had.
 - The suppressed shot is the preset `hushed` in `sounds/gun.presets`; it is used for whatever has no flash because of a part.
 - A part is drawn in one cell on the gun, whatever its size in the bag. A small frame gives the row part of the hands' height; where the name of an empty place has no room, the part that goes there is drawn faintly (`fit::usual`).
-- Not yet: parts seen on the gun and down the sights (`Survival.fitted.on(w)` is there for it). Sway and climb of parts act once the gun that wanders reads `tuned(w)`.
+- Not yet: parts seen on the gun and down the sights (`Survival.fitted.on(w)` is there for it).
 - Checked: `survivalcheck fit` (in `check-survival.sh`).
 
 ## Pieces
@@ -154,3 +154,25 @@ Items 60 to 79 and weapons 13 to 21 have their ids, sizes, stacks and places on 
 ## Not there
 
 Lying down and fitted parts in a shared world; parts that wear out; a gun found with parts on it; a bow; a sights' distance on the pad.
+
+## As built: lying down and swaying
+
+Lying down: `worldlib/src/survive_lying.rs` (the keys, what gets one up, why not), `lying.rs` (the figure: the way down, the crawl, walls, slopes, the pose).
+Swaying: `survive_steady.rs`. Checks: the parts `steady`, `lying`, `foes` and `pads` of `survivalcheck`, and the "lying" rows of `posecheck`
+(`bash tools/pose-sheet.sh rifle lie|lieup|crawl|flat` draws it).
+
+What differs from the plan above, or was not said there:
+
+- **The heights.** Lying, the chest (where shots and sight lines count from, and what a zombie sees and bites) is 11 over the ground, the eye 14. On a slope
+  both go up with the ground under the head.
+- **Hidden only once flat.** The 120 and the quiet crawl count from when one lies flat until one begins to get up; on the way down and up one is seen and heard as before.
+- **The view's place** stays at the middle of the figure, not at its head: nothing is seen or shot from past what the figure has room for.
+- **Aside and back** at two thirds is while aiming (the body then faces the view), and backwards. Not aiming, a crawl to the side turns the body that way.
+- **The hands** follow the view 29 degrees to each side, 8 down and 31 up. Farther off the gun is not drawn where the view looks; the shot still goes there.
+- **Who dies lying stays lying:** the recorded fall begins on the feet. Who dies on the way down or up falls flat, and the hands let go in 0.4 s.
+- **A blow** is a zombie's or a fire's; hunger, thirst, bleeding and cold do not get one up.
+- **Not while lying:** the shove (V) and the fire bottle (G).
+- **A zombie that is already chasing or hunting** keeps the eyes it has for one who stands.
+- **Walls.** The room is that of the body. A long gun's muzzle reaches farther ahead than 28 units and can be drawn into a wall.
+- **The wander over the shoulder** comes and goes with the aim in a quarter of a second, so that the view does not jump.
+- **On the pad** B tapped is C on letting go, not on pressing, so that a hold can be told from it.

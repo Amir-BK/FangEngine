@@ -1523,15 +1523,20 @@ impl Game {
                     self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
                 }
             }
-            if !climbed {
+            let turned = self.ch.yaw;
+            if !climbed && self.ch.prone > 0.0 {
+                let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
+                self.ch.crawl(dt, dir, look, fwd < 0.0);
+            } else if !climbed {
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
-            if gait.face_camera && dir.is_none() && !climbed {
+            if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {
                 // standing still and aiming: the figure turns on the spot
                 self.ch.turn_to(self.boom.yaw, dt);
             }
             if self.world.collide && !held && !climbed {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+                self.ch.lie_clear(ox, oy, turned, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
@@ -1580,7 +1585,11 @@ impl Game {
                 self.cam.pitch = -0.04;
             }
             if let Some(s) = self.survival.as_mut() {
-                let (dx, dy, dz) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y, self.cam.alt - self.ch.z - CHEST);
+                let mut dz = self.cam.alt - self.ch.z - CHEST;
+                if self.ch.prone > 0.0 {
+                    dz = self.cam.alt - self.ch.lowered(self.ch.z + CHEST, crate::lying::CHEST_UP);
+                }
+                let (dx, dy) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y);
                 s.fight.unseen = self.boom.sights < survive_sights::SWAP && s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;

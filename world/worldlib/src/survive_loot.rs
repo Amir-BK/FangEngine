@@ -959,7 +959,7 @@ impl Survival {
         let whole = done.min(need).floor() as u32;
         while self.loot.noises < whole {
             self.loot.noises += 1;
-            let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
+            let quiet = if self.sneaking || self.player.lying { loot::SNEAK_NOISE } else { 1.0 };
             let z = self.player.z;
             self.foes.noise(px, py, z, loot::NOISE_RADIUS * quiet);
         }
@@ -1007,7 +1007,7 @@ impl Survival {
             self.open_window(t);
             return;
         }
-        let need = if t.key.what == IN_CRATE { loot::CRATE_SECONDS } else { loot::BODY_SECONDS } * if self.sneaking { loot::SNEAK_TIME } else { 1.0 };
+        let need = if t.key.what == IN_CRATE { loot::CRATE_SECONDS } else { loot::BODY_SECONDS } * if self.sneaking || self.player.lying { loot::SNEAK_TIME } else { 1.0 };
         self.loot.pending = self.roll_source(&t);
         self.loot.search = Some(Search { done: 0.0, need: need });
         self.loot.source = Some(t);
@@ -1038,7 +1038,7 @@ impl Survival {
         }
         if open {
             let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-            let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
+            let quiet = if self.sneaking || self.player.lying { loot::SNEAK_NOISE } else { 1.0 };
             self.foes.noise(px, py, pz, loot::NOISE_RADIUS * quiet);
         }
         self.event(EventKind::Opened, t.x, t.y, t.z, if open { 1.0 } else { 0.0 });

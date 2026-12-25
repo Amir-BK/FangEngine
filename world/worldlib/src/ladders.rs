@@ -453,6 +453,7 @@ impl Character {
         self.back = false;
         self.wading = false;
         self.sneaking = false;
+        self.stand_up_now();
         self.depth = 0.0;
         if way < 0.0 && !hold.crossing(p) && self.z <= world.stand(self.x, self.y, self.z) {
             off = true;

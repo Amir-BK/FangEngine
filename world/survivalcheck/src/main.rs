@@ -25,6 +25,7 @@ mod ladders;
 mod lens;
 mod life;
 mod loot;
+mod lying;
 mod motion;
 mod needs;
 mod night;
@@ -79,6 +80,7 @@ fn main() {
     if part("ballistics") { ballistics::run(&mut c); }
     if part("rounds") { rounds::run(&mut c); }
     if part("sights") { sights::run(&mut c); }
+    if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }

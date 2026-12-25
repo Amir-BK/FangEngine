@@ -139,8 +139,8 @@ impl Survival {
         }
         let w = self.weapon();
         let afoot = self.player.on_foot && self.hide.is_none();
-        // running: the key held, and moving, and able to (with ballistics the key held while standing is the breath's)
-        let running = input.keys & KEY_THRUST != 0 && !(self.ballistics && self.steady.key) && !self.sneaking && self.player.moving && self.needs.can_sprint();
+        // running: the key held, and moving, and able to (with ballistics or arms the key held while standing is the breath's)
+        let running = input.keys & KEY_THRUST != 0 && !((self.ballistics || self.arms) && self.steady.key) && !self.sneaking && self.player.moving && self.needs.can_sprint();
         let can = !self.dead && afoot && !self.player.swimming && !self.player.climbing && self.leap.is_none() && !self.ui_open() && !self.building.on && !self.sights.blocked && boom.shoulder && weapon::def(w).gun && !running;
         let was = self.sights.up;
         let click = clicked & BUTTON_RIGHT != 0;
@@ -167,7 +167,7 @@ impl Survival {
             self.fight.held = None;
         }
         // as the view goes up the camera is turned so that the cross-hair stays on what it was on
-        let wanted = self.sights.up && self.fight.reload_left <= 0.0;
+        let wanted = self.sights.up && self.fight.reload_left <= 0.0 && !self.lie_between;
         if wanted && !self.sights.wanted {
             let aim = self.aim(world, cam, ch);
             let t = marked(world, aim);

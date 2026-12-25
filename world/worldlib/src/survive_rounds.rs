@@ -7,6 +7,7 @@ use survival::ballistics::{self, Round, METRE};
 use survival::foe;
 use survival::weapon;
 
+use crate::lying;
 use crate::onslaught::Tracer;
 use crate::survive::{EventKind, Survival, CHEST};
 use crate::world::World;
@@ -142,7 +143,7 @@ impl Survival {
             return None;
         }
         let (ux, uy) = (d[0] / flat, d[1] / flat);
-        let chest = [f.from[0], f.from[1], self.player.z + CHEST];
+        let chest = [f.from[0], f.from[1], self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)];
         let mut near = 1.0e9;
         let mut which = None;
         for i in 0..self.foes.list.len() {
