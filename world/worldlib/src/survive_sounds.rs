@@ -163,6 +163,11 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Breaks => "breaks",
         EventKind::Placed => "placed",
         EventKind::TakenBack => "taken back",
+        EventKind::CraftPlaced => "craft placed",
+        EventKind::CraftPart => "craft part",
+        EventKind::CraftTick => "craft tick",
+        EventKind::CraftDone => "craft done",
+        EventKind::CraftRefund => "craft refund",
         EventKind::Rises => "rises",
         EventKind::Siren => "siren",
         EventKind::FullPower => "full power",
@@ -572,6 +577,22 @@ impl Once {
             }
             EventKind::TakenBack => {
                 self.ring(game, "door", "open", at, 4.0, 0.5);
+            }
+            EventKind::CraftPlaced => {
+                self.ring(game, "handling", "put_down", at, 4.0, 0.4);
+            }
+            EventKind::CraftPart => {
+                let metal = e.amount == item::NAILS as f64 || e.amount == item::SCRAP as f64;
+                self.ring(game, if metal { "blow" } else { "handling" }, if metal { "hit_car" } else { "put_down" }, at, 4.0, 0.55);
+            }
+            EventKind::CraftTick => {
+                self.ring(game, "blow", "hit_blunt", at, 5.0, 0.65);
+            }
+            EventKind::CraftDone => {
+                self.ring(game, "door", "struck", at, 6.0, 0.85);
+            }
+            EventKind::CraftRefund => {
+                self.ring(game, "handling", "pick_up", at, 4.0, 0.6);
             }
             EventKind::Smash => {
                 self.ring(game, "door", "broken", chest, 12.0, 1.0);

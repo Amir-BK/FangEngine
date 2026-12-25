@@ -876,9 +876,6 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
     let mut check = Check { failures: 0 };
-    if args[1] == "window-save" {
-        return window::save(&args[2], &args[3]);
-    }
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
@@ -889,6 +886,9 @@ fn main() {
         return print_cupboards(world, &args[2..]);
     }
     let stamp = walker::stamp(&mut world);
+    if args[1] == "window-save" {
+        return window::save(stamp, &args[2], &args[3]);
+    }
     let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);

@@ -119,6 +119,7 @@ pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
 pub mod survive_build;
+pub mod survive_craft;
 pub mod survive_debris;
 pub mod survive_haunt;
 pub mod survive_fire;

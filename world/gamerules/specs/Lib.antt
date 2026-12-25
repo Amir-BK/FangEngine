@@ -13,7 +13,7 @@ size_of i =
     (cond (eqb i 9 || eqb i 10) (2, 3)
     (cond (eqb i 11) (1, 3)
     (cond (eqb i 13) (3, 3)
-    (cond (eqb i 14) (1, 5)
+    (cond (eqb i 14 || eqb i 56 || eqb i 57) (1, 5)
     (cond (eqb i 15) (1, 2)
     (cond (eqb i 16) (2, 4)
     (cond (eqb i 17) (3, 2)
@@ -24,7 +24,7 @@ size_of i =
     (cond (eqb i 23) (1, 4)
     (cond (eqb i 26 || eqb i 27) (2, 2)
     (cond (eqb i 31 || eqb i 34) (2, 2)
-    (cond (eqb i 32) (2, 1)
+    (cond (eqb i 32 || eqb i 58 || eqb i 59) (2, 1)
     (cond (eqb i 41) (4, 4)
     (cond (eqb i 42) (5, 5)
     (cond (eqb i 43 || eqb i 44) (6, 6)
@@ -46,7 +46,7 @@ slot_of i =
     (cond (eqb i 51 || eqb i 55) 4
     (cond (eqb i 41 || eqb i 42 || eqb i 43 || eqb i 44) 5
     (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30) 6
-    (cond (eqb i 14 || eqb i 16) 7
+    (cond (eqb i 14 || eqb i 16 || eqb i 56 || eqb i 57) 7
     0))))))
 
 abbrev pub grid_size : ℕ → ℕ × ℕ

@@ -3,7 +3,8 @@
 // in an open garment, one at a time and through the window's own code. What the window's colours say must be what the server does: what is
 // asked for is done as expected, wish by wish, and a wish for what is red, sent all the same, changes nothing. In the end all is still there.
 //
-//   netwalk window-save IN OUT          OUT is IN (tools/fixtures/save3-full.bin) with keys of these four for its first players
+//   netwalk window-save IN OUT          OUT is IN (tools/fixtures/save3-full.bin) with keys of these four for its first players, and of the island
+//                                       as it is now: of another one the server would keep the bags, but not that they stand together
 //   netwalk window URL WORD [ACTIONS]   on a server that has that save
 
 use survival::bag::{self, Cell, Entry, Verdict, HANDS, INSIDE, LYING, PLACES};
@@ -34,9 +35,10 @@ fn bytes_of(hex: &str) -> Vec<u8> {
 }
 
 // A save of format 3 (areas/src/save.rt): 22 bytes of head with the body's checksum last, then the players, each with its key's hash.
-pub fn save(from: &str, to: &str) {
+pub fn save(stamp: u32, from: &str, to: &str) {
     let mut bytes = std::fs::read(from).unwrap();
     assert!(&bytes[..8] == b"FANGSAVE" && bytes[8] == 3, "no save of format 3");
+    bytes[22..26].copy_from_slice(&stamp.to_le_bytes());
     let mut i = 22 + 12;
     i += 1 + bytes[i] as usize;
     i += 1 + bytes[i] as usize;

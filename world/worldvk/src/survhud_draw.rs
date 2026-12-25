@@ -247,11 +247,15 @@ impl SurvHud {
         clock(gpu, s, &l);
         hotbar(gpu, self.pics.as_ref(), &s.bag, false, self.hotbar_awake, &l);
         self.cross(gpu, game, s, &l);
+        crate::craftdraw::world_label(gpu, game, s, &l);
         let base = l.h - (PROMPT * l.u) as i32;
         if s.building.on {
             build_line(gpu, s, &l, base);
         }
-        if let Some(done) = s.search_progress() {
+        if let Some(done) = s.craft_progress() {
+            strip(gpu, &l, base + (6.0 * l.u) as i32, done, Color { r: 255, g: 215, b: 105 });
+            word(gpu, &l, l.w / 2, base - 7 * l.text, "assembling", GREY, 1.0);
+        } else if let Some(done) = s.search_progress() {
             let w = (200.0 * l.u) as i32;
             let x = (l.w - w) / 2;
             let y = base + (6.0 * l.u) as i32;
@@ -505,6 +509,13 @@ impl SurvHud {
             Some(p) => p,
             None => return,
         };
+        let no_other = s.loot.container.is_none() && s.loot.opened.is_none();
+        if no_other {
+            if let Some(bp_id) = s.craft.active {
+                self.craft.draw(gpu, game, s, pics, l, bp_id);
+                return;
+            }
+        }
         // (before its first update the window has nothing to show)
         if !self.win.open {
             hotbar(gpu, self.pics.as_ref(), &s.bag, true, self.hotbar_awake, l);
@@ -514,6 +525,9 @@ impl SurvHud {
         let said = if self.message_left > 0.0 { Some(self.message) } else { None };
         let layout = window(gpu, &self.win, &view, pics, &s.bag, self.half, said, l);
         status(gpu, s, layout.status, layout.small);
+        if no_other {
+            crate::craftdraw::draw_sketches(gpu, game, s, &self.win, &layout);
+        }
     }
 }
 
@@ -615,7 +629,7 @@ pub fn does(what: ItemId) -> String {
         return "Stops bleeding, for want of a bandage".to_string();
     }
     if d.kind == Kind::Material {
-        return "Nothing to do with it yet".to_string();
+        return "Crafting material".to_string();
     }
     if d.kind == Kind::Gear {
         let place = bag::slot(what);

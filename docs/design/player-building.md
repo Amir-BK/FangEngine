@@ -1,0 +1,174 @@
+# Player Building & Fortification (Diegetic Blueprints)
+
+> **Filename Note:** This document covers **player-built structures and fortifications**. Procedural town buildings (shops, diners, petrol stations, flats, barns) live in [`docs/design/buildings.md`](buildings.md).
+>
+> **Status (25 December 2026):** Design decided by the owner; nothing built yet. Interactive mockup: [`player-building-mockup.html`](player-building-mockup.html) (open in a browser). Companion multiplayer design: [`docs/design/coop-building.md`](coop-building.md).
+
+## Direction Decided by the Owner
+
+**Option B1 — Project Zomboid-Style Diegetic Blueprint Building**, covering **both**:
+
+1. **Full standalone multi-storey buildings from scratch** anywhere on the island (forest clearing, lakeside, hill, empty town lot): foundation/floor tiles, thin 12 cm walls, interior partitions, doorframes, window-walls, crafted swinging doors, stairs/ladders, 2nd-floor decks, flat or pitched roofs that count as indoors for weather/rain occlusion, and interior utility furniture.
+2. **In-place fortification of existing houses** (1–4 plank window barricades, scrap window plates, patching broken `WallHole` openings, reinforced door bar brackets) and **free-placed camp/base utilities** (campfire, rain barrel, spike barricade, storage crate, field workbench, battery work light).
+
+This resolves the Hardcore Survival note in [`docs/design/modes.md`](modes.md) (*"cubes of 1.2 m clash with the look of the game and are not the building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both."*).
+
+### Alignment with C1 Crafting & the Grid Inventory
+
+- **Shared Blueprint Loop (C1 Crafting — merged on `master`):** C1 diegetic world-blueprint crafting (`world/survival/src/craft.rs`, `world/worldlib/src/survive_craft.rs`, `world/worldvk/src/craftdraw.rs`, rebased as `6ffecf1b`) is merged on `master`. It places zero-cost translucent 3D blueprints on `Ground`, `Table`, or `Bench`, feeds components so sub-parts snap from cyan ghost to solid 3D geometry, and holds `E` / clicks `Assemble` with zombie-alerting noise pulses. Player building reuses the exact same interaction vocabulary.
+- **Grid Inventory Integration (`bag::Cell` / `gamerules` / `invpics`):** Both C1 crafting and the building slices below feed/drag materials by **`bag::Cell`** through `world/gamerules` (`things.rt` / `pack.rt`), `invwin` / `invdraw`, and `invpics`. Crafting displays a compact `CRAFT (<surface>)` sidebar in the right margin beside the DayZ grid inventory and switches to a focused 3D blueprint overlay with a bottom-docked `invpics` strip while placing/feeding a blueprint.
+
+---
+
+## Core Design Principle: Zero-Cost Diegetic Blueprints
+
+Instead of popping opaque blocks into existence in one click, every buildable structure follows one physical, non-pausing loop:
+
+1. **Plan (0 Materials, 0 Noise):** Place translucent world blueprints (`gpu.draw_dynamic_blend`, `GHOST_ALPHA = 150` as in `world/worldvk/src/pointerdraw.rs`) onto existing house openings, a `40 × 40` unit (`1.2 m × 1.2 m`) floor/wall-line grid, or open ground. Walk an entire clearing or house first, test doorways and sightlines, and adjust layouts before spending a single nail.
+2. **Feed (Component Delivery):** Drag or click-feed materials from the inventory (`invwin`/`invdraw`) or loose nearby items onto the blueprint. Every fed stage stays physically in the world so solo or co-op players immediately read what is still missing without UI clutter.
+3. **Assemble (Time + Sound):** Hammering nails or riveting scrap takes short work ticks and emits noise through `foes.noise(x, y, z, radius)`, turning construction into a real survival decision—especially near towns or at dusk.
+4. **Coexistence with Voxel Build Mode:** Arcade (`mode.voxel_build = true`) may keep `T` cube building intact (`FANG_VOXEL_BUILD=1/0` override stays). Hardcore (`mode.voxel_build = false`) uses diegetic blueprint building exclusively.
+
+---
+
+## Existing Engine Foundations Reused
+
+| Existing Primitive | Exact Location | Role in Player Building |
+|---|---|---|
+| Unused building materials | `world/survival/src/item.rs` | `WOOD` (23), `NAILS` (24), `CLOTH` (25), `SCRAP` (26), `TWINE` (37), `TAPE` (38), `BATTERIES` (39) |
+| Breakable wall cuts (`WallHole` ~40×33 u) | `world/worldlib/src/breakwall.rs` | Exact snap anchors for window barricades and `WallHole` patches |
+| Door barring & zombie bash rules | `world/survival/src/door.rs` | `HP = 6.0`, `BARS = 9.0`, `BAR_SECONDS = 2.0`, `MEND = 4.0`, `MENDS = 3`, `THUD = 300.0`, bash cadences |
+| Snapping & slope stilts | `world/worldlib/src/blocks.rs` (`Built::foot`, `OVERHEAD = 50.0`, `BIN = 160.0`), `world/worldlib/src/survive_build.rs` (`HOUSE_LINE = 60.0`, `LINE = 140.0`) | `ux/uy` frame, spatial bins, slope stilt foundations, car clearance |
+| Translucent ghost rendering | `world/worldvk/src/pointerdraw.rs` (`gpu.draw_dynamic_blend`) | Zero-cost Stage 0 blueprints and ready-to-assemble silhouettes |
+| Dynamic night lamp slots | `fangvk/shaders/night.glsl` (`LK_LAMPS = 48`) & `world/worldvk/src/daylight.rs` | Campfires (warm flickering light) and Battery Work Lights (steady lamp) |
+| Ladders & roof edges | `docs/design/ladders.md` | Multi-storey climbing, watchtowers, retractable 2nd-story rope ladders |
+| Weather & rain occlusion | `docs/design/weather.md` (`worldgen/src/weather.rs`) | Rain Barrels collect water; player Roof Panels shelter interiors from rain/snow |
+| Demolition & scavenging drops | `world/worldlib/src/survive_break.rs`, `world/survival/src/breaking.rs` | `KNOCK = 300.0`, `CRASH = 480.0`, `remains` (`WOOD`, `NAILS`, `SCRAP`), `is_metal` audio cue |
+
+---
+
+## Option B1 (Chosen) — Three-Tier Architecture
+
+### Tier 1A — Full Standalone Multi-Storey Buildings (From Scratch)
+
+Players are **not** restricted to patching existing houses. On any flat clearing, lakeside, hill, or empty lot, the same blueprint system builds complete freestanding cabins, compounds, and multi-storey bases:
+
+- **Foundations & Floors (`40 × 40` u / `1.2 m × 1.2 m` tiles):** Lay out any rectangular or L-shaped floorplan as zero-cost ghost tiles. On slopes or shorelines, tiles automatically drop crisp timber **stilt posts** down to the ground (reusing `Built::foot` from `blocks.rs`) so buildings never float.
+- **Thin Structural Framing (`12 cm` / `4`-unit walls):** Exterior walls, interior partitions, corner posts, doorframes, and window-walls snap cleanly to any floor tile edge or ground post line (or to an existing house's `ux/uy` frame within `HOUSE_LINE = 60.0`).
+  - **Stage 0 — Translucent Blueprint:** Cyan ghost (`draw_dynamic_blend`), zero collision, zero cost.
+  - **Stage 1 — Timber Stud Frame:** Open 2×4 studs + top/bottom plates. Stops bodies, **transparent** to sightlines, melee thrusts, and bullets. (`2 WOOD + 4 NAILS`)
+  - **Stage 2 — Plank Cladding:** Horizontal weathered siding boards. Blocks zombie line of sight and absorbs bullets (`breaking::bullets(SIDING)` = `16.0`). (`+2 WOOD + 4 NAILS`)
+  - **Stage 3 — Scrap-Metal Reinforcement:** Corrugated sheet metal bolted over the exterior face. Rings metallic (`breaking::is_metal`) when struck and shrugs off walkers. (`+2 SCRAP + 2 NAILS + 1 TAPE`)
+- **Working Doors & Windows:** Snap a crafted **Swinging Wooden Door** into any built doorframe (reusing `door.rs` open/shut/bar/bash rules). Built window-walls accept the same **1–4 plank barricades or scrap plate** as town houses.
+- **Multi-Storey, Stairs, Ladders & Roofs:**
+  - Place **Exterior/Interior Stairs** or **Ladders** (`docs/design/ladders.md`) to reach a 2nd-floor deck snapped atop completed walls.
+  - Cap any enclosed storey with **Flat or Pitched Roof Panels** that register with the existing roof-box test (`world.indoors` / `weather.md` rain occlusion) so rain/snow stays outside and the cabin reads as truly indoors.
+- **Simple Hardcore Connectivity Rule:** Upper floor tiles and roof panels require a supporting wall or corner post within **1–2 tiles** (prevents floating sky-bridges without simulating full structural collapse). Zombies can bash load-bearing ground walls/posts using `door.rs` cadences.
+- **Interior Furnishing:** Place Tier 2 utility blueprints (Storage Crate, Field Workbench, Battery Work Light, future stove/bed) directly onto built floor tiles. Rain Barrels and Campfires remain outdoor/open-sky.
+
+### Tier 0 — Snap-to-Opening Fortification (Existing Houses, Barns, Shops, Flats)
+
+Targets geometry that already exists in every open building (`breakwall.rs` and `door.rs`):
+
+- **Window Barricades (Plank-by-Plank, 1–4 Planks or Scrap Plate):** Snap flush across any house window frame. Adding Plank 1 → 4 (`1 WOOD + 2 NAILS` per plank) lays staggered boards (partial sight slivers at 1–2 planks, occluded at 3–4). Scrap sheet (`1 SCRAP + 2 NAILS + 1 TAPE`) seals sight and takes heavy beating. Supports interior and/or exterior faces.
+- **`WallHole` Patching:** Snaps flush into the exact `Cut` bounds of any broken ~40×33 u wall hole (`breakwall.rs`): Stage 1 nailers → Stage 2 plank patch → Stage 3 corrugated scrap plate.
+- **Reinforced Door Bar Bracket:** Keeps existing quick `B` barring (`door::BARS = 9.0`), adding a persistent bracket/metal-plate blueprint over a shut door with removable crossbeam.
+
+### Tier 2 — Free-Placed Camp & Base Utilities
+
+- **Campfire Ring:** Stone ring + crossed logs; consumes `WOOD`, uses a `night.glsl` warm flickering lamp slot, burns touching walkers, attracts distant zombies on dark nights.
+- **Rain Barrel:** Staved wooden barrel lined with `CLOTH`/`TAPE`; collects potable water during `weather.md` `rain`/`storm` spells (blocked under roof boxes).
+- **Spike Barricade:** Angled timber stakes tied with `TWINE`; slows and damages walkers stepping across without hard-blocking pathfinding.
+- **Wooden Storage Crate:** Persistent ground/indoor container for hauled building supplies and loot (extends naturally into co-op Staging Pallets in `coop-building.md`).
+- **Field Workbench:** Unlocks `Bench`-tier C1 crafting recipes anywhere on open ground or inside a player-built cabin.
+- **Battery Work Light:** Portable tripod lamp powered by `BATTERIES`; steady directional/warm-white `night.glsl` lamp without flame smoke or flicker.
+
+---
+
+## Alternatives Considered (Not Chosen as Primary)
+
+| Option | Summary | Why B1 Was Chosen Over It |
+|---|---|---|
+| **B2 — Modular Prefab Blueprint Kits** | Large complete kits (2.4 m palisade, double timber gate, lean-to, watchtower, barricade horse) fed as one bulk unit | Faster to clone from `pointerdraw.rs`, but does **not** patch `WallHole` cuts or board individual windows naturally and lacks granular Zomboid-style framing/building freedom. Can still be added later as macro blueprints composed of B1 pieces. |
+| **B3 — Pure House Reclamation** | No standalone walls/cabins; only fortifying existing town houses plus yard traps/utilities | Simplest collision footprint, but blocks players from building freestanding lakeside/forest bases or bridging structures. |
+
+---
+
+## Full Structure Table (`item.rs`, `door.rs`, `breaking.rs`)
+
+> **Zombie Bash Reference (`world/survival/src/door.rs`):**
+> Standard door `HP = 6.0`, barred door `+9.0` (`15.0` total).
+> **Walker:** `1.0 dmg / 2.0 s` (0.5 DPS) · **Feral:** `1.0 dmg / 3.0 s` (0.33 DPS) · **Brute:** `3.0 dmg / 2.0 s` (1.5 DPS).
+> Noise reference: `door::THUD = 300.0`, `breaking::KNOCK = 300.0`, `breaking::CRASH = 480.0`, `building::HEARD = 160.0`.
+
+| Structure | Tier | Materials (`item.rs` IDs & Names) | HP (Zombies) | Hits (W / B) | Build Noise (u) | Visual Stages | Notes / Engine Hook |
+|---|---|---|---:|---:|---:|---|---|
+| **Window Plank (×1..4)** | T0 / T1A | `1 WOOD` (23), `2 NAILS` (24) | 4.0 each (16.0 at 4) | 4 / 2 (16 / 6) | 210 | 1→4 staggered boards | Partial sight at 1–2 planks; snaps to window `Cut` |
+| **Window Scrap Plate** | T0 / T1A | `1 SCRAP` (26), `2 NAILS` (24), `1 TAPE` (38) | 24.0 | 24 / 8 | 280 | Full riveted sheet | Blocks sight; rings metallic (`breaking::is_metal`) |
+| **`WallHole` Patch (Plank)** | T0 | `2 WOOD` (23), `4 NAILS` (24) | 14.0 | 14 / 5 | 240 | Ghost → Nailers → Planks | Seals `breakwall.rs` `WallHole` (`~40×33` u) |
+| **`WallHole` Patch (Metal)** | T0 | `+2 SCRAP` (26), `2 NAILS` (24) | 32.0 | 32 / 11 | 300 | + Corrugated plate | Matches `building::METAL` HP (`32.0`) |
+| **Reinforced Door Bar** | T0 | `1 WOOD` (23), `2 NAILS` (24) *(+`1 SCRAP` upg.)* | 15.0 (+12 metal) | 15 / 5 (27 / 9) | 220 | Ghost → Bracket → Beam | Extends `door::BARS` (`9.0`), removable inside |
+| **Foundation / Floor Tile** | T1A | `3 WOOD` (23), `6 NAILS` (24) | 20.0 | 20 / 7 | 230 | Ghost → Joists → Deck | `40×40` u; auto `Built::foot` stilts on slopes/shore |
+| **Stud Frame Wall** | T1A | `2 WOOD` (23), `4 NAILS` (24) | 10.0 | 10 / 4 | 220 | Ghost → Open studs | 12 cm thick; sight/bullets/spears pass between studs |
+| **Plank Wall (Cladded)** | T1A | `+2 WOOD` (23), `4 NAILS` (24) *(4W, 8N total)* | 18.0 | 18 / 6 | 250 | Studs → Siding planks | Blocks sight & rain; snaps to floor edge / house line |
+| **Metal-Plated Wall** | T1A | `+2 SCRAP` (26), `2 NAILS` (24), `1 TAPE` (38) | 36.0 | 36 / 12 | 310 | Planks → Riveted plate | Highest wall HP; sparks & rings when struck |
+| **Doorframe / Window-Wall** | T1A | `2 WOOD` (23), `4 NAILS` (24) | 12.0 | 12 / 4 | 230 | Ghost → Framed opening | Accepts Swinging Door or 1–4 window planks |
+| **Swinging Wooden Door** | T1A | `2 WOOD` (23), `4 NAILS` (24), `1 SCRAP` (26) | 10.0 (+`B` bar) | 10 / 4 | 220 | Ghost → Hung door | Reuses `door.rs` open/shut/bar/bash mechanics |
+| **Interior Airlock Gate** | T0 / T1A | `2 WOOD` (23), `4 NAILS` (24), `1 TWINE` (37) | 14.0 | 14 / 5 | 220 | Ghost → Framed gate | Seals hallways; player-passable swing |
+| **Stairs / Ramp** | T1A | `4 WOOD` (23), `8 NAILS` (24) | 16.0 | 16 / 6 | 250 | Ghost → Stringers → Treads | Connects storeys; respects `ladders.md` clearance |
+| **Roof Panel (Flat / Pitched)** | T1A | `3 WOOD` (23), `6 NAILS` (24) *(+`2 SCRAP` metal)* | 16.0 | 16 / 6 | 240 | Ghost → Rafters → Roof | Registers indoor/rain occlusion (`weather.md`) |
+| **Retractable Rope Ladder** | T1A / T0 | `2 CLOTH` (25), `2 TWINE` (37), `2 WOOD` (23) | 8.0 | 8 / 3 | 120 | Ghost → Deployed rope | Reuses `ladders.md`; pull up from upper floor |
+| **Campfire Ring** | T2 | `3 WOOD` (23), `1 CLOTH` (25) | 6.0 | 6 / 2 | 110 | Ghost → Logs → Lit fire | `night.glsl` warm flickering `lamp[]` slot |
+| **Rain Barrel** | T2 | `3 WOOD` (23), `2 CLOTH` (25), `1 TAPE` (38) | 8.0 | 8 / 3 | 170 | Ghost → Staves → Barrel | Collects water during `weather.md` rain/storm |
+| **Spike Barricade** | T2 | `3 WOOD` (23), `6 NAILS` (24), `1 TWINE` (37) | 12.0 | 12 / 4 | 180 | Ghost → Stakes → Braced | Slows & damages walkers crossing it |
+| **Wooden Storage Crate** | T2 | `3 WOOD` (23), `6 NAILS` (24) | 14.0 | 14 / 5 | 210 | Ghost → Frame → Crate | Persistent container; co-op pallet foundation |
+| **Field Workbench** | T2 | `4 WOOD` (23), `6 NAILS` (24), `2 SCRAP` (26) | 16.0 | 16 / 6 | 240 | Ghost → Legs → Bench | Unlocks `Bench`-tier C1 crafting anywhere |
+| **Battery Work Light** | T2 | `2 SCRAP` (26), `1 TAPE` (38), `2 BATTERIES` (39) | 5.0 | 5 / 2 | 90 | Ghost → Tripod → Lamp | Steady `night.glsl` `lamp[]` (no fire smoke) |
+| **Homestead Flag / Base Anchor** | T2 (MP) | `2 WOOD` (23), `2 CLOTH` (25), `1 TWINE` (37) | 12.0 | 12 / 4 | 140 | Ghost → Pole → Flag | MP territory anchor (40–60 m, 7-day rolling presence decay) |
+
+*All material recipes use existing `world/survival/src/item.rs` IDs — zero new item IDs required for v1.*
+
+---
+
+## Collision, Sight, Ballistics & Zombie Pathing
+
+1. **Thin-Wall Collision (`12 cm` / `4` game units):** Half-thickness `2.0` u inside `ux/uy` local frames, with swept segment tests (`housewalk::enter_box`) + inflated walker push radius (`BODY_RADIUS`) so fast Arcade ferals (`172 u/s`) cannot tunnel. Corner posts span `6 × 6` u so orthogonal walls meet with zero seam gaps (`SEAM = 0.01`).
+2. **Stage-Aware Sight & Ballistics:**
+   - Stage 0 (Blueprint): zero collision, zero sight block, zero bullet stop.
+   - Stage 1 (Stud Frame): solid to bodies, **transparent** to sight cones and bullets.
+   - Stage 2 (Plank Cladding): solid, blocks `sight_blocked`, absorbs bullets via `breaking::bullets(SIDING)` (`16.0`).
+   - Stage 3 (Scrap Plate): solid, blocks sight, absorbs bullets via `breaking::bullets(PLATE)` + metallic ring.
+3. **Zombie Pathing & Bashing:** Reuses `building::TRIES = 2.0 s`. Hunting zombies route around walls or through open doorways; blocked for 2 s, they lock onto the nearest obstructing wall/barricade/`WallHole` patch and bash with `door.rs` cadences. Spike barricades intentionally do **not** hard-block pathing so zombies walk across and take damage.
+4. **Indoors, Roofs & Weather (`weather.md`):** Player Roof Panels register roof boxes so `world.indoors(x, y, z)` and rain/snow particle occlusion treat enclosed cabins as real interiors; Rain Barrels check the same roof test to require open sky.
+5. **Ladders & Clearances (`ladders.md`):** Blueprints overlapping a ladder's foot zone, rail column, or parapet step-over deck are rejected at placement time.
+6. **Inventory & Conservation:** Building consumes items solely through `gamerules_rs::pack` (`invwin`/`invdraw`), keeping strict item conservation on feed, interrupt, and refund (`WHOLE = 0.5` refund threshold on damaged dismantles; 100% refund on unfinished blueprints).
+
+---
+
+## Permanence & Decay
+
+- **Single-Player:** Player-built structures and crafted props are **permanent forever** — they never decay over time and only change through zombie damage or explicit player dismantling.
+- **Multiplayer:** Uses **Presence + Diegetic Base Anchor decay** (zero daily resource tax), with full timers, soft piece cap, diegetic visual stages, optional rain weathering, and server flags specified in [`docs/design/coop-building.md`](coop-building.md#permanence--multiplayer-decay-decided). Unanchored lone clutter decays after 48–72 h untouched; anchored bases stay fresh for 7 real-world days via passive squad activity before visibly weathering (drooping flag, weathered grey planks) and crumbling outer-first.
+
+---
+
+## Proposed Engine Crate Layout & Phased Rollout
+
+Keep pure rules in `world/survival` (Rattle dialect, zero external crates, no `static mut`) and mirror C1 crafting's separation:
+
+| Crate / File | Responsibility |
+|---|---|
+| `world/survival/src/structure.rs` *(new, pure)* | Structure defs (`Kind`, `Tier`, `Stage`), `item::*` material lists, HP/DPS/noise tables, connectivity rule helpers |
+| `world/survival/src/mode.rs` *(small edit)* | Add `blueprint_build: bool` (`true` in Hardcore, configurable in Arcade; independent from `voxel_build`) |
+| `world/worldlib/src/survive_fortify.rs` *(new)* | Snapping (house `WallHole`/windows, `40×40` floor/wall grid, `HOUSE_LINE`/`LINE`, `Built::foot` stilts), connectivity checks, roof registration, feeding via `gamerules_rs::pack`, build ticks emitting `foes.noise` |
+| `world/worldlib/src/breakwall.rs` *(small edit)* | Expose `Cut` snap anchors for unpatched `WallHole` and window openings |
+| `world/worldvk/src/fortifydraw.rs` *(new)* | Translucent blueprint ghosts via `draw_dynamic_blend`, stage meshes, drop-zone brackets hooking into `invwin`/`invdraw`, and `night.glsl` lamp registration for campfires/work lights |
+| `world/survivalcheck/src/fortify.rs` *(new)* | Pure + headless checks: standalone 2-storey cabin (floor → walls → door → stairs → 2nd floor → roof), rain occlusion, opening fortification, connectivity rejection, zombie bashing, and 100% blueprint refund conservation |
+
+### Implementation Slices
+
+1. **Slice F1 — Opening Fortification (Tier 0):** Window barricades (1–4 planks + scrap plate), `WallHole` patching, reinforced door bar brackets. Lowest collision risk, immediate Hardcore impact.
+2. **Slice F2 — Camp & Utility Blueprints (Tier 2):** Merge/unify with C1 crafting's Campfire, Spike Barricade, Field Workbench, and Battery Work Light; add Rain Barrel (`weather.md`) and Wooden Storage Crate.
+3. **Slice F3 — Standalone Single-Storey Buildings (Tier 1A):** `40×40` stilt foundations/floors, thin stud/plank/metal walls, corner posts, doorframes, window-walls, and swinging wooden doors (`door.rs`).
+4. **Slice F4 — Multi-Storey, Roofs & Real Indoors (Tier 1A):** Stairs/ramps, retractable rope ladders (`ladders.md`), 2nd-floor decks with connectivity checks, flat/pitched Roof Panels registering `world.indoors` & rain occlusion.
+5. **Slice F5 — Co-op Blueprints & Territory:** Follow [`docs/design/coop-building.md`](coop-building.md) (squads, permissions, Protocol 8 `wire` sync, staging pallets, `resets.rt` exemption, `.rt` concurrency proofs).
