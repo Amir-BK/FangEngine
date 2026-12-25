@@ -3,7 +3,7 @@
 // key and mouse along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there, and drops
 // a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
 // find back to it by themselves, and to where they stood.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 90 s; writes pictures to build/online/
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     90 s, up to three minutes beside others; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
