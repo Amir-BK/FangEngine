@@ -1,0 +1,68 @@
+//! Which of several players a zombie is after.
+
+ghost { from native.List use get_elem? };
+
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+}
+
+/// Somebody it sees: who, where, and how far away (`gap`).
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub who: u16,
+    pub at: Place,
+    pub gap: u64,
+}
+
+/// More than this (65536 game units, 2 km) counts as this, each way.
+const WIDEST: u32 = 16777216;
+
+fn along(a: u32, b: u32) -> u64
+    ensures { result ≡ specs.along a b }
+{
+    let d = if a < b { b - a } else { a - b };
+    (if d < WIDEST { d } else { WIDEST }) as u64
+}
+
+/// The square of how far apart two places are, in plan.
+pub fn gap(a: &Place, b: &Place) -> u64
+    ensures { result ≡ specs.gap a.now b.now }
+{
+    let x = along(a.x, b.x);
+    let y = along(a.y, b.y);
+    x * x + y * y
+}
+
+/// What decides: the square of the distance, half of it for the one that it is after already.
+fn weight(s: &Seen, held: u16) -> u64
+    ensures { result ≡ specs.weight held s.now }
+{
+    if s.who == held { s.gap / 2 } else { s.gap }
+}
+
+/// Whom it goes after, of those it sees: the nearest, but it stays with the one it is after already (`held`) until another is at less than about
+/// two thirds of that distance. So two players who walk side by side do not have it run to and fro.
+pub fn choose(seen: &[Seen], held: u16) -> Option<usize>
+    ensures nobody { result ≡ None → length seen.now ≡ 0 }
+    ensures there { (i : ℕ) → result ≡ Some i → i < length seen.now }
+    ensures least {
+        (i j : ℕ) (one other : types.choice-Seen) → result ≡ Some i → get_elem? seen.now i ≡ Some one → get_elem? seen.now j ≡ Some other →
+        specs.weight held one ≤ specs.weight held other
+    }
+{
+    if seen.len() == 0 {
+        return None;
+    }
+    let mut best: usize = 0;
+    let mut i: usize = 1;
+    while i < seen.len() {
+        if weight(&seen[i], held) < weight(&seen[best], held) {
+            best = i;
+        }
+        i += 1;
+    }
+    Some(best)
+}

@@ -1,0 +1,69 @@
+//! The dead of the island: a record for every resident that has been killed, so that it does not come out of its house again as if nothing had been. They
+//! come back a third at a time, 20, 30 and 40 minutes after the last one of their chunk was killed (resets.rt has the gate, which asks who is near).
+
+ghost { from native.List use get_elem? };
+
+/// One that is dead.
+#[derive(Clone, Copy)]
+pub struct Grave {
+    /// Who: its chunk and its place among those who live there, as worldlib numbers them.
+    pub id: u32,
+    /// The chunk where it lived, each number plus 32768.
+    pub area_x: u16,
+    pub area_y: u16,
+    /// When the last one of that chunk was killed, in seconds since 1970.
+    pub touched: u64,
+}
+
+/// The most that are remembered. One more that is killed is back when somebody comes there again.
+pub const GRAVES_MOST: usize = 4096;
+/// Seconds after the last death: the first third, and how much later each other one.
+pub const FIRST_AFTER: u64 = 1200;
+pub const NEXT_AFTER: u64 = 600;
+
+/// Which third it is in is by its place among the residents of its chunk.
+pub fn back_after(id: u32) -> u64
+    ensures { result ≡ 1200 + id % 8 % 3 * 600 }
+{
+    FIRST_AFTER + (id % 8 % 3) as u64 * NEXT_AFTER
+}
+
+pub fn is_dead(graves: &[Grave], id: u32) -> bool
+    ensures dead { result ≡ true → (i : ℕ) × (g : types.graves-Grave) × (get_elem? graves.now i ≡ Some g) × (g.id ≡ id) }
+    ensures alive { result ≡ false → specs.NoGrave graves.now id }
+{
+    let mut i = 0;
+    while i < graves.len() {
+        if graves[i].id == id {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// One is dead. All the dead of its chunk wait anew from now on. False, and nothing changed: it was dead already, or there are too many.
+pub fn bury(graves: &mut Vec<Grave>, id: u32, area_x: u16, area_y: u16, now: u64) -> bool
+    ensures buried {
+        result ≡ true →
+        (g : types.graves-Grave) × (graves.new ≡ specs.mourned area_x area_y now graves.old ++ [ g ]) × (g.id ≡ id) × (g.area_x ≡ area_x)
+            × (g.area_y ≡ area_y) × (g.touched ≡ now) × specs.NoGrave graves.old id
+    }
+    ensures nothing { result ≡ false → graves.new ≡ graves.old }
+    ensures room { length graves.old ≤ 4096 → length graves.new ≤ 4096 }
+{
+    if graves.len() >= GRAVES_MOST || is_dead(graves, id) {
+        return false;
+    }
+    let mut all: Vec<Grave> = Vec::new();
+    'each: for &g in graves.iter() {
+        if g.area_x == area_x && g.area_y == area_y {
+            all.push(Grave { id: g.id, area_x: g.area_x, area_y: g.area_y, touched: now });
+        } else {
+            all.push(g);
+        }
+    }
+    all.push(Grave { id, area_x, area_y, touched: now });
+    *graves = all;
+    true
+}

@@ -1,7 +1,8 @@
-//! What becomes as it was: houses are full again, doors are as they were made, and what lies on the ground is gone. One gate is before all three, and
-//! it says when: the time is up since somebody last touched it, and nobody is near. A client that could still have it in view is none the wiser then.
+//! What becomes as it was: houses are full again, doors are as they were made, what lies on the ground is gone, and the dead are alive. One gate is before all
+//! of them, and it says when: the time is up since somebody last touched it, and nobody is near. A client that could still have it in view is none the wiser then.
 
 use crate::goods::House;
+use crate::graves::Grave;
 use crate::ground::Thing;
 use crate::save::Door;
 
@@ -81,6 +82,28 @@ pub fn thing(things: &mut Vec<Thing>, i: usize, eyes: &[Eye], after: u64, now: u
         return None;
     }
     Some(things.remove(i))
+}
+
+/// The dead one at `i` is alive again if it is due. Answers who.
+pub fn grave(graves: &mut Vec<Grave>, i: usize, eyes: &[Eye], after: u64, now: u64) -> Option<Grave>
+    ensures due {
+        (g : types.graves-Grave) → result ≡ Some g →
+        (get_elem? graves.old i ≡ Some g) × specs.Due eyes.now g.area_x g.area_y g.touched after now × (graves.new ≡ specs.but graves.old i)
+    }
+    ensures nothing { result ≡ None → graves.new ≡ graves.old }
+    ensures waits {
+        result ≡ None → (g : types.graves-Grave) → get_elem? graves.old i ≡ Some g → specs.Due eyes.now g.area_x g.area_y g.touched after now → ⊥
+    }
+{
+    if i >= graves.len() {
+        return None;
+    }
+    let g = graves[i];
+    if !is_due(eyes, g.area_x, g.area_y, g.touched, after, now) {
+        return None;
+    }
+    let _ = graves.remove(i);
+    Some(g)
 }
 
 /// The house at `i` is full again if it is due and something was taken or left open in it: no marks, and another round, so that other things are in it.

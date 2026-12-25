@@ -16,7 +16,9 @@ use worldlib::game::Game;
 use worldlib::led::Led;
 use worldlib::clothes;
 use worldlib::people::Outfit;
+use worldlib::standin::Blows;
 use worldlib::survive_signal;
+use survival::weapon::FISTS;
 
 use crate::figures::Figures;
 use crate::onlinebag::BagView;
@@ -264,6 +266,7 @@ fn worn(f: &Fellow) -> Outfit {
 struct Body {
     who: u16,
     ch: Character,
+    blows: Blows, // of its fists
     seen: bool, // it is somewhere in this frame
     far: f64,   // game units from the eye
 }
@@ -335,6 +338,17 @@ impl Online {
         if let Some(led) = game.led.as_mut() {
             self.line.say(&mut self.session, led);
         }
+        // the server's zombies, as they are now (the throng has gone on in the line's `say`)
+        if let Some(mob) = game.mob.as_mut() {
+            mob.follow(&self.session.throng, dt, &game.onslaught, (game.ch.x, game.ch.y), &game.cam);
+        }
+        let mut swings: Vec<[f64; 3]> = Vec::new();
+        if let Some(led) = game.led.as_mut() {
+            if led.blows.fresh {
+                led.blows.fresh = false;
+                swings.push([game.ch.x, game.ch.y, game.ch.z]);
+            }
+        }
         self.write_log(game, dt);
         self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
         let company = &mut self.session.company;
@@ -347,7 +361,7 @@ impl Online {
                 None => {
                     let mut ch = Character::new();
                     ch.set_rich(true);
-                    self.bodies.push(Body { who: who, ch: ch, seen: false, far: 0.0 });
+                    self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0 });
                     self.bodies.len() - 1
                 }
             };
@@ -364,12 +378,25 @@ impl Online {
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
                 b.far = (dx * dx + dy * dy).sqrt();
                 b.ch.show_as(&s, &game.world);
+                b.blows.age(dt);
+                b.blows.told(s.state);
+                if b.blows.fresh {
+                    b.blows.fresh = false;
+                    swings.push(s.at);
+                    if self.log > 0.0 {
+                        eprintln!("worldvk: online: {} strikes", company.list[i].name);
+                    }
+                }
+                b.ch.motion.arms_at(FISTS, b.blows.swung, b.blows.swings, 10.0);
                 if b.far < DRAWN {
                     b.ch.animate(dt);
                     b.ch.float(&game.world, game.seconds, dt);
                     b.ch.settle(&game.world, dt);
                 }
             }
+        }
+        if let Some(mob) = game.mob.as_mut() {
+            mob.swings = swings;
         }
         self.bodies.sort_by(|a, b| a.far.partial_cmp(&b.far).unwrap_or(std::cmp::Ordering::Equal));
     }
@@ -402,7 +429,9 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, led.shelves.lying.len(), self.line.trouble);
+        // (how many zombies are drawn, and the nearest three)
+        let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.

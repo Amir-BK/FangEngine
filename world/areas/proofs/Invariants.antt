@@ -8,17 +8,17 @@ from Rattle.areas.crate.given use
     ground-crowd-given, ground-find-given, resets-is_due-given,
     save-bags-given, save-doors-given, save-folks-given, save-houses-given, save-marks-given, save-pockets-given, save-put_bags-given,
     save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given,
-    save-put_things-given, save-things-given,
+    save-put_things-given, save-things-given, save-put_graves-given, save-graves-given, graves-is_dead-given, graves-bury-given,
     carry-outfit-given, save-all_loose-given, save-all_neat-given, save-entries-given, save-holders-given, save-migrate-given, save-placeds-given,
     save-put_entries-given, save-put_holders-given, save-put_placeds-given
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
     OfLot, Quiet, Unnamed, crowd, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
     saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, marked_in, sum_from, sum_of,
-    thing_bytes, thing_fits, within, without,
+    thing_bytes, thing_fits, grave_bytes, grave_fits, mourned, within, without,
     Neat, after, before, count_in, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, holder_short, loose_thing, lying, neat_holder,
     owed_in, placed_bytes, placed_fits, placed_short, starter
-from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, carry-Owed as Owed, save-Bagged as Bagged
+from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, carry-Owed as Owed, save-Bagged as Bagged
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
 
@@ -282,4 +282,34 @@ save-migrate = record {
     × all_of neat_holder now.bags;
   loop-t = λ now. ((k : ℕ) → lying k now.things + dropped k now.t-iterator ≡ dropped k now.was.things)
     × all_of loose_thing now.things;
+}
+
+-- And the dead.
+
+abbrev pub save-put_graves {𝓁} : save-put_graves-given {𝓁, _}
+save-put_graves = record {
+  loop-g = λ now. (now.out.old ++ each_bytes grave_bytes now.g-iterator ≡ now.args.out.old ++ each_bytes grave_bytes now.them.now)
+    × (all_of grave_fits now.g-iterator → all_of grave_fits now.them.now);
+}
+
+abbrev pub save-graves {𝓁} : save-graves-given {𝓁, _}
+save-graves = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes grave_bytes now.out ++ now.r.old)
+    × all_of grave_fits now.out
+    × ((all : List Grave) (rest : List ℕ) → all_of grave_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes grave_bytes all ++ rest →
+        Going grave_bytes grave_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub graves-is_dead {𝓁} : graves-is_dead-given {𝓁, _}
+graves-is_dead = record {
+  loop-i = λ now. (j : ℕ) (g : Grave) → j < now.i → get_elem? now.graves.now j ≡ Some g → g.id ≡ now.id → ⊥;
+  loop-i-measure = λ now. length now.graves - now.i;
+}
+
+abbrev pub graves-bury {𝓁} : graves-bury-given {𝓁, _}
+graves-bury = record {
+  each = λ now. (now.all ++ mourned now.area_x now.area_y now.now now.each-iterator ≡ mourned now.area_x now.area_y now.now now.graves.old)
+    × (length now.all + length now.each-iterator ≡ length now.graves.old);
 }

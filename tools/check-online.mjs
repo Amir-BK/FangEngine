@@ -4,17 +4,18 @@
 // a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
 // find back to it by themselves, and to where they stood.
 // Then tools/check-online-window.mjs: the whole inventory window, between two players with full packs.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others; writes pictures to build/online/
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others, three more when cupboards are empty; writes pictures to
+//   build/online/. Exit status 3: nothing failed, but no cupboard with something in it was found in two worlds, so what needs one is not judged. That is chance.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
-import { sleep, children, watch, wsl, answer, until, standing, last, shown, drag } from './online-page.mjs';
+import { sleep, children, watch, wsl, answer, until, standing, last, shown, drag, button } from './online-page.mjs';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 8).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 9).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -22,6 +23,7 @@ const WORD = 'sesame';
 const PORT = 20000 + Math.floor(Math.random() * 20000);
 const SERVER = `ws://127.0.0.1:${PORT}/`;
 const METRE = 1 / 0.03; // in the game's units
+const SEARCH = 180; // seconds that they look for a cupboard with something in it
 const VK = { Enter: 13, ArrowRight: 39, ArrowDown: 40 };
 mkdirSync(OUT, { recursive: true });
 rmSync(`${OUT}/fang-online.txt`, { force: true }); // what the exe of the last run kept
@@ -45,12 +47,12 @@ const dressed = (words) => (words ?? '').split('  ').filter((w) => !/^(pack|hat|
 // The bag as the log has it, without the clothes of the start: what the checks mean by having something. Each thing is place.x.y:item x count.
 const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.0.0:54x1', '4.0.0:55x1'].includes(p)));
 const what = (thing) => thing.split(':')[1];
-// (the word for a thing, as the label of what would be taken has it: survival's item.rs)
-const WORDS = [...readFileSync('world/survival/src/item.rs', 'utf8').match(/pub const WORDS[^=]*= \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+// (the word for a thing, as the label of what would be taken has it, which is not the short one of item.rs: survive_loot.rs, `word`)
+const WORDS = [...readFileSync('world/worldlib/src/survive_loot.rs', 'utf8').match(/const SHORT[^=]*= \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].replaceAll(' ', '_'));
 // A medkit or a submachine gun in the hands of one who has only jeans with pockets has no other place to go.
 const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && ['13', '52'].includes(what(p).split('x')[0]));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
-let failed = 0, unlucky = false;
+let failed = 0, unlucky = false, unjudged = false;
 function check(what, good, seen = '') {
   if (!good) failed++;
   console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
@@ -116,7 +118,7 @@ const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
   const serve = () => {
-    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${600 * 30}`)); // (stopped at the end; the steps are only for when that fails, and more than the slowest run needs)
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${900 * 30}`)); // (stopped at the end; the steps are only for when that fails, and more than the slowest run needs)
     return servers.at(-1);
   };
   let server = serve();
@@ -188,9 +190,12 @@ try {
     const s = last(bob.log);
     return s?.stage === 'here' && s;
   });
-  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
+  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[1700,0,0,0,1],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
-  check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
+  // (when six places so far from the first have a zombie within 30 m, it is by the landing instead, where the first is, too: island.rt, `somewhere`.
+  // So nearer than 60 m only when there are zombies about)
+  const foe = Math.min(...[...last(ann.log).zombies.near.values()].map((z) => Math.hypot(z[0] - a0.at[0], z[1] - a0.at[1]))) / METRE;
+  check(`the second arrives 60 to 150 m from the first, or nearer when zombies are about there (${apart.toFixed(0)} m; a zombie at ${foe.toFixed(0)} m)`, apart < 151 && (apart > 59 || foe < 180), [apart, foe]);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
 
   // ---- into one house
@@ -219,6 +224,16 @@ try {
   check('two browsers in one house', a1.indoors && b1.indoors && Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) < 15 * METRE, [a1, b1]);
   const off = [[a1, b1], [b1, a1]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
   check('each draws the other where that one stands', off.every((d) => d < 0.05), off);
+  // (a line of the log is up to half a second old: one that is after somebody makes 3 m a second, and one may have come or gone at the edge)
+  const both = [...a1.zombies.near].filter(([id]) => b1.zombies.near.has(id)).map(([id, p]) => Math.hypot(p[0] - b1.zombies.near.get(id)[0], p[1] - b1.zombies.near.get(id)[1]) / METRE);
+  check('both draw the same zombies', a1.zombies.count > 0 && Math.abs(a1.zombies.count - b1.zombies.count) <= 3 && both.length > 0 && both.every((d) => d < 3), [a1.zombies.count, b1.zombies.count, both]);
+  // (the button held as long as three blows take: world/worldlib's standin.rs)
+  const [mark, blows] = [bob.log.length, () => bob.log.slice(mark).filter((l) => /online: ann strikes/i.test(l)).length];
+  await button(ann, true);
+  await sleep(1700);
+  await button(ann, false);
+  await sleep(900);
+  check('one strikes with the left mouse button, and the other sees it', blows() >= 2 && blows() <= 4, blows());
   const opened = await Promise.all(pages.map((p) => p.evaluate('window.opened')));
   check('the doors on the way were shut, and E opened them', opened[0] + opened[1] > 0 && opened[0] + opened[1] < 12, opened);
   console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);
@@ -231,7 +246,8 @@ try {
   console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${stays.map((w) => Math.max(...w)).join(' and ')} ever; left out ${stays.map((w, i) => `${Math.round((100 * (w.length - waits[i].length)) / w.length)} %`).join(' and ')}`);
   check('the inputs do not queue at the server', high.every((n, i) => n <= 6 && waits[i].length > 0.8 * stays[i].length), high);
 
-  // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: until there is something
+  // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: from one to the next, in
+  // this house and then in those round it, until there is something
   const wants = await answer(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
   const face = async (p, [x, y]) => {
     const s = last(p.log);
@@ -245,12 +261,15 @@ try {
     await sleep(420);
   };
   const hands = () => pages.map((p) => last(p.log).hand);
-  let looked = 0, full = null;
+  let looked = 0, empty = 0, full = null;
+  const giveUp = Date.now() + SEARCH * 1000;
   for (const line of wants.trim().split('\n').filter((l) => l.includes(' | '))) {
+    if (Date.now() > giveUp) break;
     const [front, ...ways] = line.split('|').map((w) => w.split(' ').filter(Boolean).map((p) => p.split(',').map(Number))); // (a way may be none: already there)
     looked++;
     await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
-    await until('both to be at a cupboard', 30, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
+    // (a point of a way is 0.3 m from the next)
+    await until('both to be at a cupboard', 30 + Math.max(...ways.map((w) => w.length)) * 0.3, async () => (await Promise.all(pages.map((p) => p.evaluate('window.arrived')))).every(Boolean));
     await sleep(500);
     for (const p of pages) await face(p, front[0]);
     await sleep(700);
@@ -259,12 +278,17 @@ try {
     await tap(ann, 'KeyE');
     await sleep(600);
     if (hands().every((h) => h.startsWith('Take_'))) { full = front[0]; break; }
+    if (hands().every((h) => h.startsWith('Close_'))) empty++;
     if (looked === 1) check('one opens a cupboard, and it stands open for the other', hands().every((h) => h.startsWith('Close_') || h.startsWith('Take_')), hands());
   }
-  // (what lies where is by the world's own secret: now and then there is nothing in a whole house. Then everything once more, in another world)
-  unlucky = !full && !failed && process.env.FANG_AGAIN !== '1' && looked > 0;
-  if (unlucky) throw new Error(`nothing in the ${looked} cupboards of that house`);
-  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.slice(0, 200)}`);
+  // (what lies where is by the world's own secret: now and then there is nothing in all that they get to. Then everything once more, in another world, and
+  // when there is nothing either, what needs a thing is not judged. That they opened none at all would be no chance)
+  const nothing = !full && empty > 0;
+  unlucky = nothing && !failed && process.env.FANG_AGAIN !== '1';
+  if (unlucky) throw new Error(`nothing in the ${empty} cupboards that they opened`);
+  unjudged = nothing;
+  if (nothing) console.log(`NOT JUDGED a cupboard with something in it, what one takes and drops, and the window of the bag: nothing in the ${empty} cupboards that they opened`);
+  else check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.slice(0, 200)}`);
   if (full) {
     const shot = await bob.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/cupboard.png`, Buffer.from(shot.data, 'base64'));
@@ -358,7 +382,7 @@ try {
     const picked = x2.ground === 0 && y2.ground === 0 && held(y2.bag).map(what).join() === dropped;
     check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
     // the second drops it again, for when the server is started again
-    await letGo(bob);
+    if (picked) await letGo(bob);
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     check('and drops it again', picked && last(bob.log).ground === 1 && held(last(bob.log).bag).length === 0, last(bob.log).bag);
   }
@@ -389,6 +413,8 @@ try {
 
   // ---- what they wear is what each has chosen
   const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
+  const cids = ann.log.filter((l) => /online: Cid strikes/.test(l)).length;
+  check('and the button does the same in the Windows exe', cids >= 2 && cids <= 4, cids);
   const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
   check('each is seen dressed: in the colours, trousers, hair and skin it has chosen, and in a T-shirt', seenWearing.every(([who, log]) => dressed(sees(log, who)) === dressed(SEEN[who].words)), seenWearing.map(([who, log]) => [SEEN[who].words, sees(log, who)]));
   check('and one who has found nothing, with no pack and nothing on the head', sees(ann.log, 'Cid') === SEEN.Cid.words, [sees(ann.log, 'Cid'), SEEN.Cid.words]);
@@ -426,7 +452,7 @@ try {
   const back = [[a3, a4], [b3, b4]].map(([p, q]) => Math.hypot(...p.at.map((v, k) => v - q.at[k])) / METRE);
   check('as the same players, where they stood', a3.who === a4.who && b3.who === b4.who && back.every((d) => d < 0.05), back);
   check('with the same in their bags', a3.bag === a4.bag && b3.bag === b4.bag, [a4.bag, a3.bag, b4.bag, b3.bag]);
-  check('and on the ground', a4.ground === 1 && a3.ground === 1 && b3.ground === 1, [a4.ground, a3.ground, b3.ground]);
+  if (full) check('and on the ground', a4.ground === 1 && a3.ground === 1 && b3.ground === 1, [a4.ground, a3.ground, b3.ground]);
   check('with the doors as they were', / [1-9]\d* doors and [1-9]\d* houses from /.test(server.text), server.text.split('\n').slice(-3));
   check('and are not corrected without a pause', pages.every((p, i) => unexplained(p.log.slice(marks[i])) === 0), [a3, b3]);
 
@@ -452,5 +478,6 @@ try {
 if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
 // the whole inventory window, on a server with a save of its own (the browsers above are closed: it takes the same two)
 if (spawnSync(process.execPath, ['tools/check-online-window.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
-console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
-process.exit(failed ? 1 : 0);
+if (unjudged) console.log('NOT JUDGED twice: there was nothing to be found, which is chance (not a failure of the game, and not a pass)');
+console.log(`${failed ? `${failed} FAILED` : unjudged ? 'NOT ALL JUDGED' : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
+process.exit(failed ? 1 : unjudged ? 3 : 0);

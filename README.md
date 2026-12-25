@@ -84,7 +84,7 @@ What you run depends on the compiler that built it:
   island with beaches, cliffs and an ocean, rolling land, lakes, rivers and bridges. One swims in the sea and the lakes, and rowing boats and motor
   boats lie at the shore ([docs/design/water.md](docs/design/water.md)). Every island has a radio tower that still transmits, a port, a fishing
   village and a ferry to its largest islet ([docs/design/landmarks.md](docs/design/landmarks.md)).
-- **Together on one island, a beginning:** in the launcher's mode "Online" one picks a server from a list, and players from browsers and from Windows walk about on one server, see each other in the clothes each has chosen, open doors and meet in houses. The server remembers players and doors. There is nothing to fight or to find there yet
+- **Together on one island, a beginning:** in the launcher's mode "Online" one picks a server from a list, and players from browsers and from Windows walk about on one server, see each other in the clothes each has chosen, open doors and meet in houses. The server remembers players, doors, what was taken and what was dropped. Its zombies are the same for everybody and come after whoever they notice: until there are real fights, one punch kills them, and whom they catch wakes somewhere else on the island with everything still in the bag
   ([docs/design/multiplayer.md](docs/design/multiplayer.md)).
 - **Dress the character:** clothes, hair, a hat and a backpack, from the settings menu or the console (`outfit`, `pack`, `hat`).
 - **Sound without recordings:** motors, tyres, steps, weather, guns and voices are synthesised from short text files in `sounds/`,

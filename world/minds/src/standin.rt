@@ -1,0 +1,125 @@
+//! A stand-in for fights, until slice 5 brings the real ones (docs/design/multiplayer.md, "The stand-in"). A zombie's lunge that gets hold of somebody carries
+//! them off to a landing place, and one punch kills one zombie. When either may happen is decided here; whether somebody is within reach with nothing
+//! between, and how long single player's lunge and swing last, is worldlib's word (its standin.rs). Nothing else in this crate knows of this file.
+
+/// How long the parts of a blow last, in steps, each at least 1: the wind-up, the lunge, and the rest after one that got somebody and after one that did not.
+#[derive(Clone, Copy)]
+pub struct Habit {
+    pub winds: u16,
+    pub lunges: u16,
+    pub hit: u16,
+    pub missed: u16,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Act {
+    /// It has its limbs to itself.
+    Free,
+    /// It draws back for a lunge, which way and at whom is settled,
+    Winds,
+    /// it lunges,
+    Lunges,
+    /// and it gets its breath back.
+    Rests,
+}
+
+/// Somebody it could lunge at, and which way that is.
+#[derive(Clone, Copy)]
+pub struct Prey {
+    pub who: u16,
+    pub way: u16,
+}
+
+#[derive(Clone, Copy)]
+pub struct Blow {
+    pub act: Act,
+    /// Steps that this still lasts, the one that is being made among them.
+    pub left: u16,
+    pub at: Prey,
+}
+
+pub fn calm() -> Blow
+    ensures { result.act ≡ types.standin-Act.Free }
+{
+    Blow { act: Act::Free, left: 0, at: Prey { who: 0, way: 0 } }
+}
+
+/// What it does in the next step. `prey`: whom it could lunge at from where it stands.
+pub fn next(b: &Blow, prey: Option<Prey>, h: &Habit) -> Blow
+    ensures begins {
+        result.act ≡ types.standin-Act.Winds → b.now.act ≢ types.standin-Act.Winds →
+        (b.now.act ≡ types.standin-Act.Free) × (prey ≡ Some result.at) × (specs.due h.now result ≡ h.now.winds + h.now.lunges)
+    }
+    ensures goes_on { 1 < specs.due h.now b.now → 0 < b.now.left → (specs.due h.now result + 1 ≡ specs.due h.now b.now) × (result.at ≡ b.now.at) }
+    ensures lunges { result.act ≡ types.standin-Act.Lunges → (b.now.act ≡ types.standin-Act.Winds) ⊎ (b.now.act ≡ types.standin-Act.Lunges) }
+{
+    match b.act {
+        Act::Free => match prey {
+            Some(p) => Blow { act: Act::Winds, left: h.winds, at: p },
+            None => *b,
+        },
+        Act::Winds => if b.left > 1 { Blow { act: Act::Winds, left: b.left - 1, at: b.at } } else { Blow { act: Act::Lunges, left: h.lunges, at: b.at } },
+        Act::Lunges => if b.left > 1 { Blow { act: Act::Lunges, left: b.left - 1, at: b.at } } else { Blow { act: Act::Rests, left: h.missed, at: b.at } },
+        Act::Rests => if b.left > 1 { Blow { act: Act::Rests, left: b.left - 1, at: b.at } } else { calm() },
+    }
+}
+
+/// Is this the last step of a lunge?
+pub fn ends(b: &Blow) -> bool
+    ensures { result ≡ true → (b.now.act ≡ types.standin-Act.Lunges) × (b.now.left ≤ 1) }
+{
+    b.act == Act::Lunges && b.left <= 1
+}
+
+/// After the last step of a lunge: it has caught the one that it lunged at, if it has hold of that one now. Whom, and what it does then.
+pub fn lands(b: &Blow, holds: bool, h: &Habit) -> (Blow, Option<u16>)
+    ensures caught {
+        (who : ℕ) → result.1 ≡ Some who →
+        (holds ≡ true) × (who ≡ b.now.at.who) × (b.now.act ≡ types.standin-Act.Lunges) × (b.now.left ≤ 1) × (result.0.act ≡ types.standin-Act.Rests)
+    }
+    ensures sooner { 1 < specs.due h.now b.now → 0 < b.now.left → (result.0 ≡ b.now) × (result.1 ≡ None) }
+{
+    if !ends(b) {
+        return (*b, None);
+    }
+    if holds {
+        return (Blow { act: Act::Rests, left: h.hit, at: b.at }, Some(b.at.who));
+    }
+    (Blow { act: Act::Rests, left: h.missed, at: b.at }, None)
+}
+
+/// A player's fists.
+#[derive(Clone, Copy)]
+pub struct Fists {
+    /// Steps until the next blow may come.
+    pub wait: u16,
+    /// Its player wants one,
+    pub wants: bool,
+    /// and so many have been struck, round and round: the others see one when this changes.
+    pub count: u8,
+}
+
+/// One step of them. `can`: the figure stands on its feet; `every`: steps from one blow to the next. True: a blow falls now.
+pub fn strikes(f: &Fists, can: bool, every: u16) -> (Fists, bool)
+    ensures one { result.1 ≡ true → (f.now.wants ≡ true) × (can ≡ true) × (f.now.wait ≤ 1) × (result.0.wait ≡ every) × (result.0.wants ≡ false) }
+    ensures none { result.1 ≡ false → (result.0.wait ≡ f.now.wait - 1) × (result.0.count ≡ f.now.count) }
+    ensures seen { result.1 ≡ true → result.0.count ≡ (f.now.count + 1) % 4 }
+{
+    let wait = f.wait.saturating_sub(1);
+    if wait == 0 && f.wants && can {
+        return (Fists { wait: every, wants: false, count: ((f.count as u16 + 1) % 4) as u8 }, true);
+    }
+    // (who asks a little too soon, for the line was uneven, has it when the time comes)
+    (Fists { wait, wants: f.wants && can, count: f.count }, false)
+}
+
+/// Who comes to the island comes to a place so far (30 m, squared) from every zombie, unless so many have been refused already.
+const QUIET: u64 = 65536000000;
+const REFUSED_MOST: u8 = 20;
+
+/// Is a place to be refused where the nearest zombie is that far off?
+pub fn is_refused(nearest: u64, refused: u8) -> bool
+    ensures { result ≡ true → (refused < 20) × (nearest < 65536000000) }
+{
+    refused < REFUSED_MOST && nearest < QUIET
+}

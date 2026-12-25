@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Some, ℕ, length, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?
+from Rattle.minds.crate.given use choice-choose-given
+from Rattle.minds.specs use weight
+from Rattle.minds.types use choice-Seen as Seen
+
+abbrev pub choice-choose {𝓁} : choice-choose-given {𝓁, _}
+choice-choose = record {
+  loop-i = λ now. (now.best < now.i)
+    × (now.i ≤ length now.seen.now)
+    × ((j : ℕ) (one other : Seen) → j < now.i → get_elem? now.seen.now now.best ≡ Some one → get_elem? now.seen.now j ≡ Some other →
+        weight now.held one ≤ weight now.held other);
+  loop-i-measure = λ now. length now.seen - now.i;
+}

@@ -53,6 +53,10 @@ export function read(b) {
   else if (b[0] === 12) m = { is: 'bag', pieces: pieces() };
   else if (b[0] === 13) m = { is: 'lies', id: u32(), item: u8(), count: u16(), x: u32(), y: u32(), z: u32() };
   else if (b[0] === 14) m = { is: 'cargo', id: u32(), there: u8(), pieces: pieces() };
+  else if (b[0] === 15) {
+    m = { is: 'herd', step: u32(), area: [u16(), u16()], list: [] };
+    for (let n = u16(); n > 0; n--) m.list.push({ id: u32(), x: u16(), y: u16(), z: u16(), turn: u8(), kind: u8(), state: u8() });
+  } else if (b[0] === 16) m = { is: 'moved', why: u8() };
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;

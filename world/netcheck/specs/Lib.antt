@@ -1,2 +1,3 @@
-pub from Rattle.areas.specs use all_of, bagged_short, folk_short, house_short, kept_short, save_short, holder_short, placed_short, second_short
+pub from Rattle.areas.specs use
+    all_of, bagged_short, folk_short, house_short, kept_short, save_short, holder_short, placed_short, third_short, whole_short
 pub from Rattle.wire.specs use ask_short, tell_short

@@ -9,15 +9,17 @@ pub mod probe;
 use survival::bag::{Cell, Entry};
 use survival::item;
 use wire_rs::ask::{self, Ask};
+use wire_rs::near;
 use wire_rs::tell::{self, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::led::{Cargo, Led, Wish};
+use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 7;
+pub const PROTOCOL: u16 = 8;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -43,10 +45,12 @@ pub struct Session {
     pub new_key: bool, // the server has given a key: to be kept, or the figure is lost with this session
     pub who: u16,
     pub company: Company,
-    pub notices: Vec<String>, // what the server's keeper said, for the screen to take
+    pub throng: Throng, // the zombies
+    pub notices: Vec<String>, // what the server's keeper said, or what has become of the player, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
     pub doors: u32, // news of doors
+    pub caught: u32, // times that a zombie has caught the player
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -64,10 +68,18 @@ pub fn reason(why: u8) -> &'static str {
     }
 }
 
+// Why the figure is somewhere else, for the player to read.
+pub fn moved(why: u8) -> &'static str {
+    match why {
+        1 => "A zombie got hold of you. You wake up somewhere else, with everything you had",
+        _ => "You are somewhere else now",
+    }
+}
+
 impl Session {
     // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -97,6 +109,7 @@ impl Session {
         }
         self.stage = Stage::Away;
         self.company = Company::new();
+        self.throng = Throng::new();
         self.out.clear();
         led.restart();
     }
@@ -116,6 +129,7 @@ impl Session {
                     self.new_key = true;
                 }
                 self.company = Company::new();
+                self.throng = Throng::new();
                 world.reset_doors(); // (the server says which are not as they were made)
                 self.stage = Stage::Welcome;
                 led.restart();
@@ -149,6 +163,16 @@ impl Session {
                     }
                 }
             }
+            Tell::Herd { step, area_x, area_y, list } => {
+                let them: Vec<Told> = list.iter().map(|z| Told { id: z.id, at: [near::whole(z.x, area_x), near::whole(z.y, area_y), near::whole_up(z.z)], turn: z.turn, kind: z.kind, state: z.state }).collect();
+                self.throng.told(step, &them);
+            }
+            Tell::Moved { why } => {
+                // (it stands still until the next report, which has it in another place)
+                led.taken();
+                self.caught += 1;
+                self.notices.push(moved(why).to_string());
+            }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -174,6 +198,9 @@ impl Session {
     pub fn advance(&mut self, led: &mut Led, dt: f32) {
         self.silent += dt;
         self.company.advance(dt);
+        if let Some(at) = self.company.now() {
+            self.throng.advance(at);
+        }
         for (seq, press) in led.out.drain(..) {
             self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
         }

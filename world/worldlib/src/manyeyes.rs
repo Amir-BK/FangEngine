@@ -239,12 +239,13 @@ impl World {
     }
 
     // prefetch_house for all eyes: `steps` steps (fewer when nothing is left to do), each for the wanting house nearest to any eye.
-    pub fn prefetch_house_many(&mut self, steps: i32) {
+    // Returns how many there were to do.
+    pub fn prefetch_house_many(&mut self, steps: i32) -> i32 {
         if !self.houses {
-            return;
+            return 0;
         }
         self.forget_plans();
-        for _step in 0..steps {
+        for step in 0..steps {
             let mut best = (INNER_R * INNER_R + 1, 0, 0);
             let mut slot = 0;
             let mut lot = 0;
@@ -267,9 +268,10 @@ impl World {
                 }
             }
             if best.0 > INNER_R * INNER_R {
-                break;
+                return step;
             }
             self.house_step(slot, lot);
         }
+        steps
     }
 }

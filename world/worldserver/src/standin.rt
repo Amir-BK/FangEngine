@@ -1,0 +1,132 @@
+//! The stand-in for fights on the island, until slice 5 brings the real ones (docs/design/multiplayer.md, "The stand-in", also for what goes with this file):
+//! the blows of the zombies, whom they catch, and those that a player's fist has killed. When a blow may come and what comes of it is proved in minds (its
+//! standin.rt); what is in reach is asked of worldlib (its standin.rs).
+
+use minds::choice::{self, gap, Seen};
+use minds::standin::{self, Act, Blow, Habit, Prey};
+use worldlib::horde::Body;
+use worldlib::standin::{habit, Reach};
+use worldlib::walker::Feet;
+use worldlib::world::World;
+
+use crate::horde::{place_of, Zombie};
+
+/// How long everybody is told of one that falls, in steps: long enough for every client to see it (two seconds, for one that is behind).
+const FALLS: u16 = 60;
+/// Nobody strikes one that is farther away than this, whatever its kind: 100 game units, squared, in 256ths. It saves looking at those.
+const ABOUT: u64 = 655360000;
+
+/// What a zombie does, as a client is told it (after horde's own numbers): winds up, lunges, gets its breath back, falls.
+const WINDS: u8 = 5;
+const LUNGES: u8 = 6;
+const RESTS: u8 = 7;
+pub const DOWN: u8 = 8;
+
+/// Somebody that a zombie is after.
+#[derive(Clone, Copy)]
+pub struct Quarry {
+    pub who: u16,
+    pub feet: Feet,
+}
+
+/// One that has been killed, where it falls.
+#[derive(Clone, Copy)]
+pub struct Fallen {
+    pub body: Body,
+    left: u16,
+}
+
+#[derive(Drop)]
+pub struct Standin {
+    reach: Reach,
+    /// Who has been caught in this step, the same one perhaps twice.
+    pub caught: Vec<u16>,
+    pub fallen: Vec<Fallen>,
+    /// Nobody is carried off (main.rt, `--caught stay`).
+    pub stay: bool,
+}
+
+/// The number of what it does, for the clients; None: what its head says.
+pub fn state_of(b: &Blow) -> Option<u8> {
+    match b.act {
+        Act::Free => None,
+        Act::Winds => Some(WINDS),
+        Act::Lunges => Some(LUNGES),
+        Act::Rests => Some(RESTS),
+    }
+}
+
+impl Standin {
+    #[unconfined]
+    pub fn new() -> Standin {
+        Standin { reach: Reach::new(), caught: Vec::new(), fallen: Vec::new(), stay: false }
+    }
+
+    /// One step of what one of them does with its limbs. `after`: whom it is after, and whether it sees them now; `at`: the one that its blow is for, if they
+    /// can be caught. When the answer is not Free it does not walk.
+    #[unconfined]
+    pub fn blow(&mut self, world: &World, body: &mut Body, was: &Blow, after: Option<(Quarry, bool)>, at: Option<Feet>) -> Blow {
+        let of = habit(body.kind);
+        let h = Habit { winds: of.winds, lunges: of.lunges, hit: of.hit, missed: of.missed };
+        let prey = match (was.act == Act::Free, after) {
+            (true, Some((q, sees))) => self.reach.could(world, body, &q.feet, sees).map(|way| Prey { who: q.who, way }),
+            _ => None,
+        };
+        let next = standin::next(was, prey, &h);
+        if next.act == Act::Winds {
+            self.reach.winds(body, next.at.way);
+        }
+        if next.act != Act::Lunges {
+            return next;
+        }
+        self.reach.lunge(world, body, next.at.way, at);
+        if !standin::ends(&next) {
+            return next;
+        }
+        let holds = match at {
+            Some(feet) => self.reach.holds(world, body, &feet),
+            None => false,
+        };
+        let (then, caught) = standin::lands(&next, holds, &h);
+        if let Some(who) = caught {
+            if !self.stay {
+                self.caught.push(who);
+            }
+        }
+        then
+    }
+
+    /// Which of them a blow from here the way of `yaw` strikes: the nearest that it reaches.
+    #[unconfined]
+    pub fn struck(&mut self, world: &World, feet: &Feet, yaw: u16, list: &[Zombie]) -> Option<usize> {
+        let s = feet.seen();
+        let here = choice::Place { x: s.x, y: s.y, z: s.z };
+        let mut met: Vec<Seen> = Vec::new();
+        let mut index: Vec<usize> = Vec::new();
+        let mut i = 0;
+        while i < list.len() {
+            let at = place_of(&list[i].body);
+            let far = gap(&here, &at);
+            if far < ABOUT && self.reach.meets(world, feet, yaw, &list[i].body) {
+                met.push(Seen { who: 1, at, gap: far });
+                index.push(i);
+            }
+            i += 1;
+        }
+        // (nobody is after one of them already: only how far they are counts)
+        let k = choice::choose(&met, 0)?;
+        if k < index.len() { Some(index[k]) } else { None }
+    }
+
+    pub fn falls(&mut self, body: Body) {
+        self.fallen.push(Fallen { body, left: FALLS });
+    }
+
+    /// A step has begun.
+    pub fn begins(&mut self) {
+        for f in self.fallen.iter_mut() {
+            f.left = f.left.saturating_sub(1);
+        }
+        self.fallen.retain(|f| f.left > 0);
+    }
+}

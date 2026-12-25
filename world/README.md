@@ -15,6 +15,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `survival` | the rules of the survival game: items, needs, weapons, zombies, loot |
 | `gate` `wire` | plain Rattle, proved: the multiplayer server's connections, and its messages ([README](worldserver/README.md)) |
 | `areas` | plain Rattle, proved: what a server's world remembers, as a file, and the book of doors |
+| `minds` | plain Rattle, proved: whom a server's zombies are after, what they see and hear |
 | `wire_rs` | `wire` for `rustc`, written by `tools/strip.sh` |
 
 | Programs | |

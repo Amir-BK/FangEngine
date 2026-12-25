@@ -25,6 +25,11 @@ const WHO: usize = 4;
 const KEYS: [&str; WHO] = ["30b0b178928c354907d7ecf27317ba0f", "b5458acdcb84ce75e852ca6408ab576a", "e6e2c3168c76fbf229938efc2b4f9fc2", "51d8e151711b22555d5ec93ae4261e1b"];
 const HASHES: [&str; WHO] = ["5cdb85829f7cded117851e68f3ce329ce57ae1d24190e18964f2a069301fa7aa", "01e5bc4be45a1b89b21afb5db338efa0fcccb835805461c2df64c8b0e31d4a9d", "f160a139c35c4e22b1adfa2a3b1a3d3423c5c2f0119e53609e2a49a4252623eb", "f0b8fbd71274c7779c39374d8ad151abb13b7bcacbc762c234505c924cc5527b"];
 
+// The key of the k-th of the four, for others who want a full pack (ladder.rs, `come`).
+pub fn key(k: usize) -> Option<Vec<u8>> {
+    KEYS.get(k).map(|h| bytes_of(h))
+}
+
 fn bytes_of(hex: &str) -> Vec<u8> {
     (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect()
 }
@@ -106,6 +111,7 @@ fn census(s: &mut Stage3, hands: &mut [Hand]) -> (Vec<u64>, bool) {
         let k = match by {
             Some(k) => k,
             None => {
+                println!("     a garment ({}) lies where none of them can look into it, so it is not counted", item::WORDS[what as usize]);
                 all = false;
                 continue;
             }

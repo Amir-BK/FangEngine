@@ -59,6 +59,9 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     };
     let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack.item == stack.item && l.stack.count == stack.count) && s.clients[one].led.bag.get(Cell::of(&stack)).is_none();
     check.line(seen && whole && far < 30.0 && near.iter().all(|&k| lying_of(&s.clients[k]) == there), &format!("what one drops ({} of item {}) lies by its feet for all {} there", stack.count, stack.item, near.len()));
+    if !(seen && whole && far < 30.0) {
+        println!("     {:.2} m off; {}", far * 0.03, near.iter().map(|&k| format!("P{} has {}; lying {}", k, bag_of(&s.clients[k]), lying_of(&s.clients[k]))).collect::<Vec<_>>().join(" | "));
+    }
 
     let outside = PLAYERS - 1;
     let had = have(s, &[outside]);

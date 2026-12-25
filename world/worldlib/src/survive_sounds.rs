@@ -14,10 +14,11 @@ use survival::weapon;
 use crate::boatmodel::ROW;
 use crate::game::Game;
 use crate::ladders::RUNG;
+use crate::mob::Mob;
 use crate::obstacle::Obstacle;
 use crate::sounding::ground;
 use crate::survive::{Event, EventKind, Survival, CHEST};
-use crate::survive_foes::Zombie;
+use crate::survive_foes::{Foes, Zombie};
 
 const PLANTS: f32 = 0.02; // the phase of the walk, the jog and the sprint at which the left foot lands; the right one half a cycle later
 const STEP_GAP: f32 = 0.16; // seconds: no two steps of one figure are nearer (a change of clip can pass a landing twice)
@@ -129,6 +130,21 @@ fn blade(w: u8) -> bool {
 
 fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt()
+}
+
+// A zombie's voice goes where the zombie goes. True: it is over, for that one is gone, or dead and this is not its last breath.
+fn carried(r: &mut Ring, foes: &Foes) -> bool {
+    let mut gone = true;
+    for z in &foes.list {
+        if z.id == r.who {
+            // the dying one still has its last breath
+            gone = !z.alive() && r.preset != voice_of(z.kind, 3);
+            r.x = z.x;
+            r.y = z.y;
+            r.z = z.z + HEAD * foe::def(z.kind).scale;
+        }
+    }
+    gone
 }
 
 // What a zombie says: 0 by itself, 1 it has noticed somebody, 2 it attacks, 3 it dies.
@@ -258,8 +274,11 @@ impl Once {
             for i in 0..s.events.len() {
                 self.event(game, s, s.events[i], i);
             }
-            self.zombies(game, s, dt);
+            self.zombies(game, &s.foes, (s.player.x, s.player.y), dt);
             self.heart(game, s, dt);
+        }
+        if let Some(m) = &game.mob {
+            self.shared(game, m, dt);
         }
         self.feet(game, dt);
     }
@@ -290,16 +309,7 @@ impl Once {
                 Until::Over => false,
             };
             if r.who != 0 {
-                gone = true;
-                for z in &s.foes.list {
-                    if z.id == r.who {
-                        // the dying one still has its last breath
-                        gone = !z.alive() && r.preset != voice_of(z.kind, 3);
-                        r.x = z.x;
-                        r.y = z.y;
-                        r.z = z.z + HEAD * foe::def(z.kind).scale;
-                    }
-                }
+                gone = carried(r, &s.foes);
             }
             if gone {
                 if r.who != 0 && r.age < 0.0 {
@@ -310,6 +320,44 @@ impl Once {
                 k += 1;
             }
         }
+    }
+
+    // The zombies of a shared world (mob.rs): their voices and feet, and the call of one that has caught sight of somebody.
+    fn shared(&mut self, game: &Game, m: &Mob, dt: f32) {
+        let mut k = 0;
+        while k < self.rings.len() {
+            let r = &mut self.rings[k];
+            if r.who != 0 && carried(r, &m.foes) {
+                self.rings.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        for id in &m.noticed {
+            for z in &m.foes.list {
+                if z.id == *id {
+                    // several that notice at once do not answer in chorus
+                    let later = 0.5 * self.rng.next_f32();
+                    self.say(game, z, 1, later);
+                }
+            }
+        }
+        // (the stand-in for fights, as `event` has it for one)
+        for z in &m.foes.list {
+            if m.attacks.contains(&z.id) {
+                self.say(game, z, 2, 0.0);
+            }
+            if m.fell.contains(&z.id) {
+                self.ring(game, "blow", "hit_blunt", (z.x, z.y, z.z + CHEST), 4.0, 1.0);
+                self.say(game, z, 3, 0.05);
+                let i = self.ring(game, "blow", "falls", (z.x, z.y, z.z), 4.0, 1.0);
+                self.rings[i].age = -0.5;
+            }
+        }
+        for p in &m.swings {
+            self.ring(game, "blow", "swing_fists", (p[0], p[1], p[2] + CHEST), 5.0, 1.0);
+        }
+        self.zombies(game, &m.foes, (game.ch.x, game.ch.y), dt);
     }
 
     // How many moan, or how many call out.
@@ -654,14 +702,14 @@ impl Once {
         }
     }
 
-    fn zombies(&mut self, game: &Game, s: &Survival, dt: f32) {
+    fn zombies(&mut self, game: &Game, foes: &Foes, ear: (f64, f64), dt: f32) {
         for n in self.near.iter_mut() {
             n.kept = false;
         }
-        let (px, py) = (s.player.x, s.player.y);
+        let (px, py) = ear;
         let mut walkers: Vec<(f64, usize)> = Vec::new(); // those whose steps are heard, the nearest first
-        for i in 0..s.foes.list.len() {
-            let z = s.foes.list[i];
+        for i in 0..foes.list.len() {
+            let z = foes.list[i];
             let d = flat(z.x, z.y, px, py);
             if !z.alive() || d > VOICE_FAR {
                 continue;
@@ -710,7 +758,7 @@ impl Once {
             }
         }
         for w in &walkers {
-            let z = s.foes.list[w.1];
+            let z = foes.list[w.1];
             let mut lands = false;
             for n in self.near.iter_mut() {
                 if n.id == z.id && n.foot != half(z.phase) {

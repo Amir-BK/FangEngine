@@ -3,11 +3,12 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌++◌, ◌≡◌
 from Rattle.wire.crate.given use
-    tell-marks-given, tell-others-given, tell-pieces-given, tell-put_marks-given, tell-put_others-given, tell-put_pieces-given
+    tell-marks-given, tell-others-given, tell-pieces-given, tell-put_marks-given, tell-put_others-given, tell-put_pieces-given,
+    tell-put_zombies-given, tell-zombies-given
 from Rattle.wire.crate.proofs.Lists use Going as ListGoing
 from Rattle.wire.crate.proofs.Others use Going
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, piece_bytes, piece_fits
-from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Piece as Piece
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, piece_bytes, piece_fits, zombie_bytes, zombie_fits
+from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Piece as Piece, tell-Zombie as Zombie
 
 abbrev pub tell-put_others {𝓁} : tell-put_others-given {𝓁, _}
 tell-put_others = record {
@@ -35,6 +36,12 @@ tell-put_pieces = record {
     × (all_of piece_fits now.p-iterator → all_of piece_fits now.pieces.now);
 }
 
+abbrev pub tell-put_zombies {𝓁} : tell-put_zombies-given {𝓁, _}
+tell-put_zombies = record {
+  loop-o = λ now. (now.out.old ++ each_bytes zombie_bytes now.o-iterator ≡ now.args.out.old ++ each_bytes zombie_bytes now.list.now)
+    × (all_of zombie_fits now.o-iterator → all_of zombie_fits now.list.now);
+}
+
 abbrev pub tell-marks {𝓁} : tell-marks-given {𝓁, _}
 tell-marks = record {
   each = λ now. (length now.out + now.left ≡ now.n)
@@ -52,5 +59,15 @@ tell-pieces = record {
     × all_of piece_fits now.out
     × ((all : List Piece) → all_of piece_fits all → length all ≡ now.n → now.args.r ≡ each_bytes piece_bytes all →
         ListGoing piece_bytes piece_fits now.out now.r now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub tell-zombies {𝓁} : tell-zombies-given {𝓁, _}
+tell-zombies = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r ≡ each_bytes zombie_bytes now.out ++ now.r)
+    × all_of zombie_fits now.out
+    × ((all : List Zombie) → all_of zombie_fits all → length all ≡ now.n → now.args.r ≡ each_bytes zombie_bytes all →
+        ListGoing zombie_bytes zombie_fits now.out now.r now.left all);
   each-measure = λ now. now.left;
 }

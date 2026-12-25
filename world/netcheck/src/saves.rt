@@ -5,7 +5,8 @@
 use areas::carry::{self, Owed};
 use areas::goods::House;
 use areas::ground::Thing;
-use areas::save::{self, Bagged, Door, Dropped, Folk, Kept, Old, Pocketed, Save};
+use areas::graves::Grave;
+use areas::save::{self, Bagged, Door, Dropped, Folk, Kept, Old, Pocketed, Save, Whole};
 use gamerules::pack::{self, Entry};
 use gamerules::things::HANDS;
 use std::fs;
@@ -218,9 +219,89 @@ impl Dice {
         Kept { save, secret, rules, bags, houses, things }
     }
 
+    /// The same with up to 60 dead.
+    fn whole(&mut self) -> Whole
+        ensures { specs.whole_short result }
+    {
+        let kept = self.kept();
+        let dead = self.below(61) as usize;
+        let mut graves: Vec<Grave> = Vec::new();
+        'graves: while graves.len() < dead {
+            let (id, area_x, area_y, touched) = (self.u32(), self.u16(), self.u16(), self.next());
+            graves.push(Grave { id, area_x, area_y, touched });
+        }
+        Whole { kept, graves }
+    }
+
+    /// Twelve players with the numbers 1 to 12, each of whom stood somewhere.
+    fn people(&mut self) -> Vec<Folk>
+        ensures { (length result ≤ 12) × specs.all_of specs.folk_short result }
+    {
+        let mut v: Vec<Folk> = Vec::new();
+        'people: while v.len() < 12 {
+            let who = v.len() as u16 + 1;
+            let f = self.folk();
+            v.push(Folk { who, hash: f.hash, name: f.name, looks: f.looks, placed: 1, feet: f.feet, spent: f.spent });
+        }
+        v
+    }
+
+    /// And what each of them wears, carries and is owed.
+    fn bags(&mut self) -> Vec<Bagged>
+        ensures { (length result ≤ 12) × specs.all_of specs.holder_short result }
+    {
+        let mut v: Vec<Bagged> = Vec::new();
+        'bags: while v.len() < 12 {
+            let who = v.len() as u16 + 1;
+            let list = self.list();
+            let mut owed: Vec<Owed> = Vec::new();
+            if self.below(4) == 0 {
+                let (item, count) = (self.u8(), self.u16());
+                owed.push(Owed { item, count });
+            }
+            v.push(Bagged { who, list, owed });
+        }
+        v
+    }
+
+    /// Or the pockets of each, on an island of before the grid inventory.
+    fn pocketed(&mut self) -> Vec<Pocketed>
+        ensures { (length result ≤ 12) × specs.all_of specs.bagged_short result }
+    {
+        let mut v: Vec<Pocketed> = Vec::new();
+        'bags: while v.len() < 12 {
+            let who = v.len() as u16 + 1;
+            v.push(Pocketed { who, pockets: self.pockets() });
+        }
+        v
+    }
+
+    /// An island that these have lived on: with doors, houses, things on the ground and dead.
+    fn lived(&mut self) -> Whole
+        ensures { specs.whole_short result }
+    {
+        let w = self.whole();
+        let (folk, bags) = (self.people(), self.bags());
+        let k = w.kept;
+        let s = k.save;
+        let save = Save { stamp: s.stamp, at: s.at, word: s.word, given: s.given, folk, doors: s.doors };
+        Whole { kept: Kept { save, secret: k.secret, rules: k.rules, bags, houses: k.houses, things: k.things }, graves: w.graves }
+    }
+
+    /// One of before the grid inventory.
+    fn lived_before(&mut self) -> Old
+        ensures { specs.third_short result }
+    {
+        let k = self.old();
+        let (folk, bags) = (self.people(), self.pocketed());
+        let s = k.save;
+        let save = Save { stamp: s.stamp, at: s.at, word: s.word, given: s.given, folk, doors: s.doors };
+        Old { save, secret: k.secret, rules: k.rules, bags, houses: k.houses, things: k.things }
+    }
+
     /// The same of before the grid inventory: pockets, and things that are a stack each.
     fn old(&mut self) -> Old
-        ensures { specs.second_short result }
+        ensures { specs.third_short result }
     {
         let (save, secret, rules) = (self.save(), self.bytes(32), self.u32());
         let have = self.below(21) as usize;
@@ -418,6 +499,24 @@ fn same_all(a: &Kept, b: &Kept) -> bool {
     same_houses(&a.houses, &b.houses) && same_things(&a.things, &b.things)
 }
 
+fn same_whole(a: &Whole, b: &Whole) -> bool {
+    if !same_all(&a.kept, &b.kept) || a.graves.len() != b.graves.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.graves.len() {
+        if i >= b.graves.len() {
+            return false;
+        }
+        let (g, h) = (&a.graves[i], &b.graves[i]);
+        if g.id != h.id || g.area_x != h.area_x || g.area_y != h.area_y || g.touched != h.touched {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// A save of the first format, without bags and houses, in FILE: for a server that has to read it.
 #[unconfined]
 pub fn first(file: &String) -> bool {
@@ -452,6 +551,144 @@ pub fn second(file: &String) -> bool {
     }
 }
 
+/// All that a file of format 3 holds.
+fn same_third(a: &Old, b: &Old) -> bool {
+    if !same_second(a, b) || a.things.len() != b.things.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.things.len() {
+        if i >= b.things.len() {
+            return false;
+        }
+        let (s, t) = (&a.things[i], &b.things[i]);
+        if s.id != t.id || s.item != t.item || s.count != t.count || s.area_x != t.area_x || s.area_y != t.area_y {
+            return false;
+        }
+        if s.x != t.x || s.y != t.y || s.z != t.z || s.touched != t.touched {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A save of format 3, the last one with pockets, in FILE: the same once more.
+#[unconfined]
+pub fn third(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.old();
+    if fs::write(file, save::write_third(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_old(&bytes) {
+            Some(k) => same_third(&s, &k),
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// And one of format 4, which has the lists of the grid inventory but no dead.
+#[unconfined]
+pub fn fourth(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.kept();
+    if fs::write(file, save::write_fourth(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(w) => same_all(&s, &w.kept) && w.graves.len() == 0,
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// The save of an island that somebody has lived on, in one of the five formats, and what a server of today understands of it, with a bag for each of
+/// the players. No island has its stamp.
+fn lived(format: u32) -> (Vec<u8>, Kept) {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    if format > 3 {
+        let w = d.lived();
+        let bytes = if format == 4 { save::write_fourth(&w.kept) } else { save::write_all(&w) };
+        return (bytes, w.kept);
+    }
+    let o = d.lived_before();
+    if format > 1 {
+        let bytes = if format == 2 { save::write_second(&o) } else { save::write_third(&o) };
+        return (bytes, save::migrate(o));
+    }
+    // (format 1 has no bags: everybody is dressed as one who is new)
+    let bytes = save::write(&o.save);
+    let mut bags: Vec<Bagged> = Vec::new();
+    for f in &o.save.folk {
+        bags.push(Bagged { who: f.who, list: carry::dressed(), owed: Vec::new() });
+    }
+    (bytes, Kept { save: o.save, secret: Vec::new(), rules: 0, bags, houses: Vec::new(), things: Vec::new() })
+}
+
+/// That save, in FILE.
+#[unconfined]
+pub fn moved(format: u32, file: &String) -> bool {
+    let (bytes, _) = lived(format);
+    fs::write(file, bytes).is_ok()
+}
+
+/// Has the server that was given that save left in FILE what stays when the island is another one? The players, each with its bag, and nobody stands
+/// anywhere. No door, no house, nothing on the ground and nobody dead: those were of the island before. If not: what is wrong.
+#[unconfined]
+pub fn stayed(format: u32, file: &String) -> Option<&'static str> {
+    let (_, was) = lived(format);
+    let w = match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(w) => w,
+            None => return Some("it cannot be read"),
+        },
+        Err(_) => return Some("it is not there"),
+    };
+    if w.kept.save.stamp == was.save.stamp {
+        return Some("it is still the island before");
+    }
+    if w.kept.save.doors.len() > 0 || w.kept.houses.len() > 0 {
+        return Some("doors or houses of the island before");
+    }
+    if w.kept.things.len() > 0 {
+        return Some("things on the ground of the island before");
+    }
+    if w.graves.len() > 0 {
+        return Some("the dead of the island before");
+    }
+    let (old, new) = (&was.save.folk, &w.kept.save.folk);
+    if old.len() != new.len() || was.bags.len() != old.len() || w.kept.bags.len() != old.len() {
+        return Some("not as many players or bags");
+    }
+    let mut i = 0;
+    while i < old.len() {
+        if i >= new.len() || i >= was.bags.len() || i >= w.kept.bags.len() {
+            return Some("not as many players or bags");
+        }
+        let (a, b) = (&old[i], &new[i]);
+        if a.who != b.who || a.hash != b.hash || a.name != b.name || a.looks != b.looks || a.spent != b.spent {
+            return Some("another player");
+        }
+        if b.placed != 0 {
+            return Some("a player who stands where it stood");
+        }
+        let (had, has) = (&was.bags[i], &w.kept.bags[i]);
+        if had.who != a.who || has.who != a.who {
+            return Some("a bag that is not this player's");
+        }
+        if !same_list(&had.list, &has.list) || !same_owed(&had.owed, &has.owed) {
+            return Some("a bag with something else in it");
+        }
+        i += 1;
+    }
+    None
+}
+
 /// n saves through the file: how many came back equal, and how many of the three times n spoilt ones were refused. A file that
 /// cannot be written or read counts as not come back.
 #[unconfined]
@@ -461,7 +698,7 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
     let mut refused: u64 = 0;
     let mut i: u32 = 0;
     'each: while i < n {
-        let s = d.kept();
+        let s = d.whole();
         let mut bytes: Vec<u8> = Vec::new();
         if fs::write(file, save::write_all(&s)).is_ok() {
             if let Ok(read) = fs::read(file) {
@@ -469,7 +706,7 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
             }
         }
         if let Some(got) = save::read_all(&bytes) {
-            if same_all(&s, &got) {
+            if same_whole(&s, &got) {
                 back = back.wrapping_add(1);
             }
         }
@@ -516,7 +753,7 @@ pub fn crossed(what: u32, file: &String) -> bool {
     let mut bags: Vec<Bagged> = Vec::new();
     bags.push(Bagged { who: 1, list, owed: Vec::new() });
     let k = Kept { save, secret, rules: 0, bags, houses: Vec::new(), things };
-    fs::write(file, save::write_all(&k)).is_ok() && match fs::read(file) {
+    fs::write(file, save::write_all(&Whole { kept: k, graves: Vec::new() })).is_ok() && match fs::read(file) {
         Ok(bytes) => save::read_all(&bytes).is_none() && save::why_all(&bytes) == 6,
         Err(_) => false,
     }
