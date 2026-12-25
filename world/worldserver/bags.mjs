@@ -1,8 +1,9 @@
 // The grid inventory on a running server, from a save that a server of before it has written (tools/fixtures/save3-full.bin): what was in
 // pockets has come over with nothing lost, a full pack goes from one player to another, two who reach for one thing in the same step get it
 // once, and what no game of ours would ask changes nothing. Used by tools/check-server.sh.
-//   node bags.mjs save IN OUT            OUT is IN with keys of the check's own for its eight players, and what lies on the ground let go of
-//                                        just now (else it is gone by the server's own rule, being older than half an hour, when it starts)
+//   node bags.mjs save IN OUT STAMP      OUT is IN with keys of the check's own for its eight players, and what lies on the ground let go of
+//                                        just now (else it is gone by the server's own rule, being older than half an hour, when it starts);
+//                                        and of the island STAMP, the server's own: of another one it would keep only the players and their bags
 //   node bags.mjs first PORT WORLD KEPT  plays on the server that has that save, and leaves in KEPT what there is in the end
 //   node bags.mjs again PORT WORLD KEPT  after the server has been killed and started again: it is all there still
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -40,6 +41,7 @@ if (what === 'save') {
   if (save.hashes.length !== PLAYERS) throw new Error('eight players are expected');
   save.hashes.forEach((h, i) => sha256(keyOf(i)).copy(h));
   for (const [, , touched] of save.things) touched.writeBigUInt64LE(BigInt(Math.floor(Date.now() / 1000)));
+  save.body.writeUInt32LE(parseInt(three, 16), 0);
   let sum = 0xcbf29ce484222325n;
   for (const b of save.body) sum = BigInt.asUintN(64, sum * 0x100000001b3n + BigInt(b) + 1n);
   bytes.writeBigUInt64LE(sum, 14);
