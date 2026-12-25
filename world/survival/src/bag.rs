@@ -1,201 +1,517 @@
-// bag - the pockets (10) and the hotbar (keys 1 to 9). Ported from ZombieGame's survival.js (addToInventory, moveItem,
-// consumeItem) and public/backpacks.js. Owner: the needs-and-bag slice.
-// A hotbar key names a pocket (`hotbar`, `press`); in this stub key n is pocket n - 1. The hand is the pocket the player holds:
-// what is in it decides the weapon (weapon::of_item).
+// bag - what a player of single player wears and carries (docs/design/inventory.md): the list of rules_rs::pack and the keys 1 to 9, and
+// the moves that take several of the rules' steps. Such a move is made on a copy of the list, which takes the list's place only when every
+// step has gone through: a "no" changes nothing and nothing is lost. A thing is named by its Cell, never by its place in the list.
+// A shared world still has the old pockets (pockets.rs).
 
 use crate::item::{self, ItemId, Kind};
 use crate::needs::{Consumed, Needs};
+use rules_rs::pack;
+use rules_rs::things;
 
-pub const POCKETS: usize = 10;
-pub const HOTBAR: usize = 9;
+pub use rules_rs::pack::{part, shape, shift, take, Entry};
+pub use rules_rs::things::{grid, slot, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
 
+// Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
+pub const LYING: u8 = INSIDE + PLACES;
+pub const KEYS: usize = 9;
+
+// A thing by itself: on the ground, on a shelf, in a searched container.
 #[derive(Clone, Copy)]
 pub struct Stack {
     pub item: ItemId,
     pub count: u16,
 }
 
+// A cell: a place on the body (then x and y are 0) or the grid INSIDE + place of what is there. The thing whose upper left corner lies
+// in it is named by it.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Cell {
+    pub place: u8,
+    pub x: u8,
+    pub y: u8,
+}
+
+impl Cell {
+    pub fn new(place: u8, x: u8, y: u8) -> Cell {
+        Cell { place: place, x: x, y: y }
+    }
+
+    // A place on the body.
+    pub fn on(place: u8) -> Cell {
+        Cell { place: place, x: 0, y: 0 }
+    }
+
+    pub fn of(e: &Entry) -> Cell {
+        Cell { place: e.place, x: e.x, y: e.y }
+    }
+}
+
+// Is it worn (head, top, vest, legs, back)?
+pub fn is_clothing(what: ItemId) -> bool {
+    let s = things::slot(what);
+    s == HEAD || s == TOP || s == VEST || s == LEGS || s == BACK
+}
+
+// A thing that is in no list yet.
+pub fn loose(what: ItemId, count: u16) -> Entry {
+    Entry { item: what, count: count, place: HANDS, x: 0, y: 0, turned: false }
+}
+
+pub fn index_in(list: &[Entry], cell: Cell) -> Option<usize> {
+    pack::at(list, cell.place, cell.x, cell.y)
+}
+
+// The thing that has (x, y) of a place among its cells, by the cell it is named by.
+pub fn covering(list: &[Entry], place: u8, x: u8, y: u8) -> Option<Cell> {
+    for i in 0..list.len() {
+        let e = list[i];
+        if e.place != place {
+            continue;
+        }
+        if place < INSIDE {
+            return Some(Cell::of(&e));
+        }
+        let (w, h) = shape(e.item, e.turned);
+        if x >= e.x && x - e.x < w && y >= e.y && y - e.y < h {
+            return Some(Cell::of(&e));
+        }
+    }
+    None
+}
+
+// `n` of what is in `from` of one list go to `to` of another: onto a stack of the same as many as fit, else into free cells. A garment
+// with things in it goes only onto a place on the body (or into hands), with them. False: nothing was done.
+pub fn transfer(src: &mut Vec<Entry>, from: Cell, n: u16, dst: &mut Vec<Entry>, to: Cell, turned: bool) -> bool {
+    let i = match index_in(src, from) {
+        Some(i) => i,
+        None => return false,
+    };
+    let e = src[i];
+    if n == 0 || n > e.count {
+        return false;
+    }
+    if pack::filled(src, e.place) {
+        if n != e.count {
+            return false;
+        }
+        let mut rest = src.clone();
+        let parted = pack::part(&mut rest, i);
+        if !pack::join(dst, &parted, to.place, to.x, to.y, turned) {
+            return false;
+        }
+        *src = rest;
+        return true;
+    }
+    if let Some(j) = index_in(dst, to) {
+        let b = dst[j];
+        let most = things::stack(e.item);
+        if b.item == e.item && b.count < most {
+            let k = n.min(most - b.count);
+            dst[j] = Entry { item: b.item, count: b.count + k, place: b.place, x: b.x, y: b.y, turned: b.turned };
+            let _ = pack::take(src, i, k);
+            return true;
+        }
+    }
+    if !pack::room(dst, e.item, to.place, to.x, to.y, turned, None) {
+        return false;
+    }
+    dst.push(Entry { item: e.item, count: n, place: to.place, x: to.x, y: to.y, turned: turned });
+    let _ = pack::take(src, i, n);
+    true
+}
+
+// What `pack::part` gave, which is in no list, goes anywhere but the hands of `list`: to `home`, else onto stacks and into free cells,
+// else (a garment) onto its place on the body. False: there is no room, and `list` is to be thrown away.
+fn settle(list: &mut Vec<Entry>, parted: &[Entry], home: Option<Cell>) -> bool {
+    if parted.len() == 0 {
+        return false;
+    }
+    let what = parted[0].item;
+    if let Some(h) = home {
+        if h.place != HANDS {
+            if pack::join(list, parted, h.place, h.x, h.y, false) || (h.place >= INSIDE && pack::join(list, parted, h.place, h.x, h.y, true)) {
+                return true;
+            }
+        }
+    }
+    if parted.len() == 1 {
+        let mut with = list.clone();
+        // (`add` uses the hands last, which are no room here)
+        if pack::add(&mut with, what, parted[0].count) == parted[0].count && pack::at(&with, HANDS, 0, 0).is_none() {
+            *list = with;
+            return true;
+        }
+    }
+    is_clothing(what) && pack::join(list, parted, things::slot(what), 0, 0, false)
+}
+
+// `parted`, which is in no list, goes into the hands: what was there goes out first. False: `list` is to be thrown away.
+fn into_hands(list: &mut Vec<Entry>, parted: &[Entry], home: Option<Cell>) -> bool {
+    if let Some(j) = pack::at(list, HANDS, 0, 0) {
+        let old = pack::part(list, j);
+        if !settle(list, &old, home) {
+            return false;
+        }
+    }
+    pack::join(list, parted, HANDS, 0, 0, false)
+}
+
+// `parted`, a garment that is in no list, goes onto its place on the body. What was worn there changes with it: into free hands, else it
+// is answered, with its things, to lie on the ground (empty: nothing has to). None: nothing was done.
+fn onto_body(list: &mut Vec<Entry>, parted: &[Entry]) -> Option<Vec<Entry>> {
+    if parted.len() == 0 || !is_clothing(parted[0].item) {
+        return None;
+    }
+    let slot = things::slot(parted[0].item);
+    let mut with = list.clone();
+    let mut old: Vec<Entry> = Vec::new();
+    if let Some(j) = pack::at(&with, slot, 0, 0) {
+        old = pack::part(&mut with, j);
+    }
+    if !pack::join(&mut with, parted, slot, 0, 0, false) {
+        return None;
+    }
+    if old.len() > 0 && pack::join(&mut with, &old, HANDS, 0, 0, false) {
+        old.clear();
+    }
+    *list = with;
+    Some(old)
+}
+
+// What a key is given to by itself: a weapon, food, drink, a bandage (0: nothing).
+fn group(what: ItemId) -> u8 {
+    let kind = item::def(what).kind;
+    if kind == Kind::Weapon {
+        1
+    } else if kind == Kind::Food {
+        2
+    } else if kind == Kind::Drink {
+        3
+    } else if what == item::BANDAGE {
+        4
+    } else {
+        0
+    }
+}
+
 pub struct Bag {
-    pub slots: Vec<Option<Stack>>, // POCKETS of them, always
+    pub list: Vec<Entry>,
+    pub hot: [Option<ItemId>; 9], // what the keys 1 to 9 name: a kind of thing, wherever it is
 }
 
 impl Bag {
+    // What everybody starts a life with: a T-shirt and jeans, and nothing in them.
     pub fn new() -> Bag {
-        let mut slots: Vec<Option<Stack>> = Vec::new();
-        for _i in 0..POCKETS {
-            slots.push(None);
-        }
-        Bag { slots: slots }
+        let mut bag = Bag::empty();
+        let _ = pack::join(&mut bag.list, &[loose(item::TEE, 1)], TOP, 0, 0, false);
+        let _ = pack::join(&mut bag.list, &[loose(item::JEANS, 1)], LEGS, 0, 0, false);
+        bag
     }
 
-    // What is in pocket `i` (None also for an `i` past the last one).
-    pub fn slot(&self, i: usize) -> Option<Stack> {
-        if i < self.slots.len() {
-            self.slots[i]
-        } else {
-            None
+    // Nothing at all, not even clothes.
+    pub fn empty() -> Bag {
+        Bag { list: Vec::new(), hot: [None; 9] }
+    }
+
+    // As new.
+    pub fn clear(&mut self) {
+        *self = Bag::new();
+    }
+
+    pub fn get(&self, cell: Cell) -> Option<Entry> {
+        match index_in(&self.list, cell) {
+            Some(i) => Some(self.list[i]),
+            None => None,
         }
     }
 
-    // Puts `count` of an item in: first onto its stacks, then into empty pockets. Answers how many went in.
-    pub fn add(&mut self, what: ItemId, count: u16) -> u16 {
-        let limit = item::def(what).stack;
-        let mut left = count;
-        for i in 0..self.slots.len() {
-            if let Some(s) = self.slots[i] {
-                if s.item == what && s.count < limit && left > 0 {
-                    let n = left.min(limit - s.count);
-                    self.slots[i] = Some(Stack { item: what, count: s.count + n });
-                    left -= n;
+    // What is in the hands.
+    pub fn hand(&self) -> Option<Entry> {
+        self.get(Cell::on(HANDS))
+    }
+
+    // Where one of a kind is: in the hands if one is there, else the one that came last.
+    pub fn find(&self, what: ItemId) -> Option<Cell> {
+        let mut found = None;
+        for i in 0..self.list.len() {
+            let e = self.list[i];
+            if e.item == what {
+                if e.place == HANDS {
+                    return Some(Cell::of(&e));
                 }
+                found = Some(Cell::of(&e));
             }
         }
-        for i in 0..self.slots.len() {
-            if left > 0 && self.slots[i].is_none() {
-                let n = left.min(limit);
-                self.slots[i] = Some(Stack { item: what, count: n });
-                left -= n;
-            }
-        }
-        count - left
+        found
+    }
+
+    pub fn count(&self, what: ItemId) -> u32 {
+        pack::count(&self.list, what) as u32
     }
 
     // Would one more of an item go in?
     pub fn takes(&self, what: ItemId) -> bool {
-        let limit = item::def(what).stack;
-        self.slots.iter().any(|s| match s {
-            Some(s) => s.item == what && s.count < limit,
-            None => limit > 0,
-        })
-    }
-
-    // How many of an item the bag holds.
-    pub fn count(&self, what: ItemId) -> u32 {
-        let mut n = 0u32;
-        for i in 0..self.slots.len() {
-            if let Some(s) = self.slots[i] {
-                if s.item == what {
-                    n += s.count as u32;
-                }
-            }
-        }
-        n
-    }
-
-    // Takes up to `n` of an item out, from the later pockets first. Answers how many it took.
-    pub fn spend(&mut self, what: ItemId, n: u32) -> u32 {
-        let mut left = n;
-        let mut i = self.slots.len();
-        while i > 0 && left > 0 {
-            i -= 1;
-            if let Some(s) = self.slots[i] {
-                if s.item == what {
-                    let k = left.min(s.count as u32);
-                    left -= k;
-                    let rest = s.count - (k as u16);
-                    self.slots[i] = if rest == 0 { None } else { Some(Stack { item: what, count: rest }) };
-                }
-            }
-        }
-        n - left
-    }
-
-    // Takes the whole stack out of a pocket (to drop it).
-    pub fn take(&mut self, i: usize) -> Option<Stack> {
-        if i >= self.slots.len() {
-            return None;
-        }
-        let s = self.slots[i];
-        self.slots[i] = None;
-        s
-    }
-
-    // Moves a stack onto another pocket: stacks of one item merge up to the stack size, anything else changes places.
-    pub fn move_slot(&mut self, from: usize, to: usize) -> bool {
-        if from == to || from >= self.slots.len() || to >= self.slots.len() {
-            return false;
-        }
-        let a = match self.slots[from] {
-            Some(a) => a,
-            None => return false,
-        };
-        if let Some(b) = self.slots[to] {
-            let limit = item::def(b.item).stack;
-            if a.item == b.item && b.count < limit {
-                let n = a.count.min(limit - b.count);
-                self.slots[to] = Some(Stack { item: b.item, count: b.count + n });
-                self.slots[from] = if a.count == n { None } else { Some(Stack { item: a.item, count: a.count - n }) };
+        let most = things::stack(what);
+        for i in 0..self.list.len() {
+            if self.list[i].item == what && self.list[i].count < most {
                 return true;
             }
         }
-        self.slots[from] = self.slots[to];
-        self.slots[to] = Some(a);
-        true
+        (is_clothing(what) && pack::at(&self.list, things::slot(what), 0, 0).is_none()) || pack::spot(&self.list, what).is_some()
     }
 
-    // Eats, drinks or dresses with one of what is in pocket `i`; it is used up if it helped.
-    pub fn use_slot(&mut self, i: usize, needs: &mut Needs) -> Consumed {
-        let s = match self.slot(i) {
-            Some(s) => s,
+    // Puts up to `n` of an item in; answers how many went in. A garment is put on where its place is free. The first weapon, when the
+    // hands are empty, is taken into them; the first weapon, food, drink and bandage are given a free key.
+    pub fn add(&mut self, what: ItemId, n: u16) -> u16 {
+        let mut got = 0;
+        if is_clothing(what) {
+            while got < n && self.receive(&[loose(what, 1)]) {
+                got += 1;
+            }
+        } else {
+            got = pack::add(&mut self.list, what, n);
+        }
+        if got > 0 {
+            self.bind_first(what);
+            self.arm(what);
+        }
+        got
+    }
+
+    fn arm(&mut self, what: ItemId) {
+        if item::def(what).kind != Kind::Weapon || self.hand().is_some() {
+            return;
+        }
+        let mut weapons = 0;
+        for i in 0..self.list.len() {
+            if item::def(self.list[i].item).kind == Kind::Weapon {
+                weapons += 1;
+            }
+        }
+        if weapons != 1 {
+            return;
+        }
+        if let Some(cell) = self.find(what) {
+            if let Some(i) = index_in(&self.list, cell) {
+                let n = self.list[i].count;
+                let _ = pack::shift(&mut self.list, i, n, HANDS, 0, 0, false);
+            }
+        }
+    }
+
+    // A thing with all that is in it (as `pack::part` gives it) comes in from outside: a garment onto its place if that is free, else
+    // into free cells, else into the hands. False: there is no room, and nothing was done.
+    pub fn receive(&mut self, parted: &[Entry]) -> bool {
+        if parted.len() == 0 {
+            return false;
+        }
+        let what = parted[0].item;
+        let mut took = false;
+        if is_clothing(what) {
+            took = pack::join(&mut self.list, parted, things::slot(what), 0, 0, false);
+        }
+        if !took {
+            if let Some(s) = pack::spot(&self.list, what) {
+                took = pack::join(&mut self.list, parted, s.place, s.x, s.y, s.turned);
+            }
+        }
+        if !took {
+            took = pack::join(&mut self.list, parted, HANDS, 0, 0, false);
+        }
+        if took {
+            for i in 0..parted.len() {
+                self.bind_first(parted[i].item);
+            }
+        }
+        took
+    }
+
+    // Takes up to `n` out of one cell (not a garment with things in it: `lift` takes that).
+    pub fn take(&mut self, cell: Cell, n: u16) -> u16 {
+        match index_in(&self.list, cell) {
+            Some(i) => pack::take(&mut self.list, i, n),
+            None => 0,
+        }
+    }
+
+    // Takes up to `n` of an item out, wherever it is. Answers how many it took.
+    pub fn spend(&mut self, what: ItemId, n: u32) -> u32 {
+        pack::spend(&mut self.list, what, n.min(65535) as u16) as u32
+    }
+
+    // A thing leaves with all that is in it (to drop it): it first, its things behind. Empty: nothing was there.
+    pub fn lift(&mut self, cell: Cell) -> Vec<Entry> {
+        match index_in(&self.list, cell) {
+            Some(i) => pack::part(&mut self.list, i),
+            None => Vec::new(),
+        }
+    }
+
+    // Eats, drinks or dresses a wound with one of what is in a cell; it is used up if it helped.
+    pub fn use_at(&mut self, cell: Cell, needs: &mut Needs) -> Consumed {
+        let e = match self.get(cell) {
+            Some(e) => e,
             None => return Consumed::Nothing,
         };
-        let done = needs.consume(item::def(s.item));
+        let done = needs.consume(item::def(e.item));
         if done != Consumed::Nothing {
-            self.slots[i] = if s.count <= 1 { None } else { Some(Stack { item: s.item, count: s.count - 1 }) };
+            let _ = self.take(cell, 1);
         }
         done
     }
 
-    // The pocket that hotbar key `n` (0 for the key 1) names.
-    pub fn hotbar(&self, n: usize) -> Option<usize> {
-        if n < HOTBAR {
-            Some(n)
-        } else {
-            None
-        }
-    }
-
-    // Hotbar key `n` was pressed. Food, drink and bandages are used at once; anything else (also an empty pocket: fists) is taken
-    // in hand. `hand` is the pocket held. Answers what was consumed.
-    pub fn press(&mut self, n: usize, hand: &mut usize, needs: &mut Needs) -> Consumed {
-        let i = match self.hotbar(n) {
+    // The thing in a cell is taken in hand. What was there goes back to `home`, where it came from, else into any room; without room
+    // nothing happens. `home` becomes the cell the new one came from.
+    pub fn hold(&mut self, cell: Cell, home: &mut Option<Cell>) -> bool {
+        let i = match index_in(&self.list, cell) {
             Some(i) => i,
-            None => return Consumed::Nothing,
+            None => return false,
         };
-        let usable = match self.slot(i) {
-            Some(s) => {
-                let k = item::def(s.item).kind;
-                k == Kind::Food || k == Kind::Drink || k == Kind::Heal
+        if cell.place == HANDS {
+            return true;
+        }
+        let mut with = self.list.clone();
+        let parted = pack::part(&mut with, i);
+        if !into_hands(&mut with, &parted, *home) {
+            return false;
+        }
+        self.list = with;
+        *home = Some(cell);
+        true
+    }
+
+    // What is in the hands goes back to `home`, else into any room. False: there is none, or the hands are empty.
+    pub fn put_away(&mut self, home: &mut Option<Cell>) -> bool {
+        let i = match pack::at(&self.list, HANDS, 0, 0) {
+            Some(i) => i,
+            None => return false,
+        };
+        let mut with = self.list.clone();
+        let old = pack::part(&mut with, i);
+        if !settle(&mut with, &old, *home) {
+            return false;
+        }
+        self.list = with;
+        *home = None;
+        true
+    }
+
+    // Puts on the garment in a cell. What was worn there changes with it: into free hands, else it is answered, to lie on the ground.
+    // None: nothing was done (no garment, or it is worn already).
+    pub fn wear(&mut self, cell: Cell) -> Option<Vec<Entry>> {
+        let i = match index_in(&self.list, cell) {
+            Some(i) => i,
+            None => return None,
+        };
+        let e = self.list[i];
+        if !is_clothing(e.item) || e.place == things::slot(e.item) {
+            return None;
+        }
+        let mut with = self.list.clone();
+        let parted = pack::part(&mut with, i);
+        match onto_body(&mut with, &parted) {
+            Some(left) => {
+                self.list = with;
+                Some(left)
             }
-            None => false,
+            None => None,
+        }
+    }
+
+    // The same for a garment that is not in the list (it lies on the ground, or in one that does).
+    pub fn put_on(&mut self, parted: &[Entry]) -> Option<Vec<Entry>> {
+        onto_body(&mut self.list, parted)
+    }
+
+    // And a thing that is not in the list is taken in hand.
+    pub fn hand_over(&mut self, parted: &[Entry], home: &mut Option<Cell>) -> bool {
+        let mut with = self.list.clone();
+        if !into_hands(&mut with, parted, *home) {
+            return false;
+        }
+        self.list = with;
+        *home = None;
+        true
+    }
+
+    // A drag from one cell to another: a move, a merge or (with `n` less than all) a split. Onto a taken place on the body, or onto full
+    // hands, it changes with what is there. None: nothing was done; else what has to lie on the ground.
+    pub fn drag(&mut self, from: Cell, to: Cell, turned: bool, n: u16, home: &mut Option<Cell>) -> Option<Vec<Entry>> {
+        let i = match index_in(&self.list, from) {
+            Some(i) => i,
+            None => return None,
         };
-        if usable {
-            return self.use_slot(i, needs);
+        let e = self.list[i];
+        let turned = turned && to.place >= INSIDE;
+        if from == to && turned == e.turned {
+            return None;
         }
-        *hand = i;
-        Consumed::Nothing
-    }
-
-    pub fn clear(&mut self) {
-        for i in 0..self.slots.len() {
-            self.slots[i] = None;
-        }
-    }
-
-    // Resizes the bag between POCKETS (10) and 20 slots, returning any stacks pushed out when shrinking.
-    pub fn resize(&mut self, cap: usize) -> Vec<Stack> {
-        let want = cap.max(POCKETS).min(20);
-        let mut overflow: Vec<Stack> = Vec::new();
-        while self.slots.len() < want {
-            self.slots.push(None);
-        }
-        while self.slots.len() > want {
-            if let Some(s) = self.slots.pop() {
-                if let Some(st) = s {
-                    overflow.push(st);
+        if to.place == HANDS && from.place != HANDS {
+            if let Some(h) = self.hand() {
+                if h.item != e.item || h.count >= things::stack(e.item) {
+                    return if n == e.count && self.hold(from, home) { Some(Vec::new()) } else { None };
                 }
             }
         }
-        overflow
+        if pack::shift(&mut self.list, i, n, to.place, to.x, to.y, turned) {
+            if to.place == HANDS && from.place != HANDS {
+                *home = Some(from);
+            } else if from.place == HANDS && self.hand().is_none() {
+                *home = None;
+            }
+            return Some(Vec::new());
+        }
+        if to.place < PLACES && to.place != HANDS && to.place == things::slot(e.item) && n == e.count {
+            return self.wear(from);
+        }
+        None
+    }
+
+    // A key names a kind of thing from now on, and no other key does.
+    pub fn bind(&mut self, key: usize, what: ItemId) {
+        if key >= KEYS {
+            return;
+        }
+        for k in 0..KEYS {
+            if self.hot[k] == Some(what) {
+                self.hot[k] = None;
+            }
+        }
+        self.hot[key] = Some(what);
+    }
+
+    // The first weapon, food, drink and bandage bind themselves to free keys; the key of one that is used up goes to the next.
+    fn bind_first(&mut self, what: ItemId) {
+        let g = group(what);
+        if g == 0 {
+            return;
+        }
+        let mut stale = None;
+        let mut free = None;
+        for k in 0..KEYS {
+            match self.hot[k] {
+                Some(h) => {
+                    if h == what {
+                        return;
+                    }
+                    if group(h) == g {
+                        if self.count(h) > 0 {
+                            return;
+                        }
+                        stale = Some(k);
+                    }
+                }
+                None => {
+                    if free.is_none() {
+                        free = Some(k);
+                    }
+                }
+            }
+        }
+        if let Some(k) = stale {
+            self.hot[k] = Some(what);
+        } else if let Some(k) = free {
+            self.hot[k] = Some(what);
+        }
     }
 }

@@ -361,7 +361,7 @@ impl Console {
             self.say(&format!("outfit: {}", game.ch.outfit.summary()));
             return;
         }
-        let mut o = game.ch.outfit;
+        let mut o = game.ch.chosen;
         match o.set_part(&k, arg2) {
             Ok(msg) => {
                 game.ch.set_outfit(o);

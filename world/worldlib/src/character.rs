@@ -119,7 +119,8 @@ pub struct Character {
     pub(crate) clips: Vec<Clip>,
     mesh: SkinMesh,
     pub(crate) dressed: Option<SoftMesh>, // the survivor of the richer look (people.rs); None: the clay figure
-    pub outfit: people::Outfit,
+    pub outfit: people::Outfit, // what the figure wears,
+    pub chosen: people::Outfit, // and what was chosen for it: in survival it gives hair, skin and colours only (clothes.rs)
     pub held: Option<Held>, // a weapon with a haft as the last pose() has it in the hands
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     pub motion: Motion, // weight, blows, falling and the rest, on top of the clips (motion.rs)
@@ -163,7 +164,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -171,8 +172,14 @@ impl Character {
         self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
     }
 
-    // Changes the player's outfit (clothing, backpack, hat, hair, skin) and rebuilds the active mesh if changed.
+    // Chooses the player's outfit (clothing, backpack, hat, hair, skin): the figure wears it.
     pub fn set_outfit(&mut self, outfit: people::Outfit) {
+        self.chosen = outfit.clamped();
+        self.wear(outfit);
+    }
+
+    // Dresses the figure and rebuilds the active mesh if that changes something.
+    pub fn wear(&mut self, outfit: people::Outfit) {
         let next = outfit.clamped();
         if next == self.outfit {
             return;

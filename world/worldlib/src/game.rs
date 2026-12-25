@@ -459,6 +459,8 @@ impl Game {
             }
         }
         s.start(&self.world, self.ch.x, self.ch.y, self.ch.z, self.ch.yaw);
+        let worn = crate::clothes::worn(&s.bag.list, &self.ch.chosen);
+        self.ch.wear(worn);
         self.survival = Some(s);
         self.ch.motion.survival = true;
     }

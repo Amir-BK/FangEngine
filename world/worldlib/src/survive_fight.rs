@@ -9,7 +9,9 @@ use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::bag::Cell;
 use survival::foe;
+use survival::item;
 use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
@@ -182,38 +184,42 @@ impl Survival {
         (self.fight.loaded[w as usize], self.bag.count(def.ammo))
     }
 
-    // The wheel: the next (dir > 0) or previous weapon of the bag, the fists among them.
+    // The wheel: the next (dir > 0) or previous kind of weapon one has, in the order of the ids, the fists among them. One for which there
+    // is no room to put the other away is passed over.
     pub fn cycle_weapon(&mut self, dir: i32) {
-        // the places: the fists (an empty or weaponless pocket), then the pockets with a weapon
-        let mut places: Vec<usize> = Vec::new();
-        let mut fists = None;
-        for i in 0..self.bag.slots.len() {
-            let w = match self.bag.slot(i) {
-                Some(s) => weapon::of_item(Some(s.item)),
-                None => weapon::FISTS,
+        let mut kinds: Vec<u8> = Vec::new();
+        for id in 0..item::COUNT {
+            let what = id as u8;
+            if weapon::of_item(Some(what)) != weapon::FISTS && self.bag.count(what) > 0 {
+                kinds.push(what);
+            }
+        }
+        // the places: 0 is the fists, then the kinds
+        let n = kinds.len() + 1;
+        let mut at = 0;
+        if let Some(e) = self.bag.hand() {
+            for k in 0..kinds.len() {
+                if kinds[k] == e.item {
+                    at = k + 1;
+                }
+            }
+        }
+        let mut next = at;
+        for _step in 1..n {
+            next = if dir > 0 { (next + 1) % n } else { (next + n - 1) % n };
+            let done = if next == 0 {
+                self.bag.put_away(&mut self.hand_from)
+            } else {
+                match self.bag.find(kinds[next - 1]) {
+                    Some(cell) => self.bag.hold(cell, &mut self.hand_from),
+                    None => false,
+                }
             };
-            if w != weapon::FISTS {
-                places.push(i);
-            } else if fists.is_none() {
-                fists = Some(i);
+            if done {
+                self.fight.reload_left = 0.0;
+                return;
             }
         }
-        if let Some(i) = fists {
-            places.push(i);
-        }
-        let n = places.len();
-        if n == 0 {
-            return;
-        }
-        let mut at = n - 1;
-        for k in 0..n {
-            if places[k] == self.hand {
-                at = k;
-            }
-        }
-        let next = if dir > 0 { (at + 1) % n } else { (at + n - 1) % n };
-        self.hand = places[next];
-        self.fight.reload_left = 0.0;
     }
 
     fn start_reload(&mut self, w: u8) {
@@ -255,10 +261,10 @@ impl Survival {
             self.cycle_weapon(s.keys.wheel);
         }
         if !weapon::def(self.weapon()).gun {
-            for i in 0..self.bag.slots.len() {
-                let w = self.bag.slot(i).map(|x| weapon::of_item(Some(x.item))).unwrap_or(weapon::FISTS);
-                if weapon::def(w).gun && self.fight.loaded[w as usize] as u32 + self.bag.count(weapon::def(w).ammo) > 0 {
-                    self.hand = i;
+            for i in 0..self.bag.list.len() {
+                let e = self.bag.list[i];
+                let w = weapon::of_item(Some(e.item));
+                if weapon::def(w).gun && self.fight.loaded[w as usize] as u32 + self.bag.count(weapon::def(w).ammo) > 0 && self.bag.hold(Cell::of(&e), &mut self.hand_from) {
                     break;
                 }
             }

@@ -9,10 +9,10 @@
 use fang::batch::Batch;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
 use fang::math::{cos, sin};
-use survival::bag::{Bag, Stack};
+use survival::bag::{Bag, Cell};
 use survival::item;
 use survival::mode::{self, Mode};
-use survival::needs::{Consumed, End, Exertion, Needs};
+use survival::needs::{End, Exertion, Needs};
 use survival::senses;
 use survival::weapon;
 use worldgen::edits::Edits;
@@ -121,6 +121,7 @@ pub enum EventKind {
     PickedUp,     // the item, x y z is where it lay
     Used,         // the item eaten, drunk or used
     Dropped,      // the item
+    NoRoom,       // there was none for the item, which stays where it is
     NightWarning, // dusk: the night's number
     NightFalls,   // the night's number
     Pack,         // part of the night's pack arrived: how many
@@ -139,13 +140,17 @@ pub struct Event {
 }
 
 // What the bag and container windows ask for (Survival::act): applied at the start of the next step.
+// A thing is named by its cell (survival::bag): a place on the body, a cell of a worn garment's grid, or of the grid of the garment that is
+// open where it lies (place LYING).
 #[derive(Clone, Copy)]
 pub enum Action {
-    Select(usize),      // a pocket, in the bag window (X drops it)
-    Use(usize),         // eat, drink or dress with what is in a pocket
-    Hold(usize),        // take a pocket's thing in hand
-    Move(usize, usize), // a stack from one pocket to another
-    Drop(usize),
+    Select(Cell),       // the marked cell of the bag window (X drops what is in it)
+    Use(Cell),          // eat, drink, wear or take in hand
+    Hold(Cell),         // take in hand
+    Move { from: Cell, to: Cell, turned: bool, count: u16 }, // move, merge or split; onto what is worn or held: change with it
+    Drop(Cell),         // with all that is in it
+    Bind(usize, Cell),  // key 1 is 0: it names that kind of thing from now on
+    Open(u32),          // a garment with things in it that lies near (Ground::id)
     Take(usize),        // one thing of the open container
     TakeAll,
     Close,              // the windows
@@ -237,8 +242,8 @@ pub struct Survival {
     pub mode: Mode, // arcade or hardcore (set_mode)
     pub needs: Needs,
     pub bag: Bag,
-    pub hand: usize,     // the pocket in hand
-    pub selected: usize, // the pocket marked in the bag window
+    pub hand_from: Option<Cell>, // where what is in the hands came from: it goes back there
+    pub selected: Cell,  // the cell marked in the bag window
     pub bag_open: bool,
     pub map: bool, // has a map to look at (worldvk's map.rs). To be an item one day; for now everybody has one ...
     pub gps: bool, // ... and a GPS, which shows on it where one is
@@ -303,7 +308,7 @@ pub struct Survival {
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
-    actions: Vec<Action>,
+    pub(crate) actions: Vec<Action>,
     prev_keys: u64,
     prev_buttons: u8,
     // the houses as this life has taken them in: World::edits_stamp then and the edits, and the stamp whose changes have ended
@@ -336,8 +341,8 @@ impl Survival {
             mode: mode::ARCADE,
             needs: Needs::new(),
             bag: Bag::new(),
-            hand: 0,
-            selected: 0,
+            hand_from: None,
+            selected: Cell::on(survival::bag::HANDS),
             bag_open: false,
             map: true,
             gps: true,
@@ -576,9 +581,9 @@ impl Survival {
             attack: free && !busy && input.buttons & BUTTON_LEFT != 0,
             attack_now: free && !busy && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0 && !busy,
+            reload: pressed & KEY_R != 0 && !busy && free, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
-            interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none()),
+            interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing,
             wheel: if free { input.wheel } else { 0 },
         };
@@ -638,6 +643,8 @@ impl Survival {
                 self.event(EventKind::PlayerDied, x, y, z, kills);
             }
         }
+        // the figure wears what is worn (what was chosen for it gives the colours)
+        ch.wear(crate::clothes::worn(&self.bag.list, &ch.chosen));
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
         // what the figure is seen to do about it (motion.rs)
@@ -736,19 +743,7 @@ impl Survival {
     fn bind_aboard(&mut self, pressed: u64) {
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
-                if let Some(i) = self.bag.hotbar(n) {
-                    let what = self.bag.slot(i).map(|s| s.item).unwrap_or(item::WOOD);
-                    let kind = item::def(what).kind;
-                    if kind == item::Kind::Food || kind == item::Kind::Drink || kind == item::Kind::Heal {
-                        if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
-                            self.used(what);
-                        }
-                    } else if self.rag(i) {
-                        self.bind_with(i);
-                    } else if weapon::def(self.bag.slot(i).map(|s| weapon::of_item(Some(s.item))).unwrap_or(weapon::FISTS)).gun {
-                        self.hand = i;
-                    }
-                }
+                self.press_key(n, true);
             }
         }
     }
@@ -802,7 +797,7 @@ impl Survival {
     }
 
     // The keys this file answers: C sneak, I bag, X drop, 1 to 9 the hotbar.
-    fn own_keys(&mut self, pressed: u64, ch: &mut Character) {
+    fn own_keys(&mut self, pressed: u64, _ch: &mut Character) {
         if pressed & KEY_C != 0 {
             self.sneaking = !self.sneaking;
         }
@@ -812,142 +807,28 @@ impl Survival {
             self.event(EventKind::Torch, x, y, z, 0.0);
         }
         if pressed & KEY_I != 0 {
-            if self.loot.container.is_some() {
+            if self.loot.container.is_some() || self.loot.opened.is_some() {
                 self.close_container();
                 self.bag_open = false;
             } else {
                 self.bag_open = !self.bag_open;
+                // a garment with things in it that lies near is open beside what one wears
+                if self.bag_open {
+                    self.loot.opened = self.garment_near();
+                }
             }
         }
         if pressed & KEY_BRAKE != 0 && self.bag_open {
-            self.drop_slot(self.selected);
+            self.drop_cell(self.selected);
         }
         for n in 0..HOTBAR_KEYS.len() {
             if pressed & HOTBAR_KEYS[n] != 0 {
-                if self.bag.hotbar(n).map(|i| self.bind_with(i)) == Some(true) {
-                    continue;
-                }
-                let held = match self.bag.hotbar(n) {
-                    Some(i) => self.bag.slot(i),
-                    None => None,
-                };
-                if let Some(s) = held {
-                    if item::def(s.item).kind == item::Kind::Gear {
-                        if let Some(i) = self.bag.hotbar(n) {
-                            self.equip_slot(i, ch);
-                        }
-                        continue;
-                    }
-                }
-                if self.bag.press(n, &mut self.hand, &mut self.needs) != Consumed::Nothing {
-                    if let Some(s) = held {
-                        self.used(s.item);
-                    }
-                }
+                self.press_key(n, false);
             }
         }
     }
 
-    // The hotbar key (1 to 9) of the first thing of this kind.
-    pub fn key_of(&self, kind: item::Kind) -> Option<usize> {
-        for n in 0..HOTBAR_KEYS.len() {
-            if let Some(i) = self.bag.hotbar(n) {
-                if let Some(s) = self.bag.slot(i) {
-                    if item::def(s.item).kind == kind {
-                        return Some(n + 1);
-                    }
-                }
-            }
-        }
-        None
-    }
-
-    // Is pocket `i` cloth or clothes, and the player bleeding? Then a strip of it will do for a bandage. Ours: the rules' table of items
-    // has no use for them.
-    pub fn rag(&self, i: usize) -> bool {
-        match self.bag.slot(i) {
-            Some(s) => self.needs.bleeding > 0 && (s.item == item::CLOTH || s.item == item::DIRTY_CLOTHES),
-            None => false,
-        }
-    }
-
-    // It stops the bleeding and mends nothing.
-    fn bind_with(&mut self, i: usize) -> bool {
-        if !self.rag(i) {
-            return false;
-        }
-        if let Some(s) = self.bag.slot(i) {
-            self.bag.slots[i] = if s.count <= 1 { None } else { Some(Stack { item: s.item, count: s.count - 1 }) };
-        }
-        self.needs.bleeding = 0;
-        self.needs.bleed_tick = 0.0;
-        self.needs.bleed_left = 0.0;
-        self.used(item::BANDAGE);
-        true
-    }
-
-    fn equip_slot(&mut self, i: usize, ch: &mut Character) -> bool {
-        let s = match self.bag.slot(i) {
-            Some(s) => s,
-            None => return false,
-        };
-        if item::def(s.item).kind != item::Kind::Gear {
-            return false;
-        }
-        let id = s.item;
-        let mut o = ch.outfit;
-        match id {
-            item::DAYPACK => o.pack = crate::people::PACK_DAYPACK,
-            item::FIELD_PACK => o.pack = crate::people::PACK_FIELD,
-            item::HIKING_PACK => o.pack = crate::people::PACK_HIKING,
-            item::TACTICAL_PACK => o.pack = crate::people::PACK_TACTICAL,
-            item::CAP => o.hat = crate::people::HAT_CAP,
-            item::BEANIE => o.hat = crate::people::HAT_BEANIE,
-            item::BOONIE => o.hat = crate::people::HAT_BOONIE,
-            item::JACKET => {
-                if o.top == crate::people::TOP_JACKET {
-                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
-                }
-                o.top = crate::people::TOP_JACKET;
-            }
-            item::HOODIE => {
-                if o.top == crate::people::TOP_HOODIE {
-                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
-                }
-                o.top = crate::people::TOP_HOODIE;
-            }
-            item::VEST => {
-                if o.top == crate::people::TOP_VEST {
-                    o.top_color = (o.top_color + 1) % crate::people::TOP_COLOR_COUNT;
-                }
-                o.top = crate::people::TOP_VEST;
-            }
-            item::CARGO_PANTS => o.pants = crate::people::PANTS_CARGO,
-            _ => return false,
-        }
-        ch.set_outfit(o);
-        self.bag.take(i);
-        if let Some(cap) = item::pack_pockets(id) {
-            let overflow = self.bag.resize(cap);
-            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-            for k in 0..overflow.len() {
-                self.drop_stack(overflow[k], x, y, z);
-            }
-            let len = self.bag.slots.len();
-            if len > 0 {
-                if self.selected >= len {
-                    self.selected = len - 1;
-                }
-                if self.hand >= len {
-                    self.hand = len - 1;
-                }
-            }
-        }
-        self.used(id);
-        true
-    }
-
-    fn used(&mut self, what: item::ItemId) {
+    pub(crate) fn used(&mut self, what: item::ItemId) {
         let (x, y, z) = (self.player.x, self.player.y, self.player.z);
         self.event(EventKind::Used, x, y, z, what as f64);
     }
@@ -983,54 +864,14 @@ impl Survival {
         }
     }
 
-    fn drop_slot(&mut self, i: usize) {
-        if let Some(stack) = self.bag.take(i) {
-            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-            self.drop_stack(stack, x, y, z);
-        }
-    }
-
     // Asked by the windows; done at the start of the next step.
     pub fn act(&mut self, a: Action) {
         self.actions.push(a);
     }
 
-    fn apply_actions(&mut self, ch: &mut Character) {
-        for n in 0..self.actions.len() {
-            let a = self.actions[n];
-            match a {
-                Action::Select(i) => self.selected = i,
-                Action::Use(i) => {
-                    if self.bind_with(i) {
-                        continue;
-                    }
-                    if let Some(s) = self.bag.slot(i) {
-                        if item::def(s.item).kind == item::Kind::Gear {
-                            self.equip_slot(i, ch);
-                        } else if self.bag.use_slot(i, &mut self.needs) != Consumed::Nothing {
-                            self.used(s.item);
-                        }
-                    }
-                }
-                Action::Hold(i) => self.hand = i,
-                Action::Move(from, to) => {
-                    self.bag.move_slot(from, to);
-                }
-                Action::Drop(i) => self.drop_slot(i),
-                Action::Take(i) => self.take_from_container(i),
-                Action::TakeAll => self.take_all(),
-                Action::Close => {
-                    self.bag_open = false;
-                    self.close_container();
-                }
-            }
-        }
-        self.actions.clear();
-    }
-
     // Is the bag or a container open (the mouse belongs to it)?
     pub fn ui_open(&self) -> bool {
-        self.bag_open || self.loot.container.is_some()
+        self.bag_open || self.loot.container.is_some() || self.loot.opened.is_some()
     }
 
     pub fn event(&mut self, kind: EventKind, x: f64, y: f64, z: f64, amount: f64) {
@@ -1065,8 +906,7 @@ impl Survival {
 
     // The weapon in hand (weapon::*).
     pub fn weapon(&self) -> u8 {
-        let held: Option<Stack> = self.bag.slot(self.hand);
-        match held {
+        match self.bag.hand() {
             Some(s) => weapon::of_item(Some(s.item)),
             None => weapon::FISTS,
         }

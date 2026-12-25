@@ -4,7 +4,7 @@
 // figure starts from the server's place and walks the rest again, and what is seen of the difference is eased away.
 
 use fang::math::exp2;
-use survival::bag::Bag;
+use survival::pockets::Pockets;
 
 use crate::character::{wrap_angle, Character};
 use crate::doorways::DoorName;
@@ -69,7 +69,7 @@ pub struct Led {
     pub target: Option<Target>, // what else E would do: a thing of a house, or a front
     pub wishes: Vec<Wish>, // for the server to do; whoever sends them empties it
     pub shelves: Shelves, // what lies in the houses, as the server says
-    pub bag: Bag, // and what the player has
+    pub bag: Pockets, // and what the player has
     pub bag_open: bool, // its window is: E does nothing then
     pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
@@ -85,7 +85,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::new(), bag_open: false, pressed: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Pockets::new(), bag_open: false, pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.

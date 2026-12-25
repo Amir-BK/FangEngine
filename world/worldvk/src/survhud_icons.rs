@@ -89,7 +89,7 @@ fn picture(id: ItemId) -> &'static Picture {
         item::SCRAP => &SCRAP,
         item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => &BACKPACK,
         item::CAP | item::BEANIE | item::BOONIE => &HAT,
-        item::CARGO_PANTS => &PANTS,
+        item::CARGO_PANTS | item::JEANS => &PANTS,
         _ => &CLOTHES,
     }
 }

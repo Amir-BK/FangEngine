@@ -10,6 +10,7 @@
 use fang::rng::Rng;
 
 use crate::bag::Stack;
+use crate::pockets;
 use crate::foe;
 use crate::item;
 
@@ -286,7 +287,7 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
 
 fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
     for i in 0..out.len() {
-        if out[i].item == what && out[i].count + count <= item::def(what).stack {
+        if out[i].item == what && out[i].count + count <= pockets::stack(what) {
             out[i].count += count;
             return;
         }

@@ -16,6 +16,7 @@ pub mod cars;
 pub mod character;
 pub mod chunk;
 pub mod clock;
+pub mod clothes; // what the figure of single player wears
 pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
@@ -76,6 +77,7 @@ pub mod wildlife;
 mod animal;
 pub mod strikes; // the poses of blows
 pub mod survive;
+mod survive_bag;
 pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;

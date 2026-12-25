@@ -1,8 +1,9 @@
-// item - every thing that can lie in the bag: its id, name, stack size and what using it does. Ported from ZombieGame's
+// item - every thing that can lie in the bag: its id, name and what using it does. Ported from ZombieGame's
 // public/foods.js and survival.js ITEM_TYPES (the first playable's part of them). Owner: the needs-and-bag slice.
 // The ids are a contract between the slices (loot tables, weapons, the bag, the console's `give`): add new ones at the end.
 
 use crate::weapon;
+use rules_rs::things;
 
 pub type ItemId = u8;
 
@@ -65,7 +66,9 @@ pub const VEST: ItemId = 50;
 pub const CARGO_PANTS: ItemId = 51;
 pub const SMG: ItemId = 52;
 pub const FIRE_BOTTLE: ItemId = 53; // worldlib survive_fire.rs
-pub const COUNT: usize = 54;
+pub const TEE: ItemId = 54;
+pub const JEANS: ItemId = 55;
+pub const COUNT: usize = 56;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -82,7 +85,7 @@ pub enum Kind {
 pub struct ItemDef {
     pub name: &'static str, // as shown, and as the console's `give` takes it (in any case, spaces as underscores)
     pub kind: Kind,
-    pub stack: u16,         // the most in one pocket
+    pub stack: u16,         // the most in one stack (rules_rs::things::stack)
     pub pickup: u16,        // how many one piece of loot is (15 rounds, one can)
     pub food: f64,          // added to food and water (may be negative: chips are dry)
     pub water: f64,
@@ -91,76 +94,75 @@ pub struct ItemDef {
     pub weapon: u8,         // weapon::* for a weapon; weapon::FISTS for everything else
 }
 
-fn row(name: &'static str, kind: Kind, stack: u16, pickup: u16, food: f64, water: f64, heal: f64, stops_bleeding: bool, weapon: u8) -> ItemDef {
-    ItemDef { name: name, kind: kind, stack: stack, pickup: pickup, food: food, water: water, heal: heal, stops_bleeding: stops_bleeding, weapon: weapon }
+fn row(name: &'static str, kind: Kind, pickup: u16, food: f64, water: f64, heal: f64, stops_bleeding: bool, weapon: u8) -> ItemDef {
+    ItemDef { name: name, kind: kind, stack: 1, pickup: pickup, food: food, water: water, heal: heal, stops_bleeding: stops_bleeding, weapon: weapon }
 }
 
 // What an item is. `id` is one of the constants above (anything else: dirty clothes).
 pub fn def(id: ItemId) -> ItemDef {
-    match id {
-        BEANS => row("Canned beans", Kind::Food, 10, 1, 35.0, 0.0, 0.0, false, weapon::FISTS),
-        SOUP => row("Canned soup", Kind::Food, 10, 1, 25.0, 10.0, 0.0, false, weapon::FISTS),
-        RATION_BAR => row("Ration bar", Kind::Food, 10, 1, 30.0, -3.0, 0.0, false, weapon::FISTS),
-        CHIPS => row("Chips", Kind::Food, 10, 1, 15.0, -8.0, 0.0, false, weapon::FISTS),
-        CHOCOLATE => row("Chocolate bar", Kind::Food, 10, 1, 18.0, -3.0, 0.0, false, weapon::FISTS),
-        CRACKERS => row("Crackers", Kind::Food, 10, 1, 15.0, -6.0, 0.0, false, weapon::FISTS),
-        APPLE => row("Apple", Kind::Food, 10, 1, 10.0, 8.0, 0.0, false, weapon::FISTS),
-        PEANUT_BUTTER => row("Peanut butter", Kind::Food, 10, 1, 30.0, -8.0, 0.0, false, weapon::FISTS),
-        SODA => row("Soda can", Kind::Food, 10, 1, 3.0, 25.0, 0.0, false, weapon::FISTS),
-        CEREAL => row("Cereal box", Kind::Food, 10, 1, 22.0, -5.0, 0.0, false, weapon::FISTS),
-        MRE => row("MRE", Kind::Food, 5, 1, 60.0, -5.0, 0.0, false, weapon::FISTS),
-        WATER => row("Water bottle", Kind::Drink, 10, 1, 0.0, 40.0, 0.0, false, weapon::FISTS),
-        BANDAGE => row("Bandage", Kind::Heal, 30, 3, 0.0, 0.0, 15.0, true, weapon::FISTS),
-        MEDKIT => row("Medkit", Kind::Heal, 2, 1, 0.0, 0.0, 60.0, true, weapon::FISTS),
-        BAT => row("Baseball bat", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::BAT),
-        KNIFE => row("Knife", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::KNIFE),
-        HATCHET => row("Hatchet", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::HATCHET),
-        PISTOL => row("Pistol", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::PISTOL),
-        SHOTGUN => row("Shotgun", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::SHOTGUN),
-        RIFLE => row("Hunting rifle", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::RIFLE),
-        MOSIN => row("Mosin-Nagant", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::MOSIN),
-        GARAND => row("M1 Garand", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::GARAND),
-        WINCHESTER => row("Winchester", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::WINCHESTER),
-        SMG => row("Submachine gun", Kind::Weapon, 1, 1, 0.0, 0.0, 0.0, false, weapon::SMG),
-        FIRE_BOTTLE => row("Fire bottle", Kind::Material, 6, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        AMMO_9 => row("9mm rounds", Kind::Ammo, 60, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        SHELLS => row("Shotgun shells", Kind::Ammo, 24, 8, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        AMMO_308 => row(".308 rounds", Kind::Ammo, 20, 5, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        BREAD => row("Bread loaf", Kind::Food, 6, 1, 24.0, -4.0, 0.0, false, weapon::FISTS),
-        CHEESE => row("Cheese wedge", Kind::Food, 6, 1, 26.0, -3.0, 0.0, false, weapon::FISTS),
-        PEAR => row("Pear", Kind::Food, 6, 1, 12.0, 9.0, 0.0, false, weapon::FISTS),
-        JAM => row("Strawberry jam", Kind::Food, 6, 1, 22.0, 3.0, 0.0, false, weapon::FISTS),
-        BERRIES => row("Wild berries", Kind::Food, 6, 1, 9.0, 6.0, 0.0, false, weapon::FISTS),
-        MUSHROOMS => row("Field mushrooms", Kind::Food, 6, 1, 12.0, 2.0, 0.0, false, weapon::FISTS),
-        TWINE => row("Twine", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        TAPE => row("Duct tape", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        BATTERIES => row("Batteries", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        SOAP => row("Soap", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        WOOD => row("Wood", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        NAILS => row("Nails", Kind::Material, 50, 10, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        CLOTH => row("Cloth", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        SCRAP => row("Scrap metal", Kind::Material, 10, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        DAYPACK => row("Daypack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        FIELD_PACK => row("Field pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        HIKING_PACK => row("Hiking pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        TACTICAL_PACK => row("Tactical pack", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        CAP => row("Cap", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        BEANIE => row("Beanie", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        BOONIE => row("Boonie hat", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        JACKET => row("Jacket", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        HOODIE => row("Hoodie", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        VEST => row("Vest", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        CARGO_PANTS => row("Cargo pants", Kind::Gear, 1, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        _ => row("Dirty clothes", Kind::Material, 10, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-    }
+    let mut d = table(id);
+    d.stack = things::stack(if (id as usize) < COUNT { id } else { DIRTY_CLOTHES });
+    d
 }
 
-// Bag capacity when wearing this backpack item; None for non-backpacks.
-pub fn pack_pockets(id: ItemId) -> Option<usize> {
+fn table(id: ItemId) -> ItemDef {
     match id {
-        DAYPACK | FIELD_PACK => Some(15),
-        HIKING_PACK | TACTICAL_PACK => Some(20),
-        _ => None,
+        BEANS => row("Canned beans", Kind::Food, 1, 35.0, 0.0, 0.0, false, weapon::FISTS),
+        SOUP => row("Canned soup", Kind::Food, 1, 25.0, 10.0, 0.0, false, weapon::FISTS),
+        RATION_BAR => row("Ration bar", Kind::Food, 1, 30.0, -3.0, 0.0, false, weapon::FISTS),
+        CHIPS => row("Chips", Kind::Food, 1, 15.0, -8.0, 0.0, false, weapon::FISTS),
+        CHOCOLATE => row("Chocolate bar", Kind::Food, 1, 18.0, -3.0, 0.0, false, weapon::FISTS),
+        CRACKERS => row("Crackers", Kind::Food, 1, 15.0, -6.0, 0.0, false, weapon::FISTS),
+        APPLE => row("Apple", Kind::Food, 1, 10.0, 8.0, 0.0, false, weapon::FISTS),
+        PEANUT_BUTTER => row("Peanut butter", Kind::Food, 1, 30.0, -8.0, 0.0, false, weapon::FISTS),
+        SODA => row("Soda can", Kind::Food, 1, 3.0, 25.0, 0.0, false, weapon::FISTS),
+        CEREAL => row("Cereal box", Kind::Food, 1, 22.0, -5.0, 0.0, false, weapon::FISTS),
+        MRE => row("MRE", Kind::Food, 1, 60.0, -5.0, 0.0, false, weapon::FISTS),
+        WATER => row("Water bottle", Kind::Drink, 1, 0.0, 40.0, 0.0, false, weapon::FISTS),
+        BANDAGE => row("Bandage", Kind::Heal, 3, 0.0, 0.0, 15.0, true, weapon::FISTS),
+        MEDKIT => row("Medkit", Kind::Heal, 1, 0.0, 0.0, 60.0, true, weapon::FISTS),
+        BAT => row("Baseball bat", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::BAT),
+        KNIFE => row("Knife", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::KNIFE),
+        HATCHET => row("Hatchet", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::HATCHET),
+        PISTOL => row("Pistol", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::PISTOL),
+        SHOTGUN => row("Shotgun", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SHOTGUN),
+        RIFLE => row("Hunting rifle", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::RIFLE),
+        MOSIN => row("Mosin-Nagant", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::MOSIN),
+        GARAND => row("M1 Garand", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::GARAND),
+        WINCHESTER => row("Winchester", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::WINCHESTER),
+        SMG => row("Submachine gun", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SMG),
+        FIRE_BOTTLE => row("Fire bottle", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        AMMO_9 => row("9mm rounds", Kind::Ammo, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SHELLS => row("Shotgun shells", Kind::Ammo, 8, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        AMMO_308 => row(".308 rounds", Kind::Ammo, 5, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BREAD => row("Bread loaf", Kind::Food, 1, 24.0, -4.0, 0.0, false, weapon::FISTS),
+        CHEESE => row("Cheese wedge", Kind::Food, 1, 26.0, -3.0, 0.0, false, weapon::FISTS),
+        PEAR => row("Pear", Kind::Food, 1, 12.0, 9.0, 0.0, false, weapon::FISTS),
+        JAM => row("Strawberry jam", Kind::Food, 1, 22.0, 3.0, 0.0, false, weapon::FISTS),
+        BERRIES => row("Wild berries", Kind::Food, 1, 9.0, 6.0, 0.0, false, weapon::FISTS),
+        MUSHROOMS => row("Field mushrooms", Kind::Food, 1, 12.0, 2.0, 0.0, false, weapon::FISTS),
+        TWINE => row("Twine", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        TAPE => row("Duct tape", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BATTERIES => row("Batteries", Kind::Material, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SOAP => row("Soap", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        WOOD => row("Wood", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        NAILS => row("Nails", Kind::Material, 10, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CLOTH => row("Cloth", Kind::Material, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SCRAP => row("Scrap metal", Kind::Material, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        DAYPACK => row("Daypack", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        FIELD_PACK => row("Field pack", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        HIKING_PACK => row("Hiking pack", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        TACTICAL_PACK => row("Tactical pack", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CAP => row("Cap", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BEANIE => row("Beanie", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BOONIE => row("Boonie hat", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        JACKET => row("Jacket", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        HOODIE => row("Hoodie", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        VEST => row("Vest", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        CARGO_PANTS => row("Cargo pants", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        TEE => row("T-shirt", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        JEANS => row("Jeans", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        _ => row("Dirty clothes", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
     }
 }
 
@@ -174,7 +176,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

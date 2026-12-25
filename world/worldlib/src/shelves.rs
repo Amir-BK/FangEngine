@@ -1008,7 +1008,7 @@ fn laid_house(world: &World, lot_x: u64, lot_y: u64) -> Option<(&HouseWalk, usiz
 
 // How many of an item go into one pocket.
 pub fn stack_of(item: u8) -> u16 {
-    survival::item::def(item).stack
+    survival::pockets::stack(item)
 }
 
 // The houses laid out last.
