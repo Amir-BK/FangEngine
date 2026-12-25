@@ -3,9 +3,11 @@
 // its way from each house's plan (rooms, doors, the stairs), in the front door, into every room, up every stair and out again. What it
 // checks against is worked out here from the plan and the lot, not from the game's collision lists.
 //   walkcheck            PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
+//   walkcheck part K     only one of its parts, which are all of it but the strafing keys; `part` alone: how many there are
 //   walkcheck moves      only the strafing keys and the console's teleports
 //   walkcheck sites      only the control tower, the hangar and the sheds (sites.rs); `sites list` where they stand
 //   walkcheck lodge      only the ski lodge and the dead cable car behind it (skilift.rs)
+//   walkcheck ladders    only the ladders (climb.rs); `ladders K` only the Kth kind of building with one
 //   walkcheck list       the houses taken
 //   walkcheck time       how long the frames take in which rooms are made
 //   walkcheck map K      the storeys of house K (of list) as text: walls, furniture, stairs, and where a walker does not get
@@ -13,6 +15,7 @@
 //   walkcheck route K N  a script of input for bridge/snapshot.mjs that walks from the spawn to house K (of list) and stops in its room
 //                        N (counted from 1 through the storeys; 0: outside the front door)
 
+mod climb;
 mod sites;
 mod skilift;
 
@@ -1661,9 +1664,9 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
         for k in 1..n as i32 + 1 {
             let q = k as f64 / n;
             arrived = arrived && walk(&mut g, &geo, &vec![at(from.0 + dx * q, from.1 + dy * q)], &mut t, &mut script);
-            // (only the kiosk's own front may bring the camera in, when the figure walks away from it)
+            // (only the kiosk's own front, with its frames and sills, may bring the camera in, when the figure walks away from it)
             let (ca, cf) = housewalk::to_local(&s, g.cam.x, g.cam.y);
-            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 20.0) {
+            if !((ca - s.shift).abs() < s.w * 0.5 + 20.0 && cf - s.front_b < 30.0) {
                 least = least.min(reach(&g));
             }
             high = high.max(g.cam.alt - s.base);
@@ -1710,87 +1713,125 @@ fn check_forecourt(rep: &mut Report, p: &Pick) {
     rep.line(ok && f > s.front_b + premises::ISLAND_F + 15.0, &format!("a pump stops the figure {:.0} short of its middle", f - s.front_b - premises::ISLAND_F));
 }
 
-fn run_checks() -> bool {
+// The parts of the whole check, which do not depend on each other: `walkcheck part K` runs one by itself (tools/check-walk.sh all, side by side).
+const HOUSE_PARTS: usize = 8;
+const PARTS: usize = HOUSE_PARTS + 5 + climb::PARTS;
+
+fn run_part(k: usize) -> bool {
     let mut rep = Report { fails: 0 };
-    println!("digest off {}", off_digest());
-    let g = new_game(false, false);
-    let mut quiet = g.world.plans_made == 0 && g.world.plans.len() == 0;
-    for i in 0..g.world.slots.len() {
-        quiet = quiet && g.world.slots[i].lots.len() == 0 && !g.world.slots[i].inner;
+    if k < HOUSE_PARTS {
+        check_houses(&mut rep, k);
+    } else if k == HOUSE_PARTS {
+        check_crowds(&mut rep);
+    } else if k == HOUSE_PARTS + 1 {
+        check_premises(&mut rep);
+    } else if k == HOUSE_PARTS + 2 {
+        let (cars_off, all_off) = car_boxes(false);
+        let (cars_on, all_on) = car_boxes(true);
+        rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
+    } else if k == HOUSE_PARTS + 3 {
+        sites::run(&mut rep);
+    } else if k == HOUSE_PARTS + 4 {
+        skilift::run(&mut rep);
+    } else {
+        climb::run(&mut rep, Some(k - HOUSE_PARTS - 5));
     }
-    rep.line(quiet, "with the switch off no house is planned or opened");
+    rep.fails == 0
+}
+
+fn run_checks() -> bool {
+    let mut fails = 0;
+    for k in 0..PARTS {
+        fails += !run_part(k) as u32;
+    }
+    if fails == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} parts FAILED", fails);
+    }
+    fails == 0
+}
+
+// Every HOUSE_PARTS-th of the houses, from the k-th; the first part also looks at all that were taken.
+fn check_houses(rep: &mut Report, k: usize) {
     let mut picks: Vec<Pick> = Vec::new();
     let shut = pick_houses(&mut picks);
-    let mut one = 0;
-    let mut two = 0;
-    let mut three = 0;
-    let mut shallow = 0;
-    let mut organic = 0;
+    if k == 0 {
+        println!("digest off {}", off_digest());
+        let g = new_game(false, false);
+        let mut quiet = g.world.plans_made == 0 && g.world.plans.len() == 0;
+        for i in 0..g.world.slots.len() {
+            quiet = quiet && g.world.slots[i].lots.len() == 0 && !g.world.slots[i].inner;
+        }
+        rep.line(quiet, "with the switch off no house is planned or opened");
+        let mut one = 0;
+        let mut two = 0;
+        let mut three = 0;
+        let mut shallow = 0;
+        let mut organic = 0;
+        for n in 0..picks.len() {
+            if picks[n].spec.storeys == 1 {
+                one += 1;
+            } else if picks[n].spec.storeys == 2 {
+                two += 1;
+            } else {
+                three += 1;
+            }
+            if picks[n].spec.d < 336.0 {
+                shallow += 1;
+            }
+            if picks[n].organic {
+                organic += 1;
+            }
+        }
+        rep.line(one >= 4 && two >= 4 && three >= 4 && organic >= 4 && shallow >= 1, &format!("{} houses of one storey, {} of two and {} of three taken, {} of them organic, {} shallower than 336", one, two, three, organic, shallow));
+        rep.line(shut == 0, &format!("every house of the towns can be opened ({} cannot)", shut));
+    }
     for n in 0..picks.len() {
-        if picks[n].spec.storeys == 1 {
-            one += 1;
-        } else if picks[n].spec.storeys == 2 {
-            two += 1;
-        } else {
-            three += 1;
-        }
-        if picks[n].spec.d < 336.0 {
-            shallow += 1;
-        }
-        if picks[n].organic {
-            organic += 1;
+        if n % HOUSE_PARTS == k {
+            check_house(rep, &picks[n]);
+            if n == 0 || picks[n].organic != picks[n - 1].organic {
+                println!("-- the front door of a {} house", if picks[n].organic { "organic" } else { "grid" });
+                check_door(rep, &picks[n]);
+            }
         }
     }
-    rep.line(one >= 4 && two >= 4 && three >= 4 && organic >= 4 && shallow >= 1, &format!("{} houses of one storey, {} of two and {} of three taken, {} of them organic, {} shallower than 336", one, two, three, organic, shallow));
-    rep.line(shut == 0, &format!("every house of the towns can be opened ({} cannot)", shut));
-    for n in 0..picks.len() {
-        check_house(&mut rep, &picks[n]);
-    }
-    for n in 0..picks.len() {
-        if n == 0 || picks[n].organic != picks[n - 1].organic {
-            println!("-- the front door of a {} house", if picks[n].organic { "organic" } else { "grid" });
-            check_door(&mut rep, &picks[n]);
-        }
-    }
+}
+
+fn check_crowds(rep: &mut Report) {
+    let mut picks: Vec<Pick> = Vec::new();
+    pick_houses(&mut picks);
     for storeys in 1..4 {
         for n in 0..picks.len() {
             if picks[n].spec.storeys == storeys {
-                check_zombies(&mut rep, &picks[n]);
+                check_zombies(rep, &picks[n]);
                 break;
             }
         }
     }
     for n in 0..picks.len() {
         if picks[n].spec.storeys == 2 {
-            check_blows(&mut rep, &picks[n]);
+            check_blows(rep, &picks[n]);
             break;
         }
     }
+}
+
+fn check_premises(rep: &mut Report) {
     let mut premises: Vec<Pick> = Vec::new();
     pick_premises(&mut premises);
     rep.line(premises.len() == 8, &format!("a shop, a diner, a petrol station and a block of flats found in grid and in organic towns ({} of 8)", premises.len()));
     for p in premises.iter() {
         println!("-- the {} below", kind_name(p.spec.civic));
-        check_house(&mut rep, p);
-        check_door(&mut rep, p);
+        check_house(rep, p);
+        check_door(rep, p);
         if p.spec.civic == FUEL {
-            check_forecourt(&mut rep, p);
+            check_forecourt(rep, p);
         }
         if flats::is(p.spec.civic) {
-            check_balconies(&mut rep, p);
+            check_balconies(rep, p);
         }
     }
-    let (cars_off, all_off) = car_boxes(false);
-    let (cars_on, all_on) = car_boxes(true);
-    rep.line(cars_off == cars_on && all_off == all_on && cars_off > 0, &format!("parked cars are found with houses on as off ({} and {})", cars_on, cars_off));
-    sites::run(&mut rep);
-    skilift::run(&mut rep);
-    if rep.fails == 0 {
-        println!("ALL PASS");
-    } else {
-        println!("{} FAILED", rep.fails);
-    }
-    rep.fails == 0
 }
 
 // A view of the house from (a, f) towards (b, g), for tools/shot.sh: X Y ALT HEADING PITCH.
@@ -2237,6 +2278,27 @@ fn main() {
         let mut rep = Report { fails: 0 };
         skilift::run(&mut rep);
         if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 2 && args[1] == "ladders" && args[2] == "views" {
+        climb::views();
+        return;
+    }
+    if args.len() > 1 && args[1] == "ladders" {
+        let mut rep = Report { fails: 0 };
+        climb::run(&mut rep, if args.len() > 2 { args[2].parse().ok() } else { None });
+        if rep.fails > 0 {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.len() > 1 && args[1] == "part" {
+        let k: usize = if args.len() > 2 { args[2].parse().unwrap_or(PARTS) } else { PARTS };
+        if k >= PARTS {
+            println!("{}", PARTS);
+        } else if !run_part(k) {
             std::process::exit(1);
         }
         return;

@@ -314,7 +314,7 @@ impl Character {
     }
 
     // A point of the world in the model's space.
-    fn to_model(&self, x: f64, y: f64, z: f64) -> Vec3 {
+    pub(crate) fn to_model(&self, x: f64, y: f64, z: f64) -> Vec3 {
         let v = Vec3::new(((x - self.x) as f32) / self.units_per_metre, ((z - self.z) as f32) / self.units_per_metre, ((y - self.y) as f32) / self.units_per_metre);
         about_y(self.yaw + PI).conjugate().rotate(v)
     }
@@ -418,7 +418,7 @@ impl Character {
         let upm = self.units_per_metre;
         // a stair lifts the figure at once: the hips come after
         let rise = (self.z - self.motion.height) as f32;
-        if self.motion.settled && rise.abs() < 24.0 && !self.swimming {
+        if self.motion.settled && rise.abs() < 24.0 && !self.swimming && !self.climbing {
             self.motion.lag = (self.motion.lag - rise / upm).max(-0.4).min(0.4);
         }
         self.motion.height = self.z;
@@ -428,7 +428,7 @@ impl Character {
         let base = feet_of(&self.skel, &gait);
         // (not while a stride is still fading into the stand: a foot put down then would stay where no stand has it)
         // (a swimmer has no feet on anything: what was planted is let go of as on a step)
-        let standing = !self.swimming && self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
+        let standing = !self.swimming && !self.climbing && self.speed < 4.0 && !self.motion.dead && self.aside == 0.0 && self.gait == rigdata::CLIP_IDLE && self.anim.weight() >= 1.0;
         for i in 0..2 {
             let home = base[i].0;
             let (hx, hy) = self.to_world(home);
@@ -468,7 +468,7 @@ impl Character {
                 f.w = 0.0;
             } else {
                 // on the move a foot that is down is held where it came down, so that it does not slide, and let go as it lifts
-                let down = home.y < CONTACT && !self.motion.dead && !self.swimming && self.speed >= 4.0;
+                let down = home.y < CONTACT && !self.motion.dead && !self.swimming && !self.climbing && self.speed >= 4.0;
                 if !down {
                     f.spent = false;
                 }
@@ -499,7 +499,7 @@ impl Character {
             // the ground under where it is drawn
             let (at_x, at_y) = if f.planted { (f.x, f.y) } else { (hx, hy) };
             let mut ground = 0.0;
-            if !self.wading && !self.swimming {
+            if !self.wading && !self.swimming && !self.climbing {
                 ground = ((world.stand(at_x, at_y, self.z + 16.0) - self.z) as f32) / upm;
                 if ground.abs() > GROUND_MOST {
                     ground = 0.0; // a ledge or a roof's edge: not something to put a foot to

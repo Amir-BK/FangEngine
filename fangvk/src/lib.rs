@@ -8,6 +8,8 @@
 pub mod clouds;
 pub mod compute;
 pub mod gpu;
+pub mod load;
+pub mod marks;
 pub mod mesh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod spv;

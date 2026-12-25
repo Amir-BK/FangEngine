@@ -33,6 +33,8 @@ pub enum Wish {
     Door { name: DoorName, open: bool },
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 }, // a thing of a house, or a front of one (shelves.rs, FRONT_ID): 1 opens it, 0 shuts it
     Move { from: u8, to: u8 }, // a stack of the bag
+    Drop { from: u8 }, // a pocket's stack, to lie on the ground
+    Pick { id: u32 }, // a thing on the ground
 }
 
 // Where to draw the figure.
@@ -251,6 +253,7 @@ impl Character {
         self.wading = s.state & walker::WADES != 0;
         self.back = s.state & walker::BACK != 0;
         self.sneaking = s.state & walker::SNEAKS != 0;
+        self.climbing = s.state & walker::CLIMBS != 0;
         self.depth = world.water_over(self.x, self.y);
         self.limp = false;
         self.fresh = false;

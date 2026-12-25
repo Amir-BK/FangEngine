@@ -328,7 +328,7 @@ fn look_round(w: &World, seen: &mut Seen) {
 fn no_pictures(w: &World) -> bool {
     for i in 0..w.slots.len() {
         let c = &w.slots[i];
-        if c.live && (c.land.positions.capacity() + c.land.indices.capacity() + c.water.positions.capacity() + c.grove.trees.capacity() + c.gcol.capacity() + c.lamps.capacity()) > 0 {
+        if c.live && (c.land.positions.capacity() + c.land.indices.capacity() + c.water.positions.capacity() + c.grove.trees.capacity() + c.grove.under.capacity() + c.gcol.capacity() + c.lamps.capacity()) > 0 {
             return false;
         }
     }

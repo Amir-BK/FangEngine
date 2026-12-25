@@ -41,6 +41,11 @@ build/worldserver --check "$T/first/world" > "$T/first/check" && grep -q ", $fol
 verdict $? "and it is saved as one of this world"
 [ "$(stat -c %a "$T/first/world")" = 600 ]; verdict $? "which only its owner can read"
 
+# ---- a save of the format before, without things on the ground (netcheck compares all it holds, the bags too)
+build/netcheck second 1 "$T/second" | grep -qx "second is read" && [ "$(od -An -tu1 -j8 -N2 "$T/second" | tr -d ' ')" = 20 ] &&
+  build/worldserver --check "$T/second" > "$T/second.check" && grep -q ", [1-9][0-9]* players, [0-9]* doors, [1-9][0-9]* houses," "$T/second.check"
+verdict $? "a save of format 2: it is read, with its bags, and the server finds its players and houses"
+
 # ---- killed while it saves. One lane is one world, over and over
 lane() {
   local d=$T/lane$1 i out=$T/lane$1.txt

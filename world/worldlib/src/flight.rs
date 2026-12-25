@@ -262,6 +262,52 @@ fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut
     moved
 }
 
+// The points of an aircraft that crash it when they touch something (Flight::sweep), in its own metres.
+fn extremities(rotor: bool) -> usize {
+    if rotor { 14 } else { SWEEP_POINTS.len() }
+}
+
+fn extremity(rotor: bool, k: usize) -> Vec3 {
+    if !rotor {
+        return CRASH_POINTS[SWEEP_POINTS[k]];
+    }
+    match k {
+        0 => Vec3::new(0.0, 0.0, -2.6),
+        1 => Vec3::new(0.0, 0.98, 6.46),
+        2 => Vec3::new(-1.1, -1.2, 0.0),
+        3 => Vec3::new(1.1, -1.2, 0.0),
+        4 => Vec3::new(0.0, -0.5, 0.0),
+        5 => Vec3::new(0.0, 1.97, 0.0),
+        _ => {
+            let a = (k - 6) as f32 * PI / 4.0;
+            Vec3::new(5.3 * cos(a), 1.97, 5.3 * sin(a))
+        }
+    }
+}
+
+// Does something that stands there overlap an aircraft: its fuselage, or a point that would crash it as soon as it moves? `gap`: how far a
+// point (x, y) on the ground plan is from the thing, which stands from height z0 to z1.
+fn overlaps(rotor: bool, plane: &Plane, origin: (f64, f64), z0: f64, z1: f64, gap: &dyn Fn(f64, f64) -> f64) -> bool {
+    let circles = if rotor { CABIN_CIRCLES } else { BODY_CIRCLES };
+    if z0 < ((plane.pos.y as f64) + BODY_TOP) * GU {
+        for k in 0..circles.len() {
+            let (x, y) = on_ground_plan(plane, origin, 0.0, circles[k].0);
+            if gap(x, y) < (circles[k].1 as f64) * GU {
+                return true;
+            }
+        }
+    }
+    for k in 0..extremities(rotor) {
+        let p = plane.pos + plane.att.rotate(extremity(rotor, k));
+        let (x, y, h) = ((origin.0 + p.x as f64) * GU, (origin.1 + p.z as f64) * GU, (p.y as f64) * GU);
+        // (as far as the sweep feels, and a little more: a parked one settles on its wheels)
+        if h > z0 - SWEEP_RADIUS - 2.0 && h < z1 + SWEEP_RADIUS + 2.0 && gap(x, y) < SWEEP_RADIUS + 2.0 {
+            return true;
+        }
+    }
+    false
+}
+
 pub struct Flight {
     pub an2: An2,
     pub heli_mesh: SkinMesh,
@@ -568,6 +614,11 @@ impl Flight {
         a || b
     }
 
+    // Would something from height z0 to z1 stand in one of the aircraft that wait there? (`gap`: see `overlaps`.)
+    pub fn in_parked(&self, z0: f64, z1: f64, gap: &dyn Fn(f64, f64) -> f64) -> bool {
+        self.placed && ((!self.aboard && overlaps(self.rotor, &self.plane, self.origin, z0, z1, gap)) || overlaps(self.other.rotor, &self.other.plane, self.other.origin, z0, z1, gap))
+    }
+
     // The airfield nearest to the plane, kept for the ground's surface (looked up again after the plane has moved some way).
     fn refresh_near(&mut self, world: &mut World) {
         let (px, py, _pz) = self.pos_game();
@@ -740,25 +791,8 @@ impl Flight {
         if self.plane.vel.length_sq() < 0.0025 && self.plane.omega.length_sq() < 0.0001 {
             return;
         }
-        let rotor = self.rotor;
-        let count = if rotor { 14 } else { SWEEP_POINTS.len() };
-        for k in 0..count {
-            let m = if rotor {
-                match k {
-                    0 => Vec3::new(0.0, 0.0, -2.6),
-                    1 => Vec3::new(0.0, 0.98, 6.46),
-                    2 => Vec3::new(-1.1, -1.2, 0.0),
-                    3 => Vec3::new(1.1, -1.2, 0.0),
-                    4 => Vec3::new(0.0, -0.5, 0.0),
-                    5 => Vec3::new(0.0, 1.97, 0.0),
-                    _ => {
-                        let a = (k - 6) as f32 * PI / 4.0;
-                        Vec3::new(5.3 * cos(a), 1.97, 5.3 * sin(a))
-                    }
-                }
-            } else {
-                CRASH_POINTS[SWEEP_POINTS[k]]
-            };
+        for k in 0..extremities(self.rotor) {
+            let m = extremity(self.rotor, k);
             let a = before.pos + before.att.rotate(m);
             let b = self.plane.pos + self.plane.att.rotate(m);
             let (ax, ay, ah) = self.game_of(a);

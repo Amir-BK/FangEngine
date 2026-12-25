@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
 rm -rf build/map
-mkdir -p build/map
+mkdir -p build/map/named
 export MSYS_NO_PATHCONV=1
 failed=0
 
@@ -22,7 +22,7 @@ run() {
       VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
       FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$W/build/worldvk-rustc" > build/map/$name.log 2>&1
     # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
-    sed 's/\[game\] //g' build/map/$name.log | grep -E "survhud:|worldvk: edit:" > build/map/$name.txt; } &
+    sed 's/\[game\] //g' build/map/$name.log | grep -E "survhud:|worldvk: edit:|worldvk: console:" > build/map/$name.txt; } &
 }
 # expect NAME PATTERN WHAT: some line of the log matches; never: none does; last: the last line about the map does
 expect() { if grep -qE -- "$2" build/map/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (no line matches: $2)"; failed=1; fi; }
@@ -48,6 +48,9 @@ run nogps nogps "[[5,0],$m,[90,4],[5,0]]" $NEAR
 # edit mode takes no clicks while the map is open: of two trees put down, one with the map open, only the other is there
 run edit carry "[[5,0],[1,0,0,250],[2,0],$m,[1,1024],[2,0],[1,0,0,0,1],[5,0],$m,[2,0],[1,1024],[4,0],[1,0,0,0,1],[5,0]]" $NEAR FANG_CMD=edit
 run walk carry "[[5,0],$m,[90,4],[5,0]]" $NEAR
+# the pointer: the mouse moves it and not the view (a walk after it still goes north), the right button sets a marker there; with the button on
+# the marker again it is gone; two are set, and the console goes to the second and says where that is
+run marker carry "[[5,0],$m,[1,0,120,60],[2,0],[1,0,0,0,2],[3,0],[1,0,0,0,2],[3,0],[1,0,0,0,2],[2,0],[1,0,-60,-200],[1,0,0,0,2],[60,4],[60,0]]" $NEAR "FANG_CMD=markers; tp marker; tp marker nowhere; tp marker -2-; where" FANG_CMD_AT=110
 # the same keys through the Windows window's own loop (never shown), if there is a build of it: M, Escape closes the map and opens no menu,
 # M again, and two M with a click between them, which does not fire
 WIN=build/worldvk.exe
@@ -56,6 +59,17 @@ if [ -f $WIN ]; then
       FANG_VK_SCRIPT="[[5,0],$m,[20,0],[2,32768],[20,0],$m,[2,0,0,0,1],[5,0],[1,0,30,0,1],[5,0],$m,[2,0,0,0,1],[5,0],[1,0,0,0,0,-1],[5,0],[1,0,0,0,0,1],[5,0],$m,[20,0]]" \
       timeout 60 ./$WIN --window > build/map/window.log 2>&1; echo "survhud: exit $?" >> build/map/window.log
     tr -d '\r' < build/map/window.log | grep "survhud:" > build/map/window.txt; } &
+fi
+# in the window: a marker is set, a click on it and what is typed name it (the letters before are typed at nothing), M among them does not close the map,
+# and the console goes there. The session is taped (at the usual view: with FANG_VK_VIEW a tape has other chunks), and plays the same without the file the marker is kept in
+if [ -f $WIN ]; then
+  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=40 FANG_VK_FRAMES=200 FANG_PLAIN=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_VK_MENU=1 FANG_SETTINGS=build/map/named/settings.txt \
+      FANG_TAPE=build/map/named/tape FANG_VK_SCRIPT="[[5,0],$m,[1,0,120,60],[1,0,0,0,2],[2,0],[1,0,0,0,1],[187,0]]" FANG_VK_TYPE='                    home farm|`markers|tp marker home|' \
+      timeout 60 ./$WIN --window > build/map/named.log 2>&1
+    grep -v "^#" build/map/named/fang-markers.txt > build/map/named.kept
+    mv build/map/named/fang-markers.txt build/map/named/was.txt
+    bash tools/tape.sh play build/map/named/tape > build/map/named.play 2>&1
+    { tr -d '\r' < build/map/named.log; sed 's/^/kept: /' build/map/named.kept; sed 's/^/play: /' build/map/named.play; tail -1 build/map/named/tape | sed 's/^/tape: /'; } > build/map/named.txt; } &
 fi
 # the five zooms, each with everything on it but the runways (the nearest: those too); the three widest on the
 # endless continent, where there is most to draw; the island whole, and its shore from near
@@ -90,6 +104,14 @@ never nomap "map open true" "none without a map"
 expect nogps "map open true" "without a GPS it opens"
 never nogps "map open true .*at (-?[0-9]+ -?[1-9]|-?[1-9])" "... and does not follow"
 expect walk "map open true zoom 1 at [0-9-]+ -[1-9]" "with one it follows a walk to the north"
+expect marker "marker set 1 at" "the right button sets a marker"
+expect marker "marker gone 1 at" "... and takes it away"
+expect marker "marker set 2 at" "a second one is set"
+expect marker "map open true zoom 1 at -?[0-9]{1,2} -[1-9]" "the mouse moves the pointer, not the view"
+expect marker "console: which one" "tp marker asks which, if there are two"
+expect marker "console: no marker nowhere" "... and says when there is none of that name"
+set -- $(sed -n 's/.*marker set 2 at //p' build/map/marker.txt) $(sed -nE 's/.*console: (-?[0-9]+ -?[0-9]+)$/\1/p' build/map/marker.txt | tail -1)
+if [ $# = 4 ] && [ $(($1 - $3)) -ge -400 ] && [ $(($1 - $3)) -le 400 ] && [ $(($2 - $4)) -ge -400 ] && [ $(($2 - $4)) -le 400 ]; then echo "PASS  marker: tp marker NAME goes there"; else echo "FAIL  marker: tp marker went elsewhere: $*"; failed=1; fi
 for z in 0 1 2 3 4; do last zoom$z "map open true zoom $z .* on show true" "zoom $z is all there"; never zoom$z "full true" "... and leaves room for the rest of the screen"; done
 for z in island coast; do last $z "on show true" "the $z is all there"; never $z "full true" "... and leaves room for the rest of the screen"; done
 if [ "$(grep -c "edit: .*adds 1" build/map/edit.txt)" = 1 ]; then echo "PASS  edit: a click with the map open puts nothing down"; else echo "FAIL  edit: not one thing put down: $(grep "edit:" build/map/edit.txt | tr "\n" ";")"; failed=1; fi
@@ -102,6 +124,10 @@ if [ -f $WIN ]; then
   never window "rounds 10.45" "... and one with the map open did not"
   expect window "dragged true" "the left button drags the map"
   expect window "exit 0" "the program ends well"
+  expect named "marker named home farm at" "a click on a marker and what is typed name it"
+  last named "map open true" "... with an m in it, which closes nothing"
+  expect named "kept: dead-signal .* home farm$" "the marker is kept in its file"
+  expect named "play: same frames=200 " "a tape with it plays the same, without the file"
 else
   echo "SKIP  window: no $WIN (bash tools/wsl.sh tools/build-vk-win.sh)"
 fi

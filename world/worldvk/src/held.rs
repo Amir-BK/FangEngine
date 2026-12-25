@@ -27,6 +27,7 @@ impl Held {
             },
         }
         game.world.draw_doors(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
+        game.world.blocks.draw(game.cam.x, game.cam.y, game.ox, game.oy, &mut batch);
         if batch.triangle_count() == 0 {
             return;
         }

@@ -6,6 +6,8 @@ use fang::color::Color;
 use fang::math::{cos, sin, tan, PI};
 use fangvk::gpu::Gpu;
 use survival::bag::{Bag, Stack, HOTBAR};
+use survival::breaking;
+use survival::building;
 use survival::item::{self, Kind};
 use survival::needs::End;
 use survival::senses::Mind;
@@ -184,6 +186,9 @@ impl SurvHud {
         }
         self.cross(gpu, s, &l);
         let base = l.h - (PROMPT * l.u) as i32;
+        if s.building.on {
+            build_line(gpu, s, &l, base);
+        }
         if let Some(done) = s.search_progress() {
             let w = (200.0 * l.u) as i32;
             let x = (l.w - w) / 2;
@@ -195,7 +200,7 @@ impl SurvHud {
         } else if let Some(done) = s.bar_progress() {
             strip(gpu, &l, base + (6.0 * l.u) as i32, done, WHITE);
             word(gpu, &l, l.w / 2, base - 7 * l.text, if s.door.map(|u| u.worn).unwrap_or(false) { "nailing it up again" } else { "barring the door" }, GREY, 1.0);
-        } else if let Some(p) = s.use_prompt() {
+        } else if let Some(p) = s.use_prompt().filter(|_p| !s.building.on) {
             let front = s.door.map(|u| u.front).unwrap_or(false);
             let (side, ahead) = door_side(game, s);
             if s.door.is_some() && s.loot.container.is_none() {
@@ -222,13 +227,27 @@ impl SurvHud {
         } else if s.player.swimming && s.needs.stamina <= 0.0 {
             word(gpu, &l, l.w / 2, base - 7 * l.text, "too tired to swim fast: get ashore", GREY, 1.0);
         }
-        if s.hide_at.is_some() {
+        if s.building.on {
+            // (its own lines are there)
+        } else if s.hide_at.is_some() {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
         } else if let Some(w) = s.leap_at {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+        } else if s.build_hint() && s.use_prompt().is_none() && s.search_progress().is_none() && !s.beset {
+            prompt(gpu, base, l.u, "T", "build with your wood");
         }
         if s.beset && s.needs.stamina >= 22.0 {
             prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
+        }
+        if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
+            // what the player is breaking
+            let y = base - (108.0 * l.u) as i32;
+            let mut told = breaking::name(s.breaking.what).to_string();
+            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
+            word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
+            if !s.breaking.hard {
+                strip(gpu, &l, y, s.breaking.left, WHITE);
+            }
         }
         if s.door_told > 0.0 {
             // a door near by is being beaten down
@@ -662,9 +681,9 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
-// Where the supply crate is, as long as nobody has opened it.
+// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
-    if s.dead {
+    if s.dead || !s.mode.guides {
         return;
     }
     let mut line = String::new();
@@ -759,6 +778,41 @@ const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
 const DOOR_FAR: f64 = 620.0;
 
 // The front door nearest to the player that still stands.
+// What is being built with, what is against it, and the keys.
+fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
+    let d = building::def(s.building.kind);
+    let mut told = d.name.to_string();
+    told.push_str(", ");
+    told.push_str(&s.can_build().to_string());
+    told.push_str(" left");
+    let mut color = WHITE;
+    if s.can_build() == 0 {
+        told = d.name.to_string();
+        told.push_str(": takes ");
+        told.push_str(&d.cost.to_string());
+        told.push(' ');
+        told.push_str(survival::item::def(d.item).name);
+        color = RED;
+    } else if let Some(p) = &s.building.spot {
+        if p.why.len() > 0 {
+            told.push_str(": ");
+            told.push_str(p.why);
+            color = GREY;
+        }
+    }
+    word(gpu, l, l.w / 2, base - (34.0 * l.u) as i32 - 7 * l.text, &told, color, 1.0);
+    let mut line: Vec<&str> = vec!["Left mouse", "place"];
+    if s.building.back.is_some() {
+        line.push("Right mouse");
+        line.push("take back");
+    }
+    line.push("Wheel");
+    line.push("kind");
+    line.push("T");
+    line.push("done");
+    crate::screen::keys_at(gpu, base, l.u, 1.0, &line);
+}
+
 fn front_door(game: &Game, s: &Survival) -> Option<(f64, f64)> {
     let mut near = DOOR_FAR;
     let mut best = None;

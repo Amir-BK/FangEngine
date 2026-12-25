@@ -423,6 +423,8 @@ M opens and closes it (`worldvk/src/map.rs`: keys and drawing; `worldlib/src/wor
 - **Not there:** marks of one's own.
 ## Our own additions: more excitement
 
+**Survival is two modes since 24 December 2026** ([modes.md](modes.md)): all of this is in Survival Arcade. Hardcore Survival has nobody who is sent, no crates, no rewards, no mercy, no pointers, and the original's slower zombies.
+
 None of this is ZombieGame's, and none of it changes a row of the tables that the golden checks compare. Checks: `survivalcheck/src/{director,thrill,lens}.rs`. The console's
 `band`, `brute`, `horde`, `crate`, `stalker` and `tp wardrobe` bring each thing about at once.
 
@@ -446,6 +448,34 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **Police cars:** Q is the siren, which calls everybody; left on, it draws them for 25 s more. Cars go through fences, benches and posts, and above 250 units a second through street lamps, trees and sheds
   (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
 - **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
+
+**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; check: `survivalcheck breaking`)
+
+- A blow that meets no zombie goes into what is under the crosshair, else into what is straight ahead, else into a post or a trunk a little to the side. Blows of the hatchet: fence and hedge 2, post 4, shed 6,
+  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
+  inner walls; a knife is no better. The screen names what is struck, with what is left of it, or says that it is too hard. Bullets chip walls and trees and break nothing else.
+- **A wall breaks in pieces** about 40 wide and 33 high, or the whole of it under or over a window, and the window goes with the wall round it. Corners, the sides of doorways and the ends of other walls stay as
+  posts. A broken piece is a hole like a doorway's (`WallHole` in `Doors::holes`, by the house's lot): sight, shots, the camera and walkers go through it, and two pieces over each other are a way for zombies too. The house's chunk
+  is made again, about 5 ms in the check. From afar a closed house has a dark patch there. Out of a hole upstairs one falls, and more than 90 units (2.7 m) hurts.
+- **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
+- **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- With nothing broken every picture, fingerprint and tape is as before.
+- **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+  zombies; anything online (slice 6 of `multiplayer.md`).
+
+**Voxel Build Mode** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
+
+- **Where:** in arcade, not in hardcore (`voxel_build` in [modes.md](modes.md)); `FANG_VOXEL_BUILD=0` or `1` says otherwise.
+- **T** begins and ends it. A frame shows where the next block goes, red where it cannot; the left button places, held or clicked, the right one takes back, the wheel or R changes the kind. Any number key ends it too.
+- Blocks are 40 units (1.2 m) each way: a wooden one and a flight of stairs cost 1 wood, a metal one 2 scrap. At most 1500 in a world. Taking one back gives all of that, unless less than half of its strength is left.
+- **Where it goes:** against the side of the block looked at, within 130 units of the chest; on top of that one where the player stands in the way; else on the ground, in line with a block within 140 units, or with a house. Before a doorway or a hole in
+  a wall it goes into the opening (behind a shut door), so that two close it. Not into an aircraft that waits there, nor
+  where it would crash one that starts up. Its foot is made down to the ground. Nothing needs holding up, and nothing falls when what is under it goes. Looked down at, a block under the feet raises the player: there is no jump.
+- **What it stops:** walkers, zombies, sight, shots, the camera, cars, boats, aircraft and the fallen. A flight is walked as a slope from its foot and is a wall from the side. Off a block one falls in time, and more than 90 units hurts.
+- **Roofs:** from a block that is high enough one steps onto the roof of a house, walks over it and falls off its edge; a roof more than a step higher keeps one out. (Only of houses that are open near by; a closed one pushes walkers aside, as before.) A roof that a ladder leads to has an edge that holds (`ladders.md`), and no block is put in a ladder's way.
+- **Zombies** that a block keeps from somebody look for a way round for two seconds in all, then beat on it as on a door: a walker is through wood in about 20 s, a brute in 12; metal bears four times as much. The hatchet needs 3 blows for wood, 18 for metal.
+- **How long:** until a new life, as doors and walls. Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
+- **Not there:** saving, the gamepad and online play; doors and windows to build; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
 
 **What there is to gain**
 

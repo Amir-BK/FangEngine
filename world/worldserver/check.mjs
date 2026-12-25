@@ -1,11 +1,12 @@
 // Plays clients against a running worldserver: good ones, strangers, floods and noise. Usage: node check.mjs PORT WORD SECONDS WORLD
 // Prints PASS and FAIL lines and "ALL PASS" last. SECONDS is how long the random bytes go on, WORLD the world's stamp as the server prints it. Used by tools/check-server.sh.
 import net from 'node:net';
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
-const PROTOCOL = 5, WORLD = parseInt(process.argv[5], 16);
+const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('src/main.rt', import.meta.url), 'utf8'))[1], WORLD = parseInt(process.argv[5], 16);
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;
@@ -29,6 +30,8 @@ const lotOf = (kind, x, y, more = Buffer.alloc(0)) => { const b = Buffer.alloc(1
 const house = (x, y) => lotOf(7, x, y);
 function take(x, y, id, want) { const b = Buffer.alloc(9); b.writeBigUInt64LE(BigInt(id)); b[8] = want; return lotOf(8, x, y, b); }
 const move = (from, to) => Buffer.from([9, from, to]);
+const drop = from => Buffer.from([10, from]);
+function pick(id) { const b = Buffer.alloc(5); b[0] = 11; b.writeUInt32LE(id, 1); return b; }
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
 function step(seq) {
   const b = Buffer.alloc(13);
@@ -52,6 +55,7 @@ function read(b) {
   else if (b[0] === 10) { m = { is: 'house', x: b.readDoubleLE(1), y: b.readDoubleLE(9) }; i += 16; m.seed = u32(); m.marks = u16(); i += 10 * m.marks; }
   else if (b[0] === 11) { m = { is: 'mark' }; i += 26; }
   else if (b[0] === 12) { m = { is: 'bag', pockets: [] }; for (let n = u8(); n > 0; n--) m.pockets.push([u8(), u16()]); }
+  else if (b[0] === 13) m = { is: 'lies', id: u32(), item: u8(), count: u16(), x: u32(), y: u32(), z: u32() };
   else throw new Error('unknown message ' + b[0]);
   if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
   return m;
@@ -125,6 +129,7 @@ for (let i = 0; i < 100; i++) {
 const a = client(hello({ name: 'Ann' }));
 const wa = await a.until(c => c.last('welcome'));
 check(wa && wa.key.length === 16 && wa.seed.length > 0 && wa.who > 0, `a new player is welcome and gets a key (${wa?.key.length} bytes)`);
+check(wa?.options === 3, 'and is told that it is hardcore there');
 const b = client(hello({ name: 'Bö ✓', key: randomBytes(16) }));
 const wb = await b.until(c => c.last('welcome'));
 check(wb && wb.key.length === 0 && wb.who !== wa.who, 'one that has a key gets none, and another number');
@@ -157,7 +162,7 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
 {
   const c = client(WHO);
   const s = await c.until(x => x.last('here'));
-  check(s && s.protocol === PROTOCOL && s.world === WORLD && s.most === 32 && s.players >= 2 && s.options === 1 && s.title === 'Check', `who is there: ${s?.players} of ${s?.most} on "${s?.title}", and a password is asked for`);
+  check(s && s.protocol === PROTOCOL && s.world === WORLD && s.most === 32 && s.players >= 2 && s.options === 3 && s.title === 'Check', `who is there: ${s?.players} of ${s?.most} on "${s?.title}", a password is asked for, and it is hardcore (options ${s?.options})`);
   c.ws.send(WHO);
   check(await c.until(x => x.all('here').length === 2) && !c.closed, 'and again on the same line');
   check(await c.until(x => x.closed, 12000) && !a.closed, 'which is let go after ten seconds all the same');
@@ -177,6 +182,28 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   late.ws.close(); c.ws.close();
 }
 
+// ---- one key on twenty lines, one after another, each sending all the while: every one hears why it has to go, or its game would come back by itself
+{
+  let line = client(hello({ name: 'Relay' }));
+  const key = (await line.until(c => c.last('welcome'))).key;
+  let told = 0;
+  for (let i = 0; i < 20; i++) {
+    const old = line;
+    let seq = 0;
+    const sends = setInterval(() => { if (old.ws.readyState === 1) old.ws.send(step(++seq)); }, 4);
+    await wait(50);
+    line = client(hello({ name: 'Relay', key }));
+    await line.until(c => c.last('welcome'));
+    await old.until(c => c.last('no') || c.closed);
+    await wait(20);
+    clearInterval(sends);
+    if (old.last('no')?.why === 5) told++;
+    old.ws.close();
+  }
+  check(told === 20, `a line that has to go while its player still walks hears why (${told} of 20)`);
+  line.ws.close();
+}
+
 // ---- houses and bags. (That two get what is in a cupboard once is for netwalk and check-online: they know where one is.)
 {
   const c = client(hello({ name: 'Finder' }));
@@ -192,9 +219,14 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   for (const [x, y] of [[here.x + 9000, here.y], [NaN, 0], [Infinity, -Infinity], [1e300, -1e300], [-0, 4e9]]) { c.ws.send(house(x, y)); c.ws.send(take(x, y, 1, 1)); }
   for (const id of [0n, 1n, 1n << 62n, (1n << 63n) + 5n, (1n << 64n) - 1n]) for (const want of [0, 1, 255]) c.ws.send(take(...lots[0], id, want));
   for (const [from, to] of [[0, 1], [3, 3], [9, 10], [255, 0], [0, 255]]) c.ws.send(move(from, to));
-  await wait(1500);
+  await wait(700);
+  // (four wishes wait at most)
+  for (const m of [drop(0), drop(10), drop(255), pick(0)]) c.ws.send(m);
+  await wait(300);
+  for (const m of [pick(1), pick(4294967295), drop(9)]) c.ws.send(m);
+  await wait(500);
   const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'came' && m.is !== 'left');
-  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there and empty pockets: nothing happens (${after.map(m => m.is)})`);
+  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty pockets: nothing happens (${after.map(m => m.is)})`);
   c.ws.close();
 }
 
@@ -218,7 +250,7 @@ const answer = async (c, line, secret) => {
   const k = client();
   await k.until(x => x.ws.readyState === 1);
   const status = Object.fromEntries((await answer(k, 'status')).map(l => l.split('\t')));
-  check(status.title === 'Check' && +status.players >= 1 && +status.most === 32 && status.word === WORD && +status.memory > 10000 && status.world === WORLD.toString(16).padStart(8, '0'), `status: ${status.players} players, ${status.memory} KB`);
+  check(status.title === 'Check' && status.mode === 'Hardcore Survival' && +status.players >= 1 && +status.most === 32 && status.word === WORD && +status.memory > 10000 && status.world === WORLD.toString(16).padStart(8, '0'), `status: ${status.players} players, ${status.memory} KB`);
   const row = async name => (await answer(k, 'players')).map(l => l.split('\t')).find(p => p[1] === name);
   const mine = await row('Ann');
   check(mine && +mine[0] === wa.who && mine[2] === 'here' && Math.hypot(+mine[3], +mine[4]) < 10500 && mine.length === 8, `players: ${mine?.join(' ')}`);
@@ -235,7 +267,7 @@ const answer = async (c, line, secret) => {
   check(await old.until(x => x.last('no')?.why === 2) && await now.until(x => x.last('welcome')), 'a changed password is asked for at once');
   await answer(k, 'word');
   const free = client(hello({ name: 'Free', word: 'whatever' })), who = client(WHO);
-  check((await who.until(x => x.last('here')))?.options === 0, 'without a password the list says so');
+  check((await who.until(x => x.last('here')))?.options === 2, 'without a password the list says so, and still that it is hardcore');
   await free.until(x => x.closed || x.last('welcome'));
   check(free.last('welcome'), 'and any word is let in');
   await answer(k, `word ${WORD}`);
