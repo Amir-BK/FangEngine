@@ -1,0 +1,623 @@
+// ride - one step of a vehicle as the multiplayer server and its clients can both take it (docs/design/vehicles.md, V3), as walker.rs
+// is for a figure on foot: always walker::STEP long, from what the driver presses (walker's Press, read another way, below), from the
+// vehicle's state as bits (CarRide, BoatRide, AirRide) and from the world, and from nothing else: no frame time, camera, clock or dice.
+// The rules are those of the game for one, called and not copied: cardrive::drive_style, boats::step_on, flightlib's Player and Plane
+// and flight.rs's sweep. World::settle has to have been asked for walker::NEAR chunks round `chunk()` before each step.
+//
+// Not in a step, because the game for one does these outside those rules: a car knocking down fences and posts and being freed after
+// a while of pushing (Cars::go_through and work_free, which change the world and keep a timer), a car or an aircraft running into a
+// parked aircraft that is not in World's obstacle lists, and cameras, wake, engine sound and all else that is only seen or heard.
+//
+// Press for a vehicle (the two ends know from who sits where that it is one):
+//   ahead, aside   car and boat: throttle and steering, 128 none, 255 full ahead or right. Aircraft: only the side of 128 counts, as the
+//                  keys: ahead above pushes the nose down, below pulls; aside above rolls right.
+//   held           the RIDE bits below. The high byte: the mouse wheel's notches in this step, as an i8.
+//   yaw, pitch     aircraft: where the mouse's stick is, roll (right positive) and pitch (pull positive), each an i16 of -32767 to 32767
+//                  (`turn_of_stick`). The client keeps the stick (flightlib's VirtualStick: mouse motion, sensitivity, the creeping
+//                  back to the middle, freelook), so none of that is in the state. Car and boat: not read.
+
+use flightlib::helicopter::{HeliControls, HeliState};
+use flightlib::model::{Controls, Crash, Plane};
+use flightlib::player::{key_stick, Keys, Player};
+use worldgen::airfield::Airfield;
+
+use fang::math::{clamp, Quat, Vec3};
+
+use crate::boats::{self, BoatState};
+use crate::cardrive::{self, CarState};
+use crate::carmodel::{WHEEL_X, WHEEL_Y};
+use crate::cars;
+use crate::flight::{self, WorldGround, GU};
+use crate::obstacle::Obstacle;
+use crate::walker::{Press, STEP};
+use crate::world::World;
+
+// Press::held in a vehicle
+pub const RUDDER_LEFT: u16 = 1;
+pub const RUDDER_RIGHT: u16 = 2;
+pub const MORE: u16 = 4; // the aircraft's lever up (Shift), down (Ctrl)
+pub const LESS: u16 = 8;
+pub const BRAKE: u16 = 16; // a car's handbrake, an aeroplane's wheel brakes
+pub const FLAPS: u16 = 32; // these two act when they go down
+pub const ASSIST: u16 = 64;
+
+pub const SUBSTEPS: u32 = 4; // of the flight model in a step
+
+const FAR: f64 = 4000000.0; // as Feet::sound
+
+pub fn notches(n: i8) -> u16 {
+    ((n as u8) as u16) << 8
+}
+
+pub fn turn_of_stick(v: f32) -> u16 {
+    ((clamp(v, -1.0, 1.0) * 32767.0 + 0.5).floor() as i32 as i16) as u16
+}
+
+pub fn stick_of_turn(t: u16) -> f32 {
+    (((t as i16) as f32) / 32767.0).max(-1.0)
+}
+
+fn lever(v: u8) -> f64 {
+    (((v as f64) - 128.0) / 127.0).max(-1.0).min(1.0)
+}
+
+fn chunk_of(x: f64, y: f64) -> [i32; 2] {
+    [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]
+}
+
+fn put32(out: &mut Vec<u8>, v: u32) {
+    for k in 0..4 {
+        out.push((v >> (8 * k)) as u8);
+    }
+}
+
+fn put64(out: &mut Vec<u8>, v: u64) {
+    for k in 0..8 {
+        out.push((v >> (8 * k)) as u8);
+    }
+}
+
+// ---------------------------------------------------------------- the car
+
+#[derive(Clone, Copy)]
+pub struct Car {
+    pub state: CarState,
+    pub style: u8,
+    pub pose: (f64, f64, f64), // cardrive::ground_pose: height, nose up, +y side down
+}
+
+// The pose follows from the rest and the ground, so no step reads it; it is here for who draws the car.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CarRide {
+    pub x: u64,
+    pub y: u64,
+    pub angle: u64,
+    pub speed: u64,
+    pub steer: u64,
+    pub z: u64,
+    pub pitch: u64,
+    pub roll: u64,
+    pub style: u8,
+}
+
+impl Car {
+    // A car at rest. The chunks under its wheels have to be there.
+    pub fn at(world: &World, x: f64, y: f64, angle: f64, style: u8) -> Car {
+        let state = CarState::at(x, y, angle);
+        Car { state: state, style: style, pose: cardrive::ground_pose(world, &state, WHEEL_X, WHEEL_Y) }
+    }
+
+    pub fn ride(&self) -> CarRide {
+        let s = &self.state;
+        CarRide {
+            x: s.x.to_bits(),
+            y: s.y.to_bits(),
+            angle: s.angle.to_bits(),
+            speed: s.speed.to_bits(),
+            steer: s.steer.to_bits(),
+            z: self.pose.0.to_bits(),
+            pitch: self.pose.1.to_bits(),
+            roll: self.pose.2.to_bits(),
+            style: self.style,
+        }
+    }
+
+    pub fn sit_as(&mut self, r: &CarRide) {
+        self.state = CarState { x: f64::from_bits(r.x), y: f64::from_bits(r.y), angle: f64::from_bits(r.angle), speed: f64::from_bits(r.speed), steer: f64::from_bits(r.steer) };
+        self.pose = (f64::from_bits(r.z), f64::from_bits(r.pitch), f64::from_bits(r.roll));
+        self.style = r.style;
+    }
+
+    pub fn go(&mut self, world: &World, press: &Press, scratch: &mut Vec<Obstacle>) {
+        let throttle = lever(press.ahead);
+        let steer = -lever(press.aside); // (a positive wheel turns left)
+        let mut next = cardrive::drive_style(&self.state, self.style, throttle, steer, press.held & BRAKE != 0, STEP, world, None, scratch);
+        next.angle = cars::wrap64(next.angle);
+        self.state = next;
+        self.pose = cardrive::ground_pose(world, &next, WHEEL_X, WHEEL_Y);
+    }
+}
+
+impl CarRide {
+    pub fn chunk(&self) -> [i32; 2] {
+        chunk_of(f64::from_bits(self.x), f64::from_bits(self.y))
+    }
+
+    pub fn sound(&self) -> bool {
+        let v = [self.angle, self.speed, self.steer, self.z, self.pitch, self.roll];
+        let mut ok = f64::from_bits(self.x).abs() < FAR && f64::from_bits(self.y).abs() < FAR;
+        for k in 0..v.len() {
+            ok = ok && f64::from_bits(v[k]).is_finite();
+        }
+        ok
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        for v in [self.x, self.y, self.angle, self.speed, self.steer, self.z, self.pitch, self.roll] {
+            put64(out, v);
+        }
+        out.push(self.style);
+    }
+}
+
+// One step of a car. `body` is only worked in; what counts goes in and comes out in `ride`. A step that does not end in a sound state
+// has not been taken, and the answer is false. (So for the boat and the aircraft too.)
+pub fn drive(world: &World, body: &mut Car, ride: &mut CarRide, press: &Press, scratch: &mut Vec<Obstacle>) -> bool {
+    body.sit_as(ride);
+    body.go(world, press, scratch);
+    let next = body.ride();
+    if !next.sound() {
+        return false;
+    }
+    *ride = next;
+    true
+}
+
+// ---------------------------------------------------------------- the boat
+
+#[derive(Clone, Copy)]
+pub struct Boat {
+    pub state: BoatState,
+    pub kind: u8,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct BoatRide {
+    pub x: u64,
+    pub y: u64,
+    pub angle: u64,
+    pub vx: u64,
+    pub vy: u64,
+    pub rate: u64,
+    pub wheel: u64,
+    pub engine: u64,
+    pub stroke: u64,
+    pub stuck: u64,
+    pub strokes: u32, // only for the sound of the oars
+    pub kind: u8,
+}
+
+impl Boat {
+    pub fn at(x: f64, y: f64, angle: f64, kind: u8) -> Boat {
+        Boat { state: BoatState::at(x, y, angle), kind: kind }
+    }
+
+    pub fn ride(&self) -> BoatRide {
+        let s = &self.state;
+        BoatRide {
+            x: s.x.to_bits(),
+            y: s.y.to_bits(),
+            angle: s.angle.to_bits(),
+            vx: s.vx.to_bits(),
+            vy: s.vy.to_bits(),
+            rate: s.rate.to_bits(),
+            wheel: s.wheel.to_bits(),
+            engine: s.engine.to_bits(),
+            stroke: s.stroke.to_bits(),
+            stuck: s.stuck.to_bits(),
+            strokes: s.strokes,
+            kind: self.kind,
+        }
+    }
+
+    pub fn sit_as(&mut self, r: &BoatRide) {
+        let f = f64::from_bits;
+        self.state = BoatState { x: f(r.x), y: f(r.y), angle: f(r.angle), vx: f(r.vx), vy: f(r.vy), rate: f(r.rate), wheel: f(r.wheel), engine: f(r.engine), stroke: f(r.stroke), strokes: r.strokes, stuck: f(r.stuck) };
+        self.kind = r.kind;
+    }
+
+    // As Boats::step, a step being cut into whole substeps.
+    pub fn go(&mut self, world: &World, press: &Press, scratch: &mut Vec<Obstacle>) {
+        let throttle = lever(press.ahead);
+        let steer = -lever(press.aside);
+        let dt = STEP as f64;
+        let n = ((dt / boats::SUBSTEP) as i32 + 1).max(1).min(8);
+        let h = dt / (n as f64);
+        for _i in 0..n {
+            self.state = boats::step_on(world, self.kind, &self.state, throttle, steer, h, scratch);
+        }
+    }
+}
+
+impl BoatRide {
+    pub fn chunk(&self) -> [i32; 2] {
+        chunk_of(f64::from_bits(self.x), f64::from_bits(self.y))
+    }
+
+    pub fn sound(&self) -> bool {
+        let v = [self.angle, self.vx, self.vy, self.rate, self.wheel, self.engine, self.stroke, self.stuck];
+        let mut ok = f64::from_bits(self.x).abs() < FAR && f64::from_bits(self.y).abs() < FAR;
+        for k in 0..v.len() {
+            ok = ok && f64::from_bits(v[k]).is_finite();
+        }
+        ok
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        for v in [self.x, self.y, self.angle, self.vx, self.vy, self.rate, self.wheel, self.engine, self.stroke, self.stuck] {
+            put64(out, v);
+        }
+        put32(out, self.strokes);
+        out.push(self.kind);
+    }
+}
+
+pub fn sail(world: &World, body: &mut Boat, ride: &mut BoatRide, press: &Press, scratch: &mut Vec<Obstacle>) -> bool {
+    body.sit_as(ride);
+    body.go(world, press, scratch);
+    let next = body.ride();
+    if !next.sound() {
+        return false;
+    }
+    *ride = next;
+    true
+}
+
+// ---------------------------------------------------------------- the An-2 and the helicopter
+
+// What of Flight a step needs.
+#[derive(Clone, Copy)]
+pub struct Aircraft {
+    pub rotor: bool,
+    pub plane: Plane,       // metres from `origin`
+    pub origin: (f64, f64), // as Flight::origin
+    pub player: Player,
+    pub flaps: f32,
+    pub assist: bool, // the helicopter: auto hover
+    pub held: u16,    // Press::held of the step before, for what acts when it goes down
+    pub near_at: (f64, f64), // where the airfield under the plane was last looked up (Flight::refresh_near): which one it is follows
+    pub near_valid: bool,
+}
+
+// A Plane's numbers that the next substep reads, then the helicopter's, then what turns keys into controls. Left out: `wind` (nothing
+// sets it), `alpha`, `stall_frac`, `g_load` and the helicopter's `torque`, `ige`, `etl`, `auto_hover`, `slip` (each is made anew before
+// it is read, or only instruments read it), and what is only for pictures: the collector `acc`, `prev_*`, the cameras `cam_pos`,
+// `cam_dir`, `fly_pos`, `prop_angle` and `time`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct AirRide {
+    pub pos: [u32; 3],
+    pub vel: [u32; 3],
+    pub att: [u32; 4],
+    pub omega: [u32; 3],
+    pub power: u32,
+    pub throttle: u32,
+    pub rpm: u32,
+    pub flaps: u32,
+    pub elev: u32,
+    pub ail: u32,
+    pub rud: u32,
+    pub brakes: u32,
+    pub steer_brk: u32,
+    pub wheel_load: [u32; 3],
+    pub ap_int: u32,
+    pub ground_below: u32,
+    pub crash: u8,
+    // the helicopter (zeros for the An-2)
+    pub collective: u32,
+    pub collective_cmd: u32,
+    pub lever: u32,
+    pub press: u32,
+    pub notch: u32,
+    pub vrs: u32,
+    pub rotor_phase: u32,
+    // the pilot's side
+    pub hand_lever: u32, // the An-2's throttle lever (Player::lever)
+    pub hold: u32,       // the heading kept on the ground
+    pub flaps_set: u32,
+    pub held: u16,
+    pub flags: u8, // the FLAG bits below
+    pub origin: [u64; 2],
+    pub near_at: [u64; 2],
+}
+
+const FLAG_ROTOR: u8 = 1;
+const FLAG_ASSIST: u8 = 2;
+const FLAG_PARKING: u8 = 4;
+const FLAG_TRACKING: u8 = 8;
+const FLAG_SPACE: u8 = 16;
+const FLAG_NEAR: u8 = 32;
+const FLAG_SKIDS: u8 = 64;
+
+fn crash_of(v: u8) -> Crash {
+    let all = [Crash::None, Crash::HardLanding, Crash::WingTip, Crash::Nose, Crash::Belly, Crash::Tail, Crash::Water, Crash::Obstacle];
+    all[(v as usize) % all.len()]
+}
+
+fn crash_number(c: Crash) -> u8 {
+    let mut v = 0;
+    while v < 7 && crash_of(v) != c {
+        v += 1;
+    }
+    v
+}
+
+fn bits3(v: Vec3) -> [u32; 3] {
+    [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
+}
+
+fn vec3(v: [u32; 3]) -> Vec3 {
+    Vec3::new(f32::from_bits(v[0]), f32::from_bits(v[1]), f32::from_bits(v[2]))
+}
+
+impl Aircraft {
+    // As Flight::board has it: somebody sits down in the aircraft where it stands.
+    pub fn boarded(rotor: bool, plane: Plane, origin: (f64, f64)) -> Aircraft {
+        let mut player = Player::new();
+        player.board(&plane);
+        if rotor {
+            player.parking = false;
+        }
+        Aircraft { rotor: rotor, plane: plane, origin: origin, player: player, flaps: plane.flaps, assist: !rotor, held: 0, near_at: (0.0, 0.0), near_valid: false }
+    }
+
+    // New on its spot of an airfield, with somebody in it. The chunk of the spot has to be there.
+    pub fn parked(world: &World, af: &Airfield, rotor: bool) -> Aircraft {
+        let (plane, origin) = flight::parked(world, af, rotor);
+        Aircraft::boarded(rotor, plane, origin)
+    }
+
+    // The centre of gravity in game units (x, y, height).
+    pub fn place(&self) -> [f64; 3] {
+        let p = self.plane.pos;
+        [(self.origin.0 + p.x as f64) * GU, (self.origin.1 + p.z as f64) * GU, (p.y as f64) * GU]
+    }
+
+    pub fn ride(&self) -> AirRide {
+        let p = &self.plane;
+        let (ap_int, ground_below) = p.inner();
+        let (hold, tracking, space) = self.player.inner();
+        let h = match p.heli {
+            Some(h) => h,
+            None => HeliState::new(),
+        };
+        let heli = |v: f32| -> u32 { if self.rotor { v.to_bits() } else { 0 } };
+        let flag = |on: bool, bit: u8| -> u8 { if on { bit } else { 0 } };
+        AirRide {
+            pos: bits3(p.pos),
+            vel: bits3(p.vel),
+            att: [p.att.x.to_bits(), p.att.y.to_bits(), p.att.z.to_bits(), p.att.w.to_bits()],
+            omega: bits3(p.omega),
+            power: p.power.to_bits(),
+            throttle: p.throttle.to_bits(),
+            rpm: p.rpm.to_bits(),
+            flaps: p.flaps.to_bits(),
+            elev: p.elev.to_bits(),
+            ail: p.ail.to_bits(),
+            rud: p.rud.to_bits(),
+            brakes: p.brakes.to_bits(),
+            steer_brk: p.steer_brk.to_bits(),
+            wheel_load: [p.wheel_load[0].to_bits(), p.wheel_load[1].to_bits(), p.wheel_load[2].to_bits()],
+            ap_int: ap_int.to_bits(),
+            ground_below: ground_below.to_bits(),
+            crash: crash_number(p.crash),
+            collective: heli(h.collective),
+            collective_cmd: heli(h.collective_cmd),
+            lever: heli(h.lever),
+            press: heli(h.press),
+            notch: heli(h.notch),
+            vrs: heli(h.vrs),
+            rotor_phase: heli(h.rotor_phase),
+            hand_lever: self.player.lever.to_bits(),
+            hold: hold.to_bits(),
+            flaps_set: self.flaps.to_bits(),
+            held: self.held,
+            flags: flag(self.rotor, FLAG_ROTOR)
+                | flag(self.assist, FLAG_ASSIST)
+                | flag(self.player.parking, FLAG_PARKING)
+                | flag(tracking, FLAG_TRACKING)
+                | flag(space, FLAG_SPACE)
+                | flag(self.near_valid, FLAG_NEAR)
+                | flag(self.rotor && h.skid_contact, FLAG_SKIDS),
+            origin: [self.origin.0.to_bits(), self.origin.1.to_bits()],
+            near_at: [self.near_at.0.to_bits(), self.near_at.1.to_bits()],
+        }
+    }
+
+    pub fn sit_as(&mut self, r: &AirRide) {
+        let f = f32::from_bits;
+        self.rotor = r.flags & FLAG_ROTOR != 0;
+        let p = &mut self.plane;
+        p.pos = vec3(r.pos);
+        p.vel = vec3(r.vel);
+        p.att = Quat::new(f(r.att[0]), f(r.att[1]), f(r.att[2]), f(r.att[3]));
+        p.omega = vec3(r.omega);
+        p.wind = Vec3::ZERO;
+        p.power = f(r.power);
+        p.throttle = f(r.throttle);
+        p.rpm = f(r.rpm);
+        p.flaps = f(r.flaps);
+        p.elev = f(r.elev);
+        p.ail = f(r.ail);
+        p.rud = f(r.rud);
+        p.brakes = f(r.brakes);
+        p.steer_brk = f(r.steer_brk);
+        p.wheel_load = [f(r.wheel_load[0]), f(r.wheel_load[1]), f(r.wheel_load[2])];
+        p.set_inner(f(r.ap_int), f(r.ground_below));
+        p.crash = crash_of(r.crash);
+        p.heli = if self.rotor {
+            let mut h = HeliState::new();
+            h.collective = f(r.collective);
+            h.collective_cmd = f(r.collective_cmd);
+            h.lever = f(r.lever);
+            h.press = f(r.press);
+            h.notch = f(r.notch);
+            h.vrs = f(r.vrs);
+            h.rotor_phase = f(r.rotor_phase);
+            h.skid_contact = r.flags & FLAG_SKIDS != 0;
+            Some(h)
+        } else {
+            None
+        };
+        self.player.lever = f(r.hand_lever);
+        self.player.parking = r.flags & FLAG_PARKING != 0;
+        self.player.set_inner(f(r.hold), r.flags & FLAG_TRACKING != 0, r.flags & FLAG_SPACE != 0);
+        self.flaps = f(r.flaps_set);
+        self.assist = r.flags & FLAG_ASSIST != 0;
+        self.held = r.held;
+        self.origin = (f64::from_bits(r.origin[0]), f64::from_bits(r.origin[1]));
+        self.near_at = (f64::from_bits(r.near_at[0]), f64::from_bits(r.near_at[1]));
+        self.near_valid = r.flags & FLAG_NEAR != 0;
+    }
+
+    // Flight::step_aboard without what is seen: the origin follows, the keys become controls, the airfield under the plane is looked up,
+    // a wreck falls, the flight model runs, and what the plane ran into is a crash. (`world` is changed only in its caches, by the
+    // look-up.)
+    pub fn go(&mut self, world: &mut World, press: &Press, scratch: &mut Vec<Obstacle>) {
+        if self.plane.pos.x.abs() > flight::ORIGIN_REACH || self.plane.pos.z.abs() > flight::ORIGIN_REACH {
+            let at = self.place();
+            let (origin, _) = flight::origin_at(at[0], at[1]);
+            self.plane.shift((self.origin.0 - origin.0) as f32, (self.origin.1 - origin.1) as f32);
+            self.origin = origin;
+        }
+        let rising = press.held & !self.held;
+        self.held = press.held;
+        if rising & ASSIST != 0 {
+            self.assist = !self.assist;
+        }
+        let held = |bit: u16| -> bool { press.held & bit != 0 };
+        let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
+        let (push, pull) = (press.ahead > 128, press.ahead < 128);
+        let (right, left) = (press.aside > 128, press.aside < 128);
+        let (stick_a, stick_e) = (stick_of_turn(press.yaw), stick_of_turn(press.pitch));
+        let notches = ((press.held >> 8) as u8 as i8) as i32;
+        let mut wings = Controls::new();
+        let mut rotor = HeliControls::new();
+        if self.rotor {
+            rotor = HeliControls {
+                pitch: clamp(stick_e + 0.78 * axis(pull, push), -1.0, 1.0),
+                roll: clamp(stick_a + 0.80 * axis(right, left), -1.0, 1.0),
+                yaw: axis(held(RUDDER_RIGHT), held(RUDDER_LEFT)),
+                collective: axis(held(MORE), held(LESS)),
+                trim_notches: notches,
+                auto_hover: self.assist,
+            };
+        } else {
+            if rising & FLAPS != 0 {
+                self.flaps = if self.flaps < 0.25 {
+                    0.5
+                } else if self.flaps < 0.75 {
+                    1.0
+                } else {
+                    0.0
+                };
+            }
+            let mut base = Controls::new();
+            base.assist = self.assist;
+            base.flaps = self.flaps;
+            let (e, a) = key_stick(stick_e, stick_a, pull, push, right, left);
+            let k = Keys {
+                elevator: e,
+                aileron: a,
+                rudder: axis(held(RUDDER_RIGHT), held(RUDDER_LEFT)),
+                throttle_up: held(MORE),
+                throttle_down: held(LESS),
+                notches: notches,
+                space: held(BRAKE),
+            };
+            wings = self.player.controls(&self.plane, &base, &k, STEP);
+        }
+        let at = self.place();
+        let (dx, dy) = (at[0] - self.near_at.0, at[1] - self.near_at.1);
+        if !self.near_valid || dx * dx + dy * dy > flight::NEAR_REFRESH * flight::NEAR_REFRESH {
+            self.near_at = (at[0], at[1]);
+            self.near_valid = true;
+        }
+        let near = world.airfield_near(self.near_at.0, self.near_at.1);
+        if self.plane.crashed() {
+            let floor = flight::under_wreck(world, &self.plane, self.origin, scratch);
+            self.plane.fall(STEP, floor);
+        }
+        let before = self.plane;
+        {
+            let ground = WorldGround::new(world, near, self.origin);
+            if self.rotor {
+                self.plane.substeps_helicopter(SUBSTEPS, &rotor, &ground);
+            } else {
+                self.plane.substeps(SUBSTEPS, &wings, &ground);
+            }
+        }
+        flight::sweep(world, self.rotor, &mut self.plane, &before, self.origin, None);
+    }
+}
+
+impl AirRide {
+    pub fn chunk(&self) -> [i32; 2] {
+        let p = vec3(self.pos);
+        chunk_of((f64::from_bits(self.origin[0]) + p.x as f64) * GU, (f64::from_bits(self.origin[1]) + p.z as f64) * GU)
+    }
+
+    pub fn sound(&self) -> bool {
+        let p = vec3(self.pos);
+        let mut ok = ((f64::from_bits(self.origin[0]) + p.x as f64) * GU).abs() < FAR && ((f64::from_bits(self.origin[1]) + p.z as f64) * GU).abs() < FAR;
+        let mut out: Vec<u32> = Vec::new();
+        self.words(&mut out);
+        for k in 0..out.len() {
+            ok = ok && f32::from_bits(out[k]).is_finite();
+        }
+        ok && f64::from_bits(self.near_at[0]).is_finite() && f64::from_bits(self.near_at[1]).is_finite()
+    }
+
+    // Every f32 of it.
+    fn words(&self, out: &mut Vec<u32>) {
+        for list in [self.pos, self.vel, self.omega, self.wheel_load] {
+            for v in list {
+                out.push(v);
+            }
+        }
+        for v in self.att {
+            out.push(v);
+        }
+        for v in [self.power, self.throttle, self.rpm, self.flaps, self.elev, self.ail, self.rud, self.brakes, self.steer_brk, self.ap_int, self.ground_below] {
+            out.push(v);
+        }
+        for v in [self.collective, self.collective_cmd, self.lever, self.press, self.notch, self.vrs, self.rotor_phase, self.hand_lever, self.hold, self.flaps_set] {
+            out.push(v);
+        }
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        let mut words: Vec<u32> = Vec::new();
+        self.words(&mut words);
+        for k in 0..words.len() {
+            put32(out, words[k]);
+        }
+        out.push(self.crash);
+        out.push(self.held as u8);
+        out.push((self.held >> 8) as u8);
+        out.push(self.flags);
+        for v in [self.origin[0], self.origin[1], self.near_at[0], self.near_at[1]] {
+            put64(out, v);
+        }
+    }
+}
+
+pub fn fly(world: &mut World, body: &mut Aircraft, ride: &mut AirRide, press: &Press, scratch: &mut Vec<Obstacle>) -> bool {
+    body.sit_as(ride);
+    body.go(world, press, scratch);
+    let next = body.ride();
+    if !next.sound() {
+        return false;
+    }
+    *ride = next;
+    true
+}

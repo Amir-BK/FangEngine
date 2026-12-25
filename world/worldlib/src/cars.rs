@@ -170,7 +170,7 @@ fn wrap(a: f32) -> f32 {
     a - TWO_PI * ((a + PI) / TWO_PI).floor()
 }
 
-fn wrap64(a: f64) -> f64 {
+pub(crate) fn wrap64(a: f64) -> f64 {
     let two = 6.283185307179586;
     a - two * ((a + 3.141592653589793) / two).floor()
 }

@@ -1,0 +1,906 @@
+// The rides: a car, a boat, the An-2 and the helicopter taken on by worldlib's ride.rs (docs/design/vehicles.md, V3), as main.rs walks
+// figures. Each scripted ride is pressed by its own dice and by a driver that looks at the third vehicle, the one that is never put
+// into bits and back. After every step the server's world and a client's have to agree to the last bit, and so does that third one.
+// A hash of the state is printed for every second of ride, so that a difference between two builds says where it starts.
+
+use std::time::Instant;
+
+use fang::math::{atan2, clamp, Quat, Vec3, PI};
+use flightlib::helicopter::HeliState;
+use flightlib::model::{Crash, Plane};
+use worldgen::airfield::Airfield;
+use worldgen::isleroads::towns_of;
+use worldlib::boatmodel::{FERRY, MOTOR, ROW};
+use worldlib::boats::{self, BoatState};
+use worldlib::cardrive::{self, CarState};
+use worldlib::carmodel::{roof_top, ALL_STYLES, SPORTS, SUV, TRUCK};
+use worldlib::fingerprint::Mix;
+use worldlib::flight::{self, GU};
+use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_FENCE};
+use worldlib::ride::{self, Aircraft, AirRide, Boat, BoatRide, Car, CarRide};
+use worldlib::walker::{self, Press, STEPS};
+use worldlib::world::World;
+
+use crate::{Check, Dice};
+
+const WINGS: usize = 0;
+const HELI: usize = 1;
+const CAR: usize = 2;
+const BOAT: usize = 3;
+const NAMES: [&str; 4] = ["An-2", "helicopter", "car", "boat"];
+
+#[derive(Clone, Copy)]
+enum Live {
+    Car(Car),
+    Boat(Boat),
+    Air(Aircraft),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bits {
+    Car(CarRide),
+    Boat(BoatRide),
+    Air(AirRide),
+}
+
+impl Live {
+    fn bits(&self) -> Bits {
+        match self {
+            Live::Car(c) => Bits::Car(c.ride()),
+            Live::Boat(b) => Bits::Boat(b.ride()),
+            Live::Air(a) => Bits::Air(a.ride()),
+        }
+    }
+
+    // Game units in plan, and the speed over the ground in game units a second.
+    fn place(&self) -> (f64, f64, f64) {
+        match self {
+            Live::Car(c) => (c.state.x, c.state.y, c.state.speed.abs()),
+            Live::Boat(b) => (b.state.x, b.state.y, b.state.speed()),
+            Live::Air(a) => {
+                let p = a.place();
+                let v = a.plane.vel;
+                (p[0], p[1], ((v.x * v.x + v.y * v.y + v.z * v.z).sqrt() as f64) * GU)
+            }
+        }
+    }
+}
+
+impl Bits {
+    fn chunk(&self) -> [i32; 2] {
+        match self {
+            Bits::Car(r) => r.chunk(),
+            Bits::Boat(r) => r.chunk(),
+            Bits::Air(r) => r.chunk(),
+        }
+    }
+
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            Bits::Car(r) => r.put(out),
+            Bits::Boat(r) => r.put(out),
+            Bits::Air(r) => r.put(out),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Script {
+    CarDice,
+    CarAt,   // flat out at (tx, ty)
+    CarAlong, // along the way to (tx, ty), off to one side and back now and then
+    BoatDice,
+    BoatSurf, // out, round, back onto the sand, pushing on, astern
+    Take,     // the An-2 from the runway's end: up, turns, assist off and on, flaps
+    Final,    // and down onto the runway to a stop
+    Stall,
+    Drop,
+    Into,
+    Tour, // the helicopter: up, about, hover, down
+    Ring, // and into its own sink
+}
+
+struct Plan {
+    name: &'static str,
+    kind: usize,
+    script: Script,
+    live: Live,
+    secs: u32,
+    tx: f64,
+    ty: f64,
+    heading: f32,           // the runway's, radians from north
+    other: Option<Obstacle>, // another car that stands there
+}
+
+// What a ride met.
+#[derive(Clone, Copy)]
+struct Met {
+    steps: u32,
+    apart: u32,
+    bent: u32,
+    unsound: u32,
+    chunks: u32,
+    fast: u32,    // chunk borders crossed at speed
+    rebases: u32, // shifts of the flight model's origin
+    top: f64,     // the most speed, game units a second
+    bumps: u32,   // steps in which a car lost far more speed than brakes take, near what it was driven at
+    edges: u32,   // times it left a road's surface or came onto one
+    afloat: u32,
+    aground: u32,
+    far: f64, // from where it started
+    airborne: u32,
+    stall: f32,
+    vrs: f32,
+    crash: Crash,
+    down: bool, // at the end: on the ground, at rest
+}
+
+impl Met {
+    fn new() -> Met {
+        Met { steps: 0, apart: 0, bent: 0, unsound: 0, chunks: 0, fast: 0, rebases: 0, top: 0.0, bumps: 0, edges: 0, afloat: 0, aground: 0, far: 0.0, airborne: 0, stall: 0.0, vrs: 0.0, crash: Crash::None, down: false }
+    }
+}
+
+// What is only worked in. Before every step it is filled with other numbers (`soil`), so that whatever a state forgot to hold is
+// wrong and not left over, rightly, from the step before.
+struct Bodies {
+    car: Car,
+    boat: Boat,
+    air: Aircraft,
+    near: Vec<Obstacle>,
+}
+
+impl Bodies {
+    fn soil(&mut self) {
+        self.car = Car { state: CarState { x: 1.0, y: 2.0, angle: 3.0, speed: 4.0, steer: 0.5 }, style: TRUCK, pose: (4.0, 5.0, 6.0) };
+        self.boat = Boat { state: BoatState { x: 7.0, y: 8.0, angle: 1.0, vx: 9.0, vy: 10.0, rate: 0.3, wheel: 0.4, engine: 0.6, stroke: 2.0, strokes: 11, stuck: 1.2 }, kind: FERRY };
+        let a = &mut self.air;
+        a.rotor = !a.rotor;
+        a.origin = (15.0, 16.0);
+        a.flaps = 0.7;
+        a.assist = !a.assist;
+        a.held = 0xffff;
+        a.near_at = (17.0, 18.0);
+        a.near_valid = !a.near_valid;
+        a.player.lever = 0.9;
+        a.player.parking = !a.player.parking;
+        a.player.set_inner(1.9, !a.rotor, a.rotor);
+        let p = &mut a.plane;
+        p.pos = Vec3::new(10.0, 1100.0, 12.0);
+        p.vel = Vec3::new(13.0, 14.0, 15.0);
+        p.att = Quat::new(0.5, 0.5, 0.5, 0.5);
+        p.omega = Vec3::new(0.1, 0.2, 0.3);
+        p.wind = Vec3::new(4.0, 5.0, 6.0);
+        p.power = 0.8;
+        p.throttle = 0.7;
+        p.rpm = 1234.0;
+        p.flaps = 0.6;
+        p.elev = 0.3;
+        p.ail = -0.3;
+        p.rud = 0.2;
+        p.brakes = 0.4;
+        p.steer_brk = -0.4;
+        p.wheel_load = [111.0, 222.0, 333.0];
+        p.alpha = 0.2;
+        p.stall_frac = 0.9;
+        p.g_load = 3.0;
+        p.prop_angle = 5.0;
+        p.time = 99.0;
+        p.crash = Crash::Tail;
+        p.set_inner(0.4, 77.0);
+        p.heli = Some(HeliState { collective: 0.9, collective_cmd: 0.8, lever: 0.4, press: 1.0, notch: 0.3, torque: 1.1, vrs: 0.7, etl: 0.6, ige: 0.5, auto_hover: true, skid_contact: false, slip: 0.4, rotor_phase: 3.0 });
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Cost {
+    pub nanos: u64,
+    pub steps: u64,
+    pub built: u64, // chunks World::settle had to make for the server's world
+}
+
+pub struct Rides {
+    bodies: [Bodies; 2], // the server's and the client's
+    pub cost: [Cost; 4],
+    pub bytes: [usize; 4],
+}
+
+// A press with the stick at (x right, y pull).
+fn press(ahead: u8, aside: u8, held: u16, x: f32, y: f32) -> Press {
+    Press { ahead: ahead, aside: aside, held: held, yaw: ride::turn_of_stick(x), pitch: ride::turn_of_stick(y) }
+}
+
+fn wrap(a: f32) -> f32 {
+    a - 2.0 * PI * ((a + PI) / (2.0 * PI)).floor()
+}
+
+// The steering (128 straight) that turns a car or a boat heading `angle` towards (dx, dy).
+fn steer_at(angle: f64, dx: f64, dy: f64) -> u8 {
+    let err = wrap(atan2(dy as f32, dx as f32) - angle as f32);
+    (128.0 + clamp(err * 200.0, -127.0, 127.0)) as u8
+}
+
+// The other car in its chunk's list, as Cars::sync keeps it there; a chunk that is built again has lost it.
+fn stand_car(world: &mut World, o: &Obstacle) {
+    if let Some(i) = world.get((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32) {
+        let obs = &mut world.slots[i].obs;
+        if obs.len() == 0 || obs[obs.len() - 1].kind != KIND_CAR {
+            obs.push(*o);
+        }
+    }
+}
+
+fn take_car(world: &mut World, o: &Obstacle) {
+    if let Some(i) = world.get((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32) {
+        let obs = &mut world.slots[i].obs;
+        if obs.len() > 0 && obs[obs.len() - 1].kind == KIND_CAR {
+            obs.pop();
+        }
+    }
+}
+
+fn settle(many: &mut World, ring: &mut World, c: [i32; 2], other: &Option<Obstacle>) -> u32 {
+    many.set_eyes(&[c]);
+    let built = many.settle(c[0], c[1], walker::NEAR);
+    ring.settle(c[0], c[1], walker::NEAR);
+    if let Some(o) = other {
+        stand_car(many, o);
+        stand_car(ring, o);
+    }
+    built
+}
+
+// What the driver presses. `t` counts the steps; `s` is the vehicle that is never put into bits.
+fn drive_by(plan: &Plan, s: &Live, t: u32, dice: &mut Dice, held: &mut Press, left: &mut u32) -> Press {
+    let sec = (t as f32) / (STEPS as f32);
+    let jog = ((dice.below(101) as i32) - 50) as f32 * 0.001; // the hand is not still
+    match (plan.script, s) {
+        (Script::CarDice, _) | (Script::BoatDice, _) => {
+            if *left == 0 {
+                *left = 5 + dice.below(60);
+                held.ahead = [255, 255, 255, 255, 190, 128, 0, 60][dice.below(8) as usize];
+                held.aside = [128, 128, 128, 255, 0, 190, 70, 128][dice.below(8) as usize];
+                held.held = if dice.below(8) == 0 { ride::BRAKE } else { 0 };
+            }
+            *left -= 1;
+            *held
+        }
+        (Script::CarAt, Live::Car(c)) => {
+            let ahead = if sec > 8.0 { 0 } else { 255 };
+            let aside = steer_at(c.state.angle, plan.tx - c.state.x, plan.ty - c.state.y) as i32 + (dice.below(11) as i32) - 5;
+            press(ahead, aside.max(0).min(255) as u8, 0, 0.0, 0.0)
+        }
+        (Script::CarAlong, Live::Car(c)) => {
+            let mut aside = steer_at(c.state.angle, plan.tx - c.state.x, plan.ty - c.state.y);
+            // off the road to one side, over to the other, and back
+            let part = t % 150;
+            if part >= 60 && part < 80 {
+                aside = if (t / 150) % 2 == 0 { 230 } else { 26 };
+            }
+            let brake = if sec > 12.0 && sec < 12.5 { ride::BRAKE } else { 0 };
+            press(250 + dice.below(6) as u8, aside, brake, 0.0, 0.0)
+        }
+        (Script::BoatSurf, Live::Boat(b)) => {
+            let out = (plan.tx - b.state.x, plan.ty - b.state.y); // (tx, ty): a point out at sea
+            let back = plan.heading as f64 + 3.141592653589793;
+            let (ahead, aside) = if sec < 10.0 {
+                (255, steer_at(b.state.angle, out.0, out.1))
+            } else if sec < 40.0 {
+                (255, steer_at(b.state.angle, worldgen::organic_rng::js_cos(back), worldgen::organic_rng::js_sin(back)))
+            } else {
+                (0, 128)
+            };
+            press(ahead, aside, 0, 0.0, 0.0)
+        }
+        (Script::Take, Live::Air(a)) => {
+            let rd = a.plane.readouts();
+            let (_bank, _pitch, hd) = a.plane.bank_pitch_heading();
+            let mut bits = 0;
+            if sec < 3.5 {
+                bits |= ride::MORE;
+            }
+            // (down for one step each, so that each press is seen)
+            if t == 25 * STEPS || t == 28 * STEPS || t == 31 * STEPS {
+                bits |= ride::FLAPS;
+            }
+            if t == 40 * STEPS || t == 42 * STEPS {
+                bits |= ride::ASSIST;
+            }
+            if t == 45 * STEPS {
+                bits |= ride::notches(-2);
+            }
+            if sec > 33.0 && sec < 33.4 {
+                bits |= ride::RUDDER_RIGHT;
+            }
+            let mut x = 0.0;
+            let mut y = 0.0;
+            if rd.ias_kmh > 100.0 {
+                y = 0.55;
+            }
+            if rd.altitude_agl > 30.0 {
+                y = clamp((110.0 - rd.altitude_agl) * 0.02, -0.4, 0.6);
+                let to = plan.heading + if sec < 20.0 { 0.0 } else if sec < 35.0 { -1.6 } else if sec < 50.0 { 1.6 } else { PI };
+                x = clamp(1.5 * wrap(to - hd), -0.55, 0.55);
+            }
+            if a.assist == false && !rd.on_ground {
+                // by hand: the stick's own pitch, gently
+                y = 0.1;
+                x = 0.0;
+            }
+            press(128, 128, bits, x + jog, y + jog)
+        }
+        (Script::Final, Live::Air(a)) => {
+            let rd = a.plane.readouts();
+            let (_bank, _pitch, hd) = a.plane.bank_pitch_heading();
+            let p = a.place();
+            // metres still to go to the touchdown point, and to the right of the line
+            let (tx, ty) = (way_of(plan.heading).0 as f64, way_of(plan.heading).1 as f64);
+            let along = ((plan.tx - p[0]) * tx + (plan.ty - p[1]) * ty) / GU;
+            let off = (-(plan.tx - p[0]) * -ty - (plan.ty - p[1]) * tx) / GU;
+            let want = (along * 0.06).max(0.0) as f32;
+            let mut y = clamp(-0.33 + (want - rd.altitude_agl) * 0.04, -0.6, 0.3);
+            let mut bits = 0;
+            if rd.ias_kmh > 118.0 {
+                bits |= ride::LESS;
+            } else if rd.ias_kmh < 102.0 {
+                bits |= ride::MORE;
+            }
+            if rd.altitude_agl < 5.0 {
+                y = -0.06;
+                bits = ride::LESS;
+            }
+            if rd.on_ground {
+                // the tail held down, and the brakes only while it is
+                y = 0.6;
+                bits = ride::LESS;
+                if rd.pitch_deg > 6.0 {
+                    bits |= ride::BRAKE;
+                }
+            }
+            let to = plan.heading - clamp(0.01 * off as f32, -0.4, 0.4);
+            let x = if rd.on_ground { 0.0 } else { clamp(1.5 * wrap(to - hd), -0.4, 0.4) };
+            press(128, 128, bits, x, y)
+        }
+        (Script::Stall, _) => {
+            let mut bits = 0;
+            if t == 1 {
+                bits |= ride::ASSIST; // by hand
+            }
+            if sec < 3.0 {
+                bits |= ride::LESS;
+            }
+            if sec > 9.0 {
+                bits |= ride::MORE;
+            }
+            let y = if sec < 1.0 { 0.1 } else if sec < 9.0 { 1.0 } else { -0.2 };
+            press(128, if sec > 6.0 && sec < 7.0 { 255 } else { 128 }, bits, jog, y)
+        }
+        (Script::Drop, _) => press(128, 128, ride::LESS, jog, 0.2),
+        (Script::Into, _) => press(128, 128, 0, 0.0, 0.07),
+        (Script::Tour, Live::Air(a)) => {
+            let rd = a.plane.readouts();
+            let (lever, skids) = match a.plane.heli {
+                Some(h) => (h.lever, h.skid_contact),
+                None => (0.0, true),
+            };
+            let mut bits = 0;
+            let mut x = 0.0;
+            let mut y = 0.0;
+            if sec < 40.0 {
+                // (the height by the lever, as with the keys)
+                let want = clamp((32.0 - rd.altitude_agl) * 0.02, -0.14, 0.24);
+                if skids || lever < want - 0.03 {
+                    bits |= ride::MORE;
+                } else if lever > want + 0.03 {
+                    bits |= ride::LESS;
+                }
+            }
+            if sec > 10.0 && sec < 20.0 {
+                y = -0.3 + jog;
+                x = if sec > 13.0 && sec < 16.0 { 0.3 } else if sec > 17.0 && sec < 19.0 { -0.3 } else { 0.0 };
+            }
+            if sec > 21.0 && sec < 24.0 {
+                bits |= ride::RUDDER_LEFT;
+            }
+            if sec > 24.0 && sec < 30.0 {
+                y = 0.25;
+            }
+            if t == 15 * STEPS {
+                bits |= ride::notches(1);
+            }
+            if t == 40 * STEPS {
+                bits |= ride::ASSIST; // auto hover, and then gently down
+            }
+            if sec > 44.0 {
+                bits |= ride::LESS;
+            }
+            press(128, 128, bits, x, y)
+        }
+        (Script::Ring, _) => {
+            if sec < 4.0 {
+                press(128, 128, ride::MORE, 0.0, 0.0)
+            } else {
+                press(128, 128, ride::LESS, 0.0, -0.9)
+            }
+        }
+        _ => press(128, 128, 0, 0.0, 0.0),
+    }
+}
+
+// The unit way (east, south) of a heading from north.
+fn way_of(heading: f32) -> (f32, f32) {
+    (fang::math::sin(heading), -fang::math::cos(heading))
+}
+
+impl Rides {
+    pub fn new() -> Rides {
+        let body = || Bodies {
+            car: Car { state: CarState::at(0.0, 0.0, 0.0), style: TRUCK, pose: (0.0, 0.0, 0.0) },
+            boat: Boat::at(0.0, 0.0, 0.0, FERRY),
+            air: Aircraft::boarded(true, Plane::airborne(Vec3::new(0.0, 1000.0, 0.0), 0.0, 10.0), (0.0, 0.0)),
+            near: Vec::new(),
+        };
+        Rides { bodies: [body(), body()], cost: [Cost { nanos: 0, steps: 0, built: 0 }; 4], bytes: [0; 4] }
+    }
+
+    fn step(&mut self, end: usize, world: &mut World, bits: &mut Bits, p: &Press) -> bool {
+        let b = &mut self.bodies[end];
+        match bits {
+            Bits::Car(r) => ride::drive(world, &mut b.car, r, p, &mut b.near),
+            Bits::Boat(r) => ride::sail(world, &mut b.boat, r, p, &mut b.near),
+            Bits::Air(r) => ride::fly(world, &mut b.air, r, p, &mut b.near),
+        }
+    }
+
+    fn ride(&mut self, many: &mut World, ring: &mut World, plan: &Plan, dice: &mut Dice) -> Met {
+        let mut met = Met::new();
+        let mut straight = plan.live;
+        let mut a = plan.live.bits();
+        let mut b = a;
+        let mut near: Vec<Obstacle> = Vec::new();
+        let mut held = press(128, 128, 0, 0.0, 0.0);
+        let mut left = 0;
+        let mut hash = Mix::new();
+        let mut bytes: Vec<u8> = Vec::new();
+        let start = straight.place();
+        let mut road = false;
+        let mut said = false;
+        for t in 0..plan.secs * STEPS {
+            let built = settle(many, ring, a.chunk(), &plan.other);
+            self.cost[plan.kind].built += built as u64;
+            let p = drive_by(plan, &straight, t, dice, &mut held, &mut left);
+            let was = straight;
+            let chunk = a.chunk();
+            self.bodies[0].soil();
+            self.bodies[1].soil();
+            let t0 = Instant::now();
+            let ok = self.step(0, many, &mut a, &p);
+            self.cost[plan.kind].nanos += t0.elapsed().as_nanos() as u64;
+            self.cost[plan.kind].steps += 1;
+            let ok2 = self.step(1, ring, &mut b, &p);
+            match &mut straight {
+                Live::Car(c) => c.go(ring, &p, &mut near),
+                Live::Boat(s) => s.go(ring, &p, &mut near),
+                Live::Air(s) => s.go(ring, &p, &mut near),
+            }
+            met.steps += 1;
+            met.unsound += (!ok || !ok2) as u32;
+            if a != b {
+                met.apart += 1;
+                b = a;
+            }
+            if straight.bits() != a {
+                met.bent += 1;
+                if !said {
+                    said = true;
+                    let (mut x, mut y) = (Vec::new(), Vec::new());
+                    a.put(&mut x);
+                    straight.bits().put(&mut y);
+                    let mut k = 0;
+                    while k < x.len() && x[k] == y[k] {
+                        k += 1;
+                    }
+                    println!("      ride {}: first bent at step {}, byte {} of the state", plan.name, t, k);
+                }
+            }
+            bytes.clear();
+            a.put(&mut bytes);
+            self.bytes[plan.kind] = bytes.len();
+            for k in 0..bytes.len() {
+                hash.word(bytes[k] as u64);
+            }
+            if (t + 1) % STEPS == 0 {
+                println!("      ride {} {:3} s {:016x}", plan.name, (t + 1) / STEPS, hash.get());
+            }
+            // what it met
+            let (x, y, v) = straight.place();
+            met.top = met.top.max(v);
+            met.far = met.far.max(((x - start.0) * (x - start.0) + (y - start.1) * (y - start.1)).sqrt());
+            if a.chunk() != chunk {
+                met.chunks += 1;
+                met.fast += (v > 300.0) as u32;
+            }
+            match (&was, &straight) {
+                (Live::Car(c0), Live::Car(c1)) => {
+                    let lost = c0.state.speed.abs() - c1.state.speed.abs();
+                    let turned = c0.state.speed > 80.0 && c1.state.speed < 0.0;
+                    let by = ((x - plan.tx) * (x - plan.tx) + (y - plan.ty) * (y - plan.ty)).sqrt();
+                    if (lost > 40.0 || turned) && (plan.script != Script::CarAt || by < 450.0) {
+                        met.bumps += 1;
+                    }
+                    let on = ring.base(x, y).1 > 0.0;
+                    if t > 0 && on != road {
+                        met.edges += 1;
+                    }
+                    road = on;
+                }
+                (_, Live::Boat(s)) => {
+                    if boats::grounding(ring, s.kind, x, y, s.state.angle) > 0.0 || s.state.stuck > 0.0 {
+                        met.aground += 1;
+                    } else {
+                        met.afloat += 1;
+                    }
+                }
+                (Live::Air(s0), Live::Air(s1)) => {
+                    met.rebases += (s0.origin != s1.origin) as u32;
+                    let rd = s1.plane.readouts();
+                    met.airborne += (!rd.on_ground && !s1.plane.crashed()) as u32;
+                    met.stall = met.stall.max(s1.plane.stall_frac);
+                    if let Some(h) = s1.plane.heli {
+                        met.vrs = met.vrs.max(h.vrs);
+                    }
+                    met.crash = s1.plane.crash;
+                    met.down = rd.on_ground && rd.ground_speed_kmh < 8.0 && !s1.plane.crashed();
+                }
+                _ => {}
+            }
+        }
+        if let Some(o) = &plan.other {
+            take_car(many, o);
+            take_car(ring, o);
+        }
+        met
+    }
+}
+
+// A thing of a kind round the island's towns with a clear way to it from (x, y) for a car heading `angle`.
+fn run_at(many: &mut World, want: &dyn Fn(&Obstacle) -> bool) -> Option<(f64, f64, f64, Obstacle)> {
+    let towns = towns_of(&many.seed);
+    let mut near: Vec<Obstacle> = Vec::new();
+    for q in towns.iter().take(30) {
+        let c = [((q.cx as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32, ((q.cy as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32];
+        many.set_eyes(&[c]);
+        many.settle(c[0], c[1], walker::NEAR);
+        let list: Vec<Obstacle> = match many.get(c[0], c[1]) {
+            Some(i) => many.slots[i].obs.iter().filter(|o| want(o)).map(|o| *o).collect(),
+            None => continue,
+        };
+        for o in list.iter().take(20) {
+            for k in 0..16 {
+                let angle = (k as f64) * 0.39269908169872414;
+                let (dx, dy) = (worldgen::organic_rng::js_cos(angle), worldgen::organic_rng::js_sin(angle));
+                let mut clear = true;
+                for n in 0..24 {
+                    let back = 800.0 - (n as f64) * 24.0;
+                    let car = CarState::at(o.x - dx * back, o.y - dy * back, angle);
+                    // (the last stretch may touch: it is the thing itself)
+                    if back > o.reach() + 100.0 && cardrive::blocked(&car, many, None, &mut near) {
+                        clear = false;
+                        break;
+                    }
+                }
+                if clear {
+                    return Some((o.x - dx * 800.0, o.y - dy * 800.0, angle, *o));
+                }
+            }
+        }
+    }
+    None
+}
+
+// A road near the landing with room on both sides of it: (from, to), from one side across to the other at a slant.
+fn roads(many: &mut World, at: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    let mut list: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    if let Some(net) = many.cache.laid(&many.seed) {
+        for p in net.pieces.iter() {
+            let len = ((p.x2 - p.x1) * (p.x2 - p.x1) + (p.y2 - p.y1) * (p.y2 - p.y1)).sqrt();
+            let (mx, my) = ((p.x1 + p.x2) * 0.5, (p.y1 + p.y2) * 0.5);
+            let far = (mx - at.0).abs().max((my - at.1).abs());
+            if len > 100.0 && far < 60000.0 {
+                list.push((far, mx, my, (p.x2 - p.x1) / len, (p.y2 - p.y1) / len));
+            }
+        }
+    }
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut near: Vec<Obstacle> = Vec::new();
+    for p in list.iter().take(400) {
+        let c = [(p.1 / 1000.0).floor() as i32, (p.2 / 1000.0).floor() as i32];
+        many.set_eyes(&[c]);
+        many.settle(c[0], c[1], walker::NEAR);
+        // half along the road, half across it
+        let (dx, dy) = ((p.3 - p.4) * 0.7071067811865476, (p.4 + p.3) * 0.7071067811865476);
+        let angle = worldgen::organic_rng::js_atan2(dy, dx);
+        let mut clear = true;
+        for n in 0..41 {
+            let d = -500.0 + (n as f64) * 25.0;
+            let car = CarState::at(p.1 + dx * d, p.2 + dy * d, angle);
+            if cardrive::blocked(&car, many, None, &mut near) {
+                clear = false;
+                break;
+            }
+        }
+        if clear && many.base(p.1, p.2).1 > 0.0 {
+            return Some(((p.1 - dx * 500.0, p.2 - dy * 500.0), (p.1 + dx * 500.0, p.2 + dy * 500.0)));
+        }
+    }
+    None
+}
+
+// The model's origin for a game point, and the point in metres from it (flight.rs's rule).
+fn from_origin(x: f64, y: f64) -> ((f64, f64), (f32, f32)) {
+    let o = ((x / GU / 256.0 + 0.5).floor() * 256.0, (y / GU / 256.0 + 0.5).floor() * 256.0);
+    (o, ((x / GU - o.0) as f32, (y / GU - o.1) as f32))
+}
+
+// An An-2 in the air over a game point, `agl` metres over `ground` (game units).
+fn flying(at: (f64, f64), ground: f64, agl: f32, heading: f32, speed: f32) -> Aircraft {
+    let (o, m) = from_origin(at.0, at.1);
+    let mut a = Aircraft::boarded(false, Plane::airborne(Vec3::new(m.0, (ground / GU) as f32 + agl, m.1), heading, speed), o);
+    a.player.parking = false;
+    a
+}
+
+// The rides, and what each has to have met.
+pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f64)) -> Rides {
+    let mut r = Rides::new();
+    let mut dice = Dice { s: 20261226 };
+    let mut mets: Vec<(&'static str, usize, Met)> = Vec::new();
+    let mut plans: Vec<Plan> = Vec::new();
+    let plan = |name: &'static str, kind: usize, script: Script, live: Live, secs: u32| -> Plan { Plan { name: name, kind: kind, script: script, live: live, secs: secs, tx: 0.0, ty: 0.0, heading: 0.0, other: None } };
+
+    // ---- cars
+    let find = |many: &mut World, ring: &mut World, at: (f64, f64)| {
+        let c = [(at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32];
+        settle(many, ring, c, &None);
+    };
+    match roads(many, land) {
+        Some((from, to)) => {
+            let angle = worldgen::organic_rng::js_atan2(to.1 - from.1, to.0 - from.0);
+            find(many, ring, from);
+            let mut p = plan("road", CAR, Script::CarAlong, Live::Car(Car::at(ring, from.0, from.1, angle, SUV)), 20);
+            p.tx = to.0 + (to.0 - from.0) * 4.0;
+            p.ty = to.1 + (to.1 - from.1) * 4.0;
+            plans.push(p);
+        }
+        None => check.line(false, "rides: a road to drive on"),
+    }
+    let wall = |o: &Obstacle| o.kind == KIND_BOX && !o.rooftop && !o.prop && o.hu > 60.0;
+    let fence = |o: &Obstacle| o.kind == KIND_FENCE && !o.rooftop;
+    let targets: [(&'static str, &dyn Fn(&Obstacle) -> bool); 2] = [("wall", &wall), ("fence", &fence)];
+    for t in targets {
+        match run_at(many, t.1) {
+            Some((x, y, angle, o)) => {
+                find(many, ring, (x, y));
+                let mut p = plan(t.0, CAR, Script::CarAt, Live::Car(Car::at(ring, x, y, angle, SUV)), 12);
+                p.tx = o.x;
+                p.ty = o.y;
+                plans.push(p);
+            }
+            None => check.line(false, &format!("rides: a {} with a clear way to it", t.0)),
+        }
+    }
+    let home: Option<Airfield> = many.airfield_near(land.0, land.1);
+    if let Some(af) = home {
+        // flat out down the runway and on
+        let from = af.world(af.end * 9000.0, -200.0);
+        let angle = worldgen::organic_rng::js_atan2(-af.end * af.dy, -af.end * af.dx);
+        find(many, ring, from);
+        let mut p = plan("fast", CAR, Script::CarAlong, Live::Car(Car::at(ring, from.0, from.1, angle, SPORTS)), 30);
+        p.tx = from.0 - af.end * af.dx * 100000.0;
+        p.ty = from.1 - af.end * af.dy * 100000.0;
+        plans.push(p);
+        // and into another car that stands there
+        let at = af.world(af.end * 6000.0, 150.0);
+        let from = af.world(af.end * 7500.0, 150.0);
+        let angle = worldgen::organic_rng::js_atan2(at.1 - from.1, at.0 - from.0);
+        find(many, ring, at);
+        let o = cardrive::car_obstacle(&CarState::at(at.0, at.1, angle + 1.2), ring.footing(at.0, at.1), roof_top(SUV));
+        find(many, ring, from);
+        let mut p = plan("car-box", CAR, Script::CarAt, Live::Car(Car::at(ring, from.0, from.1, angle, SPORTS)), 12);
+        p.tx = at.0;
+        p.ty = at.1;
+        p.other = Some(o);
+        plans.push(p);
+    }
+    // about the landing as the dice have it, every style
+    for k in 0..ALL_STYLES {
+        let mut at = (land.0, land.1);
+        for _try in 0..40 {
+            at = (land.0 + (dice.below(4000) as f64) - 2000.0, land.1 + (dice.below(4000) as f64) - 2000.0);
+            find(many, ring, at);
+            let mut near: Vec<Obstacle> = Vec::new();
+            if !cardrive::blocked(&CarState::at(at.0, at.1, 0.0), ring, None, &mut near) {
+                break;
+            }
+        }
+        let angle = (dice.below(6283) as f64) * 0.001;
+        plans.push(plan("dice", CAR, Script::CarDice, Live::Car(Car::at(ring, at.0, at.1, angle, k as u8)), 30));
+    }
+
+    // ---- boats: from the beach at the landing
+    let mut shore = land;
+    let mut up = (0.0, 0.0);
+    for _k in 0..400 {
+        up = worldgen::island::inland(&many.seed, shore.0, shore.1);
+        shore = (shore.0 - up.0 * 50.0, shore.1 - up.1 * 50.0);
+        if worldgen::island::sea_depth(&many.seed, shore.0, shore.1) > 0.0 {
+            break;
+        }
+    }
+    let out = (shore.0 - up.0 * 20000.0, shore.1 - up.1 * 20000.0);
+    let heading = worldgen::organic_rng::js_atan2(-up.1, -up.0);
+    for kind in [MOTOR, ROW, FERRY] {
+        let mut at = shore;
+        for _k in 0..100 {
+            find(many, ring, at);
+            if boats::grounding(ring, kind, at.0, at.1, heading) == 0.0 {
+                break;
+            }
+            at = (at.0 - up.0 * 25.0, at.1 - up.1 * 25.0);
+        }
+        let name = if kind == MOTOR { "surf" } else if kind == ROW { "oars" } else { "ferry" };
+        let mut p = plan(name, BOAT, Script::BoatSurf, Live::Boat(Boat::at(at.0, at.1, heading, kind)), 50);
+        p.tx = out.0;
+        p.ty = out.1;
+        p.heading = heading as f32;
+        plans.push(p);
+        plans.push(plan("boat-dice", BOAT, Script::BoatDice, Live::Boat(Boat::at(at.0, at.1, heading, kind)), 30));
+    }
+
+    // ---- the aircraft
+    if let Some(af) = home {
+        let (tx, ty) = (-af.end * af.dx, -af.end * af.dy);
+        let ht = atan2(tx as f32, -(ty as f32));
+        let start = af.world(af.end * 9200.0, 0.0);
+        find(many, ring, start);
+        let ground = ring.footing(start.0, start.1);
+        let (o, m) = from_origin(start.0, start.1);
+        let mut p = plan("take-off", WINGS, Script::Take, Live::Air(Aircraft::boarded(false, Plane::parked(m.0, m.1, ht, (ground / GU) as f32), o)), 62);
+        p.heading = ht;
+        plans.push(p);
+
+        let td = af.world(af.end * 5000.0, 0.0);
+        let from = (td.0 - tx * 400.0 * GU, td.1 - ty * 400.0 * GU);
+        let mut air = flying(from, af.alt, 25.0, ht, 34.0);
+        air.plane.flaps = 1.0;
+        air.flaps = 1.0;
+        air.player.lever = 0.35;
+        let mut p = plan("landing", WINGS, Script::Final, Live::Air(air), 45);
+        p.heading = ht;
+        p.tx = td.0;
+        p.ty = td.1;
+        plans.push(p);
+
+        plans.push(plan("stall", WINGS, Script::Stall, Live::Air(flying(start, af.alt, 250.0, ht, 34.0)), 20));
+        let mut hard = flying(td, af.alt, 3.0, ht, 28.0);
+        hard.player.lever = 0.0;
+        hard.plane.vel.y = -7.0;
+        plans.push(plan("hard-landing", WINGS, Script::Drop, Live::Air(hard), 10));
+
+        let spot = flight::spot(&af, true);
+        find(many, ring, spot);
+        plans.push(plan("heli", HELI, Script::Tour, Live::Air(Aircraft::parked(ring, &af, true)), 66));
+        let ground = ring.footing(spot.0, spot.1);
+        let (o, m) = from_origin(spot.0, spot.1);
+        let mut h = Plane::helicopter(m.0, m.1, ht, (ground / GU) as f32);
+        h.pos.y += 150.0;
+        h.vel.y = -8.0;
+        h.rpm = 327.0;
+        h.wheel_load = [0.0, 0.0, 0.0];
+        if let Some(mut s) = h.heli {
+            s.skid_contact = false;
+            s.collective = 0.7;
+            s.collective_cmd = 0.7;
+            s.lever = 0.2;
+            h.heli = Some(s);
+        }
+        plans.push(plan("heli-sink", HELI, Script::Ring, Live::Air(Aircraft::boarded(true, h, o)), 20));
+    } else {
+        check.line(false, "rides: an airfield");
+    }
+    match run_at(many, &|o: &Obstacle| o.kind == KIND_BOX && !o.rooftop && !o.prop && o.hu > 80.0 && o.top - o.z0 > 150.0) {
+        Some((_, _, angle, o)) => {
+            let (dx, dy) = (worldgen::organic_rng::js_cos(angle), worldgen::organic_rng::js_sin(angle));
+            let ht = atan2(dx as f32, -(dy as f32));
+            let from = (o.x - dx * 700.0, o.y - dy * 700.0);
+            plans.push(plan("into-a-house", WINGS, Script::Into, Live::Air(flying(from, o.top, -1.0, ht, 40.0)), 8));
+        }
+        None => check.line(false, "rides: a house to fly into"),
+    }
+
+    for p in plans.iter() {
+        let met = r.ride(many, ring, p, &mut dice);
+        println!(
+            "      ride {}: {} steps, {:.0} m out, {} chunk borders, top {:.0} units/s, bumps {}, road edges {}, afloat {}, aground or held {}, airborne {}, origin moved {}, crash {}",
+            p.name, met.steps, met.far * 0.03, met.chunks, met.top, met.bumps, met.edges, met.afloat, met.aground, met.airborne, met.rebases, met.crash.name()
+        );
+        mets.push((p.name, p.kind, met));
+    }
+
+    for kind in 0..4 {
+        let (mut n, mut apart, mut bent, mut unsound) = (0, 0, 0, 0);
+        for m in mets.iter().filter(|m| m.1 == kind) {
+            n += m.2.steps;
+            apart += m.2.apart;
+            bent += m.2.bent;
+            unsound += m.2.unsound;
+        }
+        check.line(n > 0 && apart == 0, &format!("{}: the server's world and a client's agree on every step ({} of {} apart)", NAMES[kind], apart, n));
+        check.line(bent == 0, &format!("{}: put into bits and back it goes as one that never was ({} apart)", NAMES[kind], bent));
+        check.line(unsound == 0, &format!("{}: every step ends in a sound state", NAMES[kind]));
+    }
+    let of = |name: &str| -> Met {
+        for m in mets.iter() {
+            if m.0 == name {
+                return m.2;
+            }
+        }
+        Met::new()
+    };
+    check.line(of("road").edges >= 2, "a car went over a road's edge and back");
+    check.line(of("wall").bumps >= 1, "and into a wall");
+    check.line(of("fence").bumps >= 1, "and into a fence");
+    check.line(of("car-box").bumps >= 1, "and into another car's box");
+    check.line(of("fast").fast >= 10, "and over chunk borders at speed");
+    check.line(of("surf").aground > 30 && of("surf").afloat > 300 && of("surf").far > 1500.0, "the motor boat went out through the shallows and ran aground again");
+    check.line(of("take-off").airborne > 30 * STEPS && of("take-off").rebases >= 2 && of("take-off").crash == Crash::None, "the An-2 took off, turned and flew, over shifts of its origin");
+    check.line(of("landing").down, "and landed and stopped");
+    check.line(of("stall").stall > 0.6, "and stalled");
+    check.line(of("hard-landing").crash != Crash::None, "and was put down too hard");
+    check.line(of("into-a-house").crash == Crash::Obstacle, "and flew into a house, and the wreck fell");
+    check.line(of("heli").airborne > 30 * STEPS && of("heli").down && of("heli").rebases >= 1, "the helicopter took off, flew about and landed");
+    check.line(of("heli-sink").vrs > 0.2 && of("heli-sink").crash != Crash::None, "and came down in its own sink, and crashed");
+    println!("      a car's state {} bytes, a boat's {}, an An-2's or a helicopter's {}", r.bytes[CAR], r.bytes[BOAT], r.bytes[WINGS]);
+    r
+}
+
+// For `stepcheck times`: what a step costs and how many chunks it asks for, and how many a server with a view of VIEW chunks would
+// build a second for a vehicle going straight at its top speed.
+pub fn times(r: &Rides, names: &str, view: i32) {
+    for kind in 0..4 {
+        let c = r.cost[kind];
+        let secs = (c.steps as f64) / (STEPS as f64);
+        eprintln!("a step of a {}: {:.1} us over {} steps; settle built {:.1} chunks a second of ride", NAMES[kind], c.nanos as f64 / 1000.0 / (c.steps as f64), c.steps, c.built as f64 / secs);
+    }
+    // (cost: a world of its own for each, so that nothing is there already)
+    for v in [("sports car", 780.0), ("motor boat", boats::MOTOR_SPEED), ("An-2", 2200.0), ("helicopter", 2175.0)] {
+        for dir in [(1.0, 0.0), (0.7071067811865476, 0.7071067811865476)] {
+            let mut w = World::for_many(names, view);
+            w.pictures = false;
+            walker::dress(&mut w);
+            w.set_eyes(&[[0, 0]]);
+            w.stream_many(0, 100000);
+            let plans = w.plans_made;
+            let (mut built, mut settled) = (0, 0);
+            let secs = 20;
+            let t0 = Instant::now();
+            for t in 1..secs * STEPS + 1 {
+                let s = (t as f64) * v.1 / (STEPS as f64);
+                let c = [(s * dir.0 / 1000.0).floor() as i32, (s * dir.1 / 1000.0).floor() as i32];
+                w.set_eyes(&[c]);
+                settled += w.settle(c[0], c[1], walker::NEAR);
+                built += w.stream_many(0, 100000);
+            }
+            eprintln!(
+                "{} at {:.0} units/s {}: {:.1} chunks a second ({:.1} of them in the step's own settle), {:.1} house plans a second, {:.2} s of building for a second",
+                v.0,
+                v.1,
+                if dir.1 == 0.0 { "east" } else { "south-east" },
+                (settled as f64 + built as f64) / secs as f64,
+                settled as f64 / secs as f64,
+                (w.plans_made - plans) as f64 / secs as f64,
+                t0.elapsed().as_secs_f64() / secs as f64
+            );
+        }
+    }
+}

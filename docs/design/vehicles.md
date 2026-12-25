@@ -116,6 +116,32 @@ every step, beside one that is not. Four builds print the same text, or the chec
 
 This needs a way in for a fixed step that leaves today's flying as it is: `Plane::step` collects frame times, and the tapes and pictures depend on that.
 
+## What V3 showed
+
+**Yes, for the car, the boats, the An-2 and the helicopter** (25 December 2026). `bash tools/check-step.sh` prints the same text from Rattle -O3, rustc for Linux, rustc for Windows and wasm in node; in every step of every ride the server's world, a client's and a vehicle
+that is never put into bits and back agree to the last bit. Nothing in today's arithmetic had to change. The step is `worldlib/src/ride.rs`, the rides are `stepcheck/src/rides.rs`. Vehicles on rivers were not ridden (the shared world has none), nor a ride longer
+than 66 s.
+
+| | car | boat | An-2 | helicopter | on foot |
+|---|---|---|---|---|---|
+| Steps ridden, apart | 8880, 0 | 7200, 0 | 4350, 0 | 2580, 0 | |
+| State, bytes | 65 | 85 | 184 | 184 | |
+| A step, Rattle -O3 (rustc), microseconds, without `settle`; a busy machine | 1.2 (1.8) | 3.5 (5.3) | 5.3 (7.5) | 2.0 (2.6) | 0.5 (0.7) |
+| Chunk builds a second at top speed, view 4 (rebuilds for opened houses count) | 8 to 12 | 4 to 6 (motor) | 23 to 29 | 22 to 28 | |
+| Of those, asked by the step's own `settle` | 1.6 to 2 | 1.6 to 2 | 2 to 3 | 2 to 3 | |
+
+Building for one vehicle takes 1 to 4 % of a core, and 2 to 3 house plans are made a second.
+
+**A `Press` in a vehicle** keeps its shape. `ahead` and `aside` are throttle and steering (car, boat) or the arrow keys (aircraft); `held` has the rudder, lever up and down, brake, flaps and assist, and the wheel's notches in its high byte; `yaw` and `pitch` are **where the mouse's stick
+is**, roll and pull, each an i16. The client keeps the stick itself (sensitivity, the creeping back to the middle, freelook): only its place travels, and the client flies on the same rounded value. Flaps and assist act when their bit goes down, so the state holds the bits of the step before.
+
+**What the server slice will need:**
+
+- To know from the seat which way to read a `Press`, and to `settle` `walker::NEAR` chunks round `chunk()` before each step.
+- What the game for one does outside the step: a car knocking down fences and posts (`Cars::go_through`, which changes the world, so it is to be told like a door), and being freed after pushing in vain (`Cars::work_free`, a timer). Without them a car glances off a fence.
+- Vehicles as obstacles to one another: a car or boat that stands is in the chunk's list, as here. Parked aircraft are not: `ride` runs no car and no aircraft into another aircraft.
+- To give one vehicle's step the others' places in a fixed order, and to say who is stepped first: a vehicle that moves is in nobody's way within a step.
+
 ## Together (V4): an outline
 
 To be worked out when slice 4 is merged and V3 has answered. What is settled:

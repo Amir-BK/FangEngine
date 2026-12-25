@@ -2,9 +2,12 @@
 // keeps chunks for many (the server's) and the ring round one eye (a client's). Figures start in towns, in houses, on the coast and in the sea and are
 // pressed about by dice. After every step the two have to agree to the last bit, and so does a third, which walks on without ever being put
 // into bits and back. The text is the same from every build (tools/check-step.sh compares four), since a client's step has to be the server's.
+// Cars, boats, the An-2 and the helicopter are ridden in the same way (rides.rs).
 // What lies in the houses is laid out by both as well (survive_loot.rs): the server has to know the thing that a client sees.
 //   stepcheck          PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
-//   stepcheck times    also what a step costs (stderr)
+//   stepcheck times    also what a step costs, and the chunks a vehicle asks for (stderr)
+
+mod rides;
 
 use std::time::Instant;
 
@@ -443,7 +446,9 @@ fn main() {
     let kept = bad;
     let press = Press { ahead: 255, aside: 128, held: 0, yaw: 0, pitch: 0 };
     check.line(!walker::walk(&t.many, &mut t.server, &mut bad, &press, &mut t.near) && bad == kept, "a step from no number is not taken");
+    let ridden = rides::run(&mut check, &mut t.many, &mut t.ring, land);
     if times {
+        rides::times(&ridden, SEEDS[walker::SEED], VIEW);
         eprintln!("a step: {:.1} us over {} steps", t.micros as f64 / 10.0 / (t.steps as f64), t.steps);
     }
     if check.failures == 0 {

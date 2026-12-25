@@ -36,7 +36,7 @@ pub const AUTO_TAKEOFF: u8 = 1;
 pub const AUTO_CIRCUIT: u8 = 2;
 
 const ORIGIN_STEP: f64 = 256.0; // metres: the model's origin is a whole multiple of this in X and in Z
-const ORIGIN_REACH: f32 = 256.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z (at 2 km the cockpit view still moved by 0.2 px)
+pub(crate) const ORIGIN_REACH: f32 = 256.0; // the origin moves to the plane once the plane is farther than this from it, in X or in Z (at 2 km the cockpit view still moved by 0.2 px)
 const CIRCUIT_AGL: f32 = 80.0; // the circuit's height above the ground, metres
 const CIRCUIT_W: f32 = 800.0; // how far left of the runway the downwind leg is
 const CIRCUIT_R: f32 = 350.0; // the turns' radius the legs are planned with
@@ -55,7 +55,7 @@ fn stick_motion(input: &Input) -> (i32, i32) {
 
 const SWEEP_POINTS: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 9]; // crash points swept against the obstacles (geom::CRASH_POINTS indices)
 const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
-const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
+pub(crate) const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
 // the fuselage as three walking obstacles: (model z, radius in metres)
 const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
 const HELI_X: f64 = 24.0; // the helicopter's spot from the An-2's: metres to its right, and ahead of it
@@ -166,7 +166,7 @@ pub struct Waiting {
 }
 
 // The model's origin for a game point, and the point in metres from it.
-fn origin_at(gx: f64, gy: f64) -> ((f64, f64), (f32, f32)) {
+pub(crate) fn origin_at(gx: f64, gy: f64) -> ((f64, f64), (f32, f32)) {
     let ox = (gx / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
     let oz = (gy / GU / ORIGIN_STEP + 0.5).floor() * ORIGIN_STEP;
     ((ox, oz), ((gx / GU - ox) as f32, (gy / GU - oz) as f32))
@@ -185,7 +185,7 @@ pub fn spot(af: &Airfield, rotor: bool) -> (f64, f64) {
 
 // An aircraft on its spot, at rest, and its origin. The An-2 is settled on its springs on level ground at that height, so that the rest
 // pose does not depend on when the chunk came.
-fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64, f64)) {
+pub(crate) fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64, f64)) {
     let p = spot(af, rotor);
     let d = af.park_dir();
     let heading = atan2(d.0 as f32, -(d.1 as f32));
@@ -208,7 +208,7 @@ fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64, f64)) {
 }
 
 // A point of an aircraft's frame (model metres: x to starboard, z backwards) on the ground plan, as world game units, for its heading.
-fn on_ground_plan(plane: &Plane, origin: (f64, f64), mx: f32, mz: f32) -> (f64, f64) {
+pub(crate) fn on_ground_plan(plane: &Plane, origin: (f64, f64), mx: f32, mz: f32) -> (f64, f64) {
     let (_b, _p, hd) = plane.bank_pitch_heading();
     let fx = sin(hd);
     let fz = -cos(hd);
@@ -237,7 +237,7 @@ fn from_axis(rotor: bool, plane: &Plane, origin: (f64, f64), x: f64, y: f64) -> 
 }
 
 // Moves a point (with a radius) out of an aircraft's fuselage: three circles. True if it moved.
-fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
+pub(crate) fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
     let mut moved = false;
     let circles = if rotor { CABIN_CIRCLES } else { BODY_CIRCLES };
     for _pass in 0..2 {
@@ -306,6 +306,63 @@ fn overlaps(rotor: bool, plane: &Plane, origin: (f64, f64), z0: f64, z1: f64, ga
         }
     }
     false
+}
+
+// The sweep of an aircraft's extremities from where they were (`before`) to where they are: a hit on a building, a tree, a rock, the
+// hangar or the pole, or on the `other` aircraft, is a crash (the terrain is the flight model's own business). Not while it stands still.
+pub(crate) fn sweep(world: &World, rotor: bool, plane: &mut Plane, before: &Plane, origin: (f64, f64), other: Option<&Waiting>) {
+    if !world.collide || plane.crashed() {
+        return;
+    }
+    if plane.vel.length_sq() < 0.0025 && plane.omega.length_sq() < 0.0001 {
+        return;
+    }
+    let game = |p: Vec3| -> (f64, f64, f64) { ((origin.0 + p.x as f64) * GU, (origin.1 + p.z as f64) * GU, (p.y as f64) * GU) };
+    for k in 0..extremities(rotor) {
+        let m = extremity(rotor, k);
+        let a = before.pos + before.att.rotate(m);
+        let b = plane.pos + plane.att.rotate(m);
+        let (ax, ay, ah) = game(a);
+        let (bx, by, bh) = game(b);
+        let p0 = [ax, ay, ah];
+        let p1 = [bx, by, bh];
+        if let Some(h) = world.obstacle_sweep(p0, p1, SWEEP_RADIUS) {
+            // the plane stops where the point touched
+            let t = (h.t as f32).max(0.0).min(1.0);
+            plane.pos = before.pos + (plane.pos - before.pos) * t;
+            plane.crash_into(Crash::Obstacle);
+            return;
+        }
+        // the other aircraft, standing there
+        if let Some(o) = other {
+            let (mut x, mut y) = (bx, by);
+            let top = ((o.plane.pos.y as f64) + BODY_TOP) * GU;
+            if bh < top && push_out(o.rotor, &o.plane, o.origin, &mut x, &mut y, SWEEP_RADIUS) {
+                plane.pos = before.pos;
+                plane.crash_into(Crash::Obstacle);
+                return;
+            }
+        }
+    }
+}
+
+// The height (metres) of what a wreck comes down on: the ground, the water, or the roof it is over. Never above the wreck.
+pub(crate) fn under_wreck(world: &World, plane: &Plane, origin: (f64, f64), scratch: &mut Vec<Obstacle>) -> f32 {
+    let (x, y, z) = ((origin.0 + plane.pos.x as f64) * GU, (origin.1 + plane.pos.z as f64) * GU, (plane.pos.y as f64) * GU);
+    let bottom = z - (plane.wreck_height() as f64) * GU;
+    let mut floor = world.footing(x, y).max(world.water(x, y));
+    if world.collide {
+        world.obstacles_near(x, y, GU, scratch);
+        for k in 0..scratch.len() {
+            let o = scratch[k];
+            let mut px = x;
+            let mut py = y;
+            if o.is_box() && o.push_out(&mut px, &mut py, 1.0) {
+                floor = floor.max((o.top + o.rise).min(bottom));
+            }
+        }
+    }
+    (floor / GU) as f32
 }
 
 pub struct Flight {
@@ -782,58 +839,14 @@ impl Flight {
         self.player.controls(&self.plane, &self.ctl, &k, dt)
     }
 
-    // The sweep of the plane's extremities from where they were at the start of the frame to where they are: a hit on a building, a tree,
-    // a rock, the hangar or the pole is a crash (the terrain is the flight model's own business). Not while it stands still.
+    // The sweep of the plane's extremities from where they were at the start of the frame to where they are (`sweep` below).
     fn sweep(&mut self, world: &World, before: &Plane) {
-        if !world.collide || self.plane.crashed() {
-            return;
-        }
-        if self.plane.vel.length_sq() < 0.0025 && self.plane.omega.length_sq() < 0.0001 {
-            return;
-        }
-        for k in 0..extremities(self.rotor) {
-            let m = extremity(self.rotor, k);
-            let a = before.pos + before.att.rotate(m);
-            let b = self.plane.pos + self.plane.att.rotate(m);
-            let (ax, ay, ah) = self.game_of(a);
-            let (bx, by, bh) = self.game_of(b);
-            let p0 = [ax, ay, ah];
-            let p1 = [bx, by, bh];
-            if let Some(h) = world.obstacle_sweep(p0, p1, SWEEP_RADIUS) {
-                // the plane stops where the point touched
-                let t = (h.t as f32).max(0.0).min(1.0);
-                self.plane.pos = before.pos + (self.plane.pos - before.pos) * t;
-                self.plane.crash_into(Crash::Obstacle);
-                return;
-            }
-            // the other aircraft, standing there
-            let (mut x, mut y) = (bx, by);
-            let top = ((self.other.plane.pos.y as f64) + BODY_TOP) * GU;
-            if bh < top && push_out(self.other.rotor, &self.other.plane, self.other.origin, &mut x, &mut y, SWEEP_RADIUS) {
-                self.plane.pos = before.pos;
-                self.plane.crash_into(Crash::Obstacle);
-                return;
-            }
-        }
+        sweep(world, self.rotor, &mut self.plane, before, self.origin, Some(&self.other));
     }
 
-    // The height (metres) of what a wreck comes down on: the ground, the water, or the roof it is over. Never above the wreck.
+    // The height (metres) of what a wreck comes down on (`under_wreck` below).
     fn under_wreck(&mut self, world: &World) -> f32 {
-        let (x, y, z) = self.pos_game();
-        let bottom = z - (self.plane.wreck_height() as f64) * GU;
-        let mut floor = world.footing(x, y).max(world.water(x, y));
-        if world.collide {
-            world.obstacles_near(x, y, GU, &mut self.scratch);
-            for k in 0..self.scratch.len() {
-                let o = self.scratch[k];
-                let mut px = x;
-                let mut py = y;
-                if o.is_box() && o.push_out(&mut px, &mut py, 1.0) {
-                    floor = floor.max((o.top + o.rise).min(bottom));
-                }
-            }
-        }
-        (floor / GU) as f32
+        under_wreck(world, &self.plane, self.origin, &mut self.scratch)
     }
 
     // The camera, kept off the ground, the water and the buildings: sets the world camera (game units) and the orientation. Call after the
