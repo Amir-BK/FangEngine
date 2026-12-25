@@ -691,6 +691,27 @@ impl Daylight {
             }
             n = self.glow(n, foot + Vec3::new(0.0, 0.55, 0.0), much * (0.85 + 0.15 * sin(t * 19.0)));
         }
+        for p in s.craft.props.iter() {
+            if !p.on {
+                continue;
+            }
+            let foot = Vec3::new(((p.x - game.ox) * 0.01) as f32, (p.z * 0.01) as f32, ((p.y - game.oy) * 0.01) as f32);
+            if p.kind == survival::craft::PROP_CAMPFIRE {
+                for k in 0..6usize {
+                    let turn = k as f32 * 2.39996;
+                    let wide = if k == 0 { 0.0 } else { 0.06 };
+                    self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.04, sin(turn) * wide), t * 0.85, k, 0.24, 0.042);
+                }
+                n = self.glow(n, foot + Vec3::new(0.0, 0.36, 0.0), 0.72 + 0.10 * sin(t * 11.0));
+            } else if p.kind == survival::craft::PROP_WORK_LIGHT && n < DAY_LAMPS {
+                let o = (DAY_HEAD + n) * 4;
+                self.block[o] = foot.x;
+                self.block[o + 1] = foot.y + 0.38;
+                self.block[o + 2] = foot.z;
+                self.block[o + 3] = 0.95; // warm-white steady lamp (0..2 range in night_scene.glsl)
+                n += 1;
+            }
+        }
         for z in s.foes.list.iter() {
             if z.burn <= 0.0 {
                 continue;
