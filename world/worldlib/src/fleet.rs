@@ -703,6 +703,20 @@ pub fn rolls(ride: &Ride) -> Rolled {
     Rolled { x: walker::grid(x), y: walker::grid(y), z: walker::grid(z), yaw: walker::turn_of(angle as f32), pitch: turn8(pitch), roll: turn8(roll), wheel: wheel, speed: pace }
 }
 
+// A vehicle that rolls is solid to nobody, so one can come to rest on a figure. Walking pushes a figure out of what it walks into, but
+// not one that stands still: this does, for vehicles only, since nothing else comes to anybody.
+pub fn push_off(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacle>) {
+    if !world.fleet.on {
+        return;
+    }
+    world.obstacles_near(*x, *y, BODY_RADIUS, near);
+    for o in near.iter() {
+        if is_vehicle(o) && o.blocks_at(z) {
+            o.push_out(x, y, BODY_RADIUS);
+        }
+    }
+}
+
 // The chunks that have to be there by the time the vehicle comes: those of Feet::chunks_soon, and those along the way of the next second.
 pub fn chunks_soon(ride: &Ride) -> Vec<[i32; 2]> {
     let (x, y, z, angle, speed) = ride.place();

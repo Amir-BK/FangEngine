@@ -408,6 +408,23 @@ fn solid(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
         }
         let far = place(spot.0 + 200.0, spot.1, z);
         check.line(well && fleet::clear(a, &far, &mut near).is_none(), &format!("fleet: a figure inside a standing {} is put beside it, and one that is not stays", name));
+
+        // one comes to rest on a figure that stands still: the next step pushes it out
+        let still = Press { ahead: 128, aside: 128, held: 0, yaw: 0, pitch: 16384 };
+        let mut body = Character::new();
+        body.place(spot.0 + 3.0, spot.1 + 2.0, 0.0);
+        body.ground(a);
+        let (mut p, mut q) = (body.feet(), body.feet());
+        walker::walk(a, &mut body, &mut p, &still, &mut near);
+        walker::walk(b, &mut body, &mut q, &still, &mut near);
+        apart += (p != q) as u32;
+        let at = p.place();
+        let (mut x, mut y) = (at[0], at[1]);
+        let off = (at[0] - spot.0).hypot(at[1] - spot.1);
+        check.line(off > 3.0 + BODY_RADIUS && !a.collide_circle(&mut x, &mut y, BODY_RADIUS - 0.001, at[2], &mut near), &format!("fleet: a {} that has come to rest on a figure that stands still pushes it out ({:.0} units from its middle)", name, off));
+        for v in [p.x, p.y, p.z] {
+            hash.word(v);
+        }
     }
     let gone = record(Home { kind: CAR, cx: 900, cy: 900, n: 0 }, GONE, 0.0, 0.0, 0.0);
     a.fleet_put(9, &gone);
