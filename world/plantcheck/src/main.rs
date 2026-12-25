@@ -4,11 +4,12 @@
 // In squares of chunks around open country, woods, two towns, the airfield, a desert, a swamp and a mountain side, with grid and with
 // organic towns: what stops a walker is the same with the look on and off; no plant stands on a road, a kerb, a runway's paving or
 // against a house, nor on a path, a drive or a bed; only reeds stand in water; no plant of the ground is taller than a knee (reeds and bushes aside); the same chunk gives the
-// same plants twice; a chunk of the plain look gives none. Prints one line per place, the longest it took to place one chunk's plants
+// same plants twice; a chunk of the plain look gives none. With the word `forest` the trees are the tall ones: then the obstacles are other ones (not compared), ferns may be
+// hip high, and the undergrowth (bushes, young trees) must stand on dry open ground too, off roads, houses and paths. Prints one line per place, the longest it took to place one chunk's plants
 // (the program does that for two chunks a frame at most) and PASS or FAIL.
 
 use worldlib::chunk::{surf, LIFT_N, WATER_Y};
-use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, REED, SHRUB, TURF};
+use worldlib::groundcover::{self, Plant, FIRST_CROWN, KINDS, FERN, REED, SHRUB, TURF};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE};
 use worldlib::scatter::on_kept;
 use worldlib::world::World;
@@ -26,11 +27,12 @@ const PLACES: [(&str, f64, f64); 9] = [
 ];
 const SPAN: i32 = 3; // chunks each way from a place
 
-fn world(organic: bool, rich: bool) -> World {
+fn world(organic: bool, rich: bool, forest: bool) -> World {
     let mut w = World::with_max("dead-signal", 6);
     w.set_relief(true);
     w.set_organic(organic);
     w.set_rich(rich);
+    w.set_forest(forest);
     w
 }
 
@@ -43,6 +45,8 @@ fn same_plant(a: &Plant, b: &Plant) -> bool {
 }
 
 fn main() {
+    let forest = std::env::args().any(|a| a == "forest");
+    let mut under = 0usize;
     let mut bad = 0u32;
     let mut slowest = 0u128; // microseconds, one chunk's ground and crowns
     let mut spent = 0u128;
@@ -56,8 +60,8 @@ fn main() {
     }
     for organic in [false, true] {
         for place in PLACES.iter() {
-            let mut rich = world(organic, true);
-            let mut plain = world(organic, false);
+            let mut rich = world(organic, true, forest);
+            let mut plain = world(organic, false, false);
             let ccx = (place.1 / 1000.0).floor() as i32;
             let ccy = (place.2 / 1000.0).floor() as i32;
             rich.stream(ccx, ccy, SPAN, 0);
@@ -71,7 +75,35 @@ fn main() {
                     let a = &rich.slots[rich.get(ccx + dx, ccy + dy).unwrap()];
                     let b = &plain.slots[plain.get(ccx + dx, ccy + dy).unwrap()];
                     // the look adds the towns' dressing (townprops.rs) after what both have
-                    if a.obs.len() < b.obs.len() {
+                    under += a.grove.under.len();
+                    for t in a.grove.under.iter() {
+                        let (tx, ty, th) = (t.x as f64, t.y as f64, t.h as f64);
+                        let cell = 1000.0 / (LIFT_N as f64);
+                        if a.lift[((ty / cell) as usize) * LIFT_N + ((tx / cell) as usize)] > 0 {
+                            wrong[1] += 1;
+                        }
+                        let x = (a.cx as f64) * 1000.0 + tx;
+                        let y = (a.cy as f64) * 1000.0 + ty;
+                        for o in a.obs.iter() {
+                            if o.kind == KIND_BOX && ((x - o.x) * o.ux + (y - o.y) * o.uy).abs() < o.hu && ((y - o.y) * o.ux - (x - o.x) * o.uy).abs() < o.hv {
+                                wrong[2] += 1;
+                            }
+                        }
+                        if on_kept(&a.keep, x, y, 0.0) {
+                            wrong[6] += 1;
+                        }
+                        if surf(&a.hn, tx, ty) < WATER_Y - 1.0 {
+                            wrong[3] += 1;
+                        }
+                        // (its foot is a little in the ground, and never above it)
+                        let sunk = surf(&a.hn, tx, ty) - th;
+                        if sunk < 0.0 || sunk > 30.0 || t.height < 30.0 || t.height > 210.0 {
+                            wrong[4] += 1;
+                        }
+                    }
+                    if forest {
+                        // other trees, other trunks
+                    } else if a.obs.len() < b.obs.len() {
                         wrong[0] += 1;
                     } else {
                         for i in 0..a.obs.len() {
@@ -121,7 +153,7 @@ fn main() {
                         if surf(&a.hn, p.x, p.y) < WATER_Y - 1.0 && kind != REED {
                             wrong[3] += 1;
                         }
-                        if kind >= FIRST_CROWN || (kind != REED && kind != SHRUB && p.size > 17) || (kind == TURF && p.size > 14) || p.size > 42 {
+                        if kind >= FIRST_CROWN || (kind != REED && kind != SHRUB && p.size > if forest && kind == FERN { 31 } else { 17 }) || (kind == TURF && p.size > 14) || p.size > 42 {
                             wrong[4] += 1;
                         }
                     }
@@ -157,6 +189,12 @@ fn main() {
                 wrong[5],
                 wrong[6]
             );
+        }
+    }
+    if forest {
+        println!("undergrowth: {} plants, {:.1} a chunk", under, (under as f64) / (chunks as f64));
+        if under == 0 {
+            bad += 1;
         }
     }
     println!("placing a chunk's plants: {} us on average, {} us at the worst, over {} chunks", spent / chunks, slowest, chunks);
