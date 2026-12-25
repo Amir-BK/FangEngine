@@ -18,6 +18,7 @@ use survival::senses;
 use survival::weapon;
 use worldgen::edits::Edits;
 
+use crate::bikes::{self, Riding};
 use crate::boats::Boats;
 use crate::cars::Cars;
 use crate::character::{Boom, Character, SWIM_IN};
@@ -278,7 +279,15 @@ impl Gait {
     }
 }
 
+// Riding (bikes.rs): the breath hard pedalling takes a second, a little less than running; and coming off.
+const RIDE_DRAIN: f64 = 15.0;
+const FALL_HARM: f64 = 4.0;
+const FALL_HARD_HARM: f64 = 10.0;
+
 pub struct Survival {
+    pub ride: Option<Riding>, // on a bicycle (bikes.rs), set before each step
+    pub thrown: f64,          // the speed one came off it at, this step, else 0
+    pub bell: bool,           // its bell rang, this step
     pub mode: Mode, // arcade or hardcore (set_mode)
     pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
     pub wind: [f64; 2],   // in this wind, units a second
@@ -352,6 +361,7 @@ pub struct Survival {
     pub police: bool,    // the player drives a police car,
     pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
     pub siren_aboard: bool, // with the player in the car
+    pub diving: bool,       // the player is out of an aircraft and not down (skydive.rs): the game says so before each step
     pub siren_at: (f64, f64, f64), // where that is
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
@@ -467,8 +477,12 @@ impl Survival {
             heard: 0.0,
             heard_left: 0.0,
             police: false,
+            ride: None,
+            thrown: 0.0,
+            bell: false,
             siren: false,
             siren_aboard: false,
+            diving: false,
             siren_at: (0.0, 0.0, 0.0),
             siren_yaw: 0.0,
             siren_left: 0.0,
@@ -534,7 +548,8 @@ impl Survival {
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
         self.prev_buttons = input.buttons;
-        let aboard = match flight {
+        // (who falls or hangs under a canopy is as far from everything as who flies)
+        let aboard = self.diving || match flight {
             Some(f) => f.aboard,
             None => false,
         };
@@ -546,7 +561,10 @@ impl Survival {
             Some(b) => b.driving(),
             None => false,
         };
-        let on_foot = !aboard && !driving && !boating;
+        let riding = self.ride.is_some();
+        let on_foot = !aboard && !driving && !boating && !riding;
+        // E and the bag work on a bicycle that stands
+        let stands = self.ride.map_or(false, |r| r.speed < bikes::REST);
         let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
         self.player.x = ch.x;
         self.player.y = ch.y;
@@ -579,8 +597,8 @@ impl Survival {
         }
         if aboard {
             slow = match flight {
-                Some(f) => f.can_leave() || f.plane.crashed(),
-                None => true,
+                Some(f) => !self.diving && (f.can_leave() || f.plane.crashed()),
+                None => !self.diving,
             };
         }
         self.player.in_reach = on_foot || slow;
@@ -605,10 +623,14 @@ impl Survival {
         let pressed = self.lie_step(input, pressed, clicked, world, ch, busy, dt);
         if !self.dead {
             self.apply_actions(ch);
-            if on_foot {
+            if on_foot || stands {
                 self.own_keys(pressed, ch);
             } else {
                 self.bind_aboard(pressed);
+                if riding && (self.bag_open || self.loot.container.is_some() || self.loot.opened.is_some()) {
+                    self.close_container();
+                    self.bag_open = false;
+                }
             }
             self.fit_let_go();
             self.siren_step(cars, pressed, dt);
@@ -670,9 +692,24 @@ impl Survival {
             if damage > 0.0 {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
             }
+            // a bicycle: pedalling hard costs breath as running does, a little less; coming off it hurts
+            if let Some(r) = self.ride {
+                if r.hard && r.speed >= bikes::REST {
+                    self.needs.spend(RIDE_DRAIN * dt);
+                }
+            }
+            if self.thrown > 0.0 {
+                let harm = if self.thrown > bikes::FALLS_HARD { FALL_HARD_HARM } else { FALL_HARM };
+                self.thrown = 0.0;
+                self.needs.hurt(harm);
+                if self.needs.dead() {
+                    self.needs.end = End::Killed;
+                }
+                self.event(EventKind::Hurt, ch.x, ch.y, ch.z, harm);
+            }
         }
         let free = !self.ui_open() && !self.building.on; // (the buttons and the wheel are the builder's)
-        if self.dead || aboard || boating || busy {
+        if self.dead || aboard || boating || riding || busy {
             self.fight_rest(ch);
         } else if driving {
             ch.arms = Overlay::none();
@@ -688,8 +725,8 @@ impl Survival {
             reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             // (at a window it waits for whether it is held: survive_window.rs)
-            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
-            interact_held: input.keys & KEY_E != 0 && !climbing,
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
+            interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
@@ -728,6 +765,12 @@ impl Survival {
                 }
             } else if driving {
                 self.drive_fight(&s, world);
+            } else if stands {
+                // (loot's steps ask for one on foot)
+                self.player.on_foot = true;
+                self.loot_step(&s, world, ch, boom);
+                self.craft_step(&s, world);
+                self.player.on_foot = false;
             }
             self.bar_step(world, on_foot && !climbing && !self.hid && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
@@ -1010,7 +1053,7 @@ impl Survival {
         // a blow gets one up (hunger, thirst and the like do not come this way)
         self.lying = false;
         // through a car window they get at less of one
-        let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
+        let damage = if self.player.on_foot || self.ride.is_some() { damage } else { damage * CAR_SHELTER };
         // who has only just begun is reading what the keys do
         let mercy = self.mode.mercy;
         let damage = if mercy && self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };

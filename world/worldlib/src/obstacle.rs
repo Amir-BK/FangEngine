@@ -16,6 +16,8 @@ pub const KIND_BOAT: u8 = 6; // a boat that lies about (boats.rs): a low box, fl
 pub const KIND_STAND: u8 = 7; // a post, pump or price board of a petrol station (premises.rs): a box that stops shots too, not a building
 pub const KIND_BLOCK: u8 = 8; // what the player has built (blocks.rs), for cars, boats, aircraft and the fallen; walkers and sight ask the blocks themselves
 
+pub const KIND_BIKE: u8 = 9; // a bicycle that stands or lies (bikes.rs puts them in as cars.rs does): a low, narrow box
+
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
 pub const RIDGE_V: u8 = 2; // the ridge runs along v: the roof falls away with |u|
@@ -71,7 +73,7 @@ impl Obstacle {
 
     // Is the footprint a rectangle (else a circle)?
     pub fn is_box(&self) -> bool {
-        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND || self.kind == KIND_BLOCK
+        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND || self.kind == KIND_BLOCK || self.kind == KIND_BIKE
     }
 
     // The farthest the obstacle reaches from its centre in plan (a crown counts).

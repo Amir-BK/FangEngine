@@ -180,7 +180,7 @@ fn env_is_one(name: &str) -> bool {
 
 // What the full game has, on unless its switch is 0. No way to play sets these: they are for checks, which look at one thing at a time, and
 // FANG_PLAIN=1 turns off all that are not set to 1: the small plain world the first pictures were made of. A tape has all of them (tape.rs).
-pub const FULL: [&str; 12] = ["FANG_ARMS", "FANG_CARS", "FANG_FLOW", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
+pub const FULL: [&str; 13] = ["FANG_ARMS", "FANG_BIKES", "FANG_CARS", "FANG_FLOW", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
 
 // Is this one of FULL on? `before`: what it was without its switch when they were off by default. A tape of that time does not have it.
 pub fn full(name: &str, before: bool) -> bool {

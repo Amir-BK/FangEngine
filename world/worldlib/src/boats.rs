@@ -35,7 +35,7 @@ const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
 pub const EXIT_SPEED: f64 = 90.0; // F gets out below this speed
 const STANDING_DEPTH: f64 = 40.0; // water one gets out into standing up
 const SETTLE_PER_FRAME: usize = 1; // berths worked out in a frame
-const SUBSTEP: f64 = 0.02;
+pub(crate) const SUBSTEP: f64 = 0.02;
 
 // ---------------------------------------------------------------- handling
 

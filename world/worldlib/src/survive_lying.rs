@@ -31,8 +31,8 @@ impl Player {
 
 impl Survival {
     fn no_lying(&mut self, world: &World, ch: &Character) -> u8 {
-        if ch.drop > 0.0 {
-            NOT_NOW
+        if ch.drop > 0.0 || ch.rising().is_some() {
+            NOT_NOW // (in the air, or still getting up after coming off a bicycle)
         } else if ch.swimming || world.water(ch.x, ch.y) - ch.z > WET {
             TOO_WET
         } else if lying::too_steep(world, ch.x, ch.y, ch.z, ch.yaw) {

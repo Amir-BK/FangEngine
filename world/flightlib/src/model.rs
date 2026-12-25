@@ -496,6 +496,33 @@ impl Plane {
         self.update_cameras();
     }
 
+    // For a host that takes the plane a fixed time on instead of by frame times (worldlib's ride.rs): exactly `n` substeps with nothing
+    // in the collector before or after. No cameras that look on from outside are moved.
+    pub fn substeps<G: Ground>(&mut self, n: u32, c: &Controls, ground: &G) {
+        self.acc = 0.0;
+        for _k in 0..n {
+            self.substep(STEP, c, ground);
+        }
+    }
+
+    // The same for the helicopter. (The half substep over is what makes the collector run exactly `n`.) `c.trim_notches` count once.
+    pub fn substeps_helicopter<G: Ground>(&mut self, n: u32, c: &crate::helicopter::HeliControls, ground: &G) {
+        self.acc = 0.0;
+        self.step_helicopter(((n as f32) + 0.5) * STEP, c, ground);
+        self.acc = 0.0;
+    }
+
+    // The two numbers of the flight that are not public and that the next substep reads: the assist's trim and the ground under the
+    // plane. With the public ones that ride.rs keeps (and `heli`) they are all it reads.
+    pub fn inner(&self) -> (f32, f32) {
+        (self.ap_int, self.ground_below)
+    }
+
+    pub fn set_inner(&mut self, ap_int: f32, ground_below: f32) {
+        self.ap_int = ap_int;
+        self.ground_below = ground_below;
+    }
+
     pub fn helicopter(x: f32, z: f32, heading: f32, ground: f32) -> Plane {
         let mut p = Plane::blank(Vec3::new(x, ground + crate::helicopter::SKID, z), heading);
         p.heli = Some(crate::helicopter::HeliState::new());

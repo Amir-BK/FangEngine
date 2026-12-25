@@ -34,7 +34,7 @@ distance moves from Z to Page Up and Page Down. This page says how each works an
 - **Moving:** 24 units a second ahead, two thirds of that aside and back. No sprint. The body turns to where one looks at 3 radians a second when aiming, else to where one crawls. A shot goes where the view
   points, not the body.
 - **View:** the eye is 14 over the ground; the boom's pivot comes down with the body and the boom is a little shorter. The camera stays over the ground.
-- **What gets one up:** a click with something that is no gun (then nothing else happens), being grabbed, water deeper than 8, a ladder, a vehicle, a wardrobe, a window, a fall, building, death. Picking up, opening doors
+- **What gets one up:** a click with something that is no gun (then nothing else happens), being grabbed, water deeper than 8, a ladder, a vehicle, a wardrobe, a window, a fall, building, death. Who has just come off a bicycle lies down only once up again. Picking up, opening doors
   and searching work lying down.
 - **Zombies** see somebody lying at 120 by day (sneaking 210, standing 420), less by night in the same proportion, and hear a crawl at 10 (sneaking 25). Game animals the same way. One that has seen the player stays on them.
 - **Screen:** where it says that one sneaks it says that one lies; the list of keys has Z.

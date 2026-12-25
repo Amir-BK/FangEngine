@@ -69,7 +69,7 @@ Environment variables read by `fangvk`: `FANG_VK_VALIDATE=1` (turn on `VK_LAYER_
 count is printed at exit; needs `vulkan-validationlayers`), `FANG_VK_MSAA=n` (1, 2, 4, 8; falls back to what the device supports), `FANG_VK_HLSL=1` (the sky from HLSL, see "Shader languages"),
 `FANG_VK_DEVICE=n` (physical device index), `FANG_VK_STAGING=1` (force staged uploads even when memory is host visible),
 `FANG_VK_BAR_MB=n` (for testing: mesh blocks in host-visible video memory past n MB count as failed allocations, so later ones are staged, as on a card without Resizable BAR whose window is full).
-`worldvk` also reads `FANG_VK_SIZE=WxH` (offscreen: the frame size, default 1280x720; in a window: an explicit fixed render size, see "Render size"), `FANG_VK_VIEW=n` (starting view distance in chunks, default 24, 8 with `FANG_VK_FAR=0`), `FANG_VK_MAXVIEW=n` (the farthest `-` and `+` go, default 48, at most 64: it sizes the chunk store), `FANG_VK_DETAIL=n` (chunks farther than n from the camera are built as the far variant, default 16; see "Far view and the mesh pool"), the switches of the full game (below) and `FANG_AUTOPILOT=takeoff|circuit` and `FANG_FLIGHT_CAM=chase|cockpit|flyby` (the An-2 biplane that stands on each airfield's apron, flown from the keyboard after `F`, see `bridge/README.md`, "Flying": the autopilot boards it, taxis onto the runway and takes off, `circuit` then flies a left-hand circuit and lands on the same strip; the camera is the one the flight starts with, `V` cycles them),
+`worldvk` also reads `FANG_VK_SIZE=WxH` (offscreen: the frame size, default 1280x720; in a window: an explicit fixed render size, see "Render size"), `FANG_VK_VIEW=n` (starting view distance in chunks, default 24, 8 with `FANG_VK_FAR=0`), `FANG_VK_MAXVIEW=n` (the farthest `-` and `+` go, default 48, at most 64: it sizes the chunk store), `FANG_VK_DETAIL=n` (chunks farther than n from the camera are built as the far variant, default 16; see "Far view and the mesh pool"), the switches of the full game (below) and `FANG_AUTOPILOT=takeoff|circuit` and `FANG_FLIGHT_CAM=chase|cockpit|flyby` (the An-2 biplane that stands on each airfield's apron, flown from the keyboard after `F`, see `bridge/README.md`, "Flying": the autopilot boards it, taxis onto the runway and takes off, `circuit` then flies a left-hand circuit and lands on the same strip; the camera is the one the flight starts with, `V` cycles them), `FANG_DIVE=600` (out in the air that many metres up, under a parachute not yet opened; the console's `jump 600` does it later),
 `FANG_VK_TIMING=1` (per-frame cost breakdown on stderr every 120 frames). The onslaught mode (key `O`; see "Instancing") reads
 `FANG_HORDE=n` (a run starts with n zombies alive and keeps the count; the player cannot die).
 
@@ -85,6 +85,7 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_VK_FAR` | the land, trees, houses and roads beyond the chunks |
 | `FANG_RELIEF` | mountains |
 | `FANG_CARS`, `FANG_HOUSES` | cars to drive, houses with rooms |
+| `FANG_BIKES` | bicycles, where there are cars |
 | `FANG_FLOW` | its rivers run, with rapids and falls |
 | `FANG_SEA`, `FANG_RIVERS`, `FANG_ROADS` | an island's deep sea, its rivers and rolling land, its network of roads |
 | `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |

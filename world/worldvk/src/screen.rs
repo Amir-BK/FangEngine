@@ -8,6 +8,7 @@ use fang::host::Input;
 use fangvk::gpu::Gpu;
 use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
+use worldlib::skydive;
 
 use crate::survhud::SurvHud;
 use crate::survhud_draw;
@@ -22,6 +23,9 @@ const FLY: i32 = 1;
 const CAR: i32 = 2;
 const PLANE: i32 = 3;
 const BOAT: i32 = 4;
+const BIKE: i32 = 5;
+const DIVE: i32 = 6;
+const SAY_PARACHUTE: f64 = 300.0; // metres above the ground: from here down the screen says how it opens
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
 pub const WHITE: Color = Color { r: 255, g: 255, b: 255 };
@@ -64,8 +68,12 @@ impl Screen {
         self.dash.update(input, game);
         let mode = if game.aboard() {
             PLANE
+        } else if game.dive.is_some() {
+            DIVE
         } else if game.driving() {
             CAR
+        } else if game.riding() {
+            BIKE
         } else if game.boating() {
             BOAT
         } else if game.char_mode {
@@ -113,6 +121,12 @@ impl Screen {
                     let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
                     measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 }
+                if f.airborne() && !self.map.open {
+                    // out of the door: how far the holding of F has come
+                    let done = (f.jump_progress() * 10.0 + 0.5) as usize;
+                    let text = if done == 0 { "Hold F to jump".to_string() } else { format!("Hold F to jump  {}{}", "|".repeat(done.min(10)), ".".repeat(10 - done.min(10))) };
+                    banner(gpu, 0.5 * h + 160.0 * u, 18.0 * u, WHITE, &text);
+                }
                 if f.plane.crashed() {
                     let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
                     banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
@@ -137,9 +151,16 @@ impl Screen {
                     }
                 }
             }
-        } else if (self.mode == CAR && !dashed) || self.mode == BOAT {
+        } else if (self.mode == CAR && !dashed) || self.mode == BOAT || self.mode == BIKE {
             // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
+        } else if let Some(d) = &game.dive {
+            let up = d.now.height(&game.world);
+            let x = measure(gpu, left, foot, u, &format!("{}", nearest(up.max(0.0) as f32)), "m");
+            measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(d.now.speed_down() as f32)), "m/s down");
+            if d.now.state == skydive::FALLS && up < SAY_PARACHUTE && !self.map.open {
+                banner(gpu, 0.5 * h + 120.0 * u, 18.0 * u, WHITE, "Space opens the parachute");
+            }
         } else if self.mode == WALK {
             // what F would do here (in survival: over the hotbar and over what E would do, and not with a window open)
             let (foot, open) = match &game.survival {
@@ -153,6 +174,8 @@ impl Screen {
             if open {
             } else if let Some(word) = game.boat_prompt() {
                 prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
+            } else if game.bike_in_reach().is_some() {
+                prompt(gpu, foot, u, "F", "ride");
             } else if game.car_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
@@ -171,8 +194,16 @@ impl Screen {
             keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
+        } else if self.mode == DIVE {
+            if game.dive.map_or(false, |d| d.now.state == skydive::FALLS) {
+                keys(gpu, u, shown, &["W", "head down", "S", "spread", "A D", "aside", "Space", "parachute", "Mouse", "look"]);
+            } else {
+                keys(gpu, u, shown, &["A D", "turn", "W", "dive", "S", "brakes, flare", "Mouse", "look"]);
+            }
         } else if self.mode == BOAT {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == BIKE {
+            keys(gpu, u, shown, &["W S", "pedal and brake", "A D", "steer", "Shift", "pedal hard", "Click", "bell", "F", "get off", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR && game.survival.is_some() {
             // survival has a radio in every car
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "T", "radio", "F", "get out", ".", "time", "Tab", "info"]);
