@@ -9,20 +9,20 @@ from RattleGenerated.Prelude use
 from native.List use elements, get_elem?, lengths, set
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
-from Rattle.rules.specs use
+from Rattle.gamerules.specs use
     Apart, Fits, Loose, Neat, SpotFound, Stands, AtCell, Cell, Clear, Every, Misses, Nowhere, all_to, count_in, garment,
     grid_size, held, high, inside_of, room_in, wide, laid, lifted, moved, others, placed, relabelled, relabelled_to, share,
     taken, those
-from Rattle.rules.types use pack-Entry as Entry
-from Rattle.rules.crate.proofs.Lists use
+from Rattle.gamerules.types use pack-Entry as Entry
+from Rattle.gamerules.crate.proofs.Lists use
     Adding, adding_push, adding_set, but, but_is, count_all_to, count_append, count_but, count_from, count_relabelled, count_set,
     count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
     set_same, shared, those_in, those_out, every_get, every_intro, every_set, garment_found, garment_none, room_of
-from Rattle.rules.crate.proofs.Tidy use
+from Rattle.gamerules.crate.proofs.Tidy use
     clear_apart, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
     neat_recount, recounted, stands_garment
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next
-from Rattle.rules.crate.needs use
+from Rattle.gamerules.crate.needs use
     pack-add-free-preserved-goal, pack-add-onto-preserved-goal, pack-count-loop-i-preserved-goal,
     pack-take-returns-clause-counted-goal, pack-take-returns-then-n-count-clause-counted-goal,
     pack-shift-returns-then-count-most-clause-counted-goal, pack-shift-returns-then-n-count-2-clause-counted-goal,

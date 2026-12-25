@@ -23,7 +23,7 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
 
 ## Sizes
 
-One table, in `rules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.
+One table, in `gamerules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.
 
 | Garment | Place | Its grid | Its own size |
 |---|---|---|---|
@@ -49,7 +49,7 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 
 **A garment on the ground** is its entry and a list of what is in it, whose places are 16 (as if the garment were in the hands). Taking it, wearing it and dropping it relabel that one number.
 
-**Written once.** A new crate `world/rules` in plain Rattle, proved, and stripped by `tools/strip.sh` to `world/rules_rs` for the clients: the crate that `multiplayer.md` plans, begun with this. `survival/bag.rs` and `areas/bag.rt` go.
+**Written once.** A new crate `world/gamerules` in plain Rattle, proved, and stripped by `tools/strip.sh` to `world/gamerules_rs` for the clients: the crate that `multiplayer.md` plans, begun with this. `survival/bag.rs` and `areas/bag.rt` go.
 
 | Function in `pack.rt` | |
 |---|---|
@@ -74,8 +74,8 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 A vest is drawn over the top, which `people.rs` cannot do yet; bare arms, chest and legs neither.
 
 **Online.** Protocol 7. `Tell::Bag` carries entries (7 bytes each, at most 250: 1.8 kB of the 4 kB a frame may have). `Ask::Move` names cells and a count, `Ask::Drop` a cell; `Ask::Open { id }` asks what is in a garment that lies near, `Tell::Cargo` answers
-and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `rules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
-Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dropped once, as with every change of the loot.
+and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `gamerules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
+Sizes and stacks are in the sum `rules` (`walker::rules`), so the marks of staging's houses are dropped once, as with every change of the loot.
 
 ## What it touches that is easy to forget
 
@@ -89,7 +89,7 @@ Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dr
 
 | | Slice | Files | Done when |
 |---|---|---|---|
-| 1 | **The rules**, code and proof | `world/rules`, `strip.sh`, `build-server.sh` | proved without axioms; the stripped file builds with `rustc`; 100,000 random operations against a plain model |
+| 1 | **The rules**, code and proof | `world/gamerules`, `strip.sh`, `build-server.sh` | proved without axioms; the stripped file builds with `rustc`; 100,000 random operations against a plain model |
 | 2 | **Single player on them.** Bag, hands, keys, clothes put on and taken off, garments with things on the ground | `survival`, `worldlib/survive*` | `survivalcheck` passes with new checks for clothes; `check-tape.sh` |
 | 3 | **The window** | `survhud*`, `padkeys` | `check-survhud.sh` drives it by mouse, keys and pad; pictures at three sizes |
 | 4 | **Looks:** vest over a top, bare skin, no pack | `people.rs`, `body.rs` | a picture of every garment, `check-poses.sh` |

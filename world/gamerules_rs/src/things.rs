@@ -1,7 +1,7 @@
 //! What a thing is to an inventory: how large, how many in a stack, where it is worn or carried, and what room it has inside. The ids are those of
 //! survival's item.rs. An id that is not here is one cell large and does not stack.
 
-// Made from world/rules/src/things.rt by tools/strip.sh: change that file, not this one.
+// Made from world/gamerules/src/things.rt by tools/strip.sh: change that file, not this one.
 
 /// The places on the body. The room inside the garment in place p is place p + INSIDE.
 pub const HANDS: u8 = 0;

@@ -2,7 +2,7 @@
 //! two overlap, place, x and y name an entry. A garment's things are in place INSIDE + its own; a garment that lies on the ground is a list of its own,
 //! the garment first, with its things in place INSIDE.
 
-// Made from world/rules/src/pack.rt by tools/strip.sh: change that file, not this one.
+// Made from world/gamerules/src/pack.rt by tools/strip.sh: change that file, not this one.
 
 use crate::things::{grid, size, slot, stack, BACK, HANDS, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
 
