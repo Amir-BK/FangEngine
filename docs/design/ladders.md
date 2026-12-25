@@ -10,7 +10,7 @@ and to a barn's hay loft. Until now a roof was only a lid: nothing stood on it, 
   down it goes on down, whichever way the camera looks by then. So it works alike with keys, a pad and online, where a client only says what is pressed.
 - **The way** is a line: up the wall to the height of the parapet (`crest`), then inwards over it (`over`). Where on it a climber is follows from
   the place alone, so `Feet` carries two bits more and nothing else: `CLIMBS`, and `HEADS_DOWN` for the key that brought him over the edge.
-- **Hands are busy** as in the water: no blows, shots, reloading or aiming, no doors, windows or cupboards. A bite does what it does elsewhere; nobody is thrown off. Nothing below is boarded from a ladder or a roof.
+- **Hands are busy** as in the water: no blows, shots, reloading or aiming, no doors, windows or cupboards. A bite does what it does elsewhere; nobody is thrown off. Nothing below is boarded from a ladder or a roof. What is dropped on a ladder falls to its foot; on a roof it lies where it was dropped.
 - **The dead let go** and lie at the foot.
 - **The camera** is kept from getting between the climber and the wall; within a right angle to either side one looks where one likes.
 - **No clip.** There is none for climbing in the library, so hands and feet are put on rails and rungs by the arms' and legs' own
