@@ -137,6 +137,7 @@ impl Survival {
             self.night.waiting = 0;
             if lived {
                 self.night.lived += 1;
+                self.signal.dawn = true;
             }
             // what is left of the pack forgets the player
             for i in 0..self.foes.list.len() {
@@ -161,6 +162,7 @@ impl Survival {
             self.night.pulses = 0;
             self.night.waiting = 0;
             self.night.placed = 0;
+            self.signal.stood = 0;
             self.event(EventKind::NightFalls, px, py, pz, self.night.nights as f64);
         }
     }
@@ -176,7 +178,12 @@ impl Survival {
             let gone = hours_from(self.night.fell_at, self.clock.hour);
             let share = if gone < whole { gone / whole } else { 0.0 };
             if share >= night::PULSE_AT[self.night.pulses] {
-                self.night.waiting = night::pulse_size(self.night.nights, self.night.pulses);
+                // near the radio tower at full power all of it comes: the player has called them
+                self.night.waiting = if self.signal_pulse() {
+                    night::full_pulse(self.night.nights, self.night.pulses)
+                } else {
+                    night::pulse_size(self.night.nights, self.night.pulses)
+                };
                 self.night.pulses += 1;
                 self.night.came = 0;
                 self.night.since = 0.0;

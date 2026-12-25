@@ -3,6 +3,7 @@
 use fang::batch::{Batch, MAT_CLOTH, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
+use worldgen::isleroads::IsleRoads;
 use worldgen::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON, WATCH, WATER};
 use crate::chunk::LIFT_N;
 use crate::gfx::Pal;
@@ -221,8 +222,23 @@ pub struct Piece {
     pub batch: Batch,
 }
 
+// Where the memorial looks: down its park, where the island has one (statuepark.rs: only with Seed::civic), else south.
+pub fn facing(net: Option<&IsleRoads>) -> (f64, f64) {
+    match net {
+        Some(n) if n.civic => match &n.places.park {
+            Some(p) => (p.at.ux, p.at.uy),
+            None => (0.0, 1.0),
+        },
+        _ => (0.0, 1.0),
+    }
+}
+
 // All of a site as the chunks would draw it, chunk by chunk, so that each piece can be drawn exactly while its chunk is not.
 pub fn pieces(s: Site, pal: &Pal) -> Vec<Piece> {
+    pieces_facing(s, pal, (0.0, 1.0))
+}
+
+pub fn pieces_facing(s: Site, pal: &Pal, face: (f64, f64)) -> Vec<Piece> {
     let mut out: Vec<Piece> = Vec::new();
     let mut obs: Vec<Obstacle> = Vec::new();
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
@@ -231,7 +247,7 @@ pub fn pieces(s: Site, pal: &Pal) -> Vec<Piece> {
     for cy in at(s.y - reach)..(at(s.y + reach) + 1) {
         for cx in at(s.x - reach)..(at(s.x + reach) + 1) {
             let mut b = Batch::new();
-            lay(&mut b, &mut obs, &mut lift, s, pal, cx, cy, true);
+            lay(&mut b, &mut obs, &mut lift, s, pal, cx, cy, true, face);
             if b.positions.len() > 0 {
                 out.push(Piece { cx: cx, cy: cy, batch: b });
             }
@@ -240,11 +256,11 @@ pub fn pieces(s: Site, pal: &Pal) -> Vec<Piece> {
     out
 }
 
-pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32) {
-    lay(b, obs, lift, s, pal, cx, cy, false);
+pub fn add(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32, face: (f64, f64)) {
+    lay(b, obs, lift, s, pal, cx, cy, false, face);
 }
 
-fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32, far: bool) {
+fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal: &Pal, cx: i32, cy: i32, far: bool, face: (f64, f64)) {
     let ox = cx as f64*1000.0;
     let oy = cy as f64*1000.0;
     if (s.x-ox-500.0).abs().max((s.y-oy-500.0).abs()) > s.half+800.0 || s.kind == WATCH {
@@ -252,7 +268,7 @@ fn lay(b: &mut Batch, obs: &mut Vec<Obstacle>, lift: &mut Vec<u8>, s: Site, pal:
     }
     let mut yard = Yard { s: s, ox: ox, oy: oy, obs: Vec::new(), far: far };
     if s.kind == MEMORIAL {
-        crate::memorial::add(b, obs, lift, s, pal, ox, oy);
+        crate::memorial::add(b, obs, lift, s, pal, ox, oy, face);
     } else if s.kind == WATER {
         let steel = pal.hex(0x446578);
         let rust = pal.hex(0xa85139);

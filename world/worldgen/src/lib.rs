@@ -28,6 +28,7 @@ pub mod noise;
 pub mod opensimplex;
 pub mod organic;
 pub mod outposts;
+pub mod places;
 pub mod organic_rng;
 pub mod organic_streets;
 pub mod relief;

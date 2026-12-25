@@ -61,3 +61,20 @@ intake 0.3
 valves 0.03
 pops 0.2
 level 0.7
+
+preset ferry
+label The ferry: an old six-cylinder diesel under a steel deck
+layout inline
+cylinders 6
+rough 0.35
+bite 0.5
+runners 0.5
+pipe_len 3.4
+ring 0.45
+silencer 0.6
+box_hz 70
+box 1.2
+gas 0.6
+intake 0.2
+valves 0.1
+level 0.75

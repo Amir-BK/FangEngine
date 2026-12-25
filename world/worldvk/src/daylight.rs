@@ -13,10 +13,12 @@ use fang::math::{cos, exp2, log2, sin, Vec3, PI};
 use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_STARS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
+use worldlib::statuepark_hall;
 use worldlib::survive_fire;
 use worldlib::game::Game;
 use worldlib::nightlights::LAMP_PORCH;
 use worldlib::shapes::quad_pts;
+use worldlib::tower;
 
 use crate::heavens;
 use crate::weather::Air;
@@ -36,6 +38,7 @@ const PORCH_REACH: f32 = 36.0;
 const MIST_FROM: f32 = 5.0; // where the mist of the night begins, renderer units of 3 m,
 const MIST_TO: f32 = 62.0; // and where nothing is seen through it
 const FIRE_FLAMES: usize = 34; // of one fire
+const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
 const FLARE_SPARKS: usize = 36; // of the flare on a supply crate,
 const FLARE_HIGH: f32 = 7.0; // and how high they go
@@ -50,9 +53,6 @@ const DARK_MOON: f32 = 0.62;
 const DARK_SKY: f32 = 0.66;
 const DARK_AIR: f32 = 0.78;
 const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: with less there is nothing to see beyond the torch
-const GREY_SUN: f32 = 0.34; // of the sun's light, of the sky and of the light in the air, by day in survival
-const GREY_SKY: f32 = 0.62;
-const GREY_AIR: f32 = 0.86;
 const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
 const USED_MOST: f32 = 2.2;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
@@ -224,6 +224,10 @@ pub struct Daylight {
     street: Nearest,
     porch: Nearest,
     extra: Batch, // the points of light of far lamps and the porch lanterns, made anew each frame
+    beacon: Batch, // the radio tower's lamp and the glow round it
+    halo: Batch,
+    lit: f32,  // how bright that lamp is now
+    clock: f64, // the game's seconds where there is no survival to count them: a sum of the frames' times, so a session replays
     verts: Vec<Vertex>,
 }
 
@@ -274,6 +278,10 @@ impl Daylight {
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
             extra: Batch::new(),
+            beacon: Batch::new(),
+            halo: Batch::new(),
+            lit: 0.0,
+            clock: 0.0,
             verts: Vec::new(),
         };
         let time = std::env::var("FANG_TIME").ok();
@@ -339,6 +347,7 @@ impl Daylight {
         if !look {
             return;
         }
+        self.clock += input.dt as f64;
         if input.period() && !self.prev_key {
             self.on = true;
             let step = if input.thrust() { 23.0 } else { 1.0 };
@@ -432,17 +441,6 @@ impl Daylight {
                 k[i] *= 1.0 - DARK_AIR * night;
             }
             k[27] = -1.0; // no window is lit, and no room by day
-            // and the days are overcast (with FANG_WEATHER the weather says how they are): a weak sun without much colour, a grey sky, dull air
-            let day = if self.air.is_some() { 0.0 } else { 1.0 - night };
-            for c in [1, 5, 8, 11, 14, 17, 20] {
-                let grey = 0.3 * k[c] + 0.55 * k[c + 1] + 0.15 * k[c + 2];
-                let (dim, pale) = if c == 1 { (GREY_SUN, 0.55) } else if c < 14 { (GREY_SKY, 0.80) } else { (GREY_AIR, 0.55) };
-                for i in c..(c + 3) {
-                    let to = (k[i] + (grey - k[i]) * pale) * dim;
-                    k[i] += (to - k[i]) * day;
-                }
-            }
-            k[4] *= 1.0 - 0.45 * day;
         }
         let (saz, sel) = sun_at(h);
         let phase = self.moon(h);
@@ -531,7 +529,10 @@ impl Daylight {
         }
         if let Some(s) = &game.survival {
             // what stands between the camera and the player, or the car, is seen through
-            if s.player.on_foot && !s.dead {
+            if s.player.on_foot && game.boom.sights >= worldlib::survive_sights::SWAP {
+                // at the eye nothing stands between, and the gun and hands before it are not to be thinned out
+                self.block[WHO + 3] = 0.0;
+            } else if s.player.on_foot && !s.dead {
                 let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, if !s.player.indoors { THROUGH } else if s.player.aiming { 0.15 } else { 0.1 }];
                 for i in 0..4 {
                     self.block[WHO + i] = who[i];
@@ -547,7 +548,9 @@ impl Daylight {
         let count = self.lamps(game, camera_at, forward, street);
         let count = self.flare(game, camera_at, night, count);
         let count = self.fires(game, camera_at, count);
+        let count = self.park_flame(game, camera_at, count);
         self.eyes(game, camera_at, night);
+        self.tower(game, camera_at);
         self.block[35] = count as f32;
         if game.survival.as_ref().map(|s| s.siren).unwrap_or(false) {
             self.flash(game, camera_at, night, count);
@@ -556,9 +559,8 @@ impl Daylight {
         env.light_dir = light_direction(h, phase.behind);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
         if game.survival.is_some() {
-            // mist: thick at night and in the first hours of the morning, thinner by day
-            let by_day = if self.air.is_some() { 0.0 } else { 0.35 };
-            let much = (by_day + (1.0 - by_day) * night).max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
+            // mist: thick at night and in the first hours of the morning
+            let much = night.max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
             env.fog_start *= exp2(log2(MIST_FROM / env.fog_start.max(MIST_FROM)) * much);
             env.fog_end *= exp2(log2(MIST_TO / env.fog_end.max(MIST_TO)) * much);
         }
@@ -574,9 +576,12 @@ impl Daylight {
             Some(s) => s,
             None => return n,
         };
-        let c = match s.drops.lying {
-            Some(c) if !c.open && c.high <= 0.0 => c,
-            _ => return n,
+        // one flare at a time: the radio tower's crate once one is near it, else the other
+        let burns = |c: &worldlib::survive_crate::Crate| !c.open && c.high <= 0.0;
+        let near = s.drops.answer.filter(|c| burns(c) && (c.x - game.ch.x).abs().max((c.y - game.ch.y).abs()) < 4000.0);
+        let c = match near.or(s.drops.lying.filter(|c| burns(c))) {
+            Some(c) => c,
+            None => return n,
         };
         let foot = Vec3::new(((c.x - game.ox) * 0.01) as f32, ((c.z + 38.0) * 0.01) as f32, ((c.y - game.oy) * 0.01) as f32);
         for k in 0..FLARE_SPARKS {
@@ -603,6 +608,38 @@ impl Daylight {
         self.block[o + 2] = foot.z;
         self.block[o + 3] = 2.0 + night * (0.78 + 0.14 * sin(s.seconds as f32 * 17.0) + 0.08 * sin(s.seconds as f32 * 29.0));
         n + 1
+    }
+
+    // The lamp on the radio tower's mast (worldlib's tower.rs has its rule): a red point that keeps its size however far off, and a faint glow
+    // round it. It is drawn without the fog (draw), for it is seen from as far as the tower is.
+    fn tower(&mut self, game: &Game, eye: Vec3) {
+        self.beacon = Batch::new();
+        self.halo = Batch::new();
+        let t = match game.world.cache.laid(&game.world.seed) {
+            Some(net) if net.civic => match &net.places.tower {
+                Some(t) => t.at,
+                None => return,
+            },
+            _ => return,
+        };
+        let (seconds, full) = match &game.survival {
+            Some(s) => (s.seconds, s.signal.full()),
+            None => (self.clock, false),
+        };
+        self.lit = tower::lamp(self.hours as f64, seconds, full);
+        if self.lit <= 0.0 {
+            return;
+        }
+        let at = Vec3::new(((t.x - game.ox) * 0.01) as f32, ((t.z + tower::LAMP_UP) * 0.01) as f32, ((t.y - game.oy) * 0.01) as f32);
+        let to = at - eye;
+        let far = to.length_sq().sqrt().max(0.5);
+        let look = to * (1.0 / far);
+        // (out of its own glass, towards the eye)
+        let at = at - look * 0.3;
+        let red = |k: f32| Color::rgb((255.0 * k) as u8, (34.0 * k) as u8, (22.0 * k) as u8);
+        let dim = 0.45 + 0.55 * self.lit;
+        point(&mut self.beacon, at, look, 0.13f32.max(far * 0.0027) * (0.7 + 0.3 * self.lit), red(dim));
+        point(&mut self.halo, at - look * 0.05, look, 0.55f32.max(far * 0.010), red(1.0));
     }
 
     // The eyes of the one that follows (worldlib's survive_stalk.rs): red points in the dark, when it looks this way.
@@ -672,6 +709,31 @@ impl Daylight {
             }
         }
         n
+    }
+
+    // The flame in the hall of the park (worldlib's statuepark_hall.rs): it burns day and night, with tongues that move and a light that
+    // flickers softly. Slow on purpose: flashes harm some people.
+    fn park_flame(&mut self, game: &Game, eye: Vec3, n: usize) -> usize {
+        let park = match game.world.cache.laid(&game.world.seed) {
+            Some(net) if net.civic => match &net.places.park {
+                Some(p) => p,
+                None => return n,
+            },
+            _ => return n,
+        };
+        let (x, y, z) = statuepark_hall::flame(park);
+        let foot = Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32);
+        let to = foot - eye;
+        if to.length_sq() > FLAME_SEEN * FLAME_SEEN {
+            return n;
+        }
+        let t = game.seconds as f32;
+        for k in 0..7usize {
+            let turn = k as f32 * 2.39996;
+            let wide = if k == 0 { 0.0 } else { 0.06 };
+            self.flame(eye, foot + Vec3::new(cos(turn) * wide, 0.0, sin(turn) * wide), t * 0.45, k, if k == 0 { 0.42 } else { 0.28 }, 0.05);
+        }
+        self.glow(n, foot + Vec3::new(0.0, 0.35, 0.0), 0.8 + 0.05 * sin(t * 2.3) + 0.03 * sin(t * 3.7))
     }
 
     // One tongue of fire: three sparks that climb from `at` and shrink.
@@ -784,6 +846,14 @@ impl Daylight {
 
     // After the scenery: the points of light and the lanterns.
     pub fn draw(&mut self, gpu: &mut Gpu) {
+        if self.on && self.beacon.triangle_count() > 0 {
+            self.verts.clear();
+            push_batch(&self.beacon, &mut self.verts);
+            gpu.draw_beacon(&self.verts, 255);
+            self.verts.clear();
+            push_batch(&self.halo, &mut self.verts);
+            gpu.draw_beacon(&self.verts, (46.0 * self.lit) as u8);
+        }
         if !self.on || self.extra.triangle_count() == 0 {
             return;
         }

@@ -112,7 +112,8 @@ impl Survival {
                 return;
             }
         }
-        if self.haunt.count == 0 || self.haunt.rng.next_f32() < CHANCE {
+        // (something has always been waiting in the wreck's hold: docs/design/landmarks.md)
+        if self.haunt.count == 0 || self.haunt.rng.next_f32() < CHANCE || h.spec.civic == worldgen::civic::FREIGHTER {
             self.haunt.looking = GIVE_UP;
         }
     }

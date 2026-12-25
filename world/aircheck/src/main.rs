@@ -21,6 +21,7 @@ use fang::batch::Batch;
 use flightlib::model::{Controls, Crash, Plane};
 use worldgen::airfield::{HALF_LEN, HALF_WID};
 use worldgen::airfield::Airfield;
+use worldgen::civic::LODGE;
 use worldgen::hash::Seed;
 use worldgen::colour::Look;
 use worldgen::relief;
@@ -825,8 +826,8 @@ fn check_mountain(r: &mut Report) {
     g.world.seed.civic = true;
     let seed = g.world.seed;
     g.world.cache.ready_isle(&seed);
-    let (lot, lift) = match g.world.cache.laid(&seed).map(|net| (net.lots[net.lots.len() - 1], net.lift.clone())) {
-        Some((l, Some(k))) => (l, k),
+    let (lot, lift) = match g.world.cache.laid(&seed).map(|net| (net.lots.iter().find(|l| l.civic == LODGE).copied(), net.lift.clone())) {
+        Some((Some(l), Some(k))) => (l, k),
         _ => return r.check("m0", false, "the island has a ski lodge with a cable car", ""),
     };
     let hung = worldlib::skilift::hung(&lift);

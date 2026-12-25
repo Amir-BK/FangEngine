@@ -3,12 +3,14 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod ballistics;
 mod director;
 mod boats;
 mod breaking;
 mod building;
 mod doors;
 mod edits;
+mod ferry;
 mod fight;
 mod foes;
 mod hardcore;
@@ -22,13 +24,22 @@ mod motion;
 mod needs;
 mod night;
 mod pads;
+mod place_park;
+mod place_port;
+mod place_tower;
+mod place_wreck;
+mod places;
 mod played;
 mod rivers;
 mod roads;
+mod rounds;
 mod sea;
 mod sight;
+mod sights;
+mod signal;
 mod thrill;
 mod sites;
+mod steady;
 mod swim;
 mod wildlife;
 
@@ -59,6 +70,10 @@ fn main() {
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
+    if part("ballistics") { ballistics::run(&mut c); }
+    if part("rounds") { rounds::run(&mut c); }
+    if part("sights") { sights::run(&mut c); }
+    if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
@@ -80,6 +95,9 @@ fn main() {
         played::run_all(&mut c);
     }
     if part("swim") { swim::run(&mut c); }
+    if part("places") { places::run(&mut c); }
+    if part("ferry") { ferry::run(&mut c); }
+    if part("signal") { signal::run(&mut c); }
     if part("roads") { roads::run(&mut c); }
     if c.failures == 0 {
         println!("ALL PASS");

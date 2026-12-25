@@ -3,9 +3,10 @@
 // panels only with the richer look (hud_label, hud_panel). Owner: the screen slice.
 
 use fang::color::Color;
-use fang::math::{cos, sin, tan, PI};
+use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
 use survival::bag::{Bag, Stack, HOTBAR};
+use survival::ballistics;
 use survival::breaking;
 use survival::building;
 use survival::item::{self, Kind};
@@ -15,6 +16,7 @@ use survival::weapon;
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::survive::Survival;
+use worldlib::survive_sights;
 
 use crate::screen::{banner, keys, prompt, size, RED, WHITE};
 use crate::survhud::{Layout, Rect, SurvHud, FLASH, HIT, HOTBAR_AWAKE};
@@ -22,7 +24,6 @@ use crate::survhud_icons as icons;
 
 const GREY: Color = Color { r: 200, g: 200, b: 200 };
 const BLACK: Color = Color { r: 0, g: 0, b: 0 };
-const FOV_Y: f32 = 60.0; // degrees, fang's camera
 
 // How far above the foot of the frame the bottom row (bars, hotbar, weapon) stands: the keys are under it.
 pub const FOOT: f32 = 46.0;
@@ -77,7 +78,7 @@ fn door_marks(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     };
     let (sy, cy) = (sin(game.cam.yaw) as f64, cos(game.cam.yaw) as f64);
     let (sp, cp) = (sin(game.cam.pitch) as f64, cos(game.cam.pitch) as f64);
-    let focal = 0.5 * (l.h as f64) / (tan(FOV_Y * PI / 360.0) as f64);
+    let focal = 0.5 * (l.h as f64) / (tan(game.fov() * 0.5) as f64);
     let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f64, 1.0e9f64, -1.0e9f64, -1.0e9f64);
     let mut before = 0;
     for c in corners.iter() {
@@ -113,6 +114,64 @@ fn door_marks(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
             let y = if top { y0 + thick } else { y1 - long };
             gpu.hud_panel((if left { x0 } else { x1 - thick }) - g, y + g, thick + 2 * g, long - thick, c, a);
         }
+    }
+}
+
+// The reticle of a scope, and the soft dark edge of its ring (the ring itself is triangles: survive_sights.rs). Thin cross-hairs
+// that are thick towards the edge, with small ticks below and to the sides for holding over.
+fn scope(gpu: &mut Gpu, l: &Layout) {
+    let (cx, cy) = (l.w / 2, l.h / 2);
+    let round = survive_sights::SCOPE_ROUND * 0.5 * (l.h as f32);
+    // the edge: three bands, darker outwards, each row of two pixels a span or two of each
+    let band = (round * 0.025).max(2.0);
+    let shade: [f32; 3] = [0.25, 0.5, 0.8];
+    let half = |r: f32, y: f32| if y * y < r * r { (r * r - y * y).sqrt() } else { 0.0 };
+    let top = round as i32 + 1;
+    let mut row = -top;
+    while row < top {
+        let y = (row + 1) as f32;
+        for k in 0..3 {
+            let inner = round - band * ((3 - k) as f32);
+            let outer = inner + band;
+            let (a, z) = (half(inner, y) as i32, half(outer, y) as i32 + 1);
+            if y.abs() >= outer {
+                continue;
+            }
+            if a == 0 {
+                gpu.hud_panel(cx - z, cy + row, 2 * z, 2, BLACK, shade[k]);
+            } else {
+                gpu.hud_panel(cx - z, cy + row, z - a, 2, BLACK, shade[k]);
+                gpu.hud_panel(cx + a, cy + row, z - a, 2, BLACK, shade[k]);
+            }
+        }
+        row += 2;
+    }
+    let thin = ((l.u * 1.2) as i32).max(1);
+    let thick = thin * 3;
+    let reach = round as i32;
+    let from = (round * 0.42) as i32;
+    // a light seam beside the dark lines, or they would be lost at night
+    let lines = [
+        Rect { x: cx - from, y: cy - thin / 2, w: 2 * from, h: thin },
+        Rect { x: cx - thin / 2, y: cy - from, w: thin, h: 2 * from },
+        Rect { x: cx - reach, y: cy - thick / 2, w: reach - from, h: thick },
+        Rect { x: cx + from, y: cy - thick / 2, w: reach - from, h: thick },
+        Rect { x: cx - thick / 2, y: cy + from, w: thick, h: reach - from },
+    ];
+    for t in lines.iter() {
+        gpu.hud_panel(t.x - 1, t.y - 1, t.w + 2, t.h + 2, WHITE, 0.2);
+    }
+    for t in lines.iter() {
+        gpu.hud_panel(t.x, t.y, t.w, t.h, BLACK, 0.95);
+    }
+    // the ticks: down the lower line and out along the two side ones
+    let step = (round / 11.0) as i32;
+    for k in 1..5 {
+        let long = if k % 2 == 0 { step } else { step * 2 / 3 };
+        gpu.hud_panel(cx - long / 2, cy + k * step, long, thin, BLACK, 0.95);
+        let short = long * 2 / 3;
+        gpu.hud_panel(cx - k * step, cy - short / 2, thin, short, BLACK, 0.95);
+        gpu.hud_panel(cx + k * step, cy - short / 2, thin, short, BLACK, 0.95);
     }
 }
 
@@ -184,7 +243,7 @@ impl SurvHud {
             self.windows(gpu, s);
             return;
         }
-        self.cross(gpu, s, &l);
+        self.cross(gpu, game, s, &l);
         let base = l.h - (PROMPT * l.u) as i32;
         if s.building.on {
             build_line(gpu, s, &l, base);
@@ -210,6 +269,8 @@ impl SurvHud {
                 prompt(gpu, base, l.u, "E", if front { "close front door" } else { "close door" });
             } else if p == "Doorway blocked" {
                 word(gpu, &l, l.w / 2, base - 7 * l.text, "somebody stands in the doorway", GREY, 1.0);
+            } else if p == "The switch is dead" {
+                word(gpu, &l, l.w / 2, base - 7 * l.text, "the switch is dead", GREY, 1.0);
             } else {
                 let mut words = if front { p.replace(" door", " front door") } else { p };
                 if s.door.is_some() && s.loot.container.is_none() && !ahead {
@@ -269,7 +330,29 @@ impl SurvHud {
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if red { RED } else { WHITE }, 1.0);
             strip(gpu, &l, y, s.door_left, if red { RED } else { WHITE });
         }
-        if self.keys_left > 0.0 {
+        if self.aim_keys > 0.0 {
+            let alpha = self.aim_keys.min(1.0);
+            let mut told: Vec<&str> = Vec::new();
+            let mut tell = |key: &'static str, what: &'static str| {
+                told.push(key);
+                told.push(what);
+            };
+            if !s.sights.up {
+                tell("Tap Right", "look down the sights");
+            } else {
+                tell("Right", "lower the gun");
+                if s.sights.scoped() {
+                    tell("Wheel", "magnify");
+                }
+                if s.ballistics {
+                    tell("Shift", "hold breath");
+                }
+                if s.ballistics && ballistics::zeros(s.weapon()).len() > 1 {
+                    tell("Z", "sight distance");
+                }
+            }
+            keys(gpu, l.u, alpha, &told);
+        } else if self.keys_left > 0.0 {
             let alpha = self.keys_left.min(1.0);
             if l.w >= 1220 {
                 keys(gpu, l.u, alpha, &["WASD", "move", "Shift", "sprint", "Left", "attack", "Right", "aim", "R", "reload", "C", "sneak", "E", "use", "I", "bag", "V", "shove", "Q", "torch", "M", "map"]);
@@ -280,8 +363,11 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective; and a note, if one was found.
+    // Dusk, night or dawn, under the clock and the objective; a note, if one was found; and under them what the radio tower's Morse says.
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if let Some(text) = s.signal.line() {
+            word(gpu, l, l.w / 2, (150.0 * l.u) as i32 + 33 * l.text, text, WHITE, 0.95);
+        }
         if s.note_left > 0.0 {
             let (first, second) = s.note_text();
             let a = (s.note_left as f32).min(1.0);
@@ -346,10 +432,19 @@ impl SurvHud {
     }
 
     // Four short ticks as far out as the weapon in hand may stray, and a mark when something was hit.
-    fn cross(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+    fn cross(&self, gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+        // down the sights the gun's own are aimed with
+        if s.sights.scoped() {
+            scope(gpu, l);
+        }
+        if game.boom.sights >= survive_sights::SWAP {
+            self.killed(gpu, l);
+            self.hit_mark(gpu, l);
+            return;
+        }
         let spread = s.fight.spread_now() as f32;
         let (cx, cy) = (l.w / 2, l.h / 2);
-        let px = tan(spread) * 0.5 * (l.h as f32) / tan(FOV_Y * PI / 360.0);
+        let px = tan(spread) * 0.5 * (l.h as f32) / tan(game.fov() * 0.5);
         let thick = ((2.0 * l.u) as i32).max(2);
         let long = ((6.0 * l.u) as i32).max(3);
         let out = (px as i32).max((4.0 * l.u) as i32);
@@ -366,6 +461,12 @@ impl SurvHud {
             gpu.hud_panel(t.x, t.y, t.w, t.h, WHITE, alpha);
         }
         self.killed(gpu, l);
+        self.hit_mark(gpu, l);
+    }
+
+    fn hit_mark(&self, gpu: &mut Gpu, l: &Layout) {
+        let (cx, cy) = (l.w / 2, l.h / 2);
+        let thick = ((2.0 * l.u) as i32).max(2);
         if self.hit > 0.0 {
             let a = (self.hit / HIT * 2.0).min(1.0);
             let dot = thick;
@@ -681,16 +782,15 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
-// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides.
+// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides. The radio tower's
+// answer, which is far off, goes before a crate that has its flare here.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     if s.dead || !s.mode.guides {
         return;
     }
     let mut line = String::new();
-    if let Some(c) = &s.drops.lying {
-        if !c.open {
-            line = way_to(game, s, "supply crate", c.x, c.y);
-        }
+    if let Some((c, big)) = s.crate_ahead() {
+        line = way_to(game, s, if big { "big supply crate" } else { "supply crate" }, c.x, c.y);
     }
     // on foot in the street: the nearest front door,
     if s.player.on_foot && !s.player.indoors {
@@ -1028,6 +1128,11 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     }
     let x = right - gpu.hud_label_width(l.text, name);
     gpu.hud_label(x, y, l.text, WHITE, 0.9, name);
+    if s.ballistics && def.gun && s.player.on_foot {
+        // the distance its sights are set to
+        let t = format!("sights {:.0} m", s.zero_of(w));
+        gpu.hud_label(x - 8 * l.text - gpu.hud_label_width(l.text, &t), y, l.text, GREY, 1.0, &t);
+    }
     let bottles = s.bag.count(item::FIRE_BOTTLE);
     if bottles > 0 && s.player.on_foot {
         let t = format!("fire bottle {}", bottles);

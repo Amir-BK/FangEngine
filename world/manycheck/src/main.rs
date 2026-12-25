@@ -375,6 +375,47 @@ fn one_eye(c: &mut Check, m: &mut World, r: &mut World, town: [i32; 2], pictures
     }
 }
 
+// The places the island has one of (worldgen::places): the tower's hall, the park, and out on every quay, with their floors over the water.
+fn landmarks(c: &mut Check, m: &mut World, r: &mut World) {
+    fresh(m, "");
+    fresh(r, "");
+    m.pictures = false;
+    let (mut spots, mut floors): (Vec<(f64, f64)>, usize) = (Vec::new(), 0);
+    if let Some(net) = m.cache.laid(&m.seed) {
+        for l in net.places.lots() {
+            spots.push((l.x, l.y));
+        }
+        for d in net.places.decks() {
+            spots.push((d[0], d[1]));
+            floors += 1;
+        }
+        if let Some(k) = &net.places.park {
+            spots.push(k.at.at(0.0, 0.0));
+        }
+    }
+    let mut chunks: Vec<[i32; 2]> = Vec::new();
+    for p in spots.iter() {
+        let at = [(p.0 / 1000.0).floor() as i32, (p.1 / 1000.0).floor() as i32];
+        if !chunks.contains(&at) {
+            chunks.push(at);
+        }
+    }
+    let mut tally = Tally::new();
+    let mut bad = 0;
+    let mut index = true;
+    let mut over = 0;
+    for at in chunks.iter() {
+        m.set_eyes(&[*at]);
+        index = settle(m, &mut tally) && index;
+        settle_ring(r, at[0], at[1]);
+        bad += differences(m, r, at[0], at[1]);
+        if let Some(i) = m.get(at[0], at[1]) {
+            over += m.slots[i].lift.iter().any(|v| *v > 0) as u32;
+        }
+    }
+    c.line(chunks.len() > 8 && floors > 3 && over > 3 && bad == 0 && index, &format!("the landmarks, {} chunks with {} floors: the same as in a ring world ({} differ)", chunks.len(), floors, bad));
+}
+
 // Two eyes `gap` apart: standing, then both walking 10 chunks.
 fn two_eyes(c: &mut Check, m: &mut World, s: &mut World, t: &mut World, r: &mut World, a: [i32; 2], b: [i32; 2], name: &str) {
     fresh(m, "");
@@ -817,6 +858,7 @@ fn run() -> u32 {
     println!("-- {} towns on the island, its ends {} chunks apart", list.len(), east[0] - west[0]);
     one_eye(&mut c, &mut m, &mut r, spawn, true);
     one_eye(&mut c, &mut m, &mut r, spawn, false);
+    landmarks(&mut c, &mut m, &mut r);
     for gap in [3, INNER_KEEP + 1, INNER_KEEP + 2, 2 * RADIUS + 1, 32, 256] {
         two_eyes(&mut c, &mut m, &mut s, &mut t, &mut r, spawn, [spawn[0] - gap, spawn[1]], &format!("two eyes {} chunks apart", gap));
     }

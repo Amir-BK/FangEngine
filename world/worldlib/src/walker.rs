@@ -4,6 +4,7 @@
 // for NEAR chunks round the figure before each step, or the two ends might meet different walls.
 
 use fang::math::{cos, sin, TWO_PI};
+use worldgen::civic::LODGE;
 use worldgen::island;
 use worldgen::isleroads::{towns_of, IsleRoads};
 use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
@@ -439,9 +440,7 @@ pub fn stamp(world: &mut World) -> u32 {
     match world.cache.laid(&world.seed) {
         Some(net) => {
             mix_plan(&mut m, net);
-            if net.lift.is_some() {
-                lodge = net.lots.last().map(|l| (l.x, l.y)); // (it is the last lot, if there is one)
-            }
+            lodge = net.lots.iter().find(|l| l.civic == LODGE).map(|l| (l.x, l.y));
         }
         None => m.word(0),
     }
@@ -467,7 +466,7 @@ pub fn sign(stamp: u32, rules: u32) -> u32 {
     stamp ^ rules.rotate_left(16)
 }
 
-// Every road, crossing, airfield and lone building of the island, and the cable car. (The houses in the towns are not in it: their plans are made
+// Every road, crossing, airfield and lone building of the island, the ground and the floors of the places there is one of, and the cable car. (The houses in the towns are not in it: their plans are made
 // when somebody comes near.)
 fn mix_plan(m: &mut Mix, net: &IsleRoads) {
     m.word(net.pieces.len() as u64);
@@ -497,6 +496,14 @@ fn mix_plan(m: &mut Mix, net: &IsleRoads) {
         m.flag(l.through);
         for v in [l.x, l.y, l.fx, l.fy, l.w, l.d, l.front_b, l.shift, l.alt, l.px, l.py, l.phw, l.phd] {
             m.long(v);
+        }
+    }
+    for list in [net.standing(), if net.civic { net.places.decks() } else { Vec::new() }] {
+        m.word(list.len() as u64);
+        for p in list.iter() {
+            for v in p.iter() {
+                m.long(*v);
+            }
         }
     }
     if let Some(lift) = &net.lift {

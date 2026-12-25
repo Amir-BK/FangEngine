@@ -35,6 +35,7 @@ pub const MAX_PER_CHUNK: usize = 3;
 pub const CAR_GAP: f64 = 220.0;
 pub const SPAWN_CLEAR: f64 = 450.0 + 90.0;
 pub const STATION_N: i32 = 1_500_000_000; // the numbers of the police cars (Parked::n) start here, above those of an edit file's cars
+const LANDING_N: i32 = STATION_N + 1000; // and of the cars that wait for the ferry
 
 const SLOT: f64 = 480.0;
 const MIN_HW: f64 = ROAD_HW - 5.0; // a narrower organic street (a close, a dirt track) has no room for a parked car and a passing one
@@ -430,8 +431,36 @@ pub fn parked_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
             out.push(c);
         }
     }
+    landing_cars(ctx, out);
     if !ctx.edits.is_empty() {
         edit_cars(ctx, out);
+    }
+}
+
+// The two cars still waiting at each of the ferry's landings (landing.rs), in the lane to the left, their noses to the sea. The landing's
+// frame is read off its terminal's lot (worldgen::places).
+fn landing_cars(ctx: &Ctx, out: &mut Vec<Parked>) {
+    if !ctx.seed.civic {
+        return;
+    }
+    for k in 0..ctx.olots.len() {
+        let lot = ctx.olots[k];
+        if lot.civic != civic::TERMINAL {
+            continue;
+        }
+        // the lot is at a = -900, o = 760, its front looking to -o
+        let (ux, uy) = (-lot.fy, lot.fx);
+        for (i, a, o, style, paint) in [(0, -520.0, -118.0, SEDAN, 2), (1, -250.0, -112.0, PICKUP, 4)] {
+            let (da, dn) = (a + 900.0, o - 760.0);
+            let (x, y) = (lot.x + ux * da - uy * dn, lot.y + uy * da + ux * dn);
+            if chunk_of(x) != ctx.cx || chunk_of(y) != ctx.cy {
+                continue;
+            }
+            let tone = hash2(js_round(x) as i32, js_round(y) as i32, 368);
+            let norm = if style == SEDAN { 0.55 } else { 0.4 };
+            let share = if style == PICKUP { 0.0 } else { 1.0 };
+            out.push(Parked { x: x, y: y, angle: atan2_fine(uy, ux), style: style, paint: paint, look: carbody::variant(style, norm, share, tone), n: LANDING_N + i, rank: 0.0, across: false });
+        }
     }
 }
 

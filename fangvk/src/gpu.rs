@@ -2170,9 +2170,10 @@ impl Gpu {
         self.cloud.anchor(x, z, time);
     }
 
-    // How far the weather closes the sky with clouds from now on, 0 (as it is without any) to 1. Before begin_frame.
-    pub fn close_sky(&mut self, closed: f32) {
-        self.cloud.close(closed);
+    // How much of the sky a day without bad weather covers with clouds from now on (None: the usual), and how far the weather closes it, 0 to 1.
+    // Before begin_frame.
+    pub fn close_sky(&mut self, fair: Option<f32>, closed: f32) {
+        self.cloud.close(fair, closed);
     }
 
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
@@ -3656,6 +3657,19 @@ impl Gpu {
         self.stats.draws += 1;
         self.stats.triangles += (verts.len() / 3) as u32;
         true
+    }
+
+    // Like draw_dynamic (alpha 255) or draw_dynamic_blend, but without the fog of the picture: for a beacon, which carries through mist as far as
+    // it can be seen at all. The thin air over the distance and the depth test still hold.
+    pub fn draw_beacon(&mut self, verts: &[Vertex], alpha: u8) -> bool {
+        // (where the fog begins and ends: the w of offset_fog_start and of cam_fog_end in the push constants)
+        let (start, end) = (self.frame_pc[19], self.frame_pc[23]);
+        self.frame_pc[19] = 1.0e7;
+        self.frame_pc[23] = 2.0e7;
+        let drawn = if alpha == 255 { self.draw_dynamic(verts) } else { self.draw_dynamic_blend(verts, alpha) };
+        self.frame_pc[19] = start;
+        self.frame_pc[23] = end;
+        drawn
     }
 
     // Makes the scenery pipeline the bound one again after instanced or see-through draws.
