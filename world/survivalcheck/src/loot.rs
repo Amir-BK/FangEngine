@@ -33,7 +33,7 @@ use worldlib::walker;
 use worldlib::survive_loot::{item_meshes, lay_house, roll_for, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
-use survival::bag::{Cell, HANDS};
+use survival::bag::{Cell, BACK, HANDS, TOP};
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 const HOUSES: usize = 200;
@@ -634,24 +634,77 @@ fn emptied_then_shut(c: &mut Check) {
     c.line(tried >= 5 && good == tried, "E, again and again before a front: opened, emptied, then shut");
 }
 
-// The things of a house in the bag's window: those behind a front are in its list while that stands open, and can be taken from it.
-fn from_the_window(c: &mut Check) {
-    let mut g = new_game();
-    quiet(&mut g, 0, 600);
-    survival_mut(&mut g).loot.ground.clear();
-    let specs = open_specs(&g);
-    let mut found: Option<(HouseSpec, Thing)> = None;
+// Before a shut front with several things behind it, so that some are left when one is taken: its house and one of them.
+fn before_a_front(g: &mut Game) -> Option<(HouseSpec, Thing)> {
+    quiet(g, 0, 600);
+    survival_mut(g).loot.ground.clear();
+    let specs = open_specs(g);
     for h in 0..specs.len() {
-        let list = things_of(&mut g, &specs[h]);
+        let list = things_of(g, &specs[h]);
         for t in list.iter() {
-            // (of several behind one front, so that some are left when one is taken)
             let behind = list.iter().filter(|o| o.piece == t.piece && o.inside).count();
-            if found.is_none() && behind >= 2 && t.inside && swing_of(&g, &specs[h], t.piece) == Some(0.0) && stand_at_front(&mut g, &specs[h], t.piece) {
-                found = Some((specs[h], *t));
+            if behind >= 2 && t.inside && swing_of(g, &specs[h], t.piece) == Some(0.0) && stand_at_front(g, &specs[h], t.piece) {
+                return Some((specs[h], *t));
             }
         }
     }
-    let (spec, t) = match found {
+    None
+}
+
+// A jacket and a pack in a wardrobe that stands open, out of the bag's window onto the body: dragged there, or taken by a click with
+// a bat in the hands. Each leaves the wardrobe once, and the T-shirt is not lost.
+fn clothes_from_the_window(c: &mut Check, dragged: bool) {
+    let mut g = new_game();
+    let t = match before_a_front(&mut g) {
+        Some(v) => v.1,
+        None => {
+            c.line(false, "a house with two things behind a shut front");
+            return;
+        }
+    };
+    press_e(&mut g);
+    quiet(&mut g, 0, 30);
+    let mut kinds = vec![item::DAYPACK, item::JACKET];
+    let mut put: Vec<u64> = Vec::new();
+    for h in survival_mut(&mut g).loot.shelves.houses.iter_mut() {
+        for o in h.things.iter_mut() {
+            if o.piece == t.piece && o.inside && (o.x - t.x).abs().max((o.y - t.y).abs()) < 200.0 {
+                if let Some(what) = kinds.pop() {
+                    o.stack = Stack { item: what, count: 1 };
+                    put.push(o.id);
+                }
+            }
+        }
+    }
+    survival_mut(&mut g).bag = survival::bag::Bag::new();
+    if !dragged {
+        survival_mut(&mut g).bag.add(item::BAT, 1);
+    }
+    quiet(&mut g, KEY_I, 1);
+    quiet(&mut g, 0, 2);
+    let mut asked = 0;
+    for (what, place) in [(item::JACKET, TOP), (item::DAYPACK, BACK)] {
+        let id = survival(&g).loot.within.iter().find(|w| w.stack.item == what && put.contains(&w.n)).map(|w| w.id);
+        if let Some(id) = id {
+            asked += 1;
+            survival_mut(&mut g).act(if dragged { Action::TakeGround { id: id, to: Cell::on(place), turned: false, count: 1 } } else { Action::PickUp(id) });
+            quiet(&mut g, 0, 2);
+        }
+    }
+    let s = survival(&g);
+    let on = |p: u8| s.bag.list.iter().find(|e| e.place == p).map(|e| e.item);
+    let still = s.loot.shelves.houses.iter().map(|h| h.things.iter().filter(|o| put.contains(&o.id) && (o.x - t.x).abs().max((o.y - t.y).abs()) < 200.0).count()).sum::<usize>();
+    let once = s.bag.count(item::JACKET) == 1 && s.bag.count(item::DAYPACK) == 1 && still == 0 && !s.loot.within.iter().any(|w| put.contains(&w.n));
+    let shirts = s.loot.ground.iter().filter(|o| o.stack.item == item::TEE).count();
+    let shirt = if dragged { on(HANDS) == Some(item::TEE) && shirts == 0 } else { on(HANDS) == Some(item::BAT) && shirts == 1 && s.bag.count(item::TEE) == 0 };
+    println!("      on the body {:?} and {:?}, in the hands {:?}, left in it {}, T-shirts on the ground {}", on(TOP).map(|i| item::def(i).name), on(BACK).map(|i| item::def(i).name), on(HANDS).map(|i| item::def(i).name), still, shirts);
+    c.line(asked == 2 && on(TOP) == Some(item::JACKET) && on(BACK) == Some(item::DAYPACK) && once && shirt, if dragged { "a jacket and a pack are dragged out of an open wardrobe onto the body, the T-shirt into the hands" } else { "with a bat in hand a click on each puts them on, and the T-shirt lies on the ground" });
+}
+
+// The things of a house in the bag's window: those behind a front are in its list while that stands open, and can be taken from it.
+fn from_the_window(c: &mut Check) {
+    let mut g = new_game();
+    let (spec, t) = match before_a_front(&mut g) {
         Some(v) => v,
         None => {
             c.line(false, "a house with two things behind a shut front");
@@ -1571,6 +1624,8 @@ pub fn run(c: &mut Check) {
     start(c);
     fronts_work(c);
     from_the_window(c);
+    clothes_from_the_window(c, true);
+    clothes_from_the_window(c, false);
     emptied_then_shut(c);
     if let Some(case) = house(c) {
         order(c, &case);

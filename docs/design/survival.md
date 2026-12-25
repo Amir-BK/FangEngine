@@ -47,7 +47,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe | G | throw a fire bottle |
 
-At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and, on foot, T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and, on foot, T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab adds the debug text's numbers, under whatever window is open. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
 ## Wave 0: the frame (one builder, before everything else that is survival)
 
