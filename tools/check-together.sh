@@ -110,7 +110,7 @@ rides() {
     END { ok = n > 0 && worst < 33333 && over * 100 < n; printf "%s the server keeps its steps: the worst mean of %d us, %d of %d longer than a step\n", ok ? "PASS" : "FAIL", worst, over, n; exit !ok }' "$O/server-rides.txt" || rc=1
   return $rc
 }
-{ rides "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; rides "${1:-100}" "${2:-40}"; }; } > "$O/rides.txt" 2>&1 &
+{ rides "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; rides "${1:-100}" "${2:-40}"; rc=$?; }; exit $rc; } > "$O/rides.txt" 2>&1 &
 rides=$!
 for try in 1 2; do
   start server

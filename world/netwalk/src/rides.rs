@@ -71,6 +71,7 @@ struct Rider {
     seats: Vec<(u8, u32, u8)>,               // every Seated
     heard: Vec<(u32, u8, Vec<u16>)>,         // every Stands: number, how, who sits where
     rides: HashMap<u32, Vec<u8>>,            // every Ride by its step
+    then: Option<(u32, Press)>,              // the keys that it presses from the input after that one on
     on_foot: Vec<(u32, [f64; 3])>,           // where the server has had it on foot, by the last input that it had used then
     owns: HashMap<u32, [u64; 3]>,            // where it has been told it is, by the step
     rolls: HashMap<(u32, u32), Roll>,        // by the step and the vehicle
@@ -121,7 +122,7 @@ fn new_world() -> World {
 impl Rider {
     fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
         let player = Player { name: name.to_string(), word: String::new(), key: key.clone(), looks: Vec::new() };
-        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), placed: false, feet: Feet::nowhere(), turn: 0, id: 0, seat: 0, seq: 0, kept: VecDeque::new(), last: (0, None, None), base: None, ride: None, fell: None, since: 0.0, queue: 0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, lies: false, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, checked: 0, wrong: 0, walked: 0, strayed: 0, let_go: 0, full: -100.0, fixes: Vec::new() }
+        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), placed: false, feet: Feet::nowhere(), turn: 0, id: 0, seat: 0, seq: 0, kept: VecDeque::new(), last: (0, None, None), base: None, ride: None, fell: None, since: 0.0, queue: 0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, lies: false, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, checked: 0, wrong: 0, walked: 0, strayed: 0, let_go: 0, full: -100.0, fixes: Vec::new() }
     }
 
     // A line is opened: everything that is of the line begins anew, as in a game that has lost its line.
@@ -219,6 +220,10 @@ impl Rider {
         }
         self.seq += 1;
         let seq = self.seq;
+        if let Some((_, next)) = self.then.filter(|t| seq > t.0) {
+            self.press = next;
+            self.then = None;
+        }
         let press = self.press;
         let turn = if self.lies { self.turn.wrapping_add(1) } else { self.turn };
         let counted = self.counts(seq, turn, &press);
@@ -381,6 +386,20 @@ impl Rider {
             falls = falls || went.fell;
         }
         Some((bumps, falls, ride))
+    }
+
+    // Does the rider come off within seven seconds after `first` for so many inputs, and `then` from there on?
+    fn falls_after(&mut self, first: &Press, inputs: u32, then: &Press) -> bool {
+        let mut ride = match self.ride {
+            Some(r) => r,
+            None => return false,
+        };
+        for t in 0..inputs + 450 {
+            if self.roll(&mut ride, if t < inputs { first } else { then }).fell {
+                return true;
+            }
+        }
+        false
     }
 
     // By dice, but not into what it can see: it has the same world and the same step.
@@ -1149,6 +1168,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     let strayed = s.riders[A].strayed;
     let n = s.riders[B].seq;
     s.riders[B].press = keys(gas, wheel, 0, yaw);
+    s.riders[B].then = Some((n + held, keys(128, 128, BRAKE, yaw)));
     while s.riders[B].seq < n + held {
         s.frame();
     }
@@ -1229,12 +1249,16 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     }
     s.until(5.0, |s| s.riders[D].id != 0 && s.riders[D].ride.is_some());
     let mut fall = None;
-    'tries: for _round in 0..6 {
-        for wheel in [128u8, 255, 0, 180, 70, 210, 40] {
-            let press = keys(255, wheel, walker::SPRINT, yaw);
-            if let Some((_, true, _)) = s.riders[D].foresee(&press, 450) {
-                fall = Some(press);
-                break 'tries;
+    // (a bicycle is steered to a side or not at all: one turn for a while, then straight on)
+    'tries: for _round in 0..20 {
+        for inputs in [0u32, 8, 16, 24, 36, 50, 70, 100] {
+            for side in [255u8, 0] {
+                let first = keys(255, side, walker::SPRINT, yaw);
+                let then = keys(255, 128, walker::SPRINT, yaw);
+                if s.riders[D].falls_after(&first, inputs, &then) {
+                    fall = Some((first, inputs, then));
+                    break 'tries;
+                }
             }
         }
         // (nothing to fall over from here: somewhere else)
@@ -1243,7 +1267,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
         s.run(3.0);
         s.riders[D].dice_drives = false;
     }
-    let press = match fall {
+    let (press, inputs, then) = match fall {
         Some(p) => p,
         None => {
             check.line(false, "there is something to come off against");
@@ -1255,7 +1279,9 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     s.riders[D].let_go = 0;
     s.riders[D].fixes.clear();
     s.riders[D].press = press;
+    s.riders[D].then = Some((s.riders[D].seq + inputs, then));
     let fell = s.until(20.0, |s| s.riders[D].fell.is_some());
+    s.riders[D].then = None;
     let at = s.riders[D].fell.unwrap_or(0);
     // W stays held all the way
     s.riders[D].press = keys(255, 128, 0, press.yaw);
