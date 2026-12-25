@@ -30,9 +30,10 @@ use worldlib::survive::{Action, Aim, EventKind};
 use worldlib::doorways::Seeker;
 use worldlib::shelves::{place_vertex, Shelves, Thing, NO_KEY, ON_GROUND};
 use worldlib::walker;
-use worldlib::survive_loot::{item_meshes, lay_house, things_in, BodyRef, Ground};
+use worldlib::survive_loot::{item_meshes, lay_house, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
+use survival::bag::{Cell, HANDS};
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 const HOUSES: usize = 200;
@@ -63,11 +64,12 @@ fn dropped(c: &mut Check) {
     quiet(&mut g, 0, 1);
     survival_mut(&mut g).loot.ground.clear(); // the things near the start
     if let Some(s) = g.survival.as_mut() {
-        s.command("give", "water 3");
+        s.command("give", "water 1");
     }
     quiet(&mut g, KEY_I, 1);
     c.line(survival(&g).bag_open && survival(&g).ui_open(), "I opens the bag");
-    survival_mut(&mut g).act(Action::Select(0));
+    let cell = survival(&g).bag.find(item::WATER).unwrap_or(Cell::on(HANDS));
+    survival_mut(&mut g).act(Action::Select(cell));
     quiet(&mut g, 0, 1);
     quiet(&mut g, KEY_BRAKE, 1);
     c.line(survival(&g).bag.count(item::WATER) == 0 && survival(&g).loot.ground.len() == 1, "X drops what is selected");
@@ -75,7 +77,7 @@ fn dropped(c: &mut Check) {
     quiet(&mut g, 0, 1);
     c.line(!survival(&g).bag_open && prompt(&g) == "Take water", "I closes it, and E would pick the thing up");
     frame(&mut g, &input(KEY_E, 0));
-    c.line(survival(&g).bag.count(item::WATER) == 3 && survival(&g).loot.ground.is_empty() && seen(&g, EventKind::PickedUp) == 1, "E picks it up");
+    c.line(survival(&g).bag.count(item::WATER) == 1 && survival(&g).loot.ground.is_empty() && seen(&g, EventKind::PickedUp) == 1, "E picks it up");
     report(&g);
 }
 
@@ -115,7 +117,7 @@ fn start(c: &mut Check) {
     let mut bat = 0;
     let mut near = true;
     for i in 0..s.loot.ground.len() {
-        let t = s.loot.ground[i];
+        let t = &s.loot.ground[i];
         let dx = t.x - g.ch.x;
         let dy = t.y - g.ch.y;
         let d = (dx * dx + dy * dy).sqrt();
@@ -563,7 +565,7 @@ fn house(c: &mut Check) -> Option<Case> {
 
     // a full bag: the thing stays
     survival_mut(&mut g).bag.clear(); // (or rounds would still go onto those of their kind)
-    survival_mut(&mut g).bag.add(item::BAT, 40);
+    survival_mut(&mut g).bag.add(item::NAILS, 60000);
     let second = case.second;
     let can = stand_to_take(&mut g, &spec, &second);
     let had = survival(&g).bag.count(second.stack.item);
@@ -606,6 +608,7 @@ fn emptied_then_shut(c: &mut Check) {
             }
             tried += 1;
             survival_mut(&mut g).bag.clear();
+            survival_mut(&mut g).bag.add(item::TACTICAL_PACK, 1);
             let count = list.iter().filter(|t| t.inside && t.piece == key).count();
             most = most.max(count);
             press_e(&mut g);
@@ -858,7 +861,7 @@ fn lies(c: &mut Check) {
 
     survival_mut(&mut g).loot.shelves.houses.clear();
     survival_mut(&mut g).loot.ground.clear();
-    survival_mut(&mut g).loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: item::WATER, count: 3 } });
+    let _ = survival_mut(&mut g).loot.lay(x, y, z, Stack { item: item::WATER, count: 3 }, Vec::new());
     let (mut one, mut many) = (Batch::new(), Batch::new());
     survival(&g).loot_props(px, py, &mut one);
     let s = &survival(&g).player;

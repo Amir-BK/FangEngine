@@ -18,6 +18,7 @@ use worldlib::town::{openable_lots, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, flat, spawn};
+use survival::bag::{Cell, HANDS};
 use crate::harness::{frame, input, seen, set_all_doors, survival, survival_mut, Check};
 
 // The survival game's island, and one of its buildings of a kind with its rooms, the figure on its deck by the ladder.
@@ -223,8 +224,8 @@ pub fn run(c: &mut Check, kind: u8) {
     let n = survival(&g).loot.ground.len();
     let s = survival_mut(&mut g);
     s.bag.add(item::BANDAGE, 1);
-    let slot = (0..s.bag.slots.len()).find(|&i| s.bag.slot(i).map_or(false, |k| k.item == item::BANDAGE)).unwrap_or(0);
-    s.act(Action::Drop(slot));
+    let cell = s.bag.find(item::BANDAGE).unwrap_or(Cell::on(HANDS));
+    s.act(Action::Drop(cell));
     play(&mut g, 0, 0);
     survival_mut(&mut g).foes.list.clear();
     let lies = survival(&g).loot.ground.get(n).map_or(1.0e9, |t| (t.z - hold.foot).abs().max(flat(t.x, t.y, hold.x, hold.y)));

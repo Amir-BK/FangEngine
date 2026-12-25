@@ -3,7 +3,7 @@
 // `survivalcheck golden-fight` also prints the tables and shot geometry that tools/golden/survival-fight.mjs compares with
 // the JavaScript.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_ALT, KEY_R};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_ALT, KEY_R};
 use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe::{self, FoeKind};
@@ -31,7 +31,6 @@ fn give(g: &mut Game, what: &str, count: &str) {
 fn arm(g: &mut Game, w: u8) {
     let s = survival_mut(g);
     s.bag.clear();
-    s.hand = 0;
     s.needs = Needs::new();
     s.fight = Fight::new(1);
     s.foes.list.clear();
@@ -350,7 +349,8 @@ fn check_loading(c: &mut Check, g: &mut Game) {
     c.line(other == weapon::FISTS && survival(g).weapon() == weapon::PISTOL && survival(g).rounds() == (4, 11), "changing the weapon stops a reload with nothing loaded");
     frame(g, &input(KEY_R, 0));
     wait(g, 30, 0, 0);
-    frame(g, &input(KEY_2, 0));
+    // (the pistol's own key puts it away)
+    frame(g, &input(KEY_1, 0));
     wait(g, 120, 0, 0);
     c.line(survival(g).weapon() == weapon::FISTS && survival(g).fight.loaded[weapon::PISTOL as usize] == 4 && survival(g).bag.count(weapon::def(weapon::PISTOL).ammo) == 11, "so does a hotbar key");
 

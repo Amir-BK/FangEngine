@@ -550,7 +550,6 @@ fn weapon_away(c: &mut Check) {
     if let Some(s) = g.survival.as_mut() {
         s.director.on = false;
         s.bag.clear();
-        s.hand = 0;
         s.command("give", "bat 1");
     }
     for _n in 0..30 {

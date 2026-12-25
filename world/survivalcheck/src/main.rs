@@ -11,6 +11,7 @@ mod fight;
 mod foes;
 mod hardcore;
 mod harness;
+mod inventory;
 mod island;
 mod ladders;
 mod lens;
@@ -59,6 +60,7 @@ fn main() {
     if part("fight") { fight::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
+    if part("inventory") { inventory::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
