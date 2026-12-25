@@ -1,0 +1,131 @@
+# Vehicles: out of the door, on a bicycle, and together
+
+Written on 25 December 2026, before any of it. The owner asked for all vehicles in multiplayer, for jumping out of aeroplanes and helicopters with parachutes and skydiving, and for bicycles as a vehicle that suits the game.
+
+**Decided by the owner (25 December 2026):**
+
+| Question | Answer |
+|---|---|
+| Order | For one player first: the jump, the parachute, the bicycle. Then every vehicle online, on top of slice 4 (zombies for many) once that is merged |
+| Where a parachute comes from | It is in the aircraft, one at every seat, in both modes. It is no item: no loot changes |
+| What runs on the server | The same `.rs` step that the game drives and flies by, as for walking. Who sits where, what is kept and what goes back after a time is plain Rattle, proved |
+
+| | Slice | Branch | Done when |
+|---|---|---|---|
+| V1 | Out of the door: free fall, parachute, landing; the aircraft left alone in the air | `skydive` | `check-air` flies, jumps, opens and lands by script; a picture of each |
+| V2 | Bicycles | `bicycles` | `bikecheck` passes; a picture of a rider |
+| V3 | Is a vehicle's step the same bits on four builds? | `ride-step` | `check-step.sh` says yes or says where not |
+| V4 | Every vehicle online, with seats for others, and the jump | after slice 4's merge | see "Together" |
+
+**One rule for V1 and V2, for the sake of V4:** what moves is a small struct of plain numbers and a function that takes it one step of 1/30 s on (`walker::STEP`), from what is pressed and from the world, and from nothing else: no frame time, no camera, no
+clock, no dice. `Game` keeps the time that is left over and draws between the last two steps, as `led.rs` does for the figure online. Sine, cosine and roots are `fang::math`'s or `organic_rng`'s, never `f64::sin`. Then the server can take the same step.
+
+## V1. Out of the door
+
+### What the player does
+
+- **Aboard and off the ground, F held for half a second jumps out**; the screen says so ("Hold F to jump") and shows how far the holding has come, as at a window. A tap does nothing in the air, so nobody falls out by mistake. On the ground F leaves as it did, below 5 km/h.
+- **Free fall.** The figure has the aircraft's own speed when it leaves. Where the player looks is where the body turns to. W: head down, faster and farther ahead. S: spread out, slower. A and D: slide aside. The mouse looks round.
+- **Space opens the parachute.** Under it A and D turn, W dives for speed, S brakes. S held just before the ground is the flare: she floats for a moment, and one lands on one's feet. Held too long high up she only sinks.
+- **It opens by itself** at 150 m above the ground if one still falls faster than 35 m/s: a device that real ones have. That is help, so it goes by the mode's `mercy`: in arcade and outside of survival, not in hardcore.
+- **On the ground** the canopy falls together and lies there for some seconds; the figure walks on at once. In water it swims.
+- **Without opening** the ground kills. So does a canopy opened too low to have filled.
+
+### The numbers
+
+Metres and seconds; 1 m is 100/3 game units (`flight::GU`).
+
+| | |
+|---|---|
+| Gravity, and the air | 9.81; drag goes with the square of the speed, so each posture has its own steady fall: spread 48 m/s, flat 54, head down 78 |
+| Ahead in free fall | up to 6 m/s flat, 18 with W held about half-way over, less again when straight down; 5 aside. Reached over about 1.5 s |
+| Opening | 2.4 s from the pull to a full canopy; it slows the fall over that time and never by more than 4.5 g. From a steady fall it takes 90 to 130 m |
+| Under the canopy | ahead 10.5 m/s and down 4.8; W 14 and 7.5; full brakes 4 and 3.4 |
+| Turning | up to 70 degrees a second, leant over; she sinks faster in it, up to 1.6 times |
+| Flare | brakes pulled from full glide: down to 1.2 m/s for 1.2 s, then 5.5 m/s until she flies again (2 s) |
+| Harm on landing | by the speed downwards, and a third of that ahead: none up to 5.5 m/s; then as a fall from the height that gives that speed (`survive_build.rs`, `land`). Into deep water it counts as 0.55 of the speed |
+
+A step of free fall is up to 2.6 m long: the way is swept against walls, roofs and trunks (`World::obstacle_sweep`) and against the ground, so nobody ends inside a house. One can land on a roof and stand there. Beside a wall the figure slides down it.
+
+### The aircraft without anybody
+
+It flies on. The An-2 is a gentle aeroplane: with the hands off it holds more or less its way, and comes down in the end. The helicopter tips over and falls. What it hits, it crashes into, by the rules there are; the wreck stays where it is.
+
+- The world's chunks are a ring round the player. The aircraft must not pull that ring to itself: where there are no chunks under it, its ground is the generator's own height, asked without building anything.
+- It is drawn and heard as long as it is in sight.
+- **A new one** stands on its spot at the airfield ten minutes after the crash, if the player is farther than 150 m from the spot. (Before, only F in the wreck gave one.) One that was left standing somewhere stays there.
+- A jump out of the one leaves the other as it was.
+
+### What it looks and sounds like
+
+- The figure in free fall: arched, arms and legs out and trembling a little; with W the arms go back and the head down. Under the canopy it hangs in the harness with both hands up at the toggles, legs loose, and swings with the turns. Before the ground the legs come forward.
+- The pack is on the back from the moment one sits down in the aircraft until the landing, over whatever is worn there.
+- The canopy is a square one, a wing of nine cells about 8 m wide and 3 m deep, curved down at the ends, with lines to the shoulders; two colours, by chance. While it opens it is first a rag over the head, then narrow, then full. With the brakes its back edge comes down.
+- Wind in the ears by speed, the crack of the opening, the flutter after it, the thump of the landing. All made by `fangsynth` as the other sounds are; no recordings.
+- The dashboard: height above the ground, the speed downwards, and below 300 m "Space opens the parachute" for one who has not.
+
+### Files
+
+New: `world/worldlib/src/skydive.rs` (the struct, the step, landing), `chute.rs` (the canopy's mesh), `world/worldvk/src/skydraw.rs`. Changed: `flight.rs` (the jump, the aircraft alone, the new one), `game.rs`, `character.rs` or `motion.rs` (the postures),
+`screen.rs`, `sound.rs`, `main.rs`; `aircheck`, whose line "vertical lift and no mid-air exit" now says that a tap does nothing and holding jumps.
+
+## V2. Bicycles
+
+A bicycle is what one would look for on an island without petrol: quiet, quick on a road, and it goes between the trees.
+
+### What the player does
+
+F beside one gets on, F below walking speed gets off and leaves it standing there. W pedals, S brakes and then walks it back, A and D steer, Shift pedals hard (survival: it costs breath like running, a little less), the mouse looks round. The figure is seen on it, pedalling.
+
+| | |
+|---|---|
+| Cruising, on a road | 6.5 m/s; hard 9.5. (Running is 5.6, the slowest car about 14) |
+| Off the road | 0.7 of that on grass, 0.55 on sand; none in water deeper than a hand: it stops |
+| Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself, up to 14 m/s |
+| Coasting and braking | from 6.5 m/s it rolls about 40 m; the brakes stop it in 4 m |
+| Turning | leans into the turn; the radius is 2 m at walking speed and grows with the speed, so that it never leans more than 35 degrees |
+| Footprint | 1.75 m by 0.5 m. Doors are too narrow for it with a rider; gaps between trees are not |
+| Running into something | below 5 m/s it stops. Faster one comes off: the bicycle lies there, the figure is on its feet a moment later; survival: 4 of 100 health, 10 above 9 m/s |
+| Heard | survival: a fifth as far as walking on the same ground at cruising speed, as far as walking when pedalled hard |
+| Zombies | reach a rider as one on foot; a rider goes past a walker and outruns a feral only downhill or pedalling hard |
+
+One cannot shoot, strike or use things while riding. E and the bag work when it stands.
+
+### Where they stand
+
+A pure function of the seed, as parked cars are (`parkedcars.rs`): against the wall beside a house's front door, about one house in seven in towns, one in four in villages and at farms; two to four at a school, a station and the ferry's landing. Never in a doorway, on a road or in the
+water, and never where a parked car stands. The world's own walls must not change by it: `walker::stamp` stays as it is. A bicycle that stands stops a walker gently, as the parked cars do: from the outside, put into the chunk's list by whoever keeps the bicycles.
+
+They are there where cars are (survival, `FANG_CARS=1`), so the default pictures stay the same. Console: `bike` puts one beside the player.
+
+### What it looks and sounds like
+
+Three kinds of one frame: a plain town bicycle with mudguards and a rack, one with a basket in front, and a rusty old one; six paints. About 1.75 m long, wheels of 0.68 m, thin tyres, spokes that show near by and are a faint disc farther off. Wheels, fork with handlebar, cranks and pedals move. The far mesh is
+under 150 triangles. The rider's feet are on the pedals, the hands on the grips, the back a little forward and more when pedalling hard; one foot is on the ground when it stands.
+
+The tick of the freewheel when coasting, the chain when pedalling, tyres on gravel, a squeak from the rusty one, a bell on the left mouse button (survival: heard as far as a shout).
+
+### Files
+
+New: `world/worldlib/src/bikes.rs` (where they stand, the step, getting on and off, what is drawn), `bikemodel.rs`, `world/worldvk/src/bikedraw.rs`, `world/bikecheck`, `tools/check-bikes.sh`. Changed: `game.rs`, `character.rs` (the seat with pedals), `screen.rs`, `sound.rs`, `main.rs`, the noise and the reach in the `survive*.rs`.
+
+## V3. The same bits
+
+Before anything is planned on it: `stepcheck` drives a car over a road, into a kerb and a wall, takes a motorboat out through the surf, and flies the An-2 and the helicopter for a minute each through take-off, turns and a landing, in steps of 1/30 s with presses from its dice. Each through a state that is put into bits and back after
+every step, beside one that is not. Four builds print the same text, or the check says which vehicle parts, at which step, and by how much.
+
+This needs a way in for a fixed step that leaves today's flying as it is: `Plane::step` collects frame times, and the tapes and pictures depend on that.
+
+## Together (V4): an outline
+
+To be worked out when slice 4 is merged and V3 has answered. What is settled:
+
+- **The server drives.** A client says what is pressed, as on foot; the server takes the vehicle's step, and the driver's own game goes ahead by the same step and corrects itself. Others see a vehicle as they see a figure: a moment ago, between two reports.
+- **Seats.** A car has its driver and up to three more, a rowing boat one more, the motorboat three, the ferry all who stand on her, the An-2 and the helicopter as many as they have seats for. F takes the nearest free seat, the driver's first. Whoever is not the driver looks round freely, and may jump out by
+  himself: that is what the parachute at every seat is for.
+- **When the driver goes** (or his line does) a car and a boat roll out and stand; an aircraft flies on as in V1 until somebody aboard takes the stick with F, or it comes down.
+- **What the server keeps:** a vehicle is nothing as long as nobody has touched it: where it stands follows from the seed. From the first touch it is a record (what it is, where, who sits in it, since when nobody has), in the save. Two hours after the last use, with nobody within 5 chunks, the record goes and it stands where the
+  seed has it: the rule of `resets.rt`, proved as for doors.
+- **Proved:** a seat has one player at most and a player one seat; no record is lost or doubled by getting in, out or being reset.
+- **Another number for the protocol and the save**, taken from slice 4's as merged.
+- **Open:** whether standing vehicles stop walkers online in the first cut. If they do, each that comes or goes is like a door: told right after the report, and the steps since are walked again.
