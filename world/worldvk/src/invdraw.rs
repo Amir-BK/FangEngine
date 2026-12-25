@@ -250,8 +250,8 @@ fn part_does(what: ItemId) -> &'static str {
     }
 }
 
-// What a thing does, in a line: where parts are fitted, a gun's magazine follows what is on it and names that, and a part says what it does
-// and whether it goes on the gun in the hands.
+// What a thing does, in a line: where parts are fitted, a gun's magazine follows what is on it, one in the bag names that, and a part says
+// what it does and whether it goes on the gun in the hands.
 fn said_of(view: &View, what: ItemId) -> String {
     let smith = match view.gun {
         Some(s) => s,
@@ -272,6 +272,9 @@ fn said_of(view: &View, what: ItemId) -> String {
     }
     let on = smith.fitted.on(w);
     let mut line = format!("Gun, {} in the magazine, takes {}", fit::tuned(w, on, false).magazine, item::def(weapon::def(w).ammo).name);
+    if view.gun_in_hands() == Some(w) {
+        return line; // (what is on it is seen in the row under it)
+    }
     let mut first = true;
     for part in on {
         if let Some(p) = part {
