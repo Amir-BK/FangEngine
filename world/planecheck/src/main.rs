@@ -4,10 +4,13 @@
 //   chunks     lattice and organic towns, an island town with its roads, and junctions outside the towns: the surfaces of the roads (asphalt, kerbs, gravel, paint) and the
 //              houses with their rooms. No such pair within GAP_ROAD, however the roads meet, but for sides that
 //              cross (BAND)
+//   lift       the dead cable car's stations, towers and cabins from outside: everything there but the ground and what grows. Where one of the two lies
+//              inside another body nobody sees it, and it does not count
+//   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge: only by name, they still have such faces
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
 // names (furniture, lattice, ...) check only those parts.
-use fang::batch::{Batch, MAT_INDOOR, MAT_KERB, MAT_PAINT, MAT_STREET, MAT_VERGE};
+use fang::batch::{Batch, MAT_FOLIAGE, MAT_GRASS, MAT_GROUND, MAT_INDOOR, MAT_KERB, MAT_LEAF, MAT_PAINT, MAT_STREET, MAT_VERGE, MAT_WATER};
 use worldgen::furnish::{Piece, KINDS, OF_SEED, SIZES};
 use worldlib::furniture::{add_fronts, add_hollow, add_piece, opens, Place};
 use worldlib::game::SEEDS;
@@ -22,6 +25,7 @@ const TIE: f64 = 0.045;
 const BAND: f64 = 8.0;
 const AREA_PIECE: f64 = 0.05; // square units that must overlap
 const AREA_ROAD: f64 = 4.0;
+const AREA_OUTSIDE: f64 = 3.0;
 const AREA_ROOM: f64 = 3.0; // (the knob of an open door may touch the leaf of another)
 
 struct Tri {
@@ -38,6 +42,7 @@ struct Clash {
     area: f64,
     gap: f64,
     at: [f64; 3],
+    round: Vec<[f64; 3]>, // points of the area, off its middle
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -62,7 +67,7 @@ fn tri_of(b: &Batch, t: usize) -> Option<Tri> {
 }
 
 // Where two triangles lie over each other: the area, its middle, and how far apart they are there. They must face the same way.
-fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
+fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3], Vec<[f64; 3]>)> {
     // (roads bend with the ground: faces a little apart in slope still count, by their distance where they overlap)
     if dot(a.n, b.n) < 0.9995 {
         return None;
@@ -133,12 +138,77 @@ fn over(a: &Tri, b: &Tri, gap: f64) -> Option<(f64, f64, [f64; 3])> {
     if area < 1.0e-6 {
         return None;
     }
-    let mut at = [0.0; 3];
-    at[i] = cx / area;
-    at[j] = cy / area;
-    at[m] = (a.d - a.n[i] * at[i] - a.n[j] * at[j]) / a.n[m];
+    let on = |u: f64, v: f64| {
+        let mut at = [0.0; 3];
+        at[i] = u;
+        at[j] = v;
+        at[m] = (a.d - a.n[i] * u - a.n[j] * v) / a.n[m];
+        at
+    };
+    let (cx, cy) = (cx / area, cy / area);
+    let at = on(cx, cy);
     let gap = (dot(b.n, at) - b.d).abs();
-    Some((area / a.n[m].abs(), gap, at))
+    let round = poly.iter().map(|q| on(cx + (q[0] - cx) * 0.8, cy + (q[1] - cy) * 0.8)).collect();
+    Some((area / a.n[m].abs(), gap, at, round))
+}
+
+// The first face that the ray from `from` along `way` meets: how many times `way` it is away, and whether its back is turned.
+fn first_hit(b: &Batch, from: [f64; 3], way: [f64; 3]) -> Option<(f64, bool)> {
+    let mut first: Option<(f64, bool)> = None;
+    for t in 0..b.colors.len() {
+        let p = |i: usize| {
+            let v = b.positions[b.indices[t * 3 + i] as usize];
+            [v.x as f64 * 100.0 - from[0], v.y as f64 * 100.0 - from[1], v.z as f64 * 100.0 - from[2]]
+        };
+        let m = [b.normals[t].x as f64, b.normals[t].y as f64, b.normals[t].z as f64];
+        let along = dot(m, way);
+        let c = [p(0), p(1), p(2)];
+        let s = dot(m, c[0]) / along;
+        if along.abs() < 1.0e-6 || s <= 0.0 || first.map_or(false, |f| s >= f.0) {
+            continue;
+        }
+        let q = [way[0] * s, way[1] * s, way[2] * s];
+        let mut sides = [0.0; 3];
+        for e in 0..3 {
+            let (u, v) = (c[e], c[(e + 1) % 3]);
+            let (g, h) = ([v[0] - u[0], v[1] - u[1], v[2] - u[2]], [q[0] - u[0], q[1] - u[1], q[2] - u[2]]);
+            sides[e] = dot(m, [g[1] * h[2] - g[2] * h[1], g[2] * h[0] - g[0] * h[2], g[0] * h[1] - g[1] * h[0]]);
+        }
+        if sides.iter().all(|v| *v >= 0.0) || sides.iter().all(|v| *v <= 0.0) {
+            first = Some((s, along > 0.0));
+        }
+    }
+    first
+}
+
+// Whether no eye gets to where it could see a face at `at`: it is under the ground, or an underside closer to it than LOW, or inside a body or
+// a shut house. From outside one never sees the back of a face, from inside mostly (but not downwards: a shut house has no floor).
+fn buried(b: &Batch, face: usize, at: [f64; 3]) -> bool {
+    const LOW: f64 = 20.0;
+    let n = b.normals[face];
+    let n = [n.x as f64, n.y as f64, n.z as f64];
+    let from = [at[0] + n[0] * 0.3, at[1] + n[1] * 0.3, at[2] + n[2] * 0.3];
+    match first_hit(b, from, [0.0013, -1.0, 0.0017]) {
+        None => return true,
+        Some((far, _)) => {
+            if n[1] < -0.7 && far < LOW {
+                return true;
+            }
+        }
+    }
+    let (mut rays, mut backs) = (0, 0);
+    for k in 0..27 {
+        let way = [(k % 3) as f64 - 1.03, (k / 3 % 3) as f64 - 0.96, (k / 9) as f64 - 1.01];
+        if dot(way, n) < 0.3 || (way[1] < -0.5 && n[1] > -0.7) {
+            continue;
+        }
+        rays += 1;
+        backs += match first_hit(b, from, way) {
+            Some((_, true)) => 1,
+            _ => 0,
+        };
+    }
+    backs * 4 > rays
 }
 
 // The road data (or colour) of triangle t at a point: what the shader sees there.
@@ -214,9 +284,9 @@ fn clashes(b: &Batch, first: usize, gap: f64, least: f64, take: &dyn Fn(u8) -> b
                 if (span(s, 0).0.max(span(t, 0).0), span(s, 2).0.max(span(t, 2).0)) != *cell {
                     continue;
                 }
-                if let Some((area, apart, at)) = over(s, t, gap) {
+                if let Some((area, apart, at, round)) = over(s, t, gap) {
                     if area >= least && !alike(b, s.t, t.t, at) {
-                        out.push(Clash { a: s.t, b: t.t, area: area, gap: apart, at: at });
+                        out.push(Clash { a: s.t, b: t.t, area: area, gap: apart, at: at, round: round });
                     }
                 }
             }
@@ -348,6 +418,78 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     bad
 }
 
+// The outsides of what an island has only once or twice: the cable car, or the other places.
+fn outsides(lift: bool, list_all: bool) -> usize {
+    let mut w = World::with_max(SEEDS[0], 4);
+    w.set_relief(true);
+    w.set_island(worldgen::island::DEFAULT_RADIUS);
+    w.set_roads(true);
+    w.set_organic(true);
+    w.set_rich(true);
+    w.set_houses(true);
+    let net = match w.cache.laid(&w.seed) {
+        Some(n) => n,
+        None => {
+            println!("FAIL outsides: the island has no roads of its own");
+            return 1;
+        }
+    };
+    // name, the middle, how many chunks round it
+    let mut spots: Vec<(&str, f64, f64, i32)> = Vec::new();
+    match &net.lift {
+        Some(l) if lift => {
+            for (k, s) in l.stands.iter().enumerate() {
+                let end = k == 0 || k == l.stands.len() - 1;
+                spots.push((if k == 0 { "valley-station" } else if end { "summit-station" } else { "tower" }, s.x, s.y, 0));
+            }
+            let at = worldlib::skilift::hung(l);
+            spots.push(("cabins", at[0], at[1], 1));
+        }
+        _ => spots.extend(worldlib::landmarks::named(&net).iter().map(|n| (n.name, n.x, n.y, 1))),
+    }
+    let part = if lift { "lift" } else { "outsides" };
+    let grows = |m: u8| m == MAT_GROUND || m == MAT_FOLIAGE || m == MAT_LEAF || m == MAT_GRASS || m == MAT_WATER;
+    let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
+    let take = |m: u8| !grows(m) && !road(m) && m & MAT_INDOOR == 0;
+    let mut bad = 0;
+    let mut done: Vec<(i32, i32)> = Vec::new();
+    for (what, x, y, reach) in spots.iter() {
+        let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+        w.radius = *reach;
+        w.stream(cx, cy, *reach, 0);
+        let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
+        for at in 0..(2 * reach + 1) * (2 * reach + 1) {
+            let (qx, qy) = (cx + at % (2 * reach + 1) - reach, cy + at / (2 * reach + 1) - reach);
+            let c = match w.get(qx, qy) {
+                Some(i) if !done.contains(&(qx, qy)) => &w.slots[i],
+                _ => continue,
+            };
+            done.push((qx, qy));
+            let b = &c.land;
+            faces += b.mats.iter().filter(|m| take(**m)).count();
+            for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
+                if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
+                    continue;
+                }
+                pairs += 1;
+                area += f.area;
+                if list_all || pairs <= 3 {
+                    let (p, q) = (b.colors[f.a], b.colors[f.b]);
+                    println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", what, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+                }
+            }
+        }
+        let ok = pairs == 0 && faces > 0;
+        bad += if ok { 0 } else { 1 };
+        println!("{} {}.{} no two different faces in one plane, of {}: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, part, what, faces, pairs, area);
+    }
+    if spots.is_empty() {
+        println!("FAIL {}: nothing to look at", part);
+        bad += 1;
+    }
+    bad
+}
+
 // name, x, y, organic streets, on the island, how many chunks round it. The junctions are roadcheck's `spots`: where roads outside the
 // towns meet (highways, country roads, gravel, tracks).
 const SITES: [(&str, f64, f64, bool, bool, i32); 7] = [
@@ -369,6 +511,14 @@ fn main() {
     let mut done = 0;
     if wanted("furniture") {
         bad += furniture(&Pal::new());
+        done += 1;
+    }
+    if wanted("lift") {
+        bad += outsides(true, list_all);
+        done += 1;
+    }
+    if only.iter().any(|a| *a == "outsides") {
+        bad += outsides(false, list_all);
         done += 1;
     }
     for s in SITES.iter() {

@@ -214,8 +214,9 @@ impl Site<'_> {
             b.mat = MAT_SIDING;
             fr.cuboid(b, a0, a1, -l, l, s.z + 46.0, roof, boards);
             b.mat = MAT_WOOD;
-            for f in [-l, l - 12.0] {
-                fr.cuboid(b, a0 - 4.0, a1 + 4.0, f, f + 12.0, s.z, roof - 7.0, timber);
+            // (the posts stand a little out of the walls' ends: in one plane with them the two would flicker)
+            for f in [-l - 2.0, l - 12.0] {
+                fr.cuboid(b, a0 - 4.0, a1 + 4.0, f, f + 14.0, s.z, roof - 7.0, timber);
             }
         }
         // a low roof of rusty sheet, two slopes with the ridge along the line
@@ -234,7 +235,7 @@ impl Site<'_> {
         }
         b.mat = MAT_WOOD;
         for f in [-l + 4.0, -14.0, l - 12.0] {
-            fr.cuboid(b, -w, w, f, f + 8.0, roof - 12.0, roof - 2.0, timber);
+            fr.cuboid(b, -w + 4.0, w - 4.0, f, f + 8.0, roof - 12.0, roof - 2.0, timber); // (they end inside the walls)
         }
         // the wheel
         b.mat = MAT_ENAMEL;

@@ -59,6 +59,7 @@ what a common room and lockers hold), a hunter follows somebody in, and from afa
 - `walkcheck lodge`: a horde in it stays out of its walls; through every room and both storeys, out at the back, through the station, against its walls, its pillar and every tower,
   under one cabin and against the other. `survivalcheck lodge`: the doors, and a hunter in by the open and the shut door and out again.
 - `aircheck roads`: a flight into the lodge, a tower and the hanging cabin is a crash, one over the lodge is none.
+- `check-planes.sh lift`: no two faces that look different in one plane on the stations, the towers and the cabins, where they would flicker.
 - `check-pop.sh` has the views `snow-lodge`, `snow-ridge` and `snow-line`.
 
 Making the island takes about half a second longer than without civic lots, the barns included, of some five.
