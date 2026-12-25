@@ -87,13 +87,15 @@ function standing(line) {
 const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 
 // How often a player was put right without a reason. There is one: when the page stands still for a moment, it then sends more inputs at once than the
-// twelve that the server lets wait, and that one drops the oldest. Only a pause that the page has measured itself just before counts.
+// twelve that the server lets wait, and that one drops the oldest. So it is when the server has stood still, on a busy computer: then twelve and more are
+// unanswered. Only a pause that the page has measured itself just before counts, or so many unanswered.
 function unexplained(lines) {
   let was = null, pause = -1e9, n = 0;
   lines.forEach((l, i) => {
     if (l.includes('check: pause ')) pause = i;
     const s = standing(l);
     if (s?.stage !== 'here') return;
+    if (s.waiting >= 12) pause = i;
     if (was !== null && s.corrected > was && i - pause > 40) n++;
     was = s.corrected;
   });
@@ -145,7 +147,7 @@ const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
   const serve = () => {
-    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`));
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${600 * 30}`)); // (stopped at the end; the steps are only for when that fails, and more than the slowest run needs)
     return servers.at(-1);
   };
   let server = serve();
@@ -327,39 +329,48 @@ try {
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     const lies = pages.map((p) => last(p.log));
     check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
+    // (a picture of it: the first steps back from it, or its own back would hide it, and looks down)
+    await ann.evaluate("fang.input.keyDown('KeyS')");
+    await sleep(900);
+    await ann.evaluate("fang.input.keyUp('KeyS')");
+    await ann.evaluate('fang.input.move(0, 200)');
+    await sleep(700);
+    const ground = await ann.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(`${OUT}/ground.png`, Buffer.from(ground.data, 'base64'));
+    await ann.evaluate('fang.input.move(0, -200)');
     // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
     let turns = 0;
     const from = lies[1];
     const beside = () => Math.atan2(from.at[0] - lies[0].at[0], from.at[1] - lies[0].at[1]);
-    for (; turns < 24 && !last(bob.log).hand.startsWith('Take_'); turns++) {
-      if (turns === 12) {
-        // nearer: to where the first stands
-        await face(bob, lies[0].at);
-        await sleep(200);
-        await bob.evaluate("fang.input.keyDown('KeyW')");
-        await sleep(350);
-        await bob.evaluate("fang.input.keyUp('KeyW')");
-      } else {
-        const s = last(bob.log), a = beside() + (turns * Math.PI) / 6;
-        await face(bob, [s.at[0] - 100 * Math.sin(a), s.at[1] - 100 * Math.cos(a)]);
+    const seek = async () => {
+      for (let n = 0; n < 24 && !last(bob.log).hand.startsWith('Take_'); n++, turns++) {
+        if (n === 12) {
+          // nearer: to where the first stands
+          await face(bob, lies[0].at);
+          await sleep(200);
+          await bob.evaluate("fang.input.keyDown('KeyW')");
+          await sleep(350);
+          await bob.evaluate("fang.input.keyUp('KeyW')");
+        } else {
+          const s = last(bob.log), a = beside() + (n * Math.PI) / 6;
+          await face(bob, [s.at[0] - 100 * Math.sin(a), s.at[1] - 100 * Math.cos(a)]);
+        }
+        await sleep(400);
       }
-      await sleep(400);
-    }
-    // (a picture of it, looking down)
-    await bob.evaluate('fang.input.move(0, 260)');
-    await sleep(700);
-    const ground = await bob.send('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(`${OUT}/ground.png`, Buffer.from(ground.data, 'base64'));
+    };
+    await seek();
+    const before = last(bob.log).hand;
     await tap(bob, 'KeyE');
     await until('it to be picked up', 5, () => pages.every((p) => last(p.log).ground === 0)).catch(() => {});
     const [x2, y2] = pages.map((p) => last(p.log));
-    check('the other picks it up, and it is gone for both', x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`, [turns, x2.ground, y2.ground, y2.bag, dropped, hands()]);
+    const picked = x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`;
+    check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
     // the second drops it again, for when the server is started again
     await tap(bob, 'KeyI');
     await tap(bob, 'KeyX');
     await tap(bob, 'KeyI');
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
-    check('and drops it again', last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
+    check('and drops it again', picked && last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
   }
   [a1, b1] = pages.map((p) => last(p.log));
 
