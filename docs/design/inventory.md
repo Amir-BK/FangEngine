@@ -147,16 +147,16 @@ Measured with `survivalcheck clothes` (276 homes, 12 games): homes searched, one
 | more room than the jeans' | 3; 7 | 1; 3 |
 | top with pockets | 14; 45 | 3; 7 |
 | cargo pants | 16; 55 | 4; 16 |
-| pack | 4; 11 | 3; 9 |
+| pack | 4; 11 | 2; 5 |
 | vest | 31; 87 | 7; 27 |
-| large pack (hiking or tactical) | none in 276 homes | 18; 53 |
+| large pack (hiking or tactical) | none in 276 homes | 11; 42 |
 
 | A home holds | Before | After |
 |---|---|---|
-| things | 11.16 | 11.66 |
-| food and drink | 3.89 (34.9 %) | 3.89 (33.4 %) |
-| weapons | 1.37 (12.3 %) | 1.37 (11.8 %) |
-| stacks of rounds | 2.69 (24.1 %) | 2.69 (23.1 %) |
-| garments | 0.50 (4.5 %) | 1.17 (10.0 %) |
+| things | 11.16 | 11.85 |
+| food and drink | 3.89 (34.9 %) | 3.89 (32.8 %) |
+| weapons | 1.37 (12.3 %) | 1.37 (11.6 %) |
+| stacks of rounds | 2.69 (24.1 %) | 2.69 (22.7 %) |
+| garments | 0.50 (4.5 %) | 1.45 (12.2 %) |
 
 The balance check (`tools/survival-balance.sh`) searches no house and gives the same lines. In the window, garments, hats and packs have the figure's colours (`Pictures::tint`, by what was chosen in the launcher); the lying shapes are as they were.
