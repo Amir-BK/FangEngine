@@ -123,7 +123,7 @@ Rounds of these guns alone: 7.62 and 5.56 in the base 60 each, .44 in a bedroom 
   the extended magazine come the rounds that the short one does not hold: no room for them, and it stays on.
 - **The last gun of a kind leaves the bag** (dropped, put in a cupboard): its parts go into the bag, those without room to the ground at the player's feet. Nothing is ever made or lost.
 - **In the window:** under the gun in the hands is a row of its four places with their names. A part is dragged there or used (as food is eaten); one that is dragged off, or clicked, comes off. A part that does not go on the gun in the hands says so.
-- **It is seen** on the gun, in the hands and down the sights (not yet built, see below). The screen's count of rounds and "takes" lines follow the magazine.
+- **It is seen** on the gun, in the hands and down the sights ("As built: how fitted parts look"). The screen's count of rounds and "takes" lines follow the magazine.
 - Everything asks `tuned(weapon)` for the numbers and nobody asks for a part by name, except what draws it.
 
 ## As built: what is fitted
@@ -138,8 +138,25 @@ Rules in `survival/src/fit.rs` (`Fitted`, `Tuned`, `put_on`, `take_off`, `let_go
 - The homemade suppressor is the 13th recipe; without the arms switch the list has the 12 it had.
 - The suppressed shot is the preset `hushed` in `sounds/gun.presets`, for a gun with a part on its muzzle.
 - A part is drawn in one cell on the gun, whatever its size in the bag. A small frame gives the row part of the hands' height; where the name of an empty place has no room, the part that goes there is drawn faintly (`fit::usual`).
-- Not yet: parts seen on the gun and down the sights (`Survival.fitted.on(w)` is there for it).
+- Parts seen on the gun and down the sights: "As built: how fitted parts look", below.
 - Checked: `survivalcheck fit` (in `check-survival.sh`).
+
+## As built: how fitted parts look
+
+Shapes in `worldlib/src/survive_held.rs` (`parts`, drawn after the gun's own shape; `sight_place`, `grip_place`, `bipod_place` say where on which gun), the views in
+`survive_sights.rs` (`gun_fitted`), the dot in `worldvk/src/survhud_draw.rs`. Only the gun in the hands has them: on the ground, in the bag and in other people's hands a gun is bare.
+With nothing fitted every picture is as before.
+
+- **Muzzle.** A black can 6 units long and 0.65 thick (4.5 and 0.55 on the pistol), the homemade one an uneven taped tin. The shot, the tracer and the flash's place are at its end (`InHand::muzzle`).
+- **Sight.** The dot in a low ring on the receiver, the scope a tube with bell, two rings and turret. The irons that would stand in the way are gone (the service rifle's handle: a flat top) and none
+  are drawn down a fitted sight. The Mosin's bolt turns only 0.6 rad up under a scope, so that knob and hand pass beside the tube, and its clip goes in a little from the left.
+- **Rail.** The foregrip takes the left hand, standing; lying the hands stay as before. The service rifle's own grip gives way to it. The bipod lies folded forward; its legs go
+  down when the figure is flat, and are shorter when the gun points down.
+- **Magazine.** The short one and a piece more; a reload takes hold 0.8 units lower.
+- **Lying** with a bipod or an extended magazine the gun is not drawn (and the hands do not point) below level: it rests on them. The shot still goes where one looks.
+- **Down a red dot** the eye is 1.5 units farther back than over the irons, or the wider view would cut the stock.
+- A part stands where the figure's stock or cheek allows: the eyepieces end short of the hunting rifle's.
+- Checked: `posecheck` (every part, alone and together, held, aimed, loaded, lying), `survivalcheck sights` (the views, the window, the axis, shots) and `arms` (a place for every part).
 
 ## Pieces
 

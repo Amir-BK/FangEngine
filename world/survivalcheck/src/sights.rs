@@ -1,11 +1,13 @@
 // The sights' checks (worldlib's survive_sights.rs): the tap and what lowers the view, where the camera goes and what it looks at,
-// shots from it, the field of view and the turning speed, the wheel and a reload, the way in and out, walls, the drawn gun.
+// shots from it, the field of view and the turning speed, the wheel and a reload, the way in and out, walls, the drawn gun, and the sights
+// that are fitted (docs/design/arms.md, "What is fitted").
 
 use fang::batch::Batch;
 use fang::camera::Camera;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_2, KEY_C, KEY_I, KEY_R, KEY_THRUST, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin, tan, Vec3, PI};
 use fang::rng::Rng;
+use survival::fit;
 use survival::foe;
 use survival::item;
 use survival::needs::Needs;
@@ -18,6 +20,7 @@ use worldlib::housewalk::{to_local, to_world};
 use worldlib::obstacle::Obstacle;
 use worldlib::survive::{EventKind, CHEST};
 use worldlib::survive_fight::Fight;
+use worldlib::survive_held;
 use worldlib::survive_hide::Hide;
 use worldlib::survive_sights::{self, ZOOMS};
 use worldlib::survive_window::Leap;
@@ -339,6 +342,160 @@ fn same_point(c: &mut Check) {
     }
 }
 
+// ---- fitted sights -------------------------------------------------------------------------------------------------------
+
+// The gun in hand with the switch on, nobody about, and `part` fitted to it by the console.
+fn fitted(w: u8, part: &str) -> Game {
+    let mut g = fresh(w);
+    g.arms_on = true;
+    hold(&mut g, 2, 0, 0);
+    command(&mut g, part);
+    hold(&mut g, 2, 0, 0);
+    g
+}
+
+fn command(g: &mut Game, part: &str) -> String {
+    survival_mut(g).command("fit", part).unwrap_or(String::new())
+}
+
+// Does a ray from the camera through the point (ahead, up, right) of the held gun's space meet anything the fight draws?
+fn meets(g: &Game, batch: &Batch, at: (f32, f32, f32)) -> bool {
+    let h = match survival(g).fight.held {
+        Some(h) => h,
+        None => return true,
+    };
+    let f = h.forward.normalized();
+    let u = (h.up - f * h.up.dot(f)).normalized();
+    let d = f * at.0 + u * at.1 + f.cross(u) * at.2;
+    let eye = Vec3::new(((g.cam.x - g.ox) * 0.01) as f32, (g.cam.alt * 0.01) as f32, ((g.cam.y - g.oy) * 0.01) as f32);
+    let to = Vec3::new(((h.at[0] - g.ox) * 0.01) as f32, (h.at[2] * 0.01) as f32, ((h.at[1] - g.oy) * 0.01) as f32) + d * 0.01;
+    let way = (to - eye).normalized();
+    for t in 0..batch.triangle_count() {
+        let a = batch.positions[batch.indices[3 * t] as usize];
+        let e1 = batch.positions[batch.indices[3 * t + 1] as usize] - a;
+        let e2 = batch.positions[batch.indices[3 * t + 2] as usize] - a;
+        let p = way.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1.0e-12 {
+            continue;
+        }
+        let from = eye - a;
+        let s = from.dot(p) / det;
+        let q = from.cross(e1);
+        let r = way.dot(q) / det;
+        if s >= 0.0 && r >= 0.0 && s + r <= 1.0 && e2.dot(q) / det > 0.0 {
+            return true;
+        }
+    }
+    false
+}
+
+// The middle of the eyepiece's back of a fitted scope, in the gun's own space: its axis.
+fn eyepiece(w: u8) -> (f32, f32) {
+    let mut on = [None; fit::SLOTS];
+    on[fit::SIGHT] = Some(item::SCOPE);
+    let mut b = Batch::new();
+    survive_held::build_parts(&mut b, w, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), on, false, 100.0);
+    // (the tube is what is high over the receiver)
+    let high = survive_sights::gun_fitted(w, Some(item::SCOPE)).line - 0.75;
+    let back = b.positions.iter().filter(|v| v.y > high).fold(1.0e9f32, |m, v| m.min(v.x));
+    let (mut lo, mut hi) = ((1.0e9f32, 1.0e9f32), (-1.0e9f32, -1.0e9f32));
+    for v in b.positions.iter().filter(|v| v.y > high && v.x < back + 0.01) {
+        lo = (lo.0.min(v.y), lo.1.min(v.z));
+        hi = (hi.0.max(v.y), hi.1.max(v.z));
+    }
+    ((lo.0 + hi.0) * 0.5, (lo.1 + hi.1) * 0.5)
+}
+
+fn fitted_sights(c: &mut Check) {
+    let base = Camera::new().fov_y;
+    for &w in GUNS.iter() {
+        for (part, what) in [("red_dot", item::RED_DOT), ("scope", item::SCOPE)] {
+            if !fit::fits(w, what) {
+                continue;
+            }
+            let mut g = fitted(w, part);
+            raise(&mut g);
+            let dot = what == item::RED_DOT;
+            let gun = survive_sights::gun_fitted(w, Some(what));
+            let want = if dot { 50.0 * PI / 180.0 } else { 2.0 * atan2(tan(base * 0.5) / ZOOMS[0], 1.0) };
+            let s = survival(&g);
+            let seen_as = (g.fov() - want).abs() < 1.0e-6 && s.sights.dotted() == dot && s.sights.scoped() != dot;
+            let h = match s.fight.held {
+                Some(h) => h,
+                None => {
+                    c.line(false, "the gun is held");
+                    continue;
+                }
+            };
+            let f = h.forward.normalized();
+            let u = (h.up - f * h.up.dot(f)).normalized();
+            let mut worst = 0.0f64;
+            for &x in [0.0f32, 30.0].iter() {
+                let d = f * x + u * gun.line;
+                worst = worst.max(off_middle(&g, [h.at[0] + d.x as f64, h.at[1] + d.z as f64, h.at[2] + d.y as f64]));
+            }
+            let name = weapon::def(w).name;
+            c.line(seen_as && worst <= 0.05, &format!("{} with {}: its view, and the line of sight in the middle of the frame", name, part));
+            if dot {
+                // through the window: nothing in the middle, the ring all round it
+                let mut batch = Batch::new();
+                survival(&g).fight_props(g.ox, g.oy, &mut batch);
+                let x = survive_held::sight_place(w).map_or(0.0, |p| p.x);
+                let (inner, outer) = survive_held::dot_window(w);
+                let mut clear = true;
+                let mut ring = 0;
+                for k in 0..9 {
+                    let a = 2.0 * PI * (k as f32) / 8.0;
+                    let r = if k == 8 { 0.0 } else { 0.15 };
+                    clear = clear && !meets(&g, &batch, (x, gun.line + r * sin(a), r * cos(a)));
+                    let r = (inner + outer) * 0.5;
+                    if k < 8 && meets(&g, &batch, (x, gun.line + r * sin(a), r * cos(a))) {
+                        ring += 1;
+                    }
+                }
+                c.line(clear && ring == 8, &format!("{} with {}: one sees through the middle of its window, the ring all round", name, part));
+                c.line(batch.triangle_count() > 100 && near_cut(&g) == 0, &format!("{} with {}: nothing in view is cut", name, part));
+            } else {
+                let (y, z) = eyepiece(w);
+                let mut batch = Batch::new();
+                survival(&g).fight_props(g.ox, g.oy, &mut batch);
+                c.line((y - gun.line).abs() < 0.02 && z.abs() < 0.02 && batch.triangle_count() == 256, &format!("{} with {}: the line of sight is its tube's axis, and only the ring is drawn", name, part));
+            }
+        }
+    }
+    // the hunting rifle's distances come with a scope, and go with it
+    let mut g = fitted(weapon::AK, "scope");
+    let scoped = survival(&g).zero_of(weapon::AK);
+    command(&mut g, "none");
+    let bare = survival(&g).zero_of(weapon::AK);
+    c.line(scoped == 75.0 && bare == 50.0, "a fitted scope has the hunting rifle's distances");
+    // fitted or taken off while one looks through: down, and no zoom left over
+    let mut g = fitted(weapon::AK, "scope");
+    raise(&mut g);
+    for _k in 0..3 {
+        moved(&mut g, 0, 0, 1, 0);
+    }
+    let zoomed = survival(&g).sights.zoom == 2 && up(&g);
+    command(&mut g, "none");
+    hold(&mut g, 2, 0, 0);
+    let down = !up(&g) && survival(&g).sights.zoom == 0;
+    raise(&mut g);
+    let iron = (g.fov() - 46.0 * PI / 180.0).abs() < 1.0e-6 && !survival(&g).sights.scoped();
+    command(&mut g, "red_dot");
+    hold(&mut g, 2, 0, 0);
+    let fitted_down = !up(&g);
+    raise(&mut g);
+    c.line(zoomed && down && iron, "a scope taken off lowers the sights, and its zoom is not left on the irons");
+    c.line(fitted_down && (g.fov() - 50.0 * PI / 180.0).abs() < 1.0e-6, "a red dot fitted lowers them, and they go up through it");
+    // the console's words
+    let mut g = fitted(weapon::SHOTGUN, "red_dot");
+    let had = survival(&g).bag.count(item::FOREGRIP);
+    let no = command(&mut g, "foregrip") == fit::no_fit_words(weapon::SHOTGUN) && survival(&g).bag.count(item::FOREGRIP) == had;
+    let off = command(&mut g, "none") == "nothing is fitted" && survival(&g).bag.count(item::RED_DOT) == 1;
+    c.line(no && off, "fit: what does not go on says so and makes nothing; fit none puts what was on into the bag");
+}
+
 // A way from the player along which the next `far` units are free and level (fight.rs's).
 pub fn clear_way(g: &mut Game, far: f64) -> Option<f32> {
     let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
@@ -390,13 +547,18 @@ fn shots(c: &mut Check) {
                 continue;
             }
         };
-        for &w in [weapon::PISTOL, weapon::RIFLE, weapon::SHOTGUN].iter() {
+        for &(w, part) in [(weapon::PISTOL, ""), (weapon::RIFLE, ""), (weapon::SHOTGUN, ""), (weapon::PISTOL, "red_dot"), (weapon::AK, "red_dot"), (weapon::AK, "scope"), (weapon::MOSIN, "scope")].iter() {
             if far > weapon::flight(w) {
                 continue; // its bullets do not get that far
             }
             let mut hit = [false; 2];
             for side in 0..2 {
                 arm(&mut g, w);
+                g.arms_on = part != "";
+                if part != "" {
+                    hold(&mut g, 2, 0, 0);
+                    command(&mut g, part);
+                }
                 g.boom.yaw = yaw;
                 g.boom.tilt = LEVEL_TILT;
                 hold(&mut g, 40, 0, 0);
@@ -415,7 +577,12 @@ fn shots(c: &mut Check) {
                 }
                 hold(&mut g, 40, 0, 0);
             }
-            c.line(up(&g) && hit[0] && !hit[1], &format!("{}: from the sights at {:.0} the shot hits what the middle is on, and nothing over its head", weapon::def(w).name, far));
+            let with = if part == "" { String::new() } else { format!(" with {}", part) };
+            c.line(up(&g) && hit[0] && !hit[1], &format!("{}{}: from the sights at {:.0} the shot hits what the middle is on, and nothing over its head", weapon::def(w).name, with, far));
+            if part != "" {
+                command(&mut g, "none");
+                g.arms_on = false;
+            }
         }
     }
 }
@@ -756,5 +923,6 @@ pub fn run(c: &mut Check) {
     views(c);
     way(c);
     drawn(c);
+    fitted_sights(c);
     walls(c);
 }

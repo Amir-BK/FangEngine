@@ -9,6 +9,8 @@ use fang::anim::{Pose, Skeleton};
 use fang::batch::{Batch, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
+use survival::fit::{self, SLOTS};
+use survival::item::{self, ItemId};
 use survival::weapon;
 
 use crate::rig::{self, Held, Key};
@@ -227,6 +229,7 @@ pub struct Holding {
     pub crouch: f32,  // 0..1 stealth crouch
     pub phase: f32,   // stride cycle 0..1
     pub time: f32,    // elapsed seconds for subtle breathing
+    pub on: [Option<ItemId>; SLOTS], // what is fitted to the gun
 }
 
 #[derive(Clone, Copy)]
@@ -450,6 +453,85 @@ fn fore_len(w: u8, upm: f32) -> f32 {
     d / upm
 }
 
+// ---- where the parts sit, in a gun's own space -------------------------------------------------------------------------------
+
+// A gun's sights' places: x of the sight along the gun, the top of the receiver it stands on, and how high the middle of a red dot's
+// window and the axis of a scope are over the barrel's space. survive_sights looks along the last two.
+#[derive(Clone, Copy)]
+pub struct SightPlace {
+    pub x: f32,
+    pub top: f32,
+    pub dot: f32,
+    pub scope: f32,
+}
+
+pub fn sight_place(w: u8) -> Option<SightPlace> {
+    let (x, top, dot, scope) = match w {
+        weapon::PISTOL => (-0.5, 2.2, 3.05, 3.05),
+        weapon::SHOTGUN => (0.8, 2.2, 3.2, 3.2),
+        weapon::SMG => (0.5, 2.3, 3.3, 3.3),
+        // (the Mosin's scope is high enough for its bolt's knob)
+        weapon::MOSIN => (1.5, 1.9, 3.0, 3.2),
+        weapon::GARAND => (2.2, 1.9, 2.95, 2.95),
+        weapon::AK => (1.5, 2.1, 3.25, 3.4),
+        weapon::CARBINE => (1.5, 1.9, 3.6, 3.3),
+        weapon::CROSSBOW => (-0.3, 1.65, 3.3, 3.05),
+        _ => return None,
+    };
+    Some(SightPlace { x: x, top: top, dot: dot, scope: scope })
+}
+
+// Where a foregrip hangs: along the gun, and the underside of the fore-end there.
+pub fn grip_place(w: u8) -> Option<(f32, f32)> {
+    Some(match w {
+        weapon::SMG => (7.2, 0.65),
+        weapon::AK => (8.2, 0.25),
+        weapon::CARBINE => (7.7, 0.45),
+        _ => return None,
+    })
+}
+
+// How far under the fore-end the left fist is round a foregrip.
+pub const GRIP_FIST: f32 = 1.35;
+
+// Where a bipod's legs are hinged: along the gun, and under the fore-end or the barrel there.
+pub fn bipod_place(w: u8) -> Option<(f32, f32)> {
+    Some(match w {
+        weapon::RIFLE => (12.6, 0.3),
+        weapon::MOSIN => (19.5, -0.1),
+        weapon::GARAND => (17.5, -0.2),
+        weapon::AK => (11.0, 0.7),
+        weapon::CARBINE => (11.0, 0.45),
+        _ => return None,
+    })
+}
+
+// How long a suppressor is past the barrel's end, and how thick it is.
+pub fn can(w: u8) -> (f32, f32) {
+    if w == weapon::PISTOL { (4.5, 0.55) } else { (6.0, 0.65) }
+}
+
+// Where the shot leaves a gun as it is fitted: the barrel's end, or the suppressor's.
+pub fn muzzle_fitted(w: u8, on: [Option<ItemId>; SLOTS]) -> (f32, f32) {
+    let (x, y) = muzzle(w);
+    if on[fit::MUZZLE].is_some() { (x + can(w).0, y) } else { (x, y) }
+}
+
+// How far up a lying figure's hands point a gun that wants to point `rise` up: not below level with a bipod or the extended magazine to rest
+// on, which would else be in the ground.
+pub fn lie_rise(rise: f32, on: [Option<ItemId>; SLOTS]) -> f32 {
+    if on[fit::RAIL] == Some(item::BIPOD) || on[fit::MAGAZINE].is_some() { rise.max(0.0) } else { rise }
+}
+
+// Where the left hand holds a long gun, from the right fist in the gun's own space: (along, up), in units of `upm`. `lift`: how far up it is
+// under a bare fore-end.
+fn left_hold(h: &Holding, lift: f32) -> (f32, f32) {
+    match grip_place(h.weapon) {
+        Some((x, y)) if h.on[fit::RAIL] == Some(item::FOREGRIP) => (x / h.upm, (y - GRIP_FIST) / h.upm),
+        _ => (fore_len(h.weapon, h.upm), lift),
+    }
+}
+
 // How hard a shot kicks the arms up.
 fn kick_of(w: u8) -> f32 {
     match w {
@@ -465,11 +547,13 @@ fn kick_of(w: u8) -> f32 {
 }
 
 // Both hands on a long gun: `grip` the right hand's, the left one `fore` along it.
-fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f32, twist: f32, lean: f32) -> Stance {
+fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f32, round: bool, twist: f32, lean: f32) -> Stance {
     let side = forward.cross(up).normalized();
     let left = grip + forward * fore + up * lift;
     let r_palm = -side;
-    let l_palm = (up * 0.85 + side * 0.45).normalized();
+    // (round a foregrip the palm faces across the gun, under a fore-end it faces up)
+    let l_palm = if round { (side + up * 0.2).normalized() } else { (up * 0.85 + side * 0.45).normalized() };
+    let l_hand = if round { forward * 0.7 + side * 0.55 + up * 0.15 } else { forward * 0.35 + side * 0.85 + up * 0.28 };
     let arms = Overlay {
         on: true,
         twist: twist,
@@ -483,7 +567,7 @@ fn two_hands(f: &Frame, grip: Vec3, forward: Vec3, up: Vec3, fore: f32, lift: f3
         chest: 0.0,
         head: 0.0,
         right: reach_palm(f, grip, forward, 0.72, r_palm),
-        left: reach_palm(f, left, (forward * 0.35 + side * 0.85 + up * 0.28).normalized(), -0.55, l_palm),
+        left: reach_palm(f, left, l_hand.normalized(), -0.55, l_palm),
     };
     Stance { arms: arms, follow: false, forward: forward, up: up }
 }
@@ -504,7 +588,9 @@ fn sway(h: Holding, scale: f32) -> (f32, f32, f32, f32) {
 fn gun_stance(h: Holding, flat: &Frame) -> Stance {
     let y = Vec3::new(0.0, 1.0, 0.0);
     let long = gun_hold(h.weapon).map_or(false, |g| g.0);
-    let fore = fore_len(h.weapon, h.upm);
+    let round = h.on[fit::RAIL] == Some(item::FOREGRIP) && grip_place(h.weapon).is_some();
+    // back on the gun at the end of a reload
+    let (fx, fy) = left_hold(&h, -0.4 / h.upm);
     if h.reload >= 0.0 {
         let t = h.reload.max(0.0).min(1.0);
         let forward = flat.at(-0.46, 0.34, 0.82).normalized();
@@ -512,10 +598,11 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
         let side = forward.cross(up).normalized();
         let grip = flat.at(0.14, -0.21 + 0.03 * h.crouch, 0.22);
         let left = if weapon::one_pull(h.weapon) {
-            let load = loading(h.weapon, t);
+            let load = loading(h.weapon, t, h.on[fit::SIGHT].is_some());
             grip + (forward * load.x + up * load.y + side * load.z) * (1.0 / h.upm)
         } else if let Some((well, low)) = magazine_of(h.weapon) {
             // the magazine: out, down and a full one in
+            let low = if h.on[fit::MAGAZINE].is_some() { low + LONG_MAGAZINE } else { low };
             grip + (forward * well - up * (low + SMG_DROP * magazine_out(h.reload))) * (1.0 / h.upm)
         } else if h.weapon == weapon::SHOTGUN {
             // shell-by-shell motion from hip pouch up into underside loading gate (3 shells) then back to pump fore-end
@@ -527,14 +614,14 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             } else {
                 let u = (t - 0.85) / 0.15;
                 let a = grip + forward * 0.09 - up * 0.02;
-                let b = grip + forward * fore - up * (0.4 / h.upm);
+                let b = grip + forward * fx + up * fy;
                 lerp_vec(a, b, u)
             }
         } else if long {
             // staged 4-phase magazine swap: magwell -> hip pouch -> insert fresh mag -> back to fore-end
             let mag = grip + forward * 0.11 - up * 0.05;
             let pouch = grip + forward * 0.03 - up * 0.21 - side * 0.08;
-            let fore_pt = grip + forward * fore - up * (0.4 / h.upm);
+            let fore_pt = grip + forward * fx + up * fy;
             let k: [f32; 4] = [0.0, 0.32, 0.68, 1.0];
             let v: [Vec3; 4] = [mag, pouch, mag, fore_pt];
             along(&k, &v, t)
@@ -575,7 +662,8 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             let forward = (f + u * (0.09 * kick)).normalized();
             // Buttstock tucked cleanly into the right shoulder pocket.
             let grip = r * (0.165 + sx) - u * (0.035 - sy) + f * (0.265 - 0.045 * kick);
-            let mut pose = two_hands(flat, grip, forward, across(u, forward), fore, -0.5 / h.upm, -0.44, 0.14);
+            let (ax, ay) = left_hold(&h, -0.5 / h.upm);
+            let mut pose = two_hands(flat, grip, forward, across(u, forward), ax, ay, round, -0.44, 0.14);
             let move_by = hand_motion(h, forward, pose.up);
             let side = forward.cross(pose.up).normalized();
             pose.arms.right = reach_palm(flat, grip + move_by, forward, 0.72, -side);
@@ -608,13 +696,13 @@ fn gun_stance(h: Holding, flat: &Frame) -> Stance {
             let forward = flat.at(-0.76 + syaw * 0.5, 0.28 + spitch, 0.59).normalized();
             let up = across(y, forward);
             let grip = flat.at(0.16 + sx, -0.22 + sy, 0.17);
-            return two_hands(flat, grip, forward, up, fore, -0.4 / h.upm, -0.18, 0.0);
+            return two_hands(flat, grip, forward, up, fx, fy, round, -0.18, 0.0);
         }
         // Two-handed low-ready patrol carry: right hand on grip/wrist, left hand cradling fore-end.
         let forward = flat.at(-0.62 + syaw, -0.16 + spitch, 0.76).normalized();
         let up = across(y, forward);
         let grip = flat.at(0.16 + sx, -0.21 + 0.04 * h.crouch + sy, 0.14 + 0.04 * h.crouch);
-        return two_hands(flat, grip, forward, up, fore, -0.4 / h.upm, -0.22, 0.0);
+        return two_hands(flat, grip, forward, up, fx, fy, round, -0.22, 0.0);
     }
     // Pistol un-aimed carry: purposeful right-hand low-ready, left arm relaxed with clip.
     let (sx, sy, syaw, spitch) = sway(h, 0.75);
@@ -773,19 +861,28 @@ fn rod(b: &mut Batch, s: Space, x0: f32, x1: f32, y: f32, z: f32, r0: f32, r1: f
 
 // The weapon `w` with the middle of the fist at `o` (renderer units), its x along `forward` and its y along `up`.
 pub fn build_weapon(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3) {
-    draw_action(b, w, o, forward, up, 10.0, -1.0, false);
+    draw_action(b, w, o, forward, up, 10.0, -1.0, false, [None; SLOTS], false);
 }
 
 // The same `size` times as large, for a picture of it.
 pub fn build_scaled(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, size: f32) {
-    draw_sized(b, w, o, forward, up, 10.0, -1.0, false, 0.01 * size);
+    draw_sized(b, w, o, forward, up, 10.0, -1.0, false, [None; SLOTS], false, 0.01 * size);
 }
 
-pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool) {
-    draw_sized(b, w, o, forward, up, shot, reload, empty, 0.01);
+pub fn draw_action(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool, on: [Option<ItemId>; SLOTS], lying: bool) {
+    draw_sized(b, w, o, forward, up, shot, reload, empty, on, lying, 0.01);
 }
 
-fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool, size: f32) {
+// Only what is fitted to the gun `w`, placed as draw_action places it (posecheck looks at it alone).
+pub fn build_parts(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, on: [Option<ItemId>; SLOTS], lying: bool, size: f32) {
+    let x = forward.normalized();
+    let y = across(up, x);
+    let s = Space { o: o, size: 0.01 * size, x: x, y: y, z: x.cross(y) };
+    b.mat = MAT_PLAIN;
+    parts(b, s, w, -1.0, on, lying);
+}
+
+fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32, reload: f32, empty: bool, on: [Option<ItemId>; SLOTS], lying: bool, size: f32) {
     let x = forward.normalized();
     let y = across(up, x);
     let s = Space { o: o, size: size, x: x, y: y, z: x.cross(y) };
@@ -798,7 +895,8 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
     let tape = Color::rgb(58, 46, 40);
     b.mat = MAT_PLAIN;
     if weapon::classic(w) {
-        classic(b, s, w, shot, reload, empty);
+        classic(b, s, w, shot, reload, empty, on);
+        parts(b, s, w, reload, on, lying);
         return;
     }
     match w {
@@ -832,7 +930,9 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             slab(b, s, 5.6, 9.6, 0.65, 1.95, 0.55, black);
             rod(b, s, 9.6, 12.6, 1.35, 0.0, 0.34, 0.34, steel);
             slab(b, s, 9.0, 9.4, 1.95, 2.75, 0.14, black);
-            slab(b, s, -2.0, -1.6, 2.3, 2.75, 0.3, black);
+            if on[fit::SIGHT].is_none() {
+                slab(b, s, -2.0, -1.6, 2.3, 2.75, 0.3, black);
+            }
             let drop = if reload >= 0.0 { magazine_out(reload) } else { 0.0 };
             if drop < 0.97 {
                 let y = -SMG_DROP * drop;
@@ -890,8 +990,9 @@ fn draw_sized(b: &mut Batch, w: u8, o: Vec3, forward: Vec3, up: Vec3, shot: f32,
             slab(b, s, 8.4, 10.6, -2.2, -0.9, 0.35, steel);
             slab(b, s, 8.0, 11.0, -3.4, -2.2, 0.16, blade);
         }
-        _ => newer(b, s, w, shot, reload, empty),
+        _ => newer(b, s, w, shot, reload, empty, on),
     }
+    parts(b, s, w, reload, on, lying);
 }
 
 // Everything added since triangle `from` gets one normal, whatever way it faces (a flame has no shaded side). It points back along
@@ -990,11 +1091,17 @@ pub fn hand_motion(h: Holding, f: Vec3, u: Vec3) -> Vec3 {
     let v = if h.weapon == weapon::MOSIN {
         let t = h.shot / weapon::def(h.weapon).cooldown as f32;
         let take = ramp(t, 0.04, 0.14) - ramp(t, 0.91, 1.0);
-        (f * (1.7 - 3.6 * back) + u * (1.3 + 2.1 * sin(open * 1.28)) + f.cross(u) * (2.1 * cos(open * 1.28))) * take
+        let lift = open * bolt_lift(h.on);
+        (f * (1.7 - 3.6 * back) + u * (1.3 + 2.1 * sin(lift)) + f.cross(u) * (2.1 * cos(lift))) * take
     } else {
         f * (2.8 * (1.0 - cos(open * 1.05))) - u * (2.8 * sin(open * 1.05))
     };
     v * (1.0 / h.upm)
+}
+
+// How far up the Mosin's bolt handle is turned, radians: under a scope less, so that knob and hand stay beside the tube.
+fn bolt_lift(on: [Option<ItemId>; SLOTS]) -> f32 {
+    if on[fit::SIGHT] == Some(item::SCOPE) { 0.6 } else { 1.28 }
 }
 
 // Where along a gun with a magazine its well is, and how far down the hand takes hold of it, in the gun's units.
@@ -1008,7 +1115,7 @@ fn magazine_of(w: u8) -> Option<(f32, f32)> {
 }
 
 // Where the left hand is while a gun is loaded round by round, in the gun's units from the right fist.
-fn loading(w: u8, t: f32) -> Vec3 {
+fn loading(w: u8, t: f32, sighted: bool) -> Vec3 {
     if w == weapon::REVOLVER {
         // six rounds from a pouch into the cylinder, which stands out to the left
         let feed = 0.5 + 0.5 * cos(t * TWO_PI * 6.0);
@@ -1038,9 +1145,12 @@ fn loading(w: u8, t: f32) -> Vec3 {
         return Vec3::new(3.6 - feed, -0.3 - 3.2 * feed, 1.0);
     }
     let height = ramp(t, 0.18, 0.34) - ramp(t, 0.4, 0.66);
-    Vec3::new(4.9, 1.7 + 4.3 * height, -3.4 * (1.0 - ramp(t, 0.12, 0.36) + ramp(t, 0.67, 0.9)))
+    // (beside a scope the Mosin's clip goes in a little from the left)
+    let beside = if sighted && w == weapon::MOSIN { -1.3 } else { 0.0 };
+    Vec3::new(4.9, 1.7 + 4.3 * height, beside - 3.4 * (1.0 - ramp(t, 0.12, 0.36) + ramp(t, 0.67, 0.9)))
 }
 
+const LONG_MAGAZINE: f32 = 0.8; // how much farther down the hand takes the extended one
 const AK_WELL: f32 = 3.4;
 const CARBINE_WELL: f32 = 3.3;
 const BOW_SLACK: f32 = 9.9; // where along the crossbow the string lies loose,
@@ -1065,8 +1175,120 @@ fn bar(b: &mut Batch, s: Space, p: [f32; 3], q: [f32; 3], r: f32, c: Color) {
     quad(b, [at(q + ends[0]), at(q + ends[1]), at(q + ends[2]), at(q + ends[3])], c);
 }
 
+// ---- what is fitted (docs/design/arms.md, "What is fitted") ------------------------------------------------------------------
+
+// A hollow ring about a line along x at height y, from x0 to x1: a window one looks through.
+fn hoop(b: &mut Batch, s: Space, x0: f32, x1: f32, y: f32, inner: f32, outer: f32, c: Color) {
+    let n = 12;
+    for k in 0..n {
+        let a = TWO_PI * (k as f32) / (n as f32);
+        let e = TWO_PI * ((k + 1) as f32) / (n as f32);
+        let at = |x: f32, t: f32, r: f32| s.at(x, y + cos(t) * r, sin(t) * r);
+        quad(b, [at(x0, a, outer), at(x0, e, outer), at(x1, e, outer), at(x1, a, outer)], c);
+        quad(b, [at(x0, a, inner), at(x1, a, inner), at(x1, e, inner), at(x0, e, inner)], c);
+        quad(b, [at(x1, a, inner), at(x1, a, outer), at(x1, e, outer), at(x1, e, inner)], c);
+        quad(b, [at(x0, a, inner), at(x0, e, inner), at(x0, e, outer), at(x0, a, outer)], c);
+    }
+}
+
+const DOT_WINDOW: (f32, f32) = (0.7, 0.86); // a red dot's window: inside and outside, on long guns,
+const SMALL_WINDOW: (f32, f32) = (0.58, 0.72); // and on the pistol
+
+// The window of the red dot on gun `w`: inside and outside.
+pub fn dot_window(w: u8) -> (f32, f32) {
+    if w == weapon::PISTOL { SMALL_WINDOW } else { DOT_WINDOW }
+}
+
+fn parts(b: &mut Batch, s: Space, w: u8, reload: f32, on: [Option<ItemId>; SLOTS], lying: bool) {
+    let black = Color::rgb(34, 35, 40);
+    let dark = Color::rgb(52, 55, 62);
+    let steel = Color::rgb(86, 90, 98);
+    if let Some(part) = on[fit::MUZZLE] {
+        let (end, y) = muzzle(w);
+        let (long, r) = can(w);
+        if part == item::SUPPRESSOR {
+            rod(b, s, end - 0.3, end + 0.3, y, 0.0, r * 0.75, r * 0.75, steel);
+            rod(b, s, end + 0.3, end + long, y, 0.0, r, r, black);
+            rod(b, s, end + long - 0.35, end + long - 0.05, y, 0.0, r * 1.06, r * 1.06, dark);
+        } else {
+            // a tin over the barrel, wider at the back than in front and not quite in line, taped on
+            let tin = Color::rgb(128, 134, 112);
+            let tape = Color::rgb(92, 72, 48);
+            rod(b, s, end - 0.2, end + long * 0.55, y + 0.06, 0.05, r * 1.15, r, tin);
+            rod(b, s, end + long * 0.55, end + long, y, 0.0, r * 0.82, r * 0.9, tin);
+            rod(b, s, end - 0.7, end + 0.5, y, 0.0, r * 1.2, r * 1.2, tape);
+            rod(b, s, end + long * 0.5, end + long * 0.66, y + 0.03, 0.02, r * 1.12, r * 1.12, tape);
+        }
+    }
+    if let (Some(part), Some(p)) = (on[fit::SIGHT], sight_place(w)) {
+        if w == weapon::CARBINE {
+            slab(b, s, -1.9, 3.8, p.top, p.top + 0.12, 0.34, black); // the flat top
+        }
+        if part == item::RED_DOT {
+            let (inner, outer) = dot_window(w);
+            slab(b, s, p.x - 0.75, p.x + 0.55, p.top, p.top + 0.14, 0.42, dark);
+            slab(b, s, p.x - 0.3, p.x + 0.35, p.top + 0.14, p.dot - outer + 0.06, 0.34, black);
+            hoop(b, s, p.x - 0.25, p.x + 0.25, p.dot, inner, outer, black);
+        } else {
+            // the tube, its bell and its eyepiece, two rings on their feet and the turret
+            let y = p.scope;
+            // (no farther back than the head allows)
+            let (x0, x1) = if w == weapon::CROSSBOW { (p.x - 0.4, p.x + 4.8) } else { (p.x - 1.9, p.x + 4.4) };
+            rod(b, s, x0, x1, y, 0.0, 0.46, 0.46, black);
+            rod(b, s, x0 - 0.6, x0 + 0.4, y, 0.0, 0.58, 0.54, black);
+            rod(b, s, x1 - 0.4, x1 + 1.2, y, 0.0, 0.48, 0.72, black);
+            for at in [x0 + 1.4, x1 - 1.6] {
+                slab(b, s, at - 0.3, at + 0.3, p.top, y - 0.4, 0.2, dark);
+                rod(b, s, at - 0.3, at + 0.3, y, 0.0, 0.58, 0.58, dark);
+            }
+            let mid = (x0 + x1) * 0.5;
+            slab(b, s, mid - 0.34, mid + 0.34, y + 0.4, y + 0.82, 0.3, dark);
+        }
+    }
+    if let Some(part) = on[fit::RAIL] {
+        if part == item::FOREGRIP {
+            if let Some((x, y)) = grip_place(w) {
+                slab(b, s, x - 0.8, x + 0.8, y - 0.3, y, 0.5, dark);
+                block(b, s, x - 0.5, x + 0.5, y - 2.5, y - 0.3, y - 2.5, y - 0.3, 0.42, 0.0, black);
+                slab(b, s, x - 0.62, x + 0.62, y - 2.75, y - 2.5, 0.52, dark);
+            }
+        } else if let Some((x, y)) = bipod_place(w) {
+            slab(b, s, x - 0.6, x + 0.5, y - 0.35, y + 0.1, 0.55, dark);
+            for side in [-1.0f32, 1.0] {
+                // folded forward along the barrel, or down to the ground, a little ahead and spread
+                let (tip, foot) = if lying { ([x + 1.2, y - 5.6, 2.3 * side], 0.34) } else { ([x + 5.8, y - 0.35, 0.55 * side], 0.0) };
+                bar(b, s, [x, y - 0.2, 0.45 * side], tip, 0.17, black);
+                if foot > 0.0 {
+                    slab(b, Space { size: s.size, o: s.at(tip[0], tip[1], tip[2]), x: s.x, y: s.y, z: s.z }, -foot, foot, -0.18, 0.12, foot, steel);
+                } else {
+                    slab(b, s, tip[0] - 0.2, tip[0] + 0.35, tip[1] - 0.25, tip[1] + 0.25, 0.75, black);
+                }
+            }
+        }
+    }
+    if on[fit::MAGAZINE].is_some() {
+        // the rest of a longer magazine under the short one, gone with it in a reload
+        let drop = if reload >= 0.0 { magazine_out(reload) } else { 0.0 };
+        if drop < 0.97 {
+            let y = -SMG_DROP * drop;
+            match w {
+                weapon::PISTOL => {
+                    block(b, s, -1.45, -0.05, -3.2, -1.7, -3.2, -1.7, 0.4, -0.45, steel);
+                    slab(b, s, -2.05, -0.35, -3.45, -3.2, 0.5, black);
+                }
+                weapon::SMG => block(b, s, SMG_WELL - 0.2, SMG_WELL + 1.2, y - 7.6, y - 5.2, y - 7.6, y - 5.2, 0.36, 0.25, steel),
+                weapon::AK => {
+                    block(b, s, 4.95, 7.15, y - 6.2, y - 4.4, y - 6.2, y - 4.4, 0.4, 1.7, dark);
+                }
+                weapon::CARBINE => block(b, s, 2.85, 4.85, y - 6.1, y - 3.9, y - 6.1, y - 3.9, 0.38, 0.4, steel),
+                _ => {}
+            }
+        }
+    }
+}
+
 // The weapons of docs/design/arms.md.
-fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
+fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, on: [Option<ItemId>; SLOTS]) {
     let steel = Color::rgb(74, 78, 86);
     let black = Color::rgb(40, 40, 44);
     let dark = Color::rgb(56, 58, 62);
@@ -1108,7 +1330,9 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
             slab(b, s, 17.1, 17.9, 0.8, 2.0, 0.3, black);
             slab(b, s, 17.35, 17.65, 2.0, 2.8, 0.12, black);
             rod(b, s, 18.5, 19.5, 1.2, 0.0, 0.45, 0.45, steel);
-            slab(b, s, 4.2, 5.2, 2.1, 2.45, 0.34, black);
+            if on[fit::SIGHT].is_none() {
+                slab(b, s, 4.2, 5.2, 2.1, 2.45, 0.34, black);
+            }
             slab(b, s, 3.0 - 1.8 * back, 3.6 - 1.8 * back, 1.35, 1.65, 1.1, blade);
         }
         weapon::CARBINE => {
@@ -1126,13 +1350,18 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
             }
             // the round handguard with the grip under it
             rod(b, s, 4.6, 11.4, 1.2, 0.0, 0.82, 0.7, black);
-            block(b, s, 7.1, 8.2, -2.7, 0.55, -2.7, 0.55, 0.4, -0.15, dark);
+            if on[fit::RAIL] != Some(item::FOREGRIP) {
+                block(b, s, 7.1, 8.2, -2.7, 0.55, -2.7, 0.55, 0.4, -0.15, dark);
+            }
             rod(b, s, 11.4, 18.6, 1.2, 0.0, 0.26, 0.26, steel);
             rod(b, s, 18.4, 20.0, 1.2, 0.0, 0.42, 0.42, black);
             // the carrying handle and the tower of the front sight
-            slab(b, s, -1.7, -1.0, 1.9, 3.0, 0.28, black);
-            slab(b, s, 2.9, 3.6, 1.9, 3.0, 0.28, black);
-            slab(b, s, -1.9, 3.8, 3.0, 3.35, 0.32, black);
+            // (a sight takes the handle's place)
+            if on[fit::SIGHT].is_none() {
+                slab(b, s, -1.7, -1.0, 1.9, 3.0, 0.28, black);
+                slab(b, s, 2.9, 3.6, 1.9, 3.0, 0.28, black);
+                slab(b, s, -1.9, 3.8, 3.0, 3.35, 0.32, black);
+            }
             block(b, s, 11.5, 12.9, 1.3, 1.7, 1.3, 3.2, 0.16, 0.0, black);
             slab(b, s, -2.8 - 1.2 * back, -2.0 - 1.2 * back, 1.85, 2.15, 0.45, steel);
         }
@@ -1191,7 +1420,9 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
             slab(b, s, -1.0, 12.4, 1.45, 1.65, 0.24, steel);
             slab(b, s, 0.3, 2.2, -0.3, -0.1, 0.16, black);
             slab(b, s, 1.0, 1.25, -0.1, 0.5, 0.1, black);
-            slab(b, s, 2.6, 3.2, 1.65, 2.0, 0.4, black);
+            if on[fit::SIGHT].is_none() {
+                slab(b, s, 2.6, 3.2, 1.65, 2.0, 0.4, black);
+            }
             slab(b, s, 10.8, 12.2, 0.7, 1.9, 0.75, black);
             // the stirrup at the front
             for side in [-1.0f32, 1.0] {
@@ -1264,7 +1495,7 @@ fn newer(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
     }
 }
 
-fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) {
+fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool, on: [Option<ItemId>; SLOTS]) {
     let mosin = w == weapon::MOSIN;
     let lever = w == weapon::WINCHESTER;
     let wood = if mosin { Color::rgb(154, 77, 41) } else if lever { Color::rgb(178, 102, 46) } else { Color::rgb(111, 63, 38) };
@@ -1319,7 +1550,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
         slab(b, s, 2.65, 2.96, -1.52, -0.5, 0.24, iron);
         block(b, s, 2.7, 6.1, if mosin { -2.05 } else { -1.12 }, -0.55, -0.89, -0.55, 0.53, 0.0, iron);
         if mosin {
-            let a = 1.28 * open;
+            let a = bolt_lift(on) * open;
             let bolt = Space { size: s.size, o: s.at(x, 1.4, 0.0), x: s.z * cos(a) + s.y * sin(a), y: s.y * cos(a) - s.z * sin(a), z: s.x * -1.0 };
             rod(b, bolt, 0.3, 2.1, 0.0, 0.0, 0.22, 0.17, silver);
             rod(b, bolt, 1.84, 2.52, 0.0, 0.0, 0.46, 0.38, blue);
@@ -1336,7 +1567,7 @@ fn classic(b: &mut Batch, s: Space, w: u8, shot: f32, reload: f32, empty: bool) 
         }
     }
     if (lever && reload >= 0.0) || (reload > 0.18 && reload < 0.73) {
-        let p = loading(w, reload);
+        let p = loading(w, reload, on[fit::SIGHT].is_some());
         let clip = Space { size: s.size, o: s.at(p.x, p.y, p.z), x: s.x, y: s.y, z: s.z };
         if !lever {
             slab(b, clip, -1.05, -0.75, -0.75, 1.11, 0.58, blue);

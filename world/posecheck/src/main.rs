@@ -7,6 +7,7 @@
 //   posecheck sheet looks           the states of dress, rich figure and clay: columns a T-shirt; no top and no trousers; a vest over
 //                                   nothing, a T-shirt, a hoodie, a jacket, a jacket with a hiking pack; a vest over a jacket, running.
 //                                   Rows: front, back, a run from the side and behind (rich), with a pack; front and back (clay)
+//   FANG_PARTS=WORD,WORD            what is fitted to the gun of a sheet (suppressor, red_dot, scope, foregrip, bipod, big_magazine ...)
 //   FANG_KEYS=FILE                  a blow's keys from a file in place of strikes.rs's (18 numbers a line, as there; # a comment); the last one is held ready
 
 use fang::batch::Batch;
@@ -15,6 +16,8 @@ use fang::host::Host;
 use fang::math::{Mat4, Quat, Vec3, PI};
 use fang::render::Renderer;
 use fang::skin::SoftMesh;
+use survival::fit::{self, SLOTS};
+use survival::item::{self, ItemId};
 use survival::weapon;
 use worldlib::character::Character;
 use worldlib::lying;
@@ -57,6 +60,7 @@ struct Figure {
     swung: f32,
     swings: u32,
     keys: Vec<[f32; rig::NUMBERS]>,
+    on: [Option<ItemId>; SLOTS], // what is fitted to the gun
 }
 
 // The weapon as it is drawn: the middle of the right fist, its x and its y, model space.
@@ -82,7 +86,7 @@ impl Figure {
         let mut ch = Character::new();
         ch.motion.survival = true;
         ch.place(0.0, 0.0, PI);
-        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, keys: keys }
+        Figure { ch: ch, blend: StanceBlend::new(), time: 0.0, swung: 10.0, swings: 0, keys: keys, on: [None; SLOTS] }
     }
 
     // One step as the game has it (survive_fight.rs, pose_hands).
@@ -115,6 +119,7 @@ impl Figure {
             crouch: self.ch.crouch,
             phase: self.ch.stride().unwrap_or(0.0),
             time: self.time,
+            on: self.on,
         };
         let (h, mut stance) = survive_held::arms_now(&mut self.blend, h, d.aside, d.rise, DT, false);
         if !self.keys.is_empty() {
@@ -123,7 +128,7 @@ impl Figure {
         }
         self.ch.motion.arms_at(w, self.swung, self.swings, 10.0);
         self.ch.arms = stance.arms;
-        self.ch.lie.grip = lying::LieGrip { kind: lying::kind(w), aside: d.aside, rise: d.rise, reload: h.reload, shot: 10.0, dead: false };
+        self.ch.lie.grip = lying::LieGrip { kind: lying::kind(w), aside: d.aside, rise: survive_held::lie_rise(d.rise, self.on), reload: h.reload, shot: 10.0, dead: false };
         let (x, y) = (self.ch.x, self.ch.y);
         let m = self.ch.pose(x, y);
         let (mut hx, mut hy) = match self.ch.held {
@@ -586,11 +591,200 @@ fn check(only: &str, keys: &Vec<[f32; rig::NUMBERS]>) -> u32 {
     bad
 }
 
+// ---- fitted parts (survive_held.rs, `parts`) -------------------------------------------------------------------------------
+
+const PARTS: usize = 4;
+const PART_WHAT: [&str; PARTS] = [
+    "a part is in the head or the trunk, cm",
+    "a part is under the ground, cm",
+    "the left hand is off the foregrip, cm",
+    "the muzzle is off the suppressor's end, mm",
+];
+const PART_LIMIT: [f32; PARTS] = [3.0, 3.0, 4.0, 2.0];
+
+// What is tried on a gun: each part it takes alone, and two ways of having all its places filled.
+fn variants(w: u8) -> Vec<(String, [Option<ItemId>; SLOTS])> {
+    let mut out = Vec::new();
+    let all = [item::SUPPRESSOR, item::MUFFLER, item::RED_DOT, item::SCOPE, item::FOREGRIP, item::BIPOD, item::BIG_MAGAZINE];
+    let mut full = [[None; SLOTS]; 2];
+    for &p in all.iter() {
+        if let (true, Some(slot)) = (fit::fits(w, p), fit::slot_of(p)) {
+            let mut on = [None; SLOTS];
+            on[slot] = Some(p);
+            out.push((item::WORDS[p as usize].to_string(), on));
+            // the first of a place goes into the first filling, the last into the second
+            if full[0][slot].is_none() {
+                full[0][slot] = Some(p);
+            }
+            full[1][slot] = Some(p);
+        }
+    }
+    out.push(("all".to_string(), full[0]));
+    if full[1] != full[0] {
+        out.push(("all, the others".to_string(), full[1]));
+    }
+    out
+}
+
+// The points of what is fitted, model metres: the corners of its triangles and the middles of their sides.
+fn part_points(f: &Figure, w: u8, h: &Held, lying: bool) -> Vec<Vec3> {
+    let mut b = Batch::new();
+    let y = h.y - h.x * h.y.dot(h.x);
+    survive_held::build_parts(&mut b, w, h.grip, h.x, y.normalized(), f.on, lying, 100.0 / f.ch.units_per_metre());
+    let mut out = Vec::new();
+    for t in 0..b.triangle_count() {
+        let p = [b.positions[b.indices[3 * t] as usize], b.positions[b.indices[3 * t + 1] as usize], b.positions[b.indices[3 * t + 2] as usize]];
+        for i in 0..3 {
+            out.push(p[i]);
+            out.push(p[i].lerp(p[(i + 1) % 3], 0.5));
+        }
+    }
+    out
+}
+
+fn part_faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; PARTS] {
+    let ch = &f.ch;
+    let flat = d.lie && ch.prone >= 1.0;
+    let mut out = [0.0f32; PARTS];
+    let points = part_points(f, w, h, flat);
+    let skull = between(ch, NECK).0.lerp(between(ch, HEAD).0 + between(ch, HEAD).1 * 0.13, 0.75);
+    let (end, _) = survive_held::muzzle_fitted(w, f.on);
+    let mut farthest = 0.0f32;
+    for p in points.iter() {
+        if !d.lie {
+            out[0] = out[0].max(in_trunk(ch, *p, 1.0) * 100.0).max((0.12 - (*p - skull).length()) * 100.0);
+        }
+        out[1] = out[1].max(-p.y * 100.0);
+        farthest = farthest.max((*p - h.grip).dot(h.x));
+    }
+    if f.on[fit::MUZZLE].is_some() {
+        out[3] = (farthest * ch.units_per_metre() - end).abs() * 30.0;
+    }
+    if let Some((x, y)) = survive_held::grip_place(w) {
+        if f.on[fit::RAIL] == Some(item::FOREGRIP) && !d.lie && d.reload < 0.0 {
+            let upm = ch.units_per_metre();
+            let up = (h.y - h.x * h.y.dot(h.x)).normalized();
+            let at = h.grip + h.x * (x / upm) + up * ((y - survive_held::GRIP_FIST) / upm);
+            out[2] = (fist(ch, LEFT[2]) - at).length() * 100.0;
+        }
+    }
+    out
+}
+
+// Every gun with every part it takes, one at a time and all together: held, aimed, fired from, loaded and lying, the arms keep their limits and
+// the parts stay out of the body and the ground. (A shot does not move the figure's arms here: its kick is survivalcheck's.)
+fn fitted_check(only: &str) -> u32 {
+    println!("      fitted: a part in the body cm, under the ground cm, left hand off the grip cm, muzzle off the can mm; then the arms as above");
+    let own = {
+        let mut f = Figure::new(Vec::new());
+        f.step(weapon::FISTS, &STANDING);
+        f.ch.bones()[0].inverse_rigid().transform_dir(Vec3::new(0.0, 0.0, 1.0))
+    };
+    let mut bad = 0;
+    for w in 1..weapon::COUNT as u8 {
+        if !fit::takes_parts(w) || (only != "" && only != NAMES[w as usize]) {
+            continue;
+        }
+        for (name, on) in variants(w) {
+            let mut worst = [0.0f32; PARTS];
+            let mut where_at: [String; PARTS] = Default::default();
+            let mut arms = Worst::new();
+            let mut low = [0.0f32; LOW];
+            // held at every pace, then aimed up and down and to the sides, then loaded; then down on the ground
+            for part in ["held", "aimed", "loaded", "lying"] {
+                let runs = match part { "held" => 4, "aimed" => 3, _ => 1 };
+                for run in 0..runs {
+                    let mut f = Figure::new(Vec::new());
+                    f.on = on;
+                    let mut d = STANDING;
+                    if part == "held" {
+                        d.pace = run;
+                    }
+                    d.raised = part == "aimed" || part == "lying";
+                    if part == "aimed" {
+                        d.aside = (run as f32 - 1.0) * 0.6;
+                    }
+                    for _i in 0..60 {
+                        f.step(w, &d);
+                    }
+                    arms.was = None;
+                    let steps = if part == "lying" { 420 } else { 160 };
+                    for i in 0..steps {
+                        let turn = i as f32 / steps as f32 * 2.0 * PI;
+                        match part {
+                            "held" => d.aside = wrapped(turn),
+                            "aimed" => d.rise = 0.7 * fang::math::sin(turn),
+                            "loaded" => d.reload = i as f32 / steps as f32,
+                            _ => {
+                                // down, still, loading, aiming about, crawling
+                                d.lie = true;
+                                d.reload = if i >= 90 && i < 180 { (i - 90) as f32 / 90.0 } else { -1.0 };
+                                let aim = i >= 180 && i < 300;
+                                d.rise = if aim { 0.7 * fang::math::sin((i - 180) as f32 / 60.0 * PI) } else { 0.0 };
+                                d.aside = if aim { 0.8 * fang::math::sin((i - 180) as f32 / 40.0 * PI) } else { 0.0 };
+                                d.pace = if i >= 300 { 1 } else { 0 };
+                            }
+                        }
+                        let (_, h) = f.step(w, &d);
+                        let v = part_faults(&f, w, &d, &h);
+                        for k in 0..PARTS {
+                            if v[k] > worst[k] {
+                                worst[k] = v[k];
+                                where_at[k] = format!("{}, run {}, step {}", part, run, i);
+                            }
+                        }
+                        if part == "lying" {
+                            let v = low_faults(&f, w, &d, &h, own);
+                            for k in 0..LOW {
+                                low[k] = low[k].max(v[k]);
+                            }
+                        } else {
+                            arms.take(&f, w, &d, h, &|| format!("{}, run {}, step {}", part, run, i));
+                        }
+                    }
+                }
+            }
+            let title = format!("{} with {}", NAMES[w as usize], name);
+            let before = bad;
+            bad += arms.line(&title, false);
+            for k in 0..PARTS {
+                if worst[k] > PART_LIMIT[k] {
+                    bad += 1;
+                    println!("FAIL  {}: {}: {} (at most {}) {}", title, PART_WHAT[k], worst[k].round() as i32, PART_LIMIT[k] as i32, where_at[k]);
+                }
+            }
+            for k in 0..LOW {
+                if low[k] > LOW_LIMIT[k] {
+                    bad += 1;
+                    println!("FAIL  {} lying: {}: {} (at most {})", title, LOW_WHAT[k], low[k].round() as i32, LOW_LIMIT[k] as i32);
+                }
+            }
+            let n: Vec<String> = worst.iter().map(|v| format!("{}", v.round() as i32)).collect();
+            println!("{}  {}, its parts: {}", if bad == before { "PASS" } else { "    " }, title, n.join(" "));
+        }
+    }
+    bad
+}
+
 fn wrapped(a: f32) -> f32 {
     worldlib::character::wrap_angle(a)
 }
 
 // ---- the pictures -----------------------------------------------------------------------------------------------------------
+
+// What FANG_PARTS names, for a sheet.
+fn read_parts() -> [Option<ItemId>; SLOTS] {
+    let mut on = [None; SLOTS];
+    if let Ok(list) = std::env::var("FANG_PARTS") {
+        for word in list.split(',') {
+            match item::find(word).and_then(|p| fit::slot_of(p).map(|s| (s, p))) {
+                Some((slot, p)) => on[slot] = Some(p),
+                None => eprintln!("no part called {}", word),
+            }
+        }
+    }
+    on
+}
 
 fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
     let columns = 8;
@@ -618,6 +812,7 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
         r.begin_frame(Color::rgb(186, 200, 214));
         for c in 0..columns {
             let mut f = Figure::new(keys.clone());
+            f.on = read_parts();
             let mut d = STANDING;
             d.met = what == "met";
             let mut last = None;
@@ -672,6 +867,7 @@ fn sheet(w: u8, what: &str, keys: Vec<[f32; rig::NUMBERS]>) {
                     let grip = m.transform_point(h.grip * k);
                     let mut o = Batch::new();
                     survive_held::build_scaled(&mut o, w, grip, m.transform_dir(h.x).normalized(), m.transform_dir(h.y).normalized(), scale);
+                    survive_held::build_parts(&mut o, w, grip, m.transform_dir(h.x).normalized(), m.transform_dir(h.y).normalized(), f.on, false, scale);
                     o.finish();
                     r.draw_batch(&o, Vec3::ZERO);
                 }
@@ -707,6 +903,7 @@ fn lying_sheet(w: u8, what: &str) {
         r.begin_frame(Color::rgb(186, 200, 214));
         for c in 0..COLUMNS {
             let mut f = Figure::new(Vec::new());
+            f.on = read_parts();
             let mut d = STANDING;
             d.raised = true;
             let mut last = None;
@@ -766,6 +963,7 @@ fn lying_sheet(w: u8, what: &str) {
                     let grip = m.transform_point(h.grip * k);
                     let mut o = Batch::new();
                     survive_held::build_scaled(&mut o, w, grip, m.transform_dir(h.x).normalized(), m.transform_dir(h.y).normalized(), scale);
+                    survive_held::build_parts(&mut o, w, grip, m.transform_dir(h.x).normalized(), m.transform_dir(h.y).normalized(), f.on, d.lie && f.ch.prone >= 1.0, scale);
                     o.finish();
                     r.draw_batch(&o, Vec3::ZERO);
                 }
@@ -918,7 +1116,7 @@ fn main() {
         std::process::exit(2);
     }
     let only = if args.len() > 1 { &args[1] } else { "" };
-    let bad = check(only, &read_keys()) + low_check(only);
+    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only);
     if bad > 0 {
         println!("{} FAILED", bad);
         std::process::exit(1);

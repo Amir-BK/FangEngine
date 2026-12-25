@@ -371,16 +371,19 @@ fn shot(g: &mut Game) -> (f64, f64) {
     out
 }
 
-// The triangles of the gun in the hands, and of its flash, in the step a shot leaves it.
+// The triangles of the flash: what is more in the step a shot leaves the gun in the hands than just before (the gun and its parts).
 fn drawn_at_shot(g: &mut Game) -> usize {
     idle(g, 260);
+    survival_mut(g).fight.marks.clear();
+    let mut bare = Batch::new();
+    survival(g).fight_props(g.ox, g.oy, &mut bare);
     frame(g, &input(0, BUTTON_LEFT));
     let s = survival_mut(g);
     s.fight.marks.clear();
     let mut out = Batch::new();
     survival(g).fight_props(g.ox, g.oy, &mut out);
     frame(g, &input(0, 0));
-    out.triangle_count()
+    out.triangle_count().saturating_sub(bare.triangle_count())
 }
 
 // Frames a reload takes, from R to the rounds being in.
@@ -407,7 +410,7 @@ fn effects(c: &mut Check) {
     let fitted = on_gun(&g, w, fit::MUZZLE) == Some(item::SUPPRESSOR) && has(&g, item::SUPPRESSOR) == 0 && seen(&g, EventKind::PartOn) == 1;
     let quiet = shot(&mut g);
     let dark = drawn_at_shot(&mut g);
-    c.line(dark > 0 && flashing > dark, "fit: the bare pistol's shot draws a flash, through the suppressor none");
+    c.line(dark == 0 && flashing > 0, "fit: the bare pistol's shot draws a flash, through the suppressor none");
     let at = cell_of(&g, item::MUFFLER);
     act(&mut g, Action::Use(at));
     let swapped = on_gun(&g, w, fit::MUZZLE) == Some(item::MUFFLER) && has(&g, item::SUPPRESSOR) == 1 && has(&g, item::MUFFLER) == 0;

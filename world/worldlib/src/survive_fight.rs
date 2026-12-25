@@ -16,6 +16,7 @@ use survival::foe;
 use survival::item;
 use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
+use survival::item::ItemId;
 use survival::weapon;
 
 use crate::lying;
@@ -59,12 +60,13 @@ pub struct InHand {
     pub at: [f64; 3],
     pub forward: Vec3,
     pub up: Vec3,
+    pub on: [Option<ItemId>; fit::SLOTS], // what is fitted to it
 }
 
 impl InHand {
     // The muzzle of a gun, in game units.
     pub fn muzzle(&self) -> [f64; 3] {
-        let (x, y) = survive_held::muzzle(self.weapon);
+        let (x, y) = survive_held::muzzle_fitted(self.weapon, self.on);
         let f = self.forward.normalized();
         let u = (self.up - f * self.up.dot(f)).normalized();
         let d = f * x + u * y;
@@ -534,12 +536,13 @@ impl Survival {
             crouch: ch.crouch,
             phase: phase,
             time: self.seconds as f32,
+            on: self.fitted.on(w),
         };
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
         // and what of it a figure that lies holds (lying.rs)
-        ch.lie.grip = lying::LieGrip { kind: lying::kind(w), aside: aside, rise: rise + ch.lie.tip, reload: holding.reload, shot: holding.shot, dead: false };
+        ch.lie.grip = lying::LieGrip { kind: lying::kind(w), aside: aside, rise: survive_held::lie_rise(rise + ch.lie.tip, holding.on), reload: holding.reload, shot: holding.shot, dead: false };
         ch.invalidate_pose();
         self.fight.held = None;
         if def.gun && boom.sights >= survive_sights::SWAP {
@@ -572,7 +575,7 @@ impl Survival {
         // While the right hand cycles a rifle the left hand still holds the fore-end steady.
         let grip = grip - model.transform_dir(survive_held::hand_motion(holding, stance.forward, stance.up)) * (1.0 - lain);
         let place = [ch.x + (grip.x as f64) * 100.0, ch.y + (grip.z as f64) * 100.0, (grip.y as f64) * 100.0];
-        self.fight.held = Some(InHand { weapon: w, at: place, forward: forward, up: up });
+        self.fight.held = Some(InHand { weapon: w, at: place, forward: forward, up: up, on: holding.on });
     }
 
     // The trigger pull: the noise, then each pellet, all off the same hand by the same error (attack-rules.js shotAngles).
@@ -794,7 +797,7 @@ impl Survival {
                 // through the scope there is no gun, no hand and no flash
                 self.scope_props(ox, oy, out);
             } else {
-                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
+                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0, h.on, self.player.lying);
                 if self.sights.view {
                     self.sights_props(h, place(h.at), out);
                 }

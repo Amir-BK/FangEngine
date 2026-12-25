@@ -1122,7 +1122,7 @@ impl Survival {
 
     // ---- words ----------------------------------------------------------------------------------------------------------
 
-    // The console's words for survival (give, heal, night, band); None if `word` is none of them.
+    // The console's words for survival (give, fit, heal, night, band); None if `word` is none of them.
     pub fn command(&mut self, word: &str, arg: &str) -> Option<String> {
         if word == "give" {
             let mut parts = arg.split_whitespace();
@@ -1147,6 +1147,9 @@ impl Survival {
             said.push(' ');
             said.push_str(item::def(what).name);
             return Some(said);
+        }
+        if word == "fit" {
+            return Some(self.fit_command(arg));
         }
         if word == "craft" {
             return Some(self.craft_command(arg));
