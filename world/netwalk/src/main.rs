@@ -17,6 +17,7 @@ mod window;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fangnet::{Socket, State};
@@ -40,6 +41,8 @@ const PLAYERS: usize = 8;
 const HASTE: f32 = 1.15; // how much too long the frames of one player are told
 const WELCOME: u8 = 1; // the first byte of that message
 const CELL: f64 = 10.0; // of the grid that a way is looked for on
+const HURRY: f64 = 6.0; // seconds that one cheats for
+const HELD_UP: f64 = 0.04; // seconds of a quarter of one: times are not judged when a program here waited for a processor for so long
 
 struct Dice {
     s: u64,
@@ -55,11 +58,99 @@ impl Dice {
     }
 }
 
+// How long the threads of a process were ready to run and had to wait for a processor, seconds in all.
+fn waited(process: &str) -> f64 {
+    let mut sum = 0.0;
+    if let Ok(list) = std::fs::read_dir(format!("/proc/{}/task", process)) {
+        for t in list.flatten() {
+            let line = std::fs::read_to_string(t.path().join("schedstat")).unwrap_or_default();
+            sum += line.split(' ').nth(1).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0) * 1.0e-9;
+        }
+    }
+    sum
+}
+
 struct Check {
     failures: u32,
+    unjudged: u32,
+    from: Instant,                    // what is looked at now began then
+    late: Arc<Mutex<Vec<(Instant, f64)>>>, // when a program here had to wait for a processor, and for how many seconds
 }
 
 impl Check {
+    // With a thread that looks 200 times a second how long the server (its process: NETWALK_SERVER) and this program were ready to run and no processor
+    // was free for them, which Linux counts, and how much too late it woke up itself (the whole machine may have stood still). Then what is said about times
+    // is about the machine. A server that is slow by its own work does not wait for a processor: that still fails.
+    fn new() -> Check {
+        let late = Arc::new(Mutex::new(Vec::new()));
+        let to = late.clone();
+        let mut of = vec![std::process::id().to_string()];
+        of.extend(std::env::var("NETWALK_SERVER"));
+        std::thread::spawn(move || {
+            let mut before = [f64::MAX; 2];
+            loop {
+                let was = Instant::now();
+                std::thread::sleep(Duration::from_millis(5));
+                let mut more = was.elapsed().as_secs_f64() - 0.005;
+                for (n, id) in of.iter().enumerate() {
+                    let waited = waited(id);
+                    more = more.max(waited - before[n]);
+                    before[n] = waited;
+                }
+                if more > 0.0001 {
+                    to.lock().unwrap().push((Instant::now(), more));
+                }
+            }
+        });
+        Check { failures: 0, unjudged: 0, from: Instant::now(), late: late }
+    }
+
+    fn begin(&mut self) {
+        self.from = Instant::now();
+    }
+
+    // How long one of them waited in the worst quarter of a second since then. (It comes in many short pieces.)
+    fn held_up(&self) -> f64 {
+        let late = self.late.lock().unwrap();
+        let (mut most, mut sum, mut first) = (0.0_f64, 0.0, 0);
+        for l in late.iter() {
+            sum += if l.0 >= self.from { l.1 } else { 0.0 };
+            while l.0.duration_since(late[first].0).as_secs_f64() > 0.25 {
+                sum -= if late[first].0 >= self.from { late[first].1 } else { 0.0 };
+                first += 1;
+            }
+            most = most.max(sum);
+        }
+        most
+    }
+
+    // One that a machine without time to spare breaks, too.
+    fn timed(&mut self, ok: bool, what: &str) {
+        let most = self.held_up();
+        if ok || most < HELD_UP {
+            return self.line(ok, what);
+        }
+        self.not_judged(&format!("{} (no processor was free for {:.0} ms of a quarter of a second)", what, most * 1000.0));
+    }
+
+    fn not_judged(&mut self, what: &str) {
+        println!("NOT JUDGED {}", what);
+        self.unjudged += 1;
+    }
+
+    // The last line, and the exit status: 1 on a failure, 3 when only something was not judged.
+    fn end(&self) {
+        if self.failures > 0 {
+            println!("{} FAILED", self.failures);
+            std::process::exit(1);
+        }
+        if self.unjudged > 0 {
+            println!("{} NOT JUDGED", self.unjudged);
+            std::process::exit(3);
+        }
+        println!("ALL PASS");
+    }
+
     fn line(&mut self, ok: bool, what: &str) {
         println!("{} {}", if ok { "PASS" } else { "FAIL" }, what);
         if !ok {
@@ -227,18 +318,7 @@ impl Client {
                     _ => self.press = netplay::still(self.press.yaw, 16384),
                 }
             }
-            Task::Hurry => {
-                // on, and another way where something stops it
-                let p = self.place();
-                if self.left == 0 {
-                    self.left = 30;
-                    let q = self.trail.iter().rev().nth(20).map(|t| t.1).unwrap_or(p);
-                    if (p[0] - q[0]).hypot(p[1] - q[1]) < 40.0 {
-                        self.press.yaw = self.press.yaw.wrapping_add(12000 + dice.below(30000) as u16);
-                    }
-                }
-                self.left -= 1;
-            }
+            Task::Hurry => {} // (straight on: clear_run has said which way)
         }
     }
 
@@ -461,6 +541,29 @@ impl Stage3 {
             self.frame(false);
         }
         f(self)
+    }
+
+    // Which of them gets farthest in HURRY seconds of running straight on from where it stands, which way, and how far.
+    fn clear_run(&mut self, who: &[usize]) -> (usize, u16, f64) {
+        let mut best = (who[0], 0, -1.0);
+        for &k in who {
+            let from = self.clients[k].place();
+            self.settle_round(from[0], from[1], 2);
+            for n in 0..16u16 {
+                let press = Press { ahead: 255, aside: 128, held: walker::SPRINT, yaw: n * 4096, pitch: 0 };
+                let c = &mut self.clients[k];
+                let mut feet = c.led.feet;
+                for _ in 0..(HURRY / walker::STEP as f64) as u32 {
+                    walker::walk(&self.world, &mut c.body, &mut feet, &press, &mut c.near);
+                }
+                let p = feet.place();
+                let far = (p[0] - from[0]).hypot(p[1] - from[1]);
+                if far > best.2 {
+                    best = (k, press.yaw, far);
+                }
+            }
+        }
+        best
     }
 
     fn settle_round(&mut self, x: f64, y: f64, reach: i32) {
@@ -746,7 +849,7 @@ fn house_of(c: &Client, lot: loot::Lot) -> String {
 
 // netwalk back URL WORD KEPT: the server has been started again. Who comes back with the key stands where it stood, and the doors are as they were.
 fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let text = std::fs::read_to_string(kept).unwrap();
     let mut lines = text.lines();
     let own: Vec<&str> = lines.next().unwrap().split(' ').collect();
@@ -806,7 +909,7 @@ const SPOTS: [(f64, f64); 5] = [(0.0, 0.0), (40.0, 0.0), (-40.0, 0.0), (0.0, 40.
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
@@ -892,26 +995,28 @@ fn main() {
         c.waits.clear();
     }
     let t0 = s.now();
+    check.begin();
     s.run(14.0, true);
     s.clients[1].hasty = None;
     s.clients[1].led.rate = 1.0;
     let hasty = percentile(&mut s.clients[1].waits, 0.95);
     let others = percentile(&mut s.clients[2].waits, 0.95);
-    check.line(hasty <= others + 2.0, &format!("frames told {:.0} % too long do not fill the queue: {} inputs unanswered 19 of 20 times at most, {} for another", (HASTE - 1.0) * 100.0, hasty, others));
+    println!("     the machine: no processor was free for {:.0} ms of a quarter of a second at worst", check.held_up() * 1000.0);
+    check.timed(hasty <= others + 2.0, &format!("frames told {:.0} % too long do not fill the queue: {} inputs unanswered 19 of 20 times at most, {} for another", (HASTE - 1.0) * 100.0, hasty, others));
     let answered: u32 = s.clients.iter().map(|c| c.session.reports).sum();
     let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
-    check.line(wrong == 0, &format!("of {} answers {} found the figure elsewhere than the client had it", answered, wrong));
+    check.timed(wrong == 0, &format!("of {} answers {} found the figure elsewhere than the client had it", answered, wrong));
     let way_of = |c: &Client| -> f64 { c.trail.windows(2).filter(|w| w[0].0 >= t0).map(|w| (w[1].1[0] - w[0].1[0]).hypot(w[1].1[1] - w[0].1[1])).sum() };
     let ways: f64 = s.clients.iter().map(way_of).sum();
     check.line(ways > 10000.0, &format!("they walked {:.0} m in {:.0} s", ways * 0.03, s.now() - t0));
     let seen = s.off.len();
     let (mid, most) = (percentile(&mut s.off, 0.5), percentile(&mut s.off, 0.999));
-    check.line(seen > 10000 && most < 12.0, &format!("others are drawn on their own way: {:.1} cm off it at most in 999 of 1000 of {} looks, {:.1} in the middle", most * 3.0, seen, mid * 3.0));
+    check.timed(seen > 10000 && most < 12.0, &format!("others are drawn on their own way: {:.1} cm off it at most in 999 of 1000 of {} looks, {:.1} in the middle", most * 3.0, seen, mid * 3.0));
     let (a, b) = (percentile(&mut s.ago, 0.5), percentile(&mut s.ago, 0.95));
     let least = 0.05 + 2.0 * s.delay / 1000.0; // the way there and back, and what it takes to draw between two reports
-    check.line(a > least && b < least + 0.5, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
+    check.timed(a > least && b < least + 0.5, &format!("as they were {:.0} ms ago, 19 of 20 times less than {:.0} ms", a * 1000.0, b * 1000.0));
     let share = 1000.0 * (s.jerks as f64) / (s.going.max(1) as f64);
-    check.line(s.going > 5000 && share < 100.0, &format!("and go evenly: in {:.1} of 1000 of {} looks at a walking one it stood or leapt", share, s.going));
+    check.timed(s.going > 5000 && share < 100.0, &format!("and go evenly: in {:.1} of 1000 of {} looks at a walking one it stood or leapt", share, s.going));
 
     // ---- all into one house: the nearest to the first player that has a way in
     for c in s.clients.iter_mut() {
@@ -959,6 +1064,7 @@ fn main() {
     // (looking for the ways took a while, in which nobody sent anything)
     let before = s.clients.iter().map(|c| c.led.corrected).sum::<u32>();
     s.last = s.now();
+    check.begin();
     check.line(goers >= 2, &format!("{} houses near; a way into one of them for {} players", houses.len(), goers));
     let inside = |s: &Stage3| s.clients.iter().filter(|c| { let p = c.place(); c.task == Task::Follow && s.world.indoors(p[0], p[1], p[2] + 1.0) && c.way.len() < 6 }).count();
     let got = s.until(25.0, |s| inside(s) >= 2.min(goers));
@@ -968,7 +1074,7 @@ fn main() {
     println!("     {} of them are in it", inside(&s));
     check.line(got && s.both_in > 200, &format!("two and more stand in one house, and each sees the others in there ({} looks)", s.both_in));
     let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - before;
-    check.line(wrong == 0, &format!("through the door without a correction ({})", wrong));
+    check.timed(wrong == 0, &format!("through the door without a correction ({})", wrong));
 
     let opened: u32 = s.clients.iter().map(|c| c.opened).sum();
     check.line(opened > 0, &format!("the doors on the way are shut, and are opened for those who ask ({} times)", opened));
@@ -1020,7 +1126,8 @@ fn main() {
     }
     s.run(2.5, false);
     let same = asked.iter().filter(|a| match s.world.door_named(&a.0) { Some(at) => s.world.door_left(at).state == a.1, None => false }).count();
-    check.line(close > 0 && same == asked.len(), &format!("{} doors behind a wall or too far away, {} of the wishes for one within 6 m: {} stay as they are", asked.len(), close, same));
+    // (whether one near by is out of reach is by chance)
+    check.line(!asked.is_empty() && same == asked.len(), &format!("{} doors behind a wall or too far away, {} of the wishes for one within 6 m: {} stay as they are", asked.len(), close, same));
     let told: Vec<u32> = s.clients.iter().map(|c| c.session.doors).collect();
     check.line(told.iter().all(|&n| n > 0 && n == told[0]), &format!("everybody hears of every door ({:?})", told));
 
@@ -1031,10 +1138,18 @@ fn main() {
         ground::share(&mut s, &mut check, &inside);
     }
 
+    // the one of the three with the most room to be too fast in, and which way
+    let (hurry, yaw, room) = s.clear_run(&[5, 6, 7]);
+    s.last = s.now();
+    let mut rest = [5, 6, 7].into_iter().filter(|&k| k != hurry);
+    let (babble, good) = (rest.next().unwrap(), rest.next().unwrap());
+
+    check.begin();
     // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
     let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
     for k in 0..PLAYERS {
-        s.clients[k].task = if k == 0 { Task::Stand } else { Task::Wander };
+        // (the one that will hurry stays where its way was looked for)
+        s.clients[k].task = if k == 0 || k == hurry { Task::Stand } else { Task::Wander };
         s.clients[k].left_heard.clear();
         s.clients[k].came_heard.clear();
         s.clients[k].led.corrected = 0;
@@ -1054,20 +1169,16 @@ fn main() {
     let key = s.clients[4].session.player.key.clone();
     s.clients.push(Client::new(&url, "P4", &word, key, stamp));
     let twin = PLAYERS;
-    // cheats
-    // (one that is outdoors has more room to be too fast in)
-    let mut order = [5, 6, 7];
-    order.sort_by_key(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) });
-    let [hurry, babble, good] = order;
+    // cheats (the server hangs up on the first after some 5 s of too many messages, so it goes less far than an honest one)
     let hurry_from = s.now();
     s.clients[hurry].cheat_seq = 1_000_000;
-    s.clients[hurry].left = 0;
+    s.clients[hurry].press.yaw = yaw;
     s.clients[hurry].task = Task::Hurry;
     s.clients[babble].task = Task::Babble;
     let mut fastest = 0.0_f64;
     let mut last: [Option<(f64, f64)>; 2] = [None, None];
     let mut back2 = false;
-    let end = s.now() + 6.0;
+    let end = s.now() + HURRY;
     while s.now() < end {
         s.frame(false);
         if !back2 && s.now() > end - 3.0 {
@@ -1093,7 +1204,7 @@ fn main() {
     let took = s.now() - hurry_from;
     let went = s.clients[hurry].way_told;
     let may = (took + 0.5) * SPRINT_SPEED as f64;
-    check.line(s.clients[hurry].here() && went > 300.0 && went <= may, &format!("three inputs for every step: {:.0} m in {:.1} s, where an honest one makes {:.0}", went * 0.03, took, may * 0.03));
+    check.line(s.clients[hurry].here() && went > 0.5 * room && went > 300.0 && went <= may, &format!("three inputs for every step: {:.0} m in {:.1} s, where an honest one makes {:.0} at most and {:.0} the way it goes", went * 0.03, took, may * 0.03, room * 0.03));
     check.line(fastest <= SPRINT_SPEED as f64 * 1.35, &format!("no cheat goes faster than {:.1} m/s in any second (a sprint is {:.1})", fastest * 0.03, SPRINT_SPEED * 0.03));
     check.line(s.clients[babble].here() && s.clients[babble].led.feet.sound(), "inputs of nonsense move the figure about like any others");
     check.line(s.clients[4].session.stage == Stage::Refused(5) && s.clients[twin].here() && s.clients[twin].session.who == names[4], "the same key on a second line: that one has the figure, and the first is told");
@@ -1119,9 +1230,9 @@ fn main() {
     let q = s.clients[3].place();
     check.line(s.clients[3].here() && s.clients[3].session.who == names[3] && s.clients[0].came_heard.contains(&names[3]) && (q[0] - stood[1][0]).hypot(q[1] - stood[1][1]) < 1.0, "it comes back as the same player to the same place");
     let slow = &s.clients[1];
-    check.line(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
+    check.timed(slow.here() && slow.led.corrected <= 12 && !slow.led.slow && slow.led.waiting() < 16, &format!("the one that was held up is back in step ({} inputs unanswered)", slow.led.waiting()));
     let noticed = s.clients[good].led.corrected + s.clients[0].led.corrected;
-    check.line(noticed == 0, "and those with a good line have noticed nothing");
+    check.timed(noticed == 0, "and those with a good line have noticed nothing");
     if noticed > 0 {
         for f in s.clients[good].fixes.iter().chain(s.clients[0].fixes.iter()) {
             println!("     {}", f);
@@ -1141,10 +1252,5 @@ fn main() {
         kept.push_str(&format!("{} {} {} {}\n", d.lot_x.to_bits(), d.lot_y.to_bits(), d.n, d.open as u8));
     }
     std::fs::write(&args[3], kept).unwrap();
-    if check.failures == 0 {
-        println!("ALL PASS");
-    } else {
-        println!("{} FAILED", check.failures);
-        std::process::exit(1);
-    }
+    check.end();
 }

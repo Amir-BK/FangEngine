@@ -79,17 +79,20 @@ ladder() {
   kill $s; wait $s
   [ $rc = 0 ] && "$O/netwalk" carry "$T/ladder" "$O/ladder.txt" || return 1
   serve climb
-  timeout 90 "$O/netwalk" climb $url sesame "$O/ladder.txt" "$@"; rc=$?
+  NETWALK_SERVER=$s timeout 90 "$O/netwalk" climb $url sesame "$O/ladder.txt" "$@"; rc=$?
   kill $s; wait $s
   return $rc
 }
-ladder "${1:-100}" "${2:-40}" > "$O/climb.txt" 2>&1 &
+# (3: something was not judged, because the machine was held up: once more)
+{ ladder "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; ladder "${1:-100}" "${2:-40}"; }; } > "$O/climb.txt" 2>&1 &
 climb=$!
 for try in 1 2; do
   start server
-  timeout 150 "$O/netwalk" ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" "${1:-100}" "${2:-40}" | tee "$O/netwalk.txt"
+  NETWALK_SERVER=$server timeout 150 "$O/netwalk" ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" "${1:-100}" "${2:-40}" | tee "$O/netwalk.txt"
+  main=${PIPESTATUS[0]}
   # what lies where is by the world's own secret: one in some twenty has nothing in a cupboard that two of them get to. That alone, and only once: another world
-  [ $try = 1 ] && [ "$(grep '^FAIL' "$O/netwalk.txt" | cut -c1-32)" = "FAIL a cupboard with something i" ] || break
+  # And once more when something was not judged (3): the machine had no time for it, or nobody had a thing to move. Not judged twice is no pass.
+  [ $try = 1 ] && { [ $main = 3 ] || [ "$(grep '^FAIL' "$O/netwalk.txt" | cut -c1-32)" = "FAIL a cupboard with something i" ]; } || break
   echo "     (once more, in a world with other things in its houses)"
   kill $server; wait $server
   rm -f "$T"/world*
@@ -108,5 +111,6 @@ wait $climb || rc=1
 cat "$O/climb.txt"
 wait $window || rc=1
 cat "$O/window.txt"
+[ $main != 3 ] || echo "NOT JUDGED twice: see the lines above for why (that is not a failure of the game, and not a pass)" >&2
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc

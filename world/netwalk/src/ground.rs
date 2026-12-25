@@ -9,6 +9,8 @@ use worldlib::world::World;
 use crate::loot::{first_thing, free_cell, go, have, want};
 use crate::{bag_of, houses_near, open_all, put_back, way, Check, Client, Stage3, Task, PLAYERS, SPOTS};
 
+const NEAR: i32 = 5; // chunks: the server leaves a door as it is while somebody is so near (areas/src/resets.rt)
+
 // All that a client knows to lie there, in words, to compare.
 pub fn lying_of(c: &Client) -> String {
     let mut v: Vec<String> = c.led.shelves.lying.iter().map(|l| format!("{}:{}x{}@{},{},{}", l.id, l.stack.item, l.stack.count, l.x, l.y, l.z)).collect();
@@ -48,7 +50,8 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
 
     drop_it(s, one, Cell::of(&stack));
     let near: Vec<usize> = inside.to_vec();
-    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1));
+    // (that it lies there and that it is out of the bag are two messages)
+    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1) && s.clients[one].led.bag.get(Cell::of(&stack)).is_none());
     let there = lying_of(&s.clients[one]);
     let (id, far) = match s.clients[one].led.shelves.lying.first() {
         Some(l) => { let p = s.clients[one].place(); (l.id, (l.x - p[0]).hypot(l.y - p[1])) }
@@ -122,7 +125,7 @@ fn chunk(v: f64) -> i32 {
 // netwalk again URL WORD, on a server with `--sooner 540`: loot 5 s, doors 13.3 s, things 3.3 s. Two and a half minutes, most of it on foot: C stays on the
 // line all the while, and goes farther than anything is told of and back.
 pub fn again(world: World, stamp: u32, url: &str, word: &str) {
-    let mut check = Check { failures: 0 };
+    let mut check = Check::new();
     let mut s = Stage3::new(world, 20.0, 5.0);
     let give_up = |check: &mut Check, what: &str| {
         check.line(false, what);
@@ -230,7 +233,10 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     check.line(left && lie(&s, 0) == 1 && c > 8 && known(&s, 1).is_none(), &format!("one goes {} chunks off, and there it knows neither of the thing nor of the house any more; the other does", c));
 
     // ---- as long as A stands there, longer than all three times, nothing comes back. It asks as one who has just joined: the server says it all again
-    let doors: Vec<(u64, u64, usize)> = s.world.doors.list.iter().filter(|d| d.open).map(|d| (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n)).collect();
+    // (doors that were opened on the way and are far from it may be shut again by then)
+    let by = |lot: (u64, u64), p: [f64; 3]| (chunk(p[0]) - chunk(f64::from_bits(lot.0))).abs().max((chunk(p[1]) - chunk(f64::from_bits(lot.1))).abs()) <= NEAR;
+    let p = s.clients[0].place();
+    let doors: Vec<(u64, u64, usize)> = s.world.doors.list.iter().filter(|d| d.open && by((d.lot_x.to_bits(), d.lot_y.to_bits()), p)).map(|d| (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n)).collect();
     let look = |s: &mut Stage3| -> Touched {
         s.clients[0].cut();
         let me = s.clients[0].session.player.clone();
@@ -266,16 +272,20 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     // ---- A goes, and its figure 15 s later
     s.clients[0].cut();
     let told = s.clients[1].session.doors;
-    let all_shut = |s: &Stage3| doors.iter().all(|n| s.world.doors.list.iter().all(|d| !d.open || (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n) != *n));
+    // (those that C stands near stay open)
+    let p = s.clients[1].place();
+    let (stay, go): (Vec<_>, Vec<_>) = doors.iter().cloned().partition(|n| by((n.0, n.1), p));
+    let is_open = |s: &Stage3, n: &(u64, u64, usize)| s.world.doors.list.iter().any(|d| d.open && (d.lot_x.to_bits(), d.lot_y.to_bits(), d.n) == *n);
+    let all_shut = |s: &Stage3| go.iter().all(|n| !is_open(s, n));
     s.run(12.0, false);
-    check.line(!all_shut(&s) && lie(&s, 1) == 1, "nothing changes while its figure stands on");
+    check.line(doors.iter().all(|n| is_open(&s, n)) && lie(&s, 1) == 1, "nothing changes while its figure stands on");
     let shut = s.until(12.0, |s| all_shut(s) && lie(s, 1) == 0);
     let c = away(s.clients[1].place());
-    check.line(c > 5 && shut && s.clients[1].session.doors >= told + doors.len() as u32, &format!("then the doors are shut again and the thing is gone, and one who is {} chunks off hears of it", c));
+    check.line(c > 5 && go.len() > 0 && shut && stay.iter().all(|n| is_open(&s, n)) && s.clients[1].session.doors >= told + go.len() as u32, &format!("then the doors are shut again and the thing is gone, and one who is {} chunks off hears of it ({} doors; {} that it is near stay open)", c, go.len(), stay.len()));
     s.run(1.0, false);
     let t = look(&mut s);
     check.line(t.seed != seed && t.seed != 0 && t.marks.is_empty(), "the house is full again, and other things are in it");
-    check.line(!t.lies && !t.open, "and for one who joins now the doors are shut, too, and nothing lies there");
+    check.line(!t.lies && all_shut(&s), "and for one who joins now the doors are shut, too, and nothing lies there");
 
     // ---- C goes back to the house, on the line that it has had all the time
     s.clients[1].way = out.iter().take(stops).rev().cloned().collect();
