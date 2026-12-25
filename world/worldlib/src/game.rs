@@ -1372,6 +1372,9 @@ impl Game {
         if self.survival.as_ref().map(|s| s.tucked()).unwrap_or(false) {
             return;
         }
+        if self.bikes.as_ref().map_or(false, |b| b.down > 0.0) {
+            return; // came off a bicycle and is not on their feet yet
+        }
         if let Some((_d, group, k)) = self.bike_in_reach() {
             if let Some(b) = self.bikes.as_mut() {
                 b.board(&mut self.world, group, k, self.boom.yaw, (self.cam.x, self.cam.y, self.cam.alt));
@@ -1613,6 +1616,12 @@ impl Game {
         let driving = self.driving();
         let boating = self.boating();
         let riding = self.riding();
+        if flying || driving || boating || self.dive.is_some() {
+            // put into something else by the console: nobody gets up later from a fall before it
+            if let Some(b) = self.bikes.as_mut() {
+                b.down = 0.0;
+            }
+        }
         if !boating && self.ch.seated() {
             // another world (another island, rivers or town layout) took the boat away from under him
             let (x, y, yaw) = (self.ch.x, self.ch.y, self.cam.yaw);

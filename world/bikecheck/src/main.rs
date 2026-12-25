@@ -1310,6 +1310,26 @@ fn check_rising(rep: &mut Report) {
     let last = if head.len() > 0 { head[head.len() - 1] } else { 0.0 };
     let t = (frames as f64) / 60.0;
     rep.check("s.rise", fell && start == Some(0.0) && stayed && t > 0.7 && t < 0.9 && low < 20.0 && last > 35.0, "coming off, the figure goes down and gets up again, and its place does not change for any key", &format!("{} s, stayed {}, the head {} units up at the lowest and {} at the end", fx(t, 1), stayed, fx(low, 0), fx(last, 0)));
+    // with a car in reach: F takes nothing until one is up again, and then the nearest, which is the bicycle that lies there
+    let mut g = rider_game(None);
+    g.enable_cars();
+    hold(&mut g, 0, 30);
+    let (x, y) = (g.ch.x, g.ch.y);
+    if let Some(c) = g.cars.as_mut() {
+        c.put_driven(&g.world, x, y - 90.0, 0.0, 0, 0);
+        c.abandon(&mut g.world);
+    }
+    if let Some(b) = g.bikes.as_mut() {
+        b.spill();
+        b.abandon(&mut g.world, true);
+    }
+    step(&mut g, 0);
+    let near = g.car_in_reach().is_some();
+    step(&mut g, KEY_F);
+    let early = g.driving();
+    hold(&mut g, 0, 60);
+    step(&mut g, KEY_F);
+    rep.check("s.seat", near && !early && g.riding() && g.ch.rising().is_none(), "who has come off gets into and on to nothing until up again", &format!("a car in reach {}, in it at once {}, on the bicycle a second later {}", near, early, g.riding()));
     // a fall that kills: the usual death
     let mut g = rider_game(None);
     let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
