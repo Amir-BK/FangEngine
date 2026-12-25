@@ -18,7 +18,8 @@ use worldgen::hash::{hash2, js_round, Seed};
 use worldgen::island;
 use worldgen::organic_rng::{js_cos, js_hypot, js_sin};
 use worldgen::roads::{region_of, town_at, Lot, OMT_F, ROAD_HW, TOWN};
-use worldgen::terrain::{Cache, Ctx};
+use worldgen::organic::OLot;
+use worldgen::terrain::{lots_round, Cache, Ctx};
 
 use crate::bikemodel::{bike_mesh, bone_rest, KINDS, PAINTS};
 use crate::cardrive::{self, hits_box, CarState};
@@ -218,11 +219,48 @@ fn houses_of(ctx: &Ctx, out: &mut Vec<(HouseSpec, bool)>) {
     }
 }
 
+// Place k of the eight a house offers along its front wall, in turn to each side of the door, farther out each time. None: past the wall's end.
+fn spot(s: &HouseSpec, door: f64, first: f64, k: i32) -> Option<(f64, f64)> {
+    let side = if k % 2 == 0 { first } else { -first };
+    let a = door + side * ((if s.civic == 0 { DOORWAY } else { DOORWAY_PUBLIC }) + HALF_LENGTH + ((k / 2) as f64) * (2.0 * HALF_LENGTH + 6.0));
+    if (a - s.shift).abs() + HALF_LENGTH * 0.5 > s.w * 0.5 {
+        return None;
+    }
+    let b = s.front_b + HALF_WIDTH + FROM_WALL;
+    let (lx, ly) = (-s.fy, s.fx);
+    Some((s.lcx + lx * a + s.fx * b, s.lcy + ly * a + s.fy * b))
+}
+
+// Could the house put a bicycle into the chunk whose corner is (x0, y0)?
+fn offers(s: &HouseSpec, x0: f64, y0: f64) -> bool {
+    let (hx, hy) = (js_round(s.lcx) as i32, js_round(s.lcy) as i32);
+    let draw = hash2(hx, hy, 371);
+    if wanted(s.civic, false, draw) == 0 && wanted(s.civic, true, draw) == 0 {
+        return false;
+    }
+    let door = s.door();
+    let first = if hash2(hx, hy, 372) < 0.5 { 1.0 } else { -1.0 };
+    (0..8).any(|k| spot(s, door, first, k).map_or(false, |(x, y)| x >= x0 && x < x0 + 1000.0 && y >= y0 && y < y0 + 1000.0))
+}
+
+// Could anything stand in the chunk at all? Asked of every lot there may be, without making a context, which most chunks then never need.
+// False only where standing_bikes would find nothing.
+fn may_stand(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> bool {
+    let (x0, y0) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
+    let mut lots: Vec<Lot> = Vec::new();
+    let mut olots: Vec<OLot> = Vec::new();
+    lots_round(seed, cache, cx, cy, &mut lots, &mut olots);
+    lots.iter().any(|l| offers(&town::grid_spec_of(seed, l, 0.0), x0, y0)) || olots.iter().any(|l| offers(&town::organic_spec_of(seed, l), x0, y0))
+}
+
 // The bicycles standing in chunk (cx, cy) (those whose middle is in it), into `out`, which is emptied first. A house's are drawn from the
 // house alone, so the answer does not depend on which chunk asks or on the order the chunks come in.
 pub fn standing_bikes(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, out: &mut Vec<Placed>) {
     out.clear();
-    let ctx = Ctx::new(seed, cache, cx, cy);
+    if !may_stand(seed, cache, cx, cy) {
+        return;
+    }
+    let ctx = Ctx::plan(seed, cache, cx, cy);
     let x0 = (cx as f64) * 1000.0;
     let y0 = (cy as f64) * 1000.0;
     let mut houses: Vec<(HouseSpec, bool)> = Vec::new();
@@ -249,14 +287,10 @@ pub fn standing_bikes(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, out: &mu
             if placed >= count {
                 break;
             }
-            let side = if k % 2 == 0 { first } else { -first };
-            let a = door + side * ((if s.civic == 0 { DOORWAY } else { DOORWAY_PUBLIC }) + HALF_LENGTH + ((k / 2) as f64) * (2.0 * HALF_LENGTH + 6.0));
-            if (a - s.shift).abs() + HALF_LENGTH * 0.5 > s.w * 0.5 {
-                continue;
-            }
-            let b = s.front_b + HALF_WIDTH + FROM_WALL;
-            let x = s.lcx + lx * a + s.fx * b;
-            let y = s.lcy + ly * a + s.fy * b;
+            let (x, y) = match spot(s, door, first, k) {
+                Some(p) => p,
+                None => continue,
+            };
             if !(x >= x0 && x < x0 + 1000.0 && y >= y0 && y < y0 + 1000.0) {
                 placed += 1; // (that chunk's)
                 continue;
@@ -279,7 +313,7 @@ pub fn standing_bikes(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, out: &mu
                     }
                     if !asked.contains(&(cx + dx, cy + dy)) {
                         asked.push((cx + dx, cy + dy));
-                        let other = Ctx::new(seed, cache, cx + dx, cy + dy);
+                        let other = Ctx::plan(seed, cache, cx + dx, cy + dy);
                         let mut list: Vec<Parked> = Vec::new();
                         parked_cars(&other, &mut list);
                         cars.extend_from_slice(&list);

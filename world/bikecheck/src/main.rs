@@ -253,11 +253,16 @@ fn check_placed(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool
 }
 
 // Where every bicycle of many chunks stands, as one number: a change that only makes the list cheaper must leave it as it is.
-fn check_where(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool) {
+fn check_where(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool, island: bool) {
     let mut w = World::with_max(SEEDS[seed_idx], 2);
     w.seed.civic = civic_on;
     w.set_organic(organic);
     w.set_rich(true);
+    if island {
+        w.set_island(worldgen::island::DEFAULT_RADIUS);
+        w.set_sea(true);
+        w.set_roads(true);
+    }
     let mut some: Vec<Placed> = Vec::new();
     let mut hash = 0xcbf29ce484222325u64;
     let mut n = 0;
@@ -273,7 +278,7 @@ fn check_where(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool)
             }
         }
     }
-    let tag = format!("w.{}{}{}", if organic { "organic" } else { "grid" }, seed_idx, if civic_on { "c" } else { "" });
+    let tag = format!("w.{}{}{}{}", if organic { "organic" } else { "grid" }, seed_idx, if civic_on { "c" } else { "" }, if island { "i" } else { "" });
     rep.check(&tag, n > 0, "where they stand, as one number", &format!("{} bicycles in {} chunks, {}", n, 4 * WHERE * WHERE, hash));
 }
 
@@ -1165,10 +1170,11 @@ fn main() {
     check_placed(&mut rep, 0, true, true, (0, 0), true);
     check_placed(&mut rep, 0, true, true, (0, 0), false);
     for i in 0..SEEDS.len().min(3) {
-        check_where(&mut rep, i, false, false);
-        check_where(&mut rep, i, true, false);
+        check_where(&mut rep, i, false, false, false);
+        check_where(&mut rep, i, true, false, false);
     }
-    check_where(&mut rep, 0, true, true);
+    check_where(&mut rep, 0, true, true, false);
+    check_where(&mut rep, 0, true, true, true);
     check_shares(&mut rep, false);
     check_shares(&mut rep, true);
     check_shapes(&mut rep);

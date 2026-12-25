@@ -286,13 +286,19 @@ pub fn barracks(af: &Airfield) -> Place {
     place(af, 1010.0, 2390.0, (-d.0, -d.1), 740.0, 400.0)
 }
 
+// The barracks as a lot, wherever it falls.
+pub fn barracks_at(af: &Airfield) -> OLot {
+    let p = barracks(af);
+    OLot { civic: BASE, through: false, x: p.x, y: p.y, fx: p.fx, fy: p.fy, w: p.w, d: p.d, front_b: p.d * 0.5, shift: 0.0, alt: af.alt, idx: 900, tx: af.tx, ty: af.ty, px: p.x, py: p.y, phw: p.w * 0.5, phd: p.d * 0.5 }
+}
+
 // The barracks as a lot, so that the towns' path draws and opens it. None where another airfield's strip crosses the place.
 pub fn barracks_lot(af: &Airfield, air: &Vec<Airfield>) -> Option<OLot> {
     let p = barracks(af);
     if !room_for(af, air, p.x, p.y, 400.0, 140.0) {
         return None;
     }
-    Some(OLot { civic: BASE, through: false, x: p.x, y: p.y, fx: p.fx, fy: p.fy, w: p.w, d: p.d, front_b: p.d * 0.5, shift: 0.0, alt: af.alt, idx: 900, tx: af.tx, ty: af.ty, px: p.x, py: p.y, phw: p.w * 0.5, phd: p.d * 0.5 })
+    Some(barracks_at(af))
 }
 
 // ---------------------------------------------------------------- the gear

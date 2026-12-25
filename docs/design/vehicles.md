@@ -117,7 +117,10 @@ Bicycles stand, are ridden and are seen; the finer looks and every sound (the be
 - **Downhill** by the step: on a road a slope of 1 in 10 ends at about 7.5 m/s, and 14 m/s takes about 1 in 4. Grass rolls much slower.
 - **"A station"** is the police station; the ferry's landing is the terminal.
 - **Where they stand:** a bicycle's end may reach a quarter of its length past a house's corner; in the checked worlds a town's share is 0.12 (grid) and 0.16 (organic), a village's 0.27.
-- **What is built in the way** (a fence, a prop) is dropped by the keeper (bikes.rs, `in_something`), not by the pure function `standing_bikes`: a server has to ask the keeper's question too.
+- **One list for the game and a server:** `bikes::bikes_in` takes a world whose chunk and the eight round it are built, and leaves out what
+  something built there stands in; the keeper uses it, and a server must. `standing_bikes` under it is a pure function of the seed and the chunk.
+- **Cost:** most chunks have no bicycle, so `standing_bikes` first asks every lot there may be (`terrain::lots_round`) and only then makes a
+  context, without the ground's nodes (`Ctx::plan`).
 - **Houses** stay solid to a rider, open door or not.
 - **Turning:** the radius is 2 m up to about 3.5 m/s and then what a lean of 35 degrees allows: 6 m at 6.5 m/s, 13 m at 9.5.
 - **Gamepad:** a table of its own (README.md, "Gamepad").

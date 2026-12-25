@@ -327,7 +327,7 @@ pub fn house_level(seed: &Seed, cache: &mut Cache, x: f64, y: f64) -> f64 {
     if let Some(v) = kept_level(seed, cache, x, y) {
         return v;
     }
-    let c = Ctx::bare(seed, cache, chunk_of(x), chunk_of(y));
+    let c = Ctx::bare(seed, cache, chunk_of(x), chunk_of(y), true);
     let v = c.seed_ground(x, y);
     cache.levels.push([x, y, if seed.civic { 1.0 } else { 0.0 }, v]);
     v
@@ -492,13 +492,90 @@ impl Fresh {
     }
 }
 
+// The house lots that a context of chunk (cx, cy) holds, or more of them: none is left out for a river, the sea, a town's circle or an airfield,
+// and none of the dear parts of a context is made (the ground's nodes, the roads' pieces). For who has to know whether a chunk is worth a
+// context (worldlib's bikes.rs). Not among them: the compounds of outposts.rs, and in a world with public buildings the airfields' barracks;
+// all of those are public buildings of their own kinds.
+pub fn lots_round(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, lots: &mut Vec<Lot>, olots: &mut Vec<OLot>) {
+    let x0 = (cx as f64) * CHUNK_F;
+    let y0 = (cy as f64) * CHUNK_F;
+    let x1 = x0 + CHUNK_F;
+    let y1 = y0 + CHUNK_F;
+    let ix0 = floor_div(cx * CHUNK - 4000, OMT);
+    let iy0 = floor_div(cy * CHUNK - 4000, OMT);
+    let lat = build_lattice(seed, &mut cache.towns, ix0 - 1, iy0 - 1);
+    for j in 0..(WN - 2) {
+        for i in 0..(WN - 2) {
+            let mut l = lot_at(seed, &lat, ix0 + i, iy0 + j);
+            if l.ok {
+                l.civic = crate::civic::grid(seed, &mut cache.towns, &mut cache.districts, &l);
+                lots.push(l);
+            }
+        }
+    }
+    // (the organic towns, as add_organic takes their lots)
+    if cache.towns.organic {
+        let rxa = region_of(floor_div(x0 as i32 - 10500, OMT));
+        let rxb = region_of(floor_div(x1 as i32 + 10500, OMT));
+        let rya = region_of(floor_div(y0 as i32 - 10500, OMT));
+        let ryb = region_of(floor_div(y1 as i32 + 10500, OMT));
+        for ry in rya..(ryb + 1) {
+            for rx in rxa..(rxb + 1) {
+                let t = town_at(seed, rx, ry);
+                if !t.ok {
+                    continue;
+                }
+                let tcx = (t.cx as f64) * OMT_F;
+                let tcy = (t.cy as f64) * OMT_F;
+                let ddx = (x0 - tcx).max(tcx - x1).max(0.0);
+                let ddy = (y0 - tcy).max(tcy - y1).max(0.0);
+                if (ddx * ddx + ddy * ddy).sqrt() >= organic_radius(&t) + 3700.0 {
+                    continue;
+                }
+                let si = cache.org.slot(seed, &mut cache.lakes, &t);
+                let plan = &cache.org.slots[si];
+                for k in 0..plan.lots.len() {
+                    if lot_near(&plan.lots[k], x0, y0, x1, y1, 4100.0) {
+                        olots.push(plan.lots[k]);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(net) = cache.laid(seed) {
+        for k in 0..net.lots.len() {
+            if lot_near(&net.lots[k], x0, y0, x1, y1, 4100.0) {
+                olots.push(net.lots[k]);
+            }
+        }
+    }
+    // (without public buildings a barracks is a house like any other)
+    if cache.air.on && !seed.civic {
+        let air = cache.air.near_block(seed, &mut cache.towns, &mut cache.lakes, cx, cy);
+        for k in 0..air.len() {
+            if air[k].fenced {
+                let l = crate::airbase::barracks_at(&air[k]);
+                if lot_near(&l, x0, y0, x1, y1, 4100.0) {
+                    olots.push(l);
+                }
+            }
+        }
+    }
+}
+
 impl Ctx {
     pub fn new(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
-        let mut c = Ctx::bare(seed, cache, cx, cy);
+        let mut c = Ctx::bare(seed, cache, cx, cy, true);
         if c.edits.places.len() > 0 {
             c.add_houses(seed, cache);
         }
         c
+    }
+
+    // The context without its ground: the lots, roads, water and edits, and not the heights of the nodes (nor the pads of placed houses, which only
+    // shape them). For who asks where things are and not how high the ground is (worldlib's bikes.rs); nothing that reads `nodes` or `road_nodes` may get one.
+    pub fn plan(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
+        Ctx::bare(seed, cache, cx, cy, false)
     }
 
     // The pads of the placed houses among the context's edits.
@@ -528,7 +605,7 @@ impl Ctx {
     }
 
     // The context without the pads of placed houses.
-    fn bare(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
+    fn bare(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, relief: bool) -> Ctx {
         let mut water: Vec<[f64; 4]> = Vec::new();
         let lakes = lakes_near(seed, &mut cache.lakes, cx, cy, &mut water);
         let mut lobes = Lobes::new();
@@ -684,7 +761,10 @@ impl Ctx {
                 c.npads += 1;
             }
         }
-        // relief nodes of the chunk and its far border
+        // relief nodes of the chunk and its far border (not for `plan`)
+        if !relief {
+            return c;
+        }
         for j in 0..11 {
             for i in 0..11 {
                 let gi = cx * 10 + (i as i32);
