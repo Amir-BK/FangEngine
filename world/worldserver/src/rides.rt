@@ -1,0 +1,684 @@
+//! The cars and bicycles that somebody has touched, on the server (docs/design/vehicles.md, "The wiring"): their records, the rides of those
+//! that are in use, getting in and out, and what is to be told of them. The rules of a step and of a way out are worldlib's (fleet.rs), which
+//! the clients call too. What a list of records may be is areas' (fleet.rt), and only the functions of `records` change it. Where a player
+//! sits is in the records and nowhere else.
+//!
+//! A vehicle is in use from the first one who gets in until nobody sits in it and it has come to rest. In use it is ROLLS and solid to
+//! nobody. The lists of what is solid change only here, in `board` and `rest`: after everybody has moved.
+
+use crate::island::shifted;
+use areas::fleet::{self, Home, Sat, Vehicle, FLEET_MOST};
+use areas::resets::{self, Eye};
+use records::Records;
+use wire::tell::{Roll, Tell, RIDE_MOST};
+use worldlib::fleet::{self as rules, Home as Seeds, Ride, Stand};
+use worldlib::obstacle::Obstacle;
+use worldlib::walker::{self, Feet, Press};
+use worldlib::world::World;
+
+ghost { from Rattle.wire.types use tell-Tell as ToldTell, tell-Roll as ToldRoll };
+
+/// Vehicles are told of within 1 km, as players are (main.rt), and so many at once at the most (wire's ROLLS_MOST).
+const SEEN_FROM: u32 = 33333;
+const ROLLS_TOLD: usize = 64;
+
+/// A vehicle that is in use: its number, all that its next step depends on, and whether it has come to rest.
+#[derive(Clone, Copy)]
+struct Used {
+    id: u32,
+    ride: Ride,
+    rests: bool,
+}
+
+/// What a player asks to get into (wire's Board): a record by its number, or with `id` 0 the seed's one by its home; 255: the first free place.
+#[derive(Clone, Copy)]
+pub struct Want {
+    pub kind: u8,
+    pub area_x: u16,
+    pub area_y: u16,
+    pub n: u16,
+    pub id: u32,
+    pub place: u8,
+}
+
+/// What a player has of its own about seats.
+#[derive(Clone, Copy)]
+pub struct Seating {
+    /// Goes up with every getting in, out, over and being taken out of a seat. A press of another turn counts as nothing pressed.
+    pub turn: u8,
+    /// Inputs that still count as nothing pressed, after a fall.
+    down: u8,
+    /// It came off in this step, and gets out when everybody has moved.
+    pub off: bool,
+    /// Its client has yet to hear where it sits, and on foot how it came to be there: 0 got out, 1 fell and is down, 2 was taken out.
+    pub news: bool,
+    pub how: u8,
+    /// Its last report had vehicles that roll.
+    pub rolled: bool,
+}
+
+impl Seating {
+    pub fn new() -> Seating {
+        Seating { turn: 0, down: 0, off: false, news: false, how: 0, rolled: false }
+    }
+
+    /// It is somewhere else than it was, in a seat or out of one.
+    pub fn changes(&mut self, how: u8) {
+        self.turn = self.turn.wrapping_add(1);
+        self.news = true;
+        self.how = how;
+    }
+
+    /// Does what was pressed in an input of this turn count? Asked once for each input, in their order.
+    pub fn counts(&mut self, turn: u8) -> bool {
+        if self.down > 0 {
+            self.down -= 1;
+            return false;
+        }
+        turn == self.turn
+    }
+
+    /// The rider has come off with this input: the next ones count as nothing pressed.
+    pub fn falls(&mut self) {
+        self.down = rules::DOWN;
+        self.off = true;
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.down > 0
+    }
+}
+
+/// What getting out came to.
+#[derive(Clone, Copy)]
+pub enum Out {
+    /// It sat nowhere.
+    Not,
+    /// There is no getting out here, or not at this speed, and it did not have to.
+    Stays,
+    /// It is out, and stands there.
+    Beside(Feet),
+    /// It had to get out and there is no room anywhere: a spot is to be looked for.
+    Nowhere,
+}
+
+#[derive(Drop)]
+pub struct Rides {
+    records: Records,
+    /// The vehicles in use, by their numbers.
+    used: Vec<Used>,
+    /// The number of the next new record.
+    next: u32,
+    /// The records that everybody is to be told of anew, and those that are gone.
+    news: Vec<u32>,
+    gone: Vec<Vehicle>,
+}
+
+/// The seed's home as worldlib names it.
+fn seeds(h: Home) -> Seeds {
+    Seeds { kind: h.kind, cx: h.area_x as i32 - 32768, cy: h.area_y as i32 - 32768, n: h.n }
+}
+
+fn after(id: u32) -> u32 {
+    if id >= 4294967295 { 1 } else { id + 1 }
+}
+
+/// How a record is told: where it is and who sits where.
+fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
+    ensures { specs.tell_short result }
+{
+    Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, seats: fleet::seats_told(v) }
+}
+
+impl Rides {
+    pub fn new() -> Rides {
+        Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new() }
+    }
+
+    /// Where a player sits. None: on foot.
+    pub fn sat(&self, who: u16) -> Option<Sat> {
+        fleet::seat_of(self.records.all(), who)
+    }
+
+    pub fn aboard(&self, who: u16) -> bool {
+        self.sat(who).is_some()
+    }
+
+    /// The number of the record that a player sits in, and its place. (0, 0): on foot.
+    pub fn seated(&self, who: u16) -> (u32, u8) {
+        if let Some(s) = self.sat(who) {
+            let all = self.records.all();
+            if s.at < all.len() {
+                return (all[s.at].id, s.place);
+            }
+        }
+        (0, 0)
+    }
+
+    fn using(&self, id: u32) -> Option<usize> {
+        let mut k = 0;
+        while k < self.used.len() {
+            if self.used[k].id == id {
+                return Some(k);
+            }
+            k += 1;
+        }
+        None
+    }
+
+    fn ride_of(&self, id: u32) -> Option<Ride> {
+        let k = self.using(id)?;
+        if k < self.used.len() { Some(self.used[k].ride) } else { None }
+    }
+
+    /// The chunks that have to be there round the vehicles in use: they stand for the eyes of all who sit in them.
+    #[unconfined]
+    pub fn eyes(&self, eyes: &mut Vec<[i32; 2]>) {
+        for u in self.used.iter() {
+            for c in rules::chunks_soon(&u.ride) {
+                eyes.push(c);
+            }
+        }
+    }
+
+    /// One step of the vehicle that a driver sits in, with what counts as pressed. True: the rider has come off.
+    #[unconfined]
+    pub fn drive(&mut self, world: &mut World, who: u16, press: &Press, near: &mut Vec<Obstacle>, late: &mut u32) -> bool {
+        let (id, place) = self.seated(who);
+        if id == 0 || place != 0 {
+            return false;
+        }
+        match self.using(id) {
+            Some(k) => self.step_one(world, k, Some(press), near, late).fell,
+            None => false,
+        }
+    }
+
+    #[unconfined]
+    fn step_one(&mut self, world: &mut World, k: usize, press: Option<&Press>, near: &mut Vec<Obstacle>, late: &mut u32) -> rules::Went {
+        let still = rules::Went { bump: 0.0, fell: false, rests: true };
+        if k >= self.used.len() {
+            return still;
+        }
+        let mut ride = self.used[k].ride;
+        let c = ride.chunk();
+        *late = late.saturating_add(world.settle(c[0], c[1], walker::NEAR));
+        let went = rules::step(world, &mut ride, press, near);
+        if k < self.used.len() {
+            self.used[k] = Used { id: self.used[k].id, ride, rests: went.rests };
+        }
+        went
+    }
+
+    /// The vehicles that move with nobody at the wheel, by their numbers. `lines`: who has a line; a driver without one is nobody.
+    #[unconfined]
+    pub fn roll(&mut self, world: &mut World, lines: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
+        let mut k = 0;
+        while k < self.used.len() {
+            let u = self.used[k];
+            let mut driver = 0;
+            if let Some(i) = fleet::find(self.records.all(), u.id) {
+                let all = self.records.all();
+                if i < all.len() && all[i].seats.len() > 0 {
+                    driver = all[i].seats[0];
+                }
+            }
+            if !u.rests && (driver == 0 || !lines.contains(&driver)) {
+                let _ = self.step_one(world, k, None, near, late);
+            }
+            k += 1;
+        }
+    }
+
+    /// Every record of one in use gets its ride and its chunk, and everybody aboard is where the seat is: those are answered.
+    #[unconfined]
+    pub fn carry(&mut self, world: &World) -> Vec<(u16, Feet)> {
+        let mut sits: Vec<(u16, Feet)> = Vec::new();
+        let mut k = 0;
+        while k < self.used.len() {
+            let u = self.used[k];
+            if let Some(i) = fleet::find(self.records.all(), u.id) {
+                let all = self.records.all();
+                if i < all.len() {
+                    let mut place: usize = 0;
+                    while place < all[i].seats.len() && place < 8 {
+                        if all[i].seats[place] != 0 {
+                            sits.push((all[i].seats[place], rules::seat(world, &u.ride, place as u8)));
+                        }
+                        place += 1;
+                    }
+                }
+                let c = u.ride.chunk();
+                let _ = self.records.moved(i, rules::ROLLS, u.ride.bytes(), shifted(c[0]), shifted(c[1]));
+            }
+            k += 1;
+        }
+        sits
+    }
+
+    /// Gets `who` out of its seat. `forced`: whatever the speed, and also when there is no room anywhere.
+    #[unconfined]
+    pub fn out(&mut self, world: &mut World, who: u16, forced: bool, near: &mut Vec<Obstacle>, now: u64) -> Out {
+        let (id, place) = self.seated(who);
+        if id == 0 {
+            return Out::Not;
+        }
+        let spot = match self.ride_of(id) {
+            Some(ride) => {
+                let c = ride.chunk();
+                let _ = world.settle(c[0], c[1], walker::NEAR);
+                rules::beside(world, &ride, place, forced, near)
+            }
+            None => None,
+        };
+        if spot.is_none() && !forced {
+            return Out::Stays;
+        }
+        if self.records.leave(who, now).is_none() {
+            return Out::Not;
+        }
+        self.news.push(id);
+        match spot {
+            Some(feet) => Out::Beside(feet),
+            None => Out::Nowhere,
+        }
+    }
+
+    /// Board: gets `who`, who stands at `feet`, into a vehicle, or over to another place of the one it is in. `free`: it may get into one
+    /// from where it is. `eyes`: where players are, for making room. Answers where it sits now; None: nothing has changed.
+    #[unconfined]
+    pub fn board(&mut self, world: &mut World, who: u16, feet: &Feet, free: bool, want: Want, eyes: &[Eye], now: u64, near: &mut Vec<Obstacle>) -> Option<Feet> {
+        let home = Home { kind: want.kind, area_x: want.area_x, area_y: want.area_y, n: want.n };
+        let (inside, own) = self.seated(who);
+        if inside != 0 {
+            return self.over(world, who, (inside, own), want, now);
+        }
+        if !free {
+            return None;
+        }
+        let found = if want.id != 0 {
+            Some(fleet::find(self.records.all(), want.id)?)
+        } else {
+            // (before the seed is asked: a line can name a home anywhere)
+            let h = seeds(home);
+            let c = feet.chunk();
+            if h.cx.abs_diff(c[0]) > 1 || h.cy.abs_diff(c[1]) > 1 {
+                return None;
+            }
+            fleet::at_home(self.records.all(), home)
+        };
+        let c = feet.chunk();
+        let _ = world.settle(c[0], c[1], walker::NEAR);
+        // how the vehicle is now
+        let (id, stand) = match found {
+            Some(i) => {
+                let all = self.records.all();
+                if i >= all.len() {
+                    return None;
+                }
+                let v = &all[i];
+                let looks = [v.style, v.look, v.paint];
+                match self.ride_of(v.id) {
+                    Some(ride) => {
+                        // (one that moves is slower than one gets out at)
+                        if !ride.slow() {
+                            return None;
+                        }
+                        let mut s = rules::stands(&ride, &seeds(v.home), looks);
+                        s.how = rules::ROLLS;
+                        (v.id, s)
+                    }
+                    None => {
+                        let ride = Ride::from_bytes(v.home.kind, &v.ride)?;
+                        let mut s = rules::stands(&ride, &seeds(v.home), looks);
+                        s.how = v.how;
+                        (v.id, s)
+                    }
+                }
+            }
+            None => (0, rules::seeded(world, &seeds(home))?),
+        };
+        if !rules::reaches(world, feet, &stand, near) {
+            return None;
+        }
+        let id = if id != 0 {
+            id
+        } else {
+            let places = rules::places(home.kind, stand.style);
+            if places == 0 || (want.place != 255 && want.place >= places) {
+                return None;
+            }
+            self.make(world, home, &stand, places, eyes, now)?
+        };
+        let i = fleet::find(self.records.all(), id)?;
+        let place = self.free_place(i, want.place)?;
+        if !self.records.enter(i, place, who, now) {
+            return None;
+        }
+        let ride = match self.ride_of(id) {
+            Some(ride) => ride,
+            None => self.start(world, id, &stand),
+        };
+        self.news.push(id);
+        Some(rules::seat(world, &ride, place))
+    }
+
+    /// The place that is meant: that one, or with 255 the first free one of the record at `i`.
+    fn free_place(&self, i: usize, want: u8) -> Option<u8> {
+        let all = self.records.all();
+        if i >= all.len() {
+            return None;
+        }
+        let seats = &all[i].seats;
+        if want != 255 {
+            return if (want as usize) < seats.len() && seats[want as usize] == 0 { Some(want) } else { None };
+        }
+        let mut place: usize = 0;
+        while place < seats.len() && place < 8 {
+            if seats[place] == 0 {
+                return Some(place as u8);
+            }
+            place += 1;
+        }
+        None
+    }
+
+    /// Board by one who sits already: a free place of the same vehicle is moving over, everything else is refused.
+    #[unconfined]
+    fn over(&mut self, world: &World, who: u16, sits: (u32, u8), want: Want, now: u64) -> Option<Feet> {
+        let (inside, own) = sits;
+        let i = fleet::find(self.records.all(), inside)?;
+        let all = self.records.all();
+        if i >= all.len() {
+            return None;
+        }
+        let h = all[i].home;
+        let same = if want.id != 0 { want.id == inside } else { h.kind == want.kind && h.area_x == want.area_x && h.area_y == want.area_y && h.n == want.n };
+        if !same {
+            return None;
+        }
+        let place = self.free_place(i, want.place)?;
+        if place == own || !self.records.over(who, place, now) {
+            return None;
+        }
+        self.news.push(inside);
+        let ride = self.ride_of(inside)?;
+        Some(rules::seat(world, &ride, place))
+    }
+
+    /// A new record of the seed's one that stands there, with nobody in it yet. None: there are as many as there may be, and none gives way.
+    #[unconfined]
+    fn make(&mut self, world: &mut World, home: Home, stand: &Stand, places: u8, eyes: &[Eye], now: u64) -> Option<u32> {
+        if self.records.all().len() >= FLEET_MOST && !self.make_room(world, eyes, now) {
+            return None;
+        }
+        let ride = rules::starts(world, stand);
+        let c = ride.chunk();
+        let mut seats: Vec<u16> = Vec::new();
+        while seats.len() < places as usize && seats.len() < 8 {
+            seats.push(0);
+        }
+        let id = self.next;
+        let v = Vehicle { id, home, how: stand.how, style: stand.style, look: stand.look, paint: stand.paint, ride: ride.bytes(), seats, area_x: shifted(c[0]), area_y: shifted(c[1]), touched: now };
+        if !self.records.add(v) {
+            return None;
+        }
+        self.next = after(id);
+        Some(id)
+    }
+
+    /// The record that has been unused the longest goes, of those that nobody is near, where it is or where its seed has it.
+    #[unconfined]
+    fn make_room(&mut self, world: &mut World, eyes: &[Eye], now: u64) -> bool {
+        let mut longest: Option<(usize, u64)> = None;
+        let all = self.records.all();
+        let mut i = 0;
+        while i < all.len() {
+            let v = &all[i];
+            let older = match longest {
+                Some((_, touched)) => v.touched < touched,
+                None => true,
+            };
+            if older && self.using(v.id).is_none() && fleet::vacant(&v.seats) && resets::is_due(eyes, v.area_x, v.area_y, v.touched, 0, now) && resets::is_due(eyes, v.home.area_x, v.home.area_y, v.touched, 0, now) {
+                longest = Some((i, v.touched));
+            }
+            i += 1;
+        }
+        let at = match longest {
+            Some((at, _)) => at,
+            None => return false,
+        };
+        match self.records.reset(at, eyes, 0, now) {
+            Some(v) => {
+                let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint };
+                world.fleet_put(v.id, &gone);
+                self.gone.push(v);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Somebody is the first to get in: from here on it is in use, and solid to nobody.
+    #[unconfined]
+    fn start(&mut self, world: &mut World, id: u32, stand: &Stand) -> Ride {
+        // (the chunks round it are there: it is within reach of one whose own chunks are settled)
+        let ride = rules::starts(world, stand);
+        let mut rolls = *stand;
+        rolls.how = rules::ROLLS;
+        world.fleet_put(id, &rolls);
+        if let Some(i) = fleet::find(self.records.all(), id) {
+            let c = ride.chunk();
+            let _ = self.records.moved(i, rules::ROLLS, ride.bytes(), shifted(c[0]), shifted(c[1]));
+        }
+        let mut k = 0;
+        while k < self.used.len() && self.used[k].id < id {
+            k += 1;
+        }
+        if k <= self.used.len() {
+            self.used.insert(k, Used { id, ride, rests: true });
+        }
+        ride
+    }
+
+    /// Every vehicle in use that rests and has nobody in it is put as it stands or lies, and is not in use any more.
+    #[unconfined]
+    pub fn rest(&mut self, world: &mut World) {
+        let mut k = 0;
+        while k < self.used.len() {
+            let u = self.used[k];
+            let mut put = None;
+            if u.rests {
+                if let Some(i) = fleet::find(self.records.all(), u.id) {
+                    let all = self.records.all();
+                    if i < all.len() && fleet::vacant(&all[i].seats) {
+                        let v = &all[i];
+                        put = Some((i, rules::stands(&u.ride, &seeds(v.home), [v.style, v.look, v.paint])));
+                    }
+                }
+            }
+            match put {
+                Some((i, stand)) => {
+                    world.fleet_put(u.id, &stand);
+                    let c = u.ride.chunk();
+                    let _ = self.records.moved(i, stand.how, u.ride.bytes(), shifted(c[0]), shifted(c[1]));
+                    self.news.push(u.id);
+                    if k < self.used.len() {
+                        let _ = self.used.remove(k);
+                    }
+                }
+                None => k += 1,
+            }
+        }
+    }
+
+    /// Is there anything that everybody is to be told?
+    pub fn has_news(&self) -> bool {
+        self.news.len() > 0 || self.gone.len() > 0
+    }
+
+    /// How many messages of news there are.
+    pub fn news_len(&self) -> usize {
+        self.news.len().saturating_add(self.gone.len())
+    }
+
+    /// The `k`th message of news: those that are gone first.
+    #[unconfined]
+    pub fn news_at(&self, k: usize) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        if k < self.gone.len() {
+            return Some(told(&self.gone[k], rules::GONE, 0, 0, 0));
+        }
+        let k = k - self.gone.len();
+        if k >= self.news.len() {
+            return None;
+        }
+        let i = fleet::find(self.records.all(), self.news[k])?;
+        self.stands_at(i)
+    }
+
+    /// Everybody has been told.
+    pub fn told_all(&mut self) {
+        self.news.clear();
+        self.gone.clear();
+    }
+
+    /// How many records there are.
+    pub fn len(&self) -> usize {
+        self.records.all().len()
+    }
+
+    /// How the record at `i` is, for whoever comes in and for news. Of one in use: where it is now.
+    #[unconfined]
+    pub fn stands_at(&self, i: usize) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        let all = self.records.all();
+        if i >= all.len() {
+            return None;
+        }
+        let v = &all[i];
+        let (ride, how) = match self.ride_of(v.id) {
+            Some(ride) => (ride, rules::ROLLS),
+            None => (Ride::from_bytes(v.home.kind, &v.ride)?, v.how),
+        };
+        let s = rules::stands(&ride, &seeds(v.home), [v.style, v.look, v.paint]);
+        Some(told(v, how, s.x, s.y, s.angle))
+    }
+
+    /// For a driver: the bits of its vehicle after the inputs that are answered.
+    #[unconfined]
+    pub fn ride_told(&self, who: u16, step: u32, answered: u32) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        let (id, place) = self.seated(who);
+        if id == 0 || place != 0 {
+            return None;
+        }
+        let ride = self.ride_of(id)?;
+        let bits = ride.bytes();
+        if bits.len() > RIDE_MOST as usize {
+            return None;
+        }
+        Some(Tell::Ride { step, answered, id, kind: ride.kind(), bits })
+    }
+
+    /// The vehicles in use within 1 km of `feet`, without the one that `who` drives.
+    #[unconfined]
+    pub fn rolling(&self, world: &World, who: u16, feet: &Feet) -> Vec<Roll>
+        ensures { length result ≤ 64 }
+    {
+        let (inside, place) = self.seated(who);
+        let drives = if place == 0 { inside } else { 0 };
+        let mut list: Vec<Roll> = Vec::new();
+        for u in self.used.iter() {
+            if u.id != drives && list.len() < ROLLS_TOLD && rules::seat(world, &u.ride, 0).within(feet, SEEN_FROM) {
+                let r = rules::rolls(&u.ride);
+                list.push(Roll { id: u.id, x: r.x, y: r.y, z: r.z, angle: r.yaw, pitch: r.pitch, roll: r.roll, steer: r.wheel, speed: r.speed });
+            }
+        }
+        list
+    }
+}
+
+/// The list of records and nothing else, so that its field is private also to the rest of this file.
+pub mod records {
+    use areas::fleet::{self, Sat, Vehicle};
+    use areas::resets::{self, Eye};
+
+    ghost { from Rattle.areas.specs use sound_fleet as areas_sound_fleet };
+
+    /// The records, always a sound list: at most 256, each well formed, no number and no home twice, nobody in two places. The invariant is
+    /// part of the type, so no code can make or change one without proving it, whatever a line asks for.
+    #[derive(Drop)]
+    pub struct Records {
+        list: Vec<Vehicle>,
+        ghost sound: { areas_sound_fleet list },
+    }
+
+    impl Records {
+        pub fn new() -> Records
+            ensures { result.list ≡ [] }
+        {
+            Records { list: Vec::new() }
+        }
+
+        /// To read.
+        pub fn all(&self) -> &[Vehicle]
+            ensures { result.now ≡ self.now.list }
+        {
+            &self.list
+        }
+
+        /// One more, with nobody in it. False, and nothing changed: it may not be.
+        pub fn add(&mut self, v: Vehicle) -> bool
+            ensures added { result ≡ true → self.new.list ≡ self.old.list ++ [ v ] }
+            ensures nothing { result ≡ false → self.new.list ≡ self.old.list }
+        {
+            fleet::add(&mut self.list, v)
+        }
+
+        /// `who` gets into the free place `place` of the record at `i`.
+        pub fn enter(&mut self, i: usize, place: u8, who: u16, now: u64) -> bool
+            ensures nothing { result ≡ false → self.new.list ≡ self.old.list }
+        {
+            fleet::enter(&mut self.list, i, place, who, now)
+        }
+
+        /// `who` gets out, from where is the answer. None: it sits nowhere.
+        pub fn leave(&mut self, who: u16, now: u64) -> Option<Sat>
+            ensures nothing { result ≡ None → self.new.list ≡ self.old.list }
+        {
+            fleet::leave(&mut self.list, who, now)
+        }
+
+        /// `who` moves over to another free place of the vehicle it is in.
+        pub fn over(&mut self, who: u16, place: u8, now: u64) -> bool
+            ensures nothing { result ≡ false → self.new.list ≡ self.old.list }
+        {
+            fleet::over(&mut self.list, who, place, now)
+        }
+
+        /// How the record at `i` is now, after it has moved.
+        pub fn moved(&mut self, i: usize, how: u8, ride: Vec<u8>, area_x: u16, area_y: u16) -> bool
+            ensures nothing { result ≡ false → self.new.list ≡ self.old.list }
+        {
+            fleet::moved(&mut self.list, i, how, ride, area_x, area_y)
+        }
+
+        /// The record at `i` is gone, if it is due (resets.rt) and nobody sits in it: the seed's one stands at its place again.
+        pub fn reset(&mut self, i: usize, eyes: &[Eye], after: u64, now: u64) -> Option<Vehicle>
+            ensures nothing { result ≡ None → self.new.list ≡ self.old.list }
+        {
+            resets::vehicle(&mut self.list, i, eyes, after, now)
+        }
+
+        /// The list for a save: all of it, since it is sound.
+        pub fn copy(&self) -> Vec<Vehicle>
+            ensures { result ≡ self.now.list }
+        {
+            fleet::copy(&self.list)
+        }
+    }
+}
