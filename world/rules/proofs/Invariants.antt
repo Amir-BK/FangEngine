@@ -2,6 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
+from native.List use get_elem?
+from Rattle.rules.specs use all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.rules.types use pack-Entry as Entry
+from Rattle.rules.crate.proofs.Lists use Adding
 from Rattle.rules.crate.given use
     pack-add-given, pack-at-given, pack-count-given, pack-filled-given, pack-join-given, pack-part-given, pack-relabel-given,
     pack-room-given, pack-spend-given, pack-spot-given, pack-spot_in-given
@@ -40,38 +46,45 @@ pack-spot = record {
 
 abbrev pub pack-count {𝓁} : pack-count-given {𝓁, _}
 pack-count = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.n ≤ 18446744073709551615)
+    × (min (now.n + count_in now.item (drop now.i now.list.now)) 18446744073709551615 ≡ min (count_in now.item now.list.now) 18446744073709551615);
   loop-i-measure = λ now. length now.list - now.i;
 }
 
 abbrev pub pack-add {𝓁} : pack-add-given {𝓁, _}
 pack-add = record {
-  onto = λ now. now.left ≤ now.n;
+  onto = λ now. Adding now.item now.n now.args.list.old now.list.old now.left;
   onto-measure = λ now. length now.list - now.i;
-  free = λ now. now.left ≤ now.n;
+  free = λ now. Adding now.item now.n now.args.list.old now.list.old now.left;
   free-measure = λ now. now.left;
 }
 
 abbrev pub pack-spend {𝓁} : pack-spend-given {𝓁, _}
 pack-spend = record {
-  loop-i = λ now. (now.left ≤ now.n) × (now.i ≤ length now.list.old);
+  loop-i = λ now. (now.left ≤ now.n) × (now.i ≤ length now.list.old)
+    × (count_in now.item now.list.old + now.n ≡ count_in now.item now.args.list.old + now.left)
+    × ((x : ℕ) → (x ≡ now.item → ⊥) → count_in x now.list.old ≡ count_in x now.args.list.old);
   loop-i-measure = λ now. now.i;
 }
 
 abbrev pub pack-relabel {𝓁} : pack-relabel-given {𝓁, _}
 pack-relabel = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. now.list.old ≡ relabelled_to now.from now.to now.i now.args.list.old;
   loop-i-measure = λ now. length now.list - now.i;
 }
 
 abbrev pub pack-join {𝓁} : pack-join-given {𝓁, _}
 pack-join = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now.
+    now.list.old ++ all_to (inside_of now.place) (drop now.i now.parted.now)
+      ≡ now.args.list.old ++ laid now.place now.x now.y now.turned now.e ∷ all_to (inside_of now.place) (drop 1 now.parted.now);
   loop-i-measure = λ now. length now.parted - now.i;
 }
 
 abbrev pub pack-part {𝓁} : pack-part-given {𝓁, _}
 pack-part = record {
-  loop-j = λ now. ⊤;
+  loop-j = λ now.
+    (now.out ++ all_to 16 (those now.inside (drop now.j now.list.old)) ≡ lifted now.e ∷ all_to 16 (those now.inside now.list.old))
+      × (now.kept ++ others now.inside (drop now.j now.list.old) ≡ others now.inside now.list.old);
   loop-j-measure = λ now. length now.list - now.j;
 }

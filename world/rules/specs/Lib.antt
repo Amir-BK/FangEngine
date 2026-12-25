@@ -1,3 +1,4 @@
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌++◌, ◌⊎◌, ◌≢◌
 from native.List use get_elem?
@@ -144,3 +145,29 @@ placed to e = record { item = e.item; count = e.count; place = to; x = e.x; y = 
 abbrev pub all_to : ℕ → List Entry → List Entry
 all_to _ [] = []
 all_to to (e ∷ rest) = placed to e ∷ all_to to rest
+
+-- What `take` removes, as a count of the item `x`: `n` if that is what the entry at place `i` of the list holds, else nothing.
+abbrev pub share : ℕ → Option Entry → ℕ → ℕ
+share _ None _ = 0
+share x (Some e) n = cond (eqb e.item x) n 0
+
+abbrev pub taken : ℕ → List Entry → ℕ → ℕ → ℕ
+taken x list i n = share x (get_elem? list i) n
+
+-- The first `k` entries with `from` changed to `to`.
+abbrev pub relabelled_to : ℕ → ℕ → ℕ → List Entry → List Entry
+relabelled_to _ _ _ [] = []
+relabelled_to from to zero list = list
+relabelled_to from to (suc k) (e ∷ rest) = moved from to e ∷ relabelled_to from to k rest
+
+-- The entry `e` as it is at the front of what `part` gives.
+abbrev pub lifted : Entry → Entry
+lifted e = record { item = e.item; count = e.count; place = 0; x = 0; y = 0; turned = false; }
+
+-- The entry `e` laid at a cell, as `join` does with the first.
+abbrev pub laid : ℕ → ℕ → ℕ → Bool → Entry → Entry
+laid place x y turned e = record { item = e.item; count = e.count; place = place; x = x; y = y; turned = turned; }
+
+-- Where the things inside a garment lie that is laid at `place`.
+abbrev pub inside_of : ℕ → ℕ
+inside_of place = cond (ltb place 8) (place + 16) 16

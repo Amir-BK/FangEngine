@@ -1,0 +1,246 @@
+-- Counting and `Every`, one more, one less or one changed. Nothing here cites a goal.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from native.Decide use ℕ_discrete
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.rules.specs use Every, all_to, count_in, held, moved, others, placed, relabelled, relabelled_to, share, those
+from Rattle.rules.types use pack-Entry as Entry
+
+pub cond_elim : (so : List Entry → Type 0) (c : Bool) (a b : List Entry) → so a → so b → so (cond c a b)
+cond_elim so true a b one two = one
+cond_elim so false a b one two = two
+
+-- A list without the one at place `i`.
+abbrev pub but : List Entry → ℕ → List Entry
+but [] _ = []
+but (r ∷ rest) zero = rest
+but (r ∷ rest) (suc i) = r ∷ but rest i
+
+pub but_is : (list : List Entry) (i : ℕ) → take i list ++ drop (i + 1) list ≡ but list i
+but_is [] zero = grind
+but_is [] (suc i) = grind
+but_is (r ∷ rest) zero = grind
+but_is (r ∷ rest) (suc i) =
+  let tail = but_is rest i in
+  grind (tail)
+
+pub count_set : (x : ℕ) (list : List Entry) (i : ℕ) (e u : Entry) → get_elem? list i ≡ Some e →
+  count_in x (set list i u) + held x e ≡ count_in x list + held x u
+count_set x [] i e u found = absurd (grind (found))
+count_set x (r ∷ rest) zero e u found =
+  let same : r ≡ e = grind (found) in
+  grind (ap (held x) same)
+count_set x (r ∷ rest) (suc i) e u found = grind (count_set x rest i e u (grind (found)))
+
+pub count_append : (x : ℕ) (a b : List Entry) → count_in x (a ++ b) ≡ count_in x a + count_in x b
+count_append x [] b = grind
+count_append x (r ∷ rest) b = grind (count_append x rest b)
+
+pub count_but : (x : ℕ) (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
+  count_in x (but list i) + held x e ≡ count_in x list
+count_but x [] i e found = absurd (grind (found))
+count_but x (r ∷ rest) zero e found =
+  let same : r ≡ e = grind (found) in
+  grind (ap (held x) same)
+count_but x (r ∷ rest) (suc i) e found = grind (count_but x rest i e (grind (found)))
+
+pub count_relabelled : (x from to : ℕ) (list : List Entry) → count_in x (relabelled from to list) ≡ count_in x list
+count_relabelled x from to [] = refl
+count_relabelled x from to (r ∷ rest) = grind (count_relabelled x from to rest)
+
+pub count_all_to : (x to : ℕ) (list : List Entry) → count_in x (all_to to list) ≡ count_in x list
+count_all_to x to [] = refl
+count_all_to x to (r ∷ rest) = grind (count_all_to x to rest)
+
+pub count_split : (x inside : ℕ) (list : List Entry) → count_in x (those inside list) + count_in x (others inside list) ≡ count_in x list
+count_split x inside [] = refl
+count_split x inside (r ∷ rest) = grind (count_split x inside rest, count_append)
+
+pub every_get : (so : Entry → Type 0) (list : List Entry) (i : ℕ) (e : Entry) → Every so list → get_elem? list i ≡ Some e → so e
+every_get so [] i e all found = absurd (grind (found))
+every_get so (r ∷ rest) zero e all found =
+  let same : r ≡ e = grind (found) in
+  subst so same all.0
+every_get so (r ∷ rest) (suc i) e all found = every_get so rest i e all.1 (grind (found))
+
+pub every_intro : (so : Entry → Type 0) (list : List Entry) → ((i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → so e) → Every so list
+every_intro so [] each = tt
+every_intro so (r ∷ rest) each = (each zero r refl, every_intro so rest (λ i e found. each (suc i) e (grind (found))))
+
+pub every_imp : (so then : Entry → Type 0) → ((e : Entry) → so e → then e) → (list : List Entry) → Every so list → Every then list
+every_imp so then step [] all = tt
+every_imp so then step (r ∷ rest) all = (step r all.0, every_imp so then step rest all.1)
+
+pub every_set : (so : Entry → Type 0) (list : List Entry) (i : ℕ) (u : Entry) → Every so list → so u → Every so (set list i u)
+every_set so [] i u all one = tt
+every_set so (r ∷ rest) zero u all one = (one, all.1)
+every_set so (r ∷ rest) (suc i) u all one = (all.0, every_set so rest i u all.1 one)
+
+pub every_append : (so : Entry → Type 0) (a b : List Entry) → Every so a → Every so b → Every so (a ++ b)
+every_append so [] b one two = two
+every_append so (r ∷ rest) b one two = (one.0, every_append so rest b one.1 two)
+
+pub every_but : (so : Entry → Type 0) (list : List Entry) (i : ℕ) → Every so list → Every so (but list i)
+every_but so [] zero all = tt
+every_but so [] (suc i) all = grind
+every_but so (r ∷ rest) zero all = all.1
+every_but so (r ∷ rest) (suc i) all = (all.0, every_but so rest i all.1)
+
+pub every_others : (so : Entry → Type 0) (inside : ℕ) (list : List Entry) → Every so list → Every so (others inside list)
+every_others so inside [] all = tt
+every_others so inside (r ∷ rest) all =
+  cond_elim (λ l. Every so (l ++ others inside rest)) (eqb r.place inside) [] [ r ]
+    (every_others so inside rest all.1) (all.0, every_others so inside rest all.1)
+
+pub every_those : (so : Entry → Type 0) (inside : ℕ) (list : List Entry) → Every so list → Every so (those inside list)
+every_those so inside [] all = tt
+every_those so inside (r ∷ rest) all =
+  cond_elim (λ l. Every so (l ++ those inside rest)) (eqb r.place inside) [ r ] []
+    (all.0, every_those so inside rest all.1) (every_those so inside rest all.1)
+
+pub held_is : (x : ℕ) (e : Entry) → e.item ≡ x → held x e ≡ e.count
+held_is x e same = grind (same)
+
+pub held_not : (x : ℕ) (e : Entry) → (e.item ≡ x → ⊥) → held x e ≡ 0
+held_not x e other =
+  let differs : e.item ≢ x = other in
+  grind (differs)
+
+-- What is left of a count from place `i` on.
+pub count_from : (x : ℕ) (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
+  count_in x (drop i list) ≡ held x e + count_in x (drop (i + 1) list)
+count_from x list i e found = grind (ap (count_in x) (drop_next list i found))
+
+-- While something is put in: what has gone in and what is left add up, and nothing else has changed.
+abbrev pub Adding : ℕ → ℕ → List Entry → List Entry → ℕ → Type 0
+Adding item n start list left =
+  (left ≤ n) × (count_in item list + left ≡ count_in item start + n)
+    × ((x : ℕ) → (x ≡ item → ⊥) → count_in x list ≡ count_in x start) × (left ≡ n → list ≡ start)
+
+pub adding_set : (item n : ℕ) (start list : List Entry) (left i k : ℕ) (e q : Entry) → Adding item n start list left →
+  get_elem? list i ≡ Some e → e.item ≡ item → q.item ≡ item → q.count ≡ e.count + k → 0 < k → k ≤ left →
+  Adding item n start (set list i q) (left - k)
+adding_set item n start list left i k e q so-far found mine named grown some most =
+  let had = held_is item e mine in
+  let has = held_is item q named in
+  let sum = count_set item list i e q found in
+  ( omega (so-far.0)
+  , omega (sum, had, has, grown, most, so-far.1)
+  , λ x other.
+      let theirs = count_set x list i e q found in
+      let none = held_not x e (λ same. other (sym same ∙ mine)) in
+      let still = held_not x q (λ same. other (sym same ∙ named)) in
+      omega (theirs, none, still, so-far.2 x other)
+  , λ same. absurd (omega (same, so-far.0, some, most)) )
+
+pub adding_push : (item n : ℕ) (start list : List Entry) (left k : ℕ) (q : Entry) → Adding item n start list left →
+  q.item ≡ item → q.count ≡ k → 0 < k → k ≤ left → Adding item n start (list ++ [ q ]) (left - k)
+adding_push item n start list left k q so-far named many some most =
+  let has = held_is item q named in
+  let sum = count_append item list [ q ] in
+  let one : count_in item [ q ] ≡ held item q = grind in
+  ( omega (so-far.0)
+  , omega (sum, one, has, many, most, so-far.1)
+  , λ x other.
+      let theirs = count_append x list [ q ] in
+      let alone : count_in x [ q ] ≡ held x q = grind in
+      let none = held_not x q (λ same. other (sym same ∙ named)) in
+      omega (theirs, alone, none, so-far.2 x other)
+  , λ same. absurd (omega (same, so-far.0, some, most)) )
+
+-- An entry with fewer of its item.
+pub held_take : (x n : ℕ) (e q : Entry) → q.item ≡ e.item → q.count + n ≡ e.count → held x q + share x (Some e) n ≡ held x e
+held_take x n e q same less = grind (same, less)
+
+-- Two entries of one item that hold together what a third does.
+pub shared : (x : ℕ) (a b c : Entry) → a.item ≡ c.item → b.item ≡ c.item → a.count + b.count ≡ c.count → held x a + held x b ≡ held x c
+shared x a b c one two sum = elim (ℕ_discrete x c.item) [
+  | yes is ↦
+      let ha = held_is x a (one ∙ sym is) in
+      let hb = held_is x b (two ∙ sym is) in
+      let hc = held_is x c (sym is) in
+      omega (ha, hb, hc, sum)
+  | no differs ↦
+      let ha = held_not x a (λ same. differs (sym same ∙ one)) in
+      let hb = held_not x b (λ same. differs (sym same ∙ two)) in
+      let hc = held_not x c (λ same. differs (sym same)) in
+      omega (ha, hb, hc)
+]
+
+pub set_same : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → set list i e ≡ list
+set_same [] i e found = absurd (grind (found))
+set_same (r ∷ rest) zero e found =
+  let same : r ≡ e = grind (found) in
+  ap (λ a. a ∷ rest) (sym same)
+set_same (r ∷ rest) (suc i) e found = ap (λ tail. r ∷ tail) (set_same rest i e (grind (found)))
+
+pub drop_all : (list : List Entry) (n : ℕ) → length list ≤ n → drop n list ≡ []
+drop_all [] zero short = refl
+drop_all [] (suc n) short = refl
+drop_all (r ∷ rest) zero short = absurd (grind (short))
+drop_all (r ∷ rest) (suc n) short = drop_all rest n (grind (short))
+
+pub head_split : (list : List Entry) (e : Entry) → get_elem? list 0 ≡ Some e → list ≡ e ∷ drop 1 list
+head_split [] e found = absurd (grind (found))
+head_split (r ∷ rest) e found =
+  let same : r ≡ e = grind (found) in
+  ap (λ a. a ∷ rest) same
+
+-- Relabelling, one entry at a time.
+
+pub relabelled_none : (from to : ℕ) (list : List Entry) → relabelled_to from to zero list ≡ list
+relabelled_none from to [] = refl
+relabelled_none from to (r ∷ rest) = refl
+
+pub relabel_here : (from to : ℕ) (list : List Entry) (i : ℕ) → get_elem? (relabelled_to from to i list) i ≡ get_elem? list i
+relabel_here from to [] i = refl
+relabel_here from to (r ∷ rest) zero = refl
+relabel_here from to (r ∷ rest) (suc i) =
+  let tail = relabel_here from to rest i in
+  grind (tail)
+
+pub relabel_step : (from to : ℕ) (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
+  set (relabelled_to from to i list) i (moved from to e) ≡ relabelled_to from to (suc i) list
+relabel_step from to [] i e found = absurd (grind (found))
+relabel_step from to (r ∷ rest) zero e found =
+  let same : r ≡ e = grind (found) in
+  ap (λ a. moved from to a ∷ rest) (sym same) ∙ ap (λ tail. moved from to r ∷ tail) (sym (relabelled_none from to rest))
+relabel_step from to (r ∷ rest) (suc i) e found =
+  ap (λ tail. moved from to r ∷ tail) (relabel_step from to rest i e (grind (found)))
+
+pub relabel_done : (from to : ℕ) (list : List Entry) (i : ℕ) → length list ≤ i → relabelled_to from to i list ≡ relabelled from to list
+relabel_done from to [] i short = refl
+relabel_done from to (r ∷ rest) zero short = absurd (grind (short))
+relabel_done from to (r ∷ rest) (suc i) short =
+  ap (λ tail. moved from to r ∷ tail) (relabel_done from to rest i (grind (short)))
+
+pub relabel_length : (from to : ℕ) (list : List Entry) (i : ℕ) → length (relabelled_to from to i list) ≡ length list
+relabel_length from to [] i = refl
+relabel_length from to (r ∷ rest) zero = refl
+relabel_length from to (r ∷ rest) (suc i) =
+  let tail = relabel_length from to rest i in
+  grind (tail)
+
+-- One entry more that is in the place, or is not.
+
+pub those_in : (inside : ℕ) (e : Entry) (rest : List Entry) → e.place ≡ inside → those inside (e ∷ rest) ≡ e ∷ those inside rest
+those_in inside e rest same = grind (same)
+
+pub others_in : (inside : ℕ) (e : Entry) (rest : List Entry) → e.place ≡ inside → others inside (e ∷ rest) ≡ others inside rest
+others_in inside e rest same = grind (same)
+
+pub those_out : (inside : ℕ) (e : Entry) (rest : List Entry) → (e.place ≡ inside → ⊥) → those inside (e ∷ rest) ≡ those inside rest
+those_out inside e rest other =
+  let differs : e.place ≢ inside = other in
+  grind (differs)
+
+pub others_out : (inside : ℕ) (e : Entry) (rest : List Entry) → (e.place ≡ inside → ⊥) → others inside (e ∷ rest) ≡ e ∷ others inside rest
+others_out inside e rest other =
+  let differs : e.place ≢ inside = other in
+  grind (differs)

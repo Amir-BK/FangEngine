@@ -1,8 +1,442 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, length, min, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use elements, get_elem?, lengths, set
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
-from native.List use elements, lengths
+from Rattle.rules.specs use
+    Every, all_to, count_in, held, inside_of, laid, lifted, moved, others, placed, relabelled, relabelled_to, share, taken, those
+from Rattle.rules.types use pack-Entry as Entry
+from Rattle.rules.crate.proofs.Lists use
+    Adding, adding_push, adding_set, but, but_is, count_all_to, count_append, count_but, count_from, count_relabelled, count_set,
+    count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
+    set_same, shared, those_in, those_out
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, drop_next
+from Rattle.rules.crate.needs use
+    pack-add-free-preserved-goal, pack-add-onto-preserved-goal, pack-count-loop-i-preserved-goal,
+    pack-take-returns-clause-counted-goal, pack-take-returns-then-n-count-clause-counted-goal,
+    pack-shift-returns-then-count-most-clause-counted-goal, pack-shift-returns-then-n-count-2-clause-counted-goal,
+    pack-shift-returns-clause-counted-goal, pack-relabel-loop-i-preserved-goal, pack-relabel-returns-clause-all-goal,
+    pack-part-loop-j-preserved-goal, pack-part-returns-clause-counted-goal, pack-join-loop-i-preserved-goal,
+    pack-join-returns-clause-counted-goal
+
+pub mod Lists
 
 pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)
+
+-- Counting.
+
+-- Stopping at the most a u64 holds, in two steps or in one.
+pub min_min : (a b m : ℕ) → min (min a m + b) m ≡ min (a + b) m
+min_min a b m = grind
+
+pub pack-count-loop-i-preserved {𝓁} : pack-count-loop-i-preserved-goal {𝓁}
+pack-count-loop-i-preserved known =
+  let list = known.args.list.now in
+  let item = known.args.item in
+  let n = known.loop-i.n in
+  let i = known.loop-i.i in
+  let e = known.element-list.value in
+  let rest = count_in item (drop (i + 1) list) in
+  let split = count_from item list i e known.element-list.is in
+  let next : known.i.result ≡ i + 1 = known.i.is in
+  let so-far = known.loop-i.invariant.1 in
+  elim known.if-item-item.branch [
+    | inl way ↦
+        let sum : way.saturating_add-n.result ≡ min (n + e.count) 18446744073709551615 = grind (way.saturating_add-n.ensures.value) in
+        let now : known.if-item-item.n ≡ min (n + e.count) 18446744073709551615 = way.n-is ∙ sum in
+        let mine : held item e ≡ e.count = grind (way.if-item-item.is) in
+        let both = min_min (n + e.count) rest 18446744073709551615 in
+        ( grind (now)
+        , grind (now, next, both, split, mine, so-far) )
+    | inr way ↦
+        let other : e.item ≢ item = way.if-item-item.is in
+        let none : held item e ≡ 0 = grind (other) in
+        ( grind (way.n-is, known.loop-i.invariant.0)
+        , grind (way.n-is, next, split, none, so-far) )
+  ]
+
+-- Taking out of one entry: fewer in it, or it is gone.
+
+pub pack-take-returns-then-n-count-clause-counted {𝓁} : pack-take-returns-then-n-count-clause-counted-goal {𝓁}
+pack-take-returns-then-n-count-clause-counted known x =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let n = known.args.n in
+  let e = known.element-value.value in
+  let q : Entry = record { item = e.item; count = e.count - n; place = e.place; x = e.x; y = e.y; turned = e.turned; } in
+  let seen : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let found : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let new : known.args.list.new ≡ set old i q =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let fewer : n < e.count = known.if-n-count.is in
+  let less : q.count + n ≡ e.count = omega (fewer) in
+  let one = held_take x n e q refl less in
+  let sum = count_set x old i e q found in
+  let share : taken x old i n ≡ share x (Some e) n = ap (λ o. share x o n) found in
+  let now : count_in x known.args.list.new ≡ count_in x (set old i q) = ap (count_in x) new in
+  omega (one, sum, share, now)
+
+pub pack-take-returns-clause-counted {𝓁} : pack-take-returns-clause-counted-goal {𝓁}
+pack-take-returns-clause-counted known x =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let e = known.element-value.value in
+  let seen : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let found : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let new : known.args.list.new ≡ but old i = known.remove.ensures.rest ∙ but_is old i in
+  let gone = count_but x old i e found in
+  let all : share x (Some e) e.count ≡ held x e = refl in
+  let share : taken x old i e.count ≡ share x (Some e) e.count = ap (λ o. share x o e.count) found in
+  let now : count_in x known.args.list.new ≡ count_in x (but old i) = ap (count_in x) new in
+  omega (gone, all, share, now)
+
+-- Putting in: a turn of either loop.
+
+pub pack-add-onto-preserved {𝓁} : pack-add-onto-preserved-goal {𝓁}
+pack-add-onto-preserved known =
+  let item = known.args.item in
+  let n = known.args.n in
+  let start = known.args.list.old in
+  let list = known.onto.list in
+  let left = known.onto.left in
+  let i = known.onto.i in
+  let e = known.element-value.value in
+  let seen : known.deref-e.result.now ≡ list = grind (known.deref-e.ensures.value) in
+  let found : get_elem? list i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  elim known.after-if-item-item.branch [
+    | inl way ↦
+        let k = way.if-left-most.k in
+        let q : Entry = record { item = e.item; count = e.count + k; place = e.place; x = e.x; y = e.y; turned = e.turned; } in
+        let new : known.after-if-item-item.list ≡ set list i q =
+          grind (way.list-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let rest : known.after-if-item-item.left ≡ left - k = grind (way.left-is, way.left.is) in
+        let room : e.count < known.stack-most.result = way.if-count-most.is in
+        let some : 0 < left = way.if-left-gt0.is in
+        let sizes : (0 < k) × (k ≤ left) = elim way.if-left-most.branch [
+          | inl w ↦
+              let is : k ≡ left = w.k-is in
+              (omega (is, some), omega (is))
+          | inr w ↦
+              let is : k ≡ known.stack-most.result - e.count = w.k-is ∙ w.k.is in
+              let above : known.stack-most.result - e.count ≤ left = w.if-left-most.is in
+              (omega (is, room), omega (is, above))
+        ] in
+        let added = adding_set item n start list left i k e q known.onto.invariant found way.if-item-item.is way.if-item-item.is refl
+          sizes.0 sizes.1 in
+        subst (λ l. Adding item n start l known.after-if-item-item.left) (sym new)
+          (subst (λ m. Adding item n start (set list i q) m) (sym rest) added)
+    | inr way ↦
+        subst (λ l. Adding item n start l known.after-if-item-item.left) (sym way.list-is)
+          (subst (λ m. Adding item n start list m) (sym way.left-is) known.onto.invariant)
+  ]
+
+pub pack-add-free-preserved {𝓁} : pack-add-free-preserved-goal {𝓁}
+pack-add-free-preserved known =
+  let item = known.args.item in
+  let n = known.args.n in
+  let start = known.args.list.old in
+  let list = known.free.list in
+  let left = known.free.left in
+  let k = known.if-left-most-2.k in
+  let at = known.in-Some.field-0 in
+  let q : Entry = record { item = item; count = k; place = at.place; x = at.x; y = at.y; turned = at.turned; } in
+  let new : known.borrow-push.new ≡ list ++ [ q ] = known.push.ensures.value in
+  let rest : known.left.result ≡ left - k = known.left.is in
+  let some : 0 < left = known.free-test.is in
+  let most : 0 < known.stack-most.result = known.stack-most.ensures.value in
+  let sizes : (0 < k) × (k ≤ left) = elim known.if-left-most-2.branch [
+    | inl w ↦
+        let is : k ≡ left = w.k-is in
+        (omega (is, some), omega (is))
+    | inr w ↦
+        let is : k ≡ known.stack-most.result = w.k-is in
+        let above : known.stack-most.result ≤ left = w.if-left-most-2.is in
+        (omega (is, most), omega (is, above))
+  ] in
+  let added = adding_push item n start list left k q known.free.invariant refl refl sizes.0 sizes.1 in
+  subst (λ l. Adding item n start l known.left.result) (sym new) (subst (λ m. Adding item n start (list ++ [ q ]) m) (sym rest) added)
+
+-- Moving: onto a stack, a part of a stack to free cells, or the whole entry, with what is in it.
+
+pub pack-shift-returns-then-count-most-clause-counted {𝓁} : pack-shift-returns-then-count-most-clause-counted-goal {𝓁}
+pack-shift-returns-then-count-most-clause-counted known k =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let j = known.in-Some.field-0 in
+  let n = known.args.n in
+  let e = known.element-value.value in
+  let b = known.element-value-2.value in
+  let m = known.if-n-most.k in
+  let q : Entry = record { item = b.item; count = b.count + m; place = b.place; x = b.x; y = b.y; turned = b.turned; } in
+  let r : Entry = record { item = e.item; count = m; place = e.place; x = e.x; y = e.y; turned = e.turned; } in
+  let left : Entry = record { item = e.item; count = e.count - m; place = e.place; x = e.x; y = e.y; turned = e.turned; } in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let seen-b : known.deref-b.result.now ≡ old = grind (known.deref-b.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let second : get_elem? old j ≡ Some b = subst (λ l. get_elem? l j ≡ Some b) seen-b known.element-value-2.is in
+  let other : i ≡ j → ⊥ = λ is. known.if-j-i.is (sym is) in
+  let mid : known.borrow-deref_mut.new ≡ set old j q =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let still : get_elem? (set old j q) i ≡ Some e = at_set_other old j i q other ∙ first in
+  let whole : n ≤ e.count = known.if-n-count.is in
+  let fits : m ≤ n = elim known.if-n-most.branch [
+    | inl w ↦ let is : m ≡ n = w.k-is in omega (is)
+    | inr w ↦
+        let is : m ≡ known.stack-most.result - b.count = w.k-is ∙ w.k.is in
+        let above : known.stack-most.result - b.count ≤ n = w.if-n-most.is in
+        omega (is, above)
+  ] in
+  let one = count_set k old j b q second in
+  let gained = shared k b r q refl (sym known.if-item-item.is) refl in
+  elim known.if-k-count.branch [
+    | inl way ↦
+        let new : known.args.list.new ≡ set (set old j q) i left =
+          grind (mid, way.deref_mut-then-k-count.ensures.before, way.deref_mut-then-k-count.ensures.after, way.end-value-2) in
+        let fewer : m < e.count = way.if-k-count.is in
+        let sum : left.count + r.count ≡ e.count = omega (fewer) in
+        let lost = shared k left r e refl refl sum in
+        let two = count_set k (set old j q) i e left still in
+        let now : count_in k known.args.list.new ≡ count_in k (set (set old j q) i left) = ap (count_in k) new in
+        omega (one, gained, lost, two, now)
+    | inr way ↦
+        let new : known.args.list.new ≡ but (set old j q) i =
+          way.remove.ensures.rest ∙ ap (λ l. take i l ++ drop (i + 1) l) mid ∙ but_is (set old j q) i in
+        let all : e.count ≤ m = way.if-k-count.is in
+        let same : r.count ≡ e.count = omega (all, fits, whole) in
+        let lost : held k r ≡ held k e = ap (λ c. cond (eqb e.item k) c 0) same in
+        let two = count_but k (set old j q) i e still in
+        let now : count_in k known.args.list.new ≡ count_in k (but (set old j q) i) = ap (count_in k) new in
+        omega (one, gained, lost, two, now)
+  ]
+
+pub pack-shift-returns-then-n-count-2-clause-counted {𝓁} : pack-shift-returns-then-n-count-2-clause-counted-goal {𝓁}
+pack-shift-returns-then-n-count-2-clause-counted known k =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let n = known.args.n in
+  let e = known.element-value.value in
+  let left : Entry = record { item = e.item; count = e.count - n; place = e.place; x = e.x; y = e.y; turned = e.turned; } in
+  let gone : Entry = record { item = e.item; count = n; place = known.args.place; x = known.args.x; y = known.args.y; turned = known.args.turned; } in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let mid : known.borrow-deref_mut-then-n-count.new ≡ set old i left =
+    grind (known.deref_mut-then-n-count.ensures.before, known.deref_mut-then-n-count.ensures.after, known.end-value) in
+  let new : known.args.list.new ≡ set old i left ++ [ gone ] = known.push.ensures.value ∙ ap (λ l. l ++ [ gone ]) mid in
+  let fewer : n < e.count = known.if-n-count-2.is in
+  let sum : left.count + gone.count ≡ e.count = omega (fewer) in
+  let split = shared k left gone e refl refl sum in
+  let one = count_set k old i e left first in
+  let two = count_append k (set old i left) [ gone ] in
+  let alone : count_in k [ gone ] ≡ held k gone = grind in
+  let now : count_in k known.args.list.new ≡ count_in k (set old i left ++ [ gone ]) = ap (count_in k) new in
+  omega (split, one, two, alone, now)
+
+pub pack-shift-returns-clause-counted {𝓁} : pack-shift-returns-clause-counted-goal {𝓁}
+pack-shift-returns-clause-counted known k =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let e = known.element-value.value in
+  let u : Entry = record { item = e.item; count = e.count; place = known.args.place; x = known.args.x; y = known.args.y; turned = known.args.turned; } in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let mid : known.borrow-deref_mut-2.new ≡ set old i u =
+    grind (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.end-value) in
+  let one = count_set k old i e u first in
+  let same : held k u ≡ held k e = refl in
+  let moved-count : count_in k known.borrow-deref_mut-2.new ≡ count_in k (set old i u) = ap (count_in k) mid in
+  let now : count_in k known.args.list.new ≡ count_in k known.borrow-deref_mut-2.new = elim known.after-if-full.branch [
+    | inl way ↦
+        ap (count_in k) way.relabel.ensures.all
+          ∙ count_relabelled k (e.place + 16) (known.args.place + 16) known.borrow-deref_mut-2.new
+    | inr way ↦ ap (count_in k) way.end-list
+  ] in
+  omega (one, same, moved-count, now)
+
+pub pack-relabel-loop-i-preserved {𝓁} : pack-relabel-loop-i-preserved-goal {𝓁}
+pack-relabel-loop-i-preserved known =
+  let start = known.args.list.old in
+  let from = known.args.from in
+  let to = known.args.to in
+  let list = known.loop-i.list in
+  let i = known.loop-i.i in
+  let e = known.element-value.value in
+  let so-far : list ≡ relabelled_to from to i start = known.loop-i.invariant in
+  let seen : known.deref-e.result.now ≡ list = grind (known.deref-e.ensures.value) in
+  let found : get_elem? list i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let there : get_elem? start i ≡ Some e = sym (relabel_here from to start i) ∙ ap (λ l. get_elem? l i) (sym so-far) ∙ found in
+  let next : known.i.result ≡ suc i = grind (known.i.is) in
+  let step = relabel_step from to start i e there in
+  let after : known.if-place-from.list ≡ relabelled_to from to (suc i) start = elim known.if-place-from.branch [
+    | inl way ↦
+        let q : Entry = record { item = e.item; count = e.count; place = to; x = e.x; y = e.y; turned = e.turned; } in
+        let new : known.if-place-from.list ≡ set list i q =
+          grind (way.list-is, way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value) in
+        let is : moved from to e ≡ q = grind (way.if-place-from.is) in
+        new ∙ ap (λ a. set list i a) (sym is) ∙ ap (λ l. set l i (moved from to e)) so-far ∙ step
+    | inr way ↦
+        let other : e.place ≢ from = way.if-place-from.is in
+        let is : moved from to e ≡ e = grind (other) in
+        way.list-is ∙ sym (set_same list i e found) ∙ ap (λ a. set list i a) (sym is) ∙ ap (λ l. set l i (moved from to e)) so-far ∙ step
+  ] in
+  after ∙ ap (λ k. relabelled_to from to k start) (sym next)
+
+pub pack-relabel-returns-clause-all {𝓁} : pack-relabel-returns-clause-all-goal {𝓁}
+pack-relabel-returns-clause-all known =
+  let start = known.args.list.old in
+  let from = known.args.from in
+  let to = known.args.to in
+  let i = known.loop-i.i in
+  let so-far : known.loop-i.list ≡ relabelled_to from to i start = known.loop-i.invariant in
+  let past : known.len.result ≤ i = known.loop-i-test.is in
+  let seen : known.len.result ≡ length known.loop-i.list = grind (known.len.ensures.value) in
+  let long = relabel_length from to start i in
+  let same : length known.loop-i.list ≡ length (relabelled_to from to i start) = ap length so-far in
+  let short : length start ≤ i = omega (past, seen, long, same) in
+  known.end-list ∙ so-far ∙ relabel_done from to start i short
+
+-- Parting: what is in the garment goes one way, the rest the other.
+
+pub pack-part-loop-j-preserved {𝓁} : pack-part-loop-j-preserved-goal {𝓁}
+pack-part-loop-j-preserved known =
+  let list = known.borrow-remove.new in
+  let inside = known.inside.result in
+  let j = known.loop-j.j in
+  let out = known.loop-j.out in
+  let kept = known.loop-j.kept in
+  let t = known.element-value.value in
+  let rest = drop (j + 1) list in
+  let seen : known.deref-t.result.now ≡ list = grind (known.deref-t.ensures.value) in
+  let found : get_elem? list j ≡ Some t = subst (λ l. get_elem? l j ≡ Some t) seen known.element-value.is in
+  let split : drop j list ≡ t ∷ rest = drop_next list j found in
+  let next : known.j.result ≡ j + 1 = known.j.is in
+  let one : out ++ all_to 16 (those inside (t ∷ rest)) ≡ lifted known.remove-e.result ∷ all_to 16 (those inside list) =
+    ap (λ l. out ++ all_to 16 (those inside l)) (sym split) ∙ known.loop-j.invariant.0 in
+  let two : kept ++ others inside (t ∷ rest) ≡ others inside list =
+    ap (λ l. kept ++ others inside l) (sym split) ∙ known.loop-j.invariant.1 in
+  let after :
+    (known.if-place-inside.out ++ all_to 16 (those inside rest) ≡ lifted known.remove-e.result ∷ all_to 16 (those inside list))
+      × (known.if-place-inside.kept ++ others inside rest ≡ others inside list) =
+    elim known.if-place-inside.branch [
+      | inl way ↦
+          let is : t.place ≡ inside = way.if-place-inside.is in
+          let new : known.if-place-inside.out ≡ out ++ [ placed 16 t ] = way.out-is ∙ way.push-then-place-inside.ensures.value in
+          let grown : all_to 16 (those inside (t ∷ rest)) ≡ placed 16 t ∷ all_to 16 (those inside rest) =
+            ap (all_to 16) (those_in inside t rest is) in
+          let first : known.if-place-inside.out ++ all_to 16 (those inside rest)
+              ≡ lifted known.remove-e.result ∷ all_to 16 (those inside list) =
+            ap (λ l. l ++ all_to 16 (those inside rest)) new
+              ∙ append_assoc out [ placed 16 t ] (all_to 16 (those inside rest))
+              ∙ ap (λ l. out ++ l) (sym grown) ∙ one in
+          let second : known.if-place-inside.kept ++ others inside rest ≡ others inside list =
+            ap (λ l. l ++ others inside rest) way.kept-is ∙ ap (λ l. kept ++ l) (sym (others_in inside t rest is)) ∙ two in
+          (first, second)
+      | inr way ↦
+          let other : t.place ≡ inside → ⊥ = way.if-place-inside.is in
+          let new : known.if-place-inside.kept ≡ kept ++ [ t ] = way.kept-is ∙ way.push-else-place-inside.ensures.value in
+          let first : known.if-place-inside.out ++ all_to 16 (those inside rest)
+              ≡ lifted known.remove-e.result ∷ all_to 16 (those inside list) =
+            ap (λ l. l ++ all_to 16 (those inside rest)) way.out-is
+              ∙ ap (λ l. out ++ all_to 16 l) (sym (those_out inside t rest other)) ∙ one in
+          let second : known.if-place-inside.kept ++ others inside rest ≡ others inside list =
+            ap (λ l. l ++ others inside rest) new ∙ append_assoc kept [ t ] (others inside rest)
+              ∙ ap (λ l. kept ++ l) (sym (others_out inside t rest other)) ∙ two in
+          (first, second)
+    ] in
+  subst (λ k. (known.if-place-inside.out ++ all_to 16 (those inside (drop k list)) ≡ lifted known.remove-e.result ∷ all_to 16 (those inside list))
+      × (known.if-place-inside.kept ++ others inside (drop k list) ≡ others inside list))
+    (sym next) after
+
+pub pack-part-returns-clause-counted {𝓁} : pack-part-returns-clause-counted-goal {𝓁}
+pack-part-returns-clause-counted known k =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let e = known.remove-e.result in
+  let list = known.borrow-remove.new in
+  let found : get_elem? old i ≡ Some e = known.remove-e.ensures.value in
+  let removed : list ≡ but old i = known.remove-e.ensures.rest ∙ but_is old i in
+  let gone = count_but k old i e found in
+  let fewer : count_in k list ≡ count_in k (but old i) = ap (count_in k) removed in
+  let head : held k (lifted e) ≡ held k e = refl in
+  let now : count_in k known.args.list.new ≡ count_in k known.if-place-lt8.list = ap (count_in k) known.end-list in
+  elim known.if-place-lt8.branch [
+    | inl way ↦
+        let inside = way.inside.result in
+        let j = way.loop-j.j in
+        let past : way.len-then-place-lt8.result ≤ j = way.loop-j-test.is in
+        let seen : way.len-then-place-lt8.result ≡ length list = grind (way.len-then-place-lt8.ensures.value) in
+        let done : drop j list ≡ [] = drop_all list j (omega (past, seen)) in
+        let out : way.loop-j.out ≡ lifted e ∷ all_to 16 (those inside list) =
+          sym (append-nil way.loop-j.out) ∙ ap (λ l. way.loop-j.out ++ all_to 16 (those inside l)) (sym done) ∙ way.loop-j.invariant.0 in
+        let kept : way.loop-j.kept ≡ others inside list =
+          sym (append-nil way.loop-j.kept) ∙ ap (λ l. way.loop-j.kept ++ others inside l) (sym done) ∙ way.loop-j.invariant.1 in
+        let handed : count_in k known.if-place-lt8.out ≡ held k (lifted e) + count_in k (all_to 16 (those inside list)) =
+          ap (count_in k) (way.out-is ∙ out) in
+        let stayed : count_in k known.if-place-lt8.list ≡ count_in k (others inside list) = ap (count_in k) (way.list-is ∙ kept) in
+        let all = count_all_to k 16 (those inside list) in
+        let both = count_split k inside list in
+        omega (gone, fewer, head, now, handed, stayed, all, both)
+    | inr way ↦
+        let out : known.if-place-lt8.out ≡ [ lifted e ] =
+          way.out-is ∙ known.push.ensures.value ∙ ap (λ l. l ++ [ lifted e ]) known.new-out.ensures.value in
+        let handed : count_in k known.if-place-lt8.out ≡ count_in k [ lifted e ] = ap (count_in k) out in
+        let alone : count_in k [ lifted e ] ≡ held k (lifted e) = grind in
+        let stayed : count_in k known.if-place-lt8.list ≡ count_in k list = ap (count_in k) way.list-is in
+        omega (gone, fewer, head, now, handed, alone, stayed)
+  ]
+
+-- Joining.
+
+pub pack-join-loop-i-preserved {𝓁} : pack-join-loop-i-preserved-goal {𝓁}
+pack-join-loop-i-preserved known =
+  let parted = known.args.parted.now in
+  let place = known.args.place in
+  let list = known.loop-i.list in
+  let i = known.loop-i.i in
+  let t = known.element-parted-2.value in
+  let inside = inside_of place in
+  let rest = drop (i + 1) parted in
+  let split : drop i parted ≡ t ∷ rest = drop_next parted i known.element-parted-2.is in
+  let next : known.i.result ≡ i + 1 = known.i.is in
+  let there : known.if-place-lt8.value ≡ inside = elim known.if-place-lt8.branch [
+    | inl w ↦
+        let is : known.if-place-lt8.value ≡ place + 16 = w.value-is in
+        grind (is, w.if-place-lt8.is)
+    | inr w ↦
+        let is : known.if-place-lt8.value ≡ 16 = w.value-is in
+        grind (is, w.if-place-lt8.is)
+  ] in
+  let new : known.borrow-push-2.new ≡ list ++ [ placed inside t ] =
+    known.push-2.ensures.value ∙ ap (λ p. list ++ [ placed p t ]) there in
+  let after : known.borrow-push-2.new ++ all_to inside rest ≡ list ++ all_to inside (drop i parted) =
+    ap (λ l. l ++ all_to inside rest) new ∙ append_assoc list [ placed inside t ] (all_to inside rest)
+      ∙ ap (λ l. list ++ all_to inside l) (sym split) in
+  ap (λ k. known.borrow-push-2.new ++ all_to inside (drop k parted)) next ∙ after ∙ known.loop-i.invariant
+
+pub pack-join-returns-clause-counted {𝓁} : pack-join-returns-clause-counted-goal {𝓁}
+pack-join-returns-clause-counted known _ k =
+  let parted = known.args.parted.now in
+  let place = known.args.place in
+  let start = known.args.list.old in
+  let i = known.loop-i.i in
+  let e = known.element-parted.value in
+  let inside = inside_of place in
+  let head = laid place known.args.x known.args.y known.args.turned e in
+  let past : known.len-3.result ≤ i = known.loop-i-test.is in
+  let seen : known.len-3.result ≡ length parted = grind (known.len-3.ensures.value) in
+  let done : drop i parted ≡ [] = drop_all parted i (omega (past, seen)) in
+  let whole : known.loop-i.list ≡ start ++ head ∷ all_to inside (drop 1 parted) =
+    sym (append-nil known.loop-i.list) ∙ ap (λ l. known.loop-i.list ++ all_to inside l) (sym done) ∙ known.loop-i.invariant in
+  let now : count_in k known.args.list.new ≡ count_in k (start ++ head ∷ all_to inside (drop 1 parted)) =
+    ap (count_in k) (known.end-list ∙ whole) in
+  let sum = count_append k start (head ∷ all_to inside (drop 1 parted)) in
+  let apart : count_in k (head ∷ all_to inside (drop 1 parted)) ≡ held k head + count_in k (all_to inside (drop 1 parted)) = grind in
+  let all = count_all_to k inside (drop 1 parted) in
+  let first : count_in k parted ≡ held k e + count_in k (drop 1 parted) = ap (count_in k) (head_split parted e known.element-parted.is) in
+  let same : held k head ≡ held k e = refl in
+  omega (now, sum, apart, all, first, same)
