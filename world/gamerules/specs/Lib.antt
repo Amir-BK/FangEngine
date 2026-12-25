@@ -9,9 +9,9 @@ from Rattle.gamerules.types use pack-Entry as Entry
 abbrev pub size_of : ℕ → ℕ × ℕ
 size_of i =
   cond (eqb i 0 || eqb i 1 || eqb i 3 || eqb i 7) (2, 2)
-    (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8) (1, 2)
+    (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8 || eqb i 53) (1, 2)
     (cond (eqb i 9 || eqb i 10) (2, 3)
-    (cond (eqb i 11 || eqb i 53) (1, 3)
+    (cond (eqb i 11) (1, 3)
     (cond (eqb i 13) (3, 3)
     (cond (eqb i 14) (1, 5)
     (cond (eqb i 15) (1, 2)

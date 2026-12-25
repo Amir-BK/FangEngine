@@ -19,9 +19,9 @@ pub const INSIDE: u8 = 16;
 pub fn size(item: u8) -> (u8, u8) {
     match item {
         0 | 1 | 3 | 7 => (2, 2),       // cans, chips, peanut butter
-        2 | 4 | 5 | 8 => (1, 2),       // bars, crackers, a soda
+        2 | 4 | 5 | 8 | 53 => (1, 2),  // bars, crackers, a soda, a fire bottle
         9 | 10 => (2, 3),              // cereal, an MRE
-        11 | 53 => (1, 3),             // bottles
+        11 => (1, 3),                  // a water bottle
         13 => (3, 3),                  // a medkit
         14 => (1, 5),                  // the bat
         15 => (1, 2),                  // a knife

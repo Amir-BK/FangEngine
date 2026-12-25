@@ -37,6 +37,7 @@ use fang::frame::Framebuffer;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT};
 use fang::math::{atan2, cos, sin, tan, Quat, Vec3};
 use flightlib::model::CameraKind;
+use survival::bag::Cell;
 use survival::mode::{self, Mode};
 use worldgen::airfield::Airfield;
 use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
@@ -463,6 +464,9 @@ impl Game {
                 s.fight.loaded[survival::weapon::PISTOL as usize] = AGAIN_LOADED;
                 s.bag.add(survival::item::BAT, 1);
                 s.bag.add(survival::item::BANDAGE, 2);
+                // (the bandages under the rounds, so that the pistol, 3x2, has room beside them when it is put away)
+                let legs = survival::bag::INSIDE + survival::bag::LEGS;
+                let _ = s.bag.drag(Cell::new(legs, 1, 0), Cell::new(legs, 0, 1), false, 2, &mut s.hand_from);
                 s.bag.add(survival::item::FIRE_BOTTLE, 1);
                 let again = if old.clock.is_night() { AGAIN_NIGHT } else { AGAIN_HOUR };
                 if s.clock.hour < again && s.clock.hour > survival::night::NIGHT_UNTIL {
