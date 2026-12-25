@@ -303,8 +303,93 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
     true
 }
 
+// What the room of a public building may hold to wear (loot::garment): packs and vests where police and soldiers were, work
+// clothes in sheds, port and industry, what a hiker takes along up on the mountain.
+fn place_clothes(kind: u8) -> loot::Chances {
+    use crate::{barn, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
+    use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
+    use worldgen::outposts::{BASE, NUCLEAR, PRISON, WATCH};
+    const SERVICE: u8 = crate::civic::SERVICE;
+    const POLICE_ROOM: u8 = SERVICE + POLICE;
+    const SCHOOL_ROOM: u8 = SERVICE + SCHOOL;
+    const FIRE_ROOM: u8 = SERVICE + FIRE;
+    const POWER_ROOM: u8 = SERVICE + POWER;
+    const NUCLEAR_ROOM: u8 = SERVICE + NUCLEAR;
+    const PRISON_ROOM: u8 = SERVICE + PRISON;
+    const BASE_ROOM: u8 = SERVICE + BASE;
+    const WATCH_ROOM: u8 = SERVICE + WATCH;
+    const CONTROL_ROOM: u8 = SERVICE + sites::CONTROL;
+    const HANGAR_ROOM: u8 = SERVICE + sites::HANGAR;
+    const GATE_ROOM: u8 = SERVICE + sites::GATEHOUSE;
+    const STORE_ROOM: u8 = SERVICE + sites::STORE;
+    match kind {
+        POLICE_ROOM => &[(item::VEST, 150), (item::JACKET, 60), (item::CAP, 60), (item::TACTICAL_PACK, 30)],
+        BASE_ROOM => &[(item::VEST, 120), (item::CARGO_PANTS, 80), (item::BOONIE, 60), (item::TACTICAL_PACK, 40)],
+        GATE_ROOM => &[(item::VEST, 80), (item::JACKET, 60), (item::CAP, 60)],
+        WATCH_ROOM => &[(item::BOONIE, 120), (item::JACKET, 60), (item::VEST, 60), (item::HIKING_PACK, 50)],
+        CONTROL_ROOM => &[(item::JACKET, 100), (item::CAP, 50)],
+        PRISON_ROOM => &[(item::TEE, 100), (item::JEANS, 100), (item::BEANIE, 50)],
+        SCHOOL_ROOM => &[(item::DAYPACK, 180), (item::HOODIE, 40), (item::CAP, 30)],
+        FIRE_ROOM => &[(item::JACKET, 150), (item::CARGO_PANTS, 100)],
+        POWER_ROOM | NUCLEAR_ROOM | HANGAR_ROOM => &[(item::CARGO_PANTS, 100), (item::JACKET, 60), (item::CAP, 40)],
+        STORE_ROOM => &[(item::CARGO_PANTS, 80), (item::JACKET, 50), (item::VEST, 40), (item::FIELD_PACK, 50)],
+        premises::BACKROOM => &[(item::CARGO_PANTS, 120), (item::CAP, 80)],
+        barn::HALL => &[(item::CARGO_PANTS, 120), (item::JACKET, 90), (item::CAP, 60), (item::HIKING_PACK, 30)],
+        lodge::HALL => &[(item::JACKET, 120), (item::BEANIE, 90), (item::HOODIE, 60), (item::HIKING_PACK, 30)],
+        lodge::SKIS => &[(item::JACKET, 180), (item::BEANIE, 120), (item::CARGO_PANTS, 80), (item::HIKING_PACK, 120)],
+        portside::WAREHOUSE_ROOM => &[(item::CARGO_PANTS, 180), (item::JACKET, 120)],
+        portside::FISH_ROOM => &[(item::JACKET, 120), (item::CARGO_PANTS, 80), (item::BEANIE, 60)],
+        portside::LOBBY => &[(item::JACKET, 100), (item::CAP, 50)],
+        sheds::SHED | sheds::BENCH => &[(item::CARGO_PANTS, 100), (item::JACKET, 80), (item::BEANIE, 70)],
+        ship::CABIN => &[(item::TEE, 60), (item::JEANS, 60), (item::HOODIE, 100), (item::JACKET, 100), (item::BEANIE, 50)],
+        ship::HOLD => &[(item::CARGO_PANTS, 100), (item::FIELD_PACK, 80)],
+        lighthouse::WATCHROOM => &[(item::JACKET, 150), (item::BEANIE, 100)],
+        transmitter::OPERATOR => &[(item::HOODIE, 120), (item::CAP, 80)],
+        _ => &[],
+    }
+}
+
+// The garment a room has beside its other things (at most one): in a wardrobe or a drawer if the room has one, else in another
+// piece that holds things; a room with none of those has none.
+fn dress(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
+    let list = if kind >= crate::civic::SERVICE { place_clothes(kind) } else { loot::home_clothes(kind) };
+    let what = match loot::garment(seed, list) {
+        Some(w) => w,
+        None => return false,
+    };
+    let mut into: Vec<usize> = Vec::new();
+    for i in 0..kinds.len() {
+        if kinds[i] == loot::WARDROBE || kinds[i] == loot::DRESSER {
+            into.push(i);
+        }
+    }
+    if into.is_empty() {
+        for i in 0..kinds.len() {
+            if loot::searchable(kinds[i]) {
+                into.push(i);
+            }
+        }
+    }
+    if into.is_empty() {
+        return false;
+    }
+    let at = into[mix(seed, 960) as usize % into.len()];
+    out.push(Rolled { stack: Stack { item: what, count: 1 }, at: at });
+    true
+}
+
 // The roll of one seed over a list of pieces of the kinds `kinds` in a room of houseplan kind `kind`: `at` indexes `kinds`.
-fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
+pub fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
+    things_for(seed, kind, kinds, out);
+    // (last, so that nothing above takes it for one of its own and changes it)
+    let mut garment: Vec<Rolled> = Vec::new();
+    if dress(seed, kind, kinds, &mut garment) {
+        out.push(garment[0]);
+    }
+}
+
+// All of a room but that garment.
+fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
         use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
         use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
@@ -365,8 +450,9 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
             }
         }
     }
-    // One independent chance per room. Prefer the furniture that normally holds the supply.
-    if mix(seed, 710) % 100 < 26 {
+    // One independent chance per room, but not in one that has a garment (dress): a house is not to be fuller for its clothes.
+    // Prefer the furniture that normally holds the supply.
+    if mix(seed, 710) % 100 < 26 && loot::garment(seed, loot::home_clothes(kind)).is_none() {
         let start = (mix(seed, 711) as usize) % kinds.len().max(1);
         for k in 0..kinds.len() {
             let at = (start + k) % kinds.len();

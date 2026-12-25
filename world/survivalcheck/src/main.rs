@@ -8,6 +8,7 @@ mod director;
 mod boats;
 mod breaking;
 mod building;
+mod clothes_report;
 mod doors;
 mod edits;
 mod ferry;
@@ -58,6 +59,7 @@ fn main() {
         return;
     }
     if loot::golden_asked() { return; } // `golden-loot`: the loot tables for tools/golden
+    if clothes_report::asked() { return; } // `clothes`: how often each garment is found
     let mut c = harness::Check::new();
     if roads::all_asked(&mut c) {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });

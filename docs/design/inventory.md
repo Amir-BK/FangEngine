@@ -126,3 +126,28 @@ Clothes that soften blows, wear and repair, wet and cold, weight, boots and glov
 `PANTS_CHOICES`), and a settings file is folded into those as before; the console takes `outfit top none`, `outfit pants none` and `outfit vest on`. On the rich figure the vest is painted on the trunk's own faces, not a second surface, so nothing can
 flicker or come through and a pack's straps lie over it; under it the top shows at the sleeves, neck, hood and waist, and the hoodie's pocket and the front's buttons are left out. The clay figure has a shell round the trunk instead. `TOP_VEST` is
 still the top it was, and a worn vest over it is painted as over any other. An outfit without the new states gives the mesh it gave before (compared for all 480 combinations of top, trousers, pack and hat). Pictures: `bash tools/pose-sheet.sh looks`.
+
+## As built: loot
+
+On top of the original's rows (left as they are, `tools/golden/survival-loot.mjs`) a room has at most one garment more: in a home by `loot::home_clothes` (bedrooms most, then the hall, washing in the bathroom, a little in the living room, in a wardrobe or dresser if there is one), in a public building or a place by `place_clothes` (`survive_loot.rs`: vests, tactical packs and boonie hats at police and army places; work trousers and jackets in sheds, barns, port and industry; daypacks in schools; hiking packs in ski rooms and watch towers). A home's room with a garment has no twine, tape, batteries or soap of its own, so houses are not much fuller. Both modes share the tables (`mode.rs` scales no loot). A found garment is empty. The house's rooms have no laundry kind.
+
+Measured with `survivalcheck clothes` (276 homes, 12 games): homes searched, one after another, until the first of each (median; 9 in 10 by).
+
+| First | Before | After |
+|---|---|---|
+| more room than the jeans' | 3; 7 | 1; 3 |
+| top with pockets | 14; 45 | 3; 7 |
+| cargo pants | 16; 55 | 4; 16 |
+| pack | 4; 11 | 3; 9 |
+| vest | 31; 87 | 7; 27 |
+| large pack (hiking or tactical) | none in 276 homes | 18; 53 |
+
+| A home holds | Before | After |
+|---|---|---|
+| things | 11.16 | 11.66 |
+| food and drink | 3.89 (34.9 %) | 3.89 (33.4 %) |
+| weapons | 1.37 (12.3 %) | 1.37 (11.8 %) |
+| stacks of rounds | 2.69 (24.1 %) | 2.69 (23.1 %) |
+| garments | 0.50 (4.5 %) | 1.17 (10.0 %) |
+
+The balance check (`tools/survival-balance.sh`) searches no house and gives the same lines. In the window, garments, hats and packs have the figure's colours (`Pictures::tint`, by what was chosen in the launcher); the lying shapes are as they were.

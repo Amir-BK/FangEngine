@@ -233,6 +233,9 @@ impl SurvHud {
         if self.pics.is_none() {
             self.pics = Some(Pictures::new());
         }
+        if let Some(p) = self.pics.as_mut() {
+            p.tint(game.ch.chosen);
+        }
         self.last = (s.kills, s.seconds);
         if !self.demo.is_empty() {
             let what = self.demo.clone();
