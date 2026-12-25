@@ -252,9 +252,9 @@ try {
   check('two browsers in one house', a1.indoors && b1.indoors && Math.hypot(a1.at[0] - b1.at[0], a1.at[1] - b1.at[1]) < 15 * METRE, [a1, b1]);
   const off = [[a1, b1], [b1, a1]].map(([p, q]) => Math.hypot(...p.others.get(q.who).map((v, k) => v - q.at[k])) / METRE);
   check('each draws the other where that one stands', off.every((d) => d < 0.05), off);
-  // (a line of the log is up to half a second old, and one that is after somebody makes 3 m a second)
+  // (a line of the log is up to half a second old: one that is after somebody makes 3 m a second, and one may have come or gone at the edge)
   const both = [...a1.zombies.near].filter(([id]) => b1.zombies.near.has(id)).map(([id, p]) => Math.hypot(p[0] - b1.zombies.near.get(id)[0], p[1] - b1.zombies.near.get(id)[1]) / METRE);
-  check('both draw the same zombies', a1.zombies.count > 0 && a1.zombies.count === b1.zombies.count && both.length > 0 && both.every((d) => d < 3), [a1.zombies.count, b1.zombies.count, both]);
+  check('both draw the same zombies', a1.zombies.count > 0 && Math.abs(a1.zombies.count - b1.zombies.count) <= 3 && both.length > 0 && both.every((d) => d < 3), [a1.zombies.count, b1.zombies.count, both]);
   const opened = await Promise.all(pages.map((p) => p.evaluate('window.opened')));
   check('the doors on the way were shut, and E opened them', opened[0] + opened[1] > 0 && opened[0] + opened[1] < 12, opened);
   console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);

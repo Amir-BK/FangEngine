@@ -782,12 +782,13 @@ fn main() -> io::Result<()> {
             over = over.saturating_add(1);
         }
         if done % every == 0 {
-            println!("step {}: {} lines, {} players, {} zombies, {} chunks, mean {} us, worst {} us (world {}, players {}, zombies {}), {} longer than a step", done, guests.len(), isle.count(), isle.horde.list.len(), isle.chunks(), spent / every, worst, parts.0, parts.1, parts.2, over);
+            println!("step {}: {} lines, {} players, {} zombies, {} chunks, mean {} us, worst {} us (world {}, players {}, zombies {}), {} longer than a step, {} chunks late", done, guests.len(), isle.count(), isle.horde.list.len(), isle.chunks(), spent / every, worst, parts.0, parts.1, parts.2, over, isle.late);
             desk.mean = spent / every;
             desk.worst = worst;
             worst = 0;
             spent = 0;
             over = 0;
+            isle.late = 0;
         }
         if o.steps != 0 && done >= o.steps {
             break;

@@ -206,6 +206,8 @@ pub struct Island {
     pub rounds: Rounds,
     /// Microseconds that the last step took for the world round the players, for the players, and for the zombies.
     pub took: (u64, u64, u64),
+    /// Chunks that were not ready when somebody walked there, and were made in that very step. There should be none.
+    pub late: u32,
     pub horde: Horde,
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
@@ -304,7 +306,7 @@ impl Island {
         let stamp = walker::stamp(&mut world);
         let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), renewed: false }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -458,7 +460,7 @@ impl Island {
         }
         self.players[at].pace.tick();
         if !self.players[at].set {
-            if self.players[at].since < SETTLES && !self.is_made(self.players[at].feet.chunk()) {
+            if self.players[at].since < SETTLES && !self.is_made(&self.players[at].feet) {
                 if at < self.players.len() {
                     if let Some(a) = self.players[at].waiting.pop() {
                         self.players[at].answered = a.seq;
@@ -478,7 +480,7 @@ impl Island {
             let a = self.players[at].waiting.remove(0);
             let mut feet = self.players[at].feet;
             let c = feet.chunk();
-            let _ = self.world.settle(c[0], c[1], walker::NEAR);
+            self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
             let _ = walker::walk(&self.world, &mut self.body, &mut feet, &a.press, &mut self.near);
             if at < self.players.len() {
                 self.players[at].feet = feet;
@@ -487,10 +489,15 @@ impl Island {
         }
     }
 
-    /// Is all there that a step in this chunk asks for?
+    /// Is all there that the next steps of this figure ask for?
     #[unconfined]
-    fn is_made(&self, c: [i32; 2]) -> bool {
-        self.world.settled(c[0], c[1], walker::NEAR)
+    fn is_made(&self, feet: &Feet) -> bool {
+        for c in feet.chunks_soon() {
+            if !self.world.settled(c[0], c[1], walker::NEAR) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Has the player at `at` a figure within a few chunks of this lot?
@@ -517,7 +524,7 @@ impl Island {
             self.players[at].busy -= 1;
             return;
         }
-        if self.players[at].works.len() == 0 {
+        if self.players[at].works.len() == 0 || !self.players[at].set {
             return;
         }
         match self.players[at].works.remove(0) {
@@ -780,11 +787,15 @@ impl Island {
         let mut eyes: Vec<[i32; 2]> = Vec::new();
         for p in self.players.iter() {
             if p.here && (p.placed || p.tries > 0) {
-                eyes.push(p.feet.chunk());
+                // (a chunk's border is crossed in one step, and then the rooms of five more chunks have to be there: made in that step they took 43 ms)
+                for c in p.feet.chunks_soon() {
+                    eyes.push(c);
+                }
             }
         }
         self.world.set_eyes(&eyes);
-        let _ = self.world.stream_many(0, CHUNKS_A_STEP);
+        // (-1: nothing that has to be there in this very step, not even an eye's own chunk. Who has come stands until it is)
+        let _ = self.world.stream_many(-1, CHUNKS_A_STEP);
         let mut rooms = 0;
         if self.world.prefetch_house_many(ROOMS_A_STEP) == ROOMS_A_STEP {
             while rooms < ROOMS_MOST && begins.elapsed().as_micros() < MAKES_FOR && self.world.prefetch_house_many(1) > 0 {

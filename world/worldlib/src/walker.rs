@@ -20,6 +20,7 @@ use crate::world::World;
 
 pub const STEPS: u32 = 30; // a second
 pub const STEP: f32 = 1.0 / 30.0; // seconds
+pub const SOON: f64 = 300.0; // game units, 9 m: so far ahead of a figure a server has the world ready (Feet::chunks_soon)
 pub const NEAR: i32 = 2; // chunks: a step can end in the next one, and a house reaches one farther
 
 const ASIDE: f64 = 26.0; // from the feet to what they let go of
@@ -138,6 +139,21 @@ impl Feet {
     pub fn chunk(&self) -> [i32; 2] {
         let p = self.place();
         [(p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32]
+    }
+
+    // The chunks that the figure can be in when it has gone SOON units, whichever way, its own first: what a step there asks for has to be made by then.
+    pub fn chunks_soon(&self) -> Vec<[i32; 2]> {
+        let p = self.place();
+        let mut all = vec![self.chunk()];
+        for dy in [0.0, -SOON, SOON] {
+            for dx in [0.0, -SOON, SOON] {
+                let c = [((p[0] + dx) / 1000.0).floor() as i32, ((p[1] + dy) / 1000.0).floor() as i32];
+                if !all.contains(&c) {
+                    all.push(c);
+                }
+            }
+        }
+        all
     }
 
     // Nearer than `reach` game units, in plan?

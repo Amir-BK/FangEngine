@@ -3,7 +3,7 @@
 # towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
 # 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
 # 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms. About 100 s.
-#   bash tools/check-horde.sh [--no-build] [--only meet|killed|pace|full] [SECONDS]   how long the 16 walk, 40 if not given; after tools/build-server.sh
+#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full; how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -uo pipefail
@@ -76,24 +76,27 @@ pace() {
   return $rc
 }
 full() {
-  local url=ws://127.0.0.1:$((PORT + 1))/ rc=0 line mean worst
+  local url=ws://127.0.0.1:$((PORT + 1))/ rc=0 mean worst over n late
   gather full $((PORT + 1)) 16 $(seq 0 15) || return 1
   # one of the processors it may use, not the first, where much of a machine's own work is
   serve full-1 $((PORT + 1)) $(( $(nproc) - 1 ))
   timeout 150 $N full $url sesame "$O/full-kept.txt" "$SECONDS_OF_WALKING" || rc=1
   stop || rc=1
-  # the ten seconds in which they come and the towns round them are made are not counted
-  grep '^step.* 16 players' "$O/full-1.txt" | sed '1d' > "$O/full-steps.txt"
+  # (the ten seconds in which they come and the towns round them are made are among them)
+  grep '^step.* 16 players' "$O/full-1.txt" > "$O/full-steps.txt"
   read -r n mean worst over <<< "$(sed 's/.*mean \([0-9]*\) us, worst \([0-9]*\) us.*, \([0-9]*\) longer.*/\1 \2 \3/' "$O/full-steps.txt" | awk '{ m += $1; w = $2 > w ? $2 : w; o += $3 } END { print NR, (NR ? int(m / NR) : 0), w + 0, o + 0 }')"
   if [ "$n" -ge 2 ] && [ "$mean" -lt 33333 ] && [ $((over * 100)) -lt $((n * 300)) ]; then echo "PASS on one processor its steps take $mean us in the mean, of 33333; $over of $((n * 300)) took longer than that, the worst $worst us"
   else echo "FAIL its steps on one processor: $mean us in the mean, $over of $((n * 300)) longer than a step, the worst $worst us"; rc=1; fi
+  late=$(sed 's/.*, \([0-9]*\) chunks late.*/\1/' "$O/full-steps.txt" | awk '{ n += $1 } END { print n + 0 }')
+  if [ "$n" -ge 2 ] && grep -q ' chunks late' "$O/full-steps.txt" && [ "$late" = 0 ]; then echo "PASS whatever they walk into was made before they came there"
+  else echo "FAIL $late chunks were made only when somebody walked into them, in one step"; rc=1; fi
   tail -1 "$O/full-steps.txt" | sed 's/^/     /'
   return $rc
 }
 lanes=()
 for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full"; do
   set -- $l
-  [ -z "$ONLY" ] || [ "$ONLY" = $1 ] || continue
+  [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]] || continue
   "$@" > "$O/lane-$1-${2:-}.txt" 2>&1 &
   lanes+=("$!:$O/lane-$1-${2:-}.txt")
 done
@@ -102,7 +105,7 @@ for l in "${lanes[@]}"; do
   wait ${l%%:*} || rc=1
   cat "${l#*:}"
 done
-if [ -z "$ONLY" ] || [ "$ONLY" = pace ]; then
+if [ -z "$ONLY" ] || [[ ",$ONLY," == *,pace,* ]]; then
 a=$(cat "$O/arcade-pace.txt" 2>/dev/null) h=$(cat "$O/hardcore-pace.txt" 2>/dev/null)
 # (foe.rs: a walker makes 76 to 120 units a second in arcade, 65 to 85 in hardcore)
 if [ "${h:-0}" -gt 2000 ] && [ "$h" -lt 2950 ] && [ "${a:-0}" -gt 2950 ]; then echo "PASS arcade's fastest walker is faster than any of hardcore's can be"; else echo "FAIL arcade's fastest walker makes ${a:-nothing} and hardcore's ${h:-nothing} thousandths of a unit a step"; rc=1; fi
