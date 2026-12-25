@@ -1,9 +1,10 @@
 from RattleGenerated.Prelude use List, [], ℕ, length, ◌∷◌, ◌++◌, ◌≤◌, ◌<◌, ◌^◌, ◌+◌, ◌*◌, ⊤
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, tell-Other as Other, tell-Piece as Piece, tell-Tell as Tell, tell-Zombie as Zombie
-from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move, Drop as AskDrop, Pick, Open
+from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, tell-Other as Other, tell-Piece as Piece, tell-Roll as Roll, tell-Tell as Tell, tell-Zombie as Zombie
+from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move, Drop as AskDrop, Pick, Open, Board, Leave
 from Rattle.wire.types.tell-Tell use
-    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies, Cargo, Herd, Moved
+    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies, Cargo, Herd, Moved,
+    Seated, Ride as TellRide, Rolls, Stands
 
 abbrev pub text_bytes : List ℕ → List ℕ
 text_bytes t = length t ∷ t
@@ -12,9 +13,13 @@ abbrev pub hello_bytes : ℕ → ℕ → List ℕ → List ℕ → List ℕ → 
 hello_bytes protocol world key name word looks =
   little_endian 2 protocol ++ little_endian 4 world ++ text_bytes key ++ text_bytes name ++ text_bytes word ++ text_bytes looks
 
-abbrev pub step_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
-step_bytes seq ahead aside held yaw pitch =
-  little_endian 4 seq ++ ahead ∷ aside ∷ little_endian 2 held ++ little_endian 2 yaw ++ little_endian 2 pitch
+abbrev pub step_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+step_bytes seq ahead aside held yaw pitch turn =
+  little_endian 4 seq ++ ahead ∷ aside ∷ little_endian 2 held ++ little_endian 2 yaw ++ little_endian 2 pitch ++ turn ∷ []
+
+abbrev pub board_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+board_bytes kind area_x area_y n id place =
+  kind ∷ little_endian 2 area_x ++ little_endian 2 area_y ++ little_endian 2 n ++ little_endian 4 id ++ place ∷ []
 
 abbrev pub door_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ
 door_bytes lot_x lot_y n opens = little_endian 8 lot_x ++ little_endian 8 lot_y ++ little_endian 2 n ++ opens ∷ []
@@ -34,7 +39,7 @@ pick_bytes id place x y turned = little_endian 4 id ++ place ∷ x ∷ y ∷ tur
 
 abbrev pub ask_bytes : Ask → List ℕ
 ask_bytes (Hello protocol world key name word looks) = 1 ∷ hello_bytes protocol world key name word looks
-ask_bytes (Step seq ahead aside held yaw pitch) = 2 ∷ step_bytes seq ahead aside held yaw pitch
+ask_bytes (Step seq ahead aside held yaw pitch turn) = 2 ∷ step_bytes seq ahead aside held yaw pitch turn
 ask_bytes (Looks looks) = 3 ∷ text_bytes looks
 ask_bytes Who = 4 ∷ []
 ask_bytes (Keep secret line) = 5 ∷ text_bytes secret ++ text_bytes line
@@ -45,11 +50,13 @@ ask_bytes (Move id from_place from_x from_y to_place to_x to_y turned count) = 9
 ask_bytes (AskDrop place x y) = 10 ∷ place ∷ x ∷ y ∷ []
 ask_bytes (Pick id place x y turned) = 11 ∷ pick_bytes id place x y turned
 ask_bytes (Open id) = 12 ∷ little_endian 4 id
+ask_bytes (Board kind area_x area_y n id place) = 13 ∷ board_bytes kind area_x area_y n id place
+ask_bytes Leave = 14 ∷ []
 
 abbrev pub ask_fits : Ask → Type 0
 ask_fits (Hello protocol world key name word looks) =
   (protocol < 65536) × (world < 4294967296) × (length key ≤ 16) × (length name ≤ 24) × (length word ≤ 32) × (length looks ≤ 16)
-ask_fits (Step seq _ _ held yaw pitch) = (seq < 4294967296) × (held < 65536) × (yaw < 65536) × (pitch < 65536)
+ask_fits (Step seq _ _ held yaw pitch _) = (seq < 4294967296) × (held < 65536) × (yaw < 65536) × (pitch < 65536)
 ask_fits (Looks looks) = length looks ≤ 16
 ask_fits Who = ⊤
 ask_fits (Keep secret line) = (length secret ≤ 64) × (length line ≤ 250)
@@ -60,6 +67,8 @@ ask_fits (Move id _ _ _ _ _ _ _ count) = (id < 2 ^ 32) × (count < 2 ^ 16)
 ask_fits (AskDrop _ _ _) = ⊤
 ask_fits (Pick id _ _ _ _) = id < 2 ^ 32
 ask_fits (Open id) = id < 2 ^ 32
+ask_fits (Board _ area_x area_y n id _) = (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (n < 2 ^ 16) × (id < 2 ^ 32)
+ask_fits Leave = ⊤
 
 abbrev pub own_bytes : Own → List ℕ
 own_bytes o =
@@ -150,6 +159,35 @@ abbrev pub herd_bytes : ℕ → ℕ → ℕ → List Zombie → List ℕ
 herd_bytes step area_x area_y list =
   little_endian 4 step ++ little_endian 2 area_x ++ little_endian 2 area_y ++ little_endian 2 (length list) ++ each_bytes zombie_bytes list
 
+abbrev pub roll_bytes : Roll → List ℕ
+roll_bytes o =
+  little_endian 4 o.id ++ little_endian 4 o.x ++ little_endian 4 o.y ++ little_endian 4 o.z ++ little_endian 2 o.angle
+    ++ o.pitch ∷ o.roll ∷ o.steer ∷ little_endian 2 o.speed
+
+abbrev pub roll_fits : Roll → Type 0
+roll_fits o = (o.id < 2 ^ 32) × (o.x < 2 ^ 32) × (o.y < 2 ^ 32) × (o.z < 2 ^ 32) × (o.angle < 2 ^ 16) × (o.speed < 2 ^ 16)
+
+abbrev pub seat_bytes : ℕ → List ℕ
+seat_bytes s = little_endian 2 s
+
+abbrev pub seat_fits : ℕ → Type 0
+seat_fits s = s < 2 ^ 16
+
+abbrev pub seated_bytes : ℕ → ℕ → ℕ → List ℕ
+seated_bytes turn id place = turn ∷ little_endian 4 id ++ place ∷ []
+
+abbrev pub ride_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+ride_bytes step answered id kind bits =
+  little_endian 4 step ++ little_endian 4 answered ++ little_endian 4 id ++ kind ∷ text_bytes bits
+
+abbrev pub rolls_bytes : ℕ → List Roll → List ℕ
+rolls_bytes step list = little_endian 4 step ++ length list ∷ each_bytes roll_bytes list
+
+abbrev pub stands_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+stands_bytes id kind area_x area_y n how x y angle style look paint seats =
+  little_endian 4 id ++ kind ∷ little_endian 2 area_x ++ little_endian 2 area_y ++ little_endian 2 n ++ how ∷ little_endian 8 x
+    ++ little_endian 8 y ++ little_endian 8 angle ++ style ∷ look ∷ paint ∷ length seats ∷ each_bytes seat_bytes seats
+
 -- A place in 16 bits (near.rt), in 256ths of a game unit: where part p of what is told round chunk a begins, moved by 6241892352 so that it is never below 0.
 abbrev pub begins : ℕ → ℕ → ℕ
 begins p a = a * 256000 + p * 32
@@ -175,6 +213,11 @@ tell_bytes (Lies id item count x y z) = 13 ∷ lies_bytes id item count x y z
 tell_bytes (Cargo id there pieces) = 14 ∷ cargo_bytes id there pieces
 tell_bytes (Herd step area_x area_y list) = 15 ∷ herd_bytes step area_x area_y list
 tell_bytes (Moved why) = 16 ∷ why ∷ []
+tell_bytes (Seated turn id place) = 17 ∷ seated_bytes turn id place
+tell_bytes (TellRide step answered id kind bits) = 18 ∷ ride_bytes step answered id kind bits
+tell_bytes (Rolls step list) = 19 ∷ rolls_bytes step list
+tell_bytes (Stands id kind area_x area_y n how x y angle style look paint seats) =
+  20 ∷ stands_bytes id kind area_x area_y n how x y angle style look paint seats
 
 abbrev pub tell_fits : Tell → Type 0
 tell_fits (Welcome who step key seed island options) =
@@ -197,11 +240,17 @@ tell_fits (Cargo id _ pieces) = (id < 2 ^ 32) × (length pieces ≤ 250) × all_
 tell_fits (Herd step area_x area_y list) =
   (step < 2 ^ 32) × (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (length list ≤ 512) × all_of zombie_fits list
 tell_fits (Moved _) = ⊤
+tell_fits (Seated _ id _) = id < 2 ^ 32
+tell_fits (TellRide step answered id _ bits) = (step < 2 ^ 32) × (answered < 2 ^ 32) × (id < 2 ^ 32) × (length bits ≤ 200)
+tell_fits (Rolls step list) = (step < 2 ^ 32) × (length list ≤ 64) × all_of roll_fits list
+tell_fits (Stands id _ area_x area_y n _ x y angle _ _ _ seats) =
+  (id < 2 ^ 32) × (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (n < 2 ^ 16) × (x < 2 ^ 64) × (y < 2 ^ 64) × (angle < 2 ^ 64)
+    × (length seats ≤ 8) × all_of seat_fits seats
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
 abbrev pub ask_short : Ask → Type 0
 ask_short (Hello _ _ key name word looks) = (length key ≤ 16) × (length name ≤ 24) × (length word ≤ 32) × (length looks ≤ 16)
-ask_short (Step _ _ _ _ _ _) = ⊤
+ask_short (Step _ _ _ _ _ _ _) = ⊤
 ask_short (Looks looks) = length looks ≤ 16
 ask_short Who = ⊤
 ask_short (Keep secret line) = (length secret ≤ 64) × (length line ≤ 250)
@@ -212,6 +261,8 @@ ask_short (Move _ _ _ _ _ _ _ _ _) = ⊤
 ask_short (AskDrop _ _ _) = ⊤
 ask_short (Pick _ _ _ _ _) = ⊤
 ask_short (Open _) = ⊤
+ask_short (Board _ _ _ _ _ _) = ⊤
+ask_short Leave = ⊤
 
 abbrev pub tell_short : Tell → Type 0
 tell_short (Welcome _ _ key seed _ _) = (length key ≤ 16) × (length seed ≤ 32)
@@ -230,3 +281,7 @@ tell_short (Lies _ _ _ _ _ _) = ⊤
 tell_short (Cargo _ _ pieces) = length pieces ≤ 250
 tell_short (Herd _ _ _ list) = length list ≤ 512
 tell_short (Moved _) = ⊤
+tell_short (Seated _ _ _) = ⊤
+tell_short (TellRide _ _ _ _ bits) = length bits ≤ 200
+tell_short (Rolls _ list) = length list ≤ 64
+tell_short (Stands _ _ _ _ _ _ _ _ _ _ _ _ seats) = length seats ≤ 8

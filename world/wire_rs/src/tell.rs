@@ -17,6 +17,12 @@ pub const MARKS_MOST: u16 = 1024;
 pub const ZOMBIES_MOST: u16 = 512;
 /// The most entries of a list in one message: what somebody wears and carries, or what is in a garment that lies on the ground.
 pub const PIECES_MOST: u8 = 250;
+/// The longest state of a ride, in bytes.
+pub const RIDE_MOST: u8 = 200;
+/// How many vehicles that roll one message has at most.
+pub const ROLLS_MOST: u8 = 64;
+/// The most places a vehicle has.
+pub const SEATS_MOST: u8 = 8;
 
 /// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
 #[derive(Clone, Copy)]
@@ -76,6 +82,21 @@ pub struct Zombie {
     pub state: u8,
 }
 
+/// A vehicle that moves, only to be drawn: its record's number, its place as Other has it, the heading in 65536ths of a turn, how it is pitched
+/// and rolled, how the front wheels are turned, and its speed. What the last four numbers mean is the game's. It takes 23 bytes.
+#[derive(Clone, Copy)]
+pub struct Roll {
+    pub id: u32,
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub angle: u16,
+    pub pitch: u8,
+    pub roll: u8,
+    pub steer: u8,
+    pub speed: u16,
+}
+
 pub enum Tell {
     /// The answer to a Hello: who one is, the key to keep (empty if the client's own is good), and the world.
     Welcome { who: u16, step: u32, key: Vec<u8>, seed: Vec<u8>, island: u32, options: u16 },
@@ -110,6 +131,15 @@ pub enum Tell {
     Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },
     /// The figure has been taken away; where it is now the next Now says. `why`: 1 a zombie has caught it.
     Moved { why: u8 },
+    /// From now on this is one's turn (Ask's Step has it), and one sits in that place of the vehicle of that record, or is on foot (`id` 0).
+    Seated { turn: u8, id: u32, place: u8 },
+    /// The ride one drives or dives in after `step`, to the bit; `answered` is the last input that is in it. `bits` are the game's.
+    Ride { step: u32, answered: u32, id: u32, kind: u8, bits: Vec<u8> },
+    /// The vehicles that move near one after `step`.
+    Rolls { step: u32, list: Vec<Roll> },
+    /// How a record is now: what it is and which of the seed's it was (as Ask's Board has them), how it is (gone, stands, lies, rolls), where
+    /// and which way (the bits of f64), what it looks like, and who sits in each place (0: nobody).
+    Stands { id: u32, kind: u8, area_x: u16, area_y: u16, n: u16, how: u8, x: u64, y: u64, angle: u64, style: u8, look: u8, paint: u8, seats: Vec<u16> },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -211,6 +241,31 @@ fn zombie(r: &mut Rest) -> Option<Zombie> {
     let kind = r.u8()?;
     let state = r.u8()?;
     Some(Zombie { id, x, y, z, turn, kind, state })
+}
+
+fn put_roll(out: &mut Vec<u8>, o: &Roll) {
+    put_u32(out, o.id);
+    put_u32(out, o.x);
+    put_u32(out, o.y);
+    put_u32(out, o.z);
+    put_u16(out, o.angle);
+    out.push(o.pitch);
+    out.push(o.roll);
+    out.push(o.steer);
+    put_u16(out, o.speed);
+}
+
+fn roll(r: &mut Rest) -> Option<Roll> {
+    let id = r.u32()?;
+    let x = r.u32()?;
+    let y = r.u32()?;
+    let z = r.u32()?;
+    let angle = r.u16()?;
+    let pitch = r.u8()?;
+    let roll = r.u8()?;
+    let steer = r.u8()?;
+    let speed = r.u16()?;
+    Some(Roll { id, x, y, z, angle, pitch, roll, steer, speed })
 }
 
 pub fn write(tell: &Tell) -> Vec<u8> {
@@ -322,6 +377,43 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             out.push(16);
             out.push(*why);
         }
+        Tell::Seated { turn, id, place } => {
+            out.push(17);
+            out.push(*turn);
+            put_u32(&mut out, *id);
+            out.push(*place);
+        }
+        Tell::Ride { step, answered, id, kind, bits } => {
+            out.push(18);
+            put_u32(&mut out, *step);
+            put_u32(&mut out, *answered);
+            put_u32(&mut out, *id);
+            out.push(*kind);
+            put_text(&mut out, bits);
+        }
+        Tell::Rolls { step, list } => {
+            out.push(19);
+            put_u32(&mut out, *step);
+            out.push(list.len() as u8);
+            put_rolls(&mut out, list);
+        }
+        Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats } => {
+            out.push(20);
+            put_u32(&mut out, *id);
+            out.push(*kind);
+            put_u16(&mut out, *area_x);
+            put_u16(&mut out, *area_y);
+            put_u16(&mut out, *n);
+            out.push(*how);
+            put_u64(&mut out, *x);
+            put_u64(&mut out, *y);
+            put_u64(&mut out, *angle);
+            out.push(*style);
+            out.push(*look);
+            out.push(*paint);
+            out.push(seats.len() as u8);
+            put_seats(&mut out, seats);
+        }
     }
     out
 }
@@ -342,6 +434,48 @@ fn put_zombies(out: &mut Vec<u8>, list: &[Zombie]) {
     for o in list {
         put_zombie(out, o);
     }
+}
+
+fn put_rolls(out: &mut Vec<u8>, list: &[Roll]) {
+    for o in list {
+        put_roll(out, o);
+    }
+}
+
+fn put_seats(out: &mut Vec<u8>, seats: &[u16]) {
+    for &s in seats {
+        put_u16(out, s);
+    }
+}
+
+/// Exactly n vehicles that roll, and nothing after them.
+fn rolls(mut r: Rest, n: u8) -> Option<Vec<Roll>> {
+    let mut out: Vec<Roll> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let o = roll(&mut r)?;
+        out.push(o);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
+}
+
+/// Exactly n places, and nothing after them.
+fn seats(mut r: Rest, n: u8) -> Option<Vec<u16>> {
+    let mut out: Vec<u16> = Vec::new();
+    let mut left = n;
+    while left > 0 {
+        let s = r.u16()?;
+        out.push(s);
+        left -= 1;
+    }
+    if !r.done() {
+        return None;
+    }
+    Some(out)
 }
 
 /// Exactly n zombies, and nothing after them.
@@ -525,6 +659,53 @@ fn herd(mut r: Rest) -> Option<Tell> {
     Some(Tell::Herd { step, area_x, area_y, list: them })
 }
 
+fn seated(mut r: Rest) -> Option<Tell> {
+    let turn = r.u8()?;
+    let id = r.u32()?;
+    let place = r.last_u8()?;
+    Some(Tell::Seated { turn, id, place })
+}
+
+fn ride(mut r: Rest) -> Option<Tell> {
+    let step = r.u32()?;
+    let answered = r.u32()?;
+    let id = r.u32()?;
+    let kind = r.u8()?;
+    let bits = r.last_text(RIDE_MOST)?;
+    Some(Tell::Ride { step, answered, id, kind, bits })
+}
+
+fn rolling(mut r: Rest) -> Option<Tell> {
+    let step = r.u32()?;
+    let n = r.u8()?;
+    if n > ROLLS_MOST {
+        return None;
+    }
+    let them = rolls(r, n)?;
+    Some(Tell::Rolls { step, list: them })
+}
+
+fn stands(mut r: Rest) -> Option<Tell> {
+    let id = r.u32()?;
+    let kind = r.u8()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let n = r.u16()?;
+    let how = r.u8()?;
+    let x = r.u64()?;
+    let y = r.u64()?;
+    let angle = r.u64()?;
+    let style = r.u8()?;
+    let look = r.u8()?;
+    let paint = r.u8()?;
+    let places = r.u8()?;
+    if places > SEATS_MOST {
+        return None;
+    }
+    let them = seats(r, places)?;
+    Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats: them })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -545,6 +726,10 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         14 => return cargo(r),
         15 => return herd(r),
         16 => return Some(Tell::Moved { why: r.last_u8()? }),
+        17 => return seated(r),
+        18 => return ride(r),
+        19 => return rolling(r),
+        20 => return stands(r),
         _ => return None,
     }
 }
