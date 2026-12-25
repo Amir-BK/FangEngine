@@ -13,6 +13,7 @@ use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
 use fang::color::Color;
 use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};
+use worldgen::clearings;
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{js_round, roll, Seed};
 use worldgen::noise::{smooth, vnoise2};
@@ -57,6 +58,12 @@ pub fn tree_chance(forest: bool, bi: i32) -> f64 {
         return 0.5;
     }
     0.2
+}
+
+// Does a cell whose tree roll is `rt` hold a tree at its spot (x, y), where the share is `p` (tree_chance, grove::chance) before an island's
+// clearings (clearings.rs)?
+pub fn grows(seed: &Seed, forest: bool, rt: f64, p: f64, x: f64, y: f64) -> bool {
+    rt < p && (seed.island == 0 || rt < p * clearings::trees(seed, forest, x, y))
 }
 
 // The share of the spots that hold a saguaro (the desert's, which has no trees): a cell's roll 21 is below this. They stand in loose
@@ -143,7 +150,7 @@ fn far_broadleaf(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f
     cone(b, lx, ly, h + 0.62 * height, radius * 1.1, -0.32 * height, 5, col);
 }
 
-// Where the bush of cell (gx, gy) stands, if the cell has one: (x, y, ground height), game units.
+// The ground's height at (x, y) if a bush can stand there: off the roads, pads, water, houses and fences.
 fn clear_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], x: f64, y: f64, ox: f64, oy: f64) -> Option<f64> {
     if !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
         return None;
@@ -176,12 +183,14 @@ fn clear_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], x
     Some(h)
 }
 
+// Where the bush of cell (gx, gy) stands, if the cell has one: (x, y, ground height), game units.
 pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) -> Option<(f64, f64, f64)> {
     let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
     let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
     let bi = spot_biome(&ctx.seed, x, y);
     let p = if bi == DESERT { 0.06 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
-    if roll(gx, gy, 51) >= p {
+    // few in the open: a meadow is grass
+    if roll(gx, gy, 51) >= p * (1.0 - 0.85 * clearings::open(&ctx.seed, x, y)) {
         return None;
     }
     clear_spot(ctx, hn, obs, keep, x, y, ox, oy).map(|h| (x, y, h))
@@ -251,6 +260,9 @@ pub fn add_undergrowth(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs
             if roll(gx, gy, 120) >= 0.03 + 0.34 * thick * (1.0 - 0.3 * grove::high_wood(x, y)) {
                 continue;
             }
+            if roll(gx, gy, 123) < clearings::open(&ctx.seed, x, y) {
+                continue;
+            }
             let bi = spot_biome(&ctx.seed, x, y);
             if bi == DESERT || !clear_of_trunks(obs, x, y, x, y, 28.0) {
                 continue;
@@ -274,7 +286,7 @@ pub fn add_undergrowth(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs
         let my = oy + sy + (1000.0 - 2.0 * sy) * roll(cx, cy, q + 4);
         let (x0, y0) = (mx - ux * long * 0.5, my - uy * long * 0.5);
         let (x1, y1) = (mx + ux * long * 0.5, my + uy * long * 0.5);
-        if spot_biome(&ctx.seed, mx, my) == DESERT || !clear_of_trunks(obs, x0, y0, x1, y1, 20.0) {
+        if spot_biome(&ctx.seed, mx, my) == DESERT || clearings::open(&ctx.seed, mx, my) > 0.2 || !clear_of_trunks(obs, x0, y0, x1, y1, 20.0) {
             continue;
         }
         let ends = (clear_spot(ctx, hn, obs, keep, x0, y0, ox, oy), clear_spot(ctx, hn, obs, keep, mx, my, ox, oy), clear_spot(ctx, hn, obs, keep, x1, y1, ox, oy));
@@ -549,9 +561,9 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             } else if bi == SWAMP {
                 rock_p = 0.02;
             }
-            let is_tree = rt < tree_p;
-            let is_cactus = !is_tree && rt < tree_p + cactus_p;
-            let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p;
+            let is_tree = grows(&ctx.seed, forest, rt, tree_p, x, y);
+            let is_cactus = !is_tree && cactus_p > 0.0 && rt < tree_p + cactus_p;
+            let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p && rt > 1.0 - rock_p * clearings::rocks(&ctx.seed, x, y);
             if !is_tree && !is_cactus && !is_rock {
                 if detail && pal.rich {
                     empty.push((gx, gy));
