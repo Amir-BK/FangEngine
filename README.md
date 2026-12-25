@@ -589,7 +589,7 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 
 ### Bicycles
 
-Where cars are (survival, or `FANG_CARS=1`), a bicycle leans here and there against the front of a house: about one house in seven in
+Where the full game has cars (`FANG_BIKES=0` takes the bicycles away again; `FANG_PLAIN=1 FANG_CARS=1` and the software `world` have none), a bicycle leans here and there against the front of a house: about one house in seven in
 towns and one in four in villages and at farms, and a few at a school, a police station and the ferry's landing. **F** beside one gets on,
 **F** below walking speed gets off and leaves it standing. **W** pedals, **S** brakes and then walks it back, **A**/**D** steer,
 **Shift** pedals hard, the mouse looks round. 6.5 m/s on a road (9.5 hard), slower on grass and sand, and it stops at water. Riding into

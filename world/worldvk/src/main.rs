@@ -14,7 +14,7 @@
 // FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
 // The full game is what there is without a switch: the richer look, clouds, mountains, the land beyond the chunks, cars, houses with rooms, and an
-// island's sea, rivers and roads. FANG_VK_LOOK, FANG_VK_CLOUDS, FANG_RELIEF, FANG_VK_FAR, FANG_CARS, FANG_HOUSES, FANG_SEA, FANG_RIVERS, FANG_FLOW and FANG_ROADS=0
+// island's sea, rivers and roads. FANG_VK_LOOK, FANG_VK_CLOUDS, FANG_RELIEF, FANG_VK_FAR, FANG_CARS, FANG_BIKES, FANG_HOUSES, FANG_SEA, FANG_RIVERS, FANG_FLOW and FANG_ROADS=0
 // each turn one off, for the checks; FANG_PLAIN=1 all of them that are not set to 1 (settings.rs, FULL).
 // The towns are organic: free-angle streets and lots (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);

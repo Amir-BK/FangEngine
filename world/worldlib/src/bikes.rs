@@ -16,8 +16,8 @@ use worldgen::civic;
 use worldgen::edits::{self, chunk_of};
 use worldgen::hash::{hash2, js_round, Seed};
 use worldgen::island;
-use worldgen::organic_rng::{js_cos, js_sin};
-use worldgen::roads::{OMT_F, ROAD_HW, TOWN};
+use worldgen::organic_rng::{js_cos, js_hypot, js_sin};
+use worldgen::roads::{region_of, town_at, Lot, OMT_F, ROAD_HW, TOWN};
 use worldgen::terrain::{Cache, Ctx};
 
 use crate::bikemodel::{bike_mesh, bone_rest, KINDS, PAINTS};
@@ -131,7 +131,7 @@ fn point_seg(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
     }
     let dx = px - (ax + t * vx);
     let dy = py - (ay + t * vy);
-    (dx * dx + dy * dy).sqrt()
+    js_hypot(dx, dy)
 }
 
 // The middle and the two ends of a bicycle.
@@ -193,20 +193,26 @@ fn in_house(h: &HouseSpec, x: f64, y: f64, angle: f64) -> bool {
     a < h.w * 0.5 + ca * HALF_LENGTH + sa * HALF_WIDTH && b < h.d * 0.5 + sa * HALF_LENGTH + ca * HALF_WIDTH
 }
 
+// Is a house of the grid one of a town's? (`Lot::town` says only that it stands on a street, as a village's houses do too.)
+pub fn grid_lot_in_town(seed: &Seed, lot: &Lot) -> bool {
+    let t = town_at(seed, region_of(lot.x), region_of(lot.y));
+    lot.town && t.ok && t.class == TOWN
+}
+
 // The houses of the context that can matter to its chunk, and whether each is one of a town's.
 fn houses_of(ctx: &Ctx, out: &mut Vec<(HouseSpec, bool)>) {
     for k in 0..ctx.nlots {
         let lot = ctx.lots[k];
         let s = town::grid_spec_of(&ctx.seed, &lot, ctx.lot_h[k]);
         if !town::house_gone(&ctx.edits, &s) {
-            out.push((s, lot.town));
+            out.push((s, grid_lot_in_town(&ctx.seed, &lot)));
         }
     }
     for k in 0..ctx.olots.len() {
         let lot = ctx.olots[k];
         let s = town::organic_spec_of(&ctx.seed, &lot);
         if !town::house_gone(&ctx.edits, &s) {
-            let in_town = lot.tx != worldgen::isleroads::FARM && worldgen::roads::town_at(&ctx.seed, lot.tx, lot.ty).class == TOWN;
+            let in_town = lot.tx != worldgen::isleroads::FARM && town_at(&ctx.seed, lot.tx, lot.ty).class == TOWN;
             out.push((s, in_town));
         }
     }
@@ -245,7 +251,7 @@ pub fn standing_bikes(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, out: &mu
             }
             let side = if k % 2 == 0 { first } else { -first };
             let a = door + side * ((if s.civic == 0 { DOORWAY } else { DOORWAY_PUBLIC }) + HALF_LENGTH + ((k / 2) as f64) * (2.0 * HALF_LENGTH + 6.0));
-            if a - HALF_LENGTH < s.shift - s.w * 0.5 || a + HALF_LENGTH > s.shift + s.w * 0.5 {
+            if (a - s.shift).abs() + HALF_LENGTH * 0.5 > s.w * 0.5 {
                 continue;
             }
             let b = s.front_b + HALF_WIDTH + FROM_WALL;
@@ -417,7 +423,7 @@ pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&F
     // the ground under the wheels
     let half = WHEELBASE * 0.5;
     let grade = ((world.footing(s.x + c * half, s.y + n * half) - world.footing(s.x - c * half, s.y - n * half)) / WHEELBASE).max(-0.5).min(0.5);
-    let slope = G * grade / (1.0 + grade * grade).sqrt();
+    let slope = G * grade / js_hypot(1.0, grade);
     let factor = ground_factor(world, s.x, s.y);
     let mut v = s.speed;
     let drag = ROLLING + AIR * v * v + (1.0 - factor) * SOFT;
@@ -888,7 +894,7 @@ impl Bikes {
                     let (ux, uy) = (js_cos(c.angle), js_sin(c.angle));
                     let a = (((x - c.x) * ux + (y - c.y) * uy).abs() - HALF_LENGTH).max(0.0);
                     let b = (((y - c.y) * ux - (x - c.x) * uy).abs() - HALF_WIDTH).max(0.0);
-                    let d = (a * a + b * b).sqrt();
+                    let d = js_hypot(a, b);
                     if d <= ENTER_RANGE && d < bd {
                         bd = d;
                         best = Some((d, i, k));

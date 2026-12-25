@@ -37,6 +37,7 @@ that uses a crate from here belongs here too, not in `examples/`.
 | `survivalcheck` | the survival game, played from a script |
 | `editcheck` | the world's edit files |
 | `carcheck` `walkcheck` | driving; walking through houses |
+| `bikecheck` | the bicycles |
 | `manycheck` | a world that keeps chunks for several eyes (a server) against the one for one eye |
 | `housecheck` `furnishcheck` | house plans; furniture |
 | `planecheck` | no two faces that look different share a plane: furniture, rooms, roads |
