@@ -359,7 +359,7 @@ Cost (x86-64, rustc, busy machine): a `settle` with nothing to do takes 0.13 us 
 
 **V4a and V4b go into `master` together.** With `fleet` on, the server's cars are solid; a game that does not draw them would have invisible walls.
 
-**Who changes the list of records:** only `rides.rt`, in a struct whose list is private, with nothing but `areas::fleet` and `resets::vehicle`. So it stays sound by what is proved there. Beside it: the rides of the vehicles that are in use (`id`, `fleet::Ride`), the next number, and what is news.
+**Who changes the list of records:** a small struct in `rides.rt` whose list is private and which carries `sound_fleet` as an invariant of its own (as `gate::pace` carries its 3), changed only by functions with contracts that call `areas::fleet` and `resets::vehicle`. So it is proved, and not argued, that the server's list is sound, and that a save has all of it. What asks worldlib goes through these functions. Beside it: the rides of the vehicles that are in use (`id`, `fleet::Ride`), the next number, and what is news.
 
 **In use** is a vehicle from the first one who gets in until nobody sits in it and it has come to rest. In use it is `ROLLS` and solid to nobody, also while it stands with somebody in it. (V4e: one that stands with somebody in it is solid to everybody else.)
 
@@ -373,15 +373,15 @@ Cost (x86-64, rustc, busy machine): a `settle` with nothing to do takes 0.13 us 
 6. Zombies, and whom they caught: out of his seat first. Then the resets.
 
 **Getting in** (`Board`): on foot, not swimming, climbing or down, on the island with a line. By number: that record. By home: the chunk has to be within one of the player's own **before** the seed is asked; if there is a record of that home, that one; else `seeded`. Then `reaches`, and one that moves is slower than one gets out at. 255 is the first free place. Aboard already: the same vehicle and a free place is
-moving over, everything else is refused. Every try costs `HANDS`, whatever comes of it. A new record takes the next number; with 256 the one longest unused that `resets::vehicle` gives up with no waiting time goes first, and if there is none the player stays where he is.
+moving over, everything else is refused. Every try costs `HANDS`, whatever comes of it. A new record takes the next number; with 256 the one longest unused that `resets::vehicle` gives up with no waiting time goes first (nobody near its home either, as in "Back again"), and if there is none the player stays where he is.
 
 **Getting out** has one function for F, a fall, a zombie and going away. `fleet::beside` gets a `forced`: then the speed does not matter. When there is no room beside, it looks round about as for a car that is wedged in, for a bicycle too. If there is still none: F is refused, a forced one is looked for a spot as for somebody who arrives. Aboard, no door, no cupboard, nothing on the ground and no blow; moving things about in one's own list goes on.
 
-**The turn** goes up by one with every getting in, out, over and being taken away, and is 0 for a new line (1, and told, if its player still sits somewhere).
+**The turn** goes up by one with every getting in, out, over and being taken out of a seat, and with nothing else: whoever never sits anywhere keeps 0, which is what a game sends that knows no vehicles. It is 0 for a new line (1, and told, if its player still sits somewhere).
 
 **Down:** after a fall the next `bikes::DOWN` inputs (24) are nothing pressed, counted from the one he fell with, so that a client that saw it coming counts the same.
 
-**Told, in this order**, in the step it happens in: `Seated` (before `Moved`, and before the report: the feet in the next `Now` are of that turn; on foot `place` says how: 0 got out, 1 fell and is down, 2 taken away), `Now`, `Herd`, for a driver `Ride` with the same `step` and `answered`, `Rolls` (those in use within 1 km but not the one he drives; not sent when there are none and were none in the last report), then `Stands` for each
+**Told, in this order**, in the step it happens in: `Seated` (before `Moved`, and before the report: the feet in the next `Now` are of that turn; on foot `place` says how: 0 got out, 1 fell and is down, 2 taken out), `Now`, `Herd`, for a driver `Ride` with the same `step` and `answered`, `Rolls` (those in use within 1 km but not the one he drives; not sent when there are none and were none in the last report), then `Stands` for each
 record that is news, to everybody. A change of a record forces a report as a door's does. Whoever comes in gets all records after `Welcome`, before his first `Now`. Moving is no news: a `Stands` of one in use is where it was when somebody last got in or out.
 
 **The save:** `fleet::copy`. When it is read: `clear_seats`; a record is taken only if its ride can be read (`from_bytes`) and `seeded` still names its home with the same looks; one that rolled stands or lies where it was. The next number is above all of them.
@@ -390,7 +390,9 @@ record that is news, to everybody. A change of a record forces a report as a doo
 
 **Back again:** `resets::vehicle` for one that is not in use, and only if nobody is near its home either: it would appear before his eyes. Its going is a `Stands` with `GONE`.
 
-**Zombies** neither see nor catch who sits in a car, and hear the car when it moves (450 to 900 game units by its speed, every 18 steps; a crash 650, as in the game for one). On a bicycle one is as on foot, but makes no steps.
+**A car can come to rest on somebody**, since one that rolls is solid to nobody. Its box is there after everybody has moved; the next step pushes him out of it, here and in his own game alike.
+
+**Zombies** neither see nor catch who sits in a car. He stays one of the `figures`, marked, since it is by those that zombies come into the world, stay in it and keep out of sight. They hear the car when it moves (450 to 900 game units by its speed, every 18 steps; a crash 650, as in the game for one). On a bicycle one is as on foot, but makes no steps.
 
 **The client in this step** only keeps the world the same: `set_fleet(true)` after the stamp, all records forgotten with `Welcome`, `fleet_put` and `rewalk` with `Stands`. Going ahead with a ride is V4b; until then the scripted drivers do it themselves (`netwalk/src/rides.rs`).
 
