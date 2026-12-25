@@ -103,6 +103,75 @@ pub fn wrap_angle(a: f32) -> f32 {
     a - k * TWO_PI
 }
 
+fn same_vec3(a: Vec3, b: Vec3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+fn same_rig_key(a: &crate::rig::Key, b: &crate::rig::Key) -> bool {
+    a.t == b.t
+        && same_vec3(a.at, b.at)
+        && same_vec3(a.dir, b.dir)
+        && same_vec3(a.edge, b.edge)
+        && a.hips == b.hips
+        && a.chest == b.chest
+        && a.lean == b.lean
+        && a.side == b.side
+        && a.sink == b.sink
+        && a.right == b.right
+        && a.ahead == b.ahead
+        && a.step == b.step
+}
+
+fn same_reach(a: &Option<Reach>, b: &Option<Reach>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => same_vec3(x.grip, y.grip) && same_vec3(x.hand, y.hand) && same_vec3(x.pole, y.pole) && same_vec3(x.palm, y.palm),
+        _ => false,
+    }
+}
+
+fn same_overlay(a: &Overlay, b: &Overlay) -> bool {
+    if a.on != b.on || a.twist != b.twist || a.lean != b.lean || a.weight != b.weight || a.rw != b.rw || a.lw != b.lw || a.kw != b.kw || a.two != b.two || a.chest != b.chest || a.head != b.head {
+        return false;
+    }
+    let keys = match (&a.key, &b.key) {
+        (None, None) => true,
+        (Some(x), Some(y)) => same_rig_key(x, y),
+        _ => false,
+    };
+    keys && same_reach(&a.right, &b.right) && same_reach(&a.left, &b.left)
+}
+
+// Last computed skeleton pose (mats, held, model rotation and scale) so a second pose() call in the same frame reuses it.
+struct PoseCache {
+    valid: bool,
+    q: Quat,
+    scale: f32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    crouch: f32,
+    legs: f32,
+    speed: f32,
+    aside: f32,
+    limp: bool,
+    afloat: f32,
+    hang: f32,
+    lively: bool,
+    motion_survival: bool,
+    motion_lean: f32,
+    motion_roll: f32,
+    motion_dead: bool,
+    arms: Overlay,
+}
+
+impl PoseCache {
+    fn empty() -> PoseCache {
+        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_dead: false, arms: Overlay::none() }
+    }
+}
+
 pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
@@ -146,6 +215,7 @@ pub struct Character {
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
     pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
     pub(crate) rungs: Option<Hold>, // the one he is drawn on
+    pose_cache: PoseCache,
 }
 
 impl Character {
@@ -167,12 +237,17 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+    }
+
+    pub fn invalidate_pose(&mut self) {
+        self.pose_cache.valid = false;
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
+        self.pose_cache.valid = false;
     }
 
     // Changes the player's outfit (clothing, backpack, hat, hair, skin) and rebuilds the active mesh if changed.
@@ -188,6 +263,7 @@ impl Character {
             let (m, _h) = body::build_with_outfit(&self.skel, &self.outfit);
             self.mesh = m;
         }
+        self.pose_cache.valid = false;
     }
 
     pub fn dressed(&self) -> Option<&SoftMesh> {
@@ -224,6 +300,7 @@ impl Character {
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
+        self.pose_cache.valid = false;
     }
 
     pub fn seated(&self) -> bool {
@@ -258,6 +335,7 @@ impl Character {
         self.let_go();
         self.hang = 0.0;
         self.seated = Some(s);
+        self.pose_cache.valid = false;
     }
 
     // The pose in a boat, and the matrix that puts it there: the hips on the seat, the feet on the floor, the back leaning and the
@@ -302,6 +380,7 @@ impl Character {
 
     // Turns on the spot towards `yaw`, as fast as when walking.
     pub fn turn_to(&mut self, yaw: f32, dt: f32) {
+        self.pose_cache.valid = false;
         let max_turn = TURN_RATE * dt;
         self.yaw = wrap_angle(self.yaw + clampf(wrap_angle(yaw - self.yaw) * (14.0 * dt).min(1.0), -max_turn, max_turn));
     }
@@ -311,6 +390,7 @@ impl Character {
     // heading, slowing while it is not facing the way it wants to go, so a turn is an arc and an about-face is a stop and a turn.
     // With `face` (a heading) it turns towards that instead and goes along `dir` without turning into it: sideways or backwards.
     pub fn step(&mut self, dt: f32, dir: Option<(f32, f32)>, face: Option<f32>, walk: bool, sprint: bool) {
+        self.pose_cache.valid = false;
         if self.swimming {
             self.swim(dt, dir, sprint);
             return;
@@ -487,6 +567,7 @@ impl Character {
 
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
+        self.pose_cache.valid = false;
         let (g, lift) = world.base(self.x, self.y);
         let step = (g + lift) - g; // (as it always was, to the last bit: old tapes)
         self.road += (step - self.road) * 0.3;
@@ -543,6 +624,7 @@ impl Character {
 
     // Once a frame after ground(): where the figure is drawn. In the water it lies in the surface and rides the swell of time `t`.
     pub fn float(&mut self, world: &World, t: f64, dt: f32) {
+        self.pose_cache.valid = false;
         self.hang_on(world, dt);
         if !world.sea {
             self.drawn = 0.0;
@@ -588,11 +670,15 @@ impl Character {
     }
 
     pub fn set_sneaking(&mut self, on: bool) {
+        if self.sneaking != on {
+            self.pose_cache.valid = false;
+        }
         self.sneaking = on;
     }
 
     // Picks the clip for the current speed (with hysteresis), cross-fades to it when it changes, and advances the animation.
     pub fn animate(&mut self, dt: f32) {
+        self.pose_cache.valid = false;
         let want_crouch = if self.sneaking && !self.swimming { 1.0 } else { 0.0 };
         self.crouch += (want_crouch - self.crouch) * (7.5 * dt).min(1.0);
         if self.crouch < 0.001 && !self.sneaking {
@@ -815,9 +901,35 @@ impl Character {
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
         if let Some(s) = self.seated {
+            self.pose_cache.valid = false;
             return self.pose_seated(s, ox, oy);
         }
         let lively = self.lively();
+        let can_cache = self.hang <= 0.0;
+        if can_cache
+            && self.pose_cache.valid
+            && !self.mats.is_empty()
+            && self.pose_cache.x == self.x
+            && self.pose_cache.y == self.y
+            && self.pose_cache.z == self.z
+            && self.pose_cache.yaw == self.yaw
+            && self.pose_cache.crouch == self.crouch
+            && self.pose_cache.legs == self.legs
+            && self.pose_cache.speed == self.speed
+            && self.pose_cache.aside == self.aside
+            && self.pose_cache.limp == self.limp
+            && self.pose_cache.afloat == self.afloat
+            && self.pose_cache.hang == self.hang
+            && self.pose_cache.lively == lively
+            && self.pose_cache.motion_survival == self.motion.survival
+            && self.pose_cache.motion_lean == self.motion.lean
+            && self.pose_cache.motion_roll == self.motion.roll
+            && self.pose_cache.motion_dead == self.motion.dead
+            && same_overlay(&self.pose_cache.arms, &self.arms)
+        {
+            let pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.drawn_z() * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
+            return Mat4::trs(pos, self.pose_cache.q, self.pose_cache.scale);
+        }
         if lively {
             let (mut p, held) = self.motion_pose();
             self.held = held;
@@ -854,6 +966,32 @@ impl Character {
             let dry = if self.limp { 0.0 } else { self.dry() };
             let (turn, tip, roll) = (turn * dry, tip * dry, roll * dry);
             q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI + turn).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
+        }
+        if can_cache {
+            self.pose_cache = PoseCache {
+                valid: true,
+                q: q,
+                scale: scale,
+                x: self.x,
+                y: self.y,
+                z: self.z,
+                yaw: self.yaw,
+                crouch: self.crouch,
+                legs: self.legs,
+                speed: self.speed,
+                aside: self.aside,
+                limp: self.limp,
+                afloat: self.afloat,
+                hang: self.hang,
+                lively: lively,
+                motion_survival: self.motion.survival,
+                motion_lean: self.motion.lean,
+                motion_roll: self.motion.roll,
+                motion_dead: self.motion.dead,
+                arms: self.arms,
+            };
+        } else {
+            self.pose_cache.valid = false;
         }
         Mat4::trs(pos, q, scale)
     }
