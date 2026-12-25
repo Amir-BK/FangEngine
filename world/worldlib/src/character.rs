@@ -26,6 +26,7 @@ use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
 use crate::skydive;
+use crate::skypose::{self, Falling};
 use crate::rigdata;
 use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
@@ -105,6 +106,14 @@ pub fn wrap_angle(a: f32) -> f32 {
     a - k * TWO_PI
 }
 
+// The parachute pack as it is drawn, and the figure as it was before it was put on: what was worn on the back is not drawn under it.
+struct Rig {
+    pack: SkinMesh,
+    worn: people::Outfit,
+    mesh: SkinMesh,
+    dressed: Option<SoftMesh>,
+}
+
 pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
@@ -132,7 +141,7 @@ pub struct Character {
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     pub motion: Motion, // weight, blows, falling and the rest, on top of the clips (motion.rs)
     pub(crate) anim: Animator,
-    mats: Vec<Mat4>,
+    pub(crate) mats: Vec<Mat4>,
     pub(crate) units_per_metre: f32, // game units per model metre
     natural: [f32; rigdata::CLIPS], // the clips' own ground speeds in game units per second (0: none)
     // the water (all of it stays as made here unless World::sea is on)
@@ -145,6 +154,8 @@ pub struct Character {
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
     seated: Option<Seated>, // in a boat (boats.rs)
+    pub(crate) falling: Option<Falling>, // out of an aircraft (skypose.rs)
+    rig: Option<Rig>, // the parachute on the back, in place of what is worn there
     // on a ladder (ladders.rs)
     pub climbing: bool,
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
@@ -171,7 +182,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -192,11 +203,50 @@ impl Character {
             return;
         }
         self.outfit = next;
-        if self.dressed.is_some() {
-            self.dressed = Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit));
+        self.rebuild(self.dressed.is_some());
+    }
+
+    // The mesh of what is worn (the dressed one or the clay one), without a backpack while the parachute is on.
+    fn rebuild(&mut self, dressed: bool) {
+        let mut o = self.outfit;
+        if self.rig.is_some() {
+            o.pack = people::PACK_NONE;
+        }
+        if dressed {
+            self.dressed = Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &o));
         } else {
-            let (m, _h) = body::build_with_outfit(&self.skel, &self.outfit);
+            let (m, _h) = body::build_with_outfit(&self.skel, &o);
             self.mesh = m;
+        }
+    }
+
+    // The parachute on the back or off: only the drawing, what is worn stays worn. The meshes as they were are put by.
+    pub fn set_rig(&mut self, on: bool) {
+        if on == self.rig.is_some() {
+            return;
+        }
+        let dressed = self.dressed.is_some();
+        if on {
+            let mesh = std::mem::replace(&mut self.mesh, SkinMesh::new());
+            let kept = self.dressed.take();
+            self.rig = Some(Rig { pack: skypose::pack(&self.skel), worn: self.outfit, mesh: mesh, dressed: kept });
+            self.rebuild(dressed);
+        } else if let Some(r) = self.rig.take() {
+            if r.worn == self.outfit && r.dressed.is_some() == dressed {
+                self.mesh = r.mesh;
+                self.dressed = r.dressed;
+            } else {
+                self.mesh = r.mesh;
+                self.rebuild(dressed);
+            }
+        }
+    }
+
+    // The pack to draw with bones() and the matrix pose() gave.
+    pub fn rig(&self) -> Option<&SkinMesh> {
+        match &self.rig {
+            Some(r) => Some(&r.pack),
+            None => None,
         }
     }
 
@@ -232,6 +282,7 @@ impl Character {
         self.sink = SINK_TREAD;
         self.drawn = 0.0;
         self.seated = None;
+        self.falling = None;
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
@@ -841,6 +892,9 @@ impl Character {
         if let Some(s) = self.seated {
             return self.pose_seated(s, ox, oy);
         }
+        if let Some(f) = self.falling {
+            return self.pose_air(f, ox, oy);
+        }
         let lively = self.lively();
         if lively {
             let (mut p, held) = self.motion_pose();
@@ -930,6 +984,9 @@ impl Character {
     pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
         let model = self.pose(ox, oy);
         r.draw_skinned(&self.mesh, &self.mats, &model);
+        if let Some(rig) = &self.rig {
+            r.draw_skinned(&rig.pack, &self.mats, &model);
+        }
     }
 }
 
@@ -1035,6 +1092,9 @@ pub struct Boom {
     pub sway: (f32, f32),
     pub kick: [f32; 2],
     pub back: [f32; 2],
+    // a dive (skypose.rs): the boom that much longer, eased towards `air_to`; both 0 on the ground
+    pub air: f32,
+    pub air_to: f32,
 }
 
 // Is (x, y, z) in a parked car, or too near one for the camera?
@@ -1091,7 +1151,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2] }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2], air: 0.0, air_to: 0.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -1204,6 +1264,17 @@ impl Boom {
         let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
         if ch.crouch > 0.0 {
             pivot_up -= 11.0 * ch.crouch;
+        }
+        if self.air != self.air_to {
+            self.air += (self.air_to - self.air) * if snap { 1.0 } else { (1.8 * dt).min(1.0) };
+            if (self.air_to - self.air).abs() < 0.5 {
+                self.air = self.air_to;
+            }
+        }
+        if self.air > 0.0 {
+            back += self.air;
+            up += 0.1 * self.air;
+            pivot_up += 0.16 * self.air;
         }
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };

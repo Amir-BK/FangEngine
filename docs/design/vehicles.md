@@ -87,7 +87,20 @@ Where it differs from the numbers above, or says more:
 | Roofs without walk-in houses | a closed house's roof is no floor to who walks, so the figure is "perched" (`Character::perched`) until it walks off, and nothing stops it up there |
 | Sweeping | walls, trunks and rocks by the way walkers are pushed out of them (tree crowns are passed through), looked at every 8 game units; not `obstacle_sweep` |
 
-Not done here: the engine of an aircraft that flies alone is heard only while it is the one last flown (`sounding.rs`), and nothing is drawn of the pack, the canopy or the postures. For V1b: `Game::dive` (`Diving::now`: `state`, `tip`, `open`, `brakes`, `front`, `turn`, `flare`, speeds, `height`; `shown()`, `since_pull`, `pulled`, `opened`) and `Game::landed` (place, what on, speeds, canopy, and how long ago).
+Left to V1b, and done there: `Game::dive` (`Diving::now`: `state`, `tip`, `open`, `brakes`, `front`, `turn`, `flare`, speeds, `height`; `shown()`, `since_pull`, `pulled`, `opened`) and `Game::landed` (place, what on, speeds, canopy, and how long ago).
+
+### As built: V1b (the looks and sounds)
+
+`chute.rs` is the canopy (`canopy`, `fallen`: functions of plain numbers, with a far mesh), `skypose.rs` the postures, the pack and what `Game` hands to the canopy, the camera and the ears, `world/worldvk/src/skydraw.rs` the drawing on the GPU; the software renderer draws the same batch. `sounds/chute.patch` (the crack, the landing) and `sounds/flutter.patch` (the cloth) are new; the wind in the ears is `wind.patch`'s rush, with little of the breeze while one dives. An aircraft that flies alone is now heard also after the other one is boarded. `Diving` has `between()` for the picture; the rules are unchanged. `FANG_DIVE=600` and the console's `jump 600` put one out in the air.
+
+| | |
+|---|---|
+| The pack | drawn while one dives, in place of the worn backpack (the inventory is as it was). Aboard the figure is not drawn at all, so there is nothing to see it on before the jump |
+| Size | 7.5 m span and 2.9 m chord, 5 m over the hips; six pairs of colours by where the jump began |
+| Downwind | the weather's wind; without weather, back over the shoulder |
+| Far mesh | only for a canopy lying more than 80 m from the camera until others are seen under one |
+| Camera | the boom is 110 units longer in free fall and 330 under the canopy, eased; heading and tilt are untouched |
+| Hard landing | above 3.5 m/s the hips drop and come back (where the figure has `motion.rs`'s weight); no roll-out |
 
 ## V2. Bicycles
 

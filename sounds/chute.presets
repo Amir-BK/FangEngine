@@ -1,0 +1,11 @@
+preset crack
+label The canopy fills
+crack 1
+whump 0.9
+level 0.65
+
+preset thump
+label Landing under the canopy
+thud 1
+gear 0.8
+level 0.95

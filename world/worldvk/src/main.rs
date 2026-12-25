@@ -66,6 +66,7 @@ use worldlib::waves;
 use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
+mod skydraw; // the parachute
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -662,6 +663,7 @@ struct Scene {
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
     boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
+    sky: skydraw::SkyDraw,     // the parachute
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -723,6 +725,7 @@ impl Scene {
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
             boats: boatdraw::BoatDraw::new(),
+            sky: skydraw::SkyDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -1065,6 +1068,7 @@ impl Scene {
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.sky.draw(gpu, game);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1400,6 +1404,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_DIVE=n: out in the air n metres over where one starts, to skydive (the console's `jump n`)
+    game.dive_at_start = std::env::var("FANG_DIVE").ok().and_then(|v| v.trim().parse::<f64>().ok());
     // FANG_TRAFFIC=n: n other aeroplanes in the sky
     if let Some(n) = env_number("FANG_TRAFFIC") {
         game.set_traffic(n.max(0) as usize);

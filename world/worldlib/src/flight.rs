@@ -460,7 +460,7 @@ pub struct Flight {
     lever: [f32; 2],    // the power lever as it was left,
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in
     jump: f32,          // seconds F has been held in the air; negative: not held since it was pressed there
-    far: Option<(i32, i32, Ctx)>, // the generator's ground under an aircraft adrift far away
+    far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
 
 impl Flight {
@@ -503,7 +503,7 @@ impl Flight {
             lever: [0.0; 2],
             wrecked: [0.0; 2],
             jump: -1.0,
-            far: None,
+            far: [None, None],
         }
     }
 
@@ -513,7 +513,7 @@ impl Flight {
         self.adrift = [false; 2];
         self.wrecked = [0.0; 2];
         self.jump = -1.0;
-        self.far = None;
+        self.far = [None, None];
         if self.rotor {
             self.swap(); // it starts with the An-2
         }
@@ -1051,7 +1051,7 @@ impl Flight {
         }
         let (gx, gy) = ((origin.0 + plane.pos.x as f64) * GU, (origin.1 + plane.pos.z as f64) * GU);
         let (cx, cy) = ((gx / 1000.0).floor() as i32, (gy / 1000.0).floor() as i32);
-        let far = match self.far.take() {
+        let far = match self.far[k].take() {
             Some(f) if f.0 == cx && f.1 == cy => f,
             _ => (cx, cy, Ctx::new(&world.seed, &mut world.cache, cx, cy)),
         };
@@ -1075,7 +1075,7 @@ impl Flight {
             let solid = !self.adrift[beside.rotor as usize] && (in_use || !self.aboard);
             sweep(w, rotor, &mut plane, origin, &before, if solid { Some(&beside) } else { None });
         }
-        self.far = Some(far);
+        self.far[k] = Some(far);
         // down: a wreck that lies, or one that has set itself down and stands
         let lies = plane.crashed() && (plane.crash_reason().name() != Crash::Obstacle.name() || plane.pos.y <= floor + plane.wreck_height() + 0.05);
         let stands = !plane.crashed() && self.alone_for[k] > 2.0 && plane.readouts().on_ground && plane.vel.length_sq() < 0.25;

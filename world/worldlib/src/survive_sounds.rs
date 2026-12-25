@@ -217,6 +217,7 @@ impl Once {
             }
         }
         self.oars(game);
+        self.parachute(game);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -744,6 +745,22 @@ impl Once {
     }
 
     // The oars of the rowing boat the player is in: one sound as each stroke begins, the harder the harder he pulls.
+    // The canopy's crack as it is full, and the landing under it (skydive.rs).
+    fn parachute(&mut self, game: &Game) {
+        if let Some(d) = &game.dive {
+            if d.opened {
+                let at = (game.ch.x, game.ch.y, game.ch.z + 150.0);
+                self.ring(game, "chute", "crack", at, 9.0, 1.0);
+            }
+        }
+        if let Some((l, since)) = &game.landed {
+            if *since == 0.0 {
+                let i = self.ring(game, "chute", "thump", (l.x, l.y, l.z + 10.0), 8.0, 1.0);
+                self.rings[i].inputs.push(("hard", ((l.speed as f32 - 1.0) / 7.0).max(0.0).min(1.0)));
+            }
+        }
+    }
+
     fn oars(&mut self, game: &Game) {
         let d = match &game.boats {
             Some(b) => match &b.driven {

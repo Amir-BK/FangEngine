@@ -227,6 +227,11 @@ impl Motion {
     }
 
     // How far the figure has fallen, 0..1.
+    // The hips drop by `deep` model metres and come back (a hard landing, skydive.rs).
+    pub fn stumble(&mut self, deep: f32) {
+        self.lag = -deep.max(0.0).min(0.38);
+    }
+
     pub fn fallen(&self) -> f32 {
         if self.dead { smooth(self.dead_t / 0.2) } else { 0.0 }
     }

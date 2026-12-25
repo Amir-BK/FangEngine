@@ -38,6 +38,8 @@ const BOAT: u32 = 7;
 const OTHERS: u32 = 100;
 const WATER: u32 = 0x2000_0000; // and the number of the river's piece
 const RADIO: u32 = 11; // the radio tower's signal (weather_sounds.rs has 7 to 10)
+const LONE: u32 = 12;  // the other aircraft, flying on with nobody in it
+const CLOTH: u32 = 13; // the parachute over one's head
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -195,6 +197,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
                 passes = CABIN;
             }
         }
+        // what was jumped out of is heard until it is down, also when the other one has been boarded since
+        let other = &f.other;
+        if f.placed && f.is_adrift(other.rotor) && !other.plane.crashed() {
+            let q = &other.plane;
+            let at = from_camera((other.origin.0 + q.pos.x as f64) * GU, (other.origin.1 + q.pos.z as f64) * GU, (q.pos.y as f64) * GU);
+            out.push(Emitter { key: LONE, patch: "motor", preset: "aeroplane", at: at, motion: q.vel - ear, near: PLANE_NEAR, gain: 0.9, passes: passes, side: None, once: None, inputs: vec![("rpm", q.rpm), ("load", q.power), ("pop", 0.0)] });
+        }
         if f.placed && !f.settled && !p.crashed() {
             let q = f.pos_game();
             let at = from_camera(q.0, q.1, q.2);
@@ -208,6 +217,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
                 out.push(e);
             }
         }
+    }
+
+    // out in the air: the wind in the ears by the speed through it, much less under a canopy, and the canopy's cloth
+    if let Some((rushing, flap, speed, moving)) = game.air_sound() {
+        ear = moving;
+        rush = rushing;
+        out.push(Emitter { key: CLOTH, patch: "flutter", preset: "canopy", at: Vec3::ZERO, motion: Vec3::ZERO, near: 1.0, gain: 0.8, passes: OPEN, side: Some(0.0), once: None, inputs: vec![("flap", flap), ("speed", speed)] });
     }
 
     if let Some(t) = &game.traffic {
@@ -241,8 +257,13 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     // the air: more wind higher up, leaves only near the ground and not in a desert
     let over = ((cam.2 - game.world.footing(cam.0, cam.1).max(game.world.water(cam.0, cam.1))) / GU).max(0.0) as f32;
     let dry = biome_at(&game.world.seed, cam.0, cam.1) == DESERT;
-    let breeze = 0.22 + 0.45 * unit(over / 300.0);
-    let leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
+    let mut breeze = 0.22 + 0.45 * unit(over / 300.0);
+    let mut leaves = (if dry { 0.1 } else { 0.7 }) * unit(1.0 - over / 45.0);
+    if game.dive.is_some() {
+        // one goes with the air: what is heard is the rush through it
+        breeze *= 0.3;
+        leaves = 0.0;
+    }
     let indoors = game.char_mode && !game.aboard() && !game.driving() && !game.boating() && game.world.indoors(game.ch.x, game.ch.y, game.ch.z);
     let shelter = if indoors { 1.0 } else if passes < OPEN { 0.75 } else { 0.0 };
     for i in 0..2 {

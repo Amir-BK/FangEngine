@@ -408,7 +408,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   brakes; `S` pulled just before the ground is the flare, and one lands unhurt. In survival the landing can hurt and a fall without a canopy kills; in
   Survival Arcade, and outside survival, it opens by itself at 150 m. One can land on a roof, or in water and swim. The aircraft flies on alone until it
   is down; ten minutes after a crash a new one stands on the apron, once you are 150 m from the spot ([docs/design/vehicles.md](docs/design/vehicles.md)).
-  On a pad hold Y to jump; under way the left stick is W A S D and A opens the parachute.
+  On a pad hold Y to jump; under way the left stick is W A S D and A opens the parachute. To try it without flying: `FANG_DIVE=600` starts you out in the
+  air 600 m up, and the console's `jump 600` does the same at any time on foot.
 - **In the world** (`worldlib/src/flight.rs`): the flight model stands on the same ground the
   character walks on, and `tools/check-air.sh` drives the real game on six seeds: the scripted
   take-off stays within 4 m of the centre line and lifts off after about 290 m, a full left-hand

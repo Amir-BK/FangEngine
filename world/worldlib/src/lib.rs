@@ -19,6 +19,7 @@ pub mod carmodel;
 pub mod cars;
 pub mod character;
 pub mod chunk;
+pub mod chute; // the parachute as it is seen
 pub mod clock;
 pub mod clothes; // what the figure of single player wears
 pub mod collide;
@@ -95,6 +96,7 @@ pub mod shapes;
 pub mod skies;
 pub mod skilift;
 pub mod skydive;
+pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;

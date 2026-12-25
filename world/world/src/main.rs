@@ -10,6 +10,7 @@ use fang::host::Host;
 use fang::math::{tan, Vec3};
 use fang::render::Renderer;
 
+use worldlib::chute;
 use worldlib::game::{Game, FOG, SKY_TOP};
 use worldlib::onslaught::Figure;
 use worldlib::world;
@@ -93,6 +94,8 @@ fn main() {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_DIVE=n: out in the air n metres over where one starts, to skydive (the console's `jump n`)
+    game.dive_at_start = std::env::var("FANG_DIVE").ok().and_then(|v| v.trim().parse::<f64>().ok());
     // FANG_TRAFFIC=n: n other aeroplanes in the sky (worldlib's traffic.rs; drawn as far as this renderer's view)
     if let Some(n) = env_count("FANG_TRAFFIC") {
         game.set_traffic(n);
@@ -189,6 +192,11 @@ fn main() {
         if let Some(b) = &game.boats {
             b.draw(&mut r, &game.world, game.ccx, game.ccy, game.ox, game.oy, game.seconds);
         }
+        let mut canopy = Batch::new();
+        game.parachute(&mut canopy);
+        chute::as_wound(&mut canopy);
+        canopy.finish();
+        r.draw_batch(&canopy, Vec3::ZERO);
         if game.character_visible() {
             game.ch.draw(&mut r, game.ox, game.oy);
         }
