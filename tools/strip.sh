@@ -7,7 +7,7 @@
 [ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CRATES="wire rules"
+CRATES="wire gamerules"
 MODE=${1:-write}
 case "$MODE$#" in write0 | --check1 | --file3) ;; *) echo "usage: strip.sh [--check | --file FROM.rt TO.rs]" >&2; exit 2 ;; esac
 PY=python3; python3 -c "" 2>/dev/null || PY=python  # (Windows has a python3 that only opens its shop)

@@ -5,10 +5,10 @@ from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
 from native.List use get_elem?
-from Rattle.rules.specs use Misses, Neat, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
-from Rattle.rules.types use pack-Entry as Entry
-from Rattle.rules.crate.proofs.Lists use Adding
-from Rattle.rules.crate.given use
+from Rattle.gamerules.specs use Misses, Neat, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.gamerules.types use pack-Entry as Entry
+from Rattle.gamerules.crate.proofs.Lists use Adding
+from Rattle.gamerules.crate.given use
     pack-add-given, pack-at-given, pack-count-given, pack-filled-given, pack-join-given, pack-part-given, pack-relabel-given,
     pack-room-given, pack-spend-given, pack-spot-given, pack-spot_in-given
 

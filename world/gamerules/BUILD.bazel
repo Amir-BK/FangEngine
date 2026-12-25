@@ -1,7 +1,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
-    name = "rules",
+    name = "gamerules",
     visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
 )

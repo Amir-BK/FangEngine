@@ -23,7 +23,7 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
 
 ## Sizes
 
-One table, in `rules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.
+One table, in `gamerules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.
 
 | Garment | Place | Its grid | Its own size |
 |---|---|---|---|
@@ -49,7 +49,7 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 
 **A garment on the ground** is its entry and a list of what is in it, whose places are 16 (as if the garment were in the hands). Taking it, wearing it and dropping it relabel that one number.
 
-**Written once.** A new crate `world/rules` in plain Rattle, proved, and stripped by `tools/strip.sh` to `world/rules_rs` for the clients: the crate that `multiplayer.md` plans, begun with this. `survival/bag.rs` and `areas/bag.rt` go.
+**Written once.** A new crate `world/gamerules` in plain Rattle, proved, and stripped by `tools/strip.sh` to `world/gamerules_rs` for the clients: the crate that `multiplayer.md` plans, begun with this. `survival/bag.rs` and `areas/bag.rt` go.
 
 | Function in `pack.rt` | |
 |---|---|
@@ -74,8 +74,8 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 A vest is drawn over the top, which `people.rs` cannot do yet; bare arms, chest and legs neither.
 
 **Online.** Protocol 7. `Tell::Bag` carries entries (7 bytes each, at most 250: 1.8 kB of the 4 kB a frame may have). `Ask::Move` names cells and a count, `Ask::Drop` a cell; `Ask::Open { id }` asks what is in a garment that lies near, `Tell::Cargo` answers
-and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `rules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
-Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dropped once, as with every change of the loot.
+and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `gamerules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
+Sizes and stacks are in the sum `rules` (`walker::rules`), so the marks of staging's houses are dropped once, as with every change of the loot.
 
 **As built: single player.** `survival::bag::Bag { list, hot }` is a thin layer over `rules_rs::pack`: the list changes by the rules' functions alone, and a move of several steps is made on a copy, which takes the list's place only if all of it went through. A thing is named by `bag::Cell { place, x, y }`; place `LYING` (24) is the window's name for the grid of a garment opened where it lies, and is never in a list. `Survival::act` takes `Use`, `Hold`, `Move { from, to, turned, count }`, `Drop`, `Bind`, `Open`, `Take`, `TakeAll` and `Close`. A thing on the ground carries what `part` gave (`survive_loot::Ground::cargo`). What the design did not say, as built: what the hands let go goes back where it came from, if it can; a first weapon found with empty hands is taken into them; the wheel goes through the carried weapons in the order of their item numbers, then bare hands; I also opens the nearest garment with things in it within reach; a key whose thing is used up passes to another of its sort only when one is picked up; a life after a death leaves nothing behind, as before. One thing does not fit as listed below: once arcade's pistol has to be put away, the kit after a death takes 11 cells of the jeans' 10, so the bat's key says "no room" until the fire bottle is thrown. The window is a first, plain one (`check-survhud.sh` drives it by mouse and keys). A shared world keeps the old pockets (`survival/pockets.rs`), and its window (`onlinebag.rs`) is as it was.
 
@@ -91,7 +91,7 @@ Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dr
 
 | | Slice | Files | Done when |
 |---|---|---|---|
-| 1 | **The rules**, code and proof | `world/rules`, `strip.sh`, `build-server.sh` | proved without axioms; the stripped file builds with `rustc`; 100,000 random operations against a plain model |
+| 1 | **The rules**, code and proof | `world/gamerules`, `strip.sh`, `build-server.sh` | proved without axioms; the stripped file builds with `rustc`; 100,000 random operations against a plain model |
 | 2 | **Single player on them.** Bag, hands, keys, clothes put on and taken off, garments with things on the ground | `survival`, `worldlib/survive*` | `survivalcheck` passes with new checks for clothes; `check-tape.sh` |
 | 3 | **The window** | `survhud*`, `padkeys` | `check-survhud.sh` drives it by mouse, keys and pad; pictures at three sizes |
 | 4 | **Looks:** vest over a top, bare skin, no pack | `people.rs`, `body.rs` | a picture of every garment, `check-poses.sh` |
@@ -103,3 +103,10 @@ Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dr
 ## Later
 
 Clothes that soften blows, wear and repair, wet and cold, weight, boots and gloves (no meshes yet), magazines as things, attachments, and quick slots on a vest. An entry then gets a field more, and the save a format more.
+
+## As built: looks
+
+`Outfit` has a ninth byte, `vest` (0 or 1), and `TOP_NONE` (a plain undershirt, bare arms) and `PANTS_NONE` (shorts to the knee) at the end of their lists; 8 bytes are still read, as no vest. The launcher, `random` and `step_field` offer neither (`TOP_CHOICES`,
+`PANTS_CHOICES`), and a settings file is folded into those as before; the console takes `outfit top none`, `outfit pants none` and `outfit vest on`. On the rich figure the vest is painted on the trunk's own faces, not a second surface, so nothing can
+flicker or come through and a pack's straps lie over it; under it the top shows at the sleeves, neck, hood and waist, and the hoodie's pocket and the front's buttons are left out. The clay figure has a shell round the trunk instead. `TOP_VEST` is
+still the top it was, and a worn vest over it is painted as over any other. An outfit without the new states gives the mesh it gave before (compared for all 480 combinations of top, trousers, pack and hat). Pictures: `bash tools/pose-sheet.sh looks`.

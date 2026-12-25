@@ -9,10 +9,10 @@ from RattleGenerated.Prelude use
 from native.List use get_elem?, set
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.rules.specs use
+from Rattle.gamerules.specs use
     Cell, Every, Misses, Nowhere, all_to, count_in, garment, grid_size, held, moved, others, placed, relabelled, relabelled_to, room_in, share,
     those
-from Rattle.rules.types use pack-Entry as Entry
+from Rattle.gamerules.types use pack-Entry as Entry
 
 pub cond_elim : (so : List Entry → Type 0) (c : Bool) (a b : List Entry) → so a → so b → so (cond c a b)
 cond_elim so true a b one two = one

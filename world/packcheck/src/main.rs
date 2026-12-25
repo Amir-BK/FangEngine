@@ -1,7 +1,7 @@
-// packcheck - random operations on an inventory (world/rules, as the games have it): nothing is ever doubled or lost, nothing overlaps or sticks out of its
+// packcheck - random operations on an inventory (world/gamerules, as the games have it): nothing is ever doubled or lost, nothing overlaps or sticks out of its
 // grid, and an answer of no has changed nothing. Run by tools/check-pack.sh.
 
-use rules_rs::pack::*; use rules_rs::things::*;
+use gamerules_rs::pack::*; use gamerules_rs::things::*;
 fn rnd(s:&mut u64)->u64{*s^=*s<<13;*s^=*s>>7;*s^=*s<<17;*s>>8}
 fn neat(l:&[Entry]){for (i,e) in l.iter().enumerate(){assert!(e.count>0&&e.count<=stack(e.item));
   assert!(e.place<INSIDE+PLACES,"deeper than one level {:?}",(e.item,e.place,e.x,e.y));

@@ -9,11 +9,11 @@ from RattleGenerated.Prelude use
 from native.List use get_elem?, set
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
-from Rattle.rules.specs use
+from Rattle.gamerules.specs use
     Apart, Cell, Clear, Every, Fits, Loose, Misses, Neat, Pairs, Stands, all_to, garment, grid_size, high, laid, lifted, moved, others, placed,
     relabelled, room_in, size_of, those, wide
-from Rattle.rules.types use pack-Entry as Entry
-from Rattle.rules.crate.proofs.Lists use
+from Rattle.gamerules.types use pack-Entry as Entry
+from Rattle.gamerules.crate.proofs.Lists use
     but, every_append, every_but, every_get, every_imp, every_intro, every_set, garment_skip, others_in, others_out, room_of, set_same, those_in,
     those_out
 
