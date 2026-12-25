@@ -254,6 +254,9 @@ impl SurvHud {
         if let Some(done) = s.craft_progress() {
             strip(gpu, &l, base + (6.0 * l.u) as i32, done, Color { r: 255, g: 215, b: 105 });
             word(gpu, &l, l.w / 2, base - 7 * l.text, "assembling", GREY, 1.0);
+        } else if let Some((done, what)) = s.fort_progress() {
+            strip(gpu, &l, base + (6.0 * l.u) as i32, done, Color { r: 255, g: 215, b: 105 });
+            word(gpu, &l, l.w / 2, base - 7 * l.text, what, GREY, 1.0);
         } else if let Some(done) = s.search_progress() {
             let w = (200.0 * l.u) as i32;
             let x = (l.w - w) / 2;
@@ -282,9 +285,17 @@ impl SurvHud {
                 if s.door.is_some() && s.loot.container.is_none() && !ahead {
                     words.push_str(side);
                 }
-                prompt(gpu, base, l.u, "E", &words);
+                match words.strip_prefix("Hold E: ") {
+                    Some(rest) => prompt(gpu, base, l.u, "Hold E", rest),
+                    None => prompt(gpu, base, l.u, "E", &words),
+                }
             }
-            if s.bar_prompt() {
+            if let Some(words) = s.fort_bar_prompt() {
+                match words.strip_prefix("Hold B: ") {
+                    Some(rest) => prompt(gpu, base - (30.0 * l.u) as i32, l.u, "Hold B", rest),
+                    None => prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", &words),
+                }
+            } else if s.bar_prompt() {
                 let (open, worn) = s.door.map(|u| (u.open, u.worn)).unwrap_or((false, false));
                 let mut words = (if open && s.player.indoors { "shut and bar " } else if open { "get in and bar " } else if worn { "nail up " } else { "bar " }).to_string();
                 words.push_str(if front { "the front door" } else { "the door" });
@@ -303,6 +314,7 @@ impl SurvHud {
         } else if s.build_hint() && s.use_prompt().is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
+        crate::fortifydraw::hint(gpu, s, &l, base);
         let mut shove = 60.0;
         if let (Some(w), false) = (s.leap_at, s.building.on) {
             // over what else E and B do here
@@ -534,6 +546,7 @@ impl SurvHud {
         let layout = window(gpu, &self.win, &view, pics, &s.bag, self.half, said, l);
         status(gpu, s, layout.status, layout.small);
         if no_other {
+            crate::fortifydraw::draw_list(gpu, s, &self.win, &layout);
             crate::craftdraw::draw_sketches(gpu, game, s, &self.win, &layout);
         }
     }

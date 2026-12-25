@@ -1182,7 +1182,8 @@ impl Survival {
             let score = if score < 0.0 { score } else { score + DOOR_FIRST };
             self.door = self.find_door(world, score);
             if s.keys.interact && !self.loot.closed {
-                if let Some(u) = self.door {
+                let boards = self.fort.first; // (what is looked at goes before a door beside it)
+                if let Some(u) = self.door.filter(|_u| !boards) {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
                 } else if self.craft.target.is_some() || self.craft.target_prop.is_some() {
@@ -1192,9 +1193,13 @@ impl Survival {
                             self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
                         }
                     }
+                } else if self.fort_use(world) {
+                    // (that was for a plan on a window or a hole)
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
+                } else {
+                    self.fort_undo();
                 }
             }
         }
@@ -1221,13 +1226,22 @@ impl Survival {
             }
             return Some(if self.signal.full() { "Switch the tower back to its hum" } else { "Switch the tower to full power" }.to_string());
         }
-        if let Some(u) = &self.door {
+        if let Some(u) = self.door.as_ref().filter(|_u| !self.fort.first) {
+            if let Some(words) = self.fort_door_prompt() {
+                return Some(words);
+            }
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
         }
         if let Some(cp) = self.craft_prompt() {
             return Some(cp);
         }
-        let t = self.loot.target?;
+        if let Some(words) = self.fort_prompt(true) {
+            return Some(words);
+        }
+        let t = match self.loot.target {
+            Some(t) => t,
+            None => return self.fort_prompt(false),
+        };
         let mut words = String::new();
         if let Some(w) = self.loot.shelves.words(&t) {
             words = w;

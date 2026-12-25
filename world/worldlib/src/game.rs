@@ -463,6 +463,15 @@ impl Game {
                     let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
                 }
             }
+            // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it)
+            if old.fort.born == Some(self.world.wiped) {
+                for p in old.craft.props.iter() {
+                    s.craft.put_prop(*p);
+                }
+                for b in old.craft.blueprints.iter() {
+                    s.craft.put_blueprint(*b);
+                }
+            }
             if old.dead && self.mode.mercy {
                 // who has died once knows the start: something to fight with, and the dark is close
                 s.bag.add(survival::item::PISTOL, 1);
@@ -492,6 +501,14 @@ impl Game {
         self.ballistics = on;
         if let Some(s) = self.survival.as_mut() {
             s.ballistics = on.unwrap_or(s.mode.ballistics);
+        }
+    }
+
+    // Whether houses are made fast with blueprints: for the life that goes on too. What stands stays.
+    pub fn set_blueprint_build(&mut self, on: bool) {
+        self.mode.blueprint_build = on;
+        if let Some(s) = self.survival.as_mut() {
+            s.mode.blueprint_build = on;
         }
     }
 

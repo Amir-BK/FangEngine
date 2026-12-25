@@ -17,4 +17,5 @@ pub mod needs;
 pub mod night;
 pub mod senses;
 pub mod signal;
+pub mod structure;
 pub mod weapon;

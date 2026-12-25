@@ -73,6 +73,7 @@ mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
 mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
+mod fortifydraw; // making a house fast: the plans, and their list beside the bag
 mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
@@ -1143,6 +1144,7 @@ impl Scene {
         }
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         craftdraw::ghost(gpu, game, &mut self.skin_verts);
+        fortifydraw::ghost(gpu, game, &mut self.skin_verts);
         self.split.dynamic = micros(t);
     }
 
@@ -1455,6 +1457,11 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         };
         // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
         game.mode = game.mode.with_voxel_build(std::env::var("FANG_VOXEL_BUILD").ok().and_then(|v| settings::parse_bool(&v)));
+        // FANG_BLUEPRINT_BUILD=0 or 1: the same of making houses fast, whatever the setting says
+        game.mode = game.mode.with_blueprint_build(match settings {
+            Some(st) => Some(st.blueprints_now()),
+            None => settings::blueprints_told(),
+        });
         game.newcomers = true;
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.enable_survival();
@@ -1596,7 +1603,7 @@ fn run_offscreen(width: i32, height: i32) {
     // the bridge page gives mouse motion in pixels of this frame: keep the angle per physical movement as for a 640-pixel frame
     game.mouse_sens = MOUSE_SENS * 640.0 / (width as f32);
     // (no settings here: only what FANG_BASE names)
-    let mut base = basefile::Base::new(None, game.led.is_none() && game.survival.is_some() && game.mode.voxel_build);
+    let mut base = basefile::Base::new(None, game.led.is_none() && game.survival.is_some() && game.mode.builds());
     base.begin(&mut game);
     let mut scene = Scene::new(&game, None);
     let mut screen = screen::Screen::new();
@@ -2073,6 +2080,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
     game.set_ballistics(s.ballistics_now());
+    game.set_blueprint_build(s.blueprints_now());
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
 }
@@ -2470,7 +2478,7 @@ fn open_session(
     }
     game.mouse_sens = settings.mouse_sens();
     // (a tape brings its own)
-    let mut base = basefile::Base::new(save_path.as_deref(), play.is_none() && game.led.is_none() && game.survival.is_some() && game.mode.voxel_build);
+    let mut base = basefile::Base::new(save_path.as_deref(), play.is_none() && game.led.is_none() && game.survival.is_some() && game.mode.builds());
     let kept = match &play {
         Some(p) => {
             game.take_kept(&p.base);
@@ -2556,13 +2564,14 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={} blueprints={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
             if game.world.relief { 1 } else { 0 },
             if game.survival.is_some() { game.mode.key } else { "none" },
-            if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 }
+            if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 },
+            if game.survival.as_ref().map(|s| s.mode.blueprint_build).unwrap_or(false) { 1 } else { 0 }
         );
     }
     let mut outcome = SessionOutcome::Quit;

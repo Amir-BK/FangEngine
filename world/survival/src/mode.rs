@@ -16,10 +16,11 @@ pub struct Mode {
     pub ballistics: bool, // bullets take time, drop and drift (ballistics.rs); a player may choose otherwise
     pub fast: bool,    // zombies are faster than ZombieGame's, and more of them are ferals (foe.rs)
     pub voxel_build: bool, // Voxel Build Mode: the player can build with cubes (building.rs); the switch FANG_VOXEL_BUILD=0 or 1 says otherwise
+    pub blueprint_build: bool, // and with world blueprints (structure.rs); the switch FANG_BLUEPRINT_BUILD=0 or 1 says otherwise
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, voxel_build: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, voxel_build: false };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, voxel_build: true, blueprint_build: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, voxel_build: false, blueprint_build: true };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {
@@ -37,6 +38,18 @@ impl Mode {
     pub fn with_voxel_build(self, asked: Option<bool>) -> Mode {
         let mut m = self;
         m.voxel_build = asked.unwrap_or(self.voxel_build);
+        m
+    }
+
+    // Does what the player builds stay (keep.rs)?
+    pub fn builds(self) -> bool {
+        self.voxel_build || self.blueprint_build
+    }
+
+    // The same of building with blueprints.
+    pub fn with_blueprint_build(self, asked: Option<bool>) -> Mode {
+        let mut m = self;
+        m.blueprint_build = asked.unwrap_or(self.blueprint_build);
         m
     }
 }

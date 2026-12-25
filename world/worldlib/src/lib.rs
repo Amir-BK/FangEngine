@@ -119,11 +119,14 @@ pub mod survive_crate;
 pub mod survive_break;
 pub mod survive_build;
 pub mod survive_craft;
+pub mod survive_fortify;
 pub mod survive_debris;
 pub mod survive_haunt;
 pub mod survive_fire;
 pub mod survive_hide;
 pub mod survive_stalk;
+pub mod survive_rooms; // and find round the furniture
+pub mod survive_sill; // zombies climb through windows
 pub mod survive_window;
 pub mod survive_night;
 pub mod survive_notes;

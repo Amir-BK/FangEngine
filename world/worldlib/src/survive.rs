@@ -31,6 +31,7 @@ use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
+use crate::survive_fortify::Fortify;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
@@ -111,6 +112,7 @@ pub enum EventKind {
     Decoy,        // the player has got out of the police car with its siren on
     Charge,       // a brute runs at the player
     Prowls,       // somebody goes round the house the player is in; amount: how many times it was heard before
+    Climbs,       // a zombie begins to climb through a window: its kind
     Creak,        // somebody shifts his feet in the house
     Rises,        // what lay there like a dead one gets up
     Siren,        // one wail of the police car's
@@ -121,7 +123,7 @@ pub enum EventKind {
     Breaks,       // and that gave way
     Placed,       // the player put a block there: its kind (survival::building)
     TakenBack,    // and took one away again
-    CraftPlaced,  // placed a crafting blueprint: recipe id
+    CraftPlaced,  // placed a crafting blueprint: recipe id (a plan for a house: survive_fortify::EVENT and its kind, here and below)
     CraftPart,    // fed a component into a blueprint: item id
     CraftTick,    // assembly hammer/noise pulse: recipe id
     CraftDone,    // finished assembling a recipe: recipe id
@@ -185,6 +187,7 @@ pub enum Action {
     CraftAssemble(u32),  // start assembling a filled blueprint
     CraftRefund(u32),    // clear blueprint and return all deposited items
     CraftFocus(Option<u32>), // focus/unfocus an active blueprint in the HUD
+    FortPlan(u8),        // plan this kind of piece (survival::structure) at the opening before the player, or take the plan back
 }
 
 // The player as the rules see it this step.
@@ -322,6 +325,7 @@ pub struct Survival {
     pub breaking: Breaking,
     pub building: Building,
     pub craft: Craft,
+    pub fort: Fortify,
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -432,6 +436,7 @@ impl Survival {
             breaking: Breaking::new(),
             building: Building::new(),
             craft: Craft::new(),
+            fort: Fortify::new(),
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -595,6 +600,7 @@ impl Survival {
             }
         }
         self.build_keys(pressed, input.wheel, on_foot && !busy && !self.hid);
+        self.fort_keys(pressed, on_foot && !busy && !self.hid);
         let zooming = self.sights_step(input, clicked, world, cam, ch, boom, dt);
         self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, boom, dt);
         if on_foot && !self.dead && !busy && !self.ui_open() && pressed & KEY_Z != 0 {
@@ -663,6 +669,7 @@ impl Survival {
         self.foes_step(&s, world, ch, boom);
         self.knock_doors(world);
         self.thump_blocks(world);
+        self.bash_forts(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
@@ -691,7 +698,10 @@ impl Survival {
             } else if driving {
                 self.drive_fight(&s, world);
             }
-            self.bar_step(world, on_foot && !climbing && !self.hid && pressed & KEY_B != 0, dt);
+            self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
+            let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
+            let bar = bar && !self.fort_bar_key(world);
+            self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
@@ -1105,6 +1115,9 @@ impl Survival {
         }
         if word == "craft" {
             return Some(self.craft_command(arg));
+        }
+        if word == "fort" {
+            return Some(self.fort_command(arg));
         }
         if word == "heal" {
             self.needs = Needs::new();

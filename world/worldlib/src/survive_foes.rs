@@ -31,6 +31,8 @@ use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
+use crate::survive_rooms::{on_stairs, Rooms};
+use crate::survive_sill::Sill;
 use crate::town::HouseSpec;
 use crate::world::World;
 use crate::zombie_pose::{self, Anim, Seen, Slot};
@@ -64,6 +66,7 @@ const STUCK_AFTER: f64 = 0.2; // seconds pressed against something before the si
 const STUCK_FLIP: f64 = 3.5; // and before it tries the other side
 const ANCHOR: f64 = 60.0; // one that wants to walk and does not get this far from a spot
 const GIVE_UP: f64 = 8.0; // in this many seconds gives up,
+const LOST: f64 = 2.0; // seconds after which one held up in a house looks for a way round the furniture
 const REST: f64 = 5.0; // and takes no notice of anything for this long
 const ALERT_NOTICE: f64 = 180.0; // nearby idle/wandering zombies alerted when one spots the player
 const ALERT_ATTACK: f64 = 240.0; // and when one begins an attack
@@ -93,6 +96,7 @@ pub const GROUNDED: u8 = 0;
 pub const GOES_UP: u8 = 1;
 pub const GOES_DOWN: u8 = 2;
 pub const ALOFT: u8 = 3; // up where one leads
+pub const THROUGH: u8 = 4; // in a window (survive_sill.rs)
 const CLIMB: f64 = 30.0; // units a second, of one that walks at CLIMB_WALK; the quicker climb quicker
 const CLIMB_WALK: f64 = 98.0;
 const CLIMB_ACROSS: f64 = 60.0; // over the edge
@@ -160,7 +164,9 @@ pub struct Zombie {
     pub way_t: f64,     // and how long it still keeps it
     pub bash: Bash,     // the door it is beating on
     pub kept: f64,      // for how long what the player built has kept it from somebody
-    pub rung: u8,       // GROUNDED, GOES_UP, GOES_DOWN or ALOFT
+    pub rung: u8,       // GROUNDED, GOES_UP, GOES_DOWN, ALOFT or THROUGH
+    pub sill: Sill,     // the window it climbs through
+    pub pathed: bool,   // it finds its way round the furniture of the house it is in (survive_rooms.rs)
     pub anim: Anim,     // how it holds itself (the richer look; drawing only, in no fingerprint)
 }
 
@@ -175,7 +181,7 @@ impl Zombie {
 
     // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
     // in, up to where one foot passes the other.
-    fn legs(&mut self, dt: f32, rate: f32) {
+    pub(crate) fn legs(&mut self, dt: f32, rate: f32) {
         if rate > 0.0 {
             self.standing = false;
             self.phase += dt * rate;
@@ -226,7 +232,7 @@ fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, m
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, anim: Anim::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none() }
 }
 
 #[derive(Clone, Copy)]
@@ -281,6 +287,9 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
     if z.rung != GROUNDED {
         m.int(z.rung as i64);
     }
+    if z.in_window() {
+        m.long(z.sill.t);
+    }
 }
 
 pub struct Foes {
@@ -309,6 +318,7 @@ pub struct Foes {
     cell_pos: Vec<u32>,
     cell_items: Vec<u32>,
     graphs: Vec<Graph>,
+    rooms: Rooms,
     graph_tick: u32,
     // O(1) id -> index lookup tables (sentinel id == 0; zombie ids start at 1).
     doll_map_id: Vec<u32>,
@@ -391,7 +401,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -601,6 +611,7 @@ impl Foes {
             }
         }
         self.graphs.clear();
+        self.rooms.clear();
     }
 
     // Furniture changed (survive.rs, follow_furniture) and the chunks are built again: everybody who stands in a piece that stops
@@ -621,11 +632,13 @@ impl Foes {
             }
         }
         self.graphs.clear();
+        self.rooms.clear();
     }
 
     // The ways through houses are found anew where somebody walks.
     pub(crate) fn forget_ways(&mut self) {
         self.graphs.clear();
+        self.rooms.clear();
     }
 
     // Then, when the chunks are built again: everybody, in the world or waiting, and the bodies.
@@ -655,6 +668,7 @@ impl Foes {
             }
         }
         self.graphs.clear();
+        self.rooms.clear();
     }
 
     // Is there a record of the chunk, and at which place is it (or would it be)?
@@ -690,9 +704,7 @@ impl Foes {
         z.hunt = 0.0;
         z.stagger = 0.0;
         z.knock = 0.0;
-        if z.climbs() {
-            z.rung = GROUNDED;
-        }
+        z.let_go();
         let at = self.record_at(chunk_of(z.x), chunk_of(z.y));
         self.records[at].waiting.push(z);
     }
@@ -709,7 +721,7 @@ fn ladder_way(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, z: &
     let r = wall_radius(z.kind);
     let indoors = house_at(world, foot.0, foot.1, h.foot).is_some(); // (a loft's)
     if indoors || house_at(world, z.x, z.y, z.z).is_some() {
-        let way = route(graphs, graph_tick, world, [z.x, z.y, z.z], [foot.0, foot.1, h.foot], r, if indoors { Some((*slot, *k)) } else { None });
+        let way = route(graphs, graph_tick, world, [z.x, z.y, z.z], [foot.0, foot.1, h.foot], r, if indoors { Some((*slot, *k)) } else { None }, None);
         return (way.0, way.1, true);
     }
     let house = &world.slots[*slot].open[*k];
@@ -1389,10 +1401,46 @@ fn round_furniture(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) 
     go
 }
 
+// What one that hunts knows beside the doors: windows it can climb through, and a way round the furniture.
+struct Wits<'a> {
+    sills: bool,
+    pathed: bool,
+    rooms: &'a mut Rooms,
+    scratch: &'a mut Vec<Obstacle>,
+}
+
+// The same as inside_the_house round the furniture. None on a stair and close before one, or if no way was found.
+fn round_the_room(rooms: &mut Rooms, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> Option<(f64, f64)> {
+    let from = storey_of(h, pz);
+    let goal = on_the_storey(h, from, q, qz);
+    if on_stairs(h, p.0, p.1, pz) || from != storey_of(h, qz) && flat(p.0, p.1, goal.0, goal.1) < 24.0 {
+        return None;
+    }
+    rooms.next(h, from, p, goal)
+}
+
+// Where one on storey `from` has to get to on it who wants to get to q: there, or to the stair that leads on.
+fn on_the_storey(h: &HouseWalk, from: usize, q: (f64, f64), qz: f64) -> (f64, f64) {
+    let to = storey_of(h, qz);
+    let mut goal = q;
+    if from != to {
+        let low = if from < to { from } else { from - 1 };
+        for i in 0..h.stairs.len() {
+            if h.stairs[i].floor == low {
+                let (foot, head) = flight_ends(&h.stairs[i], 14.0);
+                goal = if from < to { foot } else { head };
+            }
+        }
+    }
+    goal
+}
+
 // The next point for a walker at `from` that wants to get to `to`, when a walk-in house is in the way: into it or out of it by the
 // outer door that makes the shortest way, round its corners to get there, and through the doorways inside. `goal` is the house of
 // `to`. Straight to `to` when no house is involved; the third value says whether one was.
-fn route(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, from: [f64; 3], to: [f64; 3], r: f64, goal: Option<(usize, usize)>) -> (f64, f64, bool) {
+// With `wits` it may also go through a window, if that is shorter with what the climb and the door cost added (survive_sill.rs), and
+// if there is a way on from it.
+fn route(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, from: [f64; 3], to: [f64; 3], r: f64, goal: Option<(usize, usize)>, wits: Option<Wits>) -> (f64, f64, bool) {
     let own = house_at(world, from[0], from[1], from[2]);
     let pick = match own {
         Some(h) => Some(h),
@@ -1412,30 +1460,86 @@ fn route(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, from: [f6
         },
         None => false,
     };
+    let mut wits = wits;
     let next = if same {
-        let way = inside_the_house(graphs, graph_tick, h, p, from[2], q, to[2]);
-        round_furniture(h, p, way, from[2], r)
+        let found = match wits.as_mut() {
+            Some(w) if w.pathed => round_the_room(w.rooms, h, p, from[2], q, to[2]),
+            _ => None,
+        };
+        match found {
+            Some(v) => v,
+            None => {
+                let way = inside_the_house(graphs, graph_tick, h, p, from[2], q, to[2]);
+                round_furniture(h, p, way, from[2], r)
+            }
+        }
     } else {
         // through an outer door
+        let leaving = own.is_some();
         let mut best = FOREVER;
-        let mut go = q;
+        let mut by: Option<Cut> = None;
+        let way = |c: &Cut| {
+            let (outer, inner) = door_points(c, r + 8.0);
+            let (first, second) = if leaving { (inner, outer) } else { (outer, inner) };
+            (first, second, flat(p.0, p.1, first.0, first.1) + flat(second.0, second.1, q.0, q.1))
+        };
         for n in 0..h.passages() {
             let c = h.passage(n);
             if !c.door || c.side < 0 || c.floor != 0 {
                 continue;
             }
-            let (outer, inner) = door_points(&c, r + 8.0);
-            let leaving = own.is_some();
-            let (first, second) = if leaving { (inner, outer) } else { (outer, inner) };
-            let cost = flat(p.0, p.1, first.0, first.1) + flat(second.0, second.1, q.0, q.1);
-            if cost >= best {
-                continue;
+            let cost = way(&c).2;
+            if cost < best {
+                best = cost;
+                by = Some(c);
             }
-            best = cost;
+        }
+        if let Some(w) = wits.as_mut().filter(|w| w.sills) {
+            // or a window
+            if let Some(c) = by {
+                best += world.door_toll(slot, k, &c);
+            }
+            for n in 0..h.cuts.len() {
+                let c = h.cuts[n];
+                if c.door || c.side < 0 || c.floor != 0 {
+                    continue;
+                }
+                let cost = way(&c).2;
+                if cost >= best {
+                    continue;
+                }
+                if let Some((toll, at)) = world.sill_toll(h, &c, leaving, r, w.scratch) {
+                    if cost + toll >= best {
+                        continue;
+                    }
+                    let on = if leaving {
+                        // from here to the window,
+                        storey_of(h, from[2]) != 0 || w.rooms.joined(h, 0, p, way(&c).0)
+                    } else {
+                        // or from under it to the quarry or its stair
+                        w.rooms.joined(h, 0, to_local(&h.spec, at[0], at[1]), on_the_storey(h, 0, q, to[2]))
+                    };
+                    if on {
+                        best = cost + toll;
+                        by = Some(c);
+                    }
+                }
+            }
+        }
+        let mut go = q;
+        if let Some(c) = by {
+            let (first, second, _) = way(&c);
             go = if in_doorway(&c, p.0, p.1) || flat(p.0, p.1, first.0, first.1) < 14.0 {
                 second
             } else if leaving {
-                inside_the_house(graphs, graph_tick, h, p, from[2], first, h.floor_z(0))
+                let found = match wits.as_mut() {
+                    Some(w) if w.pathed => round_the_room(w.rooms, h, p, from[2], first, h.floor_z(0)),
+                    _ => None,
+                };
+                match found {
+                    Some(v) => v,
+                    None => inside_the_house(graphs, graph_tick, h, p, from[2], first, h.floor_z(0)),
+                }
             } else {
                 round_the_house(h, p, first, r)
             };
@@ -1693,6 +1797,7 @@ impl Survival {
     pub fn foes_step(&mut self, s: &Step, world: &mut World, _ch: &mut Character, _boom: &mut Boom) {
         let dt = s.dt;
         self.foes.age += dt;
+        self.foes.rooms.now = self.foes.age;
         self.foes.bite_wait = (self.foes.bite_wait - dt).max(0.0);
         let p = self.player;
         // the player's own steps
@@ -1785,9 +1890,7 @@ impl Survival {
                     z.hunt = 0.0;
                     z.stagger = 0.0;
                     z.knock = 0.0;
-                    if z.climbs() {
-                        z.rung = GROUNDED;
-                    }
+                    z.let_go();
                     let at = self.foes.record_at(chunk_of(z.x), chunk_of(z.y));
                     self.foes.records[at].waiting.push(z);
                     continue;
@@ -1982,6 +2085,9 @@ impl Survival {
                 continue;
             }
             z.car_wait = foe::CAR_HIT_COOLDOWN;
+            if z.in_window() {
+                z.let_go();
+            }
             self.foes.car_drag *= foe::CAR_SLOWING;
             let damage = foe::car_damage(speed);
             z.hp -= damage;
@@ -2242,7 +2348,7 @@ impl Survival {
         z.car_wait -= dt;
         z.rest -= dt;
         z.way_t -= dt;
-        if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt && !z.climbs() {
+        if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt && !z.climbs() && !z.in_window() {
             z.act = Move::Free;
             z.sees = false;
             self.foe_far(s, world, &mut z);
@@ -2261,6 +2367,11 @@ impl Survival {
                 z.ready = z.stagger + foe::INTERRUPT_DELAY;
             }
             z.stagger -= dt;
+            self.foes.list[i] = z;
+            return;
+        }
+        if z.in_window() {
+            self.foe_through(s, world, &mut z);
             self.foes.list[i] = z;
             return;
         }
@@ -2402,7 +2513,7 @@ impl Survival {
                             Some(l) => ladder_way(&mut self.foes.graphs, &mut self.foes.graph_tick, world, &z, &l),
                             // (on a roof there is nothing to go round)
                             None if z.rung == ALOFT => (z.goal_x, z.goal_y, true),
-                            None => route(&mut self.foes.graphs, &mut self.foes.graph_tick, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal),
+                            None => route(&mut self.foes.graphs, &mut self.foes.graph_tick, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal, if looking { None } else { Some(Wits { sills: z.kind != foe::BRUTE, pathed: z.pathed, rooms: &mut self.foes.rooms, scratch: &mut self.scratch }) }),
                         };
                         wx = way.0;
                         wy = way.1;
@@ -2529,6 +2640,26 @@ impl Survival {
                     }
                 }
             }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && world.doors.forts.len() > 0 && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                // and with a patch in a wall or the boards over a window, at once: that is where the way led, as to a door
+                if let Some(id) = world.fort_ahead(z.x, z.y, z.z, r, wx / wants, wy / wants) {
+                    at_door = true;
+                    if d <= door::KEEP_RANGE {
+                        z.hunt = z.hunt.max(1.0);
+                    }
+                    let damage = door::bash(&mut z.bash, true, z.kind, self.foes.age, dt);
+                    if damage > 0.0 {
+                        self.fort.bashes.push((id, damage));
+                    }
+                }
+            }
+            if !at_door && wants > 0.0 && gone < wants * 0.5 && z.kind != foe::BRUTE && (z.mind == Mind::Hunt || z.mind == Mind::Chase) {
+                // and under a window it climbs, or waits its turn
+                if let Some(l) = world.sill_ahead([z.x, z.y, z.z], r, wx / wants, wy / wants, prey.house, &mut self.scratch) {
+                    at_door = true;
+                    self.foe_takes_sill(i, &mut z, l);
+                }
+            }
             if !at_door && z.kept > 0.0 {
                 z.kept = (z.kept - dt * 0.4).max(0.0);
             }
@@ -2573,6 +2704,9 @@ impl Survival {
                     z.idle = 0.0;
                 } else {
                     z.idle += dt;
+                    if z.idle > LOST && !z.pathed && (z.mind == Mind::Hunt || z.mind == Mind::Chase) && house_at(world, z.x, z.y, z.z).is_some() {
+                        z.pathed = true;
+                    }
                     // (never while it sees the player: those in a crowd stand a long while)
                     if z.idle > GIVE_UP && !z.pack && !z.sees {
                         if z.mind != Mind::Wander {
@@ -2760,6 +2894,9 @@ impl Survival {
     // Moves zombie `i` straight away from (from_x, from_y), as far as there is room.
     pub fn push_zombie(&mut self, world: &World, i: usize, from_x: f64, from_y: f64, push: f64) {
         let mut z = self.foes.list[i];
+        if z.in_window() {
+            z.let_go(); // out again, the way it came
+        }
         let dx = z.x - from_x;
         let dy = z.y - from_y;
         let d = (dx * dx + dy * dy).sqrt();
@@ -2782,9 +2919,7 @@ impl Survival {
         let d = (dx * dx + dy * dy).sqrt().max(0.001);
         self.foes.flings.push(Fling { figure: figure, shown: shown, kick: Kick { dx: dx / d, dy: dy / d, low: 40.0, high: 190.0, up: 20.0, spin: 0.6 } });
         z.act = Move::Free;
-        if z.climbs() {
-            z.rung = GROUNDED;
-        }
+        z.let_go();
         z.knock = foe::DOWN_SECONDS + foe::GET_UP_SECONDS;
         self.foes.list[i] = z;
     }
@@ -2824,8 +2959,8 @@ impl Survival {
             z.face_x = -dx / d;
             z.face_y = -dy / d;
         }
-        // (one on a ladder holds on, until it dies)
-        if d > 0.001 && !z.climbs() {
+        // (one on a ladder or in a window holds on, until it dies)
+        if d > 0.001 && !z.climbs() && !z.in_window() {
             z.x += dx / d * push;
             z.y += dy / d * push;
             world.collide_circle(&mut z.x, &mut z.y, wall_radius(z.kind), z.z, &mut self.scratch);
@@ -2978,7 +3113,7 @@ impl Survival {
                 door = (1.0 - (z.bash.next - self.foes.age) / BLOW).max(0.0).min(1.0) as f32;
             }
             let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
-            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: s.crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: (p.x - z.x) as f32, to_y: (p.y - z.y) as f32, age: self.foes.age as f32, climb: if z.climbs() { Some(z.z) } else { None } };
+            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: s.crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: (p.x - z.x) as f32, to_y: (p.y - z.y) as f32, age: self.foes.age as f32, climb: if z.climbs() || z.in_window() { Some(z.z) } else { None } };
             zombie_pose::advance(&mut z.anim, &seen);
             self.foes.list[i] = z;
         }
@@ -3279,8 +3414,13 @@ impl Foes {
                     let u = if z.knock > foe::GET_UP_SECONDS { fallen / FALL } else { z.knock / foe::GET_UP_SECONDS };
                     lean = onslaught::death_lean(u as f32);
                 }
-            } else if let Some(k) = self.slot_of(z.id) {
-                own = (k + 1) as u8;
+            } else {
+                if z.in_window() {
+                    lean = z.sill.lean();
+                }
+                if let Some(k) = self.slot_of(z.id) {
+                    own = (k + 1) as u8;
+                }
             }
             return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose as u16, id: z.id, doll: 0, own: own };
         }
@@ -3295,11 +3435,11 @@ impl Foes {
         let jog = kind == foe::FIGURE_RUNNER;
         let mut pose = onslaught::walk_pose(jog, z.phase);
         let mut lean = 0.0f32;
-        if z.alive() && z.knock <= 0.0 && z.climbs() {
+        if z.alive() && z.knock <= 0.0 && (z.climbs() || z.in_window()) {
             // hand over hand: the arms up, and down a rung
             let u = (z.z / zombie_pose::CLIMB_CYCLE).fract() as f32;
             let kind = if u < 0.5 { 2.0 * u } else { 2.0 - 2.0 * u };
-            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: 0.0, kind: def.figure, variant: (z.id % 4) as u8, pose: onslaught::attack_pose(0.2 + 0.4 * kind), id: z.id, doll: 0, own: 0 };
+            return Figure { x: z.x, y: z.y, z: z.z, yaw: z.yaw, lean: if z.in_window() { z.sill.lean() } else { 0.0 }, kind: def.figure, variant: (z.id % 4) as u8, pose: onslaught::attack_pose(0.2 + 0.4 * kind), id: z.id, doll: 0, own: 0 };
         }
         if !z.alive() {
             pose = onslaught::death_pose(z.id);

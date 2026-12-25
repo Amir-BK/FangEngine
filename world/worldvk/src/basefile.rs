@@ -13,7 +13,7 @@ const TAIL: &str = "end\n";
 pub struct Base {
     path: Option<String>,
     had: String,   // the world's part as it is in the file
-    world: String, // and which it is (World::mark),
+    world: String, // and which it is (Game::mark),
     wiped: u32,    // with World::wiped when it was read
     wait: f32,
     failed: bool, // told once that it cannot be written
@@ -71,7 +71,7 @@ impl Base {
     // Puts the base of the world the game is in there, if the file has one. What it was, for a tape.
     pub fn begin(&mut self, game: &mut Game) -> String {
         self.had = String::new();
-        self.world = game.world.mark();
+        self.world = game.mark();
         self.wiped = game.world.wiped;
         let path = match &self.path {
             Some(p) => p.clone(),
@@ -80,7 +80,7 @@ impl Base {
         let mine = part(&read(&path), &self.world, true);
         if mine.len() > 0 {
             let n = game.take_kept(&mine);
-            eprintln!("worldvk: base: {} blocks from {}", n, path);
+            eprintln!("worldvk: base: {} things from {}", n, path);
             self.had = mine.clone();
         }
         mine
@@ -91,7 +91,7 @@ impl Base {
         if self.path.is_none() {
             return;
         }
-        if game.world.wiped != self.wiped || game.world.mark() != self.world {
+        if game.world.wiped != self.wiped || game.mark() != self.world {
             // another world, or this one from the beginning (typed, or from an edit file): nothing the player did took the blocks away.
             // What is in the file stays, for the next session; a tape could not have it put there now.
             eprintln!("worldvk: base: the world was changed; what is built from here on is not kept");
@@ -110,7 +110,7 @@ impl Base {
             Some(p) => p.clone(),
             None => return,
         };
-        if game.world.wiped != self.wiped || game.world.mark() != self.world {
+        if game.world.wiped != self.wiped || game.mark() != self.world {
             return;
         }
         let now = game.kept();

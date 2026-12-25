@@ -125,6 +125,26 @@ impl Craft {
         }
     }
 
+    // Something that was made, or begun, before this life: it gets a number of this one (keep.rs, Game::new_life).
+    pub fn put_prop(&mut self, p: CraftProp) {
+        if self.props.len() < craft::MAX_PROPS {
+            let mut p = p;
+            p.id = self.next_id;
+            self.next_id += 1;
+            self.props.push(p);
+        }
+    }
+
+    pub fn put_blueprint(&mut self, b: Blueprint) {
+        if self.blueprints.len() < craft::MAX_BLUEPRINTS {
+            let mut b = b;
+            b.id = self.next_id;
+            b.noise_step = (b.progress / craft::NOISE_TICK).floor() as u32;
+            self.next_id += 1;
+            self.blueprints.push(b);
+        }
+    }
+
     pub fn bp_index(&self, id: u32) -> Option<usize> {
         self.blueprints.iter().position(|b| b.id == id)
     }
