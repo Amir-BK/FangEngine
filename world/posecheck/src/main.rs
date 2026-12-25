@@ -1,7 +1,7 @@
 // posecheck - the player's figure with something in its hands (worldlib's rig.rs, strikes.rs, survive_held.rs), headless.
 //   posecheck [WEAPON]              checks every weapon, way of looking, gait and moment of a blow against the limits below
 //   posecheck sheet WEAPON [WHAT]   a picture (FANG v2 frames, bridge/snapshot.mjs): the figure from behind, a front quarter, its right and
-//                                   above. WEAPON: bat hatchet knife fists pistol shotgun rifle. WHAT: blow (default), blow2 (the second
+//                                   above. WEAPON: a name of NAMES below. WHAT: blow (default), blow2 (the second
 //                                   one), met (one that meets something), look (the camera going round), hold (ready, walk, run, sneak)
 //   posecheck sheet looks           the states of dress, rich figure and clay: columns a T-shirt; no top and no trousers; a vest over
 //                                   nothing, a T-shirt, a hoodie, a jacket, a jacket with a hiking pack; a vest over a jacket, running.
@@ -173,7 +173,7 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     let ch = &f.ch;
     let gun = weapon::def(w).gun;
     let mut out = [0.0f32; FAULTS];
-    let armed = [strikes::two_handed(w) || (gun && w != weapon::PISTOL) || (gun && (d.raised || d.reload >= 0.0)), true];
+    let armed = [strikes::two_handed(w) || (gun && survive_held::gun_hold(w).map_or(true, |g| g.0)) || (gun && (d.raised || d.reload >= 0.0)), true];
     let across = (between(ch, LEFT[0]).0 - between(ch, RIGHT[0]).0).normalized();
     for n in 0..2 {
         if !armed[n] {
@@ -205,7 +205,17 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     out[5] = degrees(front(&c).dot(front(&e)));
     // the haft, from past the fists to its head (13 cm steps; a gun's stock is meant to touch)
     if !gun && w != weapon::FISTS {
-        let long = if w == weapon::BAT || w == weapon::NAIL_BAT { 0.7 } else if w == weapon::SPEAR { 0.85 } else if w == weapon::HATCHET { 0.33 } else { 0.22 };
+        let long = match w {
+            weapon::BAT | weapon::NAIL_BAT => 0.7,
+            weapon::SPEAR => 0.85,
+            weapon::HATCHET => 0.33,
+            // (the haft of the newer ones, from the fist to the far end of the head, in their 3 cm units)
+            weapon::FIRE_AXE => 0.66,
+            weapon::SLEDGE => 0.68,
+            weapon::CROWBAR => 0.58,
+            weapon::MACHETE => 0.50,
+            _ => 0.22,
+        };
         let skull = between(ch, NECK).0.lerp(between(ch, HEAD).0 + between(ch, HEAD).1 * 0.13, 0.75);
         for k in 1..9 {
             let p = h.grip + h.x * (long * k as f32 / 8.0);

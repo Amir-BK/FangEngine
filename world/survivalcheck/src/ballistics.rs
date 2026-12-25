@@ -5,7 +5,7 @@ use survival::weapon::{self, Target};
 
 use crate::harness::Check;
 
-const GUNS: [u8; 7] = [weapon::PISTOL, weapon::SMG, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER];
+const GUNS: [u8; 12] = [weapon::PISTOL, weapon::SMG, weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::AK, weapon::CARBINE, weapon::REVOLVER, weapon::SAWN_OFF, weapon::CROSSBOW];
 const STEP: f64 = 1.0 / 60.0;
 const STILL: [f64; 2] = [0.0, 0.0];
 

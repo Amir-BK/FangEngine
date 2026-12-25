@@ -1,7 +1,7 @@
 #!/bin/bash
 # A picture of how the player holds or swings something: eight moments, each from behind, a front quarter, the right and above (world/posecheck, software renderer, 3 s).
 # Usage (Git Bash, after tools/check-poses.sh or wsl.sh EXAMPLES=posecheck tools/build-rustc.sh): bash tools/pose-sheet.sh WEAPON [WHAT] [KEYS]
-#   WEAPON bat hatchet knife fists pistol shotgun rifle    WHAT blow blow2 met look hold aim load    writes build/poses/WEAPON-WHAT.png
+#   WEAPON bat hatchet knife fists pistol shotgun rifle ak carbine revolver sawn_off crossbow machete fire_axe crowbar sledgehammer (posecheck's names)    WHAT blow blow2 met look hold aim load    writes build/poses/WEAPON-WHAT.png
 #   bash tools/pose-sheet.sh looks   the states of dress (posecheck's "sheet looks") into build/looks-sheet.png
 #   KEYS   a file of keys to look at in place of strikes.rs's: 18 numbers a line, as explained there
 [ "$1" = "--help" ] || [ $# -lt 1 ] && { sed -n '2,6p' "$0"; exit 0; }
