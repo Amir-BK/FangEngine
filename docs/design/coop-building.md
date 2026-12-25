@@ -2,7 +2,7 @@
 
 > **Scope:** How diegetic blueprint-based building ([`docs/design/player-building.md`](player-building.md)) and C1 crafting unlock multiplayer co-op base planning, logistics, and parallel construction — explicitly separating what **exists today** from every **prerequisite system that does NOT exist yet**.
 >
-> **Status (25 December 2026):** Design doc for handoff; nothing built yet.
+> **Status (25 December 2026):** Design doc for handoff; nothing built yet. Interactive mockup: [`coop-building-mockup.html`](coop-building-mockup.html) (open in a browser).
 
 ---
 

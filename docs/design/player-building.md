@@ -2,7 +2,7 @@
 
 > **Filename Note:** This document covers **player-built structures and fortifications**. Procedural town buildings (shops, diners, petrol stations, flats, barns) live in [`docs/design/buildings.md`](buildings.md).
 >
-> **Status (25 December 2026):** Design decided by the owner; nothing built yet. Companion multiplayer design: [`docs/design/coop-building.md`](coop-building.md).
+> **Status (25 December 2026):** Design decided by the owner; nothing built yet. Interactive mockup: [`player-building-mockup.html`](player-building-mockup.html) (open in a browser). Companion multiplayer design: [`docs/design/coop-building.md`](coop-building.md).
 
 ## Direction Decided by the Owner
 

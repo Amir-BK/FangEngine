@@ -1,0 +1,2328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fangworld Co-op Blueprint Planning &amp; Building Mockup</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    canvas { touch-action: none; }
+    .drag-over-ring {
+      outline: 2px dashed var(--primary);
+      outline-offset: -2px;
+    }
+    .chip-draggable {
+      cursor: grab;
+      user-select: none;
+    }
+    .chip-draggable:active { cursor: grabbing; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1440px] mx-auto px-3 sm:px-5 py-3 sm:py-4 space-y-3 min-w-0">
+
+    <!-- Top Header & POV Switcher -->
+    <header class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:px-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-semibold tracking-tight leading-snug">Fangworld Co-op Blueprint Sandbox</h1>
+            <span class="text-xs px-2 py-0.5 rounded-full border border-[var(--border)] text-[var(--muted-foreground)] font-mono">Protocol 7 Concept</span>
+          </div>
+          <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Simulate squad planning, shared material feeding, parallel hammering &amp; noise tension, Outsider locks, and proved <span class="font-mono">.rt</span> item conservation.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="btn-ai" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] font-medium transition-colors">AI Helpers: OFF</button>
+          <button id="btn-dusk" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] font-medium transition-colors">Lighting: Day</button>
+          <button id="btn-audio" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] font-medium transition-colors">Sound: OFF</button>
+          <button id="btn-reset" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-medium transition-colors">Reset</button>
+        </div>
+      </div>
+
+      <!-- Active Player POV Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
+        <div class="flex items-center gap-2 overflow-x-auto whitespace-nowrap pb-0.5 min-w-0 max-w-full">
+          <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0">Active POV:</span>
+          <div id="pov-bar" class="flex items-center gap-1.5"></div>
+        </div>
+        <div id="pov-status" class="text-xs text-[var(--muted-foreground)] flex items-center gap-1.5 min-w-0"></div>
+      </div>
+    </header>
+
+    <!-- Live .rt Conservation Audit Strip -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="audit-badge" class="text-xs font-mono font-semibold px-2 py-0.5 rounded-full border">CONSERVED Δ=0</span>
+          <span class="text-xs text-[var(--muted-foreground)] hidden sm:inline">Total = Bags + Pallet + Blueprints + Built</span>
+        </div>
+        <div id="audit-items" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums"></div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="btn-race" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] font-medium transition-colors hover:opacity-90" style="background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--foreground);">
+          Run Last-Nail Race
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Interactive Workspace -->
+    <main class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+
+      <!-- Left/Center: Canvas + Toolbar -->
+      <section class="lg:col-span-8 bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden min-w-0 flex flex-col">
+        <!-- Compact Tool Strip -->
+        <div class="p-2.5 sm:px-3 border-b border-[var(--card-border)] space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1 overflow-x-auto whitespace-nowrap">
+              <button data-mode="select" class="mode-btn text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-colors">Interact / Select</button>
+              <button data-mode="plan" class="mode-btn text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-colors">Plan Blueprint</button>
+              <button data-mode="ping" class="mode-btn text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-colors">Drop Ping</button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-zombie" type="button" class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] font-medium transition-colors">Spawn Zombie</button>
+              <button id="btn-clear-pings" type="button" class="text-xs px-2 py-1.5 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] transition-colors">Clear Pings</button>
+            </div>
+          </div>
+
+          <!-- Context Palette (Blueprint Types OR Ping Types) -->
+          <div id="palette-bar" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-0.5 min-h-[28px]"></div>
+        </div>
+
+        <!-- Isometric Canvas Wrapper -->
+        <div id="canvas-wrap" class="relative w-full aspect-[16/10] min-h-[300px] sm:min-h-[410px] overflow-hidden select-none">
+          <canvas id="scene" class="w-full h-full block"></canvas>
+
+          <!-- Top-left floating diegetic notice -->
+          <div id="canvas-overlay-tl" class="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5 max-w-[75%]"></div>
+
+          <!-- Top-right floating Squad Map Mini-Preview -->
+          <div class="pointer-events-none absolute top-2.5 right-2.5 bg-[var(--card)] border border-[var(--border)] rounded-lg p-1.5 opacity-95 hidden sm:block">
+            <div class="text-xs font-mono text-[var(--muted-foreground)] leading-none mb-1 flex items-center justify-between gap-2">
+              <span>Squad Map</span>
+              <span id="minimap-pings" class="text-[var(--foreground)]">0 pins</span>
+            </div>
+            <canvas id="minimap" width="108" height="72" class="block rounded border border-[var(--card-border)]"></canvas>
+          </div>
+
+          <!-- Bottom floating hint / toast -->
+          <div id="canvas-toast" class="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+            <div id="canvas-hint" class="text-xs px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] truncate max-w-full"></div>
+            <div id="toast-msg" class="text-xs px-2.5 py-1 rounded-lg border font-medium hidden shrink-0"></div>
+          </div>
+        </div>
+
+        <!-- Bottom Legend & Quick Drag Source Strip -->
+        <div class="p-2.5 sm:px-3 border-t border-[var(--card-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--muted-foreground)]">
+            <span class="flex items-center gap-1"><span id="leg-draft" class="inline-block w-2.5 h-2.5 rounded-sm border border-dashed"></span>Draft (squad-only)</span>
+            <span class="flex items-center gap-1"><span id="leg-comm" class="inline-block w-2.5 h-2.5 rounded-sm"></span>Committed (all see, locked)</span>
+            <span class="flex items-center gap-1"><span id="leg-built" class="inline-block w-2.5 h-2.5 rounded-sm"></span>Built (reset-exempt)</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[var(--muted-foreground)]">Drag onto canvas or click inspector:</span>
+            <div id="quick-drag-strip" class="flex flex-wrap items-center gap-1"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Tabbed Inspector -->
+      <aside class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden min-w-0 flex flex-col">
+        <div class="flex border-b border-[var(--card-border)] overflow-x-auto whitespace-nowrap">
+          <button data-tab="plan" class="tab-btn flex-1 text-xs font-medium px-3 py-2.5 border-b-2 transition-colors">Plan &amp; BOM</button>
+          <button data-tab="bags" class="tab-btn flex-1 text-xs font-medium px-3 py-2.5 border-b-2 transition-colors">Bags &amp; Pallet</button>
+          <button data-tab="log" class="tab-btn flex-1 text-xs font-medium px-3 py-2.5 border-b-2 transition-colors">Proof Log</button>
+        </div>
+
+        <div id="panel-plan" class="tab-panel p-3 space-y-3 min-w-0"></div>
+        <div id="panel-bags" class="tab-panel p-3 space-y-3 min-w-0 hidden"></div>
+        <div id="panel-log" class="tab-panel p-3 space-y-2 min-w-0 hidden"></div>
+      </aside>
+    </main>
+
+    <!-- Missing Prerequisite Systems Inspector (All 7 Explicitly Highlighted) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 sm:p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm sm:text-base font-semibold tracking-tight">Prerequisite Systems NOT Yet in Fangworld (7 Missing)</h2>
+          <p class="text-xs text-[var(--muted-foreground)]">Click any card to inspect what exists today in Protocol 6 (<span class="font-mono">world/worldserver</span>), minimal v1 scope, and <span class="font-mono">.rt</span> server impact.</p>
+        </div>
+        <span class="text-xs font-mono px-2 py-0.5 rounded-full border" style="background: color-mix(in srgb, var(--error) 14%, transparent); border-color: color-mix(in srgb, var(--error) 45%, transparent); color: var(--foreground);">0 / 7 Implemented</span>
+      </div>
+
+      <div id="missing-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"></div>
+      <div id="missing-detail" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-3 space-y-2"></div>
+    </section>
+
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // --- Exact Fangworld item.rs definitions ---
+      const ITEMS = {
+        wood:  { id: 23, name: 'Wood',        short: 'Wood',  stack: 10, colorKey: 'wood' },
+        nails: { id: 24, name: 'Nails',       short: 'Nails', stack: 50, colorKey: 'nails' },
+        scrap: { id: 26, name: 'Scrap metal', short: 'Scrap', stack: 10, colorKey: 'scrap' },
+        twine: { id: 37, name: 'Twine',       short: 'Twine', stack: 10, colorKey: 'twine' },
+      };
+      const ITEM_KEYS = ['wood', 'nails', 'scrap', 'twine'];
+
+      // --- Blueprint catalogue ---
+      const BP_TYPES = {
+        wall: {
+          id: 'wall', label: 'Wall Frame', short: 'Wall',
+          cost: { wood: 4, nails: 8, scrap: 0, twine: 0 },
+          hammerNeed: 100, hp: 160, solid: true, resetWeight: 1,
+          desc: 'Thin stud frame blocking walkers and sight when built.'
+        },
+        gate: {
+          id: 'gate', label: 'Main Gate', short: 'Gate',
+          cost: { wood: 4, nails: 6, scrap: 2, twine: 0 },
+          hammerNeed: 120, hp: 220, solid: true, resetWeight: 1,
+          desc: 'Hinged timber gate with scrap bracing and squad padlock bit.'
+        },
+        window: {
+          id: 'window', label: 'Window Barricade', short: 'Win',
+          cost: { wood: 2, nails: 6, scrap: 0, twine: 0 },
+          hammerNeed: 60, hp: 100, solid: true, resetWeight: 1,
+          desc: 'Plank-by-plank boarding snapped to farmhouse windows.'
+        },
+        campfire: {
+          id: 'campfire', label: 'Campfire', short: 'Fire',
+          cost: { wood: 3, nails: 0, scrap: 1, twine: 0 },
+          hammerNeed: 50, hp: 80, solid: false, resetWeight: 3,
+          desc: 'Night warmth, light pool, and base anchor (marks chunk reset-exempt).'
+        },
+        watchtower: {
+          id: 'watchtower', label: 'Watchtower', short: 'Tower',
+          cost: { wood: 6, nails: 12, scrap: 2, twine: 2 },
+          hammerNeed: 160, hp: 240, solid: true, resetWeight: 3,
+          desc: 'Elevated lookout post for spotting town packs while builders hammer.'
+        },
+        crate: {
+          id: 'crate', label: 'Storage Crate', short: 'Crate',
+          cost: { wood: 3, nails: 6, scrap: 1, twine: 1 },
+          hammerNeed: 70, hp: 120, solid: true, resetWeight: 1,
+          desc: 'Locked squad loot box (does not reset on HOUSES_AFTER).'
+        },
+        pallet: {
+          id: 'pallet', label: 'Staging Pallet', short: 'Pallet',
+          cost: { wood: 2, nails: 0, scrap: 0, twine: 1 },
+          hammerNeed: 40, hp: 90, solid: false, resetWeight: 1,
+          desc: 'Shared material drop-off so scavengers unload fast.'
+        },
+      };
+
+      const PING_TYPES = {
+        wood:   { id: 'wood',   label: 'Need Wood',       short: 'WOOD',   ttl: 22 },
+        fort:   { id: 'fort',   label: 'Fortify Here',    short: 'FORT',   ttl: 22 },
+        zombie: { id: 'zombie', label: 'Zombie Sighting', short: 'ZOMBIE', ttl: 18 },
+      };
+
+      // --- Fixed isometric yard grid slots (world coordinates 0..10 x 0..8) ---
+      const SNAP_SLOTS = [
+        { id: 's_gate',    x: 4.9, y: 6.4, allow: ['gate', 'wall'], defaultRot: 0, hint: 'Yard driveway entrance' },
+        { id: 's_win1',    x: 2.3, y: 3.1, allow: ['window'], defaultRot: 0, hint: 'Farmhouse front window' },
+        { id: 's_win2',    x: 3.9, y: 3.1, allow: ['window'], defaultRot: 0, hint: 'Farmhouse side window' },
+        { id: 's_wall_w',  x: 2.9, y: 6.4, allow: ['wall', 'gate'], defaultRot: 0, hint: 'West yard perimeter' },
+        { id: 's_wall_e',  x: 6.9, y: 6.4, allow: ['wall', 'gate'], defaultRot: 0, hint: 'East yard perimeter' },
+        { id: 's_wall_n',  x: 7.4, y: 4.6, allow: ['wall'], defaultRot: 1, hint: 'Barn alley flank' },
+        { id: 's_fire',    x: 5.0, y: 4.5, allow: ['campfire', 'crate', 'pallet'], defaultRot: 0, hint: 'Central yard clearing' },
+        { id: 's_pallet',  x: 6.4, y: 3.6, allow: ['pallet', 'crate', 'campfire'], defaultRot: 0, hint: 'Beside barn unload door' },
+        { id: 's_crate',   x: 3.4, y: 4.4, allow: ['crate', 'pallet', 'campfire'], defaultRot: 0, hint: 'Under farmhouse eaves' },
+        { id: 's_tower',   x: 7.8, y: 6.0, allow: ['watchtower', 'crate', 'wall'], defaultRot: 0, hint: 'Corner lookout mound' },
+      ];
+
+      // Resource nodes in the world
+      const NODES = {
+        forest: { id: 'forest', label: 'Forest Woodpile', x: 1.15, y: 6.3, yields: { wood: 2, twine: 1 } },
+        barn:   { id: 'barn',   label: 'Barn Salvage',    x: 8.65, y: 2.75, yields: { nails: 4, scrap: 1, wood: 1 } },
+      };
+
+      // --- The 7 Prerequisite / Missing Systems ---
+      const MISSING_SYSTEMS = [
+        {
+          id: 1, key: 'squads', title: 'Squads / Groups & Roster', short: 'Squads & Roster',
+          status: 'MISSING',
+          today: 'Players are independent 128-bit key hashes in a 512-slot roster (world/worldserver/README.md). Zero squad ID, invite, or friends list exists.',
+          why: 'Server must know who sees Draft chalk ghosts, who shares the Bill of Materials, who votes, who wears a friendly armband, and who can pull from a Staging Pallet.',
+          v1: 'squad_id: u16 (0 = solo), invite/accept/leave/promote, max 8 players per squad, leader transfer on leave, colored cloth armband cue (people.rs overlay).',
+          rt: 'New world/areas/src/squads.rt (MAX_SQUADS = 64), save format 4, Tell::Squad on join/welcome.',
+          demoLabel: 'Try Squad vs Outsider POV',
+          demoAction: () => { switchPOV(state.pov === 'outsider' ? 'misha' : 'outsider'); }
+        },
+        {
+          id: 2, key: 'perms', title: 'Ownership, Permissions & Locks', short: 'Ownership & Locks',
+          status: 'MISSING',
+          today: 'Any player within reach can open any Door (Ask::Door) or take from any cupboard/ground pile (Ask::Take, Ask::Pick). No locks or ownership tags exist.',
+          why: 'Prevents passers-by or griefers from canceling Committed blueprints, emptying the Staging Pallet, unlocking gates, or dismantling built walls.',
+          v1: 'owner_squad: u16 on every Plan/Built/Pallet; 3 ranks (Leader, Builder, Member); padlock bit on doors/gates/crates; Co-op blocks outsiders while Hardcore allows physical breaching.',
+          rt: 'Pure total gate perm_allow(actor, rank, owner, state, action, mode) -> bool in rules/areas; zero side effects when false.',
+          demoLabel: 'Test Outsider Lock Denial',
+          demoAction: () => {
+            switchPOV('outsider');
+            const g = state.plans.find((p) => p.state === 'committed') || state.plans[0];
+            if (g) { state.selectedPlanId = g.id; cancelPlan(g.id); }
+          }
+        },
+        {
+          id: 3, key: 'sync', title: 'Shared Blueprint Visibility & Sync', short: 'Blueprint Sync',
+          status: 'MISSING',
+          today: 'Protocol 6 wire messages cover only door, house, mark, bag, and lies (world/wire). No blueprint or player-built structure message exists.',
+          why: 'All squadmates must see identical Draft outlines, votes, rotations, and fed sub-parts; entering a chunk must delta-sync Committed and Built structures cleanly.',
+          v1: 'Protocol 7 Ask::{PlanPlace, PlanEdit, PlanVote, PlanFeed, PlanHammer, PlanCancel} and Tell::{Plan, PlanGone}; reuse Guest::knows 8-chunk radius sync; cap 24 Drafts/squad.',
+          rt: 'Prove wire there_and_back round-trip; run bash tools/strip.sh to update world/wire_rs; bump PROTOCOL = 7.',
+          demoLabel: 'Place New Draft Blueprint',
+          demoAction: () => { switchPOV('misha'); setMode('plan'); state.selectedBpType = 'wall'; showToast('Click a dashed yard slot to place a squad-only Draft', 'info'); }
+        },
+        {
+          id: 4, key: 'pings', title: 'Diegetic Pings & Shared Map Pins', short: 'Pings & Map Pins',
+          status: 'MISSING',
+          today: 'docs/design/survival.md line 423 notes for worldmap.rs / map.rs: "Not there: marks of one\'s own." No world ping relay or chat exists.',
+          why: 'Squads without voice chat need instant spatial cues ("Need Wood Here", "Fortify Here", "Zombie Sighting") both in 3D and on the shared squad map.',
+          v1: 'Ephemeral 3D pings (Ask::Ping / Tell::Ping, TTL 20 s, max 3/player, squad-only) plus up to 16 persistent squad_marks drawn in worldvk/src/map.rs.',
+          rt: 'Pings are stateless rate-limited relay (zero save bloat). Optional fixed-size marks in squads.rt (~256 B/squad).',
+          demoLabel: 'Drop a Diegetic Ping',
+          demoAction: () => { switchPOV('viktor'); setMode('ping'); state.selectedPingType = 'wood'; dropPing(4.9, 6.4, 'wood'); }
+        },
+        {
+          id: 5, key: 'pallet', title: 'Shared Supply Drop-Offs / Hauling', short: 'Staging Pallet',
+          status: 'MISSING',
+          today: 'Dropping items (Ask::Drop) creates loose ground.rt stacks capped at 64/chunk that vanish after 30 min (THINGS_AFTER = 1800). No crates, pallets, or online car trunks (Slice 7).',
+          why: 'Scavengers hauling 24 Wood and 40 Nails from town cannot bottleneck on 10–20 pocket bags or risk 30-min ground despawns.',
+          v1: 'Physical Staging Pallet entity (16 slots, bulk stack cap, exempt from THINGS_AFTER while owned) with 1-key quick deposit & direct Feed-from-Pallet within 6 m.',
+          rt: 'New Pallet table in areas reusing bag.rt pocket math; future Log Sled & Car Trunk reuse PlanFeed.source.',
+          demoLabel: 'Open Bags & Staging Pallet',
+          demoAction: () => { setTab('bags'); }
+        },
+        {
+          id: 6, key: 'reset', title: 'Base Territory & Reset Exemption', short: 'Reset Exemption',
+          status: 'MISSING',
+          today: 'world/areas/src/resets.rt is_due() only checks time elapsed and Eye players within NEAR = 5 chunks. Built-structure exemption promised in multiplayer.md is not wired yet.',
+          why: 'Without territory exemption, leaving a fortified farmhouse for 2 hours resets its loot (45 min), shuts its doors (2 h), and clears nearby supplies.',
+          v1: 'Mark chunk Reset-Exempt when Built weight >= 3 (or >= 1 Campfire/Watchtower/Claim anchor) and last_squad_visit < 3 days upkeep; decay abandoned bases cleanly.',
+          rt: 'Extend resets.rt is_due() with protected: bool and prove theorem: protected == true -> result == false.',
+          demoLabel: 'Inspect Built Reset Shield',
+          demoAction: () => { const f = state.plans.find((p) => p.type === 'campfire' && p.state === 'built'); if (f) { state.selectedPlanId = f.id; setTab('plan'); showToast('Campfire keeps farmhouse chunk Reset-Exempt', 'success'); } }
+        },
+        {
+          id: 7, key: 'proofs', title: 'Plain .rt Blueprint Proofs & Races', short: '.rt Conservation',
+          status: 'MISSING',
+          today: 'bag.rt, goods.rt, and ground.rt prove conservation for bags, house marks, and ground drops only. They do not know about Pallets, Plan.fed, or refunds.',
+          why: 'Two squadmates feeding the last Nail or racing Cancel vs Feed on the same 33 ms server tick must never duplicate or destroy items.',
+          v1: 'Deterministic tick order (Walk -> Doors -> Pallets -> Plans sorted by player_slot -> Hammer/Noise -> Ground/Resets) with fail-closed refunds.',
+          rt: 'New world/areas/src/plans.rt proving count_in bag + lying ground + stored pallet + fed plan + built_ledger == const.',
+          demoLabel: 'Run Last-Nail Race',
+          demoAction: () => { runLastNailRace(); }
+        },
+      ];
+
+      // --- State ---
+      let state = null;
+      let animTime = 0;
+      let lastFrameTs = 0;
+      let audioCtx = null;
+      let toastTimer = null;
+      let activeDrag = null; // { source: 'bag'|'pallet', item: key }
+      let dragHoverPlanId = null;
+
+      function cloneObj(o) { return JSON.parse(JSON.stringify(o)); }
+
+      function makeInitialState() {
+        const players = {
+          misha:    { id: 'misha',    name: 'Misha',    role: 'Architect', squad: 1, x: 4.1, y: 5.5, tx: 4.1, ty: 5.5, slot: 0, bag: { wood: 4, nails: 10, scrap: 2, twine: 1 } },
+          anya:     { id: 'anya',     name: 'Anya',     role: 'Scavenger', squad: 1, x: 6.9, y: 3.9, tx: 6.9, ty: 3.9, slot: 1, bag: { wood: 6, nails: 12, scrap: 3, twine: 2 } },
+          viktor:   { id: 'viktor',   name: 'Viktor',   role: 'Lookout',   squad: 1, x: 7.4, y: 6.2, tx: 7.4, ty: 6.2, slot: 2, bag: { wood: 2, nails: 4,  scrap: 1, twine: 1 } },
+          outsider: { id: 'outsider', name: 'Outsider', role: 'Non-Squad', squad: 0, x: 1.7, y: 5.2, tx: 1.7, ty: 5.2, slot: 3, bag: { wood: 2, nails: 2,  scrap: 0, twine: 0 } },
+        };
+        const pallet = { wood: 8, nails: 16, scrap: 4, twine: 2 };
+        const plans = [
+          {
+            id: 1, type: 'pallet', slotId: 's_pallet', x: 6.4, y: 3.6, rot: 0,
+            ownerSquad: 1, state: 'built', forceWorldVisible: true,
+            fed: { wood: 2, nails: 0, scrap: 0, twine: 1 },
+            hammer: 40, hammerers: [], votes: { misha: 1, anya: 1 }, ttl: 0, hp: 90,
+          },
+          {
+            id: 2, type: 'campfire', slotId: 's_fire', x: 5.0, y: 4.5, rot: 0,
+            ownerSquad: 1, state: 'built', forceWorldVisible: true,
+            fed: { wood: 3, nails: 0, scrap: 1, twine: 0 },
+            hammer: 50, hammerers: [], votes: { misha: 1, viktor: 1 }, ttl: 0, hp: 80,
+          },
+          {
+            id: 3, type: 'gate', slotId: 's_gate', x: 4.9, y: 6.4, rot: 0,
+            ownerSquad: 1, state: 'committed', forceWorldVisible: true,
+            fed: { wood: 2, nails: 5, scrap: 1, twine: 0 }, // 1 Nail short -> ready for Last-Nail Race!
+            hammer: 25, hammerers: [], votes: { misha: 1, anya: 1 }, ttl: 0, hp: 220,
+          },
+          {
+            id: 4, type: 'window', slotId: 's_win1', x: 2.3, y: 3.1, rot: 0,
+            ownerSquad: 1, state: 'draft', forceWorldVisible: false,
+            fed: { wood: 0, nails: 0, scrap: 0, twine: 0 },
+            hammer: 0, hammerers: [], votes: { misha: 1 }, ttl: 900, hp: 100,
+          },
+          {
+            id: 5, type: 'wall', slotId: 's_wall_w', x: 2.9, y: 6.4, rot: 0,
+            ownerSquad: 1, state: 'draft', forceWorldVisible: false,
+            fed: { wood: 0, nails: 0, scrap: 0, twine: 0 },
+            hammer: 0, hammerers: [], votes: { misha: 1, viktor: 2 }, ttl: 840, hp: 160,
+          },
+        ];
+
+        const s = {
+          tick: 1,
+          pov: 'misha',
+          mode: 'select', // select | plan | ping
+          tab: 'plan',    // plan | bags | log
+          selectedBpType: 'wall',
+          selectedPingType: 'wood',
+          selectedPlanId: 3,
+          selectedMissingId: 1,
+          aiHelpers: false,
+          dusk: false,
+          sound: false,
+          nextPlanId: 6,
+          nextPingId: 1,
+          nextZombieId: 1,
+          players,
+          pallet,
+          plans,
+          pings: [
+            { id: 0, from: 'viktor', kind: 'fort', x: 4.9, y: 6.4, ttl: 20, maxTtl: 20 },
+          ],
+          noiseRings: [],
+          floatingTexts: [],
+          zombies: [
+            { id: 0, x: 8.9, y: 7.1, tx: 7.6, ty: 6.9, alert: 0, speed: 0.35 },
+          ],
+          logs: [],
+          expectedTotals: { wood: 0, nails: 0, scrap: 0, twine: 0 },
+          aiTimer: 0,
+          hammerNoiseTimer: 0,
+        };
+        s.expectedTotals = computeActualTotals(s);
+        addLogTo(s, 'INIT', 'Farmhouse yard loaded: 2 Built (Reset-Exempt), 1 Committed Gate (1 Nail short), 2 squad-only Drafts.');
+        addLogTo(s, 'OK', 'Conservation baseline locked: ' + formatTotals(s.expectedTotals));
+        return s;
+      }
+
+      // --- Conservation Math (.rt invariant mirror) ---
+      function computeBreakdown(s) {
+        const bags = { wood: 0, nails: 0, scrap: 0, twine: 0 };
+        const bp = { wood: 0, nails: 0, scrap: 0, twine: 0 };
+        const built = { wood: 0, nails: 0, scrap: 0, twine: 0 };
+        const pallet = { wood: s.pallet.wood, nails: s.pallet.nails, scrap: s.pallet.scrap, twine: s.pallet.twine };
+        for (const pk of Object.keys(s.players)) {
+          const p = s.players[pk];
+          for (const k of ITEM_KEYS) bags[k] += p.bag[k] || 0;
+        }
+        for (const pl of s.plans) {
+          const bucket = pl.state === 'built' ? built : bp;
+          for (const k of ITEM_KEYS) bucket[k] += pl.fed[k] || 0;
+        }
+        const total = {};
+        for (const k of ITEM_KEYS) total[k] = bags[k] + pallet[k] + bp[k] + built[k];
+        return { bags, pallet, bp, built, total };
+      }
+
+      function computeActualTotals(s) {
+        return computeBreakdown(s).total;
+      }
+
+      function formatTotals(t) {
+        return ITEM_KEYS.map((k) => ITEMS[k].short + ':' + t[k]).join(' ');
+      }
+
+      function conservationDelta(s) {
+        const actual = computeActualTotals(s);
+        let d = 0;
+        const per = {};
+        for (const k of ITEM_KEYS) {
+          per[k] = actual[k] - s.expectedTotals[k];
+          d += Math.abs(per[k]);
+        }
+        return { totalAbs: d, per, actual };
+      }
+
+      // --- Audio foley (optional, safe) ---
+      function playTone(kind) {
+        if (!state || !state.sound) return;
+        try {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            audioCtx = new Ctx();
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          if (kind === 'chalk') {
+            osc.type = 'triangle'; osc.frequency.setValueAtTime(520, now); osc.frequency.exponentialRampToValueAtTime(760, now + 0.08);
+            gain.gain.setValueAtTime(0.05, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+            osc.start(now); osc.stop(now + 0.11);
+          } else if (kind === 'feed') {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(340, now); osc.frequency.exponentialRampToValueAtTime(540, now + 0.09);
+            gain.gain.setValueAtTime(0.06, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+            osc.start(now); osc.stop(now + 0.12);
+          } else if (kind === 'hammer') {
+            osc.type = 'square'; osc.frequency.setValueAtTime(160, now); osc.frequency.exponentialRampToValueAtTime(65, now + 0.07);
+            gain.gain.setValueAtTime(0.055, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+            osc.start(now); osc.stop(now + 0.1);
+          } else if (kind === 'ping') {
+            osc.type = 'sine'; osc.frequency.setValueAtTime(880, now); osc.frequency.exponentialRampToValueAtTime(1180, now + 0.14);
+            gain.gain.setValueAtTime(0.045, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.start(now); osc.stop(now + 0.23);
+          } else if (kind === 'deny') {
+            osc.type = 'sawtooth'; osc.frequency.setValueAtTime(180, now); osc.frequency.linearRampToValueAtTime(120, now + 0.14);
+            gain.gain.setValueAtTime(0.04, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+            osc.start(now); osc.stop(now + 0.17);
+          } else if (kind === 'built') {
+            osc.type = 'triangle'; osc.frequency.setValueAtTime(440, now); osc.frequency.setValueAtTime(660, now + 0.09); osc.frequency.setValueAtTime(880, now + 0.18);
+            gain.gain.setValueAtTime(0.06, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+            osc.start(now); osc.stop(now + 0.35);
+          }
+        } catch (e) { /* ignore audio errors */ }
+      }
+
+      // --- Logging & Toasts ---
+      function addLogTo(s, tag, msg) {
+        s.logs.unshift({ tick: s.tick, tag, msg });
+        if (s.logs.length > 60) s.logs.pop();
+      }
+      function log(tag, msg) {
+        addLogTo(state, tag, msg);
+        renderLog();
+      }
+      function showToast(msg, kind) {
+        const el = document.getElementById('toast-msg');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        const map = {
+          success: '--success',
+          warn: '--warning',
+          error: '--error',
+          info: '--primary',
+        };
+        const v = map[kind] || '--primary';
+        el.style.background = `var(--card)`;
+        el.style.borderColor = `var(${v})`;
+        el.style.color = `var(--foreground)`;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.classList.add('hidden'); }, 3200);
+      }
+
+      function addFloat(x, y, text, tone) {
+        state.floatingTexts.push({ x, y, text, tone: tone || 'primary', life: 1.5, maxLife: 1.5 });
+      }
+
+      // --- Permissions helpers (mirroring Missing System #1 & #2) ---
+      function activePlayer() { return state.players[state.pov]; }
+      function isSquadPOV() { return activePlayer().squad === 1; }
+      function isPlanVisibleToPOV(pl) {
+        if (pl.state !== 'draft') return true;
+        if (pl.forceWorldVisible) return true;
+        return isSquadPOV();
+      }
+      function canEditPlan(actor, pl) {
+        if (!actor || actor.squad !== pl.ownerSquad) return false;
+        return true;
+      }
+      function hiddenDraftCount() {
+        return state.plans.filter((p) => !isPlanVisibleToPOV(p)).length;
+      }
+      function isChunkResetExempt() {
+        let weight = 0;
+        for (const p of state.plans) {
+          if (p.state === 'built') weight += BP_TYPES[p.type].resetWeight;
+        }
+        return weight >= 3;
+      }
+      function calcHammerStats(n) {
+        if (n <= 0) return { speed: 0, noise: 0 };
+        const eff = Math.min(n, 3);
+        const speed = eff === 1 ? 1.0 : (eff === 2 ? 1.7 : 2.2);
+        const noise = Math.round(260 * Math.sqrt(eff));
+        return { speed, noise };
+      }
+
+      // --- Core Actions (Deterministic .rt-style state transitions) ---
+      function switchPOV(povId) {
+        state.pov = povId;
+        const sel = state.plans.find((p) => p.id === state.selectedPlanId);
+        if (sel && !isPlanVisibleToPOV(sel)) {
+          const fallback = state.plans.find((p) => isPlanVisibleToPOV(p));
+          state.selectedPlanId = fallback ? fallback.id : null;
+        }
+        renderAll();
+        draw();
+      }
+
+      function setMode(mode) {
+        state.mode = mode;
+        renderAll();
+        draw();
+      }
+
+      function setTab(tab) {
+        state.tab = tab;
+        renderAll();
+      }
+
+      function placeBlueprintAtSlot(slot) {
+        const actor = activePlayer();
+        if (actor.squad !== 1) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) cannot place blueprints on Squad #1's lot.`);
+          showToast('Outsider denied: join squad to place Drafts', 'error');
+          return false;
+        }
+        const occupied = state.plans.find((p) => p.slotId === slot.id);
+        if (occupied) {
+          state.selectedPlanId = occupied.id;
+          renderAll();
+          showToast('Slot occupied — selected existing blueprint', 'info');
+          return false;
+        }
+        const bpType = state.selectedBpType;
+        if (!slot.allow.includes(bpType)) {
+          playTone('deny');
+          showToast(`${BP_TYPES[bpType].label} does not snap to ${slot.hint}`, 'warn');
+          return false;
+        }
+        const drafts = state.plans.filter((p) => p.state === 'draft' && p.ownerSquad === 1).length;
+        if (drafts >= 24) {
+          playTone('deny');
+          showToast('Draft cap reached (24/squad)', 'error');
+          return false;
+        }
+        const pl = {
+          id: state.nextPlanId++,
+          type: bpType,
+          slotId: slot.id,
+          x: slot.x,
+          y: slot.y,
+          rot: slot.defaultRot || 0,
+          ownerSquad: 1,
+          state: 'draft',
+          forceWorldVisible: false,
+          fed: { wood: 0, nails: 0, scrap: 0, twine: 0 },
+          hammer: 0,
+          hammerers: [],
+          votes: { [actor.id]: 1 },
+          ttl: 900,
+          hp: BP_TYPES[bpType].hp,
+        };
+        state.plans.push(pl);
+        state.selectedPlanId = pl.id;
+        actor.tx = Math.max(1.2, Math.min(8.6, slot.x - 0.5));
+        actor.ty = Math.max(3.2, Math.min(7.2, slot.y + 0.4));
+        playTone('chalk');
+        addFloat(slot.x, slot.y, `+ Draft ${BP_TYPES[bpType].short}`, 'primary');
+        log('PLAN', `${actor.name} placed zero-cost Draft "${BP_TYPES[bpType].label}" (#${pl.id}, squad-only, TTL 15m).`);
+        renderAll();
+        draw();
+        return true;
+      }
+
+      function gatherFromNode(nodeId, actorId) {
+        const actor = state.players[actorId || state.pov];
+        const node = NODES[nodeId];
+        if (!actor || !node) return;
+        actor.tx = node.x + (actor.slot % 2 === 0 ? 0.35 : -0.35);
+        actor.ty = node.y + 0.25;
+        const gained = [];
+        for (const k of ITEM_KEYS) {
+          const amt = node.yields[k] || 0;
+          if (amt > 0) {
+            actor.bag[k] += amt;
+            state.expectedTotals[k] += amt; // explicit world source harvest
+            gained.push(`+${amt} ${ITEMS[k].short}`);
+          }
+        }
+        playTone('feed');
+        addFloat(node.x, node.y, gained.join(' '), 'success');
+        log('HAUL', `${actor.name} hauled ${gained.join(', ')} from ${node.label}.`);
+        state.noiseRings.push({ x: node.x, y: node.y, r: 0, maxR: 130, life: 1.0, maxLife: 1.0, label: 'haul' });
+        if (!actorId) { showToast(`Gathered ${gained.join(', ')}`, 'success'); renderAll(); }
+      }
+
+      function depositToPallet(actorId) {
+        const actor = state.players[actorId || state.pov];
+        if (actor.squad !== 1) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) blocked from Squad #1 Staging Pallet.`);
+          showToast('Staging Pallet locked to Squad #1', 'error');
+          return 0;
+        }
+        const palletBuilt = state.plans.some((p) => p.type === 'pallet' && p.state === 'built');
+        if (!palletBuilt) {
+          showToast('Build a Staging Pallet first', 'warn');
+          return 0;
+        }
+        let moved = 0;
+        const parts = [];
+        for (const k of ITEM_KEYS) {
+          const c = actor.bag[k] || 0;
+          if (c > 0) {
+            actor.bag[k] = 0;
+            state.pallet[k] += c;
+            moved += c;
+            parts.push(`${c} ${ITEMS[k].short}`);
+          }
+        }
+        actor.tx = 6.2; actor.ty = 3.9;
+        if (moved > 0) {
+          playTone('feed');
+          addFloat(6.4, 3.6, `Pallet +${moved}`, 'success');
+          log('OK', `${actor.name} deposited ${parts.join(', ')} to Staging Pallet (Δ=0).`);
+          if (!actorId) showToast(`Deposited ${parts.join(', ')} to Pallet`, 'success');
+        } else if (!actorId) {
+          showToast('Bag has no building materials to deposit', 'info');
+        }
+        renderAll();
+        return moved;
+      }
+
+      function withdrawFromPallet(itemKey, amount) {
+        const actor = activePlayer();
+        if (actor.squad !== 1) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) cannot withdraw from Squad #1 Staging Pallet.`);
+          showToast('Staging Pallet locked to Squad #1', 'error');
+          return;
+        }
+        const avail = state.pallet[itemKey] || 0;
+        const take = Math.min(avail, amount);
+        if (take <= 0) {
+          showToast(`No ${ITEMS[itemKey].name} in Pallet`, 'warn');
+          return;
+        }
+        state.pallet[itemKey] -= take;
+        actor.bag[itemKey] += take;
+        playTone('feed');
+        log('OK', `${actor.name} withdrew ${take} ${ITEMS[itemKey].name} from Pallet (Δ=0).`);
+        renderAll();
+      }
+
+      // Exact atomic .rt-mirror feed function
+      function feedPlan(planId, itemKey, source, wantCount, actorId) {
+        const actor = state.players[actorId || state.pov];
+        const pl = state.plans.find((p) => p.id === planId);
+        if (!pl || !actor) return 0;
+        if (!canEditPlan(actor, pl)) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) blocked from feeding Squad #1 blueprint #${pl.id}.`);
+          if (!actorId) showToast('Outsider denied: cannot feed Squad #1 blueprint', 'error');
+          return 0;
+        }
+        if (pl.state === 'built') {
+          if (!actorId) showToast('Structure is already Built', 'info');
+          return 0;
+        }
+        const def = BP_TYPES[pl.type];
+        const needLeft = (def.cost[itemKey] || 0) - (pl.fed[itemKey] || 0);
+        if (needLeft <= 0) {
+          if (!actorId) showToast(`${def.label} already has enough ${ITEMS[itemKey].name}`, 'info');
+          return 0;
+        }
+        const pool = source === 'pallet' ? state.pallet : actor.bag;
+        const avail = pool[itemKey] || 0;
+        const take = Math.min(wantCount, needLeft, avail);
+        if (take <= 0) {
+          if (!actorId) showToast(`No ${ITEMS[itemKey].name} available in ${source}`, 'warn');
+          return 0;
+        }
+        const beforeState = pl.state;
+        pool[itemKey] -= take;
+        pl.fed[itemKey] += take;
+        if (pl.state === 'draft') {
+          pl.state = 'committed';
+          pl.forceWorldVisible = true;
+          pl.ttl = 0;
+        }
+        actor.tx = Math.max(1.2, Math.min(8.6, pl.x + (actor.slot % 2 === 0 ? -0.45 : 0.45)));
+        actor.ty = Math.max(3.2, Math.min(7.2, pl.y + 0.35));
+        state.noiseRings.push({ x: pl.x, y: pl.y, r: 0, maxR: 110, life: 0.9, maxLife: 0.9, label: 'feed (110)' });
+        playTone('feed');
+        addFloat(pl.x, pl.y, `+${take} ${ITEMS[itemKey].short}`, 'success');
+        const stateMsg = beforeState === 'draft' ? ' [Draft -> Committed: now world-visible!]' : '';
+        log('OK', `${actor.name} fed ${take} ${ITEMS[itemKey].name} (${source}) -> #${pl.id} ${def.short}${stateMsg} (Δ=0).`);
+        if (!actorId) renderAll();
+        return take;
+      }
+
+      function allMaterialsFed(pl) {
+        const cost = BP_TYPES[pl.type].cost;
+        return ITEM_KEYS.every((k) => (pl.fed[k] || 0) >= (cost[k] || 0));
+      }
+
+      function votePlan(planId, voteVal) {
+        const actor = activePlayer();
+        const pl = state.plans.find((p) => p.id === planId);
+        if (!pl) return;
+        if (!canEditPlan(actor, pl)) {
+          playTone('deny');
+          log('DENIED', `${actor.name} cannot vote on Squad #1 blueprints.`);
+          showToast('Outsider denied: squad-only voting', 'error');
+          return;
+        }
+        if (pl.votes[actor.id] === voteVal) {
+          delete pl.votes[actor.id];
+        } else {
+          pl.votes[actor.id] = voteVal;
+        }
+        playTone('chalk');
+        const word = voteVal === 1 ? 'Approved (+1)' : 'Flagged (!)';
+        log('VOTE', `${actor.name} ${pl.votes[actor.id] ? word : 'cleared vote on'} #${pl.id} ${BP_TYPES[pl.type].label}.`);
+        renderAll();
+      }
+
+      function rotatePlan(planId) {
+        const actor = activePlayer();
+        const pl = state.plans.find((p) => p.id === planId);
+        if (!pl) return;
+        if (!canEditPlan(actor, pl) || pl.state !== 'draft') {
+          playTone('deny');
+          showToast(pl.state !== 'draft' ? 'Only Draft blueprints can rotate' : 'Outsider denied', 'warn');
+          return;
+        }
+        pl.rot = (pl.rot + 1) % 2;
+        pl.ttl = 900; // editing refreshes idle TTL
+        playTone('chalk');
+        log('PLAN', `${actor.name} rotated Draft #${pl.id} ${BP_TYPES[pl.type].short} (TTL reset to 15m).`);
+        renderAll();
+      }
+
+      function toggleHammer(planId, whoId) {
+        const actor = activePlayer();
+        const pl = state.plans.find((p) => p.id === planId);
+        if (!pl) return;
+        if (!canEditPlan(actor, pl)) {
+          playTone('deny');
+          log('DENIED', `${actor.name} cannot assign hammering on Squad #1 blueprint #${pl.id}.`);
+          showToast('Outsider denied: cannot hammer Squad #1 blueprint', 'error');
+          return;
+        }
+        if (pl.state === 'draft') {
+          showToast('Feed at least 1 material before hammering', 'warn');
+          return;
+        }
+        if (pl.state === 'built') {
+          showToast('Already Built!', 'info');
+          return;
+        }
+        // Remove whoId from any other plan first
+        for (const p of state.plans) {
+          if (p.id !== pl.id) p.hammerers = p.hammerers.filter((id) => id !== whoId);
+        }
+        const idx = pl.hammerers.indexOf(whoId);
+        if (idx >= 0) {
+          pl.hammerers.splice(idx, 1);
+          log('BUILD', `${state.players[whoId].name} stopped hammering #${pl.id} ${BP_TYPES[pl.type].short}.`);
+        } else {
+          pl.hammerers.push(whoId);
+          const p = state.players[whoId];
+          p.tx = Math.max(1.2, Math.min(8.6, pl.x + (p.slot === 0 ? -0.42 : p.slot === 1 ? 0.42 : 0.0)));
+          p.ty = Math.max(3.2, Math.min(7.2, pl.y + (p.slot === 2 ? 0.48 : 0.25)));
+          const st = calcHammerStats(pl.hammerers.length);
+          log('NOISE', `${p.name} joined hammering #${pl.id} (${pl.hammerers.length} active -> ${st.speed.toFixed(1)}x speed, foes.noise=${st.noise}).`);
+          playTone('hammer');
+        }
+        renderAll();
+      }
+
+      function cancelPlan(planId) {
+        const actor = activePlayer();
+        const idx = state.plans.findIndex((p) => p.id === planId);
+        if (idx < 0) return;
+        const pl = state.plans[idx];
+        if (!canEditPlan(actor, pl)) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) attempted Cancel on Squad #1 #${pl.id} ${BP_TYPES[pl.type].short} -> REJECTED.`);
+          showToast('Permission denied: Outsider cannot cancel Squad #1 blueprint', 'error');
+          return;
+        }
+        if (pl.state === 'built') {
+          playTone('deny');
+          showToast('Built structures require Leader dismantle (protected from quick cancel)', 'warn');
+          return;
+        }
+        const refunded = [];
+        for (const k of ITEM_KEYS) {
+          const c = pl.fed[k] || 0;
+          if (c > 0) {
+            state.pallet[k] += c; // 100% atomic refund to Staging Pallet
+            pl.fed[k] = 0;
+            refunded.push(`${c} ${ITEMS[k].short}`);
+          }
+        }
+        state.plans.splice(idx, 1);
+        const next = state.plans.find((p) => isPlanVisibleToPOV(p));
+        state.selectedPlanId = next ? next.id : null;
+        if (refunded.length > 0) {
+          playTone('feed');
+          log('OK', `${actor.name} cancelled #${pl.id}; refunded ${refunded.join(', ')} -> Staging Pallet (Δ=0).`);
+          showToast(`Cancelled & refunded ${refunded.join(', ')}`, 'success');
+        } else {
+          playTone('chalk');
+          log('PLAN', `${actor.name} removed empty Draft #${pl.id} (0 items, Δ=0).`);
+          showToast('Empty Draft cleared', 'info');
+        }
+        renderAll();
+        draw();
+      }
+
+      function toggleForceVisible(planId) {
+        const actor = activePlayer();
+        const pl = state.plans.find((p) => p.id === planId);
+        if (!pl || !canEditPlan(actor, pl) || pl.state !== 'draft') return;
+        pl.forceWorldVisible = !pl.forceWorldVisible;
+        log('PLAN', `Draft #${pl.id} visibility set to ${pl.forceWorldVisible ? 'World-Visible (preview)' : 'Squad-Only'}.`);
+        renderAll();
+        draw();
+      }
+
+      // Deterministic Last-Nail Race demo
+      function runLastNailRace() {
+        let target = state.plans.find((p) => p.state !== 'built' && (BP_TYPES[p.type].cost.nails - p.fed.nails) === 1);
+        if (!target) {
+          target = state.plans.find((p) => p.state !== 'built' && BP_TYPES[p.type].cost.nails > 0);
+          if (!target) {
+            showToast('No blueprint needing Nails found — place a Wall or Gate', 'warn');
+            return;
+          }
+          const need = BP_TYPES[target.type].cost.nails;
+          if (target.fed.nails >= need) {
+            // move 1 nail back to pallet to set up the exact 1-nail edge cleanly (conserved!)
+            target.fed.nails -= 1;
+            state.pallet.nails += 1;
+          } else {
+            const fill = Math.max(0, need - 1 - target.fed.nails);
+            const fromPal = Math.min(fill, state.pallet.nails);
+            state.pallet.nails -= fromPal;
+            target.fed.nails += fromPal;
+            const rem = fill - fromPal;
+            if (rem > 0) {
+              const fromM = Math.min(rem, state.players.misha.bag.nails);
+              state.players.misha.bag.nails -= fromM;
+              target.fed.nails += fromM;
+            }
+          }
+          if (target.state === 'draft' && ITEM_KEYS.some((k) => target.fed[k] > 0)) {
+            target.state = 'committed'; target.forceWorldVisible = true;
+          }
+        }
+        // Guarantee both Misha and Anya hold >= 1 nail (move from pallet if needed, conserved)
+        ['misha', 'anya'].forEach((id) => {
+          if (state.players[id].bag.nails < 1 && state.pallet.nails > 0) {
+            state.players[id].bag.nails += 1;
+            state.pallet.nails -= 1;
+          }
+        });
+        state.selectedPlanId = target.id;
+        const tick = state.tick;
+        const mGot = feedPlan(target.id, 'nails', 'bag', 1, 'misha');
+        const aGot = feedPlan(target.id, 'nails', 'bag', 1, 'anya');
+        const delta = conservationDelta(state);
+        log('RACE', `Tick ${tick} Last-Nail Race on #${target.id} ${BP_TYPES[target.type].short}: Misha(slot 0)=+${mGot}, Anya(slot 1)=+${aGot} (0 dup, 0 lost, Δ=${delta.totalAbs}).`);
+        showToast(`Tick ${tick} race: Misha +${mGot}, Anya +${aGot} · Δ=${delta.totalAbs}`, 'success');
+        setTab('log');
+        renderAll();
+        draw();
+      }
+
+      function spawnZombie() {
+        const z = {
+          id: state.nextZombieId++,
+          x: Math.random() < 0.5 ? 0.6 + Math.random() * 1.4 : 8.1 + Math.random() * 1.1,
+          y: 6.9 + Math.random() * 0.7,
+          tx: 4.9, ty: 6.5,
+          alert: 0,
+          speed: 0.32 + Math.random() * 0.12,
+        };
+        state.zombies.push(z);
+        log('NOISE', `Walker #${z.id} spotted near the road edge.`);
+        showToast(`Zombie #${z.id} wandering near road`, 'warn');
+        draw();
+      }
+
+      function dropPing(x, y, kind) {
+        const actor = activePlayer();
+        if (actor.squad !== 1) {
+          playTone('deny');
+          log('DENIED', `${actor.name} (Non-Squad) pings are not relayed to Squad #1.`);
+          showToast('Outsider pings are hidden from Squad #1', 'error');
+          return;
+        }
+        const pDef = PING_TYPES[kind || state.selectedPingType];
+        // Max 3 pings per player
+        const mine = state.pings.filter((p) => p.from === actor.id);
+        if (mine.length >= 3) {
+          const oldest = mine[0];
+          state.pings = state.pings.filter((p) => p.id !== oldest.id);
+        }
+        state.pings.push({ id: state.nextPingId++, from: actor.id, kind: pDef.id, x, y, ttl: pDef.ttl, maxTtl: pDef.ttl });
+        playTone('ping');
+        log('PING', `${actor.name} pinged "${pDef.label}" at (${x.toFixed(1)}, ${y.toFixed(1)}) — squad-only, TTL ${pDef.ttl}s.`);
+        renderAll();
+        draw();
+      }
+
+      // --- Theme Palette for <canvas> (adapts cleanly to Light & Dark) ---
+      function cssVar(name, fallback) {
+        const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return val || fallback;
+      }
+      function isLightTheme() {
+        return document.documentElement.classList.contains('light');
+      }
+      function getPalette() {
+        const light = isLightTheme();
+        return {
+          light,
+          bg: cssVar('--content', light ? '#f4f6f4' : '#181b18'),
+          card: cssVar('--card', light ? '#ffffff' : '#202420'),
+          border: cssVar('--border', light ? '#cbd5cc' : '#3a423a'),
+          fg: cssVar('--foreground', light ? '#1b201b' : '#eef2ee'),
+          muted: cssVar('--muted-foreground', light ? '#556055' : '#9aa59a'),
+          primary: cssVar('--primary', light ? '#2563eb' : '#60a5fa'),
+          success: cssVar('--success', light ? '#16a34a' : '#4ade80'),
+          warning: cssVar('--warning', light ? '#d97706' : '#fbbf24'),
+          error: cssVar('--error', light ? '#dc2626' : '#f87171'),
+          chart1: cssVar('--chart-1', '#3b82f6'),
+          chart2: cssVar('--chart-2', '#10b981'),
+          chart3: cssVar('--chart-3', '#f59e0b'),
+          // World surface tones tuned for readability under both light/dark chrome
+          grassA: state.dusk ? (light ? '#5c6b58' : '#253124') : (light ? '#b8d09f' : '#3c5334'),
+          grassB: state.dusk ? (light ? '#505e4d' : '#1f291e') : (light ? '#aac48f' : '#34492e'),
+          road:   state.dusk ? (light ? '#69645d' : '#2d2b27') : (light ? '#c9bfae' : '#4b463d'),
+          dirt:   state.dusk ? (light ? '#756859' : '#373028') : (light ? '#d1be9f' : '#5e503d'),
+          wallLight: state.dusk ? (light ? '#9c9589' : '#59554d') : (light ? '#dfd8c8' : '#8d8779'),
+          wallShade: state.dusk ? (light ? '#7d776c' : '#434039') : (light ? '#bfb7a5' : '#6e695d'),
+          roof:   state.dusk ? (light ? '#61463e' : '#3f2c27') : (light ? '#8f5242' : '#6c3e32'),
+          barn:   state.dusk ? (light ? '#6d443c' : '#492b26') : (light ? '#9c4b3b' : '#7a3c30'),
+          timber: state.dusk ? '#7c5c3c' : '#a87948',
+          timberDark: '#5b3f24',
+          metal:  state.dusk ? '#6b7280' : '#9ca3af',
+          pine:   state.dusk ? (light ? '#3d5240' : '#1c2b20') : (light ? '#4d7a4f' : '#2c4f31'),
+        };
+      }
+
+      // --- Isometric Projection Helpers ---
+      const sceneCanvas = document.getElementById('scene');
+      const ctx = sceneCanvas.getContext('2d');
+      let viewMetrics = { w: 800, h: 500, ox: 400, oy: 70, tileW: 66, tileH: 34 };
+
+      function computeMetrics(w, h) {
+        const scale = Math.min(w / 10.6, h / 6.3);
+        const tileW = scale * 0.96;
+        const tileH = tileW * 0.5;
+        return { w, h, tileW, tileH, ox: w * 0.50, oy: h * 0.14 };
+      }
+
+      function iso(gx, gy, gz) {
+        const m = viewMetrics;
+        const z = gz || 0;
+        const sx = m.ox + (gx - gy) * (m.tileW * 0.5);
+        const sy = m.oy + (gx + gy) * (m.tileH * 0.5) - z * (m.tileH * 0.95);
+        return { x: sx, y: sy };
+      }
+
+      function screenToGrid(sx, sy) {
+        const m = viewMetrics;
+        const dx = (sx - m.ox) / (m.tileW * 0.5);
+        const dy = (sy - m.oy) / (m.tileH * 0.5);
+        return { x: (dx + dy) * 0.5, y: (dy - dx) * 0.5 };
+      }
+
+      function drawIsoBox(gx, gy, w, d, h, topCol, leftCol, rightCol, strokeCol) {
+        const p0 = iso(gx, gy, 0);
+        const p1 = iso(gx + w, gy, 0);
+        const p2 = iso(gx + w, gy + d, 0);
+        const p3 = iso(gx, gy + d, 0);
+        const t0 = iso(gx, gy, h);
+        const t1 = iso(gx + w, gy, h);
+        const t2 = iso(gx + w, gy + d, h);
+        const t3 = iso(gx, gy + d, h);
+
+        // Right face (p1-p2)
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t1.x, t1.y); ctx.closePath();
+        ctx.fillStyle = rightCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 1; ctx.stroke(); }
+
+        // Left face (p3-p2)
+        ctx.beginPath();
+        ctx.moveTo(p3.x, p3.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t3.x, t3.y); ctx.closePath();
+        ctx.fillStyle = leftCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 1; ctx.stroke(); }
+
+        // Top face
+        ctx.beginPath();
+        ctx.moveTo(t0.x, t0.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(t3.x, t3.y); ctx.closePath();
+        ctx.fillStyle = topCol; ctx.fill();
+        if (strokeCol) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 1; ctx.stroke(); }
+      }
+
+      function drawIsoDiamond(gx, gy, rx, ry, fill, stroke, dash) {
+        const a = iso(gx - rx, gy - ry, 0.02);
+        const b = iso(gx + rx, gy - ry, 0.02);
+        const c = iso(gx + rx, gy + ry, 0.02);
+        const d = iso(gx - rx, gy + ry, 0.02);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y); ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) {
+          if (dash) ctx.setLineDash(dash);
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawNoiseRing(gx, gy, radiusUnits, color, alpha, dashed) {
+        // 1 grid unit ~ 110 game units visually for clarity
+        const rx = (radiusUnits / 110) * (viewMetrics.tileW * 0.52);
+        const ry = rx * 0.5;
+        const c = iso(gx, gy, 0.03);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, Math.max(4, rx), Math.max(2, ry), 0, 0, Math.PI * 2);
+        if (dashed) ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFarmhouse(pal) {
+        // Main East-European plaster farmhouse body
+        drawIsoBox(1.5, 1.0, 3.2, 2.0, 1.65, pal.wallLight, pal.wallShade, pal.wallLight, pal.border);
+        // Pitched tiled roof
+        const rL = iso(1.35, 1.0, 1.65);
+        const rR = iso(4.85, 1.0, 1.65);
+        const rFL = iso(1.35, 3.1, 1.65);
+        const rFR = iso(4.85, 3.1, 1.65);
+        const ridgeL = iso(1.35, 2.05, 2.55);
+        const ridgeR = iso(4.85, 2.05, 2.55);
+        ctx.beginPath();
+        ctx.moveTo(rFL.x, rFL.y); ctx.lineTo(rFR.x, rFR.y); ctx.lineTo(ridgeR.x, ridgeR.y); ctx.lineTo(ridgeL.x, ridgeL.y); ctx.closePath();
+        ctx.fillStyle = pal.roof; ctx.fill(); ctx.strokeStyle = pal.border; ctx.lineWidth = 1; ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(rR.x, rR.y); ctx.lineTo(rFR.x, rFR.y); ctx.lineTo(ridgeR.x, ridgeR.y); ctx.closePath();
+        ctx.fillStyle = pal.wallShade; ctx.fill(); ctx.stroke();
+
+        // Front door
+        const d0 = iso(3.0, 3.01, 0);
+        const d1 = iso(3.48, 3.01, 0);
+        const d2 = iso(3.48, 3.01, 0.98);
+        const d3 = iso(3.0, 3.01, 0.98);
+        ctx.beginPath(); ctx.moveTo(d0.x, d0.y); ctx.lineTo(d1.x, d1.y); ctx.lineTo(d2.x, d2.y); ctx.lineTo(d3.x, d3.y); ctx.closePath();
+        ctx.fillStyle = pal.timberDark; ctx.fill(); ctx.strokeStyle = pal.border; ctx.stroke();
+
+        // Two windows (where Window Barricade blueprints snap)
+        [[2.05, 2.6], [3.7, 4.25]].forEach(([a, b]) => {
+          const w0 = iso(a, 3.02, 0.55);
+          const w1 = iso(b, 3.02, 0.55);
+          const w2 = iso(b, 3.02, 1.12);
+          const w3 = iso(a, 3.02, 1.12);
+          ctx.beginPath(); ctx.moveTo(w0.x, w0.y); ctx.lineTo(w1.x, w1.y); ctx.lineTo(w2.x, w2.y); ctx.lineTo(w3.x, w3.y); ctx.closePath();
+          ctx.fillStyle = state.dusk ? 'rgba(255, 195, 100, 0.35)' : 'rgba(130, 175, 200, 0.55)';
+          ctx.fill(); ctx.strokeStyle = pal.timberDark; ctx.lineWidth = 1.5; ctx.stroke();
+        });
+
+        // Subtle label
+        const lbl = iso(3.1, 1.8, 2.85);
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pal.fg;
+        ctx.fillText('Farmhouse', lbl.x, lbl.y);
+      }
+
+      function drawBarn(pal) {
+        drawIsoBox(6.8, 0.95, 2.2, 1.9, 1.75, pal.barn, pal.barn, pal.roof, pal.border);
+        const rFL = iso(6.7, 2.9, 1.75);
+        const rFR = iso(9.1, 2.9, 1.75);
+        const rdL = iso(6.7, 1.9, 2.5);
+        const rdR = iso(9.1, 1.9, 2.5);
+        ctx.beginPath(); ctx.moveTo(rFL.x, rFL.y); ctx.lineTo(rFR.x, rFR.y); ctx.lineTo(rdR.x, rdR.y); ctx.lineTo(rdL.x, rdL.y); ctx.closePath();
+        ctx.fillStyle = pal.roof; ctx.fill(); ctx.strokeStyle = pal.border; ctx.stroke();
+
+        // Resource node glow badge
+        drawIsoDiamond(NODES.barn.x, NODES.barn.y, 0.55, 0.42, 'rgba(245,158,11,0.18)', pal.warning, [4, 3]);
+        const lbl = iso(7.9, 1.65, 2.8);
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pal.fg;
+        ctx.fillText('Barn (Salvage)', lbl.x, lbl.y);
+      }
+
+      function drawForestNode(pal) {
+        // Stylized pines + woodpile
+        [[0.6, 5.6], [1.0, 5.1], [0.75, 6.75], [1.55, 5.65]].forEach(([tx, ty]) => {
+          const base = iso(tx, ty, 0);
+          ctx.beginPath();
+          ctx.moveTo(base.x, base.y - 38);
+          ctx.lineTo(base.x - 14, base.y - 4);
+          ctx.lineTo(base.x + 14, base.y - 4);
+          ctx.closePath();
+          ctx.fillStyle = pal.pine; ctx.fill();
+          ctx.fillStyle = pal.timberDark;
+          ctx.fillRect(base.x - 2.5, base.y - 5, 5, 6);
+        });
+        drawIsoDiamond(NODES.forest.x, NODES.forest.y, 0.6, 0.48, 'rgba(34,197,94,0.18)', pal.success, [4, 3]);
+        drawIsoBox(0.95, 6.1, 0.45, 0.35, 0.25, pal.timber, pal.timberDark, pal.timber, pal.border);
+        const lbl = iso(1.15, 6.3, 1.25);
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pal.fg;
+        ctx.fillText('Woodpile', lbl.x, lbl.y);
+      }
+
+      function drawBlueprint(pl, pal) {
+        if (!isPlanVisibleToPOV(pl)) return;
+        const isSel = pl.id === state.selectedPlanId;
+        const isDragTarget = pl.id === dragHoverPlanId;
+        const def = BP_TYPES[pl.type];
+        const costTotal = ITEM_KEYS.reduce((a, k) => a + (def.cost[k] || 0), 0);
+        const fedTotal = ITEM_KEYS.reduce((a, k) => a + (pl.fed[k] || 0), 0);
+        const matRatio = costTotal > 0 ? fedTotal / costTotal : 1;
+        const buildRatio = def.hammerNeed > 0 ? pl.hammer / def.hammerNeed : 1;
+
+        ctx.save();
+        if (isDragTarget) {
+          drawIsoDiamond(pl.x, pl.y, 0.68, 0.56, 'rgba(59,130,246,0.22)', pal.primary, null);
+        } else if (isSel) {
+          drawIsoDiamond(pl.x, pl.y, 0.62, 0.48, 'rgba(59,130,246,0.14)', pal.primary, [4, 3]);
+        }
+
+        const isDraft = pl.state === 'draft';
+        const isComm = pl.state === 'committed';
+        const isBuilt = pl.state === 'built';
+
+        // Alpha & ghost styling
+        if (isDraft) {
+          ctx.globalAlpha = 0.72 + Math.sin(animTime * 3.5 + pl.id) * 0.1;
+          ctx.setLineDash([5, 3]);
+        } else if (isComm) {
+          ctx.globalAlpha = 0.88;
+        }
+
+        const strokeCol = isDraft ? pal.primary : (isComm ? pal.warning : pal.border);
+        const topCol = isDraft ? 'rgba(96,165,250,0.25)' : (isComm ? 'rgba(251,191,36,0.42)' : pal.timber);
+        const leftCol = isDraft ? 'rgba(96,165,250,0.18)' : (isComm ? 'rgba(217,119,6,0.45)' : pal.timberDark);
+        const rightCol = isDraft ? 'rgba(96,165,250,0.3)' : (isComm ? 'rgba(245,158,11,0.5)' : (pl.type === 'gate' ? pal.metal : pal.timber));
+
+        if (pl.type === 'wall') {
+          const w = pl.rot === 1 ? 0.25 : 1.35;
+          const d = pl.rot === 1 ? 1.35 : 0.25;
+          const h = isBuilt ? 1.05 : 0.45 + 0.55 * Math.max(matRatio, buildRatio);
+          drawIsoBox(pl.x - w / 2, pl.y - d / 2, w, d, h, topCol, leftCol, rightCol, strokeCol);
+        } else if (pl.type === 'gate') {
+          const w = pl.rot === 1 ? 0.25 : 1.5;
+          const d = pl.rot === 1 ? 1.5 : 0.25;
+          const h = isBuilt ? 1.15 : 0.55 + 0.55 * matRatio;
+          drawIsoBox(pl.x - w / 2, pl.y - d / 2, w, d, h, topCol, leftCol, rightCol, strokeCol);
+          if (isBuilt || isComm) {
+            const c = iso(pl.x, pl.y, h * 0.55);
+            ctx.setLineDash([]);
+            ctx.fillStyle = pal.metal;
+            ctx.fillRect(c.x - 5, c.y - 4, 10, 8);
+          }
+        } else if (pl.type === 'window') {
+          drawIsoBox(pl.x - 0.36, pl.y - 0.14, 0.72, 0.28, isBuilt ? 0.85 : 0.65, topCol, leftCol, rightCol, strokeCol);
+        } else if (pl.type === 'pallet') {
+          drawIsoBox(pl.x - 0.48, pl.y - 0.36, 0.96, 0.72, 0.2, topCol, leftCol, rightCol, strokeCol);
+          if (isBuilt) {
+            const stock = ITEM_KEYS.reduce((a, k) => a + state.pallet[k], 0);
+            if (stock > 0) drawIsoBox(pl.x - 0.28, pl.y - 0.18, 0.34, 0.28, 0.28, pal.timber, pal.timberDark, pal.metal, pal.border);
+            if (stock > 12) drawIsoBox(pl.x + 0.06, pl.y - 0.14, 0.26, 0.22, 0.36, pal.metal, pal.timberDark, pal.timber, pal.border);
+          }
+        } else if (pl.type === 'crate') {
+          drawIsoBox(pl.x - 0.36, pl.y - 0.28, 0.72, 0.56, isBuilt ? 0.52 : 0.38, topCol, leftCol, rightCol, strokeCol);
+        } else if (pl.type === 'campfire') {
+          const c = iso(pl.x, pl.y, 0.06);
+          if (isBuilt) {
+            // Warm glow pool (extra dramatic in Dusk!)
+            const rad = state.dusk ? 115 : 58;
+            const grd = ctx.createRadialGradient(c.x, c.y, 6, c.x, c.y, rad);
+            grd.addColorStop(0, state.dusk ? 'rgba(255,165,60,0.52)' : 'rgba(255,165,60,0.28)');
+            grd.addColorStop(1, 'rgba(255,120,20,0)');
+            ctx.fillStyle = grd;
+            ctx.beginPath(); ctx.ellipse(c.x, c.y, rad, rad * 0.52, 0, 0, Math.PI * 2); ctx.fill();
+          }
+          drawIsoBox(pl.x - 0.24, pl.y - 0.24, 0.48, 0.48, 0.18, topCol, pal.metal, pal.timberDark, strokeCol);
+          if (isBuilt) {
+            const flicker = Math.sin(animTime * 11) * 3;
+            ctx.beginPath();
+            ctx.moveTo(c.x, c.y - 24 - flicker);
+            ctx.lineTo(c.x - 9, c.y - 4);
+            ctx.lineTo(c.x + 9, c.y - 4);
+            ctx.closePath();
+            ctx.fillStyle = '#f97316'; ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(c.x, c.y - 16 - flicker * 0.6);
+            ctx.lineTo(c.x - 5, c.y - 5);
+            ctx.lineTo(c.x + 5, c.y - 5);
+            ctx.closePath();
+            ctx.fillStyle = '#fde047'; ctx.fill();
+          }
+        } else if (pl.type === 'watchtower') {
+          const h = isBuilt ? 1.95 : 0.9 + 0.9 * Math.max(matRatio, buildRatio);
+          drawIsoBox(pl.x - 0.48, pl.y - 0.48, 0.96, 0.96, h, topCol, leftCol, rightCol, strokeCol);
+        }
+
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+
+        // Compact floating progress/vote badge above blueprint
+        const topZ = pl.type === 'watchtower' ? 2.25 : (pl.type === 'pallet' || pl.type === 'campfire' ? 0.8 : 1.38);
+        const anchor = iso(pl.x, pl.y, topZ);
+        let badgeText = def.short;
+        if (isDraft) {
+          const ok = Object.values(pl.votes).filter((v) => v === 1).length;
+          const fl = Object.values(pl.votes).filter((v) => v === 2).length;
+          badgeText = `${def.short} · Draft` + (ok ? ` +${ok}` : '') + (fl ? ` !${fl}` : '');
+        } else if (isComm) {
+          const pct = Math.round(buildRatio * 100);
+          badgeText = `${def.short} ${fedTotal}/${costTotal} · ${pct}%`;
+        } else if (isBuilt && pl.type === 'pallet') {
+          const stock = ITEM_KEYS.reduce((a, k) => a + state.pallet[k], 0);
+          badgeText = `Pallet (${stock})`;
+        } else if (isBuilt && !isSquadPOV()) {
+          badgeText = `${def.short} [Locked]`;
+        }
+
+        ctx.font = '600 12px monospace';
+        const tw = ctx.measureText(badgeText).width + 12;
+        ctx.fillStyle = pal.card;
+        ctx.strokeStyle = isSel ? pal.primary : (isDraft ? pal.primary : (isComm ? pal.warning : pal.success));
+        ctx.lineWidth = isSel ? 2 : 1;
+        roundRect(ctx, anchor.x - tw / 2, anchor.y - 18, tw, 19, 5);
+        ctx.fill(); ctx.stroke();
+        ctx.fillStyle = pal.fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, anchor.x, anchor.y - 8.5);
+
+        // Co-op hammer indicator
+        if (pl.hammerers.length > 0 && isComm) {
+          const st = calcHammerStats(pl.hammerers.length);
+          const ht = `${pl.hammerers.length}x Hammer · ${st.speed.toFixed(1)}x`;
+          ctx.font = '600 12px monospace';
+          const hw = ctx.measureText(ht).width + 10;
+          ctx.fillStyle = pal.warning;
+          roundRect(ctx, anchor.x - hw / 2, anchor.y - 39, hw, 18, 4);
+          ctx.fill();
+          ctx.fillStyle = '#111827';
+          ctx.fillText(ht, anchor.x, anchor.y - 30);
+        }
+
+        ctx.restore();
+      }
+
+      function drawPlayer(p, pal) {
+        const pos = iso(p.x, p.y, 0);
+        const isActive = p.id === state.pov;
+        const hammering = state.plans.some((pl) => pl.hammerers.includes(p.id));
+        const bob = hammering ? Math.abs(Math.sin(animTime * 14 + p.slot)) * 4 : Math.sin(animTime * 2.5 + p.slot) * 1.2;
+
+        // Ground shadow
+        ctx.beginPath();
+        ctx.ellipse(pos.x, pos.y + 2, 11, 5.5, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+
+        if (isActive) {
+          ctx.beginPath();
+          ctx.ellipse(pos.x, pos.y + 2, 15, 7.5, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.primary; ctx.lineWidth = 2; ctx.stroke();
+        }
+
+        // Torso
+        const coat = p.squad === 1 ? (p.id === 'misha' ? pal.chart1 : p.id === 'anya' ? pal.chart2 : pal.chart3) : pal.muted;
+        ctx.fillStyle = coat;
+        roundRect(ctx, pos.x - 7, pos.y - 24 - bob, 14, 19, 4);
+        ctx.fill();
+        ctx.strokeStyle = pal.border; ctx.lineWidth = 1; ctx.stroke();
+
+        // Friendly armband diegetic cue (only visible for same squad!)
+        if (p.squad === 1 && isSquadPOV()) {
+          ctx.fillStyle = pal.success;
+          ctx.fillRect(pos.x - 7, pos.y - 19 - bob, 14, 4);
+        }
+
+        // Head
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y - 30 - bob, 6.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#e6c5a3'; ctx.fill(); ctx.strokeStyle = pal.border; ctx.stroke();
+
+        // Nameplate (12px min)
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = pal.fg;
+        ctx.fillText(p.name, pos.x, pos.y - 43 - bob);
+      }
+
+      function drawZombie(z, pal) {
+        const pos = iso(z.x, z.y, 0);
+        ctx.beginPath(); ctx.ellipse(pos.x, pos.y + 2, 9, 4.5, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.fill();
+        ctx.fillStyle = z.alert > 0 ? pal.error : '#6b705c';
+        roundRect(ctx, pos.x - 6, pos.y - 21, 12, 17, 3); ctx.fill();
+        ctx.beginPath(); ctx.arc(pos.x, pos.y - 26, 5.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#9aa88a'; ctx.fill();
+        if (z.alert > 0) {
+          ctx.font = '700 12px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = pal.error;
+          ctx.fillText('!', pos.x, pos.y - 37);
+        }
+      }
+
+      function drawPing(ping, pal) {
+        if (!isSquadPOV()) return;
+        const pDef = PING_TYPES[ping.kind] || PING_TYPES.wood;
+        const c = iso(ping.x, ping.y, 0.25);
+        const bob = Math.sin(animTime * 6 + ping.id) * 5;
+        const col = ping.kind === 'zombie' ? pal.error : (ping.kind === 'fort' ? pal.warning : pal.primary);
+
+        ctx.save();
+        // Pulse ring on ground
+        const prog = 1 - ((animTime * 0.9 + ping.id * 0.3) % 1);
+        drawNoiseRing(ping.x, ping.y, 65 + (1 - prog) * 110, col, prog * 0.7, false);
+
+        // Diamond marker
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y - 54 - bob);
+        ctx.lineTo(c.x + 9, c.y - 44 - bob);
+        ctx.lineTo(c.x, c.y - 34 - bob);
+        ctx.lineTo(c.x - 9, c.y - 44 - bob);
+        ctx.closePath();
+        ctx.fillStyle = col; ctx.fill();
+        ctx.strokeStyle = pal.card; ctx.lineWidth = 1.5; ctx.stroke();
+
+        const label = `${pDef.short} (${state.players[ping.from].name})`;
+        ctx.font = '600 12px monospace';
+        const tw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = pal.card; ctx.strokeStyle = col; ctx.lineWidth = 1.2;
+        roundRect(ctx, c.x - tw / 2, c.y - 76 - bob, tw, 18, 4); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = pal.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, c.x, c.y - 67 - bob);
+        ctx.restore();
+      }
+
+      function roundRect(c, x, y, w, h, r) {
+        c.beginPath();
+        c.moveTo(x + r, y);
+        c.lineTo(x + w - r, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + r);
+        c.lineTo(x + w, y + h - r);
+        c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        c.lineTo(x + r, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - r);
+        c.lineTo(x, y + r);
+        c.quadraticCurveTo(x, y, x + r, y);
+        c.closePath();
+      }
+
+      function drawMinimap(pal) {
+        const mc = document.getElementById('minimap');
+        if (!mc) return;
+        const mctx = mc.getContext('2d');
+        mctx.clearRect(0, 0, mc.width, mc.height);
+        mctx.fillStyle = pal.grassB;
+        mctx.fillRect(0, 0, mc.width, mc.height);
+        const mx = (x) => (x / 10) * mc.width;
+        const my = (y) => (y / 8) * mc.height;
+        // Farmhouse & Barn
+        mctx.fillStyle = pal.wallShade; mctx.fillRect(mx(1.5), my(1.0), mx(3.2), my(2.0));
+        mctx.fillStyle = pal.barn; mctx.fillRect(mx(6.8), my(0.95), mx(2.2), my(1.9));
+        // Road
+        mctx.fillStyle = pal.road; mctx.fillRect(0, my(6.9), mc.width, my(1.1));
+        // Plans
+        state.plans.forEach((p) => {
+          if (!isPlanVisibleToPOV(p)) return;
+          mctx.fillStyle = p.state === 'built' ? pal.success : (p.state === 'committed' ? pal.warning : pal.primary);
+          mctx.fillRect(mx(p.x) - 2, my(p.y) - 2, 4, 4);
+        });
+        // Squad players
+        Object.values(state.players).forEach((p) => {
+          if (p.squad !== 1 && state.pov !== p.id) return;
+          mctx.beginPath(); mctx.arc(mx(p.x), my(p.y), 2.8, 0, Math.PI * 2);
+          mctx.fillStyle = p.squad === 1 ? pal.primary : pal.muted; mctx.fill();
+        });
+        // Pings (squad-only!)
+        const pingEl = document.getElementById('minimap-pings');
+        if (isSquadPOV()) {
+          state.pings.forEach((ping) => {
+            mctx.beginPath(); mctx.arc(mx(ping.x), my(ping.y), 3.4, 0, Math.PI * 2);
+            mctx.strokeStyle = ping.kind === 'zombie' ? pal.error : pal.warning;
+            mctx.lineWidth = 1.5; mctx.stroke();
+          });
+          if (pingEl) pingEl.textContent = `${state.pings.length} pins`;
+        } else if (pingEl) {
+          pingEl.textContent = 'hidden';
+        }
+      }
+
+      function draw() {
+        const pal = getPalette();
+        const wrap = document.getElementById('canvas-wrap');
+        if (!wrap) return;
+        const rect = wrap.getBoundingClientRect();
+        const w = Math.max(320, Math.floor(rect.width));
+        const h = Math.max(260, Math.floor(rect.height));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (sceneCanvas.width !== w * dpr || sceneCanvas.height !== h * dpr) {
+          sceneCanvas.width = w * dpr;
+          sceneCanvas.height = h * dpr;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        viewMetrics = computeMetrics(w, h);
+
+        // Backdrop
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, w, h);
+
+        // Ground tiles (10 x 8 isometric yard)
+        for (let gx = 0; gx < 10; gx++) {
+          for (let gy = 0; gy < 8; gy++) {
+            const p0 = iso(gx, gy, 0), p1 = iso(gx + 1, gy, 0), p2 = iso(gx + 1, gy + 1, 0), p3 = iso(gx, gy + 1, 0);
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.closePath();
+            let fill = (gx + gy) % 2 === 0 ? pal.grassA : pal.grassB;
+            if (gy >= 7) fill = pal.road;
+            else if (gx >= 4 && gx <= 5 && gy >= 3 && gy <= 6) fill = pal.dirt;
+            ctx.fillStyle = fill; ctx.fill();
+            ctx.strokeStyle = pal.light ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.04)';
+            ctx.lineWidth = 0.8; ctx.stroke();
+          }
+        }
+
+        // Reset-Exempt chunk boundary perimeter when Built weight >= 3
+        if (isChunkResetExempt()) {
+          ctx.save();
+          const c0 = iso(1.2, 0.75, 0.02), c1 = iso(9.2, 0.75, 0.02), c2 = iso(9.2, 6.85, 0.02), c3 = iso(1.2, 6.85, 0.02);
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath(); ctx.moveTo(c0.x, c0.y); ctx.lineTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.lineTo(c3.x, c3.y); ctx.closePath();
+          ctx.strokeStyle = pal.success; ctx.lineWidth = 2; ctx.globalAlpha = 0.65; ctx.stroke();
+          ctx.restore();
+        }
+
+        // Draw empty snap slots in Plan mode (or subtly when dragging)
+        const showSlots = state.mode === 'plan' || activeDrag !== null;
+        if (showSlots) {
+          SNAP_SLOTS.forEach((slot) => {
+            if (state.plans.some((p) => p.slotId === slot.id)) return;
+            const valid = state.mode === 'plan' ? slot.allow.includes(state.selectedBpType) : false;
+            if (!valid && activeDrag) return;
+            drawIsoDiamond(
+              slot.x, slot.y, 0.52, 0.42,
+              valid ? 'rgba(59,130,246,0.16)' : 'rgba(128,128,128,0.08)',
+              valid ? pal.primary : pal.muted,
+              [4, 3]
+            );
+          });
+        }
+
+        // Active Noise Rings
+        state.noiseRings.forEach((nr) => {
+          const a = Math.max(0, nr.life / nr.maxLife);
+          drawNoiseRing(nr.x, nr.y, nr.r, pal.warning, a * 0.85, false);
+        });
+
+        // Static buildings & nodes
+        drawFarmhouse(pal);
+        drawBarn(pal);
+        drawForestNode(pal);
+
+        // Depth-sorted dynamic entities (blueprints + players + zombies)
+        const drawList = [];
+        state.plans.forEach((pl) => drawList.push({ depth: pl.x + pl.y, fn: () => drawBlueprint(pl, pal) }));
+        Object.values(state.players).forEach((p) => drawList.push({ depth: p.x + p.y + 0.12, fn: () => drawPlayer(p, pal) }));
+        state.zombies.forEach((z) => drawList.push({ depth: z.x + z.y + 0.1, fn: () => drawZombie(z, pal) }));
+        drawList.sort((a, b) => a.depth - b.depth);
+        drawList.forEach((item) => item.fn());
+
+        // Diegetic Pings on top
+        state.pings.forEach((ping) => drawPing(ping, pal));
+
+        // Floating Texts
+        state.floatingTexts.forEach((ft) => {
+          const c = iso(ft.x, ft.y, 1.4 + (1 - ft.life / ft.maxLife) * 0.9);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+          ctx.font = '700 12px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = ft.tone === 'success' ? pal.success : (ft.tone === 'error' ? pal.error : pal.primary);
+          ctx.fillText(ft.text, c.x, c.y);
+          ctx.restore();
+        });
+
+        drawMinimap(pal);
+      }
+
+      // --- Hit-testing canvas clicks & drags ---
+      function findPlanAtScreen(sx, sy) {
+        let best = null, bestDist = 42;
+        for (const pl of state.plans) {
+          if (!isPlanVisibleToPOV(pl)) continue;
+          const p = iso(pl.x, pl.y, 0.45);
+          const d = Math.hypot(sx - p.x, sy - p.y);
+          if (d < bestDist) { bestDist = d; best = pl; }
+        }
+        return best;
+      }
+
+      function findSlotAtScreen(sx, sy) {
+        let best = null, bestDist = 44;
+        for (const slot of SNAP_SLOTS) {
+          const p = iso(slot.x, slot.y, 0.05);
+          const d = Math.hypot(sx - p.x, sy - p.y);
+          if (d < bestDist) { bestDist = d; best = slot; }
+        }
+        return best;
+      }
+
+      sceneCanvas.addEventListener('click', (e) => {
+        const rect = sceneCanvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left;
+        const sy = e.clientY - rect.top;
+
+        if (state.mode === 'ping') {
+          const g = screenToGrid(sx, sy);
+          const gx = Math.max(0.5, Math.min(9.4, g.x));
+          const gy = Math.max(1.2, Math.min(7.6, g.y));
+          dropPing(gx, gy, state.selectedPingType);
+          return;
+        }
+
+        if (state.mode === 'plan') {
+          const slot = findSlotAtScreen(sx, sy);
+          if (slot) placeBlueprintAtSlot(slot);
+          else showToast('Click one of the dashed blue snap slots in the yard', 'info');
+          return;
+        }
+
+        // Select / Interact mode
+        const pl = findPlanAtScreen(sx, sy);
+        if (pl) {
+          state.selectedPlanId = pl.id;
+          if (pl.type === 'pallet' && pl.state === 'built') {
+            depositToPallet();
+          } else {
+            renderAll();
+            draw();
+          }
+          return;
+        }
+        // Resource nodes
+        const fPos = iso(NODES.forest.x, NODES.forest.y, 0.4);
+        if (Math.hypot(sx - fPos.x, sy - fPos.y) < 46) { gatherFromNode('forest'); return; }
+        const bPos = iso(NODES.barn.x, NODES.barn.y, 0.5);
+        if (Math.hypot(sx - bPos.x, sy - bPos.y) < 52) { gatherFromNode('barn'); return; }
+
+        // Otherwise move active player subtly
+        const g = screenToGrid(sx, sy);
+        if (g.x >= 0.5 && g.x <= 9.5 && g.y >= 3.0 && g.y <= 7.6) {
+          const a = activePlayer();
+          a.tx = g.x; a.ty = g.y;
+        }
+      });
+
+      // Drag-and-drop materials from Bag / Pallet straight onto <canvas> blueprints
+      sceneCanvas.addEventListener('dragover', (e) => {
+        if (!activeDrag) return;
+        e.preventDefault();
+        const rect = sceneCanvas.getBoundingClientRect();
+        const pl = findPlanAtScreen(e.clientX - rect.left, e.clientY - rect.top);
+        dragHoverPlanId = pl && pl.state !== 'built' ? pl.id : null;
+        sceneCanvas.classList.add('drag-over-ring');
+      });
+      sceneCanvas.addEventListener('dragleave', () => {
+        dragHoverPlanId = null;
+        sceneCanvas.classList.remove('drag-over-ring');
+      });
+      sceneCanvas.addEventListener('drop', (e) => {
+        e.preventDefault();
+        sceneCanvas.classList.remove('drag-over-ring');
+        if (!activeDrag) return;
+        const rect = sceneCanvas.getBoundingClientRect();
+        const pl = findPlanAtScreen(e.clientX - rect.left, e.clientY - rect.top);
+        if (pl) {
+          state.selectedPlanId = pl.id;
+          feedPlan(pl.id, activeDrag.item, activeDrag.source, 1);
+        } else {
+          showToast('Drop material directly onto a blueprint outline', 'warn');
+        }
+        activeDrag = null;
+        dragHoverPlanId = null;
+        draw();
+      });
+
+      // --- Main Simulation Loop ---
+      function stepSim(dt) {
+        animTime += dt;
+
+        // Smooth player walking
+        Object.values(state.players).forEach((p) => {
+          const dx = p.tx - p.x, dy = p.ty - p.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.03) {
+            const mv = Math.min(dist, dt * 2.2);
+            p.x += (dx / dist) * mv;
+            p.y += (dy / dist) * mv;
+          }
+        });
+
+        // Empty Draft TTL countdown
+        for (let i = state.plans.length - 1; i >= 0; i--) {
+          const pl = state.plans[i];
+          if (pl.state === 'draft' && pl.ttl > 0) {
+            pl.ttl = Math.max(0, pl.ttl - dt);
+            if (pl.ttl === 0) {
+              log('TTL', `Empty Draft #${pl.id} ${BP_TYPES[pl.type].short} expired (anti-grief sweep).`);
+              state.plans.splice(i, 1);
+            }
+          }
+        }
+
+        // Parallel Co-op Hammering & Noise Emission
+        let anyHammering = false;
+        state.hammerNoiseTimer += dt;
+        const emitPulse = state.hammerNoiseTimer >= 1.15;
+        if (emitPulse) state.hammerNoiseTimer = 0;
+
+        for (const pl of state.plans) {
+          if (pl.state === 'committed' && pl.hammerers.length > 0) {
+            anyHammering = true;
+            const st = calcHammerStats(pl.hammerers.length);
+            const need = BP_TYPES[pl.type].hammerNeed;
+            const canFinish = allMaterialsFed(pl);
+            const cap = canFinish ? need : need * 0.7;
+            pl.hammer = Math.min(cap, pl.hammer + dt * 16 * st.speed);
+            if (emitPulse) {
+              state.noiseRings.push({ x: pl.x, y: pl.y, r: 0, maxR: st.noise, life: 1.25, maxLife: 1.25, label: `noise ${st.noise}` });
+              // Alert zombies within noise radius
+              state.zombies.forEach((z) => {
+                const distGame = Math.hypot(z.x - pl.x, z.y - pl.y) * 110;
+                if (distGame <= st.noise) {
+                  z.alert = 6.0;
+                  z.tx = pl.x + (Math.random() - 0.5) * 0.6;
+                  z.ty = pl.y + 0.6;
+                }
+              });
+            }
+            if (canFinish && pl.hammer >= need) {
+              pl.state = 'built';
+              pl.forceWorldVisible = true;
+              pl.hammerers = [];
+              playTone('built');
+              addFloat(pl.x, pl.y, `BUILT ${BP_TYPES[pl.type].short}!`, 'success');
+              log('BUILT', `${BP_TYPES[pl.type].label} #${pl.id} completed! Solid collision active; chunk reset check updated.`);
+              showToast(`${BP_TYPES[pl.type].label} Built!`, 'success');
+              renderAll();
+            }
+          }
+        }
+
+        // Update noise rings
+        for (let i = state.noiseRings.length - 1; i >= 0; i--) {
+          const nr = state.noiseRings[i];
+          nr.life -= dt;
+          nr.r = nr.maxR * (1 - Math.max(0, nr.life / nr.maxLife));
+          if (nr.life <= 0) state.noiseRings.splice(i, 1);
+        }
+
+        // Update pings
+        let pingExpired = false;
+        for (let i = state.pings.length - 1; i >= 0; i--) {
+          state.pings[i].ttl -= dt;
+          if (state.pings[i].ttl <= 0) { state.pings.splice(i, 1); pingExpired = true; }
+        }
+        if (pingExpired) renderAll();
+
+        // Update floating texts
+        for (let i = state.floatingTexts.length - 1; i >= 0; i--) {
+          state.floatingTexts[i].life -= dt;
+          if (state.floatingTexts[i].life <= 0) state.floatingTexts.splice(i, 1);
+        }
+
+        // Update zombies
+        state.zombies.forEach((z) => {
+          if (z.alert > 0) z.alert = Math.max(0, z.alert - dt);
+          const dx = z.tx - z.x, dy = z.ty - z.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.15) {
+            const sp = z.alert > 0 ? z.speed * 1.65 : z.speed * 0.4;
+            z.x += (dx / dist) * sp * dt;
+            z.y += (dy / dist) * sp * dt;
+          } else if (z.alert <= 0) {
+            z.tx = 1.0 + Math.random() * 7.8;
+            z.ty = 6.9 + Math.random() * 0.7;
+          }
+        });
+
+        // Optional Auto-Squad AI Helpers
+        if (state.aiHelpers) {
+          state.aiTimer += dt;
+          if (state.aiTimer >= 2.6) {
+            state.aiTimer = 0;
+            runAIHelperStep();
+          }
+        }
+
+        // Periodic light UI tick for TTL / hammer bar
+        if (anyHammering && Math.floor(animTime * 4) !== Math.floor((animTime - dt) * 4)) {
+          renderPlanPanel();
+        }
+        state.tick = Math.max(state.tick, Math.floor(animTime * 10) + 1);
+      }
+
+      function runAIHelperStep() {
+        // Anya scavenges & drops into pallet if not controlled by user
+        if (state.pov !== 'anya') {
+          const anyaTotal = ITEM_KEYS.reduce((a, k) => a + state.players.anya.bag[k], 0);
+          if (anyaTotal < 12) gatherFromNode(Math.random() < 0.5 ? 'forest' : 'barn', 'anya');
+          else depositToPallet('anya');
+        }
+        // Viktor pings alerted zombies or helps hammer
+        if (state.pov !== 'viktor') {
+          const hotZ = state.zombies.find((z) => z.alert > 1.5);
+          if (hotZ && !state.pings.some((p) => p.from === 'viktor' && p.kind === 'zombie')) {
+            state.pings.push({ id: state.nextPingId++, from: 'viktor', kind: 'zombie', x: hotZ.x, y: hotZ.y, ttl: 10, maxTtl: 10 });
+            log('PING', 'Viktor (AI Lookout) auto-pinged "Zombie Sighting"!');
+          } else {
+            const target = state.plans.find((p) => p.state === 'committed' && !p.hammerers.includes('viktor'));
+            if (target && target.hammerers.length > 0 && target.hammerers.length < 3) {
+              target.hammerers.push('viktor');
+              state.players.viktor.tx = target.x + 0.3; state.players.viktor.ty = target.y + 0.45;
+              const st = calcHammerStats(target.hammerers.length);
+              log('AI', `Viktor joined hammering #${target.id} -> ${st.speed.toFixed(1)}x speed, noise=${st.noise}.`);
+            }
+          }
+        }
+        // Misha feeds from pallet into an active committed blueprint
+        if (state.pov !== 'misha') {
+          const target = state.plans.find((p) => p.state === 'committed' && !allMaterialsFed(p));
+          if (target) {
+            const def = BP_TYPES[target.type];
+            for (const k of ITEM_KEYS) {
+              if (target.fed[k] < def.cost[k] && state.pallet[k] > 0) {
+                feedPlan(target.id, k, 'pallet', 1, 'misha');
+                break;
+              }
+            }
+          }
+        }
+        renderAll();
+      }
+
+      // --- UI Rendering ---
+      function renderPOVBar() {
+        const bar = document.getElementById('pov-bar');
+        bar.innerHTML = '';
+        Object.values(state.players).forEach((p) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const active = state.pov === p.id;
+          btn.className = 'text-xs px-2.5 py-1.5 rounded-lg border font-medium transition-colors flex items-center gap-1.5 shrink-0';
+          btn.style.borderColor = active ? (p.squad === 1 ? 'var(--primary)' : 'var(--warning)') : 'var(--border)';
+          btn.style.background = active ? (p.squad === 1 ? 'color-mix(in srgb, var(--primary) 18%, transparent)' : 'color-mix(in srgb, var(--warning) 18%, transparent)') : 'transparent';
+          const dotColor = p.squad === 1 ? 'var(--success)' : 'var(--muted-foreground)';
+          btn.innerHTML = `<span class="inline-block w-2 h-2 rounded-full" style="background:${dotColor}"></span><span>${p.name}</span><span class="text-[var(--muted-foreground)] font-normal hidden sm:inline">${p.role}</span>`;
+          btn.onclick = () => switchPOV(p.id);
+          bar.appendChild(btn);
+        });
+
+        const st = document.getElementById('pov-status');
+        const hidden = hiddenDraftCount();
+        if (isSquadPOV()) {
+          st.innerHTML = `<span class="px-2 py-0.5 rounded-full border border-[var(--border)]" style="color: var(--success)">Squad #1</span><span>Sees Drafts, Votes, Pings &amp; Pallet</span>`;
+        } else {
+          st.innerHTML = `<span class="px-2 py-0.5 rounded-full border" style="border-color: var(--warning); color: var(--warning)">Outsider</span><span>${hidden} squad Draft${hidden === 1 ? '' : 's'} hidden · Locked</span>`;
+        }
+      }
+
+      function renderAudit() {
+        const bd = computeBreakdown(state);
+        const delta = conservationDelta(state);
+        const badge = document.getElementById('audit-badge');
+        if (delta.totalAbs === 0) {
+          badge.textContent = 'CONSERVED Δ=0 ✓';
+          badge.style.background = 'color-mix(in srgb, var(--success) 16%, transparent)';
+          badge.style.borderColor = 'var(--success)';
+          badge.style.color = 'var(--foreground)';
+        } else {
+          badge.textContent = `DRIFT Δ=${delta.totalAbs}!`;
+          badge.style.background = 'color-mix(in srgb, var(--error) 20%, transparent)';
+          badge.style.borderColor = 'var(--error)';
+          badge.style.color = 'var(--foreground)';
+        }
+
+        const wrap = document.getElementById('audit-items');
+        wrap.innerHTML = ITEM_KEYS.map((k) => {
+          const sum = `${bd.bags[k]}+${bd.pallet[k]}+${bd.bp[k]}+${bd.built[k]}`;
+          return `<span class="whitespace-nowrap"><span class="text-[var(--muted-foreground)]">${ITEMS[k].short}:</span> <strong>${bd.total[k]}</strong> <span class="text-[var(--muted-foreground)]">(${sum})</span></span>`;
+        }).join('');
+      }
+
+      function renderPaletteAndMode() {
+        document.querySelectorAll('.mode-btn').forEach((btn) => {
+          const active = btn.dataset.mode === state.mode;
+          btn.style.borderColor = active ? 'var(--primary)' : 'var(--border)';
+          btn.style.background = active ? 'color-mix(in srgb, var(--primary) 16%, transparent)' : 'transparent';
+        });
+
+        const bar = document.getElementById('palette-bar');
+        bar.innerHTML = '';
+        if (state.mode === 'plan') {
+          Object.values(BP_TYPES).forEach((bp) => {
+            const active = state.selectedBpType === bp.id;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'text-xs px-2.5 py-1 rounded-lg border font-medium shrink-0 transition-colors';
+            b.style.borderColor = active ? 'var(--primary)' : 'var(--border)';
+            b.style.background = active ? 'color-mix(in srgb, var(--primary) 16%, transparent)' : 'transparent';
+            b.textContent = bp.label;
+            b.onclick = () => { state.selectedBpType = bp.id; renderPaletteAndMode(); draw(); };
+            bar.appendChild(b);
+          });
+        } else if (state.mode === 'ping') {
+          Object.values(PING_TYPES).forEach((pg) => {
+            const active = state.selectedPingType === pg.id;
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'text-xs px-2.5 py-1 rounded-lg border font-medium shrink-0 transition-colors';
+            const col = pg.id === 'zombie' ? '--error' : (pg.id === 'fort' ? '--warning' : '--primary');
+            b.style.borderColor = active ? `var(${col})` : 'var(--border)';
+            b.style.background = active ? `color-mix(in srgb, var(${col}) 16%, transparent)` : 'transparent';
+            b.textContent = `Ping: ${pg.label}`;
+            b.onclick = () => { state.selectedPingType = pg.id; renderPaletteAndMode(); };
+            bar.appendChild(b);
+          });
+        } else {
+          bar.innerHTML = `<span class="text-xs text-[var(--muted-foreground)]">Click blueprints to inspect, <strong class="text-[var(--foreground)]">Woodpile / Barn</strong> to haul, or <strong class="text-[var(--foreground)]">Pallet</strong> to deposit bag.</span>`;
+        }
+
+        // Overlay notices on canvas
+        const tl = document.getElementById('canvas-overlay-tl');
+        const hidden = hiddenDraftCount();
+        const exempt = isChunkResetExempt();
+        const tags = [];
+        if (exempt) {
+          tags.push(`<span class="text-xs px-2 py-0.5 rounded-md bg-[var(--card)] border font-mono" style="border-color: var(--success)">Chunk Reset-Exempt (Built)</span>`);
+        }
+        if (hidden > 0) {
+          tags.push(`<span class="text-xs px-2 py-0.5 rounded-md bg-[var(--card)] border font-mono" style="border-color: var(--warning)">Outsider: ${hidden} Draft${hidden === 1 ? '' : 's'} hidden</span>`);
+        }
+        tl.innerHTML = tags.join('');
+
+        // Legend swatches
+        document.getElementById('leg-draft').style.borderColor = 'var(--primary)';
+        document.getElementById('leg-comm').style.background = 'var(--warning)';
+        document.getElementById('leg-built').style.background = 'var(--success)';
+
+        // Hint
+        const hint = document.getElementById('canvas-hint');
+        if (state.mode === 'plan') hint.textContent = `Plan Mode (0 cost): click a dashed yard slot to lay down ${BP_TYPES[state.selectedBpType].label}.`;
+        else if (state.mode === 'ping') hint.textContent = `Ping Mode: click anywhere in the yard to send "${PING_TYPES[state.selectedPingType].label}" to Squad #1.`;
+        else hint.textContent = `Drag material chips onto a blueprint OR click a blueprint to feed, vote & co-op hammer.`;
+
+        // Quick drag strip under canvas (active player's bag items)
+        const strip = document.getElementById('quick-drag-strip');
+        strip.innerHTML = '';
+        const actor = activePlayer();
+        ITEM_KEYS.forEach((k) => {
+          const c = actor.bag[k] || 0;
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.draggable = c > 0;
+          chip.className = 'chip-draggable text-xs font-mono px-2 py-0.5 rounded border border-[var(--border)] transition-opacity';
+          chip.style.opacity = c > 0 ? '1' : '0.45';
+          chip.textContent = `${ITEMS[k].short}:${c}`;
+          chip.title = `Drag ${ITEMS[k].name} onto a blueprint on canvas, or click to feed selected blueprint`;
+          chip.addEventListener('dragstart', () => { activeDrag = { source: 'bag', item: k }; });
+          chip.addEventListener('dragend', () => { activeDrag = null; dragHoverPlanId = null; sceneCanvas.classList.remove('drag-over-ring'); });
+          chip.addEventListener('click', () => {
+            if (state.selectedPlanId) feedPlan(state.selectedPlanId, k, 'bag', 1);
+          });
+          strip.appendChild(chip);
+        });
+      }
+
+      function renderTabs() {
+        document.querySelectorAll('.tab-btn').forEach((btn) => {
+          const active = btn.dataset.tab === state.tab;
+          btn.style.borderBottomColor = active ? 'var(--primary)' : 'transparent';
+          btn.style.color = active ? 'var(--foreground)' : 'var(--muted-foreground)';
+        });
+        document.getElementById('panel-plan').classList.toggle('hidden', state.tab !== 'plan');
+        document.getElementById('panel-bags').classList.toggle('hidden', state.tab !== 'bags');
+        document.getElementById('panel-log').classList.toggle('hidden', state.tab !== 'log');
+      }
+
+      function renderPlanPanel() {
+        const panel = document.getElementById('panel-plan');
+        const visiblePlans = state.plans.filter((p) => isPlanVisibleToPOV(p));
+        const activePlans = state.plans.filter((p) => p.state !== 'built' && isPlanVisibleToPOV(p));
+
+        // Aggregate Live Squad Bill of Materials
+        const bomNeed = { wood: 0, nails: 0, scrap: 0, twine: 0 };
+        const bomFed = { wood: 0, nails: 0, scrap: 0, twine: 0 };
+        activePlans.forEach((pl) => {
+          const c = BP_TYPES[pl.type].cost;
+          ITEM_KEYS.forEach((k) => { bomNeed[k] += c[k]; bomFed[k] += pl.fed[k]; });
+        });
+        const bomParts = ITEM_KEYS.filter((k) => bomNeed[k] - bomFed[k] > 0).map((k) => {
+          const rem = bomNeed[k] - bomFed[k];
+          const inPal = isSquadPOV() ? state.pallet[k] : 0;
+          const short = Math.max(0, rem - inPal);
+          return `<div class="flex items-center justify-between text-xs font-mono">
+            <span>${ITEMS[k].name}</span>
+            <span><strong>${rem}</strong> left${isSquadPOV() ? ` · <span class="text-[var(--muted-foreground)]">${inPal} pal</span>` : ''}${isSquadPOV() && short > 0 ? ` · <span style="color:var(--warning)">-${short}</span>` : ''}</span>
+          </div>`;
+        });
+
+        const sel = state.plans.find((p) => p.id === state.selectedPlanId && isPlanVisibleToPOV(p));
+
+        let selHtml = '';
+        if (sel) {
+          const def = BP_TYPES[sel.type];
+          const canEdit = canEditPlan(activePlayer(), sel);
+          const pct = Math.min(100, Math.round((sel.hammer / def.hammerNeed) * 100));
+          const stCol = sel.state === 'built' ? '--success' : (sel.state === 'committed' ? '--warning' : '--primary');
+          const hStats = calcHammerStats(sel.hammerers.length);
+          const matRows = ITEM_KEYS.filter((k) => def.cost[k] > 0).map((k) => {
+            const need = def.cost[k], fed = sel.fed[k];
+            const done = fed >= need;
+            return `<div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-mono">${ITEMS[k].name}: <strong style="color:${done ? 'var(--success)' : 'var(--foreground)'}">${fed}/${need}</strong></span>
+              ${sel.state !== 'built' ? `<div class="flex items-center gap-1">
+                <button data-feed="${k}" data-src="bag" class="feed-btn text-xs px-1.5 py-0.5 rounded border border-[var(--border)] ${(!canEdit || done) ? 'opacity-45' : ''}">+Bag</button>
+                <button data-feed="${k}" data-src="pallet" class="feed-btn text-xs px-1.5 py-0.5 rounded border border-[var(--border)] ${(!canEdit || done) ? 'opacity-45' : ''}">+Pal</button>
+              </div>` : ''}
+            </div>`;
+          }).join('');
+
+          const okVotes = Object.values(sel.votes).filter((v) => v === 1).length;
+          const flagVotes = Object.values(sel.votes).filter((v) => v === 2).length;
+
+          selHtml = `
+            <div class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2.5 space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-sm font-semibold">${def.label} <span class="text-xs font-mono text-[var(--muted-foreground)]">#${sel.id}</span></div>
+                  <div class="text-xs text-[var(--muted-foreground)]">${def.desc}</div>
+                </div>
+                <span class="text-xs font-mono px-2 py-0.5 rounded-full border shrink-0 uppercase" style="border-color: var(${stCol}); color: var(--foreground)">${sel.state}</span>
+              </div>
+
+              ${sel.state === 'draft' ? `<div class="flex flex-wrap items-center justify-between gap-1.5 text-xs text-[var(--muted-foreground)]">
+                <span class="font-mono">Idle TTL: ${Math.ceil(sel.ttl / 60)}m ${Math.floor(sel.ttl % 60)}s</span>
+                <button id="btn-vis-toggle" type="button" class="text-xs px-2 py-0.5 rounded border border-[var(--border)] text-[var(--foreground)]">${sel.forceWorldVisible ? 'World-Visible (Preview)' : 'Squad-Only Draft'}</button>
+              </div>` : ''}
+
+              <div class="space-y-1.5 pt-1 border-t border-[var(--card-border)]">${matRows}</div>
+
+              ${sel.state !== 'draft' ? `<div class="space-y-1 pt-1 border-t border-[var(--card-border)]">
+                <div class="flex items-center justify-between text-xs font-mono">
+                  <span>Assembly</span>
+                  <span>${pct}%${sel.hammerers.length > 0 ? ` · ${hStats.speed.toFixed(1)}x / noise ${hStats.noise}` : ''}</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-[var(--card)] border border-[var(--card-border)] overflow-hidden">
+                  <div class="h-full transition-all" style="width:${pct}%; background: var(${stCol})"></div>
+                </div>
+              </div>` : ''}
+
+              ${sel.state === 'committed' ? `<div class="space-y-1.5">
+                <div class="text-xs text-[var(--muted-foreground)]">Parallel Co-op Hammer (diminishing returns, louder <span class="font-mono">foes.noise</span>):</div>
+                <div class="grid grid-cols-3 gap-1">
+                  ${['misha', 'anya', 'viktor'].map((id) => {
+                    const on = sel.hammerers.includes(id);
+                    return `<button data-hammer="${id}" class="hammer-btn text-xs py-1 rounded border font-medium" style="border-color:${on ? 'var(--warning)' : 'var(--border)'}; background:${on ? 'color-mix(in srgb, var(--warning) 18%, transparent)' : 'transparent'}">${state.players[id].name}${on ? ' ✓' : ''}</button>`;
+                  }).join('')}
+                </div>
+              </div>` : ''}
+
+              <div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--card-border)]">
+                <button id="btn-vote-ok" type="button" class="text-xs px-2 py-1 rounded border border-[var(--border)]">Approve (${okVotes})</button>
+                <button id="btn-vote-flag" type="button" class="text-xs px-2 py-1 rounded border border-[var(--border)]">Flag (${flagVotes})</button>
+                ${sel.state === 'draft' ? `<button id="btn-rotate" type="button" class="text-xs px-2 py-1 rounded border border-[var(--border)]">Rotate</button>` : ''}
+                ${sel.state !== 'built' ? `<button id="btn-cancel-bp" type="button" class="text-xs px-2 py-1 rounded border ml-auto" style="border-color: var(--error); color: var(--foreground)">Cancel &amp; Refund</button>` : `<span class="text-xs ml-auto font-mono" style="color: var(--success)">Protected</span>`}
+              </div>
+            </div>
+          `;
+        } else {
+          selHtml = `<div class="rounded-lg border border-dashed border-[var(--border)] p-3 text-xs text-[var(--muted-foreground)]">Select a blueprint on the canvas or list below.</div>`;
+        }
+
+        const listHtml = visiblePlans.map((pl) => {
+          const active = pl.id === state.selectedPlanId;
+          const def = BP_TYPES[pl.type];
+          return `<button data-pick-plan="${pl.id}" class="pick-plan-btn w-full flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg border text-left transition-colors" style="border-color:${active ? 'var(--primary)' : 'var(--card-border)'}; background:${active ? 'color-mix(in srgb, var(--primary) 12%, transparent)' : 'transparent'}">
+            <span class="truncate font-medium">${def.label} <span class="text-[var(--muted-foreground)] font-mono">#${pl.id}</span></span>
+            <span class="font-mono uppercase text-[var(--muted-foreground)] shrink-0">${pl.state}</span>
+          </button>`;
+        }).join('');
+
+        panel.innerHTML = `
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">${isSquadPOV() ? 'Live Squad Bill of Materials' : 'Visible World Blueprints'}</span>
+              <span class="font-mono text-[var(--muted-foreground)]">${activePlans.length} open</span>
+            </div>
+            <div class="rounded-lg border border-[var(--card-border)] bg-[var(--content)] p-2 space-y-1">
+              ${bomParts.length > 0 ? bomParts.join('') : `<div class="text-xs text-[var(--muted-foreground)]">All visible blueprints are fully supplied!</div>`}
+            </div>
+          </div>
+          ${selHtml}
+          <div class="space-y-1">
+            <div class="text-xs font-medium text-[var(--muted-foreground)]">Site Blueprints (${visiblePlans.length} visible)</div>
+            <div class="space-y-1 max-h-[160px] overflow-y-auto pr-0.5">${listHtml}</div>
+          </div>
+        `;
+
+        // Bind dynamic buttons
+        panel.querySelectorAll('.feed-btn').forEach((b) => {
+          b.onclick = () => { if (sel) feedPlan(sel.id, b.dataset.feed, b.dataset.src, 1); };
+        });
+        panel.querySelectorAll('.hammer-btn').forEach((b) => {
+          b.onclick = () => { if (sel) toggleHammer(sel.id, b.dataset.hammer); };
+        });
+        panel.querySelectorAll('.pick-plan-btn').forEach((b) => {
+          b.onclick = () => { state.selectedPlanId = Number(b.dataset.pickPlan); renderPlanPanel(); draw(); };
+        });
+        const okBtn = document.getElementById('btn-vote-ok'); if (okBtn) okBtn.onclick = () => votePlan(sel.id, 1);
+        const flBtn = document.getElementById('btn-vote-flag'); if (flBtn) flBtn.onclick = () => votePlan(sel.id, 2);
+        const rotBtn = document.getElementById('btn-rotate'); if (rotBtn) rotBtn.onclick = () => rotatePlan(sel.id);
+        const canBtn = document.getElementById('btn-cancel-bp'); if (canBtn) canBtn.onclick = () => cancelPlan(sel.id);
+        const visBtn = document.getElementById('btn-vis-toggle'); if (visBtn) visBtn.onclick = () => toggleForceVisible(sel.id);
+      }
+
+      function renderBagsPanel() {
+        const panel = document.getElementById('panel-bags');
+        const actor = activePlayer();
+        const isSquad = actor.squad === 1;
+
+        const bagRows = ITEM_KEYS.map((k) => {
+          const c = actor.bag[k] || 0;
+          return `<div draggable="${c > 0}" data-drag-src="bag" data-drag-item="${k}" class="chip-draggable flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)]">
+            <span class="font-medium">${ITEMS[k].name} <span class="font-mono text-[var(--muted-foreground)]">(id ${ITEMS[k].id})</span></span>
+            <span class="font-mono font-semibold">${c}</span>
+          </div>`;
+        }).join('');
+
+        const palRows = ITEM_KEYS.map((k) => {
+          const c = state.pallet[k] || 0;
+          return `<div draggable="${isSquad && c > 0}" data-drag-src="pallet" data-drag-item="${k}" class="chip-draggable flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] ${!isSquad ? 'opacity-50' : ''}">
+            <span class="font-medium">${ITEMS[k].name}</span>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono font-semibold">${isSquad ? c : 'Locked'}</span>
+              ${isSquad ? `<button data-withdraw="${k}" class="withdraw-btn text-xs px-1.5 py-0.5 rounded border border-[var(--border)]">Take 1</button>` : ''}
+            </div>
+          </div>`;
+        }).join('');
+
+        panel.innerHTML = `
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">${actor.name}'s Bag</span>
+              <span class="text-[var(--muted-foreground)]">Drag chip onto canvas blueprint</span>
+            </div>
+            <div class="grid grid-cols-1 gap-1">${bagRows}</div>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              <button id="btn-haul-forest" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)]">Haul Woodpile</button>
+              <button id="btn-haul-barn" type="button" class="text-xs px-2.5 py-1 rounded border border-[var(--border)]">Salvage Barn</button>
+              <button id="btn-dump-pallet" type="button" class="text-xs px-2.5 py-1 rounded border font-medium" style="border-color: var(--success)">Dump to Pallet</button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5 pt-2 border-t border-[var(--card-border)]">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold">Shared Staging Pallet</span>
+              <span class="font-mono" style="color: ${isSquad ? 'var(--success)' : 'var(--warning)'}">${isSquad ? 'Squad #1 Open' : 'Locked to Outsider'}</span>
+            </div>
+            <div class="grid grid-cols-1 gap-1">${palRows}</div>
+            <p class="text-xs text-[var(--muted-foreground)]">Exempt from <span class="font-mono">THINGS_AFTER</span> (30 min ground decay). Cancel refunds return 100% here.</p>
+          </div>
+        `;
+
+        panel.querySelectorAll('[data-drag-item]').forEach((el) => {
+          el.addEventListener('dragstart', () => {
+            activeDrag = { source: el.dataset.dragSrc, item: el.dataset.dragItem };
+          });
+          el.addEventListener('dragend', () => {
+            activeDrag = null; dragHoverPlanId = null; sceneCanvas.classList.remove('drag-over-ring');
+          });
+        });
+        panel.querySelectorAll('.withdraw-btn').forEach((b) => {
+          b.onclick = () => withdrawFromPallet(b.dataset.withdraw, 1);
+        });
+        document.getElementById('btn-haul-forest').onclick = () => gatherFromNode('forest');
+        document.getElementById('btn-haul-barn').onclick = () => gatherFromNode('barn');
+        document.getElementById('btn-dump-pallet').onclick = () => depositToPallet();
+      }
+
+      function renderLog() {
+        const panel = document.getElementById('panel-log');
+        const rows = state.logs.slice(0, 32).map((l) => {
+          const col = l.tag === 'DENIED' ? '--error' : (l.tag === 'RACE' || l.tag === 'NOISE' ? '--warning' : (l.tag === 'OK' || l.tag === 'BUILT' ? '--success' : '--primary'));
+          return `<div class="text-xs border-b border-[var(--card-border)] pb-1.5 leading-snug">
+            <span class="font-mono font-semibold mr-1.5" style="color: var(${col})">[${l.tag}]</span>
+            <span class="text-[var(--muted-foreground)] font-mono mr-1">t${l.tick}</span>
+            <span>${l.msg}</span>
+          </div>`;
+        }).join('');
+        panel.innerHTML = `<div class="text-xs text-[var(--muted-foreground)] mb-1">Deterministic server tick log &amp; <span class="font-mono">.rt</span> audit trail:</div>
+          <div class="space-y-1.5 max-h-[390px] overflow-y-auto pr-1">${rows}</div>`;
+      }
+
+      function renderMissingSystems() {
+        const grid = document.getElementById('missing-grid');
+        grid.innerHTML = '';
+        MISSING_SYSTEMS.forEach((ms) => {
+          const active = state.selectedMissingId === ms.id;
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'text-left rounded-lg border p-2.5 space-y-1 transition-colors min-w-0';
+          card.style.borderColor = active ? 'var(--primary)' : 'var(--border)';
+          card.style.background = active ? 'color-mix(in srgb, var(--primary) 12%, transparent)' : 'var(--content)';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-mono text-[var(--muted-foreground)]">#${ms.id}</span>
+              <span class="text-xs font-mono px-1.5 py-0.5 rounded border" style="border-color: color-mix(in srgb, var(--error) 50%, transparent); color: var(--foreground)">${ms.status}</span>
+            </div>
+            <div class="text-xs font-semibold leading-snug truncate">${ms.short}</div>
+          `;
+          card.onclick = () => { state.selectedMissingId = ms.id; renderMissingSystems(); };
+          grid.appendChild(card);
+        });
+
+        const cur = MISSING_SYSTEMS.find((m) => m.id === state.selectedMissingId) || MISSING_SYSTEMS[0];
+        const det = document.getElementById('missing-detail');
+        det.innerHTML = `
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold">#${cur.id} · ${cur.title}</h3>
+            <button id="btn-ms-demo" type="button" class="text-xs px-2.5 py-1 rounded-lg border font-medium" style="border-color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent)">${cur.demoLabel}</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+            <div class="space-y-1">
+              <div class="font-semibold text-[var(--muted-foreground)]">Today in Fangworld (Protocol 6)</div>
+              <div>${cur.today}</div>
+            </div>
+            <div class="space-y-1">
+              <div class="font-semibold text-[var(--muted-foreground)]">Why Co-op Building Needs It</div>
+              <div>${cur.why}</div>
+            </div>
+            <div class="space-y-1">
+              <div class="font-semibold text-[var(--muted-foreground)]">Minimal v1 Design</div>
+              <div>${cur.v1}</div>
+            </div>
+            <div class="space-y-1">
+              <div class="font-semibold text-[var(--muted-foreground)]">Plain <span class="font-mono">.rt</span> Server Impact</div>
+              <div class="font-mono">${cur.rt}</div>
+            </div>
+          </div>
+        `;
+        document.getElementById('btn-ms-demo').onclick = cur.demoAction;
+      }
+
+      function renderHeaderToggles() {
+        const ai = document.getElementById('btn-ai');
+        ai.textContent = `AI Helpers: ${state.aiHelpers ? 'ON' : 'OFF'}`;
+        ai.style.borderColor = state.aiHelpers ? 'var(--success)' : 'var(--border)';
+        ai.style.background = state.aiHelpers ? 'color-mix(in srgb, var(--success) 16%, transparent)' : 'transparent';
+
+        const dusk = document.getElementById('btn-dusk');
+        dusk.textContent = `Lighting: ${state.dusk ? 'Dusk' : 'Day'}`;
+        dusk.style.borderColor = state.dusk ? 'var(--warning)' : 'var(--border)';
+
+        const snd = document.getElementById('btn-audio');
+        snd.textContent = `Sound: ${state.sound ? 'ON' : 'OFF'}`;
+        snd.style.borderColor = state.sound ? 'var(--primary)' : 'var(--border)';
+      }
+
+      function renderAll() {
+        renderHeaderToggles();
+        renderPOVBar();
+        renderAudit();
+        renderPaletteAndMode();
+        renderTabs();
+        renderPlanPanel();
+        renderBagsPanel();
+        renderLog();
+        renderMissingSystems();
+      }
+
+      // --- Wire static controls ---
+      document.getElementById('btn-ai').onclick = () => {
+        state.aiHelpers = !state.aiHelpers;
+        log('AI', `Auto-Squad AI Helpers ${state.aiHelpers ? 'ENABLED (Anya hauls, Viktor scouts, Misha feeds)' : 'DISABLED'}.`);
+        renderAll();
+      };
+      document.getElementById('btn-dusk').onclick = () => {
+        state.dusk = !state.dusk;
+        renderHeaderToggles();
+        draw();
+      };
+      document.getElementById('btn-audio').onclick = () => {
+        state.sound = !state.sound;
+        if (state.sound) playTone('ping');
+        renderHeaderToggles();
+      };
+      document.getElementById('btn-reset').onclick = () => {
+        state = makeInitialState();
+        renderAll();
+        draw();
+        showToast('Scenario reset to baseline (Δ=0)', 'info');
+      };
+      document.getElementById('btn-race').onclick = runLastNailRace;
+      document.getElementById('btn-zombie').onclick = spawnZombie;
+      document.getElementById('btn-clear-pings').onclick = () => {
+        state.pings = [];
+        renderAll();
+        draw();
+      };
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.onclick = () => setMode(btn.dataset.mode);
+      });
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.onclick = () => setTab(btn.dataset.tab);
+      });
+
+      // Theme sync + resize observer
+      window.addEventListener('themechange', () => draw());
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(() => draw()).observe(document.getElementById('canvas-wrap'));
+      } else {
+        window.addEventListener('resize', () => draw());
+      }
+
+      // Boot
+      state = makeInitialState();
+      renderAll();
+      draw();
+
+      function loop(ts) {
+        if (!lastFrameTs) lastFrameTs = ts;
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastFrameTs) / 1000));
+        lastFrameTs = ts;
+        stepSim(dt);
+        draw();
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
