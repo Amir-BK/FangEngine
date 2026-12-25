@@ -540,6 +540,17 @@ impl Shelves {
         }
     }
 
+    // Those things of a house that lie on or in the pieces with these keys (piece_key).
+    pub fn things_on(&self, hx: i64, hy: i64, keys: &Vec<u32>) -> Vec<Thing> {
+        let mut out = Vec::new();
+        for h in self.houses.iter().filter(|h| h.hx == hx && h.hy == hy) {
+            for t in h.things.iter().filter(|t| keys.contains(&t.piece)) {
+                out.push(*t);
+            }
+        }
+        out
+    }
+
     // The thing of a house by its id, as it lies.
     pub fn thing(&self, hx: i64, hy: i64, id: u64) -> Option<Thing> {
         let h = self.houses.iter().find(|h| h.hx == hx && h.hy == hy)?;

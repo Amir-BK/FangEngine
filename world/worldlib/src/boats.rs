@@ -1667,13 +1667,7 @@ impl Boats {
         let pz = level_at(world, d.kind, px, py, d.state.angle) + cam_up(d.kind);
         let mut t = 1.0f64;
         if world.collide {
-            for i in 1..13 {
-                let f = (i as f64) / 12.0;
-                if world.inside_building(px + self.off[0] * f, py + self.off[1] * f, pz + self.off[2] * f, &mut self.scratch) {
-                    t = (((i - 1) as f64) / 12.0).max(0.25);
-                    break;
-                }
-            }
+            t = world.clear_way([px, py, pz], self.off, crate::collide::CHASE_ROOM, true, &mut self.scratch).max(crate::collide::CHASE_MIN);
         }
         let x = px + self.off[0] * t;
         let y = py + self.off[1] * t;
@@ -1873,7 +1867,23 @@ impl Boats {
     }
 
     pub fn group_far(&self, i: usize) -> Option<&Batch> {
+        if self.standing[i].far.positions.len() == 0 {
+            return None;
+        }
         Some(&self.standing[i].far)
+    }
+
+    // Whether standing boat i is still present (not taken) with the given batch stamp.
+    pub fn group_is_same(&self, i: usize, stamp: u32) -> bool {
+        i < self.standing.len() && !self.standing[i].taken && self.standing[i].stamp == stamp
+    }
+
+    // Drops the CPU triangle batches of standing boat i after uploading them to the GPU (matching Scene::upload for chunks).
+    pub fn drop_group_batches(&mut self, i: usize) {
+        if i < self.standing.len() {
+            self.standing[i].batch = Batch::new();
+            self.standing[i].far = Batch::new();
+        }
     }
 
     // Draws every boat in view with the software renderer; (ox, oy) is the renderer's origin, the corner of chunk (ccx, ccy).

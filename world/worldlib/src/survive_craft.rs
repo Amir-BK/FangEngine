@@ -788,6 +788,14 @@ impl Survival {
         self.craft.props.retain(|p| p.kind != PROP_SPIKES || p.hp > 0.0);
     }
 
+    // Whether E held would assemble the blueprint before the player.
+    pub fn craft_ready(&self) -> bool {
+        match self.craft.target.and_then(|id| self.craft.bp(id)) {
+            Some(bp) => craft::all_filled(&bp.filled, &craft::def(bp.recipe)),
+            None => false,
+        }
+    }
+
     // Handles E press when looking at a blueprint or interactive crafted prop. Returns true if consumed.
     pub fn craft_use_world(&mut self) -> bool {
         if self.bag_open {

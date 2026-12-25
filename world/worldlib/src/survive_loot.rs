@@ -17,7 +17,7 @@ use survival::item;
 use survival::loot::{self, Rolled};
 use survival::weapon;
 use worldgen::furnish::front_of;
-use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
+use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
 use crate::doorways::Seeker;
@@ -35,6 +35,7 @@ use crate::survive_foes::Body;
 use crate::town::HouseSpec;
 use crate::world::World;
 
+const START_ROUND: f64 = 400.0; // of the things that lie about a new life's start
 pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
 pub struct Ground {
@@ -88,6 +89,10 @@ pub struct Loot {
     from_y: f64,
     noises: u32,
     closed: bool, // the window was closed in this step: E does not open it again
+    bodies_scratch: Vec<BodyRef>,
+    lying_scratch: Vec<Body>,
+    things_scratch: Vec<(Target, f64)>,
+    dead_scratch: Vec<Target>,
 }
 
 impl Loot {
@@ -147,7 +152,7 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
     }
 
     // A thing comes to lie on the ground, with what is in it. Answers its id.
@@ -778,18 +783,16 @@ pub fn lay_house(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<Piece
 
 impl Survival {
     // The dead that can be searched: the zombies lying about, and what a check has put into loot.bodies.
-    fn bodies(&self) -> Vec<BodyRef> {
-        let mut out: Vec<BodyRef> = Vec::new();
+    fn fill_bodies(&mut self) {
+        self.loot.bodies_scratch.clear();
         for i in 0..self.loot.bodies.len() {
-            out.push(self.loot.bodies[i]);
+            self.loot.bodies_scratch.push(self.loot.bodies[i]);
         }
-        let mut lying: Vec<Body> = Vec::new();
-        self.foes.bodies(&mut lying);
-        for i in 0..lying.len() {
-            let b = lying[i];
-            out.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
+        self.foes.bodies(&mut self.loot.lying_scratch);
+        for i in 0..self.loot.lying_scratch.len() {
+            let b = self.loot.lying_scratch[i];
+            self.loot.bodies_scratch.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
         }
-        out
     }
 
     // The loot seed of a house: the world's and the lot's.
@@ -811,6 +814,10 @@ impl Survival {
             let z = world.footing(x, y);
             world.collide_circle(&mut x, &mut y, 8.0, z, &mut self.scratch);
             let z = world.stand(x, y, self.player.z);
+            // (beside a base the last life's may still lie there)
+            if self.loot.ground.iter().any(|g| g.stack.item == what[i] && (g.x - x).abs().max((g.y - y).abs()) < START_ROUND) {
+                continue;
+            }
             let _ = self.loot.lay(x, y, z, Stack { item: what[i], count: item::def(what[i]).pickup }, Vec::new());
         }
     }
@@ -852,30 +859,32 @@ impl Survival {
     // The thing or body E would act on, and its score.
     fn find_target(&mut self, world: &World, aim: &Aim) -> (Option<Target>, f64) {
         let who = self.seeker(None);
-        let mut things: Vec<(Target, f64)> = Vec::new();
+        self.loot.things_scratch.clear();
         for i in 0..self.loot.ground.len() {
             let g = &self.loot.ground[i];
             if (g.x - who.x).abs() > loot::GROUND_REACH || (g.y - who.y).abs() > loot::GROUND_REACH {
                 continue;
             }
             let key = Key { what: ON_GROUND, hx: 0, hy: 0, n: i as u64 };
-            things.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
+            self.loot.things_scratch.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
         }
-        self.loot.shelves.near_things(&who, &mut things);
+        self.loot.shelves.near_things(&who, &mut self.loot.things_scratch);
         for c in [self.drops.lying, self.drops.answer].into_iter().flatten() {
             let key = Key { what: IN_CRATE, hx: 0, hy: 0, n: c.n as u64 };
             if c.high <= 0.0 && !self.emptied(key) {
-                things.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
+                self.loot.things_scratch.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
             }
         }
-        let mut dead: Vec<Target> = Vec::new();
-        for b in self.bodies().iter() {
+        self.fill_bodies();
+        self.loot.dead_scratch.clear();
+        for i in 0..self.loot.bodies_scratch.len() {
+            let b = self.loot.bodies_scratch[i];
             let key = Key { what: ON_BODY, hx: 0, hy: 0, n: b.id as u64 };
-            if !self.emptied(key) {
-                dead.push(Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, rx: b.x, ry: b.y });
+            if self.loot.stored_at(key).map_or(true, |idx| !self.loot.stored[idx].items.is_empty()) {
+                self.loot.dead_scratch.push(Target { key: key, thing: b.kind, index: 0, x: b.x, y: b.y, z: b.z, rx: b.x, ry: b.y });
             }
         }
-        self.loot.shelves.find_target(world, &who, aim, &things, &dead, &mut self.scratch)
+        self.loot.shelves.find_target(world, &who, aim, &self.loot.things_scratch, &self.loot.dead_scratch, &mut self.scratch)
     }
 
     // Has supply crate `n` been opened?
@@ -1081,6 +1090,23 @@ impl Survival {
         }
         if self.bag.hand().map(|e| e.item) != before {
             self.hand_from = None;
+        }
+    }
+
+    // What lay on or in piece `n` of the house at `spec`, and on what stands on it, falls to the floor (at height `floor`) where the piece
+    // was: it is broken.
+    pub fn spill(&mut self, spec: &HouseSpec, pieces: &Vec<Piece>, n: usize, floor: f64) {
+        let (hx, hy) = house_key(spec);
+        let mut keys: Vec<u32> = Vec::new();
+        keys.push(piece_key(n, &pieces[n]));
+        for k in 0..pieces.len() {
+            if pieces[k].state != REMOVED && stands_on(&pieces[k], &pieces[n]) {
+                keys.push(piece_key(k, &pieces[k]));
+            }
+        }
+        for t in self.loot.shelves.things_on(hx, hy, &keys) {
+            self.loot.shelves.took(hx, hy, t.id, t.stack.count);
+            let _ = self.loot.lay(t.x, t.y, floor, t.stack, Vec::new());
         }
     }
 

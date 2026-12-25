@@ -23,7 +23,8 @@ use crate::housewalk::STEP_UP;
 use crate::body;
 use crate::ladders::Hold;
 use crate::motion::Motion;
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::housewalk::Way;
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
 use crate::rigdata;
@@ -105,6 +106,75 @@ pub fn wrap_angle(a: f32) -> f32 {
     a - k * TWO_PI
 }
 
+fn same_vec3(a: Vec3, b: Vec3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+fn same_rig_key(a: &crate::rig::Key, b: &crate::rig::Key) -> bool {
+    a.t == b.t
+        && same_vec3(a.at, b.at)
+        && same_vec3(a.dir, b.dir)
+        && same_vec3(a.edge, b.edge)
+        && a.hips == b.hips
+        && a.chest == b.chest
+        && a.lean == b.lean
+        && a.side == b.side
+        && a.sink == b.sink
+        && a.right == b.right
+        && a.ahead == b.ahead
+        && a.step == b.step
+}
+
+fn same_reach(a: &Option<Reach>, b: &Option<Reach>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => same_vec3(x.grip, y.grip) && same_vec3(x.hand, y.hand) && same_vec3(x.pole, y.pole) && same_vec3(x.palm, y.palm),
+        _ => false,
+    }
+}
+
+fn same_overlay(a: &Overlay, b: &Overlay) -> bool {
+    if a.on != b.on || a.twist != b.twist || a.lean != b.lean || a.weight != b.weight || a.rw != b.rw || a.lw != b.lw || a.kw != b.kw || a.two != b.two || a.chest != b.chest || a.head != b.head {
+        return false;
+    }
+    let keys = match (&a.key, &b.key) {
+        (None, None) => true,
+        (Some(x), Some(y)) => same_rig_key(x, y),
+        _ => false,
+    };
+    keys && same_reach(&a.right, &b.right) && same_reach(&a.left, &b.left)
+}
+
+// Last computed skeleton pose (mats, held, model rotation and scale) so a second pose() call in the same frame reuses it.
+struct PoseCache {
+    valid: bool,
+    q: Quat,
+    scale: f32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    crouch: f32,
+    legs: f32,
+    speed: f32,
+    aside: f32,
+    limp: bool,
+    afloat: f32,
+    hang: f32,
+    lively: bool,
+    motion_survival: bool,
+    motion_lean: f32,
+    motion_roll: f32,
+    motion_dead: bool,
+    arms: Overlay,
+}
+
+impl PoseCache {
+    fn empty() -> PoseCache {
+        PoseCache { valid: false, q: Quat::IDENTITY, scale: 1.0, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, crouch: 0.0, legs: 0.0, speed: 0.0, aside: 0.0, limp: false, afloat: 0.0, hang: 0.0, lively: false, motion_survival: false, motion_lean: 0.0, motion_roll: 0.0, motion_dead: false, arms: Overlay::none() }
+    }
+}
+
 pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
@@ -151,6 +221,7 @@ pub struct Character {
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
     pub(crate) hang: f32, // 0 as on foot .. 1 as drawn on a ladder
     pub(crate) rungs: Option<Hold>, // the one he is drawn on
+    pose_cache: PoseCache,
 }
 
 impl Character {
@@ -172,12 +243,17 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+    }
+
+    pub fn invalidate_pose(&mut self) {
+        self.pose_cache.valid = false;
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
+        self.pose_cache.valid = false;
     }
 
     // Chooses the player's outfit (clothing, backpack, hat, hair, skin): the figure wears it.
@@ -199,6 +275,7 @@ impl Character {
             let (m, _h) = body::build_with_outfit(&self.skel, &self.outfit);
             self.mesh = m;
         }
+        self.pose_cache.valid = false;
     }
 
     pub fn dressed(&self) -> Option<&SoftMesh> {
@@ -236,6 +313,7 @@ impl Character {
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
+        self.pose_cache.valid = false;
     }
 
     pub fn seated(&self) -> bool {
@@ -271,6 +349,7 @@ impl Character {
         self.let_go();
         self.hang = 0.0;
         self.seated = Some(s);
+        self.pose_cache.valid = false;
     }
 
     // The pose in a boat, and the matrix that puts it there: the hips on the seat, the feet on the floor, the back leaning and the
@@ -315,6 +394,7 @@ impl Character {
 
     // Turns on the spot towards `yaw`, as fast as when walking.
     pub fn turn_to(&mut self, yaw: f32, dt: f32) {
+        self.pose_cache.valid = false;
         let max_turn = TURN_RATE * dt;
         self.yaw = wrap_angle(self.yaw + clampf(wrap_angle(yaw - self.yaw) * (14.0 * dt).min(1.0), -max_turn, max_turn));
     }
@@ -324,6 +404,7 @@ impl Character {
     // heading, slowing while it is not facing the way it wants to go, so a turn is an arc and an about-face is a stop and a turn.
     // With `face` (a heading) it turns towards that instead and goes along `dir` without turning into it: sideways or backwards.
     pub fn step(&mut self, dt: f32, dir: Option<(f32, f32)>, face: Option<f32>, walk: bool, sprint: bool) {
+        self.pose_cache.valid = false;
         if self.swimming {
             self.swim(dt, dir, sprint);
             return;
@@ -500,6 +581,7 @@ impl Character {
 
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
+        self.pose_cache.valid = false;
         let (g, lift) = world.base(self.x, self.y);
         let step = (g + lift) - g; // (as it always was, to the last bit: old tapes)
         self.road += (step - self.road) * 0.3;
@@ -556,6 +638,7 @@ impl Character {
 
     // Once a frame after ground(): where the figure is drawn. In the water it lies in the surface and rides the swell of time `t`.
     pub fn float(&mut self, world: &World, t: f64, dt: f32) {
+        self.pose_cache.valid = false;
         self.hang_on(world, dt);
         if !world.sea {
             self.drawn = 0.0;
@@ -601,12 +684,16 @@ impl Character {
     }
 
     pub fn set_sneaking(&mut self, on: bool) {
+        if self.sneaking != on {
+            self.pose_cache.valid = false;
+        }
         self.sneaking = on;
     }
 
     // Picks the clip for the current speed (with hysteresis), cross-fades to it when it changes, and advances the animation.
     pub fn animate(&mut self, dt: f32) {
         self.lie_advance(dt);
+        self.pose_cache.valid = false;
         let want_crouch = if self.sneaking && !self.swimming { 1.0 } else { 0.0 };
         self.crouch += (want_crouch - self.crouch) * (7.5 * dt).min(1.0);
         if self.crouch < 0.001 && !self.sneaking {
@@ -832,9 +919,35 @@ impl Character {
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
         if let Some(s) = self.seated {
+            self.pose_cache.valid = false;
             return self.pose_seated(s, ox, oy);
         }
         let lively = self.lively();
+        let can_cache = self.hang <= 0.0 && self.prone <= 0.0; // (a lying figure moves by itself: the breath, the gun, the slope)
+        if can_cache
+            && self.pose_cache.valid
+            && !self.mats.is_empty()
+            && self.pose_cache.x == self.x
+            && self.pose_cache.y == self.y
+            && self.pose_cache.z == self.z
+            && self.pose_cache.yaw == self.yaw
+            && self.pose_cache.crouch == self.crouch
+            && self.pose_cache.legs == self.legs
+            && self.pose_cache.speed == self.speed
+            && self.pose_cache.aside == self.aside
+            && self.pose_cache.limp == self.limp
+            && self.pose_cache.afloat == self.afloat
+            && self.pose_cache.hang == self.hang
+            && self.pose_cache.lively == lively
+            && self.pose_cache.motion_survival == self.motion.survival
+            && self.pose_cache.motion_lean == self.motion.lean
+            && self.pose_cache.motion_roll == self.motion.roll
+            && self.pose_cache.motion_dead == self.motion.dead
+            && same_overlay(&self.pose_cache.arms, &self.arms)
+        {
+            let pos = Vec3::new(((self.x - ox) * 0.01) as f32, (self.drawn_z() * 0.01) as f32, ((self.y - oy) * 0.01) as f32);
+            return Mat4::trs(pos, self.pose_cache.q, self.pose_cache.scale);
+        }
         if self.prone > 0.0 {
             let (from, held) = if lively { self.motion_pose() } else { (self.sidestep(&self.anim.pose), None) };
             let (p, held) = self.lie_blend(&from, held);
@@ -882,6 +995,32 @@ impl Character {
             let (tip, roll, up) = self.lie_tip();
             pos.y += up;
             q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), self.yaw + PI).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), tip)).mul(Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), roll));
+        }
+        if can_cache {
+            self.pose_cache = PoseCache {
+                valid: true,
+                q: q,
+                scale: scale,
+                x: self.x,
+                y: self.y,
+                z: self.z,
+                yaw: self.yaw,
+                crouch: self.crouch,
+                legs: self.legs,
+                speed: self.speed,
+                aside: self.aside,
+                limp: self.limp,
+                afloat: self.afloat,
+                hang: self.hang,
+                lively: lively,
+                motion_survival: self.motion.survival,
+                motion_lean: self.motion.lean,
+                motion_roll: self.motion.roll,
+                motion_dead: self.motion.dead,
+                arms: self.arms,
+            };
+        } else {
+            self.pose_cache.valid = false;
         }
         Mat4::trs(pos, q, scale)
     }
@@ -958,10 +1097,12 @@ const AIM_UP: f32 = 15.0; // the same angle over the length as BOOM_UP, so that 
 const AIM_PIVOT: f32 = 46.0;
 pub const LEVEL_TILT: f32 = -0.13; // the tilt survival starts with: nearly level, the cross-hair on a zombie down the street
 const BOOM_MIN_T: f32 = 0.15;
+const SCREEN_MIN_T: f32 = 0.05;
 const CLEARANCE: f64 = 10.0; // game units kept between the camera and the ground
 const OVER_CAR: f64 = 45.0; // game units the camera goes up to look over a car
 const OVER_FROM: f32 = 0.6; // when the car leaves less than this of the boom
 const CAR_GAP: f64 = 10.0; // and between it and a parked car (a police car's lights stand above the box it collides as)
+const THING_GAP: f64 = 8.0; // and a post, a trunk, a fence, a shed or a rock
 // Indoors in an open house (world.houses): a shorter boom, more to the right and lower, over the shoulder, blended in as the figure
 // goes in. The camera then stands about 58 above the floor, under the lowest ceiling (71).
 const IN_BACK: f32 = 96.0;
@@ -971,7 +1112,7 @@ const IN_PIVOT: f32 = 44.0;
 const WALL_GAP: f64 = 8.0; // kept between the camera and walls, floors and ceilings (the near plane's corners are 7.7 out)
 const HIDE_NEAR: f32 = 28.0; // the camera nearer the pivot than this: the figure is not drawn,
 const SHOW_FAR: f32 = 36.0; // until it is this far again
-const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the indoor camera may stand, in IN_RIGHTs, best first
+const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the camera may stand beside walls, of its place there, best first
 const CAM_TURN: f32 = 2.0; // radians per second
 // Down a gun's sights (survive_sights.rs): the camera goes to the eye, and one may look farther up and down than the boom can.
 const SIGHTS_EASE: f32 = 0.18; // seconds from the boom to the eye
@@ -1044,33 +1185,39 @@ pub struct Boom {
     pub back: [f32; 2],
 }
 
-// Is (x, y, z) in a parked car, or too near one for the camera?
-fn in_car(cars: &Vec<Obstacle>, p: [f64; 3], q: [f64; 3], f: f32) -> bool {
+// Is the camera, `f` of the way from p to q, in a car or another thing that stands about, or too near one? (Not the buildings.)
+fn in_thing(cars: &Vec<Obstacle>, p: [f64; 3], q: [f64; 3], f: f32) -> bool {
     let f = f as f64;
     let x = p[0] + (q[0] - p[0]) * f;
     let y = p[1] + (q[1] - p[1]) * f;
     let z = p[2] + (q[2] - p[2]) * f;
     for k in 0..cars.len() {
-        if cars[k].kind == KIND_CAR && cars[k].sphere_hit(x, y, z, CAR_GAP).is_some() {
+        let gap = if cars[k].kind == KIND_CAR { CAR_GAP } else { THING_GAP };
+        if cars[k].kind != KIND_BOX && cars[k].kind != KIND_BLOCK {
+            let mut o = cars[k];
+            o.crown_r = 0.0; // (under a tree it is among the branches: that is the look of a wood)
+            if o.sphere_hit(x, y, z, gap).is_none() {
+                continue;
+            }
             return true;
         }
     }
     false
 }
 
-// The farthest the camera may stand on the way from p to q (x, y, height), 't' of it or less, without being in a parked car. The way
+// The farthest the camera may stand on the way from p to q (x, y, height), 't' of it or less, without being in a parked car or the like. The way
 // may lead through one: what counts is where it stands.
-fn clear_of_cars(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut Vec<Obstacle>) -> f32 {
+fn clear_of_things(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut Vec<Obstacle>) -> f32 {
     let far = ((q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1])).sqrt();
     world.obstacles_near(p[0], p[1], far + CAR_GAP, scratch);
-    if !in_car(scratch, p, q, t) {
+    if !in_thing(scratch, p, q, t) {
         return t;
     }
     let mut out = 0.0f32;
     let mut into = t;
     for k in 1..16 {
         let f = t * (1.0 - (k as f32) / 16.0);
-        if !in_car(scratch, p, q, f) {
+        if !in_thing(scratch, p, q, f) {
             out = f;
             break;
         }
@@ -1079,7 +1226,7 @@ fn clear_of_cars(world: &World, p: [f64; 3], q: [f64; 3], t: f32, scratch: &mut 
     // the very place where it comes out, so that the camera holds still there
     for _k in 0..10 {
         let mid = (out + into) * 0.5;
-        if in_car(scratch, p, q, mid) {
+        if in_thing(scratch, p, q, mid) {
             into = mid;
         } else {
             out = mid;
@@ -1262,18 +1409,19 @@ impl Boom {
         let (px, py) = (off[0], off[1]);
         let ca = pa + up as f64;
         if world.houses {
-            // indoors, give up some of the right offset where that lets the camera stand farther out
+            // indoors, and beside a house's wall, give up some of the right offset where that lets the camera stand farther out
             let mut goal = 1.0f32;
-            if self.inside > 0.0 {
-                let mut best = -1.0f64;
-                for k in 0..SIDES.len() {
-                    let r = (right * SIDES[k]) as f64;
-                    let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
-                    let f = world.house_enter([px, py, pa], q, WALL_GAP);
-                    if f > best + 0.05 {
-                        best = f;
-                        goal = SIDES[k];
-                    }
+            let mut best = -1.0f64;
+            for k in 0..SIDES.len() {
+                if best >= 0.95 {
+                    break;
+                }
+                let r = (right * SIDES[k]) as f64;
+                let q = [px - fx * (back as f64) + rx * r, py - fy * (back as f64) + ry * r, ca];
+                let f = world.house_enter([px, py, pa], q, WALL_GAP);
+                if f > best + 0.05 {
+                    best = f;
+                    goal = SIDES[k];
                 }
             }
             if snap {
@@ -1298,16 +1446,16 @@ impl Boom {
                 limit = ((i - 1) as f32) / (steps as f32);
                 break;
             }
-            if world.collide && world.boom_blocked(sx, sy, sa, scratch) {
-                limit = ((i - 1) as f32) / (steps as f32);
-                break;
-            }
         }
         let mut target = limit.max(BOOM_MIN_T);
-        if world.houses {
-            // a wall, floor or ceiling of an open house: as near the figure as it takes
-            target = target.min(world.house_enter([px, py, pa], [cx, cy, ca], WALL_GAP) as f32);
+        // the walls, floors and ceilings of open houses: as near the figure as it takes
+        let way = if world.houses { world.house_way([px, py, pa], [cx, cy, ca], WALL_GAP) } else { Way::open() };
+        if world.collide {
+            // a building, and a sign or an awning: before it
+            target = target.min(world.clear_way([px, py, pa], [cx - px, cy - py, ca - pa], WALL_GAP, false, scratch) as f32);
+            target = target.min((world.screened([px, py, pa], [cx, cy, ca]) as f32).max(SCREEN_MIN_T));
         }
+        target = target.min(way.far(target as f64) as f32);
         if snap || target < self.t {
             self.t = target;
         } else {
@@ -1325,9 +1473,9 @@ impl Boom {
         }
         let mut lifted = 0.0; // of the camera at the boom's full length
         if world.collide {
-            let mut clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca], reach, scratch);
+            let mut clear = clear_of_things(world, [px, py, pa], [cx, cy, ca], reach, scratch);
             // a car right behind the player: from over its roof, if there is room
-            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
+            let lift = clear < reach * OVER_FROM && self.inside == 0.0 && (!world.houses || world.house_enter([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], WALL_GAP) >= reach as f64) && world.screened([px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)]) >= reach as f64 && clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR / (reach.max(0.3) as f64)], reach, scratch) >= reach;
             let goal = if lift { 1.0 } else { 0.0 };
             self.over = if snap { goal } else { self.over + (goal - self.over) * (6.0 * dt).min(1.0) };
             if self.over < 0.01 {
@@ -1335,13 +1483,17 @@ impl Boom {
             }
             if self.over > 0.0 {
                 // on the way up or down it is still kept out of the car
-                clear = clear_of_cars(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
+                clear = clear_of_things(world, [px, py, pa], [cx, cy, ca + OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64)], reach, scratch);
                 lifted = OVER_CAR * (self.over as f64) / (reach.max(0.3) as f64);
             }
             if clear < reach {
                 reach = clear;
                 self.t = clear;
             }
+        }
+        if lifted == 0.0 {
+            // (nor may a door, a car or the way out leave it beside a frame that it only goes past)
+            reach = way.far(reach as f64).min(reach as f64) as f32;
         }
         let t = reach as f64;
         let x = px + (cx - px) * t;
@@ -1377,9 +1529,14 @@ impl Boom {
         if self.sights > 0.0 {
             let e = (self.sights * self.sights * (3.0 - 2.0 * self.sights)) as f64;
             let eye = Boom::eye(world, ch);
-            x += (eye[0] - x) * e;
-            y += (eye[1] - y) * e;
-            alt += (eye[2] - alt) * e;
+            // from the eye out to where the boom has it: not in what it went past on its own way there
+            let mut out = 1.0 - e;
+            if world.houses && out > 0.0 {
+                out = world.house_way(eye, [x, y, alt], WALL_GAP).far(out);
+            }
+            x = eye[0] + (x - eye[0]) * out;
+            y = eye[1] + (y - eye[1]) * out;
+            alt = eye[2] + (alt - eye[2]) * out;
             let sighted = clampf(-(TILT_DEFAULT_ANGLE + self.tilt), -SIGHT_DOWN, SIGHT_UP);
             pitch += (sighted - pitch) * (e as f32) + self.sway.1 * (e as f32);
             if self.sway.0 != 0.0 {

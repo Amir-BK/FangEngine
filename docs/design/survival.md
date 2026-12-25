@@ -40,12 +40,12 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | WASD, mouse | move, look | left button | attack or fire |
 | Shift | sprint (uses stamina) | right button | held: aim; tapped: down the sights ([aiming.md](aiming.md)) |
 | C | sneak on / off | R | reload |
-| E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
+| E | use: pick up, open, search a body, door; held at a window: out of it | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
 | I | bag (the world goes on) | X | drop what is selected in the bag |
 | M | map (in the bag: move a stack) | Enter | after death: start again |
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
-| B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
+| B | bar a door or nail it up again, hide in a wardrobe | G | throw a fire bottle |
 | Z | lie down, get up ([arms.md](arms.md); C then gets up to a crouch, Space stands) | pad: B held | lie down |
 | Page Up, Page Down | the sights to the next farther, nearer distance ([arms.md](arms.md); with advanced ballistics) | Shift, aiming and still | hold the breath |
 
@@ -227,7 +227,7 @@ joined zombies and weapons. The sizes stay the original's halves.
 - **The scripted life** (`survivalcheck/src/life.rs`, part of `tools/check-survival.sh`, which `check-all.sh` runs): with keys and buttons it picks up the things at the start, takes food and drink off the furniture until it has supplies, is hungry and thirsty by 17:00, eats and drinks,
   fires a shot that draws a walker, lives through night 1, stands still through night 2, dies, starts again. The same text from rustc, Rattle and Rattle `-O3`. Three things are not played: it is put before each thing (the walk into a house is loot's check), the pistol comes from `give`, and night 2 is brought on by `night`.
 - **To play on Windows:** `tools\survive.cmd`.
-- **Not there yet:** fuel and damage of cars, saving.
+- **Not there yet:** fuel and damage of cars, saving a life (what is built is saved: "Voxel Build Mode").
 
 ## As built: loot
 
@@ -407,8 +407,8 @@ Shared files touched: `worldlib/src/game.rs` (the car's drag after the step), `s
   11 s and several are faster. Others leave doors alone. Each blow is heard 300 units away, and a hunt does not run out while the player is within 600.
 - Events: `Door` (1 open, 0 shut), `DoorHit`, `DoorBroken`.
 - The numbers and the timing of the blows are compared with the original by `tools/golden/survival-foes.mjs`. Different on purpose: front doors are single, 42 wide
-  (the plan has double ones), and the player cannot break a door.
-- **Not there:** boarding up windows, the player breaking a door, zombies that open one. Barring and nailing up again: see below.
+  (the plan has double ones), and the player can beat a door down (see "Breaking things").
+- **Not there:** boarding up windows, zombies that open one. Barring and nailing up again: see below.
 
 ## As built: the map
 
@@ -451,18 +451,22 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
   (`Cars::smash`, `World::break_things`: removals like the editor's, so they stay down).
 - **Mercy:** in the first minute of a first life bites do 0.6; below 32 health 0.7, and the first that takes the player below it is not followed by another for 2.2 s, once in 40 s; in a car 0.45.
 
-**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; check: `survivalcheck breaking`)
+**Breaking things** (rules: `survival/src/breaking.rs`; walls: `breakwall.rs`; blows, bullets and what is left behind: `survive_break.rs`; furniture and doors: `wreck.rs`; checks: `survivalcheck breaking` and `wreck`)
 
 - A blow that meets no zombie goes into what is under the crosshair, else into what is straight ahead, else into a post or a trunk a little to the side. Blows of the hatchet: fence and hedge 2, post 4, shed 6,
-  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
+  lamp 14, tree 8 times its size (0.6 to 2.5); of a home's walls siding 5, plaster 8, brick 16 a piece, inner walls 4, windows 1; concrete 20, a car 26, a rock 16 times its size (0.5 to 2.5); a door 5, barred 13; wooden furniture
+  2 to 7, a sofa 6, a bath 8, a fridge or stove 12. The bat is worse at wood and better at lamps; fists get through hedges, fences, windows and, in 20 blows,
   inner walls; a knife is no better. The screen names what is struck, with what is left of it, or says that it is too hard. Bullets chip walls and trees and break nothing else.
 - **A wall breaks in pieces** about 40 wide and 33 high, or the whole of it under or over a window, and the window goes with the wall round it. Corners, the sides of doorways and the ends of other walls stay as
   posts. A broken piece is a hole like a doorway's (`WallHole` in `Doors::holes`, by the house's lot): sight, shots, the camera and walkers go through it, and two pieces over each other are a way for zombies too. The house's chunk
   is made again, about 5 ms in the check. From afar a closed house has a dark patch there. Out of a hole upstairs one falls, and more than 90 units (2.7 m) hurts.
+- **Public buildings** break in the same way, and what hangs on the outside (bands, signs, gates) is cut with the wall behind it (`breakwall::cut_out`). Buildings of the airfields (`sites.rs`) do not.
+- **Furniture** goes as a whole, with what stands on it (`Doors::wrecks`, by the house's lot and the piece's place); what lay on or in it falls to the floor. A level blow that would meet nothing goes down to low furniture. **Doors** take the
+  player's blows as they take the zombies', and the bars hold as they do then; the gates of hangars and barns do not break. Bullets do neither any harm. **Cars** are taken apart for scrap and cloth; **rocks** leave nothing.
 - **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
-- **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
+- **How long:** a new life has whole walls, doors and furniture, but not round what the player has built ("Voxel Build Mode", below); cars all stand where they were parked again, there too. Trees, rocks, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
 - With nothing broken every picture, fingerprint and tape is as before.
-- **Not there:** the outside of public buildings, police stations and bases, the inner walls of the wrecked ship and the lighthouse, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+- **Not there:** the buildings of the airfields, the walls of the wrecked ship and the lighthouse, boats and aircraft, the barn's bales and posts; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
 **Voxel Build Mode** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
@@ -476,8 +480,12 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **What it stops:** walkers, zombies, sight, shots, the camera, cars, boats, aircraft and the fallen. A flight is walked as a slope from its foot and is a wall from the side. Off a block one falls in time, and more than 90 units hurts.
 - **Roofs:** from a block that is high enough one steps onto the roof of a house, walks over it and falls off its edge; a roof more than a step higher keeps one out. (Only of houses that are open near by; a closed one pushes walkers aside, as before.) A roof that a ladder leads to has an edge that holds (`ladders.md`), and no block is put in a ladder's way.
 - **Zombies** that a block keeps from somebody look for a way round for two seconds in all, then beat on it as on a door: a walker is through wood in about 20 s, a brute in 12; metal bears four times as much. The hatchet needs 3 blows for wood, 18 for metal.
-- **How long:** until a new life, as doors and walls. Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
-- **Not there:** saving, the gamepad and online play; doors and windows to build; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
+- **How long:** for good. In a new life the base is still there, and round it (36 m from any block) everything as it was left: walls, doors, furniture, and what lies on the ground, garments with all that is in them (cars go back to where they were parked); the rest of the world is whole again
+  (`keep.rs`; check: `survivalcheck keep`). The bag is not kept, so put down what is to last. The same is written every 5 s, when it has changed, to `fang-base.txt` beside the settings file (`worldvk/src/basefile.rs`;
+  `FANG_BASE=FILE` names another, `none` none), and is there when the game is started again. It has a part for each world: another seed or island does not touch it. The file before the last writing stays as `.old`.
+  Without a settings file (scripts, checks) nothing is read or written unless `FANG_BASE` is set. A tape has the base it began with in its head (`base` lines) and reads no file.
+- Blocks are in the fingerprint and in a tape's end only where there are any; with none everything is as before.
+- **Not there:** the gamepad and online play; the bag, the day and the player after the game was closed; doors and windows to build; fire does not burn wood blocks; zombies' ways through houses do not know of blocks (they come up against them and beat).
 
 **What there is to gain**
 
@@ -492,6 +500,8 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
 - What stands between the camera and the player is seen through; a zombie right before the lens is not drawn; when the camera is squeezed against the player's back the player is not drawn.
+- **What B and E are about** is what the camera looks at (`doorways::AHEAD`, 53 degrees to a side), not what the figure still faces: B bars a door, E takes bars off and goes out of a window only so. For a window E is held for half a second; let go of sooner, it opens, takes or searches what else is there. A door beside one that is ahead does not
+  come first because it is being beaten on, unless one looks that way too. Check: `survivalcheck lens`.
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets
 marks that differ by about 1, so only large differences mean something. `tools/survival-balance.sh` plays whole nights by itself and says how many are lived through.

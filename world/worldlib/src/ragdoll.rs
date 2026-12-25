@@ -346,6 +346,16 @@ impl Doll {
         (h - self.oz) as f32
     }
 
+    // The height of what is under a point, in the points' frame.
+    fn ground_with(&self, world: &World, houses: &[(usize, usize)], p: Vec3) -> f32 {
+        // in the deep sea a body floats at the surface
+        let under = if world.sea { 8.0 } else { 25.0 };
+        let px = self.ox + p.x as f64;
+        let py = self.oy + p.z as f64;
+        let h = world.stand_in_list(houses, px, py, self.oz + p.y as f64).max(world.water(px, py) - under);
+        (h - self.oz) as f32
+    }
+
     // Time goes on by dt seconds. `scratch` is working space.
     pub fn step(&mut self, dt: f32, world: &World, car: Option<Bumper>, scratch: &mut Vec<Obstacle>) {
         if !self.awake || self.rising || dt <= 0.0 {
@@ -368,11 +378,22 @@ impl Doll {
             }
             scratch.truncate(keep);
         }
+        let mut houses: Vec<(usize, usize)> = Vec::new();
+        if world.houses {
+            let mut max_r = 0.0f64;
+            for i in 0..POINTS {
+                let dx = self.ox + self.p[i].x as f64 - self.x;
+                let dy = self.oy + self.p[i].z as f64 - self.y;
+                max_r = max_r.max((dx * dx + dy * dy).sqrt());
+            }
+            let reach = max_r + (dt as f64) * ((MOST_SPEED as f64) + 900.0) + 120.0;
+            world.open_houses_near(self.x, self.y, reach, &mut houses);
+        }
         let n = ((dt * SUBSTEPS).ceil() as i32).max(1).min(18);
         let h = dt / (n as f32);
         for k in 0..n {
             let left = (dt - h * ((k + 1) as f32)) as f64;
-            self.substep(h, world, car, left, scratch);
+            self.substep(h, world, car, left, scratch, &houses);
         }
         let fast = self.speed();
         if fast < STILL {
@@ -387,7 +408,7 @@ impl Doll {
         self.follow();
     }
 
-    fn substep(&mut self, h: f32, world: &World, car: Option<Bumper>, left: f64, near: &[Obstacle]) {
+    fn substep(&mut self, h: f32, world: &World, car: Option<Bumper>, left: f64, near: &[Obstacle], houses: &[(usize, usize)]) {
         for i in 0..POINTS {
             let mut v = self.v[i];
             v.y -= GRAVITY * h;
@@ -410,9 +431,9 @@ impl Doll {
             if let Some(c) = car {
                 self.off_the_car(i, h, &c, left);
             }
-            self.off_the_walls(i, world, near);
+            self.off_the_walls(i, world, near, houses);
             let r = RADIUS[i] * self.size;
-            let floor = self.ground(world, self.p[i]) + r;
+            let floor = self.ground_with(world, houses, self.p[i]) + r;
             floors[i] = floor;
             if self.p[i].y < floor {
                 let deep = floor - self.p[i].y;
@@ -551,8 +572,8 @@ impl Doll {
         }
     }
 
-    fn off_the_walls(&mut self, i: usize, world: &World, near: &[Obstacle]) {
-        if near.is_empty() && !world.houses {
+    fn off_the_walls(&mut self, i: usize, world: &World, near: &[Obstacle], houses: &[(usize, usize)]) {
+        if near.is_empty() && houses.is_empty() {
             return;
         }
         let r = (RADIUS[i] * self.size) as f64;
@@ -566,8 +587,8 @@ impl Doll {
                 near[k].push_out(&mut x, &mut y, r);
             }
         }
-        if world.houses {
-            world.push_houses(&mut x, &mut y, r, z - r);
+        if !houses.is_empty() {
+            world.push_house_list(houses, &mut x, &mut y, r, z - r);
         }
         if x != x0 || y != y0 {
             self.shove(i, Vec3::new((x - x0) as f32, 0.0, (y - y0) as f32), 0.0);
