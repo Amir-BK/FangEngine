@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
 from native.List use get_elem?
-from Rattle.rules.specs use Misses, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.rules.specs use Misses, Neat, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
 from Rattle.rules.types use pack-Entry as Entry
 from Rattle.rules.crate.proofs.Lists use Adding
 from Rattle.rules.crate.given use
@@ -54,9 +54,11 @@ pack-count = record {
 
 abbrev pub pack-add {𝓁} : pack-add-given {𝓁, _}
 pack-add = record {
-  onto = λ now. Adding now.item now.n now.args.list.old now.list.old now.left;
+  onto = λ now. Adding now.item now.n now.args.list.old now.list.old now.left
+    × (Neat now.args.list.old → Neat now.list.old);
   onto-measure = λ now. length now.list - now.i;
-  free = λ now. Adding now.item now.n now.args.list.old now.list.old now.left;
+  free = λ now. Adding now.item now.n now.args.list.old now.list.old now.left
+    × (Neat now.args.list.old → Neat now.list.old);
   free-measure = λ now. now.left;
 }
 
@@ -64,7 +66,8 @@ abbrev pub pack-spend {𝓁} : pack-spend-given {𝓁, _}
 pack-spend = record {
   loop-i = λ now. (now.left ≤ now.n) × (now.i ≤ length now.list.old)
     × (count_in now.item now.list.old + now.n ≡ count_in now.item now.args.list.old + now.left)
-    × ((x : ℕ) → (x ≡ now.item → ⊥) → count_in x now.list.old ≡ count_in x now.args.list.old);
+    × ((x : ℕ) → (x ≡ now.item → ⊥) → count_in x now.list.old ≡ count_in x now.args.list.old)
+    × (Neat now.args.list.old → Neat now.list.old);
   loop-i-measure = λ now. now.i;
 }
 

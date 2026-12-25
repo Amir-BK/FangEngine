@@ -176,6 +176,7 @@ pub fn add(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
     ensures counted { specs.count_in item list.new ≡ specs.count_in item list.old + result }
     ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
     ensures none { result ≡ 0 → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     let most = stack(item);
     let mut left = n;
@@ -207,6 +208,7 @@ pub fn take(list: &mut Vec<Entry>, i: usize, n: u16) -> u16
     ensures long { length list.old ≤ length list.new + 1 }
     ensures counted { (x : ℕ) → specs.count_in x list.new + specs.taken x list.old i result ≡ specs.count_in x list.old }
     ensures absent { length list.old ≤ i → result ≡ 0 }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     if i >= list.len() {
         return 0;
@@ -228,6 +230,7 @@ pub fn spend(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
     ensures most { result ≤ n }
     ensures counted { specs.count_in item list.new + result ≡ specs.count_in item list.old }
     ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     let mut left = n;
     let mut i = list.len();
@@ -245,6 +248,7 @@ pub fn spend(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
 pub fn shift(list: &mut Vec<Entry>, i: usize, n: u16, place: u8, x: u8, y: u8, turned: bool) -> bool
     ensures counted { (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old }
     ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
 {
     if i >= list.len() {
         return false;
@@ -308,6 +312,7 @@ fn relabel(list: &mut Vec<Entry>, from: u8, to: u8)
 pub fn part(list: &mut Vec<Entry>, i: usize) -> Vec<Entry>
     ensures counted { (k : ℕ) → specs.count_in k list.new + specs.count_in k result ≡ specs.count_in k list.old }
     ensures nothing { length result ≡ 0 → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new × specs.Loose result }
 {
     let mut out: Vec<Entry> = Vec::new();
     if i >= list.len() {
@@ -337,6 +342,7 @@ pub fn part(list: &mut Vec<Entry>, i: usize) -> Vec<Entry>
 pub fn join(list: &mut Vec<Entry>, parted: &[Entry], place: u8, x: u8, y: u8, turned: bool) -> bool
     ensures counted { result ≡ true → (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old + specs.count_in k parted.now }
     ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Loose parted.now → specs.Neat list.new }
 {
     if parted.len() == 0 {
         return false;

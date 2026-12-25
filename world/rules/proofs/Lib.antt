@@ -10,13 +10,17 @@ from native.List use elements, get_elem?, lengths, set
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from Rattle.rules.specs use
-    AtCell, Cell, Clear, Every, Misses, Nowhere, all_to, count_in, garment, grid_size, held, high, inside_of, room_in, wide, laid, lifted,
-    moved, others, placed, relabelled, relabelled_to, share, taken, those
+    Apart, Fits, Loose, Neat, SpotFound, Stands, AtCell, Cell, Clear, Every, Misses, Nowhere, all_to, count_in, garment,
+    grid_size, held, high, inside_of, room_in, wide, laid, lifted, moved, others, placed, relabelled, relabelled_to, share,
+    taken, those
 from Rattle.rules.types use pack-Entry as Entry
 from Rattle.rules.crate.proofs.Lists use
     Adding, adding_push, adding_set, but, but_is, count_all_to, count_append, count_but, count_from, count_relabelled, count_set,
     count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
-    set_same, shared, those_in, those_out, every_intro, garment_found, garment_none, room_of
+    set_same, shared, those_in, those_out, every_get, every_intro, every_set, garment_found, garment_none, room_of
+from Rattle.rules.crate.proofs.Tidy use
+    clear_apart, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
+    neat_recount, recounted, stands_garment
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next
 from Rattle.rules.crate.needs use
     pack-add-free-preserved-goal, pack-add-onto-preserved-goal, pack-count-loop-i-preserved-goal,
@@ -25,9 +29,13 @@ from Rattle.rules.crate.needs use
     pack-shift-returns-clause-counted-goal, pack-relabel-loop-i-preserved-goal, pack-relabel-returns-clause-all-goal,
     pack-part-loop-j-preserved-goal, pack-part-returns-clause-counted-goal, pack-join-loop-i-preserved-goal,
     pack-join-returns-clause-counted-goal, pack-grid_of-returns-clause-of-goal, pack-filled-returns-clause-empty-goal,
-    pack-room-loop-i-preserved-goal, pack-room-returns-clause-clear-goal
+    pack-room-loop-i-preserved-goal, pack-room-returns-clause-clear-goal, pack-take-returns-then-n-count-clause-neat-goal,
+    pack-take-returns-clause-neat-goal, pack-shift-returns-then-count-most-clause-neat-goal,
+    pack-shift-returns-then-n-count-2-clause-neat-goal, pack-shift-returns-clause-neat-goal,
+    pack-part-returns-clause-neat-goal, pack-join-returns-clause-neat-goal
 
 pub mod Lists
+pub mod Tidy
 
 pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc)
 
@@ -111,6 +119,8 @@ pack-add-onto-preserved known =
   let e = known.element-value.value in
   let seen : known.deref-e.result.now ≡ list = grind (known.deref-e.ensures.value) in
   let found : get_elem? list i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let so-far = known.onto.invariant.0 in
+  let order = known.onto.invariant.1 in
   elim known.after-if-item-item.branch [
     | inl way ↦
         let k = way.if-left-most.k in
@@ -129,13 +139,15 @@ pack-add-onto-preserved known =
               let above : known.stack-most.result - e.count ≤ left = w.if-left-most.is in
               (omega (is, room), omega (is, above))
         ] in
-        let added = adding_set item n start list left i k e q known.onto.invariant found way.if-item-item.is way.if-item-item.is refl
+        let added = adding_set item n start list left i k e q so-far found way.if-item-item.is way.if-item-item.is refl
           sizes.0 sizes.1 in
-        subst (λ l. Adding item n start l known.after-if-item-item.left) (sym new)
-          (subst (λ m. Adding item n start (set list i q) m) (sym rest) added)
+        ( subst (λ l. Adding item n start l known.after-if-item-item.left) (sym new)
+            (subst (λ m. Adding item n start (set list i q) m) (sym rest) added)
+        , λ neat. subst Neat (sym new) (neat_recount list i e (e.count + k) found (omega (sizes.0)) (order neat)) )
     | inr way ↦
-        subst (λ l. Adding item n start l known.after-if-item-item.left) (sym way.list-is)
-          (subst (λ m. Adding item n start list m) (sym way.left-is) known.onto.invariant)
+        ( subst (λ l. Adding item n start l known.after-if-item-item.left) (sym way.list-is)
+            (subst (λ m. Adding item n start list m) (sym way.left-is) so-far)
+        , λ neat. subst Neat (sym way.list-is) (order neat) )
   ]
 
 pub pack-add-free-preserved {𝓁} : pack-add-free-preserved-goal {𝓁}
@@ -161,8 +173,17 @@ pack-add-free-preserved known =
         let above : known.stack-most.result ≤ left = w.if-left-most-2.is in
         (omega (is, most), omega (is, above))
   ] in
-  let added = adding_push item n start list left k q known.free.invariant refl refl sizes.0 sizes.1 in
-  subst (λ l. Adding item n start l known.left.result) (sym new) (subst (λ m. Adding item n start (list ++ [ q ]) m) (sym rest) added)
+  let added = adding_push item n start list left k q known.free.invariant.0 refl refl sizes.0 sizes.1 in
+  let seen : known.deref.result.now ≡ list = grind (known.deref.ensures.value) in
+  let found : SpotFound list item (Some at) =
+    subst (λ l. SpotFound l item (Some at)) seen
+      (subst (λ o. SpotFound known.deref.result.now item o) known.in-Some.is known.spot.ensures.free) in
+  let fits : Fits list item at.place at.x at.y at.turned = subst (λ it. Fits list it at.place at.x at.y at.turned) found.0 found.1.0 in
+  let clear : Clear list item at.place at.x at.y at.turned None =
+    subst (λ it. Clear list it at.place at.x at.y at.turned None) found.0 found.1.1 in
+  ( subst (λ l. Adding item n start l known.left.result) (sym new) (subst (λ m. Adding item n start (list ++ [ q ]) m) (sym rest) added)
+  , λ neat. subst Neat (sym new)
+      (neat_push list q (known.free.invariant.1 neat) (sizes.0, fits) (clear_apart list q clear)) )
 
 -- Moving: onto a stack, a part of a stack to free cells, or the whole entry, with what is in it.
 
@@ -538,3 +559,241 @@ pack-room-returns-clause-clear known _ j e found other =
         absurd (omega (same, way.skip-is, all, inside))
   ] in
   known.loop-i.invariant j e (omega (past, seen, inside)) found apart
+
+-- Still tidy afterwards.
+
+pub pack-take-returns-then-n-count-clause-neat {𝓁} : pack-take-returns-then-n-count-clause-neat-goal {𝓁}
+pack-take-returns-then-n-count-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let n = known.args.n in
+  let e = known.element-value.value in
+  let q = recounted (e.count - n) e in
+  let seen : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let found : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let new : known.args.list.new ≡ set old i q =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let fewer : n < e.count = known.if-n-count.is in
+  subst Neat (sym new) (neat_recount old i e (e.count - n) found (omega (fewer)) neat)
+
+pub pack-take-returns-clause-neat {𝓁} : pack-take-returns-clause-neat-goal {𝓁}
+pack-take-returns-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let e = known.element-value.value in
+  let seen : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let found : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
+  let also : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
+  let new : known.args.list.new ≡ but old i = known.remove.ensures.rest ∙ but_is old i in
+  let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
+    λ small. subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) also (known.filled.ensures.empty known.if-filled.is small) in
+  subst Neat (sym new) (neat_but old i e found empty neat)
+
+pub pack-shift-returns-then-count-most-clause-neat {𝓁} : pack-shift-returns-then-count-most-clause-neat-goal {𝓁}
+pack-shift-returns-then-count-most-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let j = known.in-Some.field-0 in
+  let e = known.element-value.value in
+  let b = known.element-value-2.value in
+  let m = known.if-n-most.k in
+  let q = recounted (b.count + m) b in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let seen-b : known.deref-b.result.now ≡ old = grind (known.deref-b.ensures.value) in
+  let also : known.deref-then-count-most.result.now ≡ old = grind (known.deref-then-count-most.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let second : get_elem? old j ≡ Some b = subst (λ l. get_elem? l j ≡ Some b) seen-b known.element-value-2.is in
+  let other : i ≡ j → ⊥ = λ is. known.if-j-i.is (sym is) in
+  let mid : known.borrow-deref_mut.new ≡ set old j q =
+    grind (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+  let still : get_elem? (set old j q) i ≡ Some e = at_set_other old j i q other ∙ first in
+  let some : 0 < b.count = (every_get (Stands old) old j b neat.0 second).0 in
+  let one : Neat (set old j q) = neat_recount old j b (b.count + m) second (omega (some)) neat in
+  elim known.if-k-count.branch [
+    | inl way ↦
+        let left = recounted (e.count - m) e in
+        let new : known.args.list.new ≡ set (set old j q) i left =
+          grind (mid, way.deref_mut-then-k-count.ensures.before, way.deref_mut-then-k-count.ensures.after, way.end-value-2) in
+        let fewer : m < e.count = way.if-k-count.is in
+        subst Neat (sym new) (neat_recount (set old j q) i e (e.count - m) still (omega (fewer)) one)
+    | inr way ↦
+        let new : known.args.list.new ≡ but (set old j q) i =
+          way.remove.ensures.rest ∙ ap (λ l. take i l ++ drop (i + 1) l) mid ∙ but_is (set old j q) i in
+        let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) (set old j q) =
+          λ small.
+            let none : Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
+              subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) also (known.filled.ensures.empty known.if-filled.is small) in
+            every_set (λ z. z.place ≡ e.place + 16 → ⊥) old j q none
+              (every_get (λ z. z.place ≡ e.place + 16 → ⊥) old j b none second) in
+        subst Neat (sym new) (neat_but (set old j q) i e still empty one)
+  ]
+
+pub pack-shift-returns-then-n-count-2-clause-neat {𝓁} : pack-shift-returns-then-n-count-2-clause-neat-goal {𝓁}
+pack-shift-returns-then-n-count-2-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let n = known.args.n in
+  let e = known.element-value.value in
+  let left = recounted (e.count - n) e in
+  let gone : Entry = record { item = e.item; count = n; place = known.args.place; x = known.args.x; y = known.args.y; turned = known.args.turned; } in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let also : known.deref-then-n-count.result.now ≡ old = grind (known.deref-then-n-count.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let mid : known.borrow-deref_mut-then-n-count.new ≡ set old i left =
+    grind (known.deref_mut-then-n-count.ensures.before, known.deref_mut-then-n-count.ensures.after, known.end-value) in
+  let new : known.args.list.new ≡ set old i left ++ [ gone ] = known.push.ensures.value ∙ ap (λ l. l ++ [ gone ]) mid in
+  let fewer : n < e.count = known.if-n-count-2.is in
+  let nonzero : n ≡ 0 → ⊥ = known.if-n-eq0.is in
+  let some : 0 < n = omega (nonzero) in
+  let fits : Fits old e.item known.args.place known.args.x known.args.y known.args.turned =
+    subst (λ l. Fits l e.item known.args.place known.args.x known.args.y known.args.turned) also
+      (known.room.ensures.takes known.if-not-room.is) in
+  let clear : Clear old e.item known.args.place known.args.x known.args.y known.args.turned None =
+    subst (λ l. Clear l e.item known.args.place known.args.x known.args.y known.args.turned None) also
+      (known.room.ensures.clear known.if-not-room.is) in
+  let one : Neat (set old i left) = neat_recount old i e (e.count - n) first (omega (fewer)) neat in
+  let stands : Stands (set old i left) gone =
+    stands_garment old (set old i left) gone (λ p _ _ _. garment_recount old i e (e.count - n) p first) (some, fits) in
+  let apart : Every (λ z. Apart z gone) old = clear_apart old gone clear in
+  let still : Every (λ z. Apart z gone) (set old i left) =
+    every_set (λ z. Apart z gone) old i left apart (every_get (λ z. Apart z gone) old i e apart first) in
+  subst Neat (sym new) (neat_push (set old i left) gone one stands still)
+
+pub pack-shift-returns-clause-neat {𝓁} : pack-shift-returns-clause-neat-goal {𝓁}
+pack-shift-returns-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let place = known.args.place in
+  let x = known.args.x in
+  let y = known.args.y in
+  let turned = known.args.turned in
+  let e = known.element-value.value in
+  let u = laid place x y turned e in
+  let seen-e : known.deref-e.result.now ≡ old = grind (known.deref-e.ensures.value) in
+  let first : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen-e known.element-value.is in
+  let looked : known.deref-2.result.now ≡ old = grind (known.deref-2.ensures.value) in
+  let also : known.deref-else-full.result.now ≡ old = grind (known.deref-else-full.ensures.value) in
+  let mid : known.borrow-deref_mut-2.new ≡ set old i u =
+    grind (known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.end-value) in
+  let fits : Fits old e.item place x y turned =
+    subst (λ l. Fits l e.item place x y turned) also (known.room-else-full.ensures.takes known.if-not-room-else-full.is) in
+  let clear : Clear old e.item place x y turned (Some i) =
+    subst (λ l. Clear l e.item place x y turned (Some i)) also
+      (known.room-else-full.ensures.clear known.if-not-room-else-full.is) in
+  let pocket : e.place < 8 → place ≡ e.place + 16 → ⊥ = λ small is. elim known.not-then-place-lt8.branch [
+    | inl w ↦ absurd (omega (small, w.if-place-lt8.is))
+    | inr w ↦ w.if-place-place.is is
+  ] in
+  let bare-inside : known.filled-full.result ≡ false → e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
+    λ none small. subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) looked (known.filled-full.ensures.empty none small) in
+  elim known.after-if-full.branch [
+    | inl way ↦
+        let worn : e.place < 8 = known.filled-full.ensures.body way.if-full-2.is in
+        let small : place < 8 = elim known.not-then-full.branch [
+          | inl w ↦ absurd (grind (w.if-full.is, way.if-full-2.is))
+          | inr w ↦ w.if-place-ge8.is
+        ] in
+        let elsewhere : e.place ≡ place → ⊥ = λ is. way.if-place-place-then-full.is (sym is) in
+        let new : known.args.list.new ≡ relabelled (e.place + 16) (place + 16) (set old i u) =
+          way.relabel.ensures.all ∙ ap (λ l. relabelled (e.place + 16) (place + 16) l) mid in
+        subst Neat (sym new) (neat_carry old i e place x y turned first worn small elsewhere fits clear neat)
+    | inr way ↦
+        let new : known.args.list.new ≡ set old i u = way.end-list ∙ mid in
+        elim way.not-then-full-2.branch [
+          | inl w ↦
+              subst Neat (sym new)
+                (neat_move old i e place x y turned first fits clear pocket (bare-inside w.if-full-2.is) neat)
+          | inr w ↦
+              -- a full garment to where it is already: nothing changes
+              let worn : e.place < 8 = known.filled-full.ensures.body w.if-full-2.is in
+              let same : place ≡ e.place = w.if-place-place-then-full.is in
+              let now = fits.0 (omega (same, worn)) in
+              let before = (every_get (Stands old) old i e neat.0 first).1.0 (omega (worn)) in
+              let unmoved : u ≡ e = grind (same, now.1, now.2, now.3, before.1, before.2, before.3) in
+              subst Neat (sym (new ∙ ap (λ a. set old i a) unmoved ∙ set_same old i e first)) neat
+        ]
+  ]
+
+pub pack-part-returns-clause-neat {𝓁} : pack-part-returns-clause-neat-goal {𝓁}
+pack-part-returns-clause-neat known neat =
+  let old = known.args.list.old in
+  let i = known.args.i in
+  let e = known.remove-e.result in
+  let list = known.borrow-remove.new in
+  let found : get_elem? old i ≡ Some e = known.remove-e.ensures.value in
+  let removed : list ≡ but old i = known.remove-e.ensures.rest ∙ but_is old i in
+  elim known.if-place-lt8.branch [
+    | inl way ↦
+        let inside = way.inside.result in
+        let j = way.loop-j.j in
+        let worn : e.place < 8 = way.if-place-lt8.is in
+        let q : inside ≡ e.place + 16 = way.inside.is in
+        let past : way.len-then-place-lt8.result ≤ j = way.loop-j-test.is in
+        let seen : way.len-then-place-lt8.result ≡ length list = grind (way.len-then-place-lt8.ensures.value) in
+        let done : drop j list ≡ [] = drop_all list j (omega (past, seen)) in
+        let out : way.loop-j.out ≡ lifted e ∷ all_to 16 (those inside list) =
+          sym (append-nil way.loop-j.out) ∙ ap (λ l. way.loop-j.out ++ all_to 16 (those inside l)) (sym done) ∙ way.loop-j.invariant.0 in
+        let kept : way.loop-j.kept ≡ others inside list =
+          sym (append-nil way.loop-j.kept) ∙ ap (λ l. way.loop-j.kept ++ others inside l) (sym done) ∙ way.loop-j.invariant.1 in
+        let new : known.args.list.new ≡ others (e.place + 16) (but old i) =
+          known.end-list ∙ way.list-is ∙ kept ∙ ap (λ p. others p list) q ∙ ap (λ l. others (e.place + 16) l) removed in
+        let given : known.if-place-lt8.out ≡ lifted e ∷ all_to 16 (those (e.place + 16) (but old i)) =
+          way.out-is ∙ out ∙ ap (λ p. lifted e ∷ all_to 16 (those p list)) q
+            ∙ ap (λ l. lifted e ∷ all_to 16 (those (e.place + 16) l)) removed in
+        ( subst Neat (sym new) (neat_others old i e found neat)
+        , subst Loose (sym given) (loose_all old i e found worn neat) )
+    | inr way ↦
+        let high : 8 ≤ e.place = way.if-place-lt8.is in
+        let new : known.args.list.new ≡ but old i = known.end-list ∙ way.list-is ∙ removed in
+        let given : known.if-place-lt8.out ≡ [ lifted e ] =
+          way.out-is ∙ known.push.ensures.value ∙ ap (λ l. l ++ [ lifted e ]) known.new-out.ensures.value in
+        let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old = λ small. absurd (omega (small, high)) in
+        let some : 0 < e.count = (every_get (Stands old) old i e neat.0 found).0 in
+        ( subst Neat (sym new) (neat_but old i e found empty neat)
+        , subst Loose (sym given) (loose_one e some) )
+  ]
+
+pub pack-join-returns-clause-neat {𝓁} : pack-join-returns-clause-neat-goal {𝓁}
+pack-join-returns-clause-neat known neat loose =
+  let parted = known.args.parted.now in
+  let place = known.args.place in
+  let x = known.args.x in
+  let y = known.args.y in
+  let turned = known.args.turned in
+  let start = known.args.list.old in
+  let i = known.loop-i.i in
+  let e = known.element-parted.value in
+  let inside = inside_of place in
+  let head = laid place x y turned e in
+  let rest = drop 1 parted in
+  let past : known.len-3.result ≤ i = known.loop-i-test.is in
+  let seen : known.len-3.result ≡ length parted = grind (known.len-3.ensures.value) in
+  let done : drop i parted ≡ [] = drop_all parted i (omega (past, seen)) in
+  let whole : known.loop-i.list ≡ start ++ head ∷ all_to inside rest =
+    sym (append-nil known.loop-i.list) ∙ ap (λ l. known.loop-i.list ++ all_to inside l) (sym done) ∙ known.loop-i.invariant in
+  let also : known.deref.result.now ≡ start = grind (known.deref.ensures.value) in
+  let fits : Fits start e.item place x y turned =
+    subst (λ l. Fits l e.item place x y turned) also (known.room.ensures.takes known.if-not-room.is) in
+  let clear : Clear start e.item place x y turned None =
+    subst (λ l. Clear l e.item place x y turned None) also (known.room.ensures.clear known.if-not-room.is) in
+  let split : parted ≡ e ∷ rest = head_split parted e known.element-parted.is in
+  let holds : Loose (e ∷ rest) = subst Loose split loose in
+  let cases : (place < 8) ⊎ (8 ≤ place) = omega in
+  let shape : (0 < length rest → place < 8) × (all_to inside rest ≡ all_to (place + 16) rest) = elim cases [
+    | inl small ↦
+        let is : inside ≡ place + 16 = grind (small) in
+        (λ _. small, ap (λ p. all_to p rest) is)
+    | inr high ↦
+        let short : length parted ≤ 1 = elim known.not-then-len-gt1.branch [
+          | inl w ↦
+              let n : known.len-2.result ≡ length parted = grind (known.len-2.ensures.value) in
+              omega (w.if-len-gt1.is, n)
+          | inr w ↦ absurd (omega (w.if-place-ge8.is, high))
+        ] in
+        let none : rest ≡ [] = drop_all parted 1 short in
+        ( λ long. absurd (omega (long, ap length none))
+        , ap (λ l. all_to inside l) none ∙ sym (ap (λ l. all_to (place + 16) l) none) )
+  ] in
+  let new : known.args.list.new ≡ start ++ head ∷ all_to (place + 16) rest =
+    known.end-list ∙ whole ∙ ap (λ l. start ++ head ∷ l) shape.1 in
+  subst Neat (sym new) (neat_join start e rest place x y turned neat holds fits clear shape.0)

@@ -1,0 +1,636 @@
+-- `Neat` (no two in each other's way, all inside their grid) through each kind of change. Nothing here cites a goal.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from native.Decide use ℕ_discrete
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, length, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?, set
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.rules.specs use
+    Apart, Cell, Clear, Every, Fits, Loose, Misses, Neat, Pairs, Stands, all_to, garment, grid_size, high, laid, lifted, moved, others, placed,
+    relabelled, room_in, size_of, those, wide
+from Rattle.rules.types use pack-Entry as Entry
+from Rattle.rules.crate.proofs.Lists use
+    but, every_append, every_but, every_get, every_imp, every_intro, every_set, garment_skip, others_in, others_out, room_of, set_same, those_in,
+    those_out
+
+-- Nothing has no size.
+
+pub Positive : ℕ × ℕ → Type 0
+Positive p = (0 < p.0) × (0 < p.1)
+
+pub pos_cond : (c : Bool) (a b : ℕ × ℕ) → Positive a → Positive b → Positive (cond c a b)
+pos_cond true a b one two = one
+pos_cond false a b one two = two
+
+pub pos_pair : (a b : ℕ) → 0 < a → 0 < b → Positive (a, b)
+unfolding Positive
+pos_pair a b one two = (one, two)
+
+pub pos_of : (p : ℕ × ℕ) → Positive p → (0 < p.0) × (0 < p.1)
+unfolding Positive
+pos_of p both = both
+
+pub size_pos : (i : ℕ) → Positive (size_of i)
+size_pos i =
+  (pos_cond (eqb i 0 || eqb i 1 || eqb i 3 || eqb i 7) (2, 2) (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8) (1, 2) (cond (eqb i 9 || eqb i 10) (2, 3) (cond (eqb i 11 || eqb i 53) (1, 3) (cond (eqb i 13) (3, 3) (cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))))))))))))) (pos_pair 2 2 omega omega)
+    (pos_cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8) (1, 2) (cond (eqb i 9 || eqb i 10) (2, 3) (cond (eqb i 11 || eqb i 53) (1, 3) (cond (eqb i 13) (3, 3) (cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))))))))))))) (pos_pair 1 2 omega omega)
+    (pos_cond (eqb i 9 || eqb i 10) (2, 3) (cond (eqb i 11 || eqb i 53) (1, 3) (cond (eqb i 13) (3, 3) (cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))))))))))) (pos_pair 2 3 omega omega)
+    (pos_cond (eqb i 11 || eqb i 53) (1, 3) (cond (eqb i 13) (3, 3) (cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))))))))))) (pos_pair 1 3 omega omega)
+    (pos_cond (eqb i 13) (3, 3) (cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))))))))) (pos_pair 3 3 omega omega)
+    (pos_cond (eqb i 14) (1, 5) (cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))))))))) (pos_pair 1 5 omega omega)
+    (pos_cond (eqb i 15) (1, 2) (cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))))))) (pos_pair 1 2 omega omega)
+    (pos_cond (eqb i 16) (2, 4) (cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))))))) (pos_pair 2 4 omega omega)
+    (pos_cond (eqb i 17) (3, 2) (cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))))) (pos_pair 3 2 omega omega)
+    (pos_cond (eqb i 18 || eqb i 30) (7, 2) (cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))))) (pos_pair 7 2 omega omega)
+    (pos_cond (eqb i 19 || eqb i 29) (8, 2) (cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))))) (pos_pair 8 2 omega omega)
+    (pos_cond (eqb i 28) (9, 2) (cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))))) (pos_pair 9 2 omega omega)
+    (pos_cond (eqb i 52) (5, 3) (cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))))) (pos_pair 5 3 omega omega)
+    (pos_cond (eqb i 23) (1, 4) (cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))))) (pos_pair 1 4 omega omega)
+    (pos_cond (eqb i 26 || eqb i 27) (2, 2) (cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))))) (pos_pair 2 2 omega omega)
+    (pos_cond (eqb i 31 || eqb i 34) (2, 2) (cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))))) (pos_pair 2 2 omega omega)
+    (pos_cond (eqb i 32) (2, 1) (cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))))) (pos_pair 2 1 omega omega)
+    (pos_cond (eqb i 41) (4, 4) (cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))))) (pos_pair 4 4 omega omega)
+    (pos_cond (eqb i 42) (5, 5) (cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))))) (pos_pair 5 5 omega omega)
+    (pos_cond (eqb i 43 || eqb i 44) (6, 6) (cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))))) (pos_pair 6 6 omega omega)
+    (pos_cond (eqb i 45) (2, 2) (cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))))) (pos_pair 2 2 omega omega)
+    (pos_cond (eqb i 46) (2, 1) (cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))))) (pos_pair 2 1 omega omega)
+    (pos_cond (eqb i 47) (3, 2) (cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))))) (pos_pair 3 2 omega omega)
+    (pos_cond (eqb i 48) (4, 3) (cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))))) (pos_pair 4 3 omega omega)
+    (pos_cond (eqb i 49 || eqb i 50) (3, 3) (cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)))) (pos_pair 3 3 omega omega)
+    (pos_cond (eqb i 51) (3, 3) (cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1))) (pos_pair 3 3 omega omega)
+    (pos_cond (eqb i 54) (2, 2) (cond (eqb i 55) (3, 2) (1, 1)) (pos_pair 2 2 omega omega)
+    (pos_cond (eqb i 55) (3, 2) (1, 1) (pos_pair 3 2 omega omega)
+    (pos_pair 1 1 omega omega)))))))))))))))))))))))))))))
+
+pub wide_pos : (item : ℕ) (turned : Bool) → 0 < wide item turned
+wide_pos item true = (pos_of _ (size_pos item)).1
+wide_pos item false = (pos_of _ (size_pos item)).0
+
+pub high_pos : (item : ℕ) (turned : Bool) → 0 < high item turned
+high_pos item true = (pos_of _ (size_pos item)).0
+high_pos item false = (pos_of _ (size_pos item)).1
+
+-- The garment of a place on the body, after each kind of change.
+
+pub garment_off : (r : Entry) (rest : List Entry) (p : ℕ) → (r.place ≡ p → ⊥) → garment (r ∷ rest) p ≡ garment rest p
+garment_off r rest p not = garment_skip r rest p (λ cell. not cell.0)
+
+pub cond_same : (c : Bool) (g a b : ℕ × ℕ) → (0 < a.0 → b ≡ a) → 0 < (cond c g a).0 → cond c g b ≡ cond c g a
+cond_same true g a b same some = refl
+cond_same false g a b same some = same some
+
+pub garment_append : (list more : List Entry) (p : ℕ) → 0 < (garment list p).0 → garment (list ++ more) p ≡ garment list p
+garment_append [] more p some = absurd (grind (some))
+garment_append (r ∷ rest) more p some =
+  cond_same (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) (garment rest p) (garment (rest ++ more) p)
+    (garment_append rest more p) some
+
+pub garment_but : (list : List Entry) (i : ℕ) (e : Entry) (p : ℕ) → get_elem? list i ≡ Some e → (e.place ≡ p → ⊥) →
+  garment (but list i) p ≡ garment list p
+garment_but [] i e p found off = absurd (grind (found))
+garment_but (r ∷ rest) zero e p found off =
+  let same : r ≡ e = grind (found) in
+  sym (garment_off r rest p (λ is. off (sym (ap (λ a. a.place) same) ∙ is)))
+garment_but (r ∷ rest) (suc i) e p found off =
+  ap (λ g. cond (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) g) (garment_but rest i e p (grind (found)) off)
+
+pub garment_set : (list : List Entry) (i : ℕ) (e u : Entry) (p : ℕ) → get_elem? list i ≡ Some e → (e.place ≡ p → ⊥) →
+  (u.place ≡ p → ⊥) → garment (set list i u) p ≡ garment list p
+garment_set [] i e u p found old new = absurd (grind (found))
+garment_set (r ∷ rest) zero e u p found old new =
+  let same : r ≡ e = grind (found) in
+  garment_off u rest p new ∙ sym (garment_off r rest p (λ is. old (sym (ap (λ a. a.place) same) ∙ is)))
+garment_set (r ∷ rest) (suc i) e u p found old new =
+  ap (λ g. cond (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) g)
+    (garment_set rest i e u p (grind (found)) old new)
+
+abbrev pub recounted : ℕ → Entry → Entry
+recounted c e = record { item = e.item; count = c; place = e.place; x = e.x; y = e.y; turned = e.turned; }
+
+pub garment_recount : (list : List Entry) (i : ℕ) (e : Entry) (c p : ℕ) → get_elem? list i ≡ Some e →
+  garment (set list i (recounted c e)) p ≡ garment list p
+garment_recount [] i e c p found = absurd (grind (found))
+garment_recount (r ∷ rest) zero e c p found =
+  let same : r ≡ e = grind (found) in
+  ap (λ a. garment (a ∷ rest) p) (sym same)
+garment_recount (r ∷ rest) (suc i) e c p found =
+  ap (λ g. cond (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) g) (garment_recount rest i e c p (grind (found)))
+
+pub garment_others : (q : ℕ) (list : List Entry) (p : ℕ) → (q ≡ p → ⊥) → garment (others q list) p ≡ garment list p
+garment_others q [] p off = refl
+garment_others q (r ∷ rest) p off = elim (ℕ_discrete r.place q) [
+  | yes is ↦
+      ap (λ l. garment l p) (others_in q r rest is) ∙ garment_others q rest p off
+        ∙ sym (garment_off r rest p (λ there. off (sym is ∙ there)))
+  | no other ↦
+      ap (λ l. garment l p) (others_out q r rest other)
+        ∙ ap (λ g. cond (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) g) (garment_others q rest p off)
+]
+
+pub moved_in : (from to : ℕ) (e : Entry) → e.place ≡ from → moved from to e ≡ placed to e
+moved_in from to e same = grind (same)
+
+pub moved_out : (from to : ℕ) (e : Entry) → (e.place ≡ from → ⊥) → moved from to e ≡ e
+moved_out from to e other =
+  let differs : e.place ≢ from = other in
+  grind (differs)
+
+pub garment_relabelled : (from to : ℕ) (list : List Entry) (p : ℕ) → (from ≡ p → ⊥) → (to ≡ p → ⊥) →
+  garment (relabelled from to list) p ≡ garment list p
+garment_relabelled from to [] p one two = refl
+garment_relabelled from to (r ∷ rest) p one two =
+  let further = garment_relabelled from to rest p one two in
+  elim (ℕ_discrete r.place from) [
+    | yes is ↦
+        ap (λ a. garment (a ∷ relabelled from to rest) p) (moved_in from to r is)
+          ∙ garment_off (placed to r) (relabelled from to rest) p two ∙ further
+          ∙ sym (garment_off r rest p (λ there. one (sym is ∙ there)))
+    | no other ↦
+        ap (λ a. garment (a ∷ relabelled from to rest) p) (moved_out from to r other)
+          ∙ ap (λ g. cond (eqb r.place p && eqb r.x 0 && eqb r.y 0) (grid_size r.item) g) further
+  ]
+
+pub garment_here : (r : Entry) (rest : List Entry) (p : ℕ) → Cell r p 0 0 → garment (r ∷ rest) p ≡ grid_size r.item
+garment_here r rest p cell = grind (cell.0, cell.1, cell.2)
+
+-- On the body one place holds one thing, so the garment there is that one.
+pub garment_only : (list : List Entry) (i : ℕ) (e : Entry) (p : ℕ) → get_elem? list i ≡ Some e → Cell e p 0 0 → Pairs list → p < 16 →
+  garment list p ≡ grid_size e.item
+garment_only [] i e p found cell pairs body = absurd (grind (found))
+garment_only (r ∷ rest) zero e p found cell pairs body =
+  let same : r ≡ e = grind (found) in
+  ap (λ a. garment (a ∷ rest) p) same ∙ garment_here e rest p cell
+garment_only (r ∷ rest) (suc i) e p found cell pairs body =
+  let there : get_elem? rest i ≡ Some e = grind (found) in
+  let apart : Apart r e = every_get (Apart r) rest i e pairs.0 there in
+  let off : r.place ≡ p → ⊥ = λ is.
+    let both = apart (cell.0 ∙ sym is) in
+    absurd (omega (both.0, is, body)) in
+  garment_off r rest p off ∙ garment_only rest i e p there cell pairs.1 body
+
+pub garment_empty : (list : List Entry) (p : ℕ) → Every (λ x. x.place ≡ p → ⊥) list → garment list p ≡ (0, 0)
+garment_empty [] p none = refl
+garment_empty (r ∷ rest) p none = garment_off r rest p none.0 ∙ garment_empty rest p none.1
+
+pub garment_new : (list : List Entry) (h : Entry) (more : List Entry) (p : ℕ) → Every (λ x. x.place ≡ p → ⊥) list → Cell h p 0 0 →
+  garment (list ++ h ∷ more) p ≡ grid_size h.item
+garment_new [] h more p none cell = garment_here h more p cell
+garment_new (r ∷ rest) h more p none cell = garment_off r (rest ++ h ∷ more) p none.0 ∙ garment_new rest h more p none.1 cell
+
+-- An entry stands in another list too, if the room it lies in is the same there.
+
+pub room_off : (list : List Entry) (place : ℕ) → 24 ≤ place → room_in list place ≡ (0, 0)
+room_off list place high-up = grind (high-up)
+
+pub stands_garment : (list new : List Entry) (e : Entry) →
+  ((p : ℕ) → p + 16 ≡ e.place → p < 8 → 0 < (garment list p).0 → garment new p ≡ garment list p) → Stands list e → Stands new e
+stands_garment list new e same stands =
+  (stands.0, (stands.1.0, λ grid.
+    let fits = stands.1.1 grid in
+    let w = wide_pos e.item e.turned in
+    let cases : (e.place < 24) ⊎ (24 ≤ e.place) = omega in
+    elim cases [
+      | inl low ↦
+          let p = e.place - 16 in
+          let before = room_of list e.place grid low in
+          let after = room_of new e.place grid low in
+          let some : 0 < (garment list p).0 = omega (fits.0, w, ap (λ s. s.0) before) in
+          let kept = same p (omega (grid)) (omega (low, grid)) some in
+          let room : room_in new e.place ≡ room_in list e.place = after ∙ kept ∙ sym before in
+          (omega (fits.0, ap (λ s. s.0) room), omega (fits.1, ap (λ s. s.1) room))
+      | inr above ↦
+          let none : (room_in list e.place).0 ≡ 0 = ap (λ s. s.0) (room_off list e.place above) in
+          absurd (omega (fits.0, w, none))
+    ]))
+
+-- With nothing at a place on the body, nothing lies inside it.
+pub bare : (list : List Entry) (p : ℕ) → Every (Stands list) list → p < 8 → Every (λ x. x.place ≡ p → ⊥) list →
+  Every (λ x. x.place ≡ p + 16 → ⊥) list
+bare list p all small none =
+  every_imp (Stands list) (λ x. x.place ≡ p + 16 → ⊥) (λ x stands is.
+    let grid : 16 ≤ x.place = omega (is) in
+    let fits = stands.1.1 grid in
+    let w = wide_pos x.item x.turned in
+    let low : x.place < 24 = omega (is, small) in
+    let back : x.place - 16 ≡ p = omega (is) in
+    let room : room_in list x.place ≡ (0, 0) =
+      room_of list x.place grid low ∙ ap (garment list) back ∙ garment_empty list p none in
+    let zeroed : (room_in list x.place).0 ≡ 0 = ap (λ s. s.0) room in
+    absurd (omega (fits.0, w, zeroed))) list all
+
+-- No two in each other's way.
+
+pub apart_sym : (a b : Entry) → Apart a b → Apart b a
+apart_sym a b apart same =
+  let both = apart (sym same) in
+  ( omega (both.0, same)
+  , elim both.1 [
+      | inl one ↦ inr (inl one)
+      | inr (inl two) ↦ inl two
+      | inr (inr (inl three)) ↦ inr (inr (inr three))
+      | inr (inr (inr four)) ↦ inr (inr (inl four))
+    ] )
+
+pub pairs_set : (list : List Entry) (i : ℕ) (u : Entry) → Pairs list →
+  ((j : ℕ) (x : Entry) → get_elem? list j ≡ Some x → (j ≡ i → ⊥) → Apart u x) → Pairs (set list i u)
+pairs_set [] i u pairs clear = tt
+pairs_set (r ∷ rest) zero u pairs clear =
+  (every_intro (Apart u) rest (λ j x found. clear (suc j) x (grind (found)) (λ is. absurd (grind (is)))), pairs.1)
+pairs_set (r ∷ rest) (suc i) u pairs clear =
+  let first : Apart u r = clear zero r refl (λ is. absurd (grind (is))) in
+  ( every_set (Apart r) rest i u pairs.0 (apart_sym u r first)
+  , pairs_set rest i u pairs.1 (λ j x found other. clear (suc j) x (grind (found)) (λ is. other (grind (is)))) )
+
+pub pairs_recount : (list : List Entry) (i : ℕ) (e : Entry) (c : ℕ) → get_elem? list i ≡ Some e → Pairs list →
+  Pairs (set list i (recounted c e))
+pairs_recount [] i e c found pairs = tt
+pairs_recount (r ∷ rest) zero e c found pairs =
+  let same : r ≡ e = grind (found) in
+  (subst (λ a. Every (Apart a) rest) same pairs.0, pairs.1)
+pairs_recount (r ∷ rest) (suc i) e c found pairs =
+  let there : get_elem? rest i ≡ Some e = grind (found) in
+  ( every_set (Apart r) rest i (recounted c e) pairs.0 (every_get (Apart r) rest i e pairs.0 there)
+  , pairs_recount rest i e c there pairs.1 )
+
+pub pairs_but : (list : List Entry) (i : ℕ) → Pairs list → Pairs (but list i)
+pairs_but [] zero pairs = tt
+pairs_but [] (suc i) pairs = tt
+pairs_but (r ∷ rest) zero pairs = pairs.1
+pairs_but (r ∷ rest) (suc i) pairs = (every_but (Apart r) rest i pairs.0, pairs_but rest i pairs.1)
+
+pub pairs_append : (a b : List Entry) → Pairs a → Pairs b → Every (λ x. Every (Apart x) b) a → Pairs (a ++ b)
+pairs_append [] b one two cross = two
+pairs_append (r ∷ rest) b one two cross =
+  (every_append (Apart r) rest b one.0 cross.0, pairs_append rest b one.1 two cross.1)
+
+pub every_others_if : (so : Entry → Type 0) (q : ℕ) (list : List Entry) → Every (λ x. (x.place ≡ q → ⊥) → so x) list →
+  Every so (others q list)
+every_others_if so q [] all = tt
+every_others_if so q (r ∷ rest) all =
+  let further = every_others_if so q rest all.1 in
+  elim (ℕ_discrete r.place q) [
+    | yes is ↦ subst (Every so) (sym (others_in q r rest is)) further
+    | no other ↦ subst (Every so) (sym (others_out q r rest other)) (all.0 other, further)
+  ]
+
+pub every_those_if : (so : Entry → Type 0) (q : ℕ) (list : List Entry) → Every (λ x. x.place ≡ q → so x) list → Every so (those q list)
+every_those_if so q [] all = tt
+every_those_if so q (r ∷ rest) all =
+  let further = every_those_if so q rest all.1 in
+  elim (ℕ_discrete r.place q) [
+    | yes is ↦ subst (Every so) (sym (those_in q r rest is)) (all.0 is, further)
+    | no other ↦ subst (Every so) (sym (those_out q r rest other)) further
+  ]
+
+pub pairs_others : (q : ℕ) (list : List Entry) → Pairs list → Pairs (others q list)
+pairs_others q [] pairs = tt
+pairs_others q (r ∷ rest) pairs =
+  let further = pairs_others q rest pairs.1 in
+  elim (ℕ_discrete r.place q) [
+    | yes is ↦ subst Pairs (sym (others_in q r rest is)) further
+    | no other ↦ subst Pairs (sym (others_out q r rest other))
+        (every_others_if (Apart r) q rest (every_imp (Apart r) (λ x. (x.place ≡ q → ⊥) → Apart r x) (λ x one _. one) rest pairs.0), further)
+  ]
+
+pub pairs_those : (q : ℕ) (list : List Entry) → Pairs list → Pairs (those q list)
+pairs_those q [] pairs = tt
+pairs_those q (r ∷ rest) pairs =
+  let further = pairs_those q rest pairs.1 in
+  elim (ℕ_discrete r.place q) [
+    | yes is ↦ subst Pairs (sym (those_in q r rest is))
+        (every_those_if (Apart r) q rest (every_imp (Apart r) (λ x. x.place ≡ q → Apart r x) (λ x one _. one) rest pairs.0), further)
+    | no other ↦ subst Pairs (sym (those_out q r rest other)) further
+  ]
+
+pub every_all_to : (so : Entry → Type 0) (to : ℕ) (list : List Entry) → Every (λ x. so (placed to x)) list → Every so (all_to to list)
+every_all_to so to [] all = tt
+every_all_to so to (r ∷ rest) all = (all.0, every_all_to so to rest all.1)
+
+-- All of one place go to one grid together.
+pub pairs_all_to : (from to : ℕ) (list : List Entry) → 16 ≤ to → Every (λ x. x.place ≡ from) list → Pairs list → Pairs (all_to to list)
+pairs_all_to from to [] grid all pairs = tt
+pairs_all_to from to (r ∷ rest) grid all pairs =
+  ( every_all_to (Apart (placed to r)) to rest
+      (every_intro (λ x. Apart (placed to r) (placed to x)) rest (λ j x found _.
+        let both = every_get (Apart r) rest j x pairs.0 found
+          (every_get (λ y. y.place ≡ from) rest j x all.1 found ∙ sym all.0) in
+        (grid, both.1)))
+  , pairs_all_to from to rest grid all.1 pairs.1 )
+
+pub apart_moved : (from to : ℕ) (a b : Entry) → 16 ≤ to → (a.place ≡ to → ⊥) → (b.place ≡ to → ⊥) → Apart a b →
+  Apart (moved from to a) (moved from to b)
+apart_moved from to a b grid off-a off-b apart = elim (ℕ_discrete a.place from) [
+  | yes one ↦ elim (ℕ_discrete b.place from) [
+      | yes two ↦
+          let both = apart (two ∙ sym one) in
+          let after : Apart (placed to a) (placed to b) = λ _. (grid, both.1) in
+          subst (λ p. Apart p (moved from to b)) (sym (moved_in from to a one))
+            (subst (Apart (placed to a)) (sym (moved_in from to b two)) after)
+      | no two ↦
+          let after : Apart (placed to a) b = λ same. absurd (off-b same) in
+          subst (λ p. Apart p (moved from to b)) (sym (moved_in from to a one))
+            (subst (Apart (placed to a)) (sym (moved_out from to b two)) after)
+    ]
+  | no one ↦ elim (ℕ_discrete b.place from) [
+      | yes two ↦
+          let after : Apart a (placed to b) = λ same. absurd (off-a (sym same)) in
+          subst (λ p. Apart p (moved from to b)) (sym (moved_out from to a one))
+            (subst (Apart a) (sym (moved_in from to b two)) after)
+      | no two ↦
+          subst (λ p. Apart p (moved from to b)) (sym (moved_out from to a one))
+            (subst (Apart a) (sym (moved_out from to b two)) apart)
+    ]
+]
+
+pub every_relabelled : (so : Entry → Type 0) (from to : ℕ) (list : List Entry) → Every (λ x. so (moved from to x)) list →
+  Every so (relabelled from to list)
+every_relabelled so from to [] all = tt
+every_relabelled so from to (r ∷ rest) all = (all.0, every_relabelled so from to rest all.1)
+
+pub pairs_relabelled : (from to : ℕ) (list : List Entry) → 16 ≤ to → Every (λ x. x.place ≡ to → ⊥) list → Pairs list →
+  Pairs (relabelled from to list)
+pairs_relabelled from to [] grid none pairs = tt
+pairs_relabelled from to (r ∷ rest) grid none pairs =
+  ( every_relabelled (Apart (moved from to r)) from to rest
+      (every_intro (λ x. Apart (moved from to r) (moved from to x)) rest (λ j x found.
+        apart_moved from to r x grid none.0 (every_get (λ y. y.place ≡ to → ⊥) rest j x none.1 found)
+          (every_get (Apart r) rest j x pairs.0 found)))
+  , pairs_relabelled from to rest grid none.1 pairs.1 )
+
+-- What `room` found, as `Every`: no entry of the list is in the way of the entry `t`, seen from either side.
+pub clear_apart : (list : List Entry) (t : Entry) → Clear list t.item t.place t.x t.y t.turned None → Every (λ x. Apart x t) list
+clear_apart list t clear =
+  every_intro (λ x. Apart x t) list (λ j x found. apart_sym t x (clear j x found (λ is. absurd (grind (is)))))
+
+-- One change after another.
+
+pub neat_recount : (list : List Entry) (i : ℕ) (e : Entry) (c : ℕ) → get_elem? list i ≡ Some e → 0 < c → Neat list →
+  Neat (set list i (recounted c e))
+neat_recount list i e c found some neat =
+  let new = set list i (recounted c e) in
+  let step : (x : Entry) → Stands list x → Stands new x =
+    λ x stands. stands_garment list new x (λ p _ _ _. garment_recount list i e c p found) stands in
+  let all = every_imp (Stands list) (Stands new) step list neat.0 in
+  let old = step e (every_get (Stands list) list i e neat.0 found) in
+  (every_set (Stands new) list i (recounted c e) all (some, old.1), pairs_recount list i e c found neat.1)
+
+pub neat_but : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
+  (e.place < 8 → Every (λ x. x.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (but list i)
+neat_but list i e found empty neat =
+  let new = but list i in
+  let outside : Every (λ x. e.place < 8 → x.place ≡ e.place + 16 → ⊥) list =
+    every_intro (λ x. e.place < 8 → x.place ≡ e.place + 16 → ⊥) list
+      (λ j x at small. every_get (λ y. y.place ≡ e.place + 16 → ⊥) list j x (empty small) at) in
+  let all : Every (Stands new) list =
+    every_intro (Stands new) list (λ j x at.
+      stands_garment list new x (λ p is small _.
+          garment_but list i e p found (λ same.
+            every_get (λ y. e.place < 8 → y.place ≡ e.place + 16 → ⊥) list j x outside at (omega (same, small))
+              (omega (same, is))))
+        (every_get (Stands list) list j x neat.0 at)) in
+  (every_but (Stands new) list i all, pairs_but list i neat.1)
+
+pub neat_push : (list : List Entry) (t : Entry) → Neat list → Stands list t → Every (λ x. Apart x t) list → Neat (list ++ [ t ])
+neat_push list t neat stands clear =
+  let new = list ++ [ t ] in
+  let step : (x : Entry) → Stands list x → Stands new x =
+    λ x old. stands_garment list new x (λ p _ _ some. garment_append list [ t ] p some) old in
+  let all = every_imp (Stands list) (Stands new) step list neat.0 in
+  let cross : Every (λ x. Every (Apart x) [ t ]) list =
+    every_imp (λ x. Apart x t) (λ x. Every (Apart x) [ t ]) (λ x one. (one, tt)) list clear in
+  (every_append (Stands new) list [ t ] all (step t stands, tt), pairs_append list [ t ] neat.1 (tt, tt) cross)
+
+-- With the entry at `i` gone from the reckoning, is a place on the body empty?
+pub vacated : (list : List Entry) (i : ℕ) (e : Entry) (item place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → place < 8 →
+  (e.place ≡ place → ⊥) → Clear list item place x y turned (Some i) → Every (λ z. z.place ≡ place → ⊥) list
+vacated list i e item place x y turned found small elsewhere clear =
+  every_intro (λ z. z.place ≡ place → ⊥) list (λ j z at is. elim (ℕ_discrete j i) [
+    | yes same ↦
+        let found-j : get_elem? list i ≡ Some z = subst (λ k. get_elem? list k ≡ Some z) same at in
+        let one : e ≡ z = grind (found, found-j) in
+        elsewhere (ap (λ a. a.place) one ∙ is)
+    | no other ↦
+        let both = clear j z at (λ some. other (grind (some))) is in
+        absurd (omega (both.0, small))
+  ])
+
+-- A whole entry to another cell, with nothing inside it.
+pub neat_move : (list : List Entry) (i : ℕ) (e : Entry) (place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e →
+  Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → (e.place < 8 → place ≡ e.place + 16 → ⊥) →
+  (e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (set list i (laid place x y turned e))
+neat_move list i e place x y turned found fits clear pocket empty neat =
+  let u = laid place x y turned e in
+  let new = set list i u in
+  let old-stands = every_get (Stands list) list i e neat.0 found in
+  let taken-up : Every (λ z. place < 8 → z.place ≡ place + 16 → ⊥) list =
+    every_intro (λ z. place < 8 → z.place ≡ place + 16 → ⊥) list (λ j z at small. elim (ℕ_discrete e.place place) [
+      | yes same ↦ λ is.
+          every_get (λ w. w.place ≡ e.place + 16 → ⊥) list j z (empty (omega (same, small))) at (omega (same, is))
+      | no other ↦
+          every_get (λ w. w.place ≡ place + 16 → ⊥) list j z
+            (bare list place neat.0 small (vacated list i e e.item place x y turned found small other clear)) at
+    ]) in
+  let inside : Every (λ z. e.place < 8 → z.place ≡ e.place + 16 → ⊥) list =
+    every_intro (λ z. e.place < 8 → z.place ≡ e.place + 16 → ⊥) list
+      (λ j z at small. every_get (λ w. w.place ≡ e.place + 16 → ⊥) list j z (empty small) at) in
+  let all : Every (Stands new) list =
+    every_intro (Stands new) list (λ j z at.
+      stands_garment list new z (λ p is small _.
+          garment_set list i e u p found
+            (λ same. every_get (λ w. e.place < 8 → w.place ≡ e.place + 16 → ⊥) list j z inside at (omega (same, small))
+              (omega (same, is)))
+            (λ same. every_get (λ w. place < 8 → w.place ≡ place + 16 → ⊥) list j z taken-up at (omega (same, small))
+              (omega (same, is))))
+        (every_get (Stands list) list j z neat.0 at)) in
+  let moved-one : Stands new u =
+    stands_garment list new u (λ p is small _.
+        garment_set list i e u p found (λ same. pocket (omega (same, small)) (omega (same, is))) (λ same. absurd (omega (same, is))))
+      (old-stands.0, fits) in
+  (every_set (Stands new) list i u all moved-one, pairs_set list i u neat.1 (λ j z at other. clear j z at (λ some. other (grind (some)))))
+
+-- A garment with things in it to another place on the body: the things go along.
+pub neat_carry : (list : List Entry) (i : ℕ) (e : Entry) (place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → e.place < 8 →
+  place < 8 → (e.place ≡ place → ⊥) → Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → Neat list →
+  Neat (relabelled (e.place + 16) (place + 16) (set list i (laid place x y turned e)))
+neat_carry list i e place x y turned found worn small elsewhere fits clear neat =
+  let u = laid place x y turned e in
+  let from = e.place + 16 in
+  let to = place + 16 in
+  let m = set list i u in
+  let new = relabelled from to m in
+  let old-stands = every_get (Stands list) list i e neat.0 found in
+  let body = fits.0 (omega (small)) in
+  let was = old-stands.1.0 (omega (worn)) in
+  let none = vacated list i e e.item place x y turned found small elsewhere clear in
+  let free : Every (λ z. z.place ≡ to → ⊥) list = bare list place neat.0 small none in
+  let free-m : Every (λ z. z.place ≡ to → ⊥) m =
+    every_set (λ z. z.place ≡ to → ⊥) list i u free (λ is. absurd (omega (is))) in
+  let pairs-m : Pairs m = pairs_set list i u neat.1 (λ j z at other. clear j z at (λ some. other (grind (some)))) in
+  let long : i < length list = at_bound list i found in
+  let there : get_elem? m i ≡ Some u = at_set_same list i u long in
+  let old-room : garment list e.place ≡ grid_size e.item =
+    garment_only list i e e.place found (refl, was.1, was.2) neat.1 (omega (worn)) in
+  let new-room : garment new place ≡ grid_size e.item =
+    garment_relabelled from to m place (λ is. absurd (omega (is, small, worn))) (λ is. absurd (omega (is)))
+      ∙ garment_only m i u place there (refl, body.1, body.2) pairs-m (omega (small)) in
+  let step : (z : Entry) → Stands list z → (z.place ≡ to → ⊥) → Stands new (moved from to z) =
+    λ z stands off. elim (ℕ_discrete z.place from) [
+      | yes is ↦
+          let w = wide_pos z.item z.turned in
+          let grid : 16 ≤ z.place = omega (is) in
+          let fit = stands.1.1 grid in
+          let low : z.place < 24 = omega (is, worn) in
+          let back : z.place - 16 ≡ e.place = omega (is) in
+          let before : room_in list z.place ≡ grid_size e.item =
+            room_of list z.place grid low ∙ ap (garment list) back ∙ old-room in
+          let again : to - 16 ≡ place = omega in
+          let after : room_in new to ≡ grid_size e.item =
+            room_of new to (omega) (omega (small)) ∙ ap (garment new) again ∙ new-room in
+          let room : room_in new to ≡ room_in list z.place = after ∙ sym before in
+          let there-now : Stands new (placed to z) =
+            ( stands.0
+            , ( λ low-place. absurd (omega (low-place))
+              , λ _. (omega (fit.0, ap (λ s. s.0) room), omega (fit.1, ap (λ s. s.1) room)) ) ) in
+          subst (Stands new) (sym (moved_in from to z is)) there-now
+      | no other ↦
+          let kept : Stands new z =
+            stands_garment list new z (λ p is small-p _.
+                garment_relabelled from to m p (λ same. absurd (omega (same, small-p))) (λ same. absurd (omega (same, small-p)))
+                  ∙ garment_set list i e u p found (λ same. other (omega (same, is))) (λ same. off (omega (same, is))))
+              stands in
+          subst (Stands new) (sym (moved_out from to z other)) kept
+    ] in
+  let all-list : Every (λ z. Stands new (moved from to z)) list =
+    every_intro (λ z. Stands new (moved from to z)) list (λ j z at.
+      step z (every_get (Stands list) list j z neat.0 at) (every_get (λ w. w.place ≡ to → ⊥) list j z free at)) in
+  let self : Stands new u = (old-stands.0, (fits.0, λ grid. absurd (omega (grid, small)))) in
+  let moved-u : moved from to u ≡ u = moved_out from to u (λ is. absurd (omega (is, small))) in
+  let all-m : Every (λ z. Stands new (moved from to z)) m =
+    every_set (λ z. Stands new (moved from to z)) list i u all-list (subst (Stands new) (sym moved-u) self) in
+  (every_relabelled (Stands new) from to m all-m, pairs_relabelled from to m (omega) free-m pairs-m)
+
+-- What `part` leaves behind, when the entry was worn or held.
+pub neat_others : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → Neat list →
+  Neat (others (e.place + 16) (but list i))
+neat_others list i e found neat =
+  let q = e.place + 16 in
+  let new = others q (but list i) in
+  let step : Every (λ x. (x.place ≡ q → ⊥) → Stands new x) list =
+    every_intro (λ x. (x.place ≡ q → ⊥) → Stands new x) list (λ j x at off.
+      stands_garment list new x (λ p is small _.
+          garment_others q (but list i) p (λ same. off (omega (same, is)))
+            ∙ garment_but list i e p found (λ same. off (omega (same, is))))
+        (every_get (Stands list) list j x neat.0 at)) in
+  ( every_others_if (Stands new) q (but list i) (every_but (λ x. (x.place ≡ q → ⊥) → Stands new x) list i step)
+  , pairs_others q (but list i) (pairs_but list i neat.1) )
+
+pub loose_one : (e : Entry) → 0 < e.count → Loose [ lifted e ]
+loose_one e some =
+  let body : Fits [ lifted e ] e.item 0 0 0 false =
+    (λ _. (omega, refl, refl, refl, λ bad. absurd (omega (bad))), λ grid. absurd (omega (grid))) in
+  (refl, tt, (((some, body), tt), (tt, tt)))
+
+-- What `part` gives when the entry was worn or held: it, and what was inside, as if in the hands.
+pub loose_all : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → e.place < 8 → Neat list →
+  Loose (lifted e ∷ all_to 16 (those (e.place + 16) (but list i)))
+loose_all list i e found worn neat =
+  let q = e.place + 16 in
+  let inner = those q (but list i) in
+  let h = lifted e in
+  let out = h ∷ all_to 16 inner in
+  let old-stands = every_get (Stands list) list i e neat.0 found in
+  let was = old-stands.1.0 (omega (worn)) in
+  let old-room : garment list e.place ≡ grid_size e.item =
+    garment_only list i e e.place found (refl, was.1, was.2) neat.1 (omega (worn)) in
+  let new-room : room_in out 16 ≡ grid_size e.item =
+    room_of out 16 (omega) (omega) ∙ garment_here h (all_to 16 inner) 0 (refl, refl, refl) in
+  let step : Every (λ x. x.place ≡ q → Stands out (placed 16 x)) list =
+    every_intro (λ x. x.place ≡ q → Stands out (placed 16 x)) list (λ j x at is.
+      let stands = every_get (Stands list) list j x neat.0 at in
+      let grid : 16 ≤ x.place = omega (is) in
+      let fit = stands.1.1 grid in
+      let low : x.place < 24 = omega (is, worn) in
+      let back : x.place - 16 ≡ e.place = omega (is) in
+      let before : room_in list x.place ≡ grid_size e.item = room_of list x.place grid low ∙ ap (garment list) back ∙ old-room in
+      let room : room_in out 16 ≡ room_in list x.place = new-room ∙ sym before in
+      ( stands.0
+      , ( λ low-place. absurd (omega (low-place))
+        , λ _. (omega (fit.0, ap (λ s. s.0) room), omega (fit.1, ap (λ s. s.1) room)) ) )) in
+  let all : Every (Stands out) (all_to 16 inner) =
+    every_all_to (Stands out) 16 inner
+      (every_those_if (λ x. Stands out (placed 16 x)) q (but list i)
+        (every_but (λ x. x.place ≡ q → Stands out (placed 16 x)) list i step)) in
+  let sixteen : Every (λ t. t.place ≡ 16) (all_to 16 inner) =
+    every_all_to (λ t. t.place ≡ 16) 16 inner (every_intro (λ x. (placed 16 x).place ≡ 16) inner (λ j x at. refl)) in
+  let body : Fits out e.item 0 0 0 false =
+    (λ _. (omega, refl, refl, refl, λ bad. absurd (omega (bad))), λ grid. absurd (omega (grid))) in
+  let first : Every (Apart h) (all_to 16 inner) =
+    every_all_to (Apart h) 16 inner
+      (every_intro (λ x. Apart h (placed 16 x)) inner (λ j x at bad. absurd (omega (bad)))) in
+  let same : Every (λ x. x.place ≡ q) inner =
+    every_those_if (λ x. x.place ≡ q) q (but list i)
+      (every_intro (λ x. x.place ≡ q → x.place ≡ q) (but list i) (λ j x at is. is)) in
+  let rest : Pairs (all_to 16 inner) =
+    pairs_all_to q 16 inner (omega) same (pairs_those q (but list i) (pairs_but list i neat.1)) in
+  (refl, sixteen, (((old-stands.0, body), all), (first, rest)))
+
+-- And `join`: the first entry to where `room` said it may lie, the others inside it.
+pub neat_join : (list : List Entry) (h : Entry) (rest : List Entry) (place x y : ℕ) (turned : Bool) → Neat list → Loose (h ∷ rest) →
+  Fits list h.item place x y turned → Clear list h.item place x y turned None → (0 < length rest → place < 8) →
+  Neat (list ++ laid place x y turned h ∷ all_to (place + 16) rest)
+neat_join list h [] place x y turned neat loose fits clear worn =
+  let head = laid place x y turned h in
+  neat_push list head neat (loose.2.0.0.0, fits) (clear_apart list head clear)
+neat_join list h (r ∷ more) place x y turned neat loose fits clear worn =
+  let rest = r ∷ more in
+  let head = laid place x y turned h in
+  let to = place + 16 in
+  let inner = all_to to rest in
+  let new = list ++ head ∷ inner in
+  let small : place < 8 = worn (grind) in
+  let body = fits.0 (omega (small)) in
+  let loose-stands = loose.2.0 in
+  let was = loose-stands.0.1.0 (omega (loose.0)) in
+  let none : Every (λ z. z.place ≡ place → ⊥) list =
+    every_intro (λ z. z.place ≡ place → ⊥) list (λ j z at is.
+      let both = clear j z at (λ bad. absurd (grind (bad))) is in
+      absurd (omega (both.0, small))) in
+  let free : Every (λ z. z.place ≡ to → ⊥) list = bare list place neat.0 small none in
+  let new-room : garment new place ≡ grid_size h.item = garment_new list head inner place none (refl, body.1, body.2) in
+  let their-room : garment (h ∷ rest) 0 ≡ grid_size h.item = garment_here h rest 0 (loose.0, was.1, was.2) in
+  let step : (z : Entry) → Stands list z → Stands new z =
+    λ z stands. stands_garment list new z (λ p _ _ some. garment_append list (head ∷ inner) p some) stands in
+  let one : Every (Stands new) list = every_imp (Stands list) (Stands new) step list neat.0 in
+  let self : Stands new head = (loose-stands.0.0, (fits.0, λ grid. absurd (omega (grid, small)))) in
+  let theirs : Every (λ z. Stands new (placed to z)) rest =
+    every_intro (λ z. Stands new (placed to z)) rest (λ j z at.
+      let stands = every_get (Stands (h ∷ rest)) rest j z loose-stands.1 at in
+      let sixteen : z.place ≡ 16 = every_get (λ t. t.place ≡ 16) rest j z loose.1 at in
+      let grid : 16 ≤ z.place = omega (sixteen) in
+      let fit = stands.1.1 grid in
+      let before : room_in (h ∷ rest) z.place ≡ grid_size h.item =
+        ap (room_in (h ∷ rest)) sixteen ∙ room_of (h ∷ rest) 16 (omega) (omega) ∙ their-room in
+      let again : to - 16 ≡ place = omega in
+      let after : room_in new to ≡ grid_size h.item = room_of new to (omega) (omega (small)) ∙ ap (garment new) again ∙ new-room in
+      let room : room_in new to ≡ room_in (h ∷ rest) z.place = after ∙ sym before in
+      ( stands.0
+      , ( λ low-place. absurd (omega (low-place))
+        , λ _. (omega (fit.0, ap (λ s. s.0) room), omega (fit.1, ap (λ s. s.1) room)) ) )) in
+  let all : Every (Stands new) new =
+    every_append (Stands new) list (head ∷ inner) one (self, every_all_to (Stands new) to rest theirs) in
+  let head-pairs : Pairs (head ∷ inner) =
+    ( every_all_to (Apart head) to rest
+        (every_intro (λ z. Apart head (placed to z)) rest (λ j z at bad. absurd (omega (bad))))
+    , pairs_all_to 16 to rest (omega) loose.1 loose.2.1.1 ) in
+  let apart-head = clear_apart list head clear in
+  let cross : Every (λ a. Every (Apart a) (head ∷ inner)) list =
+    every_intro (λ a. Every (Apart a) (head ∷ inner)) list (λ j a at.
+      ( every_get (λ w. Apart w head) list j a apart-head at
+      , every_all_to (Apart a) to rest
+          (every_intro (λ z. Apart a (placed to z)) rest (λ k z _ same.
+            absurd (every_get (λ w. w.place ≡ to → ⊥) list j a free at (sym same)))) )) in
+  (all, pairs_append list (head ∷ inner) neat.1 head-pairs cross)
