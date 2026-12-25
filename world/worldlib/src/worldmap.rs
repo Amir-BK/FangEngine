@@ -27,6 +27,7 @@ use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
 use worldgen::townname::town_name;
+use worldgen::clearings::open;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
 use crate::town::{grid_spec_of, house_gone, organic_spec_of, placed_spec, HouseSpec};
@@ -395,7 +396,7 @@ impl Baker {
                 for k in 0..4 {
                     let ex = if k & 1 != 0 { 0.3 } else { -0.3 } * s.cell;
                     let ey = if k & 2 != 0 { 0.3 } else { -0.3 } * s.cell;
-                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125;
+                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125 * (1.0 - open(seed, x + ex, y + ey));
                 }
                 c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
                 if seed.relief {
