@@ -396,6 +396,64 @@ record that is news, to everybody. A change of a record forces a report as a doo
 
 **The client in this step** only keeps the world the same: `set_fleet(true)` after the stamp, all records forgotten with `Welcome`, `fleet_put` and `rewalk` with `Stands`. Going ahead with a ride is V4b; until then the scripted drivers do it themselves (`netwalk/src/rides.rs`).
 
+#### The players' side (V4b)
+
+Two pieces that are built side by side, and between them one file with what they share, `worldlib/src/convoy.rs`. The server's last part (noise, saves, resets) goes on beside both; it alone changes `.rt` files.
+
+**What is heard once** (built with the server's last part): `Tell::Heard { what, x, y, z }`, in protocol 9, since that is on no server yet. 1 the bell, 2 somebody comes off a bicycle, 3 a car hits something (`loud`: its speed in m/s). Told to everybody within 100 m but the one who did it: his own game has rung already. A bell counts when its bit (16) goes down,
+and no oftener than every 12 steps. `netplay` puts them into `Session::heard`.
+
+**`convoy.rs`: the vehicles of a shared world as a client has them.** Data only.
+
+```rust
+pub struct Rolling {            // a vehicle in use, as it is to be drawn now
+    pub id: u32, pub kind: u8, pub looks: [u8; 3],
+    pub x: f64, pub y: f64, pub z: f64, pub angle: f64, pub pitch: f64, pub roll: f64,   // radians; a bicycle's lean is its roll
+    pub steer: f64,             // -1 to 1, as the ride has it
+    pub speed: f64,             // game units a second along the heading
+    pub slows: bool,            // the brake lamps
+    pub seats: Vec<u16>,        // who sits where, 0 for nobody
+}
+pub struct Convoy {
+    pub mine: Option<Mine>,     // what one sits in: id, place, kind, looks
+    pub rolling: Vec<Rolling>,  // the others', and one's own as a passenger; made anew by `advance`
+    ..
+}
+impl Convoy {
+    pub fn forget(&mut self);                                           // Welcome, or the line is gone
+    pub fn stands(&mut self, id: u32, s: &Stand, seats: &[u16]);        // every record, as told
+    pub fn rolls(&mut self, step: u32, id: u32, r: &Rolled);
+    pub fn seated(&mut self, id: u32, place: u8);
+    pub fn seat_of(&self, who: u16) -> Option<(u32, u8)>;
+    pub fn stand(&self, id: u32) -> Option<&Stand>;
+    pub fn advance(&mut self, at: Option<f64>);                         // `at`: Company::now, the server's step that is drawn
+}
+```
+
+`Game::convoy: Option<Convoy>`, there in a shared world only. A vehicle in use is drawn between two `Rolls`, at the same moment in the past as the other players; before the second one has come, where its record says. One in use that no `Rolls` has named for a second is too far off and is not drawn. Its height and tilt are the server's.
+
+**Piece one: going ahead** (`led.rs`, `shared.rs`, `netplay`, `netwalk`).
+
+- `Led` gets the turn, the ride and the fall, as `netwalk/src/rides.rs` has them now: an input that is not answered is kept with its turn and with where it left the feet or the ride; one of another turn, or of the 24 after a fall, counts as nothing pressed. At the wheel the `Now` says nothing about where one is (the `Ride` behind it does): the ride's bits are compared, and taken again from the server's if they differ.
+  What is seen of the difference is eased away as on foot. **The scripted drivers use `Led` after that**, so the gate tests the game's own code; what they had of their own goes.
+- A passenger's inputs are answered and move nothing. He is drawn, and his camera is, where the car is drawn: `Rolling`, not his own `Now`.
+- From `Seated` to the first `Ride` the vehicle stands. Getting out is `put_figure` where the next `Now` has the feet.
+- **Keys:** F asks for the nearest vehicle that `fleet::reaches` allows, any free place (`Board`, 255); aboard, `Leave`. R at another place than the first: over to the wheel. The left mouse button rings the bell, at once here. Space is the handbrake, Shift pedals hard. Aboard neither E nor a blow. While the inventory's window is open the arrows are the window's.
+- F is a wish like E's: nothing happens until the server says so, and nothing is said when it refuses, except where one knows why: "All seats are taken", "Too fast to get out".
+- The prompts, in one place: "F Drive", "F Ride", "F Get in" (somebody drives it), "R Take the wheel", "F Get out", "F Get off".
+
+**Piece two: seen and heard** (`cars.rs`, `bikes.rs`, `cardraw.rs`, `bikedraw.rs`, `sounding.rs`, `survive_sounds.rs`, `online.rs`, `dash.rs`).
+
+- `Cars` and `Bikes` are the same keepers with a switch, `shared`: what stands in a chunk they ask of the world (`World::fleet_in(cx, cy)`: the seed's that no record hides, and the records, each with its looks and, for a bicycle against a wall, its lean), and make a group anew when that chunk's list has changed. They put nothing into the obstacle lists and take nothing out: `fleet` does. A chunk far off, where nobody
+  steps, gets its list for the picture too; it is the same one whatever happened before.
+- One's own vehicle at the wheel is `Cars::driven` or `Bikes::ridden`, set every frame from `Led` between its last two steps. So the camera, the dials, the engine, the tyres, the lamps and the rider's figure are the game's for one, and not a second copy. The same for a passenger, from `Rolling`; the wheel is not in his hands and his dials are not drawn.
+- The others': the same meshes, moved by the graphics card's dynamic buffer as the driven one is, the far mesh beyond 60 m (a bicycle 30), nothing beyond the chunks that cars are drawn in, and none when the buffer is short (as `Online::draw` has it). Wheels turn by the way gone; the cranks while a bicycle does not slow down.
+- **Who sits in them:** on a bicycle the figure rides (`Character::ride`). In a car the figures sit and are seen through the glass, if that looks right with the car's own seats; if it does not, only the names stand over the car. Whoever sits somewhere is not drawn on foot. The names of all who sit in a car stand over its roof in one line.
+- **Sounds:** the engine, tyres and freewheel of the nearest three others (`Emitter`, with their own movement, so that a car that goes by is heard to), the engine's speed worked out from how fast it goes and gathers speed. The bell, the clatter and the crash from `Session::heard`.
+- `FANG_ONLINE_LOG` says what one sits in and where it is, and the vehicles that are drawn, for the checks.
+
+**Checks:** `check-together` with `Led` at the wheel. `check-online`: the first browser drives off, the second sits beside, the Windows exe looks on; all three have the car in one place, and the exe has a picture of it. `check-cars`, `check-bikes`, `check-frames`: the game for one is as it was, to the picture. By eye: a parked street, a car that goes by, a cyclist, two in a car, by day and at night.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").
