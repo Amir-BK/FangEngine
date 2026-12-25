@@ -1243,6 +1243,9 @@ impl Survival {
             if self.signal.station.is_none() {
                 return Some("no radio tower here".to_string());
             }
+            if !self.mode.beacon {
+                return Some("not in hardcore survival".to_string());
+            }
             if full != self.signal.full() {
                 self.throw_switch();
             }

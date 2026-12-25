@@ -83,7 +83,7 @@ pub struct Signal {
     pub source: u8,       // SILENT, CAR_RADIO or AT_TOWER
     pub quality: f64,     // how well it comes through, 0 to 1
     pub in_hall: bool,    // one hears it from the hall's loudspeaker
-    pub at_switch: bool,  // E would throw it
+    pub at_switch: bool,  // E would throw it, if it is not dead (Mode::beacon)
     t: f64,               // seconds of this hum, or of this message
     sending: bool,
     answering: bool,      // the message under way is the answer
@@ -261,9 +261,9 @@ impl Survival {
         }
     }
 
-    // E at the switch.
+    // E at the switch, where the mode has one that works.
     pub fn throw_switch(&mut self) {
-        if self.signal.station.is_none() {
+        if self.signal.station.is_none() || !self.mode.beacon {
             return;
         }
         self.signal.full = !self.signal.full;
