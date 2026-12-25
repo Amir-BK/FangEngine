@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks that no two faces that look different lie in one plane, where they would flicker: all furniture, roads, rooms and the cable car (world/planecheck).
-# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-planes.sh [--no-build] [list] [PART ...]   list: every pair in the chunks; the part "outsides" (the island's other places, which still have such faces) only by name
+# Checks that no two faces that look different lie in one plane, where they would flicker: all furniture, roads, rooms, the cable car and the island's other places (world/planecheck).
+# Usage (Linux; from Git Bash through tools/wsl.sh): bash tools/check-planes.sh [--no-build] [list] [PART ...]   list: every pair in the chunks
 [ "$1" = "--help" ] && { sed -n '2,3p' "$0"; exit 0; }
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build
@@ -10,7 +10,7 @@ fi
 list=
 if [ "$1" = "list" ]; then list=list; shift; fi
 parts=("$@")
-[ $# = 0 ] && parts=(furniture lift lattice organic island-gate highway-junction country-junction gravel-junction track-junction)
+[ $# = 0 ] && parts=(furniture lift outsides lattice organic island-gate highway-junction country-junction gravel-junction track-junction)
 # the parts do not depend on each other: all at once
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 pids=()
