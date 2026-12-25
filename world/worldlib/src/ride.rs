@@ -82,6 +82,22 @@ fn put64(out: &mut Vec<u8>, v: u64) {
     }
 }
 
+fn get32(b: &[u8], at: usize) -> u32 {
+    let mut v = 0;
+    for k in 0..4 {
+        v |= (b[at + k] as u32) << (8 * k);
+    }
+    v
+}
+
+fn get64(b: &[u8], at: usize) -> u64 {
+    let mut v = 0;
+    for k in 0..8 {
+        v |= (b[at + k] as u64) << (8 * k);
+    }
+    v
+}
+
 // ---------------------------------------------------------------- the car
 
 #[derive(Clone, Copy)]
@@ -162,6 +178,15 @@ impl CarRide {
             put64(out, v);
         }
         out.push(self.style);
+    }
+
+    // What `put` wrote; None: not that many bytes.
+    pub fn get(b: &[u8]) -> Option<CarRide> {
+        if b.len() != 65 {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(CarRide { x: f(0), y: f(1), angle: f(2), speed: f(3), steer: f(4), z: f(5), pitch: f(6), roll: f(7), style: b[64] })
     }
 }
 
@@ -336,6 +361,15 @@ impl BikeRide {
             put64(out, v);
         }
         out.push(self.pedals as u8 | (self.hard as u8) << 1);
+    }
+
+    // What `put` wrote; None: not that.
+    pub fn get(b: &[u8]) -> Option<BikeRide> {
+        if b.len() != 81 || b[80] > 3 {
+            return None;
+        }
+        let f = |k: usize| get64(b, 8 * k);
+        Some(BikeRide { at: [f(0), f(1), f(2)], vz: f(3), angle: f(4), speed: f(5), steer: f(6), lean: f(7), crank: f(8), spin: f(9), pedals: b[80] & 1 != 0, hard: b[80] & 2 != 0 })
     }
 }
 

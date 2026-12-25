@@ -1,11 +1,12 @@
 #!/bin/bash
 # Checks the step on foot that the multiplayer server and its clients share (worldlib's walker.rs): world/stepcheck walks figures through streets,
-# houses, surf and sea in both kinds of world, rides cars, boats, bicycles, the An-2 and the helicopter there (ride.rs), and four builds of it have to print the same text to the last bit of every step: the Rattle
+# houses, surf and sea in both kinds of world, rides cars, boats, bicycles, the An-2 and the helicopter there (ride.rs), keeps the cars and bicycles of a
+# shared world there (fleet.rs: the same lists whatever was made first, getting in, out and against them), and four builds of it have to print the same text to the last bit of every step: the Rattle
 # compiler -O3 (the server's side), rustc for Linux, for Windows and for the browser (wasm, run by node). Two minutes, builds included.
 #   bash tools/check-step.sh              build and check
 #   bash tools/check-step.sh --no-build   check the programs already in build/step/
 # Git Bash on Windows (the compilers are in the WSL distro `rattle`); on Linux without the Windows build.
-[ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 O=build/step

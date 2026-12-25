@@ -235,6 +235,17 @@ impl World {
             n += 1;
             built += 1;
         }
+        if self.fleet.on {
+            // (who waits for `settled` gets the vehicles without asking `settle`)
+            for k in 0..self.eyes.len() {
+                let e = self.eyes[k];
+                for dy in -1..2 {
+                    for dx in -1..2 {
+                        self.fleet_dress(e[0] + dx, e[1] + dy);
+                    }
+                }
+            }
+        }
         built
     }
 
