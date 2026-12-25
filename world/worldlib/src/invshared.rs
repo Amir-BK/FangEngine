@@ -104,7 +104,7 @@ impl Around {
         }
         let opened = if self.open != 0 { Some(Opened { id: self.open, item: self.what, cargo: &self.cargo }) } else { None };
         // (`bag_open` false: X is then the window's own, as beside a container)
-        View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, opened: opened, near: near, outfit: outfit, mark: mark, shared: Some(Shared { swims: swims }) }
+        View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, opened: opened, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
     }
 }
 

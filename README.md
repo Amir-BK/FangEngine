@@ -601,6 +601,11 @@ fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** tak
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
+**Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
+part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, the homemade one (made at a
+bench from 2 scrap and 1 tape), a red dot, a rifle scope, a foregrip, a bipod and an extended magazine; which gun takes which is in
+[docs/design/arms.md](docs/design/arms.md). A part belongs to the kind of gun: every pistol you carry has what one has.
+
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
 With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks

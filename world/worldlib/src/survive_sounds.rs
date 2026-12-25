@@ -185,6 +185,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Used => "used",
         EventKind::Dropped => "dropped",
         EventKind::NoRoom => "no room",
+        EventKind::PartOn => "part on",
+        EventKind::PartOff => "part off",
+        EventKind::NoFit => "no fit",
         EventKind::NightWarning => "night warning",
         EventKind::NightFalls => "night falls",
         EventKind::Pack => "pack",
@@ -353,7 +356,10 @@ impl Once {
         }
         match e.kind {
             EventKind::Shot => {
-                let i = self.ring(game, "gun", shot_of(e.amount as u8), chest, 8.0, 1.0);
+                // through a suppressor: duller, quieter, and heard less far
+                let w = e.amount as u8;
+                let hushed = !s.tuned(w).flash;
+                let i = if hushed { self.ring(game, "gun", "hushed", chest, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), chest, 8.0, 1.0) };
                 let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
                 self.rings[i].inputs.push(("indoors", inside));
             }
@@ -481,7 +487,10 @@ impl Once {
             EventKind::Lands => {
                 self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
             }
-            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils | EventKind::NoRoom => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::PartOn | EventKind::PartOff => {
+                self.ring(game, "handling", "ready", chest, 5.0, 1.0);
+            }
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils | EventKind::NoRoom | EventKind::NoFit => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
                 self.rings[i].inside = None;

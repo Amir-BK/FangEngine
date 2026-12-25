@@ -124,3 +124,20 @@ room 0.35
 slide 0.45
 work_hz 3000
 level 0.85
+
+preset hushed
+label Any gun through a suppressor: a dull cough and the metal working
+crack 0.25
+blast 0.6
+blast_len 0.05
+bright 0.35
+thump 0.55
+thump_hz 90
+thump_len 0.07
+dirt 1.6
+tail 0.08
+tail_len 0.5
+room 0.25
+slide 0.6
+work_hz 2500
+level 0.55

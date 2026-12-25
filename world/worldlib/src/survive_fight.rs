@@ -11,6 +11,7 @@ use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::bag::Cell;
 use survival::ballistics;
+use survival::fit;
 use survival::foe;
 use survival::item;
 use survival::needs::SWING_COST;
@@ -234,7 +235,7 @@ impl Survival {
     }
 
     fn start_reload(&mut self, w: u8) {
-        self.fight.reload_left = weapon::def(w).reload;
+        self.fight.reload_left = self.tuned(w).reload;
         self.fight.reloading = w;
         let (x, y, z) = (self.player.x, self.player.y, self.player.z);
         self.event(EventKind::Reload, x, y, z, w as f64);
@@ -251,7 +252,7 @@ impl Survival {
                 self.fight.reload_left -= dt;
                 if self.fight.reload_left <= 1.0e-9 {
                     self.fight.reload_left = 0.0;
-                    let n = weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo));
+                    let n = fit::reload_amount(self.tuned(w).magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo));
                     self.bag.spend(def.ammo, n as u32);
                     self.fight.loaded[w as usize] += n;
                     self.event(EventKind::Reloaded, px, py, pz, n as f64);
@@ -312,7 +313,8 @@ impl Survival {
             }
         }
         self.window_at = at;
-        if s.keys.reload && self.fight.reload_left <= 0.0 && weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+        let tuned = self.tuned(w);
+        if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
             self.start_reload(w);
         }
         let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
@@ -332,14 +334,14 @@ impl Survival {
         self.fight.cooldown = def.cooldown;
         self.fight.shot = 0.0;
         self.event(EventKind::Shot, px, py, pz, w as f64);
-        self.loud(NOISE_SHOT * def.noise);
+        self.loud(NOISE_SHOT * tuned.noise);
         let d = match at {
             Some(p) => [p[0] - from[0], p[1] - from[1], p[2] - from[2]],
             None => [lx, ly, 0.0],
         };
         let yaw = atan2(d[1] as f32, d[0] as f32) as f64;
         let slope = d[2] / (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.0);
-        let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * WINDOW_SHAKE;
+        let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * (WINDOW_SHAKE + tuned.stray);
         // out of the window on that side
         let muzzle = [px + (cos(yaw as f32) as f64) * 48.0, py + (sin(yaw as f32) as f64) * 48.0, from[2] - 8.0];
         if self.ballistics {
@@ -408,12 +410,13 @@ impl Survival {
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
         let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - def.cooldown).max(0.0));
+        let tuned = self.tuned(w);
         let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
         let free = self.fight.cooldown <= 1.0e-9;
         let mut fire = false;
         let mut blow = false;
         if def.gun {
-            if s.keys.reload && self.fight.reload_left <= 0.0 && weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+            if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
                 self.start_reload(w);
             }
             if pull && free && self.fight.reload_left <= 0.0 {
@@ -452,18 +455,18 @@ impl Survival {
             ch.yaw = boom.yaw;
             self.player.yaw = ch.yaw;
         }
-        let bloom_left = if fire { weapon::bloom_after_shot(bloom) } else { bloom };
+        let bloom_left = if fire { fit::bloom_after(bloom, tuned.bloom) } else { bloom };
         // down the sights what is left of the shaking counts half
         let sighted = boom.sights >= survive_sights::SWAP;
         let steady = if sighted { 0.5 } else { 1.0 };
         // with ballistics only the sights are exact (where there are any: FANG_SIGHTS)
         let rough = if self.ballistics && self.sights.allowed && self.player.aiming && !sighted { survive_steady::UNSIGHTED } else { 0.0 };
         let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
-        self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
+        self.fight.spread = if def.gun { cone + tuned.stray + def.spread } else { 0.0 };
         self.pose_hands(s, world, ch, boom, w, fire);
         if fire {
             // the first shot of a burst leaves with the bloom as it was, not as it leaves it
-            let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
+            let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom) + tuned.stray;
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
             if self.ballistics {
@@ -500,7 +503,7 @@ impl Survival {
             weapon: w,
             aim: Vec3::new(0.0, 0.0, 1.0),
             raised: def.gun && (self.player.aiming || self.fight.ready > 0.0),
-            reload: if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / def.reload) as f32 } else { -1.0 },
+            reload: if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / self.tuned(w).reload) as f32 } else { -1.0 },
             swung: self.fight.swung as f32,
             swings: self.fight.swings,
             met: self.fight.met,
@@ -545,7 +548,7 @@ impl Survival {
     fn shoot(&mut self, s: &Step, world: &mut World, ch: &Character, w: u8, cone: f64) {
         let def = weapon::def(w);
         let (px, py) = (self.player.x, self.player.y);
-        self.loud(NOISE_SHOT * def.noise);
+        self.loud(NOISE_SHOT * self.tuned(w).noise);
         let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
@@ -726,7 +729,8 @@ impl Survival {
     pub fn fight_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
         if let Some(h) = self.fight.held.filter(|_h| !self.fight.unseen) {
-            let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
+            let tuned = self.tuned(h.weapon);
+            let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / tuned.reload) as f32 } else { -1.0 };
             if self.sights.scoped() {
                 // through the scope there is no gun, no hand and no flash
                 self.scope_props(ox, oy, out);
@@ -735,7 +739,7 @@ impl Survival {
                 if self.sights.view {
                     self.sights_props(h, place(h.at), out);
                 }
-                if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
+                if weapon::def(h.weapon).gun && tuned.flash && self.fight.shot < FLASH_LIFE {
                     let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
                     survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
                 }

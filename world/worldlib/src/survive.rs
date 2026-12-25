@@ -10,6 +10,7 @@ use fang::batch::Batch;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V, KEY_Z};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Cell};
+use survival::fit::Fitted;
 use survival::item;
 use survival::mode::{self, Mode};
 use survival::needs::{End, Exertion, Needs};
@@ -138,6 +139,9 @@ pub enum EventKind {
     Used,         // the item eaten, drunk or used
     Dropped,      // the item
     NoRoom,       // there was none for the item, which stays where it is
+    PartOn,       // a part was put on the gun in the hands: the item
+    PartOff,      // and taken off again: the item
+    NoFit,        // a part does not go on the gun in the hands: the weapon
     NightWarning, // dusk: the night's number
     NightFalls,   // the night's number
     Pack,         // part of the night's pack arrived: how many
@@ -276,6 +280,7 @@ pub struct Survival {
     pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
     pub wind: [f64; 2],   // in this wind, units a second
     pub arms: bool, // Game::arms_on: Z lies down, guns wander, and the newer weapons lie about (docs/design/arms.md)
+    pub fitted: Fitted, // what is on each kind of gun (survive_fit.rs)
     pub needs: Needs,
     pub bag: Bag,
     pub hand_from: Option<Cell>, // where what is in the hands came from: it goes back there
@@ -385,6 +390,7 @@ impl Survival {
             ballistics: mode::ARCADE.ballistics,
             wind: [0.0, 0.0],
             arms: false,
+            fitted: Fitted::new(),
             needs: Needs::new(),
             bag: Bag::new(),
             hand_from: None,
@@ -582,6 +588,7 @@ impl Survival {
             } else {
                 self.bind_aboard(pressed);
             }
+            self.fit_let_go();
             self.siren_step(cars, pressed, dt);
             if let Some(d) = cars.and_then(|c| c.driven) {
                 if pressed & KEY_F != 0 && d.state.speed.abs() >= crate::cars::EXIT_SPEED {

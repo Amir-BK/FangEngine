@@ -61,7 +61,7 @@ pub fn run(c: &mut Check) {
     }
 
     // 1. Recipe table, surface tier rules, and gamerules sizes/slots.
-    c.line(craft::COUNT == 12 && craft::surface_ok(SURFACE_BENCH, SURFACE_TABLE) && craft::surface_ok(SURFACE_TABLE, SURFACE_GROUND) && !craft::surface_ok(SURFACE_GROUND, SURFACE_TABLE) && !craft::surface_ok(SURFACE_TABLE, SURFACE_BENCH), "craft: 12 recipes and surface tier gating");
+    c.line(craft::COUNT == 13 && craft::count(false) == 12 && craft::surface_ok(SURFACE_BENCH, SURFACE_TABLE) && craft::surface_ok(SURFACE_TABLE, SURFACE_GROUND) && !craft::surface_ok(SURFACE_GROUND, SURFACE_TABLE) && !craft::surface_ok(SURFACE_TABLE, SURFACE_BENCH), "craft: 13 recipes, 12 without the arms switch, and surface tier gating");
     c.line(craft::find("nail_bat") == Some(4) && craft::find("Campfire") == Some(6) && craft::find("scrap_hatchet") == Some(11), "craft: recipe lookup by key or name");
     c.line(bag::slot(item::NAIL_BAT) == bag::SIDE && bag::slot(item::SPEAR) == bag::SIDE && bag::shape(item::JAM_BREAD, false) == (2, 1), "craft: crafted items use gamerules slots and sizes");
 
