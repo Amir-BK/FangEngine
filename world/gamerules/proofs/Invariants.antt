@@ -1,11 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from RattleGenerated.Prelude use Bool, List, None, Some, [], ℕ, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
 from native.List use get_elem?
-from Rattle.gamerules.specs use Clear, Misses, Neat, Nowhere, Stands, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.gamerules.specs use Clear, Fits, Full, Misses, Neat, NoFree, Nowhere, Stands, Within, room_in, stack_size, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.gamerules.crate.proofs.Lists use Adding
 from Rattle.gamerules.crate.given use
@@ -33,15 +33,22 @@ pack-room = record {
 
 abbrev pub pack-spot_in {𝓁} : pack-spot_in-given {𝓁, _}
 pack-spot_in = record {
-  loop-y = λ now. ⊤;
+  loop-y = λ now. (16 ≤ now.place) × ((now.wide, now.high) ≡ room_in now.list.now now.place)
+    × ((x y : ℕ) (turned : Bool) → y < now.y → Fits now.list.now now.item now.place x y turned →
+        Clear now.list.now now.item now.place x y turned None → ⊥);
   loop-y-measure = λ now. now.high - now.y;
-  loop-x = λ now. ⊤;
+  loop-x = λ now. (16 ≤ now.place) × ((now.wide, now.high) ≡ room_in now.list.now now.place)
+    × ((x y : ℕ) (turned : Bool) → y < now.y → Fits now.list.now now.item now.place x y turned →
+        Clear now.list.now now.item now.place x y turned None → ⊥)
+    × ((x : ℕ) (turned : Bool) → x < now.x → Fits now.list.now now.item now.place x now.y turned →
+        Clear now.list.now now.item now.place x now.y turned None → ⊥);
   loop-x-measure = λ now. now.wide - now.x;
 }
 
 abbrev pub pack-spot {𝓁} : pack-spot-given {𝓁, _}
 pack-spot = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (now.order ≡ [ 6, 7, 18, 19, 20, 21, 0 ])
+    × ((j p : ℕ) → j < now.i → get_elem? now.order j ≡ Some p → NoFree now.list.now now.item p);
   loop-i-measure = λ now. 7 - now.i;
 }
 
@@ -55,10 +62,15 @@ pack-count = record {
 abbrev pub pack-add {𝓁} : pack-add-given {𝓁, _}
 pack-add = record {
   onto = λ now. Adding now.item now.n now.args.list.old now.list.old now.left
-    × (Neat now.args.list.old → Neat now.list.old);
+    × (Neat now.args.list.old → Neat now.list.old)
+    × Within now.item now.args.list.old now.list.old
+    × (0 < now.left → (j : ℕ) (e : Entry) → j < now.i → get_elem? now.list.old j ≡ Some e → e.item ≡ now.item →
+        stack_size now.item ≤ e.count);
   onto-measure = λ now. length now.list - now.i;
   free = λ now. Adding now.item now.n now.args.list.old now.list.old now.left
-    × (Neat now.args.list.old → Neat now.list.old);
+    × (Neat now.args.list.old → Neat now.list.old)
+    × Within now.item now.args.list.old now.list.old
+    × (0 < now.left → Full now.list.old now.item);
   free-measure = λ now. now.left;
 }
 

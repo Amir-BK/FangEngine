@@ -199,3 +199,35 @@ SpotIn list item place (Some s) = Free list item place s.0 s.1 s.2
 abbrev pub SpotFound : List Entry → ℕ → Option Entry → Type 0
 SpotFound list item None = ⊤
 SpotFound list item (Some e) = (e.item ≡ item) × Free list e.item e.place e.x e.y e.turned
+
+-- The most of an item in one stack.
+abbrev pub stack_size : ℕ → ℕ
+stack_size i =
+  cond (eqb i 12) 4
+    (cond (eqb i 20) 60
+    (cond (eqb i 21) 24
+    (cond (eqb i 22) 20
+    (cond (eqb i 24) 50
+    (cond (eqb i 23) 5
+    (cond (eqb i 25 || eqb i 26 || eqb i 27) 10
+    (cond (eqb i 35 || eqb i 36) 6
+    (cond (eqb i 37 || eqb i 38 || eqb i 39 || eqb i 40) 4
+    1))))))))
+
+-- No cell of a place takes such a thing, as it is or turned.
+abbrev pub NoFree : List Entry → ℕ → ℕ → Type 0
+NoFree list item place = (x y : ℕ) (turned : Bool) → Fits list item place x y turned → Clear list item place x y turned None → ⊥
+
+-- Nor any cell of any place that a new thing may go to: the shoulder, the side, the grids of what is worn, the hands.
+abbrev pub NoSpot : List Entry → ℕ → Type 0
+NoSpot list item =
+  NoFree list item 6 × NoFree list item 7 × NoFree list item 18 × NoFree list item 19 × NoFree list item 20 × NoFree list item 21
+    × NoFree list item 0
+
+-- Every stack of the item holds all that a stack may.
+abbrev pub Full : List Entry → ℕ → Type 0
+Full list item = (j : ℕ) (e : Entry) → get_elem? list j ≡ Some e → e.item ≡ item → stack_size item ≤ e.count
+
+-- What holds more of the item's measure than a stack was there before, as it is.
+abbrev pub Within : ℕ → List Entry → List Entry → Type 0
+Within item old new = (j : ℕ) (e : Entry) → get_elem? new j ≡ Some e → stack_size item < e.count → get_elem? old j ≡ Some e

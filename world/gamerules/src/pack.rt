@@ -158,6 +158,7 @@ pub fn loose(list: &[Entry]) -> bool
 /// The first free cells of a place for it, as it is or turned: (x, y, turned).
 pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)>
     ensures free { specs.SpotIn list.now item place result }
+    ensures none { result ≡ None → specs.NoFree list.now item place }
 {
     if place < INSIDE {
         return if room(list, item, place, 0, 0, false, None) { Some((0, 0, false)) } else { None };
@@ -184,6 +185,7 @@ pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)>
 /// Clothes are not put on by themselves.
 pub fn spot(list: &[Entry], item: u8) -> Option<Entry>
     ensures free { specs.SpotFound list.now item result }
+    ensures none { result ≡ None → specs.NoSpot list.now item }
 {
     let order = [SHOULDER, SIDE, TOP + INSIDE, VEST + INSIDE, LEGS + INSIDE, BACK + INSIDE, HANDS];
     let mut i = 0;
@@ -218,6 +220,8 @@ pub fn add(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
     ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
     ensures none { result ≡ 0 → list.new ≡ list.old }
     ensures neat { specs.Neat list.old → specs.Neat list.new }
+    ensures within { specs.Within item list.old list.new }
+    ensures full { result < n → specs.Full list.new item × specs.NoSpot list.new item }
 {
     let most = stack(item);
     let mut left = n;

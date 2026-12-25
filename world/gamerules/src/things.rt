@@ -53,6 +53,7 @@ pub fn size(item: u8) -> (u8, u8)
 /// The most in one stack.
 pub fn stack(item: u8) -> u16
     ensures { 0 < result }
+    ensures table { result ≡ specs.stack_size item }
 {
     match item {
         12 => 4,       // bandages

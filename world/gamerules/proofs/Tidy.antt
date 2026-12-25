@@ -10,7 +10,7 @@ from native.List use get_elem?, set
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
 from Rattle.gamerules.specs use
-    Apart, Cell, Clear, Every, Fits, Loose, Misses, Neat, Pairs, Stands, all_to, garment, grid_size, high, laid, lifted, moved, others, placed,
+    Apart, Cell, Clear, Every, Fits, Full, Loose, Within, stack_size, Misses, Neat, Pairs, Stands, all_to, garment, grid_size, high, laid, lifted, moved, others, placed,
     relabelled, room_in, size_of, those, wide
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.gamerules.crate.proofs.Lists use
@@ -675,3 +675,38 @@ pub loose_intro : (list : List Entry) → ((e : Entry) → get_elem? list 0 ≡ 
 loose_intro [] head others neat = tt
 loose_intro (h ∷ rest) head others neat =
   (head h refl, every_intro (λ t. t.place ≡ 16) rest (λ j e found. others (suc j) e omega found), neat)
+
+-- No stack over its measure that was not there before.
+
+pub within_set : (item : ℕ) (old list : List Entry) (i : ℕ) (q : Entry) → i < length list → q.count ≤ stack_size item →
+  Within item old list → Within item old (set list i q)
+within_set item old list i q long under within = λ j e at over.
+  elim (ℕ_discrete j i) [
+    | yes here ↦
+        let same : q ≡ e = grind (at_set_same list i q long, at, here) in
+        absurd (omega (under, over, ap (λ a. a.count) same))
+    | no other ↦ within j e (sym (at_set_other list i j q other) ∙ at) over
+  ]
+
+pub get_push : (list : List Entry) (q : Entry) (j : ℕ) (e : Entry) → get_elem? (list ++ [ q ]) j ≡ Some e →
+  (get_elem? list j ≡ Some e) ⊎ (q ≡ e)
+get_push [] q zero e found = inr (grind (found))
+get_push [] q (suc j) e found = absurd (grind (found))
+get_push (h ∷ rest) q zero e found = inl (grind (found))
+get_push (h ∷ rest) q (suc j) e found = elim (get_push rest q j e (grind (found))) [
+  | inl before ↦ inl (grind (before))
+  | inr same ↦ inr same
+]
+
+pub within_push : (item : ℕ) (old list : List Entry) (q : Entry) → q.count ≤ stack_size item → Within item old list →
+  Within item old (list ++ [ q ])
+within_push item old list q under within = λ j e at over. elim (get_push list q j e at) [
+  | inl before ↦ within j e before over
+  | inr same ↦ absurd (omega (under, over, ap (λ a. a.count) same))
+]
+
+pub full_push : (item : ℕ) (list : List Entry) (q : Entry) → stack_size item ≤ q.count → Full list item → Full (list ++ [ q ]) item
+full_push item list q top full = λ j e at is. elim (get_push list q j e at) [
+  | inl before ↦ full j e before is
+  | inr same ↦ subst (λ a. stack_size item ≤ a.count) same top
+]

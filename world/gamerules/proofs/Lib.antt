@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero
 from std.Path use ap, refl, subst, sym, ◌∙◌
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from native.Decide use ℕ_discrete
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], cond, drop, eqb, false, length, min, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
 from native.List use elements, get_elem?, lengths, set
@@ -12,16 +13,16 @@ from std.List use append-nil, append_assoc
 from Rattle.gamerules.specs use
     Apart, Fits, Loose, Neat, SpotFound, Stands, AtCell, Cell, Clear, Every, Misses, Nowhere, all_to, count_in, garment,
     grid_size, held, high, inside_of, room_in, wide, laid, lifted, moved, others, placed, relabelled, relabelled_to, share,
-    taken, those
+    taken, those, Full, NoSpot, Within, stack_size
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.gamerules.crate.proofs.Lists use
     Adding, adding_push, adding_set, but, but_is, count_all_to, count_append, count_but, count_from, count_relabelled, count_set,
     count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
     set_same, shared, those_in, those_out, every_get, every_intro, every_set, garment_found, garment_none, room_of
 from Rattle.gamerules.crate.proofs.Tidy use
-    clear_apart, clear_of_pairs, pairs_clear, loose_at, loose_intro, wide_pos, high_pos, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
+    clear_apart, clear_of_pairs, full_push, pairs_clear, within_push, within_set, loose_at, loose_intro, wide_pos, high_pos, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
     neat_recount, recounted, stands_garment
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, drop_next
 from Rattle.gamerules.crate.needs use
     pack-add-free-preserved-goal, pack-add-onto-preserved-goal, pack-count-loop-i-preserved-goal,
     pack-take-returns-clause-counted-goal, pack-take-returns-then-n-count-clause-counted-goal,
@@ -36,7 +37,8 @@ from Rattle.gamerules.crate.needs use
     pack-neat-loop-i-preserved-goal, pack-neat-returns-then-not-room-clause-all-goal, pack-neat-returns-clause-right-goal,
     pack-loose-loop-i-preserved-goal, pack-loose-returns-then-len-eq0-clause-right-goal, pack-loose-returns-then-len-eq0-clause-all-goal,
     pack-loose-returns-then-place-ne0-clause-all-goal, pack-loose-returns-then-place-ne16-clause-all-goal,
-    pack-loose-returns-clause-right-goal, pack-loose-returns-clause-all-goal
+    pack-loose-returns-clause-right-goal, pack-loose-returns-clause-all-goal, pack-spot_in-returns-clause-none-goal,
+    pack-spot-returns-clause-none-goal
 
 pub mod Lists
 pub mod Tidy
@@ -125,6 +127,8 @@ pack-add-onto-preserved known =
   let found : get_elem? list i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
   let so-far = known.onto.invariant.0 in
   let order = known.onto.invariant.1 in
+  let within = known.onto.invariant.2 in
+  let full = known.onto.invariant.3 in
   elim known.after-if-item-item.branch [
     | inl way ↦
         let k = way.if-left-most.k in
@@ -145,13 +149,55 @@ pack-add-onto-preserved known =
         ] in
         let added = adding_set item n start list left i k e q so-far found way.if-item-item.is way.if-item-item.is refl
           sizes.0 sizes.1 in
+        let most-is : known.stack-most.result ≡ stack_size item = known.stack-most.ensures.table in
+        let next : known.i.result ≡ i + 1 = known.i.is in
+        let long : i < length list = at_bound list i found in
+        let bound : k ≤ known.stack-most.result - e.count = elim way.if-left-most.branch [
+          | inl w ↦ omega (w.k-is, w.if-left-most.is)
+          | inr w ↦ omega (w.k-is, w.k.is)
+        ] in
+        let under : q.count ≤ stack_size item = omega (most-is, bound, room) in
+        let k-most : 0 < left - k → k ≡ known.stack-most.result - e.count = elim way.if-left-most.branch [
+          | inl w ↦ λ more. absurd (omega (w.k-is, more))
+          | inr w ↦ λ _. w.k-is ∙ w.k.is
+        ] in
         ( subst (λ l. Adding item n start l known.after-if-item-item.left) (sym new)
             (subst (λ m. Adding item n start (set list i q) m) (sym rest) added)
-        , λ neat. subst Neat (sym new) (neat_recount list i e (e.count + k) found (omega (sizes.0)) (order neat)) )
+        , λ neat. subst Neat (sym new) (neat_recount list i e (e.count + k) found (omega (sizes.0)) (order neat))
+        , subst (λ l. Within item start l) (sym new) (within_set item start list i q long under within)
+        , λ more j x less at is.
+            let whole : stack_size item ≤ q.count = omega (most-is, room, k-most (omega (rest, more))) in
+            let now : get_elem? (set list i q) j ≡ Some x = subst (λ l. get_elem? l j ≡ Some x) new at in
+            elim (ℕ_discrete j i) [
+              | yes here ↦
+                  let same : q ≡ x = grind (at_set_same list i q long, now, here) in
+                  subst (λ a. stack_size item ≤ a.count) same whole
+              | no other ↦
+                  let old : get_elem? list j ≡ Some x = sym (at_set_other list i j q other) ∙ now in
+                  full (omega (rest, more)) j x (omega (next, less, other)) old is
+            ] )
     | inr way ↦
+        let next : known.i.result ≡ i + 1 = known.i.is in
         ( subst (λ l. Adding item n start l known.after-if-item-item.left) (sym way.list-is)
             (subst (λ m. Adding item n start list m) (sym way.left-is) so-far)
-        , λ neat. subst Neat (sym way.list-is) (order neat) )
+        , λ neat. subst Neat (sym way.list-is) (order neat)
+        , subst (λ l. Within item start l) (sym way.list-is) within
+        , λ more j x less at is.
+            let now : get_elem? list j ≡ Some x = subst (λ l. get_elem? l j ≡ Some x) way.list-is at in
+            let some : 0 < left = omega (way.left-is, more) in
+            let cases : (j < i) ⊎ (j ≡ i) = omega (next, less) in
+            elim cases [
+              | inl before ↦ full some j x before now is
+              | inr here ↦
+                  let same : e ≡ x = grind (found, now, here) in
+                  elim way.not-then-item-item.branch [
+                    | inl w ↦ absurd (w.if-item-item.is (ap (λ a. a.item) same ∙ is))
+                    | inr (inl w) ↦
+                        let top : stack_size item ≤ e.count = omega (w.if-count-most.is, known.stack-most.ensures.table) in
+                        subst (λ a. stack_size item ≤ a.count) same top
+                    | inr (inr w) ↦ absurd (omega (w.if-left-gt0.is, some))
+                  ]
+            ] )
   ]
 
 pub pack-add-free-preserved {𝓁} : pack-add-free-preserved-goal {𝓁}
@@ -185,9 +231,21 @@ pack-add-free-preserved known =
   let fits : Fits list item at.place at.x at.y at.turned = subst (λ it. Fits list it at.place at.x at.y at.turned) found.0 found.1.0 in
   let clear : Clear list item at.place at.x at.y at.turned None =
     subst (λ it. Clear list it at.place at.x at.y at.turned None) found.0 found.1.1 in
+  let most-is : known.stack-most.result ≡ stack_size item = known.stack-most.ensures.table in
+  let under : k ≤ stack_size item = elim known.if-left-most-2.branch [
+    | inl w ↦ omega (w.k-is, w.if-left-most-2.is, most-is)
+    | inr w ↦ omega (w.k-is, most-is)
+  ] in
   ( subst (λ l. Adding item n start l known.left.result) (sym new) (subst (λ m. Adding item n start (list ++ [ q ]) m) (sym rest) added)
   , λ neat. subst Neat (sym new)
-      (neat_push list q (known.free.invariant.1 neat) (sizes.0, fits) (clear_apart list q clear)) )
+      (neat_push list q (known.free.invariant.1 neat) (sizes.0, fits) (clear_apart list q clear))
+  , subst (λ l. Within item start l) (sym new) (within_push item start list q under known.free.invariant.2)
+  , λ more.
+      let top : stack_size item ≤ k = elim known.if-left-most-2.branch [
+        | inl w ↦ absurd (omega (w.k-is, rest, more))
+        | inr w ↦ omega (w.k-is, most-is)
+      ] in
+      subst (λ l. Full l item) (sym new) (full_push item list q top (known.free.invariant.3 some)) )
 
 -- Moving: onto a stack, a part of a stack to free cells, or the whole entry, with what is in it.
 
@@ -907,3 +965,25 @@ pack-loose-returns-clause-right known = λ yes.
       sym (ap (λ a. a.place) same) ∙ grind (known.if-place-ne0.is))
     (λ j e one found. known.loop-i.invariant.1 j e one (omega (past, seen, at_bound list j found)) found)
     (known.neat.ensures.right yes)
+
+-- No free cell: the loops have looked at every cell that such a thing could lie on.
+
+pub pack-spot_in-returns-clause-none {𝓁} : pack-spot_in-returns-clause-none-goal {𝓁}
+pack-spot_in-returns-clause-none known = λ _ x y turned fits clear.
+  let item = known.args.item in
+  let inside : 16 ≤ known.args.place = known.loop-y.invariant.0 in
+  let past : known.grid_of-wide.result.1 ≤ known.loop-y.y = known.loop-y-test.is in
+  let tall = high_pos item turned in
+  let fits-high = (fits.1 inside).1 in
+  let grid : known.grid_of-wide.result.1 ≡ (room_in known.args.list.now known.args.place).1 =
+    ap (λ p. p.1) known.grid_of-wide.ensures.of in
+  let below : y < known.loop-y.y = omega (past, tall, fits-high, grid) in
+  known.loop-y.invariant.2 x y turned below fits clear
+
+pub pack-spot-returns-clause-none {𝓁} : pack-spot-returns-clause-none-goal {𝓁}
+pack-spot-returns-clause-none known = λ _.
+  let past : 7 ≤ known.loop-i.i = known.loop-i-test.is in
+  let looked = known.loop-i.invariant.1 in
+  ( looked 0 6 (omega (past)) refl, looked 1 7 (omega (past)) refl, looked 2 18 (omega (past)) refl
+  , looked 3 19 (omega (past)) refl, looked 4 20 (omega (past)) refl, looked 5 21 (omega (past)) refl
+  , looked 6 0 (omega (past)) refl )
