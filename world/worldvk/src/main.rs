@@ -751,7 +751,7 @@ impl Scene {
             self.weather.brought = false;
             self.day.on = false;
         }
-        gpu.close_sky(self.weather.closed);
+        gpu.close_sky(Some(self.weather.fair), self.weather.closed);
         self.cloud_time += dt as f64 * self.weather.cloud_pace;
     }
 
@@ -860,6 +860,7 @@ impl Scene {
         gpu.cloud_anchor(game.ox * 0.01, game.oy * 0.01, self.cloud_time);
         self.camera.position = game.cam_pos;
         self.camera.orientation = game.cam_orient;
+        self.camera.fov_y = game.fov();
         self.t_prepare = 0;
         self.t_pose = 0;
         self.t_fill = 0;
@@ -886,11 +887,13 @@ impl Scene {
             let (wx, wy) = (game.ch.x - cx, game.ch.y - cy);
             let far = (wx * wx + wy * wy).sqrt().max(1.0);
             let lens = LENS.min(far * 0.42).max(24.0);
+            // (down the sights the camera is at the eye, and there is no way from it to the player to keep clear)
+            let at_eye = game.boom.sights >= worldlib::survive_sights::SWAP;
             self.figs.retain(|f| {
                 let (dx, dy, dz) = (f.x - cx, f.y - cy, f.z + 36.0 - cz);
                 let along = (dx * wx + dy * wy) / far;
                 let aside = (dx * wy - dy * wx).abs() / far;
-                f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
+                at_eye || f.doll > 0 || ((dx * dx + dy * dy).sqrt() > lens || dz.abs() > 50.0) && (along < 0.0 || along > far * 0.42 || aside > 34.0 || dz.abs() > 50.0)
             });
             game.onslaught.set_own(s.own_poses()); // the richer look: the near zombies' own bones
             game.onslaught.prepare_figures(&self.figs, s.dolls(), s.tracers(), game.ox, game.oy, &cull, game.reach - 2.0);
@@ -1435,9 +1438,15 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
         game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
+        game.ballistics = match settings {
+            Some(st) => st.ballistics_now(),
+            None => settings::ballistics_told(),
+        };
         // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
         game.mode = game.mode.with_voxel_build(std::env::var("FANG_VOXEL_BUILD").ok().and_then(|v| settings::parse_bool(&v)));
         game.newcomers = true;
+        game.sights_on = settings::full("FANG_SIGHTS", false);
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();
@@ -2048,6 +2057,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     game.mouse_sens = s.mouse_sens();
     game.world.radius = s.view_distance.max(world::R_MIN).min(game.world.rmax);
     game.ch.set_outfit(s.outfit);
+    game.set_ballistics(s.ballistics_now());
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
 }
@@ -2521,12 +2531,13 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={} survival={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={} ballistics={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
             if game.world.relief { 1 } else { 0 },
-            if game.survival.is_some() { game.mode.key } else { "none" }
+            if game.survival.is_some() { game.mode.key } else { "none" },
+            if game.survival.as_ref().map(|s| s.ballistics).unwrap_or(false) { 1 } else { 0 }
         );
     }
     let mut outcome = SessionOutcome::Quit;

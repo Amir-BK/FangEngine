@@ -32,7 +32,13 @@ const VIEWS = {
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
   forest: `${FAR} FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
+  scope: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~rifle;~time~12:00`, // (~ is a space) through the hunting rifle's scope
+  irons: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~mosin;~time~12:00`, // and down the Mosin's sights: the gun, the hands
 };
+// what is pressed in them: [frames, buttons], here a tap of the right button. The others are 3 frames with nothing pressed
+const TAP = [[20, 0], [4, 2], [30, 0]];
+const PRESSED = { scope: TAP, irons: TAP };
+const pressed = (view) => PRESSED[view] ?? [[FRAMES, 0]];
 const [WIDTH, HEIGHT, FRAMES] = [1280, 720, 3];
 const COMMON = `FANG_PLAIN=1 FANG_VK_SIZE=${WIDTH}x${HEIGHT} FANG_VK_PREFILL=${FRAMES}`; // the whole view is built in the first frame
 const MAX_MEAN = 0.3; // of 255, the largest of the three channels, over the picture
@@ -43,7 +49,7 @@ const root = process.cwd().replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) =>
 
 function native(view, env) {
   const [json, png] = [`build/shots/web-${view}.json`, `build/shots/native-${view}.png`];
-  writeFileSync(json, `[[${FRAMES},0]]`);
+  writeFileSync(json, JSON.stringify(pressed(view).map(([n, buttons]) => [n, 0, 0, 0, buttons])));
   const program = ['env', 'VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json', 'LD_LIBRARY_PATH=/usr/lib/wsl/lib', ...env, `${root}/build/worldvk-rustc`];
   const command = windows ? ['wsl', '-d', 'rattle', '-u', 'root', '--', ...program] : program;
   return new Promise((done, fail) => {
@@ -54,17 +60,17 @@ function native(view, env) {
   });
 }
 
-// Runs in the page: the program in its offscreen mode, for a number of frames with nothing pressed.
-async function inPage(env, frames) {
+// Runs in the page: the program in its offscreen mode, for as many frames as there are in `buttons`, with those pressed.
+async function inPage(env, buttons) {
   const [{ createGpu }, { createWasi, Exit }] = await Promise.all([import('/gpu.mjs'), import('/wasi.mjs')]);
   const gpu = await createGpu(document.createElement('canvas'), { wait: true, plain: env.FANG_VK_HEIGHTFMT === 'rgba8' });
   const wasi = createWasi({ env, out() {}, err: (line) => console.log(line) });
   const module = await WebAssembly.compileStreaming(fetch('/worldvk.wasm'));
   const imports = { wasi_snapshot_preview1: wasi.importsFor(module), gpu: gpu.imports };
   let memory = null;
-  // stdin: a record of 20 bytes a frame (bridge/gameproc.mjs): 16 ms, version 2, nothing else
+  // stdin: a record of 20 bytes a frame (bridge/gameproc.mjs): 16 ms, the buttons, version 2, nothing else
   let at = 0;
-  const input = Uint8Array.from({ length: frames * 20 }, (_, i) => [16, 0, 0, 2][i % 20] ?? 0);
+  const input = Uint8Array.from({ length: buttons.length * 20 }, (_, i) => [16, buttons[Math.floor(i / 20)], 0, 2][i % 20] ?? 0);
   imports.wasi_snapshot_preview1.fd_read = (fd, iovs, count, got) => {
     if (fd !== 0) return wasi.functions.fd_read(fd, iovs, count, got);
     const view = new DataView(memory.buffer);
@@ -106,7 +112,7 @@ async function browser(url, view, env) {
   try {
     await page.goto(`${url}/files.json`); // any page of the server's
     const pairs = Object.fromEntries(env.map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
-    const r = await page.evaluate(`(${inPage})(${JSON.stringify(pairs)}, ${FRAMES})`);
+    const r = await page.evaluate(`(${inPage})(${JSON.stringify(pairs)}, ${JSON.stringify(pressed(view).flatMap(([n, buttons]) => Array(n).fill(buttons)))})`);
     writeFileSync(`build/shots/web-${view}.png`, Buffer.from(r.png, 'base64'));
     return { errors: r.errors, rgba: Buffer.from(r.rgba, 'base64') };
   } catch (e) {
@@ -144,7 +150,7 @@ const worker = async () => {
 };
 await Promise.all([worker(), worker(), worker()]);
 async function compare(view) {
-  const env = `${COMMON} ${VIEWS[view]}`.split(' ');
+  const env = `${COMMON} ${VIEWS[view]}`.split(' ').map((e) => e.replaceAll('~', ' '));
   try {
     const [ours, png] = await Promise.all([browser(server.url, view, env), native(view, env)]);
     const theirs = readPng(png);

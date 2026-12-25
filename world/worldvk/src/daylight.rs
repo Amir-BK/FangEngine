@@ -53,9 +53,6 @@ const DARK_MOON: f32 = 0.62;
 const DARK_SKY: f32 = 0.66;
 const DARK_AIR: f32 = 0.78;
 const DARK_LEAST: f32 = 0.6; // of a full moon's light on a night without one: with less there is nothing to see beyond the torch
-const GREY_SUN: f32 = 0.34; // of the sun's light, of the sky and of the light in the air, by day in survival
-const GREY_SKY: f32 = 0.62;
-const GREY_AIR: f32 = 0.86;
 const USED_EASE: f32 = 0.012; // of the way in a frame, as the eyes get used to the dark
 const USED_MOST: f32 = 2.2;
 const TORCH_EASE: f32 = 0.15; // of the way in a frame, as one goes in or out
@@ -444,17 +441,6 @@ impl Daylight {
                 k[i] *= 1.0 - DARK_AIR * night;
             }
             k[27] = -1.0; // no window is lit, and no room by day
-            // and the days are overcast (with FANG_WEATHER the weather says how they are): a weak sun without much colour, a grey sky, dull air
-            let day = if self.air.is_some() { 0.0 } else { 1.0 - night };
-            for c in [1, 5, 8, 11, 14, 17, 20] {
-                let grey = 0.3 * k[c] + 0.55 * k[c + 1] + 0.15 * k[c + 2];
-                let (dim, pale) = if c == 1 { (GREY_SUN, 0.55) } else if c < 14 { (GREY_SKY, 0.80) } else { (GREY_AIR, 0.55) };
-                for i in c..(c + 3) {
-                    let to = (k[i] + (grey - k[i]) * pale) * dim;
-                    k[i] += (to - k[i]) * day;
-                }
-            }
-            k[4] *= 1.0 - 0.45 * day;
         }
         let (saz, sel) = sun_at(h);
         let phase = self.moon(h);
@@ -543,7 +529,10 @@ impl Daylight {
         }
         if let Some(s) = &game.survival {
             // what stands between the camera and the player, or the car, is seen through
-            if s.player.on_foot && !s.dead {
+            if s.player.on_foot && game.boom.sights >= worldlib::survive_sights::SWAP {
+                // at the eye nothing stands between, and the gun and hands before it are not to be thinned out
+                self.block[WHO + 3] = 0.0;
+            } else if s.player.on_foot && !s.dead {
                 let who = [((game.ch.x - game.ox) * 0.01) as f32, (game.ch.z * 0.01) as f32 + THROUGH_UP, ((game.ch.y - game.oy) * 0.01) as f32, if !s.player.indoors { THROUGH } else if s.player.aiming { 0.15 } else { 0.1 }];
                 for i in 0..4 {
                     self.block[WHO + i] = who[i];
@@ -570,9 +559,8 @@ impl Daylight {
         env.light_dir = light_direction(h, phase.behind);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
         if game.survival.is_some() {
-            // mist: thick at night and in the first hours of the morning, thinner by day
-            let by_day = if self.air.is_some() { 0.0 } else { 0.35 };
-            let much = (by_day + (1.0 - by_day) * night).max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
+            // mist: thick at night and in the first hours of the morning
+            let much = night.max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
             env.fog_start *= exp2(log2(MIST_FROM / env.fog_start.max(MIST_FROM)) * much);
             env.fog_end *= exp2(log2(MIST_TO / env.fog_end.max(MIST_TO)) * much);
         }

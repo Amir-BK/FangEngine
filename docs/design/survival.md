@@ -38,7 +38,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Key | Does | Key | Does |
 |---|---|---|---|
 | WASD, mouse | move, look | left button | attack or fire |
-| Shift | sprint (uses stamina) | right button | aim |
+| Shift | sprint (uses stamina) | right button | held: aim; tapped: down the sights ([aiming.md](aiming.md)) |
 | C | sneak on / off | R | reload |
 | E | use: pick up, open, search a body, door | 1 to 9 | the hotbar |
 | F | get in or out of a car or the plane | wheel | next, previous weapon |
@@ -485,7 +485,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
 
-- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Overcast days; mist at night, until half past ten in the morning and, thinly, all day
+- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Days are clear unless the weather says otherwise; mist at night until half past ten in the morning
   (where the weather of `weather.md` is on, that decides the sky and the haze instead).
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
@@ -493,3 +493,5 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **How it was measured.** Four personas (sonnet agents: one wants action, one is casual, one plays survival games, one horror) played each version for two parts of about 100 s, saw only pictures and the names of what is heard, and gave marks. The same version gets
 marks that differ by about 1, so only large differences mean something. `tools/survival-balance.sh` plays whole nights by itself and says how many are lived through.
+
+**Aiming down the sights, a scope that works and bullets that fly since 25 December 2026** ([aiming.md](aiming.md)): what is said above about a shot (one ray, on the frame of the click, exactly where the cross-hair is) holds without advanced ballistics, which is how Arcade starts.

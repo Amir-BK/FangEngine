@@ -9,6 +9,7 @@ use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
+use survival::ballistics;
 use survival::foe;
 use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
@@ -19,6 +20,9 @@ use crate::onslaught::Tracer;
 use crate::strikes;
 use crate::survive::{Aim, EventKind, Step, Survival, CHEST};
 use crate::survive_held::{self, Holding, Overlay, StanceBlend, HAND_R, PALM};
+use crate::survive_rounds::Flying;
+use crate::survive_sights;
+use crate::survive_steady;
 use crate::world::World;
 
 const TRACER_LIFE: f32 = 0.08;
@@ -71,6 +75,8 @@ pub struct Fight {
     pub swung: f64, // seconds since the last blow (for the hand's drawing)
     pub shot: f64,  // seconds since the last shot (for the muzzle flash)
     pub tracers: Vec<Tracer>,
+    pub rounds: Vec<Flying>, // in the air (survive_rounds.rs; with ballistics only),
+    pub zero: [u8; weapon::COUNT], // and which of its distances each gun's sights are set to
     pub rng: Rng,
     pub reloading: u8, // the gun the reload under way is for
     pub bloom: f64,    // recoil bloom after the last shot (weapon::bloom_*)
@@ -105,7 +111,11 @@ impl Fight {
     }
 
     pub fn new(seed: u32) -> Fight {
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        let mut zero = [0u8; weapon::COUNT];
+        for w in 0..weapon::COUNT {
+            zero[w] = ballistics::usual(w as u8) as u8;
+        }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -325,6 +335,10 @@ impl Survival {
         let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * WINDOW_SHAKE;
         // out of the window on that side
         let muzzle = [px + (cos(yaw as f32) as f64) * 48.0, py + (sin(yaw as f32) as f64) * 48.0, from[2] - 8.0];
+        if self.ballistics {
+            self.send_at(w, from, d, off, at.is_some(), muzzle);
+            return;
+        }
         for k in 0..def.pellets {
             let a = (yaw + weapon::pellet_offset(w, k) + off) as f32;
             let b = weapon::Bullet { px: px, py: py, x: from[0], y: from[1], z: from[2], ux: cos(a) as f64, uy: sin(a) as f64, slope: slope };
@@ -432,14 +446,22 @@ impl Survival {
             self.player.yaw = ch.yaw;
         }
         let bloom_left = if fire { weapon::bloom_after_shot(bloom) } else { bloom };
-        let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
+        // down the sights what is left of the shaking counts half
+        let sighted = boom.sights >= survive_sights::SWAP;
+        let steady = if sighted { 0.5 } else { 1.0 };
+        // with ballistics only the sights are exact (where there are any: FANG_SIGHTS)
+        let rough = if self.ballistics && self.sights.allowed && self.player.aiming && !sighted { survive_steady::UNSIGHTED } else { 0.0 };
+        let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
         self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
         self.pose_hands(s, world, ch, boom, w, fire);
         if fire {
             // the first shot of a burst leaves with the bloom as it was, not as it leaves it
-            let cone = weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
+            let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
+            if self.ballistics {
+                self.climb(w, boom);
+            }
         }
         if lands {
             // where the camera looks now, not where it did at the click
@@ -487,6 +509,10 @@ impl Survival {
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
         self.fight.held = None;
+        if def.gun && boom.sights >= survive_sights::SWAP {
+            self.fight.held = Some(self.sights_held(s.aim, ch, boom, holding));
+            return;
+        }
         if w == weapon::FISTS || boom.close {
             return;
         }
@@ -524,6 +550,11 @@ impl Survival {
         let round = self.fight.rng.next_f32() * TWO_PI;
         let turn = off * cos(round) as f64;
         let tip = off * sin(round) as f64;
+        if self.ballistics {
+            let zero = self.zero_of(w);
+            self.send_off(w, origin, yaw + turn, pitch + tip, zero, muzzle);
+            return;
+        }
         for k in 0..def.pellets {
             let a = (yaw + weapon::pellet_offset(w, k) + turn) as f32;
             let p = (pitch + tip).max(-1.5).min(1.5) as f32;
@@ -689,10 +720,18 @@ impl Survival {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
         if let Some(h) = self.fight.held.filter(|_h| !self.fight.unseen) {
             let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
-            survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
-            if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
-                let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
-                survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
+            if self.sights.scoped() {
+                // through the scope there is no gun, no hand and no flash
+                self.scope_props(ox, oy, out);
+            } else {
+                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
+                if self.sights.view {
+                    self.sights_props(h, place(h.at), out);
+                }
+                if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
+                    let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
+                    survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
+                }
             }
         }
         for i in 0..self.fight.marks.len() {

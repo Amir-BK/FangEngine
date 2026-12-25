@@ -10,15 +10,13 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `rewards`: a kill gives stamina, kills in a row a second wind, rounds or a crate; the screen says "Killed" | yes | no |
 | `mercy`: softer bites in the first minute and when nearly dead; a bandage and a fire bottle at the start; a pistol, a bat and an evening start after a death | yes | no: every life begins at 08:00 with a bat, food and water on the ground ahead |
 | `guides`: the screen points to the nearest door, car, crate and crowd | yes | no |
+| `ballistics`: bullets take time, drop, lose speed and drift ([aiming.md](aiming.md)); the setting "Advanced Ballistics" can say otherwise | no | yes |
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
+| `beacon`: the radio tower's switch works: full power calls the whole night's pack there, and who holds out gets an answer and its crate ([landmarks.md](landmarks.md), "The signal") | yes | no: the tower hums and sends as ever, its switch is dead |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
-torch; the radio tower; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
-
-**The radio tower is the one exception in hardcore**, and the player has to walk there and make it: they come for what they hear, and who throws the tower's switch
-([landmarks.md](landmarks.md), "The signal") calls a whole pack to that place for as long as it is on. Who lives through it gets the answer and its one crate, as in arcade; the screen does not point there, the
-Morse and the map do.
+torch; the radio tower's hum and Morse; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
 
 In hardcore a night is dark and nothing more: nobody comes because it is night. What makes it dangerous is that the player sees nothing and the light and noise they make carry as they always did.
 

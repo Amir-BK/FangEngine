@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V, KEY_Z};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
@@ -44,6 +44,8 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_sights::Sights;
+use crate::survive_steady::Steady;
 use crate::survive_signal::Signal;
 use crate::world::World;
 
@@ -231,18 +233,21 @@ pub struct Gait {
     pub inspect: bool,     // the close camera
     pub face_camera: bool, // the figure faces where the camera looks
     pub halt: bool,        // it does not move
+    pub sights: bool,      // the camera goes to the eye, down the gun's sights (survive_sights.rs)
 }
 
 impl Gait {
     // The world without survival.
     pub fn plain(input: &Input) -> Gait {
         let ctrl = input.has(KEY_CTRL);
-        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false }
+        Gait { walk: input.thrust() || ctrl, sprint: input.fire(), sneak: ctrl, strafe_keys: true, look: true, inspect: input.brake(), face_camera: false, halt: false, sights: false }
     }
 }
 
 pub struct Survival {
     pub mode: Mode, // arcade or hardcore (set_mode)
+    pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
+    pub wind: [f64; 2],   // in this wind, units a second
     pub needs: Needs,
     pub bag: Bag,
     pub hand: usize,     // the pocket in hand
@@ -261,6 +266,8 @@ pub struct Survival {
     pub events: Vec<Event>, // of the last step
     pub foes: Foes,
     pub fight: Fight,
+    pub sights: Sights,
+    pub steady: Steady, // the breath, with ballistics (survive_steady.rs)
     pub loot: Loot,
     pub wildlife: crate::wildlife::Wildlife,
     pub door: Option<DoorUse>, // the door E would work
@@ -346,6 +353,8 @@ impl Survival {
         let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
             mode: mode::ARCADE,
+            ballistics: mode::ARCADE.ballistics,
+            wind: [0.0, 0.0],
             needs: Needs::new(),
             bag: Bag::new(),
             hand: 0,
@@ -364,6 +373,8 @@ impl Survival {
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
+            sights: Sights::new(),
+            steady: Steady::new(),
             loot: Loot::new(seed),
             wildlife: crate::wildlife::Wildlife::new(),
             door: None,
@@ -432,6 +443,7 @@ impl Survival {
     pub fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.foes.fast = mode.fast;
+        self.ballistics = mode.ballistics;
     }
 
     // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
@@ -547,10 +559,15 @@ impl Survival {
             }
         }
         self.build_keys(pressed, input.wheel, on_foot && !busy && !self.hid);
+        let zooming = self.sights_step(input, clicked, world, cam, ch, boom, dt);
+        self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, boom, dt);
+        if on_foot && !self.dead && !busy && !self.ui_open() && pressed & KEY_Z != 0 {
+            self.next_zero();
+        }
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !busy;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !busy && !self.ui_open() && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || self.sights.up);
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
         }
@@ -598,7 +615,7 @@ impl Survival {
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing,
-            wheel: if free { input.wheel } else { 0 },
+            wheel: if free && !zooming { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
@@ -660,6 +677,7 @@ impl Survival {
                 self.event(EventKind::PlayerDied, x, y, z, kills);
             }
         }
+        self.rounds_step(dt, world);
         // last, so that whoever was hit in this step is already falling in this frame's picture
         self.foes_dolls(&s, world);
         // what the figure is seen to do about it (motion.rs)
@@ -1105,21 +1123,23 @@ impl Survival {
 
     pub fn gait(&self, input: &Input) -> Gait {
         if self.dead || self.hide.is_some() {
-            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true };
+            return Gait { walk: false, sprint: false, sneak: false, strafe_keys: false, look: true, inspect: false, face_camera: false, halt: true, sights: false };
         }
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
-        let aim = free && !self.building.on && input.buttons & BUTTON_RIGHT != 0;
+        // down the sights one aims without a button, and walks
+        let up = self.sights.up;
+        let aim = free && !self.building.on && (input.buttons & BUTTON_RIGHT != 0 || up);
         let attack = free && input.buttons & BUTTON_LEFT != 0;
         if self.player.swimming || self.player.climbing {
             // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
+            return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free, sights: false };
         }
-        let sprint = !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
-        Gait { walk: self.sneaking, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free }
+        let sprint = !up && !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+        Gait { walk: self.sneaking || up, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 }
     }
 
-    fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
+    pub(crate) fn aim(&mut self, world: &World, cam: &Cam, ch: &Character) -> Aim {
         let Aim { eye, look, .. } = Aim::from_eye(cam);
         let chest = [ch.x, ch.y, ch.z + CHEST - 10.0 * (ch.crouch as f64)];
         // the ray counts from abreast of the figure: what is between the camera and the figure is not aimed at
@@ -1222,6 +1242,9 @@ impl Survival {
             };
             if self.signal.station.is_none() {
                 return Some("no radio tower here".to_string());
+            }
+            if !self.mode.beacon {
+                return Some("not in hardcore survival".to_string());
             }
             if full != self.signal.full() {
                 self.throw_switch();
