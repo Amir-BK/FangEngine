@@ -1,13 +1,108 @@
 // survive_fit - what is fitted to the guns in the game (docs/design/arms.md, "What is fitted"); the rules are survival::fit's. Owner: the fight
 // slice.
 
-use survival::fit::{self, Tuned};
+use survival::bag::{Cell, Entry, Stack, HANDS, FITTED};
+use survival::fit::{self, Dest, Done, Tuned};
+use survival::item::{self, ItemId, Kind};
+use survival::weapon;
 
-use crate::survive::Survival;
+use crate::survive::{EventKind, Survival};
 
 impl Survival {
     // The gun in the hands (or any other kind) as it is now.
     pub fn tuned(&self, w: u8) -> Tuned {
-        fit::plain(w)
+        fit::tuned(w, self.fitted.on(w), self.player.lying)
+    }
+
+    // The gun in the hands that parts are put on; None: no gun there, or the switch is off.
+    pub fn gun_in_hands(&self) -> Option<u8> {
+        let w = self.weapon();
+        if self.arms && weapon::def(w).gun { Some(w) } else { None }
+    }
+
+    // Would what is in this cell of the bag, used or dragged onto the gun, be fitted rather than anything else?
+    pub(crate) fn is_for_the_gun(&self, cell: Cell) -> bool {
+        self.gun_in_hands().is_some() && cell.place != HANDS && self.bag.get(cell).map_or(false, |e| item::def(e.item).kind == Kind::Part)
+    }
+
+    // What is in a place of the gun in the hands, as a thing of the window.
+    pub(crate) fn fitted_at(&self, cell: Cell) -> Option<Entry> {
+        let w = self.gun_in_hands()?;
+        let slot = cell.x as usize;
+        if slot >= fit::SLOTS || cell.y != 0 {
+            return None;
+        }
+        let part = self.fitted.on(w)[slot]?;
+        Some(Entry { item: part, count: 1, place: FITTED, x: cell.x, y: 0, turned: false })
+    }
+
+    fn part_event(&mut self, kind: EventKind, what: ItemId) {
+        let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+        self.event(kind, x, y, z, what as f64);
+    }
+
+    // A part of the bag goes onto the gun in the hands.
+    pub(crate) fn fit_on(&mut self, from: Cell) {
+        let w = match self.gun_in_hands() {
+            Some(w) => w,
+            None => return,
+        };
+        let what = match self.bag.get(from) {
+            Some(e) => e.item,
+            None => return,
+        };
+        match fit::put_on(&mut self.fitted, &mut self.bag, w, from) {
+            Done::Yes(_) => {
+                self.changed(w);
+                self.part_event(EventKind::PartOn, what);
+            }
+            Done::NoFit => self.part_event(EventKind::NoFit, w as ItemId),
+            Done::NoRoom => self.part_event(EventKind::NoRoom, what),
+            Done::Nothing => {}
+        }
+    }
+
+    // A part comes off the gun in the hands.
+    pub(crate) fn fit_off(&mut self, cell: Cell, to: Dest) {
+        let w = match self.gun_in_hands() {
+            Some(w) => w,
+            None => return,
+        };
+        let what = match self.fitted_at(cell) {
+            Some(e) => e.item,
+            None => return,
+        };
+        match fit::take_off(&mut self.fitted, &mut self.bag, &mut self.fight.loaded, w, cell.x as usize, to) {
+            Done::Yes(fall) => {
+                self.changed(w);
+                self.part_event(EventKind::PartOff, what);
+                if let Some(part) = fall {
+                    let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+                    self.drop_stack(Stack { item: part, count: 1 }, x, y, z);
+                }
+            }
+            Done::NoRoom => self.part_event(EventKind::NoRoom, what),
+            _ => {}
+        }
+    }
+
+    // A reload of the gun that was changed starts over.
+    fn changed(&mut self, w: u8) {
+        if self.fight.reloading == w {
+            self.fight.reload_left = 0.0;
+        }
+    }
+
+    // Once a step, after all that can take a gun out of the bag: the parts of a kind of which none is left come off.
+    pub(crate) fn fit_let_go(&mut self) {
+        if self.fitted.is_empty() {
+            return;
+        }
+        let mut left: Vec<Stack> = Vec::new();
+        fit::let_go(&mut self.fitted, &mut self.bag, &mut self.fight.loaded, &mut left);
+        for k in 0..left.len() {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.drop_stack(left[k], x, y, z);
+        }
     }
 }

@@ -1040,7 +1040,7 @@ fn armed(gpu: &mut Gpu, s: &Survival, l: &Layout) {
         gpu.hud_label(x, foot - 7 * big, big, if loaded == 0 { RED } else { WHITE }, 1.0, &n);
         y = foot - 7 * big - 11 * l.text;
         if s.fight.reload_left > 0.0 {
-            let part = (1.0 - s.fight.reload_left / def.reload).max(0.0).min(1.0);
+            let part = (1.0 - s.fight.reload_left / s.tuned(w).reload).max(0.0).min(1.0);
             let wide = (90.0 * l.u) as i32;
             let by = y - 6 * l.text;
             gpu.hud_panel(right - wide, by, wide, 2 * l.text, BLACK, 0.5);

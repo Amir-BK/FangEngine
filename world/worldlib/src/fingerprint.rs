@@ -233,6 +233,17 @@ impl Game {
                 m.real(self.boom.owe_yaw);
                 m.real(self.boom.owe_tilt);
             }
+            // (only with something fitted, which takes the arms switch: else older tapes agree)
+            if s.arms && !s.fitted.is_empty() {
+                for w in 0..survival::weapon::COUNT {
+                    for part in s.fitted.on(w as u8) {
+                        match part {
+                            Some(what) => m.int(what as i64),
+                            None => m.word(u64::MAX),
+                        }
+                    }
+                }
+            }
             out[4] = m.get();
 
             let mut m = Mix::new();
