@@ -42,6 +42,11 @@ const GUSTS_GO: f64 = 4.0; // units a second that sheets of rain, and the gusts 
 const SHUTTER: f32 = 0.11; // seconds of its way that a streak shows
 const LONGEST: f32 = 1.3; // units
 const ASIDE: f32 = 0.8; // more than half the longest streak reaches back into the picture
+const CLEAR: f32 = 0.03; // of the sky has clouds, set clear by hand
+const WINDY: f32 = 0.24;
+const FAIR: f32 = 0.15; // on a fair day, on average, and so much more or less
+const FAIR_MORE: f32 = 0.08;
+const FAIR_SECONDS: f64 = 1500.0; // from one such change to the next
 const OVER_CLOUDS: [f32; 2] = [215.0, 300.0]; // the air is empty above this height, units
 const CLOUD_TOPS: [f32; 2] = [270.0, 400.0]; // and here one comes out of the clouds of bad weather into the sun
 const EAVES: f64 = 30.0; // how far a roof keeps the rain off beyond its walls, game units
@@ -178,6 +183,8 @@ pub struct Weather {
     pub cloud_pace: f64, // how much faster than on a fair day the clouds go
     pub brought: bool,   // the time of day is on for the weather's sake alone
     pub closed: f32,     // how far they close the sky
+    pub fair: f32,       // how much of the sky has clouds when they do not
+    clock: f64,          // seconds, for the days that come and go
     pub force: f32,      // how hard the wind blows, 0 to 1 (Gpu::look_sea)
 }
 
@@ -305,12 +312,33 @@ impl Weather {
             cloud_pace: 1.0,
             brought: false,
             closed: 0.0,
+            fair: FAIR,
+            clock: 0.0,
             force: 0.0,
         }
     }
 
+    // How much of the sky has clouds while it is fair: next to nothing with `weather clear`, many in a wind, and else now fewer and now more.
+    fn fair_cover(&self, game: &Game) -> f32 {
+        if let Some(s) = &game.skies {
+            if s.held == Some(rules::CLEAR) {
+                return CLEAR;
+            }
+            if s.now.spell == rules::WINDY {
+                return WINDY;
+            }
+        }
+        let a = (self.clock / FAIR_SECONDS * 6.283185307179586) as f32;
+        FAIR + FAIR_MORE * (0.65 * sin(a) + 0.35 * sin(2.7 * a))
+    }
+
     // Once a frame after the game's update: what is in the air moves on. Returns what the light needs, None without weather.
     pub fn update(&mut self, game: &Game, dt: f32) -> Option<Air> {
+        self.clock += dt as f64;
+        let to = self.fair_cover(game);
+        // a change of the weather by hand takes some seconds, and the first frame has it at once
+        let ease = if self.clock <= dt as f64 { 1.0 } else { 1.0 - exp2(-dt / 3.0) };
+        self.fair += (to - self.fair) * ease;
         let s = match &game.skies {
             Some(s) => s,
             None => {

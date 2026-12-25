@@ -70,11 +70,14 @@ const vec2 WIND = vec2(1.6, -0.4);  // units a second, about 5 m/s; clouds.rs wr
 const float CLEAR_REACH = 84.0;     // units round a point that g_clear guarantees are empty (the blue channel's 12 texels, less one for the
                                     // filter, the warp, and a step's jitter: with more, rays came out of a skip inside a cloud and its rim was a saw)
 
+const float SWING = 84.0;           // units: how far a cloud's own base lies from the common one at most, up or down (base_at, and the sag)
+
 float g_dist = 0.0; // in: the sample's distance from the eye, for the level of detail (0: everything)
 bool g_clear;       // out: there is no cloud within CLEAR_REACH units (horizontally) of the point just asked about
 float g_deep;       // out: how far inside the cloud's outline the point is, 0 to 1
 float g_crease;     // out: 1 on top of the lumps, 0 in the folds between them
 float g_high;       // out: how high up its own column
+float g_level;      // out: how high above its own base, 0 to 1 at the highest top
 bool g_soft = false; // in: for the way to the sun, a softer edge, so that the shadows on a cloud have no hard rims
 float g_field;      // out: the cloud's shape before it is cut off at 0: how close to one a point outside is (at most 0 there)
 bool g_near;        // out: the point is in or close to a cloud's smooth shape: where the march takes short steps
@@ -100,30 +103,49 @@ vec3 noise3(vec3 q) {
     return mix(a, b, f);
 }
 
+// The height of the clouds' base over a place (w: moving with the wind). Air of one kind makes its clouds at one height, but no two miles are quite
+// alike: it drifts by 150 m either way over some kilometres (whole numbers of waves in a PERIOD), tall clouds hang lower than their neighbours and
+// small ones, which are dissolving, higher; `tall` is the map's green.
+float base_at(vec2 w, float tall) {
+    vec2 a = w * (6.2831853 / PERIOD);
+    return c.v[8].x + 28.0 * sin(a.x + a.y + 0.8) + 22.0 * sin(2.0 * a.x - 3.0 * a.y + 2.1) + 36.0 * (0.35 - tall);
+}
+
 // The density of the cloud, 0 to 1, at a point of the world (x east, y up, z south; x and z may be off by whole multiples of PERIOD)
 // at a time in seconds. Cover, base and top come from the parameter block; g_dist and g_clear are its level of detail and its hint.
 float cloud_density(vec3 world_pos, float time) {
     g_clear = false;
     g_near = false;
     g_field = -1.0;
-    float base = c.v[8].x;
-    float h = (world_pos.y - base) / (c.v[8].y - base);
     vec2 w = world_pos.xz - WIND * time;
     float threshold = 1.0 - c.v[4].z;
-    if (weather(w).b <= threshold) {
+    vec3 here = weather(w);
+    if (here.b <= threshold) {
         g_clear = true;
         return 0.0;
     }
-    if (h <= 0.0 || h >= 1.0) {
+    float base = base_at(w, here.g);
+    float span = c.v[8].y - c.v[8].x;
+    float h = (world_pos.y - base) / span;
+    if (h <= -0.05 || h >= 1.0) {
         return 0.0;
     }
     vec3 q = vec3(w.x, world_pos.y, w.y);
     vec3 broad = noise3(q / SHAPE_PERIOD);
+    // the underside sags and hollows
+    h += (broad.z - 0.5) * (20.0 / 290.0) * (1.0 - smoothstep(0.05, 0.25, h));
+    g_level = clamp(h, 0.0, 1.0);
+    if (h <= 0.0) {
+        g_near = here.r > threshold - 0.25;
+        g_field = -0.5;
+        return 0.0;
+    }
     // the map is read a little to one side, by the billows: the outlines wrinkle and the sides are not upright walls
     // (twice, a part of a texel apart: one read alone shows the map's texels as flat faces on the clouds)
     vec2 at = w + (broad.yx - 0.5) * WARP;
-    vec3 m = 0.5 * (weather(at + vec2(5.2, 2.1)) + weather(at - vec2(5.2, 2.1)));
-    float s = (m.r - threshold) / max(1.0 - threshold, 0.02);
+    vec3 m = g_soft ? weather(at) : 0.5 * (weather(at + vec2(5.2, 2.1)) + weather(at - vec2(5.2, 2.1)));
+    // (with little cover the clouds are thin as well as few: measured by the little there is, their edges would be cliffs)
+    float s = (m.r - threshold) / max(1.0 - threshold, 0.20);
     // a rim is near before the ray is in it: a long step would jump over a thin one, here in one pixel and there not in the next
     g_near = s > -0.6;
     if (s <= 0.0) {
@@ -141,7 +163,7 @@ float cloud_density(vec3 world_pos, float time) {
     g_crease = 0.6;
     g_high = hp;
     // a flat base, a dome above it: the footprint shrinks going up
-    float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.07, h);
+    float body = smoothstep(0.0, 0.42, s - 0.3 * hp * hp) * (1.0 - smoothstep(0.55, 1.0, hp)) * smoothstep(0.0, 0.09, h);
     if (body <= 0.0) {
         g_field = -0.5;
         return 0.0;
@@ -173,7 +195,9 @@ float cloud_density(vec3 world_pos, float time) {
     // the rim frays into threads, more so high up and where the cloud is thin
     if (lump > 0.0 && d < 0.6 && !g_soft) {
         // (drawn out along the wind, three times as long; every length across the ground divides PERIOD)
-        float thread = 0.6 * noise3(vec3(q.x / 480.0, q.yz / 160.0)).z + 0.4 * noise3(vec3(q.z / 64.0, q.x / 192.0, q.y / 64.0)).z;
+        float thread = 0.6 * noise3(vec3(q.x / 480.0, q.yz / 160.0)).z;
+        float small = 1.0 - smoothstep(1200.0, 1800.0, g_dist);
+        thread += 0.4 * (small > 0.0 ? mix(0.5, noise3(vec3(q.z / 64.0, q.x / 192.0, q.y / 64.0)).z, small) : 0.5);
         d -= lump * smoothstep(0.30, 0.70, thread) * 0.42 * (1.0 - d / 0.6) * (0.55 + 0.45 * hp);
     }
     g_field = d;
@@ -222,7 +246,7 @@ float light_depth(vec3 p, vec3 light, float time) {
     g_soft = true;
     for (int i = 0; i < LIGHT_STEPS; i++) {
         vec3 q = p + light * (s + 0.5 * len);
-        if (q.y >= c.v[8].y) {
+        if (q.y >= c.v[8].y + SWING) {
             break;
         }
         g_dist = max(dist, i < 2 ? DETAIL_FAR : LUMP_FAR); // the shadows need less detail than the outlines
@@ -252,8 +276,8 @@ float next_place(float t) {
 
 // The stretch of the ray, from the eye on, that lies between the base and the top and short of T_MAX (empty unless x < y).
 vec2 slab(vec3 eye, vec3 ray) {
-    float base = c.v[8].x;
-    float top = c.v[8].y;
+    float base = c.v[8].x - SWING;
+    float top = c.v[8].y + SWING;
     float t_in = 0.0;
     float t_out = T_MAX;
     if (abs(ray.y) > 1.0e-5) {
@@ -270,8 +294,6 @@ vec2 slab(vec3 eye, vec3 ray) {
 // The clouds along the ray from the eye up to t_far: rgb their light, a what they let through; and in near_sum the same up to t_near
 // (the same thing unless the pixel is a silhouette). eye is in world coordinates.
 vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
-    float base = c.v[8].x;
-    float top = c.v[8].y;
     float time = c.v[8].w;
     vec3 light = c.v[5].xyz;
     vec2 band = slab(eye, ray);
@@ -325,6 +347,7 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
             float d = cloud_density(p, time) * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
             float deep = g_deep;
             float high = g_high;
+            float level = g_level;
             float fold = 0.62 + 0.38 * smoothstep(0.25, 0.75, g_crease);
             if (g_clear) {
                 // nothing for some way round: step over it
@@ -415,7 +438,7 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
                 vec3 e = vec3(0.52 * phase * exp(-tau) + 0.36 * exp(-0.38 * tau)) + vec3(0.70, 0.96, 1.55) * (0.18 * exp(-0.10 * tau) + 0.05 * exp(-0.034 * tau));
                 e *= fold;
                 float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
-                float h = clamp((p.y - base) / (top - base), 0.0, 1.0);
+                float h = level;
 #ifdef LOOK
                 vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
 #else
@@ -541,6 +564,11 @@ vec4 sheet_shown(vec3 lit, float cover) {
     return vec4(min(lit, vec3(1.0)) * cover, 1.0 - cover);
 }
 
+// How much clearer than a usual fair day it is, 0 to 1 (no heaps at all).
+float few() {
+    return 1.0 - clamp(c.v[4].z / 0.24, 0.0, 1.0);
+}
+
 float deck_field(vec2 q, float far_off) {
     // the cells, and a third as large ones in them, turned: whole numbers keep the period
     float a = weather4(q / PERIOD).a;
@@ -553,6 +581,7 @@ vec4 deck(vec3 eye, vec3 ray, float t) {
     float far_off = smoothstep(3000.0, 9000.0, t);
     float n = deck_field(q, far_off);
     float from = mix(0.60, 0.30, clamp((c.v[4].z - 0.3) / 0.6, 0.0, 1.0)); // bad weather closes it too
+    from += 0.22 * few();
     float body = smoothstep(from, from + 0.26, n);
     if (body <= 0.0) {
         return vec4(0.0, 0.0, 0.0, 1.0);
@@ -577,7 +606,7 @@ vec4 ice(vec3 eye, vec3 ray, float t) {
     float fine = 1.0 - smoothstep(9000.0, 26000.0, t);
     float n = 0.50 * strands + 0.32 * mix(0.5, threads, 0.4 + 0.6 * fine) + 0.18 * mix(0.5, hairs, fine);
     float body = smoothstep(0.44, 0.86, n) * smoothstep(0.46, 0.72, broad.z + 0.12 * strands);
-    float cover = body * 0.60 * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
+    float cover = body * 0.60 * (1.0 - 0.7 * few()) * (1.0 - smoothstep(20000.0, 46000.0, t)) * smoothstep(0.0, 200.0, abs(eye.y - ICE_Y));
     return sheet_shown(sheet_light(ray, 1.0, 0.34), cover * sheet_seen(eye.y));
 }
 
@@ -712,8 +741,11 @@ void main() {
     for (int j = 0; j < 3; j++) {
         float up = span * (float(j) + 0.5) / 3.0;
         g_dist = LUMP_FAR; // the broad shapes only
-        sum += cloud_density(vec3(q.x + lean.x * up, base + up, q.y + lean.y * up), c.v[8].w);
-        above += cloud_density(vec3(q.x, base + up, q.y), c.v[8].w);
+        // (from the cloud's own base up, along the light through this place on the common one)
+        float own = base_at(q - WIND * c.v[8].w, weather(q - WIND * c.v[8].w).g) + up;
+        vec2 to = lean * (own - base);
+        sum += cloud_density(vec3(q.x + to.x, own, q.y + to.y), c.v[8].w);
+        above += cloud_density(vec3(q.x, own, q.y), c.v[8].w);
     }
     float k = (span / 3.0) * SHADING * 0.6;
     out_color = vec4(1.0 - exp(-sum * k), 1.0 - exp(-above * k), 0.0, 1.0);

@@ -54,7 +54,8 @@ Frames of more than 1280x720 pixels now march at half size (before: more than 25
 
 The table is of the first version. The thinner clouds need more samples; frames of more than 2560x1440 pixels therefore march at a third of the size
 (`THIRD_ABOVE`). At 3840x2160 (Windows, best runs on a very busy machine) the first version took 13 to 14 ms a frame and the thinner clouds, still at half
-size, 16 to 17; at a third they have not been timed properly yet. The price of the third is a crawling line, a few pixels high, where a near cloud's base
+size, 16 to 17; at a third, and with bases at different heights, they took 17 to 18 ms at cloud height where the first version took 14 to 18 in the same
+minutes: up to about 3 ms more, and often less than the noise. The price of the third is a crawling line, a few pixels high, where a near cloud's base
 passes in front of a bright far one.
 
 ## What the march needs
@@ -78,6 +79,16 @@ The first version let one see about 20 m into a cloud: a hard skin, nothing wisp
 - `EXTINCTION` is about half of what it was, and the density rises slowly from the rim inwards; light on its way in still meets more (`SHADING`), for form.
 - The rim is frayed by a noise drawn out along the wind, and small clouds and the outskirts of large ones are thin all through.
 - Close to the eye a cloud is thinner still (`THIN_NEAR`, up to `THIN_FAR`), so that inside one the aeroplane and the folds going by can be seen.
+
+## How high, and how many
+
+- **No common floor** (`base_at` in cloud.frag). Real fair-weather clouds do share a height, because the air under them is alike, but not to the metre. The base
+  drifts by up to 150 m either way over some kilometres, tall clouds hang lower than their neighbours and small ones higher, and undersides sag. `SWING`
+  is the most all of that can add up to: the march and the steps to the sun look that much beyond the layer. The waves fit a whole number of times into `PERIOD`.
+- The ground's shadows start at each cloud's own base; water mirrors them all at the common one.
+- **Fewer** (`fair_cover` in worldvk's weather.rs): on a fair day 7 to 23% of the map has clouds, changing over 25 minutes; in a wind 24%; before, always 27%. `weather clear`
+  leaves 3%, in practice none, and thin high streaks. Bad weather closes the sky as before. With few clouds the high sheets are fewer too (`few`).
+- Smaller shreds close to the eye were tried and taken out: they drew hard-edged scraps inside a cloud, for more time.
 
 ## Limits
 

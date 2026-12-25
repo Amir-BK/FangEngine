@@ -751,7 +751,7 @@ impl Scene {
             self.weather.brought = false;
             self.day.on = false;
         }
-        gpu.close_sky(self.weather.closed);
+        gpu.close_sky(Some(self.weather.fair), self.weather.closed);
         self.cloud_time += dt as f64 * self.weather.cloud_pace;
     }
 

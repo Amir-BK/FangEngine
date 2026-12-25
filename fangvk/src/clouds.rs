@@ -788,9 +788,11 @@ impl CloudPass {
         }
     }
 
-    // How far bad weather closes the sky from now on (before look()): 0 leaves the usual cover, 1 is all of it.
-    pub fn close(&mut self, closed: f32) {
-        self.cover = self.usual + (1.0 - self.usual) * closed.max(0.0).min(1.0);
+    // The sky from now on (before look()): how much of it a day without bad weather covers (None: as usual), and how far bad weather closes it,
+    // 0 to 1, which is all of it.
+    pub fn close(&mut self, fair: Option<f32>, closed: f32) {
+        let usual = match fair { Some(v) => v.max(0.0).min(1.0), None => self.usual };
+        self.cover = usual + (1.0 - usual) * closed.max(0.0).min(1.0);
     }
 
     // Where the renderer's origin lies in the world (renderer units, x east and z south) and the game's time in seconds: the clouds are
