@@ -173,7 +173,7 @@ impl Zombie {
 
     // Its legs in a step of dt seconds: `rate` walk cycles a second, 0 when it does not walk. One that stops finishes the stride it is
     // in, up to where one foot passes the other.
-    fn legs(&mut self, dt: f32, rate: f32) {
+    pub(crate) fn legs(&mut self, dt: f32, rate: f32) {
         if rate > 0.0 {
             self.standing = false;
             self.phase += dt * rate;
@@ -215,7 +215,7 @@ struct Fling {
     kick: Kick,
 }
 
-fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, mind: Mind, pack: bool) -> Zombie {
+pub(crate) fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, speed: f64, mind: Mind, pack: bool) -> Zombie {
     let hunt = if pack {
         FOREVER
     } else if mind == Mind::Hunt {
@@ -297,7 +297,7 @@ pub struct Foes {
     records: Vec<Rec>, // by (cy, cx)
     start_x: f64,      // where this life began
     start_y: f64,
-    age: f64,      // seconds since then
+    pub(crate) age: f64, // seconds since then
     step_t: f64,   // to the next footstep noise
     cursor: usize, // into `around`
     around: Vec<(i32, i32)>, // the chunks of the population square, nearest ring first
@@ -708,9 +708,9 @@ pub fn wall_radius(kind: FoeKind) -> f64 {
 }
 
 // Walk cycles a second at which the feet of one that goes at `pace` do not slide.
-fn foe_cycles(s: &Step, kind: FoeKind, pace: f64) -> f32 {
+pub(crate) fn foe_cycles(crowd: &Onslaught, kind: FoeKind, pace: f64) -> f32 {
     let def = foe::def(kind);
-    s.crowd.cycle_rate(def.figure == foe::FIGURE_RUNNER, pace as f32, def.scale as f32)
+    crowd.cycle_rate(def.figure == foe::FIGURE_RUNNER, pace as f32, def.scale as f32)
 }
 
 const WAYS_OUT: [(f64, f64); 8] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)];
@@ -2046,7 +2046,7 @@ impl Survival {
                 z.yaw = turned(z.yaw, atan2(-(z.face_x as f32), -(z.face_y as f32)), TURN * dt as f32);
             }
         }
-        z.legs(dt as f32, if gone > 5.0 { foe_cycles(s, z.kind, gone.min(z.speed)) } else { 0.0 });
+        z.legs(dt as f32, if gone > 5.0 { foe_cycles(s.crowd, z.kind, gone.min(z.speed)) } else { 0.0 });
     }
 
     // Propagate an alert when a zombie spots the player or begins an attack, waking nearby idle/wandering zombies.
@@ -2481,7 +2481,7 @@ impl Survival {
             z.z += (target - z.z) * (30.0 * dt).min(1.0);
             let pace = flat(ox, oy, z.x, z.y) / dt.max(1.0e-6);
             if pace > 5.0 {
-                cycles = foe_cycles(s, z.kind, pace.min(z.speed));
+                cycles = foe_cycles(s.crowd, z.kind, pace.min(z.speed));
             }
         }
         z.legs(dt as f32, cycles);
@@ -2837,35 +2837,8 @@ impl Survival {
     // The richer look: every zombie's Anim moved on, and the near ones posed. After the bodies: one that falls in a step starts from
     // what was shown before it.
     fn foes_motion(&mut self, s: &Step) {
-        self.foes.rich = s.crowd.rich();
-        if !self.foes.rich {
-            return;
-        }
-        let dt = s.dt as f32;
-        let p = self.player;
-        for i in 0..self.foes.list.len() {
-            let mut z = self.foes.list[i];
-            if !z.alive() {
-                continue;
-            }
-            let def = foe::def(z.kind);
-            let act = match z.act {
-                Move::Free => zombie_pose::ACT_FREE,
-                Move::Windup => zombie_pose::ACT_WINDUP,
-                Move::Lunge => zombie_pose::ACT_LUNGE,
-                Move::Recover => zombie_pose::ACT_RECOVER,
-            };
-            let mut door = -1.0;
-            if z.act == Move::Free && z.bash.beating() && z.bash.next - self.foes.age < BLOW {
-                door = (1.0 - (z.bash.next - self.foes.age) / BLOW).max(0.0).min(1.0) as f32;
-            }
-            let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
-            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: s.crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: (p.x - z.x) as f32, to_y: (p.y - z.y) as f32, age: self.foes.age as f32, climb: if z.climbs() { Some(z.z) } else { None } };
-            zombie_pose::advance(&mut z.anim, &seen);
-            self.foes.list[i] = z;
-        }
-        let look = self.foes.pose_view.unwrap_or(s.aim.look);
-        self.foes.pose_near(s.crowd, p.x, p.y, s.aim.eye, look, dt);
+        let me = (self.player.x, self.player.y);
+        self.foes.motion(s.crowd, s.dt as f32, me, true, s.aim.eye, s.aim.look);
     }
 
     // The near zombies' own bones, for Onslaught::set_own.
@@ -2977,6 +2950,39 @@ const DOOR_BACK: f64 = 17.0; // game units
 const DOOR_EASE: f64 = 50.0; // units a second
 
 impl Foes {
+    // The richer look: every zombie's Anim moved on, and the near ones posed; `me` is where the player is, whom it is after when `at_me`.
+    pub(crate) fn motion(&mut self, crowd: &Onslaught, dt: f32, me: (f64, f64), at_me: bool, eye: [f64; 3], look: [f64; 3]) {
+        self.rich = crowd.rich();
+        if !self.rich {
+            return;
+        }
+        for i in 0..self.list.len() {
+            let mut z = self.list[i];
+            if !z.alive() {
+                continue;
+            }
+            let def = foe::def(z.kind);
+            let act = match z.act {
+                Move::Free => zombie_pose::ACT_FREE,
+                Move::Windup => zombie_pose::ACT_WINDUP,
+                Move::Lunge => zombie_pose::ACT_LUNGE,
+                Move::Recover => zombie_pose::ACT_RECOVER,
+            };
+            let mut door = -1.0;
+            if z.act == Move::Free && z.bash.beating() && z.bash.next - self.age < BLOW {
+                door = (1.0 - (z.bash.next - self.age) / BLOW).max(0.0).min(1.0) as f32;
+            }
+            let after = z.mind == Mind::Chase || z.mind == Mind::Hunt;
+            // (the way to whom it is after: the player, or ahead of itself where that is not known)
+            let to = if at_me { ((me.0 - z.x) as f32, (me.1 - z.y) as f32) } else { (-sin(z.yaw), -cos(z.yaw)) };
+            let seen = Seen { dt: dt, id: z.id, x: z.x, y: z.y, yaw: z.yaw, run: def.figure == foe::FIGURE_RUNNER, upm: crowd.stride_units(z.id, def.figure), after: after, act: act, act_t: z.act_t as f32, windup: def.attack.windup as f32, hit_delay: def.attack.hit_delay as f32, recover: z.recover as f32, door: door, to_x: to.0, to_y: to.1, age: self.age as f32, climb: if z.climbs() { Some(z.z) } else { None } };
+            zombie_pose::advance(&mut z.anim, &seen);
+            self.list[i] = z;
+        }
+        let look = self.pose_view.unwrap_or(look);
+        self.pose_near(crowd, me.0, me.1, eye, look, dt);
+    }
+
     // The slot with the bones of zombie `id`.
     fn slot_of(&self, id: u32) -> Option<usize> {
         for k in 0..self.own.len() {

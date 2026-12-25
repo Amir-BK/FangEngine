@@ -9,6 +9,7 @@ use crate::doorways::Seeker;
 use crate::game::Game;
 use crate::ladders;
 use crate::led::{Led, Wish};
+use crate::mob::Mob;
 use crate::shelves::{Target, ON_GROUND};
 use crate::survive::{Aim, Gait};
 use crate::survive_loot::DOOR_FIRST;
@@ -37,6 +38,7 @@ impl Game {
         let stamp = walker::stamp(&mut self.world);
         led.stamp = walker::sign(stamp, walker::rules(&self.world));
         self.led = Some(led);
+        self.mob = Some(Mob::new());
         let (x, y) = walker::landing(&self.world);
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 3, 0);
         self.ch.place(x, y, 0.0);
