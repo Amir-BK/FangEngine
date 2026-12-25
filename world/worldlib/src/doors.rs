@@ -15,6 +15,7 @@ use crate::gfx::Pal;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD};
 use crate::shapes::quad_pts;
 use crate::sites;
+use crate::survive_fortify::Fort;
 use crate::town::{Frame, HouseSpec};
 use crate::world::World;
 use crate::wreck::Wreck;
@@ -45,12 +46,13 @@ pub struct Doors {
     pub full: f64,    // what a door bears
     pub list: Vec<DoorRecord>,
     pub wrecks: Vec<Wreck>,   // the furniture that was struck or broken (wreck.rs),
-    pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs)
+    pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs),
+    pub forts: Vec<Fort>,     // and what the houses are made fast with (survive_fortify.rs)
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new(), forts: Vec::new() }
     }
 
     // Every house as it was made.
@@ -58,6 +60,7 @@ impl Doors {
         self.list.clear();
         self.wrecks.clear();
         self.holes.clear();
+        self.forts.clear();
     }
 
     // What is kept of the house of this lot goes.
@@ -65,6 +68,7 @@ impl Doors {
         self.list.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.wrecks.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.forts.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
     }
 
     pub fn find(&self, s: &HouseSpec, n: usize) -> Option<usize> {
@@ -276,6 +280,7 @@ impl World {
             }
         }
         b.mat = MAT_PLAIN;
+        self.draw_forts(x, y, ox, oy, b);
     }
 
     // Doors on their way open or shut, and those that shake.
@@ -352,6 +357,11 @@ impl World {
         self.note_door(at);
     }
 
+    // It shakes under a blow that its beam took.
+    pub fn shake_door(&mut self, at: DoorAt) {
+        self.slots[at.slot].open[at.house].doors[at.n].jolt = JOLT_TIME;
+    }
+
     // A blow on a shut door. True if it breaks it down.
     pub fn hit_door(&mut self, at: DoorAt, damage: f64) -> bool {
         let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
@@ -385,11 +395,13 @@ impl World {
         self.mend_furniture();
         self.blocks.clear();
         self.doors.list.clear();
+        self.doors.forts.clear();
         for i in 0..self.slots.len() {
             if self.slots[i].live && self.slots[i].ajar > 0 {
                 self.empty_slot(i);
             }
             for k in 0..self.slots[i].open.len() {
+                self.slots[i].open[k].boards.clear();
                 let doors = &mut self.slots[i].open[k].doors;
                 for n in 0..doors.len() {
                     doors[n].open = false;

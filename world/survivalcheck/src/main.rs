@@ -20,6 +20,7 @@ mod flow;
 mod fight;
 mod fit;
 mod foes;
+mod fortify;
 mod hardcore;
 mod harness;
 mod inventory;
@@ -93,6 +94,7 @@ fn main() {
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
     if part("craft") { craft::run(&mut c); }
+    if part("fortify") { fortify::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }

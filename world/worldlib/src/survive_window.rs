@@ -69,7 +69,7 @@ impl Survival {
                             continue;
                         }
                         let (u, v) = if c.along_i { (a, f) } else { (f, a) };
-                        if u < c.lo - SIDE || u > c.hi + SIDE {
+                        if u < c.lo - SIDE || u > c.hi + SIDE || world.boarded(&h.spec, c) {
                             continue;
                         }
                         // out of the house is towards the low end for the sides 0 and 2

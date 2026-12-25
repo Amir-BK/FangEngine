@@ -28,6 +28,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 - **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore.
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
+- **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint Building" in the options (Audio & HUD) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
 - **A server:** `--mode arcade` or `--mode hardcore` when it is started (`tools\server.cmd --mode hardcore` for one on this machine). It says its number in the `options` of Here and Welcome, bits 1 to 3; the list of servers
   and the console show it. It is not kept in the save. A server's zombies go by `fast`, so hardcore's are slower and fewer of them are ferals. Crates and fights are not on a server yet (slice 5 of
   [multiplayer.md](multiplayer.md)): that slice must ask the mode what it may do.

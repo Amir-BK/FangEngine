@@ -312,7 +312,7 @@ impl Herd {
             if w.round {
                 if b.way_t == 0 || flat(ox, oy, b.way_x, b.way_y) < 8.0 {
                     let goal = house_at(world, gx, gy, gz);
-                    let way = route(&mut self.graphs, &mut self.tick, world, [ox, oy, oz], [gx, gy, gz], r, goal);
+                    let way = route(&mut self.graphs, &mut self.tick, world, [ox, oy, oz], [gx, gy, gz], r, goal, None);
                     b.way_x = way.0;
                     b.way_y = way.1;
                     b.way_t = if way.2 { WAY_KEEP } else { 0 };
