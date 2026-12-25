@@ -49,6 +49,7 @@ pub mod editor;
 mod editor_rooms;
 pub mod eztree;
 pub mod fardetail;
+pub mod falls;
 pub mod farbuildings;
 pub mod farforest;
 pub mod farhouses;

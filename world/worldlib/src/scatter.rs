@@ -496,6 +496,33 @@ fn draw_rock(b: &mut Batch, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>,
     obs.push(Obstacle::circle(KIND_ROCK, x, y, r * 0.9, h, h + r * 0.1 + r * sq));
 }
 
+// The boulders of the rapids and below the falls (Seed::flow): in white water, the more the whiter, off ledges and roads.
+pub fn add_boulders(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], wn: &[f32; 121], falls: &Vec<crate::falls::Brink>, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool) {
+    let mat = b.mat;
+    for (lx, ly, r, k) in crate::falls::bank_rocks(falls) {
+        let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
+        draw_rock(b, pal, hn, obs, lx, ly, surf(hn, lx, ly), x, y, r, k, k * 7 + 3, detail);
+    }
+    for j in 0..10 {
+        for i in 0..10 {
+            let (gx, gy) = (cx * 10 + i, cy * 10 + j);
+            let (lx, ly) = (((i as f64) + 0.15 + 0.7 * roll(gx, gy, 131)) * 100.0, ((j as f64) + 0.15 + 0.7 * roll(gx, gy, 132)) * 100.0);
+            let (x, y) = ((cx as f64) * 1000.0 + lx, (cy as f64) * 1000.0 + ly);
+            let h = surf(hn, lx, ly);
+            if surf(wn, lx, ly) < h + 8.0 || !crate::falls::clear(falls, lx, ly) {
+                continue;
+            }
+            let white = ctx.fresh.flow(x, y).white;
+            if white < 0.12 || roll(gx, gy, 133) > 0.06 + 0.30 * white || ctx.road_near(x, y) < ROAD_HALF + 170.0 {
+                continue;
+            }
+            let r = 30.0 + 38.0 * roll(gx, gy, 134) * roll(gx, gy, 135);
+            draw_rock(b, pal, hn, obs, lx, ly, h, x, y, r, gx, gy, detail);
+        }
+    }
+    b.mat = mat;
+}
+
 // How much taller than usual the trees of a chunk are: a forest's are.
 pub fn height_scale(seed: &Seed, lakes: &Lakes, cx: i32, cy: i32) -> f64 {
     let mut lobes = Lobes::new();

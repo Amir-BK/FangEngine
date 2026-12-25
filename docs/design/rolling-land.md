@@ -60,7 +60,7 @@ Checks: `rivercheck islecheck` (the network), `shores` (the water on the game's 
 ## What is left
 
 1. Making the network takes about 2 s when a world is loaded, in the browser too.
-2. Water in a river is flat between its points and does not flow; the few pieces steeper than 0.35 are not drawn as rapids.
+2. Done: water in a river runs, with rapids and falls (`flow.md`).
 3. Under a bridge there is no way through: the ground has one height at a point.
 
 From the rivers' session, still open: nothing was checked with airfields off (with organic towns: `rivercheck shores SEED+organic`, all pass on six seeds); `cache.isle` keeps an old network after the switch goes off, so check the switch and key first.
