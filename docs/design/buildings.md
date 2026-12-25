@@ -14,7 +14,7 @@ without it nothing changes. Each has a plan (`HousePlan`), furniture, a shell (n
 | 21 `DINER` | towns, by the centre, on a street of its own if there is one | 1 x 120 | dining room with tables, a counter, kitchen, lavatory | food, drink, a knife |
 | 22 `FUEL` | towns and larger villages, a `through` lot away from the centre | 1 x 120 | kiosk with a till and shelves, store room; outside a canopy over two pumps | tape, scrap, batteries, snacks, water |
 | 23 `FLATS` | towns only, one to three by size | 4 x 100 | a stair in the middle, two flats a landing: living room with kitchen, bedroom, bathroom | what a house's rooms have |
-| 24 `BARN` | beside some farmhouses along the island's roads | 1 x 200, pitched | one hall, a hay loft's edge as scenery, workbench, shelves | twine, scrap, tools |
+| 24 `BARN` | beside some farmhouses along the island's roads | 1 x 200, pitched | one hall, a hay loft with a ladder, workbench, shelves | twine, scrap, tools |
 
 Signs are in Cyrillic like the rest: ПРОДУКТЫ, КАФЕ, АЗС. `civic.rs` `sign` has Д, Е, У, Ф, Ы since slice 1 and still lacks Г.
 
@@ -152,7 +152,7 @@ says where barns stand. The farmhouse is the house along the road that stood the
 - **Door.** A double door 110 wide and 130 high whose two leaves slide apart along the outside of the wall, worked by E as one door, as a hangar's is;
   zombies beat it down. An ordinary door in the back. Where doors do not work it stands open.
 - **Inside.** One hall open to the roof: no ceiling, tie beams with king posts. Over the back a hay loft's edge (136 above the floor) with bales on it, on
-  two posts; it is scenery and cannot be climbed. A stack of bales in each back corner and the posts stop walkers. A workbench, two sets of shelves and a
+  two posts, with a ladder up to it ([ladders.md](ladders.md)). A stack of bales in each back corner and the posts stop walkers. A workbench, two sets of shelves and a
   locker. 2 to 4 things: twine, scrap, tape, cloth, now and then a hatchet.
 - **Yard.** Gravel from the road to the door, before the barn and across to the house's door; the house's fence on that side is left out. On the side away
   from the house, where the ground allows (about 19 barns in 20), a field 340 wide with a rail fence, a gap of 140 towards the road, and six rows of one of

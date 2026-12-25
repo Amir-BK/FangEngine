@@ -16,6 +16,7 @@ use crate::barn;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
+use crate::ladders::Mount;
 use crate::premises;
 use crate::sites;
 use crate::town::{self, HouseSpec};
@@ -239,6 +240,9 @@ pub struct HouseWalk {
     pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
     pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
+    pub ladders: Vec<Mount>, // and what they lead to (ladders.rs): what is stood on up there, z1 its top,
+    pub decks: Vec<Block>,
+    pub edges: Vec<Block>,   // and what holds a walker there
     pub hollow: bool,        // furniture that opens is meshed without its fronts (where doors work; survive_loot.rs draws them)
 }
 
@@ -755,6 +759,9 @@ impl HouseWalk {
             leaves: Vec::new(),
             doors: Vec::new(),
             pieces: Vec::new(),
+            ladders: Vec::new(),
+            decks: Vec::new(),
+            edges: Vec::new(),
             tris: 0,
             hollow: false,
         }
@@ -1409,6 +1416,12 @@ impl HouseWalk {
                 moved = true;
             }
         }
+        for i in 0..self.edges.len() {
+            let b = self.edges[i];
+            if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
         for i in 0..self.stairs.len() {
             let s = self.stairs[i];
             // solid where it is too high to step onto, from the side and from behind; one walks under a hung one, up the flight below it
@@ -1425,7 +1438,7 @@ impl HouseWalk {
         moved
     }
 
-    // The highest floor, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
+    // The highest floor, deck, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
     // the footprint.
     pub fn surface(&self, x: f64, y: f64, z: f64) -> Option<(f64, bool)> {
         let dx = x - self.cx;
@@ -1438,6 +1451,12 @@ impl HouseWalk {
         let lim = z + STEP_UP;
         for i in 0..self.floors.len() {
             let b = self.floors[i];
+            if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
+                best = Some(b.z1);
+            }
+        }
+        for i in 0..self.decks.len() {
+            let b = self.decks[i];
             if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
                 best = Some(b.z1);
             }
@@ -1659,6 +1678,9 @@ impl HouseWalk {
         for i in 0..floors + top {
             let b = if i < floors { self.floors[i] } else { self.cover[0] };
             best = best.min(enter_box(from, to, &b, 0.0));
+        }
+        for i in 0..self.decks.len() {
+            best = best.min(enter_box(from, to, &self.decks[i], 0.0));
         }
         best
     }
