@@ -670,6 +670,23 @@ fn in_something(world: &World, p: &Placed, z: f64, near: &mut Vec<Obstacle>) -> 
     near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
 }
 
+// The bicycles that stand in chunk (cx, cy): the one answer for the game and for a server. They are those of standing_bikes that nothing else
+// built there stands in (a wall, a trunk, a fence, what a player has built). The world, of the game's seed, town layout and edits, must have the
+// chunk built with its detail and the eight round it built, since something of theirs may reach over the edge; for the answer a game with full
+// detail gives, those eight with their detail too. False, and `out` empty, while the chunk or one round it is not there. Cars need not be
+// streamed: the parked ones that matter are worked out from the seed.
+pub fn bikes_in(world: &mut World, cx: i32, cy: i32, out: &mut Vec<Placed>) -> bool {
+    out.clear();
+    if !Cars::ready(world, cx, cy) {
+        return false;
+    }
+    let seed = world.seed;
+    standing_bikes(&seed, &mut world.cache, cx, cy, out);
+    let mut near: Vec<Obstacle> = Vec::new();
+    out.retain(|p| !in_something(world, p, world.footing(p.x, p.y), &mut near));
+    true
+}
+
 impl Bikes {
     pub fn new() -> Bikes {
         let mut meshes: Vec<SkinMesh> = Vec::new();
@@ -766,9 +783,7 @@ impl Bikes {
             let p = self.groups[i].placed[k];
             if !self.is_taken(cx, cy, p.n) {
                 let z = world.footing(p.x, p.y);
-                if !in_something(world, &p, z, &mut self.near) {
-                    bikes.push(Bike { x: p.x, y: p.y, z: z, angle: p.angle, lean: p.lean, kind: p.kind, paint: p.paint, placed: p.n, left: 0 });
-                }
+                bikes.push(Bike { x: p.x, y: p.y, z: z, angle: p.angle, lean: p.lean, kind: p.kind, paint: p.paint, placed: p.n, left: 0 });
             }
         }
         for l in self.left.iter() {
@@ -830,14 +845,13 @@ impl Bikes {
 
     fn fill(&mut self, world: &mut World, cx: i32, cy: i32) {
         let i = Bikes::slot(cx, cy);
-        let seed = world.seed;
         {
             let g = &mut self.groups[i];
             g.live = true;
             g.stale = false;
             g.cx = cx;
             g.cy = cy;
-            standing_bikes(&seed, &mut world.cache, cx, cy, &mut g.placed);
+            bikes_in(world, cx, cy, &mut g.placed);
         }
         self.rebuild(i, world);
     }

@@ -176,8 +176,18 @@ impl Make {
     fn wheel(&mut self, bone: usize, cx: f32, tyre: Color, rim: Color) {
         let cy = WHEEL_R;
         if self.far {
+            // (tyre and rim as one band, in a colour between them: what the near wheel averages to)
+            let worn = Color::rgb(46, 46, 50);
             for side in [-1.0, 1.0] {
-                self.ring(bone, cx, cy, 0.018 * side, 0.27, WHEEL_R, 8, tyre, side);
+                self.ring(bone, cx, cy, 0.018 * side, 0.27, WHEEL_R, 8, worn, side);
+            }
+            // three thin crossed strips for the spokes, so that a wheel far off is not a bare ring
+            for k in 0..3 {
+                let a = (k as f32) * (TWO_PI / 6.0);
+                let (c, s) = (cos(a), sin(a));
+                let w = 0.006;
+                let p = |r: f32, side: f32| at(cx + r * c - side * w * s, cy + r * s + side * w * c, 0.0);
+                self.flat(bone, p(-0.275, -1.0), p(-0.275, 1.0), p(0.275, 1.0), p(0.275, -1.0), rim);
             }
             return;
         }

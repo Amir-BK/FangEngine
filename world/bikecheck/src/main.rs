@@ -4,21 +4,27 @@
 // standing bicycle and what survival makes of a rider. Every number is printed as an integer or a fixed-point text built by hand, so the
 // text is the same from every build; tools/check-bikes.sh compares them. Exit status 1 if anything fails.
 
-use fang::host::{Input, KEY_DOWN, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_DOWN, KEY_E, KEY_F, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use survival::bag::Stack;
+use survival::senses::Mind;
+use survival::{foe, item, weapon};
 use worldgen::civic;
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::bikemodel::{bike_mesh, bone_rest, KINDS};
-use worldlib::bikes::{self, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
+use worldlib::bikes::{self, bikes_in, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
 use worldlib::cardrive::{hits_box, CarState};
 use worldlib::character::Boom;
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_BOX, KIND_CAR, KIND_TRUNK};
 use worldlib::parkedcars::{parked_cars, Parked};
+use worldlib::survive::{EventKind, Survival};
+use worldlib::survive_loot::Ground;
 use worldlib::town::{self, HouseSpec};
 use worldlib::walker::{self, Press};
 use worldlib::world::World;
 
 const AREA: i32 = 5; // the bicycles of the chunks this far round the spawn are checked
+const WHERE: i32 = 32; // and this far round the start their places are summed up as one number
 const DT: f64 = 1.0 / 30.0;
 
 struct Report {
@@ -246,7 +252,31 @@ fn check_placed(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool
     rep.check(&tag, fouled == 0 && held * 10 >= seeded * 7, "the keeper stands them where nothing is built", &format!("{} of {} kept, {} fouled", held, seeded, fouled));
 }
 
-// The shares of the design, over enough houses to say something: of the plain houses of towns, and of villages and farms, those with one.
+// Where every bicycle of many chunks stands, as one number: a change that only makes the list cheaper must leave it as it is.
+fn check_where(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool) {
+    let mut w = World::with_max(SEEDS[seed_idx], 2);
+    w.seed.civic = civic_on;
+    w.set_organic(organic);
+    w.set_rich(true);
+    let mut some: Vec<Placed> = Vec::new();
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut n = 0;
+    for cy in -WHERE..WHERE {
+        for cx in -WHERE..WHERE {
+            standing_bikes(&w.seed, &mut w.cache, cx, cy, &mut some);
+            n += some.len();
+            for p in some.iter() {
+                let parts = [cx as u64, cy as u64, p.x.to_bits(), p.y.to_bits(), p.angle.to_bits(), p.lean.to_bits() as u64, p.kind as u64, p.paint as u64, p.n as u64];
+                for i in 0..parts.len() {
+                    hash = (hash ^ parts[i]).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+    }
+    let tag = format!("w.{}{}{}", if organic { "organic" } else { "grid" }, seed_idx, if civic_on { "c" } else { "" });
+    rep.check(&tag, n > 0, "where they stand, as one number", &format!("{} bicycles in {} chunks, {}", n, 4 * WHERE * WHERE, hash));
+}
+
 fn check_shares(rep: &mut Report, organic: bool) {
     let mut w = World::with_max(SEEDS[0], 2);
     w.set_organic(organic);
@@ -702,6 +732,24 @@ fn check_on_off(rep: &mut Report) {
             return;
         }
     };
+    // what the keeper keeps is what bikes_in says, chunk by chunk
+    let (ccx, ccy) = (g.ccx, g.ccy);
+    let (mut held, mut said, mut apart) = (0, 0, 0);
+    let mut list: Vec<Bike> = Vec::new();
+    let mut alone: Vec<Placed> = Vec::new();
+    for dy in -5..6 {
+        for dx in -5..6 {
+            if !bikes_in(&mut g.world, ccx + dx, ccy + dy, &mut alone) {
+                apart += 1;
+                continue;
+            }
+            keeper(&g).standing(ccx + dx, ccy + dy, &mut list);
+            held += list.len();
+            said += alone.len();
+            apart += (list.len() != alone.len() || list.iter().zip(alone.iter()).any(|(a, b)| a.x != b.x || a.y != b.y || a.angle != b.angle || a.kind != b.kind || a.paint != b.paint)) as usize;
+        }
+    }
+    rep.check("g.same", held > 0 && apart == 0, "the game keeps what bikes_in answers", &format!("{} kept, {} answered, {} chunks apart", held, said, apart));
     // a walker stops at it
     walk_to(&mut g, &b, 80.0);
     let (x0, y0) = (g.ch.x, g.ch.y);
@@ -871,6 +919,241 @@ fn check_survival(rep: &mut Report) {
     }
 }
 
+// ---------------------------------------------------------------- what survival makes of a rider
+
+// Survival on a flat bit of the world, without walls, without zombies and without a director, the rider standing at (x, y) heading `angle`.
+fn rider_game(at: Option<(f64, f64, f64)>) -> Game {
+    let mut g = new_game();
+    g.enable_survival();
+    g.world.collide = false;
+    if let Some(s) = g.survival.as_mut() {
+        s.director.on = false;
+    }
+    hold(&mut g, 0, 30);
+    if let Some(s) = g.survival.as_mut() {
+        s.foes.list.clear();
+    }
+    let (x, y, angle) = at.unwrap_or((g.ch.x, g.ch.y, 0.0));
+    g.world.stream(chunk_of(x), chunk_of(y), 2, 0);
+    if let Some(b) = g.bikes.as_mut() {
+        b.put_ridden(&g.world, x, y, angle, 0, 0);
+    }
+    hold(&mut g, 0, 5);
+    g
+}
+
+fn surv(g: &Game) -> &Survival {
+    match &g.survival {
+        Some(s) => s,
+        None => std::process::exit(2),
+    }
+}
+
+fn surv_mut(g: &mut Game) -> &mut Survival {
+    match &mut g.survival {
+        Some(s) => s,
+        None => std::process::exit(2),
+    }
+}
+
+// A zombie of a kind, `back` units behind the rider and after him.
+fn chaser(g: &mut Game, kind: foe::FoeKind, back: f64) -> u32 {
+    let (x, y, z, angle) = match keeper(g).ridden {
+        Some(r) => (r.state.x, r.state.y, r.state.z, r.state.angle),
+        None => std::process::exit(2),
+    };
+    let s = surv_mut(g);
+    s.foes.list.clear();
+    s.foes.fast = true; // the quicker of the two sets of speeds
+    s.foes.spawn(kind, x - (angle as f32).cos() as f64 * back, y - (angle as f32).sin() as f64 * back, z, angle as f32, Mind::Hunt, true)
+}
+
+// How far the zombie `id` is from the rider, and where it is.
+fn from_rider(g: &Game, id: u32) -> (f64, f64, f64) {
+    for z in surv(g).foes.list.iter() {
+        if z.id == id {
+            return (((z.x - g.ch.x) * (z.x - g.ch.x) + (z.y - g.ch.y) * (z.y - g.ch.y)).sqrt(), z.x, z.y);
+        }
+    }
+    (-1.0, 0.0, 0.0)
+}
+
+// A thing on the ground a step ahead of the rider.
+fn lay_down(g: &mut Game) {
+    let (x, y) = (g.ch.x, g.ch.y);
+    let angle = match keeper(g).ridden {
+        Some(r) => r.state.angle as f32,
+        None => 0.0,
+    };
+    let (px, py) = (x + angle.cos() as f64 * 30.0, y + angle.sin() as f64 * 30.0);
+    let z = g.world.footing(px, py);
+    let s = surv_mut(g);
+    s.loot.ground.clear();
+    s.loot.ground.push(Ground { id: 900000, x: px, y: py, z: z, stack: Stack { item: item::BANDAGE, count: 1 }, cargo: Vec::new() });
+}
+
+fn set_speed(g: &mut Game, speed: f64) {
+    if let Some(b) = g.bikes.as_mut() {
+        if let Some(r) = b.ridden.as_mut() {
+            r.state.speed = speed;
+        }
+    }
+}
+
+fn check_rider(rep: &mut Report) {
+    // a zombie gets at one who stands
+    let mut g = rider_game(None);
+    chaser(&mut g, foe::WALKER, 150.0);
+    let health = surv(&g).needs.health;
+    hold(&mut g, 0, 420);
+    let lost = health - surv(&g).needs.health;
+    rep.check("s.bitten", g.riding() && lost > 1.0, "a zombie reaches and hurts a rider who stands", &format!("{} of health lost", fx(lost, 0)));
+
+    // one who rides leaves it behind: the walker, and on a road the feral
+    let road = {
+        let mut w = table_world(0);
+        w.collide = false;
+        find_way(&w, 0.0, 0.0, 1.0, -0.02, 0.02, RUN)
+    };
+    match road {
+        None => rep.check("s.away", false, "a road to ride along", "none found"),
+        Some(at) => {
+            for (kind, name) in [(foe::WALKER, "walker"), (foe::FERAL, "feral")] {
+                let mut g = rider_game(Some((at.0, at.1, at.2)));
+                set_speed(&mut g, bikes::CRUISE);
+                let id = chaser(&mut g, kind, 150.0);
+                let (first, x0, y0) = from_rider(&g, id);
+                hold(&mut g, KEY_UP, 240);
+                let (last, x1, y1) = from_rider(&g, id);
+                let ran = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+                rep.check("s.away", g.riding() && ran > 100.0 && last > first + 100.0, "a rider at cruising speed on a road leaves it behind", &format!("{}: {} units behind, then {}, having run {}", name, fx(first, 0), fx(last, 0), fx(ran, 0)));
+            }
+        }
+    }
+
+    // E and the bag: standing yes, rolling no
+    let mut g = rider_game(None);
+    step(&mut g, KEY_I);
+    step(&mut g, 0);
+    let opened = surv(&g).bag_open;
+    set_speed(&mut g, bikes::CRUISE);
+    hold(&mut g, KEY_UP, 3);
+    let shut = !surv(&g).bag_open;
+    step(&mut g, KEY_UP | KEY_I);
+    step(&mut g, KEY_UP);
+    rep.check("s.bag", opened && shut && !surv(&g).bag_open, "the bag opens standing, shuts when rolling off and does not open rolling", &format!("open {}, shut {}, rolling open {}", opened, shut, surv(&g).bag_open));
+    let mut g = rider_game(None);
+    lay_down(&mut g);
+    hold(&mut g, 0, 3);
+    let prompt = surv(&g).use_prompt().is_some();
+    step(&mut g, KEY_E);
+    hold(&mut g, 0, 3);
+    let taken = surv(&g).loot.ground.len() == 0;
+    set_speed(&mut g, bikes::CRUISE);
+    hold(&mut g, KEY_UP, 3);
+    lay_down(&mut g);
+    step(&mut g, KEY_UP | KEY_E);
+    step(&mut g, KEY_UP);
+    rep.check("s.take", prompt && taken && surv(&g).loot.ground.len() == 1 && surv(&g).use_prompt().is_none(), "E takes what lies there standing, with its prompt, and not rolling", &format!("prompt {}, taken {}, left rolling {}", prompt, taken, surv(&g).loot.ground.len()));
+
+    // nothing is aimed, shot or struck from the saddle
+    let mut done = String::new();
+    let mut ok = true;
+    for speed in [None, Some(0.0), Some(bikes::CRUISE)] {
+        for weapon_name in ["pistol", "bat"] {
+            let mut g = rider_game(None);
+            let s = surv_mut(&mut g);
+            s.bag.clear();
+            s.command("give", &format!("{} 1", weapon_name));
+            s.fight.loaded[weapon::PISTOL as usize] = weapon::def(weapon::PISTOL).magazine;
+            hold(&mut g, 0, 60);
+            match speed {
+                Some(v) => set_speed(&mut g, v),
+                None => {
+                    step(&mut g, KEY_F); // off it: on foot the same buttons do shoot and strike
+                    hold(&mut g, 0, 90);
+                }
+            }
+            let held = surv(&g).weapon() != weapon::FISTS;
+            let swings = surv(&g).fight.swings;
+            let mut shots = 0;
+            let mut aimed = false;
+            for f in 0..120 {
+                let mut i = input(0, DT as f32);
+                i.dt = 1.0 / 60.0;
+                i.buttons = if f % 30 < 15 { BUTTON_LEFT | BUTTON_RIGHT } else { 0 };
+                g.update(&i);
+                g.update_horde(&i);
+                shots += surv(&g).events.iter().filter(|e| e.kind == EventKind::Shot).count();
+                aimed = aimed || surv(&g).player.aiming || surv(&g).sights.up;
+            }
+            let struck = surv(&g).fight.swings - swings;
+            ok = ok && held && if speed.is_none() { shots + struck as usize > 0 } else { g.riding() && shots == 0 && struck == 0 && !aimed };
+            let how = match speed {
+                Some(v) => format!("at {} m/s", fx(v / U, 1)),
+                None => "on foot".to_string(),
+            };
+            done.push_str(&format!("{} {}: held {}, {} shots, {} blows, aimed {}; ", weapon_name, how, held, shots, struck, aimed));
+        }
+    }
+    rep.check("s.unarmed", ok, "no shot, blow or aim while riding", &done);
+
+    // thrown: down for a moment, then on one's feet; dead: the bicycle lies, and the next life walks
+    let mut g = rider_game(None);
+    set_speed(&mut g, bikes::FALLS_HARD + U);
+    g.world.collide = true;
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(g.ch.x, g.ch.y, 2500.0, &mut near);
+    let mut fell = false;
+    for o in near.clone().iter() {
+        if fell || o.kind != KIND_BOX || o.hu < 20.0 || o.hv < 40.0 {
+            continue;
+        }
+        let back = o.hu + bikes::HALF_LENGTH + 25.0;
+        let (x, y) = (o.x - o.ux * back, o.y - o.uy * back);
+        g.world.stream(chunk_of(x), chunk_of(y), 1, 0);
+        if let Some(b) = g.bikes.as_mut() {
+            b.put_ridden(&g.world, x, y, (o.uy as f32).atan2(o.ux as f32) as f64, 0, 0);
+        }
+        set_speed(&mut g, 8.0 * U);
+        for _f in 0..30 {
+            if !fell {
+                step(&mut g, KEY_UP);
+                fell = !g.riding();
+            }
+        }
+    }
+    g.world.collide = false;
+    let from = (g.ch.x, g.ch.y);
+    let went = |g: &Game| ((g.ch.x - from.0) * (g.ch.x - from.0) + (g.ch.y - from.1) * (g.ch.y - from.1)).sqrt();
+    hold(&mut g, KEY_DOWN, 40); // 0.67 of the 0.8 s
+    let down = went(&g);
+    hold(&mut g, KEY_DOWN, 60);
+    rep.check("s.down", fell && down < 1.0 && went(&g) > 20.0, "one thrown off cannot walk while down, and can after it", &format!("{} units in 0.67 s, then {}", fx(down, 1), fx(went(&g), 0)));
+
+    let mut g = rider_game(None);
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    surv_mut(&mut g).hurt_player(10000.0, x + 30.0, y, z, false);
+    hold(&mut g, 0, 5);
+    let mut list: Vec<Bike> = Vec::new();
+    let mut lies = false;
+    for dy in -1..2 {
+        for dx in -1..2 {
+            keeper(&g).standing(chunk_of(x) + dx, chunk_of(y) + dy, &mut list);
+            lies = lies || list.iter().any(|q| q.lies());
+        }
+    }
+    let dead = surv(&g).dead;
+    let off = !g.riding() && !g.ch.riding();
+    hold(&mut g, 0, 120);
+    step(&mut g, KEY_RESTART);
+    hold(&mut g, 0, 120);
+    let at = (g.ch.x, g.ch.y);
+    hold(&mut g, KEY_UP, 60);
+    let walked = ((g.ch.x - at.0) * (g.ch.x - at.0) + (g.ch.y - at.1) * (g.ch.y - at.1)).sqrt();
+    rep.check("s.dead", dead && off && lies && !surv(&g).dead && !g.riding() && !g.ch.riding() && g.char_mode && walked > 20.0, "dying on a bicycle leaves it lying, and the next life starts on foot", &format!("dead {}, off {}, lies {}, then walked {}", dead, off, lies, fx(walked, 0)));
+}
+
 fn main() {
     let mut rep = Report { fails: 0 };
     for i in 0..SEEDS.len().min(3) {
@@ -881,6 +1164,11 @@ fn main() {
     check_placed(&mut rep, 0, true, false, village(true), false);
     check_placed(&mut rep, 0, true, true, (0, 0), true);
     check_placed(&mut rep, 0, true, true, (0, 0), false);
+    for i in 0..SEEDS.len().min(3) {
+        check_where(&mut rep, i, false, false);
+        check_where(&mut rep, i, true, false);
+    }
+    check_where(&mut rep, 0, true, true);
     check_shares(&mut rep, false);
     check_shares(&mut rep, true);
     check_shapes(&mut rep);
@@ -888,6 +1176,7 @@ fn main() {
     check_on_off(&mut rep);
     check_rates(&mut rep);
     check_survival(&mut rep);
+    check_rider(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {
