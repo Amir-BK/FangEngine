@@ -198,6 +198,20 @@ pub fn full(name: &str, before: bool) -> bool {
     }
 }
 
+// Whether bullets fly, where the setting and the mode have no say: FANG_BALLISTICS=0|1; and not on a tape of the time before they could, which has
+// no FANG_SIGHTS either (every tape since has it, 1 or 0).
+pub fn ballistics_told() -> Option<bool> {
+    if let Ok(v) = std::env::var("FANG_BALLISTICS") {
+        if let Some(on) = parse_bool(&v) {
+            return Some(on);
+        }
+    }
+    if std::env::var("FANG_TAPE_PLAY").is_ok() && std::env::var("FANG_SIGHTS").is_err() {
+        return Some(false);
+    }
+    None
+}
+
 pub fn parse_bool(v: &str) -> Option<bool> {
     let t = v.trim();
     if t == "1" || t == "true" || t == "on" || t == "yes" {
@@ -753,12 +767,9 @@ impl Settings {
         };
     }
 
-    // What this session has: FANG_BALLISTICS=0|1, else the setting; None: as the mode has it.
+    // What this session has: ballistics_told, else the setting; None: as the mode has it.
     pub fn ballistics_now(&self) -> Option<bool> {
-        match std::env::var("FANG_BALLISTICS") {
-            Ok(v) => parse_bool(&v).or(self.ballistics),
-            Err(_) => self.ballistics,
-        }
+        ballistics_told().or(self.ballistics)
     }
 
     pub fn time_preset_value(&self) -> &'static str {

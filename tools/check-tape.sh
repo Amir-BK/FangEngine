@@ -50,6 +50,7 @@ AIM="[4,$R],[200,0],[4,0,0,0,2],[40,0],[1,$Z],[20,0],[1,0,0,0,0,1],[20,0,1,0],[8
 LAUNCH="[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,8],[1,0],[1,64],[1,0]"
 printf '%s\n' mode=survival ballistics=on resolution=1280x720 > $D/wish-settings.txt
 record aim 720 "[[60,0],$AIM" FANG_HARDCORE=1 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
+record before 420 "[[60,0],[4,$R],[200,0],[30,0,0,0,2],[4,0,2,0,3],[60,0,0,0,2],[4,0,-3,1,3],[50,0]]" FANG_HARDCORE=1 FANG_SIGHTS=0 FANG_BALLISTICS=0 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 WAY=--launcher record wish 720 "[[3,0],$LAUNCH,[45,0],$AIM" FANG_VK_MENU=1 FANG_SETTINGS=$D/wish-settings.txt "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 wait
 rm -f $D/room.txt.recorded; [ -f $D/room.txt ] && mv $D/room.txt $D/room.txt.recorded
@@ -77,6 +78,8 @@ sed 's/^go$/set FANG_VK_CAPTURE=build\/tape-check\/stolen.ppm\ngo/' $D/car.tape 
 # and those of the scope without ballistics, or without the sights
 for n in aim wish; do sed 's/^go\(\r*\)$/set FANG_BALLISTICS=0\1\ngo\1/' $D/$n.tape > $D/$n-flat.tape; done
 sed 's/^set FANG_SIGHTS=1/set FANG_SIGHTS=0/' $D/aim.tape > $D/aim-blind.tape
+# a hardcore session of the time before both: its tape has none of the three words
+sed -E '/^set FANG_(SIGHTS|BALLISTICS)=/d; /^settings/s/ballistics=mode;//' $D/before.tape > $D/old.tape
 
 play() { local n=$1; shift; bash tools/tape.sh play $D/$n.tape "$@" > $D/$n.play.log 2>&1; echo $? > $D/$n.status; }
 linux() { bash tools/wsl.sh tools/tape.sh play $D/foot.tape > $D/linux.play.log 2>&1; echo $? > $D/linux.status; }
@@ -112,13 +115,14 @@ result stranger 0 'FANG_VK_CAPTURE, which is not a switch of tapes: left out' "a
 [ ! -e $D/stolen.ppm ]; verdict $? "stranger: no file written"
 result full 0 '^same ' "with every frame drawn, the same"
 play aim & play aim-flat & play aim-blind & wait
-play wish & play wish-flat & wait
+play wish & play wish-flat & play old & wait
 result aim 0 '^same .*tape=whole' "down a scope in hardcore: played again, the same"
 result wish 0 '^same .*tape=whole' "the same in arcade, ballistics from the settings and begun in the launcher: played again, the same"
-for n in aim wish; do
+! grep -qE 'FANG_SIGHTS|allistics|BALLISTICS' $D/old.tape && result old 0 '^same .*tape=whole' "a hardcore session of before the sights and ballistics: played again, the same" || verdict 1 "old: the tape has no word of them"
+for n in aim wish old; do
   left=$(sed -n 's/^survival .* rounds \([0-9]*\)+\([0-9]*\) .*/\1 \2/p' $D/$n.play.log | awk '{ print $1 + $2 }')
   [ "${left:-0}" -gt 0 ] && [ "$left" -lt 20 ]; verdict $? "$n: shots were fired (${left:-?} of 20 rounds left)"
-  result $n-flat 1 '^diverged .*fight' "without ballistics it is another run, so it had them"
+  [ $n = old ] || result $n-flat 1 '^diverged .*fight' "without ballistics it is another run, so it had them"
 done
 result aim-blind 1 '^diverged .*fight' "without the sights it is another run, so it looked down them"
 sed 's/^set FANG_WEATHER=storm$/set FANG_WEATHER=clear/' $D/storm.tape > $D/clear.tape

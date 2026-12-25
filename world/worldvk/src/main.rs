@@ -1437,7 +1437,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
-            None => std::env::var("FANG_BALLISTICS").ok().and_then(|v| settings::parse_bool(&v)),
+            None => settings::ballistics_told(),
         };
         game.newcomers = true;
         game.sights_on = settings::full("FANG_SIGHTS", false);

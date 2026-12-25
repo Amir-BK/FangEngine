@@ -10,7 +10,7 @@ Survival has guns that are aimed over the shoulder (right button held). This add
   lowers the view and it comes back by itself. Ctrl sneaks and the middle button is hard to hold on many mice; a tap also works on a pad's trigger.
 - **The scoped rifle is the hunting rifle.** Its model and its picture in the bag always had a scope that did nothing. No new item, no change to the loot.
 - **A tape keeps its game.** A quick right click meant something else in recorded sessions. The sights are a switch of the full game, `FANG_SIGHTS` (settings.rs, `FULL`): a
-  tape that does not have it is played without them.
+  tape that does not have it is played without them, and without ballistics, also in hardcore (`settings::ballistics_told`): it is of the time before both.
 - **Off is exactly as before.** Without ballistics a shot is the old one, to the last random draw: `weapon::def`, `BULLET_SPEED`, `flight` and `AIM_RANGE` stay.
 - **Ballistics is stretched three times.** Zombies are in the world only to about 100 m, where a real rifle bullet has dropped 6 cm: nobody would notice. So a bullet flies at a third
   of its real speed and loses speed three times as fast over the way (`STRETCH`). A shot at 100 m then drops, drifts and has to be led as one at 300 m does. Gravity and wind are the world's own.
