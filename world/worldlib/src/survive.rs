@@ -317,6 +317,7 @@ pub struct Survival {
     // the searches (follow_houses)
     houses_seen: u32,
     houses_looked: u32,
+    caught_in: bool, // the player was indoors when they changed
     edits_seen: Edits,
     pieces_seen: u32, // World::pieces_changed whose furniture the zombies have been moved out of
 }
@@ -416,6 +417,7 @@ impl Survival {
             prev_buttons: 0,
             houses_seen: world.edits_stamp,
             houses_looked: world.edits_stamp,
+            caught_in: false,
             edits_seen: world.cache.edits.clone(),
             pieces_seen: world.pieces_changed,
         }
@@ -474,6 +476,7 @@ impl Survival {
             None => false,
         };
         let on_foot = !aboard && !driving && !boating;
+        let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -581,7 +584,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
-        self.follow_houses(world);
+        self.follow_houses(world, ch, was_in);
         self.follow_furniture(world);
         self.stalk_step(&s, world);
         self.foes_step(&s, world, ch, boom);
@@ -650,8 +653,9 @@ impl Survival {
     // house's name goes at once: the searches of its furniture, what its cupboards held, the ways through it, and its residents are out
     // of doors. The rest waits until the chunks in view are built again, since what stands where is read from them. Then: nobody and
     // nothing is left in a new house's way; and what was on a floor that is gone is on the ground. Residents already drawn for a chunk stay as drawn; a chunk drawn later counts
-    // the houses that are there then. (The player falls by Game::update, which holds nobody up.)
-    fn follow_houses(&mut self, world: &mut World) {
+    // the houses that are there then. The player too is on the floor that is there now, not on the roof of a lower house (`was_in`: indoors
+    // until now).
+    fn follow_houses(&mut self, world: &mut World, ch: &mut Character, was_in: bool) {
         if world.edits_stamp == self.houses_seen {
             return;
         }
@@ -666,6 +670,7 @@ impl Survival {
         let mut change = HouseChange::new(self.edits_seen.clone(), regions);
         if world.edits_stamp != self.houses_looked {
             self.houses_looked = world.edits_stamp;
+            self.caught_in = was_in;
             self.loot_forget_houses(world, &mut change);
             self.foes.turn_out(world, &mut change);
         }
@@ -676,6 +681,12 @@ impl Survival {
         }
         self.foes.follow_houses(world, &mut change);
         self.loot_follow_houses(world, &mut change);
+        if self.caught_in && self.player.on_foot && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
+            ch.z = world.floor_under(ch.x, ch.y, ch.z);
+            ch.drop = 0.0;
+            self.player.z = ch.z;
+        }
+        self.caught_in = false;
         self.houses_seen = world.edits_stamp;
         self.edits_seen = world.cache.edits.clone();
     }

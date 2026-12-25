@@ -1132,6 +1132,10 @@ impl World {
     // The highest floor, stair, doorstep or roof of an open house at (x, y) not more than a step above z; None away from them. Outside the
     // footprint (on a doorstep) the ground counts too.
     pub fn house_surface(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        self.surface_of(x, y, z, true)
+    }
+
+    fn surface_of(&self, x: f64, y: f64, z: f64, roofs: bool) -> Option<f64> {
         // (what the player built is a floor like any)
         let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
         if !self.houses {
@@ -1152,7 +1156,7 @@ impl World {
                                 best = Some(h);
                             }
                         }
-                        if let Some(h) = self.roof_under(i, &open[k], x, y, z) {
+                        if let Some(h) = if roofs { self.roof_under(i, &open[k], x, y, z) } else { None } {
                             if best.is_none() || h > best.unwrap_or(0.0) {
                                 best = Some(h);
                             }
@@ -1162,6 +1166,15 @@ impl World {
             }
         }
         best
+    }
+
+    // The same for who was in a house that has become a lower one (an edit file's, while somebody plays): through its roof, onto the floor
+    // that is there now.
+    pub fn floor_under(&self, x: f64, y: f64, z: f64) -> f64 {
+        match self.surface_of(x, y, z, false) {
+            Some(h) => h,
+            None => self.footing(x, y),
+        }
     }
 
     // The highest floor, stair, roof or ground not more than a step above z: what a walker at (x, y) stands on.

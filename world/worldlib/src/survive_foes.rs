@@ -770,7 +770,7 @@ fn house_moved(z: &mut Zombie, world: &mut World, change: &mut HouseChange) {
         stay_here(z);
     }
     if world.has(chunk_of(z.x), chunk_of(z.y)) {
-        z.z = world.stand(z.x, z.y, z.z);
+        z.z = world.floor_under(z.x, z.y, z.z);
     }
 }
 
