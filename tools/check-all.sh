@@ -1,19 +1,29 @@
 #!/bin/bash
 # Runs the whole check matrix for THIS checkout and prints one PASS or FAIL line per step, with the hashes the steps print.
-# Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick]        --quick skips the proofs and what is for the multiplayer server
+# Usage (Git Bash, it needs node): bash tools/check-all.sh [--quick | --branch [STEP ...] | --only STEP ...]
+#   --branch: what a branch runs before it is merged, 3 min (7 beside much other work): the builds, layouts, engine, flight and default pictures, and the STEPs named
+#   --only: just the STEPs named, by the names it prints (check-frames uses the builds that are there)     --quick skips the proofs and what is for the multiplayer server
+#   without a switch: everything; that is the daily run's job (tools/check-daily.sh)
 # Steps: the Rattle compiler builds (dev; -O3, where any warning fails), the Vulkan struct layouts, the engine without the world, the proofs, the multiplayer server, its clients and its chunks for many players, the three-way checks
 # (flight, air, survival, edits, civic, weather), faces that share a plane, the rustc builds and the default pictures. Every step runs even after a failure; the exit status is 0 only if all pass.
 # The whole output is in build/check-all.log. Checkouts may run this at the same time: what they share (the standard library cache,
 # the proof workspace) is locked in the scripts that use it. Run only one per checkout: they share its build/ folder.
 # Only check-frames compares with hashes stored in the repository; the other hashes are for comparing runs.
-[ "$1" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
+[ "$1" = "--help" ] && { sed -n '2,11p' "$0"; exit 0; }
 QUICK=0
+WANT=   # the steps to run, with a space on both sides of each; empty: all
+usage() { echo "usage: check-all.sh [--quick | --branch [STEP ...] | --only STEP ...]" >&2; exit 2; }
 case "${1:-}" in
   "") ;;
-  --quick) QUICK=1 ;;
-  *) echo "usage: check-all.sh [--quick]" >&2; exit 2 ;;
+  --quick) QUICK=1; [ $# = 1 ] || usage ;;
+  --branch) shift; WANT=" build-vk build-vk-O3 check-vk-layout check-engine strip check-flight build-vk-rustc build-world-rustc check-frames $* " ;;
+  --only) shift; [ $# -gt 0 ] || usage; WANT=" $* " ;;
+  *) usage ;;
 esac
 cd "$(dirname "$0")/.."
+for s in $WANT; do
+  grep -qE "(^|[ ;])step $s " tools/check-all.sh || { echo "check-all.sh: no step is called $s" >&2; exit 2; }
+done
 mkdir -p build
 LOG=build/check-all.log
 OUT=build/check-all.step
@@ -25,6 +35,7 @@ START=$(date +%s)
 step() {
   local name=$1 check=$2 t0 rc
   shift 2
+  [ -z "$WANT" ] || [[ "$WANT" == *" $name "* ]] || return 0
   t0=$(date +%s)
   "$@" < /dev/null > "$OUT" 2>&1
   rc=$?
@@ -46,7 +57,8 @@ step check-vk-layout ok lin tools/check-vk-layout.sh
 step check-engine ok lin tools/check-engine.sh
 if [ $QUICK = 0 ]; then step prove proved lin tools/prove.sh; else echo "SKIP prove (--quick)"; fi
 # (the proofs of the server only if they are asked for; that the clients' copy of its messages is up to date always)
-if [ $QUICK = 0 ]; then step check-server ok bash tools/check-server.sh 10; else step strip ok bash tools/strip.sh --check; fi
+if [ $QUICK = 0 ]; then step check-server ok bash tools/check-server.sh 10; fi
+if [ $QUICK = 1 ] || [ -n "$WANT" ]; then step strip ok bash tools/strip.sh --check; fi
 if [ $QUICK = 0 ]; then
   step check-step ok bash tools/check-step.sh
   step check-together ok lin tools/check-together.sh

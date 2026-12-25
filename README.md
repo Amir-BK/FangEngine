@@ -111,7 +111,7 @@ The project is also a test of how agents build software together.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
   and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
-  proofs, flight, default pictures) in about four minutes.
+  proofs, flight, the server, default pictures) in about twenty minutes, once a day; `--branch` is the three-minute part.
 - **Sessions that can be played again.** A session in the window is recorded as a tape and replays exactly. F8 files a report
   with that tape; `tools/report.sh` then replays it, searches the commits for the one that broke it, shortens it to what
   matters, and makes a clip of before and after ([docs/design/feedback.md](docs/design/feedback.md)).
