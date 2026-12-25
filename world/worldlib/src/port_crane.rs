@@ -90,8 +90,9 @@ pub fn add(k: &mut Kit) {
         k.bar([ma + 40.0, o, z + HOUSE + 120.0], [top[0], mo, top[2]], 12.0, paint);
     }
     let end = [TIP[0] - 40.0, mo, z + TIP[1] - 4.0];
-    k.bar(top, end, 10.0, dark);
-    k.bar(top, [ma - 190.0, mo, z + HOUSE + 74.0], 10.0, dark);
+    // (thinner than the jib's upper chord, which the first one meets: their sides are upright in one plane)
+    k.bar(top, end, 8.0, dark);
+    k.bar(top, [ma - 190.0, mo, z + HOUSE + 74.0], 8.0, dark);
     // the jib: two chords below and one above, drawn together at the tip
     let at = |t: f64, side: f64, up: f64| {
         let w = 52.0 * (1.0 - t) + 14.0 * t;

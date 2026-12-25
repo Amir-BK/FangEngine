@@ -6,7 +6,8 @@
 //              cross (BAND)
 //   lift       the dead cable car's stations, towers and cabins from outside: everything there but the ground and what grows. Where one of the two lies
 //              inside another body nobody sees it, and it does not count
-//   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge: only by name, they still have such faces
+//   outsides   the same for the island's other places (worldlib's landmarks.rs) and the ski lodge, their houses first shut and then opened, with
+//              their rooms
 // Faces of the same material and colour are left out (nobody can tell them apart), and so are road surfaces that draw the same there.
 // Build: bash tools/wsl.sh tools/check-planes.sh. `planecheck list` prints every pair of the chunks and not only the worst of a kind;
 // names (furniture, lattice, ...) check only those parts.
@@ -181,13 +182,30 @@ fn first_hit(b: &Batch, from: [f64; 3], way: [f64; 3]) -> Option<(f64, bool)> {
     first
 }
 
+// Whether a face that looks up passes through `at`: what stands there stands on a floor.
+fn floor_at(b: &Batch, at: [f64; 3]) -> bool {
+    let above = [at[0], at[1] + 0.1, at[2]];
+    (0..b.colors.len()).any(|t| {
+        let n = b.normals[t];
+        n.y > 0.9 && tri_of(b, t).map_or(false, |q| {
+            let h = (q.d - q.n[0] * at[0] - q.n[2] * at[2]) / q.n[1];
+            let side = |i: usize, j: usize| (q.p[j][0] - q.p[i][0]) * (at[2] - q.p[i][2]) - (q.p[j][2] - q.p[i][2]) * (at[0] - q.p[i][0]);
+            let s = [side(0, 1), side(1, 2), side(2, 0)];
+            (h - above[1]).abs() < 0.2 && (s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0))
+        })
+    })
+}
+
 // Whether no eye gets to where it could see a face at `at`: it is under the ground, or an underside closer to it than LOW, or inside a body or
-// a shut house. From outside one never sees the back of a face, from inside mostly (but not downwards: a shut house has no floor).
+// a shut house, or an underside that lies on a floor. From outside one never sees the back of a face, from inside mostly (but not downwards: a shut house has no floor).
 fn buried(b: &Batch, face: usize, at: [f64; 3]) -> bool {
     const LOW: f64 = 20.0;
     let n = b.normals[face];
     let n = [n.x as f64, n.y as f64, n.z as f64];
     let from = [at[0] + n[0] * 0.3, at[1] + n[1] * 0.3, at[2] + n[2] * 0.3];
+    if n[1] < -0.7 && floor_at(b, at) {
+        return true;
+    }
     match first_hit(b, from, [0.0013, -1.0, 0.0017]) {
         None => return true,
         Some((far, _)) => {
@@ -350,6 +368,18 @@ fn name(m: u8) -> String {
     }
 }
 
+// Builds the rooms of the houses round a chunk, as the game does for who stands there.
+fn open_houses(w: &mut World, cx: i32, cy: i32) {
+    let (mut idle, mut rounds) = (0, 0);
+    while idle < 3 && rounds < 20000 {
+        rounds += 1;
+        let made = w.plans_made;
+        w.prefetch_house(cx, cy);
+        let built = w.build_next(cx, cy);
+        idle = if built || w.plans_made != made || w.plans.iter().any(|p| !p.ready()) { 0 } else { idle + 1 };
+    }
+}
+
 fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, list_all: bool) -> usize {
     let mut w = World::with_max(SEEDS[0], reach + 3);
     if island {
@@ -363,15 +393,7 @@ fn chunks(what: &str, x: f64, y: f64, organic: bool, island: bool, reach: i32, l
     w.radius = reach;
     let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
     w.stream(cx, cy, reach, 0);
-    // the rooms of the houses round the middle
-    let (mut idle, mut rounds) = (0, 0);
-    while idle < 3 && rounds < 20000 {
-        rounds += 1;
-        let made = w.plans_made;
-        w.prefetch_house(cx, cy);
-        let built = w.build_next(cx, cy);
-        idle = if built || w.plans_made != made || w.plans.iter().any(|p| !p.ready()) { 0 } else { idle + 1 };
-    }
+    open_houses(&mut w, cx, cy);
     let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
     let mut bad = 0;
     for part in 0..2 {
@@ -450,38 +472,47 @@ fn outsides(lift: bool, list_all: bool) -> usize {
     let part = if lift { "lift" } else { "outsides" };
     let grows = |m: u8| m == MAT_GROUND || m == MAT_FOLIAGE || m == MAT_LEAF || m == MAT_GRASS || m == MAT_WATER;
     let road = |m: u8| m == MAT_STREET || m == MAT_KERB || m == MAT_VERGE || m == MAT_PAINT;
-    let take = |m: u8| !grows(m) && !road(m) && m & MAT_INDOOR == 0;
+    let take = |m: u8| !grows(m) && !road(m);
     let mut bad = 0;
-    let mut done: Vec<(i32, i32)> = Vec::new();
-    for (what, x, y, reach) in spots.iter() {
-        let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
-        w.radius = *reach;
-        w.stream(cx, cy, *reach, 0);
-        let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
-        for at in 0..(2 * reach + 1) * (2 * reach + 1) {
-            let (qx, qy) = (cx + at % (2 * reach + 1) - reach, cy + at / (2 * reach + 1) - reach);
-            let c = match w.get(qx, qy) {
-                Some(i) if !done.contains(&(qx, qy)) => &w.slots[i],
-                _ => continue,
-            };
-            done.push((qx, qy));
-            let b = &c.land;
-            faces += b.mats.iter().filter(|m| take(**m)).count();
-            for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
-                if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
-                    continue;
-                }
-                pairs += 1;
-                area += f.area;
-                if list_all || pairs <= 3 {
-                    let (p, q) = (b.colors[f.a], b.colors[f.b]);
-                    println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", what, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+    // the houses as one sees them from afar, shut, and then as they are close by, with their rooms
+    for open in [false, true] {
+        if open && lift {
+            break; // (nothing there has rooms)
+        }
+        let mut done: Vec<(i32, i32)> = Vec::new();
+        for (what, x, y, reach) in spots.iter() {
+            let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+            w.radius = *reach;
+            w.stream(cx, cy, *reach, 0);
+            if open {
+                open_houses(&mut w, cx, cy);
+            }
+            let (mut faces, mut pairs, mut area) = (0usize, 0usize, 0.0);
+            for at in 0..(2 * reach + 1) * (2 * reach + 1) {
+                let (qx, qy) = (cx + at % (2 * reach + 1) - reach, cy + at / (2 * reach + 1) - reach);
+                let c = match w.get(qx, qy) {
+                    Some(i) if !done.contains(&(qx, qy)) => &w.slots[i],
+                    _ => continue,
+                };
+                done.push((qx, qy));
+                let b = &c.land;
+                faces += b.mats.iter().filter(|m| take(**m)).count();
+                for f in clashes(b, 0, GAP_PIECE, AREA_OUTSIDE, &take).iter() {
+                    if buried(b, f.a, f.at) && f.round.iter().all(|q| buried(b, f.a, *q)) {
+                        continue;
+                    }
+                    pairs += 1;
+                    area += f.area;
+                    if list_all || pairs <= 3 {
+                        let (p, q) = (b.colors[f.a], b.colors[f.b]);
+                        println!("  {}: {:.1} square units at {:.0},{:.0} height {:.1}, facing {:.2} {:.2} {:.2}, {:.3} apart: {} #{:02x}{:02x}{:02x} and {} #{:02x}{:02x}{:02x}", if open { format!("{}, opened", what) } else { what.to_string() }, f.area, qx as f64 * 1000.0 + f.at[0], qy as f64 * 1000.0 + f.at[2], f.at[1], b.normals[f.a].x, b.normals[f.a].y, b.normals[f.a].z, f.gap, name(b.mats[f.a]), p.r, p.g, p.b, name(b.mats[f.b]), q.r, q.g, q.b);
+                    }
                 }
             }
+            let ok = pairs == 0 && faces > 0;
+            bad += if ok { 0 } else { 1 };
+            println!("{} {}.{}{} no two different faces in one plane, of {}: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, part, what, if open { ", opened," } else { "" }, faces, pairs, area);
         }
-        let ok = pairs == 0 && faces > 0;
-        bad += if ok { 0 } else { 1 };
-        println!("{} {}.{} no two different faces in one plane, of {}: {} pairs, {:.0} square units", if ok { "PASS" } else { "FAIL" }, part, what, faces, pairs, area);
     }
     if spots.is_empty() {
         println!("FAIL {}: nothing to look at", part);
@@ -517,7 +548,7 @@ fn main() {
         bad += outsides(true, list_all);
         done += 1;
     }
-    if only.iter().any(|a| *a == "outsides") {
+    if wanted("outsides") {
         bad += outsides(false, list_all);
         done += 1;
     }

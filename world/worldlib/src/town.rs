@@ -610,7 +610,7 @@ pub(crate) fn rich_window(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, s
     place(b, u + hw, u + hw + t, -1.0, out, h0 - t, h0 + hh + t, trim);
     place(b, u - hw, u + hw, -1.0, out, h0 + hh, h0 + hh + t, trim);
     place(b, u - hw - t - 3.0, u + hw + t + 3.0, -1.0, out + 4.0, h0 - t - 3.0, h0, trim);
-    place(b, u - 1.5, u + 1.5, -1.0, out - 2.0, h0, h0 + hh, trim);
+    place(b, u - 1.5, u + 1.5, 0.0, out - 2.0, h0, h0 + hh, trim); // (its back is inside the pane, not in one plane with the pane's)
 }
 
 // The roof, the chimney and the corner boards of a house in the richer look: a roof with thickness that overhangs the walls. The walls,

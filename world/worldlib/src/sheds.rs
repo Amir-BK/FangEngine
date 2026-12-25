@@ -323,7 +323,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     for (k, sg) in [(0, -1.0), (1, 1.0)] {
         let (u0, u1) = (am + sg * (GATE_HALF + 2.0), am + sg * (s.w * 0.5 - 4.0));
         let (u0, u1) = (u0.min(u1), u0.max(u1));
-        let skew = if k == 1 { 1.0 } else { 0.0 };
+        let skew = if k == 1 { 1.5 } else { 0.0 }; // (its face not in one plane with the corner post's and the doorway's frame)
         fr.cuboid(b, u0, u1, f1 + 1.0 + skew, f1 + 4.0 + skew, floor - 4.0, floor + GATE_HIGH + 2.0, leaf);
         if near {
             for z in [floor + 12.0, floor + GATE_HIGH - 16.0] {

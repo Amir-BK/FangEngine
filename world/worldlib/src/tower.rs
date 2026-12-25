@@ -265,7 +265,7 @@ impl Yard<'_, '_> {
         }
         self.hoop(106.0, top + 54.0, N_DECK, 0.0, 5.0, iron);
         let red = self.hex(RED);
-        self.rod((0.0, 0.0, top + 10.0), (0.0, 0.0, TOWER_TOP), 13.0, 10.0, red);
+        self.rod((0.0, 0.0, top + 14.0), (0.0, 0.0, TOWER_TOP), 13.0, 10.0, red); // (from inside the platform: not in one plane with its underside)
         // stays from the rail to the mast, and two whips
         for i in 0..4 {
             let (c, s) = round(i, 4);

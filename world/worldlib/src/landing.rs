@@ -24,6 +24,7 @@ const WHITE: u32 = 0xd6d2c2;
 const RED: u32 = 0xa8402f;
 const DARK: u32 = 0x2b2a27;
 const TIMBER: u32 = 0x5b4836;
+const STOP: f64 = 1080.0; // where cars wait for the ramp to come down, along `a`
 
 // Letters of cyrillic.rs: ПАРОМ, РАСПИСАНИЕ; a figure d is 35 + d, the point 45.
 const PAROM: [u8; 5] = [18, 3, 19, 17, 15];
@@ -111,17 +112,19 @@ impl Yard<'_, '_> {
 fn lanes(y: &mut Yard, z: f64) {
     let white = y.p.pal.hex(WHITE).scaled(0.85);
     y.p.b.mat = MAT_PLAIN;
-    for o in [-190.0, -42.0, 110.0, 250.0] {
-        let mut a = -660.0;
+    for o in [-190.0f64, -42.0, 110.0, 250.0] {
+        let mut a: f64 = -660.0;
         while a < 1050.0 {
             // worn away here and there
             if !(o == -42.0 && a > 100.0 && a < 420.0) {
-                y.paint(a, a + 130.0, o - 3.0, o + 3.0, z + 0.7, white);
+                // (the two in the middle end at the line one stops at)
+                let to = if o.abs() < 180.0 { (a + 130.0).min(STOP) } else { a + 130.0 };
+                y.paint(a, to, o - 3.0, o + 3.0, z + 0.7, white);
             }
             a += 165.0;
         }
     }
-    y.paint(1080.0, 1096.0, -186.0, 246.0, z + 0.7, y.p.pal.hex(0xc7a640));
+    y.paint(STOP, STOP + 16.0, -186.0, 246.0, z + 0.7, y.p.pal.hex(0xc7a640));
     for (a, o) in [(520.0, 180.0), (760.0, -116.0)] {
         y.paint(a, a + 90.0, o - 7.0, o + 7.0, z + 0.7, white);
         y.paint(a + 90.0, a + 108.0, o - 24.0, o + 24.0, z + 0.7, white);
@@ -176,7 +179,7 @@ fn gantry(y: &mut Yard, z: f64) {
         let o = -290.0 + 580.0 * (k as f64) / 6.0;
         y.cuboid(a - 5.0, a + 5.0, o, o + 580.0 / 6.0, z + 220.0, z + 230.0, steel);
     }
-    y.cuboid(a - 5.0, a + 5.0, -130.0, 130.0, z + 172.0, z + 222.0, board);
+    y.cuboid(a - 5.0, a + 5.0, -130.0, 130.0, z + 172.0, z + 220.0, board);
     y.words(a - 6.0, 0.0, z + 197.0, -1.0, 0.0, &PAROM, 210.0, 34.0, white);
     y.words(a + 6.0, 0.0, z + 197.0, 1.0, 0.0, &PAROM, 210.0, 34.0, white);
 }
