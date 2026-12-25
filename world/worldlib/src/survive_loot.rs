@@ -1047,6 +1047,7 @@ impl Survival {
         }
         if open {
             let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+            self.drawer_kind = t.thing;
             let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
             self.foes.noise(px, py, pz, loot::NOISE_RADIUS * quiet);
         }
