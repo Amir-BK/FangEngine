@@ -159,17 +159,6 @@ impl Loot {
         id
     }
 
-    // What every searched thing still holds (for the checks: nothing is made or lost).
-    pub fn kept(&self) -> Vec<Stack> {
-        let mut out: Vec<Stack> = Vec::new();
-        for s in self.stored.iter() {
-            for i in s.items.iter() {
-                out.push(*i);
-            }
-        }
-        out
-    }
-
     fn stored_at(&self, key: Key) -> Option<usize> {
         for i in 0..self.stored.len() {
             if self.stored[i].key == key {

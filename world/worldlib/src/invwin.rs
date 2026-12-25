@@ -646,6 +646,45 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
     }
 }
 
+// What letting a held thing go on a key of the hotbar would do: a thing of one's own is bound there; one of the vicinity is taken
+// first, and there may be no room for it.
+pub fn key_verdict(view: &View, held: &Held) -> Verdict {
+    let (what, count, cargo) = match held.from {
+        Spot::Near(id) => match view.near_of(id) {
+            Some(t) => (t.item, t.count, t.cargo),
+            None => return Verdict::No,
+        },
+        Spot::Found(_) => (held.item, held.count, &view.list[..0]),
+        _ => return Verdict::Fits,
+    };
+    let mut list: Vec<Entry> = Vec::new();
+    for e in view.list.iter() {
+        list.push(*e);
+    }
+    let mut own = Bag { list: list, hot: view.hot };
+    let near = match held.from {
+        Spot::Near(_) => true,
+        _ => false,
+    };
+    // (as survive_loot's take_ground and take_from_container do it)
+    let went = if near && bag::is_clothing(what) {
+        match bag::held_list(what, count, cargo) {
+            Some(mut parted) => {
+                parted[0].place = HANDS;
+                own.receive(&parted)
+            }
+            None => false,
+        }
+    } else {
+        own.add(what, count) > 0
+    };
+    if went {
+        Verdict::Fits
+    } else {
+        Verdict::No
+    }
+}
+
 // Where a held thing would go if it were let go of now.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Goes {

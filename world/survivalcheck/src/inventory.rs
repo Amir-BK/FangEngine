@@ -2,8 +2,8 @@
 // the keys, things dragged from the ground and from a container, the window (worldlib's invwin) by keys, mouse and pad, and that
 // nothing is made or lost by any of it.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT};
-use fang::pad::{Pad, PAD_LT, PAD_NORTH, PAD_SOUTH};
+use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT};
+use fang::pad::{Pad, PAD_LB, PAD_LT, PAD_NORTH, PAD_RB, PAD_RIGHT, PAD_SOUTH};
 use fang::rng::Rng;
 use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, SHOULDER, SIDE, TOP, VEST};
 use survival::item::{self, ItemId, Kind};
@@ -436,6 +436,18 @@ fn window(c: &mut Check) {
     drag(&mut g, &mut win, Spot::Cell(Cell::new(legs, 1, 1)), Spot::Key(3), 0);
     c.line(survival(&g).bag.hot[3] == Some(item::WATER), "window: dragged onto a key it is bound");
 
+    // X with the mark on a thing that lies there drops nothing of one's own
+    let mut g = game(Bag::new());
+    let can = lay(&mut g, item::BEANS, 1);
+    give(&mut g, item::NAILS, 30);
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    let nails = survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS));
+    point(&mut g, &mut win, Spot::Cell(nails), 0);
+    point(&mut g, &mut win, Spot::Near(can), 0);
+    press(&mut g, &mut win, KEY_BRAKE);
+    c.line(survival(&g).selected == invwin::NOWHERE && count(&g, item::NAILS) == 30 && survival(&g).loot.ground.len() == 1, "window: with the mark in the vicinity X drops nothing");
+
     // the pad: its presses are the keys'
     let mut g = game(Bag::new());
     let can = lay(&mut g, item::BEANS, 1);
@@ -469,6 +481,21 @@ fn window(c: &mut Check) {
     win.mark = Spot::Ground;
     pad(&mut g, &mut win, PAD_LT | PAD_NORTH);
     c.line(carried && count(&g, item::NAILS) == 15 && survival(&g).loot.ground.len() == 1, "window: Y carries, and with the left trigger held it puts down half");
+    // the cross moves the mark, LB turns what is carried, RB drops
+    let nails = survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS));
+    win.mark = Spot::Cell(nails);
+    pad(&mut g, &mut win, PAD_NORTH);
+    let flat = win.carry.map_or(true, |h| h.turned);
+    pad(&mut g, &mut win, PAD_LB);
+    let turned = win.carry.map_or(false, |h| h.turned) != flat;
+    pad(&mut g, &mut win, PAD_NORTH);
+    let marked = win.mark;
+    pad(&mut g, &mut win, PAD_RIGHT);
+    let stepped = win.mark != marked;
+    win.mark = Spot::Cell(survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS)));
+    pad(&mut g, &mut win, 0);
+    pad(&mut g, &mut win, PAD_RB);
+    c.line(turned && stepped && count(&g, item::NAILS) == 0, "window: the pad's cross moves the mark, LB turns and RB drops");
 
     // Ctrl on the way: half a stack
     let mut g = game(Bag::new());
@@ -481,9 +508,9 @@ fn window(c: &mut Check) {
 
     // a long column scrolls, by the wheel and as the mark moves
     let mut g = game(Bag::new());
-    let mut ids: Vec<u32> = Vec::new();
+    give(&mut g, item::PISTOL, 1);
     for _n in 0..30 {
-        ids.push(lay(&mut g, item::MEDKIT, 1));
+        let _ = lay(&mut g, item::MEDKIT, 1);
     }
     let mut win = Window::new();
     press(&mut g, &mut win, KEY_I);
@@ -504,7 +531,7 @@ fn window(c: &mut Check) {
     let up = win.scroll[0] == 0;
     i.wheel = -30;
     drive(&mut g, &mut win, &i);
-    c.line(up && win.scroll[0] == most, "window: and the wheel over it scrolls it, no further than its ends");
+    c.line(up && win.scroll[0] == most && on(&g, HANDS) == Some(item::PISTOL), "window: and the wheel over it scrolls it, no further than its ends, and leaves the hands alone");
 
     // the window fits into any frame
     let mut g = game(Bag::empty());
@@ -630,6 +657,10 @@ fn told(s: &Survival, from: Spot, to: Cell, turned: bool, n: u16) -> Option<Verd
                 return None;
             }
             let e = view.thing(cell)?;
+            // (two alike that change places cannot be told from nothing)
+            if to.place != 255 && item::def(e.item).stack == 1 && view.thing(view.named(to)).map_or(false, |o| o.item == e.item) {
+                return None;
+            }
             (e.item, e.count, e.turned)
         }
         Spot::Near(id) => {
@@ -651,6 +682,10 @@ fn told(s: &Survival, from: Spot, to: Cell, turned: bool, n: u16) -> Option<Verd
         _ => return None,
     };
     let held = Held { from: from, item: item, count: count, turned: turned, was: was, grab: (0, 0) };
+    if to == invwin::NOWHERE {
+        // (a key of the hotbar)
+        return Some(invwin::key_verdict(&view, &held));
+    }
     Some(invwin::verdict(&view, &held, to, n))
 }
 
@@ -708,7 +743,7 @@ fn many(c: &mut Check) {
             s.needs.bleeding = 0;
             s.foes.list.clear();
         }
-        let what = below(&mut rng, 34);
+        let what = below(&mut rng, 36);
         let mut key = 0;
         let mut wheel = 0;
         let mut a: Option<Action> = None;
@@ -754,12 +789,17 @@ fn many(c: &mut Check) {
             } else if what == 20 {
                 let n = s.thing_in(from).map_or(1, |e| e.count);
                 a = Some(Action::DropPart(from, 1 + below(&mut rng, n as u32) as u16));
+            } else if what == 34 {
+                a = Some(Action::Select(invwin::NOWHERE));
+            } else if what == 35 {
+                key = KEY_BRAKE;
             } else if what >= 21 && what < 27 {
                 if s.loot.ground.len() > 0 {
                     let t = &s.loot.ground[below(&mut rng, s.loot.ground.len() as u32) as usize];
                     let n = if below(&mut rng, 3) == 0 { 1 + below(&mut rng, t.stack.count as u32) as u16 } else { t.stack.count };
                     let turned = below(&mut rng, 2) == 0;
                     if what == 26 {
+                        said = told(s, Spot::Near(t.id), invwin::NOWHERE, false, t.stack.count);
                         a = Some(Action::KeyGround { id: t.id, key: below(&mut rng, 9) as usize });
                     } else {
                         said = told(s, Spot::Near(t.id), to, turned, n);
@@ -773,6 +813,7 @@ fn many(c: &mut Check) {
                         let n = if below(&mut rng, 3) == 0 { 1 + below(&mut rng, b.items[i].count as u32) as u16 } else { b.items[i].count };
                         let turned = below(&mut rng, 2) == 0;
                         if what == 32 {
+                            said = told(s, Spot::Found(i), invwin::NOWHERE, false, b.items[i].count);
                             a = Some(Action::KeyFound { index: i, key: below(&mut rng, 9) as usize });
                         } else {
                             said = told(s, Spot::Found(i), to, turned, n);

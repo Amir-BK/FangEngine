@@ -511,12 +511,9 @@ impl SurvHud {
         }
         let view = s.window_view(game.ch.outfit);
         let layout = self.win.layout(&view, l.w, l.h, l.keys(true));
-        invdraw::draw(gpu, &self.win, &view, &layout, pics, self.half, |gpu| self.hotbar(gpu, s, l));
+        let said = if self.message_left > 0.0 { Some(self.message) } else { None };
+        invdraw::draw(gpu, &self.win, &view, &layout, pics, self.half, said, |gpu| self.hotbar(gpu, s, l));
         status(gpu, s, layout.status, layout.small);
-        if self.message_left > 0.0 {
-            let y = layout.foot.y - 12 * l.text;
-            word(gpu, l, l.w / 2, y, self.message, WHITE, self.message_left.min(1.0));
-        }
     }
 
     // The nine keys, low in the middle: what each names and how many of it there are. With a window open the free ones show too: a thing

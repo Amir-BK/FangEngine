@@ -6,7 +6,7 @@ use fang::color::Color;
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Cell, Verdict, HANDS};
 use survival::item::ItemId;
-use worldlib::invwin::{verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
+use worldlib::invwin::{key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
 
 use crate::invpics::Pictures;
 use crate::screen::WHITE;
@@ -232,7 +232,14 @@ fn hint(view: &View, win: &Window) -> &'static str {
     }
     let loot = view.found.is_some() || view.opened.is_some();
     match win.mark {
-        Spot::Near(_) => "Click or Enter take   M move   drag to a cell   I close",
+        Spot::Near(id) => {
+            let shut = view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) && view.opened.map_or(true, |o| o.id != id);
+            if shut {
+                "Click or Enter open   double click take   M move   I close"
+            } else {
+                "Click or Enter take   M move   drag to a cell   I close"
+            }
+        }
         Spot::Found(_) => "Click or Enter take   M move   E take all   I close",
         Spot::All => "Enter or E take all   I close",
         _ => {
@@ -271,7 +278,7 @@ fn target(gpu: &mut Gpu, l: &Layout, view: &View, win: &Window, held: &Held, hal
             let inside = Rect::new(x0, y0, (v.x + v.w).min(p.at.x + p.at.w) - x0, (v.y + v.h).min(p.at.y + p.at.h) - y0);
             (r, inside, verdict(view, held, to, n))
         }
-        Some(Goes::Key(k)) => (l.keys[k], l.keys[k], Verdict::Fits),
+        Some(Goes::Key(k)) => (l.keys[k], l.keys[k], key_verdict(view, held)),
         Some(Goes::Ground) => (Rect::new(l.ground.x, l.ground.y, l.ground.w, l.ground.h), l.views[LEFT as usize], Verdict::Fits),
         None => return,
     };
@@ -284,9 +291,9 @@ fn target(gpu: &mut Gpu, l: &Layout, view: &View, win: &Window, held: &Held, hal
     edge(gpu, r, (l.cell / 12).max(2), clip, c, 0.95);
 }
 
-// The window, over a darkened picture. `half`: Ctrl is held. `under`: what lies on the darkened picture, under what is carried
-// (the hotbar).
-pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layout, pics: &Pictures, half: bool, under: F) {
+// The window, over a darkened picture. `half`: Ctrl is held. `said`: what has just happened, in the place of the keys for as long as
+// it is worth reading. `under`: what lies on the darkened picture, under what is carried (the hotbar).
+pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layout, pics: &Pictures, half: bool, said: Option<&str>, under: F) {
     let all = Rect::new(0, 0, l.w, l.h);
     fill(gpu, all, all, BLACK, 0.66);
     under(gpu);
@@ -372,10 +379,10 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
         target(gpu, l, view, win, &h, half);
     }
     info(gpu, l, view, held.map_or(win.mark, |h| h.from));
-    let words = hint(view, win);
+    let words = said.unwrap_or(hint(view, win));
     let s = fitting(gpu, l.small, words, l.foot.w - 6);
     fill(gpu, l.foot, all, BLACK, 0.55);
-    gpu.hud_label(l.foot.x + (l.foot.w - gpu.hud_label_width(s, words)) / 2, l.foot.y + (l.foot.h - 7 * s) / 2, s, GREY, 1.0, words);
+    gpu.hud_label(l.foot.x + (l.foot.w - gpu.hud_label_width(s, words)) / 2, l.foot.y + (l.foot.h - 7 * s) / 2, s, if said.is_some() { WHITE } else { GREY }, 1.0, words);
     // what is on its way, at its real size, and the pointer over everything
     if let Some(h) = held {
         let (w, high) = bag::shape(h.item, h.turned);
