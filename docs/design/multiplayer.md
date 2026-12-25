@@ -367,6 +367,8 @@ format 5 (it was built as 7 and 4 beside the grid inventory, which has those num
 
 - **What it costs, measured before it was written** (16 towns far apart, everybody within 3 chunks of 16 players in the world at once, one core of the owner's PC; `manycheck horde 16`): 1,689 residents in 784 chunks, 1,586 of them in the world. A step of one that strolls takes 2.2 us, of one that is after somebody and goes
   round houses 5.8 us, a line of sight 1.3 to 4.5 us, planning a chunk 11 us. If all of them strolled that is 3.5 ms a step, of 33. So there is no cheap kind of zombie for the distance and no limit for each player, only one for the whole island (2,048).
+- **They make way.** Whoever walks into a zombie pushes it along, whatever it does and whomever it is after, as in single player (`Herd::makes_way`). At first only those that were after somebody kept off, so one could stand inside a zombie that had not noticed anybody, or
+  that drew back for a lunge, and it jumped up to 1 m aside when it went on. `check-horde`'s lane `meet` compares both places in the same step of the server, in every report.
 - **Where the line runs between `.rt` and `.rs`.** Whatever is a rule is plain Rattle and proved, whatever asks for walls, doors or ways is worldlib's, which single player has too. A number that decides something never comes out of worldlib: it answers "seen or not", "so far came it".
 
 | Plain Rattle | `worldlib::horde` (`.rs`) |

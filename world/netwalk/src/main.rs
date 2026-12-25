@@ -224,7 +224,7 @@ impl Client {
     fn heeds(&mut self, now: f64, m: &[u8], world: &World) {
         if let Some(Tell::Now { step, own, others, .. }) = tell::read(m) {
             self.mine.push_back((step, [f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]));
-            if self.mine.len() > 30 {
+            if self.mine.len() > 9000 {
                 self.mine.pop_front();
             }
             for o in others.iter() {

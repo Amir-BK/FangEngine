@@ -45,8 +45,8 @@ gather() {
 meet() {
   local url=ws://127.0.0.1:$PORT/ rc=0
   gather meet $PORT 3 0 0 1 || return 1
-  serve meet-1 $PORT
-  timeout 170 $N horde $url sesame "$O/meet-kept.txt" "$O/folk.txt" || rc=1
+  serve meet-1 $PORT "" --steps 9000
+  timeout 250 $N horde $url sesame "$O/meet-kept.txt" "$O/folk.txt" || rc=1
   stop || rc=1
   serve meet-2 $PORT
   timeout 60 $N horde-again $url sesame "$O/meet-kept.txt" "$O/folk.txt" || rc=1
@@ -92,7 +92,7 @@ pace() {
   local rc=0
   gather $1 $2 3 0 1 2 || return 1
   serve $1-1 $2 "" --caught stay --mode $1
-  timeout 90 $N pace ws://127.0.0.1:$2/ sesame "$O/$1-kept.txt" "$O/$1-pace.txt" || rc=1
+  timeout 180 $N pace ws://127.0.0.1:$2/ sesame "$O/$1-kept.txt" "$O/$1-pace.txt" || rc=1
   stop || rc=1
   return $rc
 }

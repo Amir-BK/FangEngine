@@ -265,6 +265,35 @@ impl Herd {
         p.0.abs() + p.1.abs() > 0.05
     }
 
+    // Somebody walks into the i-th, or stands where it is: it makes way for them, whatever it does, as in single player.
+    pub fn makes_way(&mut self, world: &World, i: usize, b: &mut Body, f: &Feet) {
+        let (ox, oy, oz) = b.place();
+        let p = f.place();
+        let near = foe::PLAYER_RADIUS + foe::def(b.kind).radius - foe::PLAYER_OVERLAP;
+        let e = flat(p[0], p[1], ox, oy);
+        if e >= near || (p[2] - oz).abs() >= RISE_LIMIT {
+            return;
+        }
+        let a = angle_of(b.turn);
+        let (ux, uy) = if e > 1.0e-6 { ((ox - p[0]) / e, (oy - p[1]) / e) } else { (sin(a) as f64, cos(a) as f64) };
+        let (mut x, mut y) = (p[0] + ux * near, p[1] + uy * near);
+        world.collide_circle(&mut x, &mut y, wall_radius(b.kind), oz, &mut self.near);
+        let to = ashore(world, b.kind, (ox, oy), (x, y));
+        if !world.has(chunk_of(to.0), chunk_of(to.1)) {
+            return;
+        }
+        let z = world.stand(to.0, to.1, oz).max(world.water(to.0, to.1) - under(world, b.kind));
+        b.x = grid(to.0);
+        b.y = grid(to.1);
+        b.z = grid(z);
+        if i < self.mates.len() {
+            let m = &mut self.mates[i];
+            m.x = to.0;
+            m.y = to.1;
+            m.z = z;
+        }
+    }
+
     // One step of the i-th that was `put`.
     pub fn go(&mut self, world: &World, i: usize, b: &mut Body, w: &Wish) -> Went {
         let (ox, oy, oz) = b.place();

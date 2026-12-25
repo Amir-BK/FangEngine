@@ -12,7 +12,7 @@ use survival::foe;
 use survival::weapon::{self, FISTS};
 use worldlib::character::BODY_RADIUS;
 use worldlib::doorways::{DoorName, OPEN};
-use worldlib::horde::{resident_home, Body};
+use worldlib::horde::{resident_home, Body, Herd};
 use worldlib::led::Wish;
 use worldlib::obstacle::Obstacle;
 use worldlib::standin::{every, habit, Reach, SWING};
@@ -344,6 +344,20 @@ fn through(s: &mut Stage3, check: &mut Check, den: &Den) {
     let as_is = open_all(&mut s.world);
     let open = ask(&s.world);
     put_back(&mut s.world, as_is);
+    // (whoever walks into one moves it, as in single player; one who is not near does not)
+    let c = s.clients[0].place();
+    let off = |world: &World, d: f64| {
+        let mut b = Body::at(foe::WALKER, c[0] + d, c[1], c[2]);
+        let mut f = Feet::nowhere();
+        (f.x, f.y, f.z) = (c[0].to_bits(), c[1].to_bits(), c[2].to_bits());
+        let mut herd = Herd::new();
+        herd.begin();
+        herd.put(&b, false);
+        herd.makes_way(world, 0, &mut b, &f);
+        flat(&[b.place().0, b.place().1, b.place().2], &c)
+    };
+    let (inside, near) = (off(&s.world, 6.0), off(&s.world, 45.0));
+    check.line(inside > 31.0 && inside < 33.0 && (near - 45.0).abs() < 0.1, &format!("one that stands 0.18 m from the player is moved {:.2} m away, and one 1.35 m off is left there ({:.2} m)", inside * 0.03, near * 0.03));
     check.line(shut == [false; 3] && open == [true; 3], &format!("a zombie 1 m off, right behind the door, cannot lunge, nor hold the player, nor be struck {:?}; with the door open all three {:?}", shut, open));
 }
 

@@ -204,11 +204,10 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
 
     // ---- the first draws one, the other one comes along: it comes up to the first, has hold of them, and goes for the other one
     s.clients[0].dodges = true;
-    let seen = draw_one(&mut s);
+    let seen = draw_one(&mut s) || draw_one(&mut s);
     s.clients[0].dodges = false;
     check.line(seen, "a player who goes near one is seen by it");
-    let p = s.clients[0].place();
-    let mut least = 1.0e9f64;
+    let mut p = s.clients[0].place();
     let mut near = 1.0e9f64;
     let mut was: Vec<u32> = Vec::new();
     let mut gone = 0.0;
@@ -240,23 +239,35 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
         }
         s.frame(false);
         for z in latest(&s.clients[0]).iter().filter(|z| is_after(z) && gone == 0.0 && (z.at[2] - me[2]).abs() < 40.0) {
-            let d = flat(&z.at, &me);
-            near = near.min(d);
-            if s.clients[0].led.shown().speed < 1.0 {
-                least = least.min(d);
-            }
+            near = near.min(flat(&z.at, &me));
         }
         if gone == 0.0 && s.clients[0].session.caught > 0 {
             gone = s.now();
-            was = latest(&s.clients[1]).iter().filter(|z| is_after(z) && flat(&z.at, &me) < 200.0).map(|z| z.id).collect();
+            // (it may have been caught on the run, in draw_one: who was after it, and where, is in what it was told before)
+            let c = &s.clients[0];
+            let end = c.jumps.last().cloned().unwrap_or(gone);
+            for r in herds(c).iter().rev().filter(|r| r.now < end).take_while(|r| r.now > end - 3.0) {
+                if let Some((_, q)) = c.trail.iter().find(|t| t.0 >= r.now) {
+                    for z in r.list.iter().filter(|z| is_after(z) && (z.at[2] - q[2]).abs() < 40.0 && flat(&z.at, q) < 200.0) {
+                        if was.is_empty() {
+                            p = *q;
+                        }
+                        near = near.min(flat(&z.at, q));
+                        if !was.contains(&z.id) {
+                            was.push(z.id);
+                        }
+                    }
+                }
+            }
             s.clients[1].task = Task::Stand;
         }
         if gone > 0.0 {
             let q = s.clients[1].place();
-            // (it may stand round a corner: then it goes to where the first one was)
+            // (it may stand round a corner: then it goes to where one of them is, or the first one was)
             if now > gone + 6.0 && now >= next && !latest(&s.clients[1]).iter().any(|z| is_after(z) && flat(&z.at, &q) < 400.0) {
                 next = now + 6.0;
-                if let Some(w) = way(&s.world, q, (p[0], p[1])) {
+                let to = latest(&s.clients[1]).iter().find(|z| was.contains(&z.id)).map_or((p[0], p[1]), |z| (z.at[0], z.at[1]));
+                if let Some(w) = way(&s.world, q, to).or_else(|| way(&s.world, q, (p[0], p[1]))) {
                     s.clients[1].way = w;
                     s.clients[1].task = Task::Follow;
                 }
@@ -272,7 +283,6 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
         }
     }
     check.line(near < 60.0, &format!("it comes up to the player ({:.1} m)", near * 0.03));
-    check.line(least > 18.0 && least < 1.0e8, &format!("and does not stand inside the player ({:.2} m at the least)", least * 0.03));
     check.line(gone > 0.0 && !was.is_empty() && !turned.is_empty(), &format!("the player is caught and gone, whom {} were after, and {:.1} s later one of them {}: the other one, who was near", was.len(), s.now() - gone, if turned.is_empty() { "has not come to" } else { turned.as_str() }));
     s.run(3.0, false);
 
@@ -299,13 +309,26 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     let (mut twice, mut out, mut leaps, mut fastest, mut most) = (0, 0, 0, 0.0f64, 0);
     let mut kinds: HashMap<u32, u8> = HashMap::new();
     let mut other_kind = 0;
+    let mut leap = String::new();
+    let (mut least, mut then, mut beside) = (1.0e9f64, 0, 0); // how near one was to its player, by where the server had both in the same step
     for c in s.clients.iter() {
+        let own: HashMap<u32, [f64; 3]> = c.mine.iter().cloned().collect();
         let mut was: HashMap<u32, (u32, [f64; 3], u8)> = HashMap::new();
         for r in herds(c) {
             let ids: HashSet<u32> = r.list.iter().map(|z| z.id).collect();
             twice += r.list.len() - ids.len();
             most = most.max(r.list.len());
             for z in r.list.iter() {
+                if let Some(p) = own.get(&r.step) {
+                    let d = flat(&z.at, p);
+                    if (z.at[2] - p[2]).abs() < 38.0 && d < 60.0 {
+                        beside += 1;
+                        if d < least {
+                            least = d;
+                            then = z.state;
+                        }
+                    }
+                }
                 let c = [(z.at[0] / 1000.0).floor() as i32, (z.at[1] / 1000.0).floor() as i32];
                 out += ((c[0] - r.area[0]).abs() > 3 || (c[1] - r.area[1]).abs() > 3) as u32;
                 other_kind += (*kinds.entry(z.id).or_insert(z.kind) != z.kind) as u32;
@@ -313,7 +336,12 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                     if r.step == step + 2 {
                         let d = flat(&p, &z.at);
                         fastest = fastest.max(d);
-                        leaps += (d > if z.state == LUNGES || state == LUNGES { fastest_lunge(z.kind) } else { FASTEST }) as u32;
+                        if d > if z.state == LUNGES || state == LUNGES { fastest_lunge(z.kind) } else { FASTEST } {
+                            leaps += 1;
+                            if let (Some(a), Some(b)) = (own.get(&step), own.get(&r.step)) {
+                                leap = format!("; {:.2} m, in state {} and then {}, {:.2} and {:.2} m from a player who went {:.2} m", d * 0.03, state, z.state, flat(&p, a) * 0.03, flat(&z.at, b) * 0.03, flat(a, b) * 0.03);
+                            }
+                        }
                     }
                 }
             }
@@ -321,7 +349,8 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     }
     check.line(twice == 0 && other_kind == 0 && most < 512, &format!("each is there once, and stays what it is ({} different ones, {} at once at the most)", kinds.len(), most));
     check.line(out == 0, "nobody is told of one more than three chunks away");
-    check.line(leaps == 0, &format!("none leaps: {:.2} m from one report to the next at the most", fastest * 0.03));
+    check.line(least > 18.0 && beside > 10, &format!("none is ever inside the player, whatever both do: {:.2} m at the least, in state {}, of {} looks at one beside them", least * 0.03, then, beside));
+    check.line(leaps == 0, &format!("none leaps: {:.2} m from one report to the next at the most{}", fastest * 0.03, leap));
 
     // ---- where they were when they were first told of, and whether they stand in walls
     let mut herd = Herd::new();
@@ -329,6 +358,7 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     let mut worst = String::new();
     let mut near = Vec::new();
     let (mut looked, mut inside) = (0, 0);
+    let mut wall = String::new();
     for k in [0, 1, 2] {
         let c = &s.clients[k];
         let mut known: HashSet<u32> = HashSet::new();
@@ -354,13 +384,18 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                 if n % 15 == 0 && d < 1500.0 {
                     looked += 1;
                     let (mut x, mut y) = (z.at[0], z.at[1]);
-                    inside += (s.world.collide_circle(&mut x, &mut y, 5.0, z.at[2], &mut near) && (x - z.at[0]).hypot(y - z.at[1]) > 1.5) as u32;
+                    let hit = s.world.collide_circle(&mut x, &mut y, 5.0, z.at[2], &mut near);
+                    let deep = (x - z.at[0]).hypot(y - z.at[1]);
+                    if hit && deep > 1.5 {
+                        inside += 1;
+                        wall = format!(", kind {} in state {} at {:.0} {:.0} {:.0}, {:.2} m deep, {:.2} m from player {}, {:.1} s after they came", z.kind, z.state, z.at[0], z.at[1], z.at[2], deep * 0.03, d * 0.03, k, r.now - first);
+                    }
                 }
             }
         }
     }
     check.line(shown == 0, &format!("{} came into the world after the first seconds, {} of them in somebody's sight{}", born, shown, worst));
-    check.line(looked > 200 && inside == 0, &format!("of {} looks at one near a player {} found it in a wall", looked, inside));
+    check.line(looked > 200 && inside == 0, &format!("of {} looks at one near a player {} found it in a wall{}", looked, inside, wall));
     let mut text = String::new();
     for (id, kind) in kinds.iter() {
         text.push_str(&format!("{} {}\n", id, kind));
@@ -369,33 +404,9 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     end(&check);
 }
 
-// How fast walkers are that are after a player: game units a step, the fastest of the middles of each. Every player is in a town of its
-// own, and goes to where zombies are and away again.
-pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
-    let mut check = Check { failures: 0 };
-    let mut s = Stage3::new(world, 5.0, 0.0);
-    let there = all_in(&mut s, url, word, stamp, kept);
-    s.until(15.0, |s| s.clients.iter().all(|c| latest(c).len() > 4));
-    let start: Vec<[f64; 3]> = s.clients.iter().map(|c| c.place()).collect();
-    let end_by = s.now() + 45.0;
-    let mut turn = 0;
-    while s.now() < end_by {
-        for k in 0..s.clients.len() {
-            let p = s.clients[k].place();
-            let mut goals = vec![(start[k][0], start[k][1])];
-            if turn % 3 == 0 {
-                let mut them = latest(&s.clients[k]);
-                them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
-                goals = them.iter().take(6).map(|z| (z.at[0], z.at[1])).collect();
-            }
-            if let Some(w) = goals.iter().find_map(|g| way(&s.world, p, *g)) {
-                s.clients[k].way = w;
-                s.clients[k].task = Task::Follow;
-            }
-        }
-        turn += 1;
-        s.run(3.0, false);
-    }
+// How fast walkers are that are after a player: game units a step, the middle of each one's looks by (kind, number), of those that were seen
+// to walk five times or more; and how many looks at walkers there were.
+fn paces_of(s: &Stage3) -> (Vec<((u8, u32), f64, usize)>, u32) {
     let mut paces: HashMap<(u8, u32), Vec<f64>> = HashMap::new();
     let mut looks = 0;
     for c in s.clients.iter() {
@@ -423,20 +434,54 @@ pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &s
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v.get(v.len() / 2).cloned().unwrap_or(0.0)
     };
-    let mut text = String::new();
-    let mut list = Vec::new();
-    for ((kind, id), v) in paces.into_iter().filter(|p| p.1.len() >= 5) {
-        let n = v.len();
-        let m = middle_of(v);
-        text.push_str(&format!(" {}:{:x}:{:.2} ({})", kind, id, m, n));
-        if kind == foe::WALKER {
-            list.push(m);
+    let list = paces.into_iter().filter(|p| p.1.len() >= 5).map(|(who, v)| (who, v.len(), middle_of(v))).map(|(who, n, m)| (who, m, n)).collect();
+    (list, looks)
+}
+
+// Every player is in a town of its own, and goes to where zombies are and away again: for 45 s, and on until three walkers were after them
+// (who is near and sees them is by chance), 135 s at the most.
+pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check { failures: 0 };
+    let mut s = Stage3::new(world, 5.0, 0.0);
+    let there = all_in(&mut s, url, word, stamp, kept);
+    s.until(15.0, |s| s.clients.iter().all(|c| latest(c).len() > 4));
+    let start: Vec<[f64; 3]> = s.clients.iter().map(|c| c.place()).collect();
+    let from = s.now();
+    let mut turn = 0;
+    let (mut list, mut looks) = (Vec::new(), 0);
+    for round in 1..4 {
+        while s.now() < from + 45.0 * round as f64 {
+            for k in 0..s.clients.len() {
+                let p = s.clients[k].place();
+                let mut goals = vec![(start[k][0], start[k][1])];
+                if turn % 3 == 0 {
+                    let mut them = latest(&s.clients[k]);
+                    them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
+                    goals = them.iter().take(6).map(|z| (z.at[0], z.at[1])).collect();
+                }
+                if let Some(w) = goals.iter().find_map(|g| way(&s.world, p, *g)) {
+                    s.clients[k].way = w;
+                    s.clients[k].task = Task::Follow;
+                }
+            }
+            turn += 1;
+            s.run(3.0, false);
+        }
+        let seen = paces_of(&s);
+        list = seen.0;
+        looks = seen.1;
+        if list.iter().filter(|p| (p.0).0 == foe::WALKER).count() >= 3 {
+            break;
         }
     }
-    println!("     kind, number, units a step:{}", text);
-    let many = list.len();
-    let most = list.into_iter().fold(0.0, f64::max);
-    check.line(there && many >= 3, &format!("{} walkers were after the players ({} looks at them): the fastest made {:.2} m a second", many, looks, most * 0.9));
+    let mut text = String::new();
+    for ((kind, id), m, n) in list.iter() {
+        text.push_str(&format!(" {}:{:x}:{:.2} ({})", kind, id, m, n));
+    }
+    println!("     kind, number, units a step, in {:.0} s:{}", s.now() - from, text);
+    let walkers: Vec<f64> = list.iter().filter(|p| (p.0).0 == foe::WALKER).map(|p| p.1).collect();
+    let most = walkers.iter().cloned().fold(0.0, f64::max);
+    check.line(there && walkers.len() >= 3, &format!("{} walkers were after the players ({} looks at them): the fastest made {:.2} m a second", walkers.len(), looks, most * 0.9));
     std::fs::write(out, format!("{:.0}\n", most * 1000.0)).unwrap();
     end(&check);
 }

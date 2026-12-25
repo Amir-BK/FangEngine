@@ -47,6 +47,8 @@ const STANDS: u16 = 2560;
 /// A zombie does not come nearer to the one it is after: the sum of both their girths, less a little, 256ths of a game unit.
 const FERAL: u8 = 1;
 const BRUTE: u8 = 4;
+/// ... and that of the widest, squared: nobody farther away than this can walk into one.
+const TOUCH: u64 = 121176064;
 
 /// Somebody on the island, as the zombies have them.
 #[derive(Clone, Copy)]
@@ -424,6 +426,12 @@ impl Horde {
             return;
         }
         let mut z = self.list[i];
+        let was = place_of(&z.body);
+        for f in figures {
+            if gap(&was, &f.at) < TOUCH {
+                self.herd.makes_way(world, i, &mut z.body, &f.feet);
+            }
+        }
         let here = place_of(&z.body);
         if self.clock.wrapping_add((i % 1024) as u32) % LOOK_EVERY == 0 {
             z.sees = if z.head.rest > 0 { 0 } else { self.looks(world, figures, &z) };
