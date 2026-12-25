@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use fangnet::{Socket, State};
 use netplay::PROTOCOL;
+use survival::foe;
 use wire_rs::ask::{self, Ask};
 use wire_rs::near;
 use wire_rs::tell::{self, Tell};
@@ -212,12 +213,14 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     }
     check.line(near < 60.0, &format!("it comes up to the player ({:.1} m)", near * 0.03));
     let mut least = 1.0e9f64;
+    // (it may have walked right into one that looked elsewhere: that one steps back)
+    s.run(1.0, false);
     let until = s.now() + 4.0;
     while s.now() < until {
         s.frame(false);
         let p = s.clients[0].place();
         for z in latest(&s.clients[0]) {
-            if (z.at[2] - p[2]).abs() < 40.0 {
+            if is_after(&z) && (z.at[2] - p[2]).abs() < 40.0 {
                 least = least.min(flat(&z.at, &p));
             }
         }
@@ -238,7 +241,8 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     s.clients[0].cut();
     let gone = s.now();
     let mut turned = 0;
-    while came && s.now() < gone + 14.0 && turned == 0 {
+    // (its figure stands on for 15 s, and so long they stay with it)
+    while came && s.now() < gone + 35.0 && turned == 0 {
         s.frame(false);
         let q = s.clients[1].place();
         turned = latest(&s.clients[1]).iter().filter(|z| was.contains(&z.id) && is_after(z) && flat(&z.at, &q) < 60.0).count();
@@ -336,6 +340,78 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     end(&check);
 }
 
+// How fast walkers are that are after a player: game units a step, the fastest of the middles of each. Every player is in a town of its
+// own, and goes to where zombies are and away again.
+pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check { failures: 0 };
+    let mut s = Stage3::new(world, 5.0, 0.0);
+    let there = all_in(&mut s, url, word, stamp, kept);
+    s.until(15.0, |s| s.clients.iter().all(|c| latest(c).len() > 4));
+    let start: Vec<[f64; 3]> = s.clients.iter().map(|c| c.place()).collect();
+    let end_by = s.now() + 45.0;
+    let mut turn = 0;
+    while s.now() < end_by {
+        for k in 0..s.clients.len() {
+            let p = s.clients[k].place();
+            let mut goals = vec![(start[k][0], start[k][1])];
+            if turn % 3 == 0 {
+                let mut them = latest(&s.clients[k]);
+                them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
+                goals = them.iter().take(6).map(|z| (z.at[0], z.at[1])).collect();
+            }
+            if let Some(w) = goals.iter().find_map(|g| way(&s.world, p, *g)) {
+                s.clients[k].way = w;
+                s.clients[k].task = Task::Follow;
+            }
+        }
+        turn += 1;
+        s.run(3.0, false);
+    }
+    let mut paces: HashMap<(u8, u32), Vec<f64>> = HashMap::new();
+    let mut looks = 0;
+    for c in s.clients.iter() {
+        let mut was: HashMap<u32, (u32, Z)> = HashMap::new();
+        for r in herds(c) {
+            // (one that touches its player is pushed along by it, as fast as the player is)
+            let me = match c.trail.iter().find(|t| t.0 >= r.now) {
+                Some(t) => t.1,
+                None => continue,
+            };
+            for z in r.list.iter() {
+                if let Some((step, p)) = was.insert(z.id, (r.step, *z)) {
+                    if r.step == step + 2 && is_after(z) && is_after(&p) && flat(&z.at, &me) > 80.0 {
+                        let d = flat(&p.at, &z.at) / 2.0;
+                        if d > 1.5 {
+                            looks += (z.kind == foe::WALKER) as u32;
+                            paces.entry((z.kind, z.id)).or_insert(Vec::new()).push(d);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let middle_of = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.get(v.len() / 2).cloned().unwrap_or(0.0)
+    };
+    let mut text = String::new();
+    let mut list = Vec::new();
+    for ((kind, id), v) in paces.into_iter().filter(|p| p.1.len() >= 5) {
+        let n = v.len();
+        let m = middle_of(v);
+        text.push_str(&format!(" {}:{:x}:{:.2} ({})", kind, id, m, n));
+        if kind == foe::WALKER {
+            list.push(m);
+        }
+    }
+    println!("     kind, number, units a step:{}", text);
+    let many = list.len();
+    let most = list.into_iter().fold(0.0, f64::max);
+    check.line(there && many >= 3, &format!("{} walkers were after the players ({} looks at them): the fastest made {:.2} m a second", many, looks, most * 0.9));
+    std::fs::write(out, format!("{:.0}\n", most * 1000.0)).unwrap();
+    end(&check);
+}
+
 // The server has been started again: the same ones live there.
 pub fn again(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &str) {
     let mut check = Check { failures: 0 };
@@ -355,6 +431,139 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: 
     check.line(there && common > 8 && same == common, &format!("the server started again: {} zombies are there, {} of them were before, {} as the same kind", now.len(), common, same));
     let homes: HashSet<(i32, i32)> = now.keys().map(|id| resident_home(*id)).collect();
     check.line(homes.len() > 4, &format!("they live in {} different chunks", homes.len()));
+    end(&check);
+}
+
+// The keeper of the server says something. Answers the first line that comes back.
+fn keeper(url: &str, secret: &str, line: &str) -> String {
+    let mut socket = match Socket::open(url) {
+        Ok(s) => s,
+        Err(_) => return String::new(),
+    };
+    let from = Instant::now();
+    let mut said = false;
+    while from.elapsed().as_secs_f64() < 5.0 {
+        if socket.state() == State::Open && !said {
+            said = true;
+            socket.send(&ask::write(&Ask::Keep { secret: secret.as_bytes().to_vec(), line: line.as_bytes().to_vec() }));
+        }
+        while let Some(m) = socket.next() {
+            if let Some(Tell::Kept { line }) = tell::read(&m) {
+                return String::from_utf8_lossy(&line).to_string();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    String::new()
+}
+
+fn ids(c: &Client) -> HashSet<u32> {
+    latest(c).iter().map(|z| z.id).collect()
+}
+
+// Which third of the residents of a chunk it is in (world/areas, graves.rt).
+fn third(id: u32) -> u32 {
+    id % 8 % 3
+}
+
+// The k-th player comes in (again).
+fn comes_in(s: &mut Stage3, k: usize, url: &str, word: &str, stamp: u32, kept: &str) -> bool {
+    let (key, _) = players(kept).swap_remove(k);
+    let mut c = Client::new(url, &format!("L{}", k), word, key, stamp);
+    c.herds = Some(Vec::new());
+    s.clients[k] = c;
+    s.until(15.0, |s| s.clients[k].here() && s.clients[k].led.placed && latest(&s.clients[k]).len() > 0)
+}
+
+// All round two players in two towns are killed, on a server where they are back 60 times sooner: a third each after 20, 30 and 40 s. The first player is sent off and
+// comes back between; the third stays, and none comes back round it. Then all are killed once more and the server ends: `dead` gets who that was.
+pub fn killed(world: World, stamp: u32, url: &str, word: &str, kept: &str, dead: &str, secret: &str) {
+    let mut check = Check { failures: 0 };
+    let mut s = Stage3::new(world, 5.0, 0.0);
+    let there = all_in(&mut s, url, word, stamp, kept);
+    let who: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
+    s.until(15.0, |s| latest(&s.clients[0]).len() > 4 && latest(&s.clients[2]).len() > 4);
+    s.run(3.0, false);
+    // (the second player is only there so that the towns are those of `meet`: it goes, or its figure would keep the first town busy)
+    let away = keeper(url, secret, &format!("off {}", who[1]));
+    // (60 m round each are killed; who is not so near may also have gone out of sight)
+    let round = |c: &Client| -> HashSet<u32> {
+        let p = c.place();
+        latest(c).iter().filter(|z| flat(&z.at, &p) < 1700.0).map(|z| z.id).collect()
+    };
+    let before = [round(&s.clients[0]), round(&s.clients[2])];
+    let answers = [keeper(url, secret, &format!("clear {}", who[0])), keeper(url, secret, &format!("clear {}", who[2]))];
+    let from = s.now();
+    s.run(1.0, false);
+    let gone = [&before[0] - &ids(&s.clients[0]), &before[1] - &ids(&s.clients[2])];
+    let mut thirds = [0; 3];
+    for id in gone[0].iter() {
+        thirds[third(*id) as usize] += 1;
+    }
+    check.line(there && away == "sent off" && gone.iter().all(|g| g.len() > 4) && thirds.iter().all(|n| *n > 0), &format!("the keeper has all round two players killed ({}, {}): {} and {} are gone, {:?} by thirds", answers[0], answers[1], gone[0].len(), gone[1].len(), thirds));
+    let off = keeper(url, secret, &format!("off {}", who[0]));
+    s.clients[0].cut();
+    let mut back_beside = 0;
+    let mut wait = |s: &mut Stage3, till: f64| {
+        while s.now() < from + till {
+            s.frame(false);
+            back_beside += (&ids(&s.clients[2]) & &gone[1]).len();
+        }
+    };
+    wait(&mut s, 10.0);
+    let came = comes_in(&mut s, 0, url, word, stamp, kept);
+    let at = s.now() - from;
+    wait(&mut s, at + 2.0);
+    let early = &ids(&s.clients[0]) & &gone[0];
+    check.line(off == "sent off" && came && at < 18.0 && early.is_empty(), &format!("who comes back {:.0} s later finds {} of them", at, early.len()));
+    keeper(url, secret, &format!("off {}", who[0]));
+    s.clients[0].cut();
+    wait(&mut s, 24.0);
+    let came = comes_in(&mut s, 0, url, word, stamp, kept);
+    let at = s.now() - from;
+    wait(&mut s, at + 2.0);
+    let some = &ids(&s.clients[0]) & &gone[0];
+    check.line(came && at < 29.0 && !some.is_empty() && some.iter().all(|id| third(*id) == 0), &format!("after {:.0} s {} are back, all of the first third", at, some.len()));
+    keeper(url, secret, &format!("off {}", who[0]));
+    s.clients[0].cut();
+    wait(&mut s, 45.0);
+    let came = comes_in(&mut s, 0, url, word, stamp, kept);
+    let at = s.now() - from;
+    wait(&mut s, at + 3.0);
+    let all = &ids(&s.clients[0]) & &gone[0];
+    check.line(came && all.iter().any(|id| third(*id) == 1) && all.iter().any(|id| third(*id) == 2), &format!("after {:.0} s {} of the {} are, of every third", at, all.len(), gone[0].len()));
+    check.line(back_beside == 0, &format!("and none of the {} round the player who stayed", gone[1].len()));
+
+    // ---- and into the save
+    let again = round(&s.clients[0]);
+    let last = keeper(url, secret, &format!("clear {}", who[0]));
+    s.run(1.0, false);
+    let mut text = String::new();
+    for id in (&again - &ids(&s.clients[0])).iter().chain(gone[1].iter()) {
+        text.push_str(&format!("{}\n", id));
+    }
+    std::fs::write(dead, text).unwrap();
+    let count = |a: &str| a.split(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+    std::fs::write(format!("{}.count", dead), format!("{}\n", count(&last) + count(&answers[1]))).unwrap();
+    end(&check);
+}
+
+// The server has been started again: they are still dead.
+pub fn dead(world: World, stamp: u32, url: &str, word: &str, kept: &str, dead: &str) {
+    let mut check = Check { failures: 0 };
+    let mut s = Stage3::new(world, 5.0, 0.0);
+    let there = all_in(&mut s, url, word, stamp, kept);
+    let dead: HashSet<u32> = std::fs::read_to_string(dead).unwrap().lines().map(|l| l.parse().unwrap()).collect();
+    let mut seen = HashSet::new();
+    let from = s.now();
+    while s.now() < from + 8.0 {
+        s.frame(false);
+        for c in s.clients.iter() {
+            seen.extend(ids(c));
+        }
+    }
+    let back = (&seen & &dead).len();
+    check.line(there && dead.len() > 8 && seen.len() > 0 && back == 0, &format!("the server started again: of {} that were dead {} are there, among {} others", dead.len(), back, seen.len()));
     end(&check);
 }
 
@@ -385,6 +594,7 @@ pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
     let from = Instant::now();
     let mut steps = 0u32;
     let mut start = 0.0;
+    let mut came = 0.0;
     let mut closed = 0;
     loop {
         std::thread::sleep(Duration::from_millis(5));
@@ -422,7 +632,10 @@ pub fn full(stamp: u32, url: &str, word: &str, kept: &str, seconds: f64) {
             closed += (s.state() == State::Closed) as u32;
         }
         if start == 0.0 {
-            if all.iter().all(|c| c.at.is_some()) || now > 30.0 {
+            // (the first five seconds the world is made round all of them)
+            let ready = all.iter().all(|c| c.at.is_some());
+            came = if ready && came == 0.0 { now } else { came };
+            if (ready && now > came + 5.0) || now > 30.0 {
                 start = now;
                 for c in all.iter_mut() {
                     c.reports = 0;

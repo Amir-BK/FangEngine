@@ -9,6 +9,7 @@
 //!   say TEXT      everybody reads it
 //!   word WORD     the password from now on; none if WORD is left out. It is saved with the world, until the server is started with another one
 //!   off NUMBER    that player is sent off, and may come in again
+//!   clear NUMBER  the zombies within 60 m of that player are dead (they come back as all of them do)
 //!   restart       the server ends in a second; what runs it (Docker) starts it again
 
 use crate::guest::Guest;
@@ -224,7 +225,7 @@ fn off(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, who: u16) ->
 
 /// The keeper, on the line at `at`, says `said`.
 #[unconfined]
-pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usize, said: &[u8], numbers: (u16, usize)) {
+pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usize, said: &[u8], numbers: (u16, usize), now: u64) {
     let text = match str::from_utf8(said) {
         Ok(t) => t.trim(),
         Err(_) => "",
@@ -252,6 +253,8 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("doors\t{}", isle.book.len()));
         line(guests, at, &format!("houses\t{}", isle.houses.list.len()));
         line(guests, at, &format!("ground\t{}", isle.ground.things.len()));
+        line(guests, at, &format!("zombies\t{}", isle.horde.list.len()));
+        line(guests, at, &format!("dead\t{}", isle.horde.graves.len()));
         line(guests, at, &format!("saved\t{}", desk.saved));
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {
@@ -275,11 +278,24 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
             Err(_) => false,
         };
         line(guests, at, if gone { "sent off" } else { "no such player is here" });
+    } else if verb == "clear" {
+        let dead = match rest.parse::<u16>() {
+            Ok(who) => match index_of(&isle.players, who) {
+                Some(i) if who != 0 => isle.clear(i, now),
+                _ => 0,
+            },
+            Err(_) => 0,
+        };
+        if dead > 0 {
+            desk.unsaved = true;
+            desk.note(format!("{} zombies round player {} were killed", dead, rest));
+        }
+        line(guests, at, &format!("{} dead", dead));
     } else if verb == "restart" {
         desk.ends(guests);
         line(guests, at, "starts again");
     } else {
-        line(guests, at, "status, players, log, say TEXT, word WORD, off NUMBER, restart");
+        line(guests, at, "status, players, log, say TEXT, word WORD, off NUMBER, clear NUMBER, restart");
     }
     line(guests, at, "");
 }

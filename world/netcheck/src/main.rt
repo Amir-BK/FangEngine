@@ -5,6 +5,7 @@
 //!   netcheck saves N FILE   N saves through FILE and back, each then spoilt three ways: one line of counts
 //!   netcheck first 1 FILE   a save of the first format, without bags and houses, in FILE
 //!   netcheck second 1 FILE  a save of format 2, without things on the ground, in FILE
+//!   netcheck third 1 FILE   a save of format 3, without the dead, in FILE
 
 #![targets("x86_64-linux")]
 
@@ -101,6 +102,10 @@ fn main() {
                 if let Some(file) = file {
                     println!("second {}", if saves::second(&file) { "is read" } else { "is not read" });
                 }
+            } else if w == "third" {
+                if let Some(file) = file {
+                    println!("third {}", if saves::third(&file) { "is read" } else { "is not read" });
+                }
             }
         }
         (Some(w), None) => {
@@ -110,6 +115,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | third 1 FILE"),
     }
 }

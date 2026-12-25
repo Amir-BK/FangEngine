@@ -1,15 +1,18 @@
 #!/bin/bash
-# Checks the zombies of the multiplayer server (world/worldserver's horde.rt, world/minds) with world/netwalk's scripted players, on two servers at once: three players in two
-# towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart), and 16
-# players in 16 towns on a server that is kept to one processor, whose mean step has to stay under 33 ms. About 100 s.
-#   bash tools/check-horde.sh [--no-build] [SECONDS]   how long the 16 walk, 65 if not given (the server says once a minute what its steps took); after tools/build-server.sh
+# Checks the zombies of the multiplayer server (world/worldserver's horde.rt, world/minds) with world/netwalk's scripted players, on five servers at once: three players in two
+# towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
+# 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
+# 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms. About 100 s.
+#   bash tools/check-horde.sh [--no-build] [--only meet|killed|pace|full] [SECONDS]   how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
 if [ "${1:-}" = --no-build ]; then shift; else bash tools/check-together.sh --build || exit 1; fi
-SECONDS_OF_WALKING=${1:-65}
+ONLY=
+[ "${1:-}" = --only ] && { ONLY=$2; shift 2; }
+SECONDS_OF_WALKING=${1:-40}
 O=build/horde
 N=build/together/netwalk
 mkdir -p "$O"
@@ -18,11 +21,12 @@ T=$(mktemp -d)
 PORT=$((20000 + RANDOM % 20000))
 pids=""
 trap 'for p in $pids; do kill $p 2>/dev/null; done; rm -rf "$T"' EXIT
-# serve NAME PORT [WORD BEFORE IT]...   its process is in $s
+# serve NAME PORT [PROCESSOR] [OPTION ...]   its process is in $s; it is kept to the processor, if there is one
 serve() {
   local name=$1 port=$2 on=${3:-}
+  shift $(($# < 3 ? $# : 3))
   : > "$O/$name.txt"
-  ${on:+taskset -c $on} build/worldserver --listen 127.0.0.1:$port --word sesame --save "$T/${name%%-*}" --steps 7200 > "$O/$name.txt" 2>&1 &
+  ${on:+taskset -c $on} build/worldserver --listen 127.0.0.1:$port --word sesame --save "$T/${name%%-*}" --steps 7200 --log 300 "$@" > "$O/$name.txt" 2>&1 &
   s=$!
   pids="$pids $s"
   for _ in $(seq 300); do grep -q 'listening on' "$O/$name.txt" && break; sleep 0.1; done
@@ -48,6 +52,29 @@ meet() {
   stop || rc=1
   return $rc
 }
+killed() {
+  local url=ws://127.0.0.1:$((PORT + 2))/ rc=0 secret=$RANDOM$RANDOM$RANDOM
+  gather killed $((PORT + 2)) 3 0 0 1 || return 1
+  serve killed-1 $((PORT + 2)) "" --sooner 60 --keeper $(printf %s $secret | sha256sum | cut -c1-64)
+  timeout 150 $N killed $url sesame "$O/killed-kept.txt" "$O/dead.txt" $secret || rc=1
+  stop || rc=1
+  local said counted
+  said=$(build/worldserver --check "$T/killed" | sed -n 's/.*, \([0-9]*\) zombies dead,.*/\1/p') counted=$(cat "$O/dead.txt.count")
+  if [ "${said:-0}" = "$counted" ]; then echo "PASS the save has all $said that are dead"; else echo "FAIL the save has ${said:-no} dead and not $counted"; rc=1; fi
+  serve killed-2 $((PORT + 2))
+  timeout 60 $N dead $url sesame "$O/killed-kept.txt" "$O/dead.txt" || rc=1
+  stop || rc=1
+  return $rc
+}
+# pace MODE PORT   how fast the zombies of a mode are
+pace() {
+  local rc=0
+  gather $1 $2 3 0 1 2 || return 1
+  serve $1-1 $2 "" --mode $1
+  timeout 90 $N pace ws://127.0.0.1:$2/ sesame "$O/$1-kept.txt" "$O/$1-pace.txt" || rc=1
+  stop || rc=1
+  return $rc
+}
 full() {
   local url=ws://127.0.0.1:$((PORT + 1))/ rc=0 line mean worst
   gather full $((PORT + 1)) 16 $(seq 0 15) || return 1
@@ -55,20 +82,30 @@ full() {
   serve full-1 $((PORT + 1)) $(( $(nproc) - 1 ))
   timeout 150 $N full $url sesame "$O/full-kept.txt" "$SECONDS_OF_WALKING" || rc=1
   stop || rc=1
-  line=$(grep ' 16 players' "$O/full-1.txt" | tail -1)
-  mean=$(sed -n 's/.*mean \([0-9]*\) us.*/\1/p' <<< "$line") worst=$(sed -n 's/.*worst \([0-9]*\) us.*/\1/p' <<< "$line")
-  if [ -n "$mean" ] && [ "$mean" -lt 33333 ]; then echo "PASS on one processor its steps take $mean us in the mean and $worst at worst, of 33333"; else echo "FAIL its steps on one processor: ${line:-nothing said}"; rc=1; fi
-  echo "     $line"
+  # the ten seconds in which they come and the towns round them are made are not counted
+  grep '^step.* 16 players' "$O/full-1.txt" | sed '1d' > "$O/full-steps.txt"
+  read -r n mean worst over <<< "$(sed 's/.*mean \([0-9]*\) us, worst \([0-9]*\) us.*, \([0-9]*\) longer.*/\1 \2 \3/' "$O/full-steps.txt" | awk '{ m += $1; w = $2 > w ? $2 : w; o += $3 } END { print NR, (NR ? int(m / NR) : 0), w + 0, o + 0 }')"
+  if [ "$n" -ge 2 ] && [ "$mean" -lt 33333 ] && [ $((over * 100)) -lt $((n * 300)) ]; then echo "PASS on one processor its steps take $mean us in the mean, of 33333; $over of $((n * 300)) took longer than that, the worst $worst us"
+  else echo "FAIL its steps on one processor: $mean us in the mean, $over of $((n * 300)) longer than a step, the worst $worst us"; rc=1; fi
+  tail -1 "$O/full-steps.txt" | sed 's/^/     /'
   return $rc
 }
-meet > "$O/meet.txt" 2>&1 &
-a=$!
-full > "$O/full.txt" 2>&1 &
-b=$!
+lanes=()
+for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full"; do
+  set -- $l
+  [ -z "$ONLY" ] || [ "$ONLY" = $1 ] || continue
+  "$@" > "$O/lane-$1-${2:-}.txt" 2>&1 &
+  lanes+=("$!:$O/lane-$1-${2:-}.txt")
+done
 rc=0
-wait $a || rc=1
-cat "$O/meet.txt"
-wait $b || rc=1
-cat "$O/full.txt"
+for l in "${lanes[@]}"; do
+  wait ${l%%:*} || rc=1
+  cat "${l#*:}"
+done
+if [ -z "$ONLY" ] || [ "$ONLY" = pace ]; then
+a=$(cat "$O/arcade-pace.txt" 2>/dev/null) h=$(cat "$O/hardcore-pace.txt" 2>/dev/null)
+# (foe.rs: a walker makes 76 to 120 units a second in arcade, 65 to 85 in hardcore)
+if [ "${h:-0}" -gt 2000 ] && [ "$h" -lt 2950 ] && [ "${a:-0}" -gt 2950 ]; then echo "PASS arcade's fastest walker is faster than any of hardcore's can be"; else echo "FAIL arcade's fastest walker makes ${a:-nothing} and hardcore's ${h:-nothing} thousandths of a unit a step"; rc=1; fi
+fi
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc

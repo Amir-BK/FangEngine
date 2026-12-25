@@ -9,7 +9,7 @@
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 //   netwalk come URL WORD KEPT [PLAYERS], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
-//   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
+//   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
 mod ground;
 mod horde;
@@ -853,6 +853,15 @@ fn main() {
     }
     if args[1] == "horde-again" {
         return horde::again(world, stamp, &args[2], &args[3], &args[4], &args[5]);
+    }
+    if args[1] == "pace" {
+        return horde::pace(world, stamp, &args[2], &args[3], &args[4], &args[5]);
+    }
+    if args[1] == "killed" {
+        return horde::killed(world, stamp, &args[2], &args[3], &args[4], &args[5], &args[6]);
+    }
+    if args[1] == "dead" {
+        return horde::dead(world, stamp, &args[2], &args[3], &args[4], &args[5]);
     }
     if args[1] == "full" {
         return horde::full(stamp, &args[2], &args[3], &args[4], number(5, 60.0));

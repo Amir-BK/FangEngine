@@ -8,10 +8,12 @@ use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
 use areas::bag;
 use areas::book;
+use areas::graves::Grave;
 use areas::goods::House;
 use areas::ground::{self, Thing};
 use areas::resets::Eye;
-use areas::save::{Bagged, Door, Folk, Kept, Save};
+use areas::save::{Bagged, Door, Folk, Kept, Save, Whole};
+use std::time::Instant;
 use gate::pace::{Pace, SAVED_MOST};
 use minds::choice::Place;
 use wire::tell::{Own, Pocket};
@@ -22,13 +24,19 @@ use worldlib::shelves;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
-ghost { from Rattle.areas.specs use kept_short as areas_kept_short, folk_short as areas_folk_short };
+ghost { from Rattle.areas.specs use whole_short as areas_whole_short, folk_short as areas_folk_short };
 
 /// Chunks (30 m) round everybody that are built ahead of them.
 const VIEW: i32 = 4;
 /// The most that is built ahead in a step: chunks, and houses' plans or rooms.
 const CHUNKS_A_STEP: i32 = 4;
 const ROOMS_A_STEP: i32 = 3;
+/// Pieces of rooms that are made in a step at the most, while less than so many microseconds of it have gone by.
+const ROOMS_MOST: u32 = 40;
+const MAKES_FOR: u128 = 14000;
+/// Steps in which one that has come back stands still if the world round it is not there yet, with the rooms of its houses (15 s at the most). Made all
+/// at once that takes 0.2 s in a town, and everybody would wait for it: 3 s when 16 come back after a restart.
+const SETTLES: u32 = 450;
 
 /// Inputs that wait for their step. When there are more, the client was cut off for a while: the oldest are let go, and it hears where it is.
 const WAITING_MOST: usize = 12;
@@ -52,6 +60,8 @@ const TRIES: u32 = 40;
 const WORKS_MOST: usize = 4;
 const HANDS: u32 = 6;
 
+/// How far round a player the keeper can have the zombies killed: 60 m, squared, in 256ths of a game unit.
+const CLEARED: u64 = 262144000000;
 /// The pockets of a bag.
 const POCKETS: u32 = 10;
 /// How many chunks from its player a house may be that a client asks about.
@@ -191,6 +201,8 @@ pub struct Island {
     pub houses: Houses,
     pub ground: Ground,
     pub rounds: Rounds,
+    /// Microseconds that the last step took for the world round the players, for the players, and for the zombies.
+    pub took: (u64, u64, u64),
     pub horde: Horde,
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
@@ -289,7 +301,7 @@ impl Island {
         let stamp = walker::stamp(&mut world);
         let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), renewed: false }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -442,6 +454,15 @@ impl Island {
             return;
         }
         self.players[at].pace.tick();
+        if self.players[at].since < SETTLES && !self.is_made(self.players[at].feet.chunk()) {
+            if at < self.players.len() {
+                if let Some(a) = self.players[at].waiting.pop() {
+                    self.players[at].answered = a.seq;
+                }
+                self.players[at].waiting.clear();
+            }
+            return;
+        }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
             if !self.players[at].pace.take() {
                 break;
@@ -456,6 +477,12 @@ impl Island {
                 self.players[at].answered = a.seq;
             }
         }
+    }
+
+    /// Is all there that a step in this chunk asks for?
+    #[unconfined]
+    fn is_made(&self, c: [i32; 2]) -> bool {
+        self.world.settled(c[0], c[1], walker::NEAR)
     }
 
     /// Has the player at `at` a figure within a few chunks of this lot?
@@ -586,6 +613,7 @@ impl Island {
             self.renewed = true;
         }
         self.rounds.things(&mut self.ground, &eyes, now);
+        self.rounds.graves(&mut self.horde.graves, &eyes, now);
     }
 
     /// Opens or shuts a door for the player at `at`, if it can.
@@ -625,7 +653,8 @@ impl Island {
     /// What was saved. The doors and what lies on the ground are only those of the same world; in another one nobody stands where they stood. What was taken out of the houses
     /// counts only while the same things are rolled for them. What is in a bag stays there, and what lies on the ground too.
     #[unconfined]
-    pub fn recall(&mut self, k: Kept) {
+    pub fn recall(&mut self, w: Whole) {
+        let k = w.kept;
         let s = k.save;
         let same = s.stamp == self.stamp;
         for f in s.folk.iter() {
@@ -658,14 +687,15 @@ impl Island {
                 self.houses.list = k.houses;
             }
             self.ground.recall(k.things);
+            self.horde.graves = w.graves;
         }
         self.houses.secret = k.secret;
     }
 
     /// What is to be saved. `word`: the password that holds, `given`: the one that the server was started with.
     #[unconfined]
-    pub fn remember(&self, at: u64, word: &str, given: &str) -> Kept
-        ensures { areas_kept_short result }
+    pub fn remember(&self, at: u64, word: &str, given: &str) -> Whole
+        ensures { areas_whole_short result }
     {
         let mut folk: Vec<Folk> = Vec::new();
         'folk: for p in self.players.iter() {
@@ -699,12 +729,29 @@ impl Island {
             }
         }
         let save = Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors };
-        Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }
+        let mut dead: Vec<Grave> = Vec::new();
+        'dead: for g in self.horde.graves.iter() {
+            if dead.len() < 65535 {
+                dead.push(*g);
+            }
+        }
+        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead }
+    }
+
+    /// The zombies round a player are dead: 60 m each way. Answers how many.
+    #[unconfined]
+    pub fn clear(&mut self, i: usize, now: u64) -> usize {
+        if i >= self.players.len() || !self.players[i].here || !self.players[i].placed {
+            return 0;
+        }
+        let s = self.players[i].feet.seen();
+        self.horde.kill(&Place { x: s.x, y: s.y, z: s.z }, CLEARED, now)
     }
 
     /// One step of the island. Returns the numbers of those who are gone from it now.
     #[unconfined]
     pub fn step(&mut self, dice: &mut Dice, now: u64) -> Vec<u16> {
+        let begins = Instant::now();
         let mut gone: Vec<u16> = Vec::new();
         for p in self.players.iter_mut() {
             if p.here && p.alone == 0 {
@@ -730,7 +777,13 @@ impl Island {
         }
         self.world.set_eyes(&eyes);
         let _ = self.world.stream_many(0, CHUNKS_A_STEP);
-        self.world.prefetch_house_many(ROOMS_A_STEP);
+        let mut rooms = 0;
+        if self.world.prefetch_house_many(ROOMS_A_STEP) == ROOMS_A_STEP {
+            while rooms < ROOMS_MOST && begins.elapsed().as_micros() < MAKES_FOR && self.world.prefetch_house_many(1) > 0 {
+                rooms += 1;
+            }
+        }
+        let made = (begins.elapsed().as_micros() % 1000000000) as u64;
         let mut at = 0;
         while at < self.players.len() {
             if self.players[at].here {
@@ -750,7 +803,10 @@ impl Island {
             }
             at += 1;
         }
+        let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &self.home);
+        let all = (begins.elapsed().as_micros() % 1000000000) as u64;
+        self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));
         self.renew(now);
         gone
     }

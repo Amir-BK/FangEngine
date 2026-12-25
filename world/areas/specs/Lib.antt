@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use
     Bool, List, Some, [], cond, drop, eqb, false, leb, length, max, take, true, ℕ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌
 from native.List use get_elem?
 from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.areas.types use goods-House as House, ground-Thing as Thing, resets-Eye as Eye, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, resets-Eye as Eye, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save, save-Whole as Whole
 from Rattle.wire.specs use text_bytes
 from Rattle.wire.types use tell-Mark as Mark, tell-Own as Own, tell-Pocket as Pocket
 
@@ -150,7 +150,7 @@ FirstHouse houses i lot_x lot_y =
 abbrev pub NoHouse : List House → ℕ → ℕ → Type 0
 NoHouse houses lot_x lot_y = (j : ℕ) (h : House) → get_elem? houses j ≡ Some h → OfLot h lot_x lot_y → ⊥
 
--- Formats 2 and 3 of the file. The frame is the same but for the number of the format.
+-- Formats 2 to 4 of the file. The frame is the same but for the number of the format.
 abbrev pub framed_as : ℕ → List ℕ → List ℕ
 framed_as format body =
   [ 70, 65, 78, 71, 83, 65, 86, 69 ] ++ little_endian 2 format ++ little_endian 4 (length body) ++ little_endian 8 (sum_of body) ++ body
@@ -224,8 +224,8 @@ thing_fits t =
 abbrev pub kept_bytes : Kept → List ℕ
 kept_bytes k = second_bytes k ++ little_endian 2 (length k.things) ++ each_bytes thing_bytes k.things
 
-abbrev pub all_bytes : Kept → List ℕ
-all_bytes k = framed_as 3 (kept_bytes k)
+abbrev pub third_file : Kept → List ℕ
+third_file k = framed_as 3 (kept_bytes k)
 
 abbrev pub kept_short : Kept → Type 0
 kept_short k = second_short k × (length k.things ≤ 65535)
@@ -233,13 +233,47 @@ kept_short k = second_short k × (length k.things ≤ 65535)
 abbrev pub kept_fits : Kept → Type 0
 kept_fits k = second_fits k × (length k.things ≤ 65535) × all_of thing_fits k.things
 
--- A file of format 2 says what was saved then, and nothing lay on the ground.
-abbrev pub OfSecond : List ℕ → Kept → Type 0
-OfSecond bytes k = (bytes ≡ second_file k) × (k.things ≡ [])
+-- Format 4: the dead come behind.
+abbrev pub grave_bytes : Grave → List ℕ
+grave_bytes g = little_endian 4 g.id ++ little_endian 2 g.area_x ++ little_endian 2 g.area_y ++ little_endian 8 g.touched
 
--- A file of format 1 says what was saved then, and there were no secret, bags, houses or things.
-abbrev pub OfFirst : List ℕ → Kept → Type 0
-OfFirst bytes k = (bytes ≡ file_bytes k.save) × (k.secret ≡ []) × (k.rules ≡ 0) × (k.bags ≡ []) × (k.houses ≡ []) × (k.things ≡ [])
+abbrev pub grave_fits : Grave → Type 0
+grave_fits g = (g.id < 2 ^ 32) × (g.area_x < 2 ^ 16) × (g.area_y < 2 ^ 16) × (g.touched < 2 ^ 64)
+
+abbrev pub whole_bytes : Whole → List ℕ
+whole_bytes w = kept_bytes w.kept ++ little_endian 2 (length w.graves) ++ each_bytes grave_bytes w.graves
+
+abbrev pub all_bytes : Whole → List ℕ
+all_bytes w = framed_as 4 (whole_bytes w)
+
+abbrev pub whole_short : Whole → Type 0
+whole_short w = kept_short w.kept × (length w.graves ≤ 65535)
+
+abbrev pub whole_fits : Whole → Type 0
+whole_fits w = kept_fits w.kept × (length w.graves ≤ 65535) × all_of grave_fits w.graves
+
+-- A file of format 3 says what was saved then, and nobody was dead.
+abbrev pub OfThird : List ℕ → Whole → Type 0
+OfThird bytes w = (bytes ≡ third_file w.kept) × (w.graves ≡ [])
+
+-- In one of format 2 nothing lay on the ground either.
+abbrev pub OfSecond : List ℕ → Whole → Type 0
+OfSecond bytes w = (bytes ≡ second_file w.kept) × (w.kept.things ≡ []) × (w.graves ≡ [])
+
+-- And in one of format 1 there were no secret, bags or houses.
+abbrev pub OfFirst : List ℕ → Whole → Type 0
+OfFirst bytes w =
+  (bytes ≡ file_bytes w.kept.save) × (w.kept.secret ≡ []) × (w.kept.rules ≡ 0) × (w.kept.bags ≡ []) × (w.kept.houses ≡ []) × (w.kept.things ≡ [])
+    × (w.graves ≡ [])
+
+-- The dead. When one of a chunk is killed, all of that chunk wait anew.
+abbrev pub mourned : ℕ → ℕ → ℕ → List Grave → List Grave
+mourned _ _ _ [] = []
+mourned x y now (g ∷ rest) =
+  cond (eqb g.area_x x && eqb g.area_y y) (record { id = g.id; area_x = g.area_x; area_y = g.area_y; touched = now; }) g ∷ mourned x y now rest
+
+abbrev pub NoGrave : List Grave → ℕ → Type 0
+NoGrave graves id = (j : ℕ) (g : Grave) → get_elem? graves j ≡ Some g → g.id ≡ id → ⊥
 
 -- A list without the one at place `i`.
 abbrev pub but : {A : Type 0} → List A → ℕ → List A

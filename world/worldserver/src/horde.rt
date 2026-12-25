@@ -2,6 +2,7 @@
 //! somebody is near, then they come into the world out of everybody's sight, and when nobody is near any more they are at home again. What goes on in
 //! a head, whom it is after and when it gives up is proved in minds; where a step leads and what is in sight is asked of worldlib (its horde.rs).
 
+use areas::graves::{self, Grave};
 use minds::choice::{self, gap, Place, Seen};
 use minds::mind::{self, Head, Mind, Quarry, Rolls};
 use minds::senses::{self, Ear, Track};
@@ -89,6 +90,8 @@ pub struct Horde {
     homes: Vec<Home>,
     noises: Vec<Noise>,
     dice: Dice,
+    /// Residents that have been killed and are not back yet.
+    pub graves: Vec<Grave>,
     /// What makes the residents of this world others than those of any other one with the same seed.
     pub salt: u32,
     /// The mode's (survival's mode.rs): whether they are quick.
@@ -149,7 +152,7 @@ fn state_of(m: Mind) -> u8 {
 impl Horde {
     #[unconfined]
     pub fn new(seed: u64) -> Horde {
-        Horde { list: Vec::new(), herd: Herd::new(), homes: Vec::new(), noises: Vec::new(), dice: Dice::new(seed), salt: 1, fast: false, clock: 0, turn: 0 }
+        Horde { list: Vec::new(), herd: Herd::new(), homes: Vec::new(), noises: Vec::new(), dice: Dice::new(seed), graves: Vec::new(), salt: 1, fast: false, clock: 0, turn: 0 }
     }
 
     /// Something is to be heard at a place.
@@ -188,6 +191,23 @@ impl Horde {
             }
         }
         false
+    }
+
+    /// All those within `far` (squared) of a place are dead. Answers how many.
+    #[unconfined]
+    pub fn kill(&mut self, at: &Place, far: u64, now: u64) -> usize {
+        let mut kept: Vec<Zombie> = Vec::new();
+        let mut dead: usize = 0;
+        for z in self.list.iter() {
+            if gap(at, &place_of(&z.body)) <= far {
+                let _ = graves::bury(&mut self.graves, z.body.id, z.home.0, z.home.1, now);
+                dead = dead.saturating_add(1);
+            } else {
+                kept.push(*z);
+            }
+        }
+        self.list = kept;
+        dead
     }
 
     fn is_awake(&self, id: u32) -> bool {
@@ -249,7 +269,7 @@ impl Horde {
                 // (one that has gone with somebody is out, although its chunk was forgotten)
                 let mut there: Vec<Resident> = Vec::new();
                 for r in folk.iter() {
-                    if !self.is_awake(r.id) {
+                    if !self.is_awake(r.id) && !graves::is_dead(&self.graves, r.id) {
                         there.push(*r);
                     }
                 }

@@ -17,6 +17,7 @@ island-impl-Island-remember = record {
   houses = λ now. (length now.houses ≤ 65535) × all_of house_short now.houses;
   doors = λ now. length now.doors ≤ 65535;
   things = λ now. length now.things ≤ 65535;
+  dead = λ now. length now.dead ≤ 65535;
 }
 
 abbrev pub horde-impl-Horde-told {𝓁} : horde-impl-Horde-told-given {𝓁, _}

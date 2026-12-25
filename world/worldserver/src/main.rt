@@ -1,17 +1,18 @@
 //! worldserver - the multiplayer server of Fang Survival (docs/design/multiplayer.md). So far players walk about on one island: it lets
 //! them in, finds them a spot, takes the steps of their figures, opens and shuts doors and cupboards for them, puts what they take into their bags and
-//! what they drop on the ground, and tells everybody who is near of it. Where nobody has been for long enough, all is as it was again.
+//! what they drop on the ground, lets the zombies go about among them, and tells everybody who is near of it. Where nobody has been for long enough, all is as it was again.
 //!
-//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode MODE] [--keeper HASH] [--save FILE] [--steps N] [--sooner N]
+//!   worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode MODE] [--keeper HASH] [--save FILE] [--steps N] [--sooner N] [--log N]
 //!   worldserver --check FILE      says what is in a save, and whether it is whole
 //!     --listen  127.0.0.1:3020 if not given
 //!     --word    the password that a player has to know, whatever its case; none if not given
 //!     --title   the server's name in a list of servers
-//!     --mode    arcade (if not given) or hardcore: how survival is played here (survival's mode.rs, docs/design/modes.md). So far it is only told
+//!     --mode    arcade (if not given) or hardcore: how survival is played here (survival's mode.rs, docs/design/modes.md): how fast the zombies are
 //!     --keeper  the SHA-256, in hexadecimal digits, of the secret that opens the management console (keeper.rt); no console if not given
 //!     --save    where the world is kept (store.rt): who has been here with what, every door, and every house. Nothing outlasts the server if not given
 //!     --steps   ends after so many steps (30 a second), for the checks
-//!     --sooner  loot, doors and dropped things (45 min, 2 h, 30 min) become as they were so many times sooner, for the checks and to try it out
+//!     --sooner  loot, doors, dropped things and killed zombies (45 min, 2 h, 30 min, 20 to 40 min) are as they were so many times sooner, for the checks and to try it out
+//!     --log     says every so many steps how long they took and who is there; 1800 if not given
 //!
 //! One thread, one loop, always the same length of step; a late step is caught up, at most five.
 
@@ -92,11 +93,12 @@ struct Options {
     check: String,
     steps: u64,
     sooner: u64,
+    log: u64,
 }
 
 #[unconfined]
 fn options() -> Option<Options> {
-    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), title: String::from("Fang Survival"), mode: mode::ARCADE, keeper: String::new(), save: String::new(), check: String::new(), steps: 0, sooner: 1 };
+    let mut o = Options { listen: String::from("127.0.0.1:3020"), word: String::new(), title: String::from("Fang Survival"), mode: mode::ARCADE, keeper: String::new(), save: String::new(), check: String::new(), steps: 0, sooner: 1, log: 1800 };
     let mut args = env::args();
     let _ = args.next();
     while let Some(name) = args.next() {
@@ -119,6 +121,8 @@ fn options() -> Option<Options> {
             o.steps = value.parse::<u64>().ok()?;
         } else if name == "--sooner" {
             o.sooner = value.parse::<u64>().ok()?;
+        } else if name == "--log" {
+            o.log = value.parse::<u64>().ok()?;
         } else {
             return None;
         }
@@ -302,7 +306,7 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
 
 /// Everything that the guest at `at` has sent. False: hang up.
 #[unconfined]
-fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk, step: u32) -> bool {
+fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk, step: u32, now: u64) -> bool {
     if at >= guests.len() || !guests[at].hear() {
         return false;
     }
@@ -339,7 +343,7 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                 return false;
             }
             guests[at].keeps = true;
-            keeper::keep(desk, guests, isle, at, line, (PROTOCOL, PLAYERS_MOST));
+            keeper::keep(desk, guests, isle, at, line, (PROTOCOL, PLAYERS_MOST), now);
             continue;
         }
         if guests[at].who == 0 {
@@ -549,7 +553,7 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
     let mut at = 0;
     while at < guests.len() {
         let was_open = guests[at].line.is_open();
-        let mut stays = listen(guests, isle, at, desk, step);
+        let mut stays = listen(guests, isle, at, desk, step, now);
         if at < guests.len() {
             if !was_open && guests[at].line.is_open() && lines_from(guests, guests[at].line.from()) > LINES_AN_ADDRESS {
                 stays = false;
@@ -627,9 +631,10 @@ fn clock() -> u64 {
 fn check(path: &str) -> io::Result<()> {
     let bytes = fs::read(path)?;
     match save::read_all(&bytes) {
-        Some(k) => {
+        Some(w) => {
+            let k = &w.kept;
             let s = &k.save;
-            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), clock().saturating_sub(s.at), bytes.len());
+            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} zombies dead, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), w.graves.len(), clock().saturating_sub(s.at), bytes.len());
             Ok(())
         }
         None => {
@@ -647,7 +652,8 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
             println!("worldserver: a new world, kept in {}", path);
             true
         }
-        Found::World(k, from, trouble) => {
+        Found::World(w, from, trouble) => {
+            let k = &w.kept;
             if trouble.len() > 0 {
                 eprintln!("worldserver: {}", trouble);
                 if store::aside(path, &format!("{}.bad", path)).is_err() {
@@ -669,8 +675,8 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
                 }
             }
             desk.recall(&k.save.word, &k.save.given);
-            isle.recall(k);
-            println!("worldserver: {} things on the ground, {} players, {} doors and {} houses from {}", isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
+            isle.recall(w);
+            println!("worldserver: {} zombies dead, {} things on the ground, {} players, {} doors and {} houses from {}", isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
             true
         }
         Found::Broken(why) => {
@@ -685,7 +691,7 @@ fn main() -> io::Result<()> {
     let o = match options() {
         Some(o) => o,
         None => {
-            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode arcade|hardcore] [--keeper HASH] [--save FILE] [--steps N] [--sooner N]\n       worldserver --check FILE");
+            eprintln!("usage: worldserver [--listen ADDRESS:PORT] [--word WORD] [--title NAME] [--mode arcade|hardcore] [--keeper HASH] [--save FILE] [--steps N] [--sooner N] [--log N]\n       worldserver --check FILE");
             process::exit(2);
         }
     };
@@ -733,6 +739,10 @@ fn main() -> io::Result<()> {
     let mut done: u64 = 0;
     let mut worst: u64 = 0;
     let mut spent: u64 = 0;
+    let mut over: u64 = 0;
+    // what the longest of them was made of
+    let mut parts = isle.took;
+    let every = if o.log == 0 { 1800 } else { o.log };
     let mut due = Instant::now();
     loop {
         let start = Instant::now();
@@ -763,14 +773,21 @@ fn main() -> io::Result<()> {
             }
         }
         let took = (start.elapsed().as_micros() % 1000000000) as u64;
-        worst = worst.max(took);
+        if took >= worst {
+            worst = took;
+            parts = isle.took;
+        }
         spent = spent.saturating_add(took);
-        if done % 1800 == 0 {
-            println!("step {}: {} lines, {} players, {} zombies, {} chunks, mean {} us, worst {} us", done, guests.len(), isle.count(), isle.horde.list.len(), isle.chunks(), spent / 1800, worst);
-            desk.mean = spent / 1800;
+        if took > STEP {
+            over = over.saturating_add(1);
+        }
+        if done % every == 0 {
+            println!("step {}: {} lines, {} players, {} zombies, {} chunks, mean {} us, worst {} us (world {}, players {}, zombies {}), {} longer than a step", done, guests.len(), isle.count(), isle.horde.list.len(), isle.chunks(), spent / every, worst, parts.0, parts.1, parts.2, over);
+            desk.mean = spent / every;
             desk.worst = worst;
             worst = 0;
             spent = 0;
+            over = 0;
         }
         if o.steps != 0 && done >= o.steps {
             break;

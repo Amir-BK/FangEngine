@@ -11,8 +11,8 @@ from Rattle.areas.crate.proofs.Lists use each_bytes-short
 from Rattle.areas.specs use
     all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed_as,
     house_bytes, house_fits, kept_bytes, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, second_bytes, sum_from, sum_of,
-    thing_bytes, thing_fits
-from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save
+    thing_bytes, thing_fits, grave_bytes, grave_fits, whole_bytes
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, graves-Grave as Grave, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk, save-Kept as Kept, save-Save as Save, save-Whole as Whole
 from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
 from Rattle.wire.specs use text_bytes
 
@@ -78,13 +78,20 @@ pub second-front : (k : Kept) (rest : List ℕ) → second_bytes k ++ rest ≡ b
 second-front k rest = grind (append_assoc)
 
 -- And for what format 3 has behind that.
-abbrev pub kept_things : Kept → List ℕ
-kept_things k = little_endian 2 (length k.things) ++ each_bytes thing_bytes k.things
+abbrev pub kept_things : Kept → List ℕ → List ℕ
+kept_things k rest = little_endian 2 (length k.things) ++ (each_bytes thing_bytes k.things ++ rest)
 
-pub kept-front : (k : Kept) → kept_bytes k ≡ second_bytes k ++ kept_things k
-kept-front k = grind (append_assoc)
+pub kept-front : (k : Kept) (rest : List ℕ) → kept_bytes k ++ rest ≡ second_bytes k ++ kept_things k rest
+kept-front k rest = grind (append_assoc)
 
--- How long a file of format 3 gets at most: far less than the four bytes of its length can say.
+-- And for format 4.
+abbrev pub whole_graves : Whole → List ℕ
+whole_graves w = little_endian 2 (length w.graves) ++ each_bytes grave_bytes w.graves
+
+pub whole-front : (w : Whole) → whole_bytes w ≡ kept_bytes w.kept ++ whole_graves w
+whole-front w = grind (append_assoc)
+
+-- How long a file of format 4 gets at most: far less than the four bytes of its length can say.
 
 pub pocket-short : (p : Pocket) → saved_pocket_fits p → length (saved_pocket_bytes p) ≤ 3
 pocket-short p _ = omega
@@ -123,8 +130,18 @@ second-short k save secret many bags touched houses =
   grind (lengths, save, secret, many, touched, them, those)
 
 pub kept-short : (k : Kept) → length (second_bytes k) ≤ 700000000 → length k.things ≤ 65535 → all_of thing_fits k.things →
-  length (kept_bytes k) < 4294967296
+  length (kept_bytes k) ≤ 710000000
 kept-short k second many things =
   let them : length (each_bytes thing_bytes k.things) ≤ 31 * length k.things =
     each_bytes-short thing_bytes thing_fits 31 thing-short k.things things in
   grind (lengths, second, many, them)
+
+pub grave-short : (g : Grave) → grave_fits g → length (grave_bytes g) ≤ 16
+grave-short g _ = omega
+
+pub whole-short : (w : Whole) → length (kept_bytes w.kept) ≤ 710000000 → length w.graves ≤ 65535 → all_of grave_fits w.graves →
+  length (whole_bytes w) < 4294967296
+whole-short w kept many graves =
+  let them : length (each_bytes grave_bytes w.graves) ≤ 16 * length w.graves =
+    each_bytes-short grave_bytes grave_fits 16 grave-short w.graves graves in
+  grind (lengths, kept, many, them)

@@ -3,7 +3,8 @@
 
 use areas::goods::House;
 use areas::ground::Thing;
-use areas::save::{self, Bagged, Door, Folk, Kept, Save};
+use areas::graves::Grave;
+use areas::save::{self, Bagged, Door, Folk, Kept, Save, Whole};
 use std::fs;
 use wire::tell::{Mark, Own, Pocket};
 
@@ -158,6 +159,20 @@ impl Dice {
         }
         Kept { save, secret, rules, bags, houses, things }
     }
+
+    /// The same with up to 60 dead.
+    fn whole(&mut self) -> Whole
+        ensures { specs.whole_short result }
+    {
+        let kept = self.kept();
+        let dead = self.below(61) as usize;
+        let mut graves: Vec<Grave> = Vec::new();
+        'graves: while graves.len() < dead {
+            let (id, area_x, area_y, touched) = (self.u32(), self.u16(), self.u16(), self.next());
+            graves.push(Grave { id, area_x, area_y, touched });
+        }
+        Whole { kept, graves }
+    }
 }
 
 fn same_feet(a: &Own, b: &Own) -> bool {
@@ -281,6 +296,24 @@ fn same_all(a: &Kept, b: &Kept) -> bool {
     same_second(a, b) && same_things(&a.things, &b.things)
 }
 
+fn same_whole(a: &Whole, b: &Whole) -> bool {
+    if !same_all(&a.kept, &b.kept) || a.graves.len() != b.graves.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.graves.len() {
+        if i >= b.graves.len() {
+            return false;
+        }
+        let (g, h) = (&a.graves[i], &b.graves[i]);
+        if g.id != h.id || g.area_x != h.area_x || g.area_y != h.area_y || g.touched != h.touched {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// A save of the first format, without bags and houses, in FILE: for a server that has to read it.
 #[unconfined]
 pub fn first(file: &String) -> bool {
@@ -291,7 +324,7 @@ pub fn first(file: &String) -> bool {
     }
     match fs::read(file) {
         Ok(bytes) => match save::read_all(&bytes) {
-            Some(k) => same(&s, &k.save) && k.secret.len() == 0 && k.rules == 0 && k.bags.len() == 0 && k.houses.len() == 0 && k.things.len() == 0,
+            Some(w) => same(&s, &w.kept.save) && w.graves.len() == 0 && w.kept.secret.len() == 0 && w.kept.rules == 0 && w.kept.bags.len() == 0 && w.kept.houses.len() == 0 && w.kept.things.len() == 0,
             None => false,
         },
         Err(_) => false,
@@ -308,7 +341,24 @@ pub fn second(file: &String) -> bool {
     }
     match fs::read(file) {
         Ok(bytes) => match save::read_all(&bytes) {
-            Some(k) => same_second(&s, &k) && k.things.len() == 0,
+            Some(w) => same_second(&s, &w.kept) && w.kept.things.len() == 0 && w.graves.len() == 0,
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// A save of format 3, without the dead, in FILE: the same once more.
+#[unconfined]
+pub fn third(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.kept();
+    if fs::write(file, save::write_third(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(w) => same_all(&s, &w.kept) && w.graves.len() == 0,
             None => false,
         },
         Err(_) => false,
@@ -324,7 +374,7 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
     let mut refused: u64 = 0;
     let mut i: u32 = 0;
     'each: while i < n {
-        let s = d.kept();
+        let s = d.whole();
         let mut bytes: Vec<u8> = Vec::new();
         if fs::write(file, save::write_all(&s)).is_ok() {
             if let Ok(read) = fs::read(file) {
@@ -332,7 +382,7 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
             }
         }
         if let Some(got) = save::read_all(&bytes) {
-            if same_all(&s, &got) {
+            if same_whole(&s, &got) {
                 back = back.wrapping_add(1);
             }
         }

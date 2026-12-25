@@ -41,10 +41,15 @@ build/worldserver --check "$T/first/world" > "$T/first/check" && grep -q ", $fol
 verdict $? "and it is saved as one of this world"
 [ "$(stat -c %a "$T/first/world")" = 600 ]; verdict $? "which only its owner can read"
 
-# ---- a save of the format before, without things on the ground (netcheck compares all it holds, the bags too)
+# ---- saves of the formats before, without things on the ground and without the dead (netcheck compares all they hold, the bags too)
 build/netcheck second 1 "$T/second" | grep -qx "second is read" && [ "$(od -An -tu1 -j8 -N2 "$T/second" | tr -d ' ')" = 20 ] &&
   build/worldserver --check "$T/second" > "$T/second.check" && grep -q ", [1-9][0-9]* players, [0-9]* doors, [1-9][0-9]* houses," "$T/second.check"
 verdict $? "a save of format 2: it is read, with its bags, and the server finds its players and houses"
+build/netcheck third 1 "$T/third" | grep -qx "third is read" && [ "$(od -An -tu1 -j8 -N2 "$T/third" | tr -d ' ')" = 30 ] &&
+  build/worldserver --check "$T/third" > "$T/third.check" && grep -q ", [1-9][0-9]* things on the ground, 0 zombies dead," "$T/third.check"
+verdict $? "a save of format 3: it is read, with what lies on the ground, and nobody is dead"
+[ "$(od -An -tu1 -j8 -N2 "$T/other" | tr -d ' ')" = 40 ] && build/worldserver --check "$T/other" | grep -q ", [1-9][0-9]* zombies dead,"
+verdict $? "one of today's format says how many are dead"
 
 # ---- killed while it saves. One lane is one world, over and over
 lane() {

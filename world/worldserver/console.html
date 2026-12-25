@@ -402,6 +402,8 @@ function showStatus(lines) {
     ['Doors touched', v.doors],
     ['Houses touched', v.houses],
     ['Things on the ground', v.ground],
+    ['Zombies about', v.zombies],
+    ['Zombies dead', v.dead],
     ['Last saved', v.saved === undefined ? undefined : /^\d+$/.test(v.saved) ? `${duration(+v.saved)} ago` : v.saved === 'not kept' ? 'never: this server keeps nothing' : v.saved, v.saved === 'not kept'],
     ['Chunks of the world', v.chunks],
     ['Connections', v.lines],

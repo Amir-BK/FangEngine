@@ -4,6 +4,7 @@
 pub mod bag;
 pub mod book;
 pub mod goods;
+pub mod graves;
 pub mod ground;
 pub mod resets;
 pub mod save;
