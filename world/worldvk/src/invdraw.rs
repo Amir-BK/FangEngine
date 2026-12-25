@@ -309,8 +309,18 @@ fn info(gpu: &mut Gpu, l: &Layout, view: &View, spot: Spot) {
         }
     }
     let (w, h) = bag::shape(what, false);
-    facts.push_str(&format!(" - {} x {}", w, h));
-    let lines = wrapped(gpu, l.small, &facts, r.w);
+    let size = format!(" - {} x {}", w, h);
+    let mut lines = wrapped(gpu, l.small, &facts, r.w);
+    // the size stays in one piece: where the last line has no room for it, it goes under it
+    if let Some(last) = lines.pop() {
+        let whole = format!("{}{}", last, size);
+        if gpu.hud_label_width(l.small, &whole) > r.w {
+            lines.push(last);
+            lines.push(size.trim().to_string());
+        } else {
+            lines.push(whole);
+        }
+    }
     for line in lines.iter() {
         if y + 7 * l.small > r.y + r.h {
             break;

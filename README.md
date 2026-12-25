@@ -679,7 +679,7 @@ walking and steering a car are on or off, as with keys.
 | A | use | take or use | handbrake | wheel brakes | select |
 | X | reload | take all | radio | flaps | |
 | Y | get in | pick up, put down | get out | get out | |
-| B | sneak | close | | assist | back |
+| B | sneak; held: lie down | close | | assist | back |
 | Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |
 | Back | bag | close | | | |
 
