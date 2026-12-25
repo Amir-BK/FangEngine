@@ -1,7 +1,7 @@
 // bag - what a player of single player wears and carries (docs/design/inventory.md): the list of gamerules_rs::pack and the keys 1 to 9, and
 // the moves that take several of the rules' steps. Such a move is made on a copy of the list, which takes the list's place only when every
 // step has gone through: a "no" changes nothing and nothing is lost. A thing is named by its Cell, never by its place in the list.
-// A shared world still has the old pockets (pockets.rs).
+// A shared world has the same list, which its server changes (world/areas, carry.rt).
 
 use crate::item::{self, ItemId, Kind};
 use crate::needs::{Consumed, Needs};
