@@ -215,7 +215,7 @@ is**, roll and pull, each an i16. The client keeps the stick itself (sensitivity
 
 ## V4. Together
 
-Written on 25 December 2026 against slice 4 as it stood on its branch (protocol 8, save format 5), not yet merged: numbers of messages, state bits and formats are to be read there again before the first line. V3 has answered the
+Written on 25 December 2026 against slice 4 (protocol 8, save format 5), which is on `master` now. Vehicles take protocol 9 and save format 6. V3 has answered the
 question it hung on: every vehicle, a bicycle and somebody under a parachute too, steps to the same bits on the server and on every client.
 
 ### How it goes together
@@ -242,19 +242,29 @@ wheel. When a driver goes, or his line does (after the 15 s a figure stands on),
 ### What the server keeps
 
 - **Nothing for what nobody has touched.** Which cars, bicycles, boats and aircraft there are follows from the seed (`parked_cars`, `bikes_in`, the berths, an An-2 and a helicopter on every airfield's spots), and both kinds of world name the same ones (checked for bicycles in stepcheck; to be added for the others).
-- **From the first touch a record**: a number, what it is and which of the seed's it was, its ride's bits, its places, since when nobody has been in it. In the save (next format; those before are still read). A client is told of a record when it comes near, and of every change, as for doors.
+- **From the first touch a record**: a number, what it is and which of the seed's it was, its ride's bits, its places, since when nobody has been in it. In the save (format 6; those before are still read). Everybody is told of all records on arrival and of every change, wherever they are (`Tell::Stands`, below).
 - **Back again:** two hours after the last use with nobody within 5 chunks (`resets.rt`, `is_due`), a wreck after 10 minutes. Then the record goes, and the seed's stands there again.
 - **At most 256 records.** One more: the longest unused that is_due allows goes first; if there is none, the vehicle cannot be taken.
 
 ### What is solid
 
-Standing cars, bicycles and boats are in the chunk's obstacle list from the start, on both sides, by one function of the chunk, the seed's list and the records (`worldlib::fleet`, new; the keepers `Cars` and `Bikes` use it for solo as well). Walking through a parked car would look broken, and a change is told exactly as a door is: right after the report,
-and the client walks the steps since again (`rewalk`). They are put in after `walker::stamp` is taken, so staging keeps its saved doors and houses. One that moves is solid to other vehicles' drivers but not to walkers: it pushes them aside on the server, which is a small correction for them.
+Standing cars, bicycles and boats are in the chunk's obstacle list from the start, on both sides, by one function of the chunk, the seed's list and the records (`worldlib::fleet`, new; the game for one player keeps its own keepers, `Cars` and `Bikes`). Walking through a parked car would look broken. A change is told exactly as a door is: the lists change
+only when everybody has moved, a report goes out in that step whether or not one is due, the change right after it, and the client walks the steps since again (`rewalk`). They are put in after `walker::stamp` is taken, so staging keeps its saved doors and houses.
+
+**What rolls is solid to nobody in V4**: two cars go through each other, and a car through a walker (V4e pushes him aside). The driver's own game knows the others' cars only roughly and a little late, so it could not say beforehand where a crash would leave him.
 
 ### What it does to people and zombies
 
-Fights and wounds are slice 5's. Until then, as the stand-in has it: a zombie that is hit by a car at more than 4 m/s falls (`horde.falls`); a player is pushed, not hurt. Who sits in a car, a boat that is not a rowing boat or an aircraft cannot be caught; on a bicycle one can. A crash one would not survive carries off (`Moved`, a new `why`), and so does
+Fights and wounds are slice 5's. Until then, as the stand-in has it: a zombie that is hit by a car at more than 4 m/s falls (`horde.falls`); a player is pushed, not hurt. Who sits in a car, a boat that is not a rowing boat or an aircraft cannot be caught; on a bicycle one can. (The falling and the pushing are V4e.) A crash one would not survive carries off (`Moved`, a new `why`), and so does
 a landing without a parachute.
+
+### On foot or at the wheel
+
+A press means something else in a car than on foot, and at any moment some are on their way. So each player has a **turn**: a number (u8, round and round) that goes up whenever he gets in, out, moves over or is taken away. Every `Ask::Step` carries the turn it was pressed in. One of another turn than the player's counts as nothing pressed
+(it is still a step and still answered), on the server and in the client's own going ahead, which knows from `Tell::Seated` which of its presses those were. So the W one walked up to the car with is no throttle.
+
+**One rule for every way out of a seat**, whoever ends it: F, a zombie, the line that is gone for 15 s, room made for somebody else, the keeper's `off`, a save that is read again. The seat is free, and `feet` are outside of the vehicle's box, where `fleet::beside` says, or, if there is no room, a new spot is looked for as for somebody who arrives.
+Who was saved where a vehicle stands now (all of staging's saves are from before there were any) is put beside it when he comes back (`fleet::clear`).
 
 ### Messages
 
@@ -262,9 +272,11 @@ a landing without a parachute.
 |---|---|
 | `Ask::Board { id, place }` | the vehicle by its number (a record's, or the seed's: kind, chunk, which), 255 for the first free place |
 | `Ask::Leave` | out, or a jump in the air |
+| `Ask::Step { .., turn }` | as before, and the turn it was pressed in |
+| `Tell::Seated { turn, id, place }` | from now on this is one's turn; in that place of that vehicle, or on foot (`id` 0). Right after the report, before the `Tell::Stands` of the same step |
 | `Tell::Ride { step, answered, what, id, bits }` | after a `Now` for whoever drives or dives: the ride's bits (65 a car, 81 a bicycle, 85 a boat, 86 a dive, 184 an aircraft), which only worldlib reads. 15 a second: 1 to 3 KB/s for a driver |
-| `Tell::Rolls { step, list }` | every vehicle that moves or has somebody in it, and everybody in the air, within 1 km (aircraft 3 km): number, kind, place, three angles, two numbers for its looks (wheels or rotor, flaps or canopy), who sits where. About 30 bytes each |
-| `Tell::Stands { ... }` | a record that stands: number, which of the seed's it was, place, angle, style and paint, and for a bicycle whether it lies and to which side (one that lies is a lower obstacle); or that it is gone |
+| `Tell::Rolls { step, list }` | what moves within 1 km (aircraft 3 km): number, place, heading, pitch and roll, the front wheels, the speed. 23 bytes each, at most 64 |
+| `Tell::Stands { id, home, how, place, looks, seats }` | how a record is now: gone (the seed's stands there again), stands, lies to the left or right, or rolls; who sits where. **Told to everybody, wherever they are**: all of them on arrival, then each change right after a report, as a door's. 256 of them are 12 KB once, and nobody has to keep book of who has heard what |
 | `Tell::Broke { ... }` | a fence or post that a car went through, named as in the generator, until it stands again after 2 h |
 
 A bicycle's bell is a bit of `held`; the server rings it on the press and no oftener than every 12 steps (0.4 s, which the game for one player counts by the frame today), wakes the zombies near and tells everybody near (`Tell::Heard { what, at }`, new: the protocol has no sounds yet). So with coming off: everybody near hears the clatter and sees the getting up, and the server
@@ -276,6 +288,45 @@ Flaps and hover are sent as the wanted setting, not as a press, so a lost line c
 
 Plain Rattle, new `areas/fleet.rt`: a player has at most one place and a place at most one player, through getting in, out, moving over, being let go and coming back from a save; no number is there twice; nothing but a reset that is due takes a record away, and none that has somebody in it is ever due. `wire`: the messages, both ways. `save`: the format, both
 ways, and the older ones. Not proved: the physics, and that the client draws the right thing. A state that is not sound is not taken (`ride::*` say so), and the vehicle stands.
+
+### V4a: the pieces and what is between them
+
+**`worldlib/src/fleet.rs`** (`.rs`, new; server, client and checks) and a field `World::fleet`, off unless switched on. It keeps what is not as the seed has it, as `World::doors` does for doors.
+
+```rust
+pub const CAR: u8 = 0; pub const BIKE: u8 = 1;            // later BOAT, PLANE, HELICOPTER
+pub struct Home { pub kind: u8, pub cx: i32, pub cy: i32, pub n: u16 }   // which of the seed's: n as parked_cars and bikes_in number them
+pub const GONE: u8 = 0; STANDS = 1; LIES_LEFT = 2; LIES_RIGHT = 3; ROLLS = 4;
+pub struct Stand { pub home: Home, pub how: u8, pub x: u64, pub y: u64, pub angle: u64, pub style: u8, pub look: u8, pub paint: u8 }   // the bits of f64
+
+impl World {
+    pub fn set_fleet(&mut self, on: bool);                // after the stamp is taken
+    pub fn fleet_put(&mut self, id: u32, s: &Stand);      // how a record is from now on; GONE: the seed's is there again
+}
+pub fn seeded(world: &World, home: &Home) -> Option<Stand>;          // None: the seed has no such one. A request from a line goes through this
+pub fn reaches(world: &World, feet: &Feet, s: &Stand, near) -> bool; // may this figure get in from here?
+pub enum Ride { Car(CarRide), Bike(BikeRide) }                       // with bytes() and from_bytes(kind, &[u8]) -> Option<Ride>
+pub fn starts(world: &World, s: &Stand) -> Ride;                     // somebody gets in
+pub fn step(world: &World, ride: &mut Ride, press: Option<&Press>, near) -> Went;   // None: nobody at the wheel. Went: bump, fell, rests
+pub fn seat(world: &World, ride: &Ride, place: u8) -> Feet;          // where a figure in that place is
+pub fn beside(world: &World, ride: &Ride, place: u8, near) -> Option<Feet>;         // where it stands when it gets out; None: no room
+pub fn stands(ride: &Ride, home: &Home, looks) -> Stand;             // it has come to rest
+pub fn rolls(ride: &Ride) -> Rolled;                                 // for Tell::Rolls: grid numbers as walker::Seen has them
+pub fn chunks_soon(ride: &Ride) -> Vec<[i32; 2]>;                    // what has to be there by the time it comes: a second ahead
+pub fn places(kind: u8, style: u8) -> u8;
+pub fn clear(world: &World, feet: &Feet, near) -> Option<Feet>;      // it is in a standing vehicle: where it stands beside it; None: it is not
+```
+
+- **When they are put in:** a vehicle's height is that of the ground, also of the next chunk. So a chunk gets its vehicles when `settle` has the ring round it, and `settled` says no before that. A chunk that is made again, or one whose record changes, gets them again. Always last in the chunk's list and in one order (cars, then bicycles; the seed's by `n`, then
+  the records by number), because which of two obstacles pushes first makes a difference.
+- What rolls is in no list.
+- The keepers for one player (`Cars`, `Bikes`) stay as they are; in a shared world V4b lets them draw what `fleet` says.
+
+**`areas/src/fleet.rt`** (proved): `Vehicle { id: u32, home: Home (kind u8, area_x u16, area_y u16, n u16), how: u8, looks: [u8; 3], ride: Vec<u8> (at most 200), seats: Vec<u16> (who, 0 for nobody), area_x, area_y: u16, touched: u64 }`, and on a list of them: `find`, `at_home`, `seat_of`, `add`, `enter`, `leave`, `over`, `moved`; in `resets.rt`: `vehicle`. What is kept by each is in "Proved, and not".
+
+**`wire`**: the messages above, in and out. **`save`**: format 6 is format 5 and the list of vehicles behind it.
+
+**`worldserver`**: a file of its own, `rides.rt`, with what `Island` calls: the works `Board` and `Leave`, the step of a driver in place of `walk`, the step of what rolls alone, seats, resets, and what is to be told.
 
 ### In steps
 
