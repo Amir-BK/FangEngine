@@ -369,18 +369,50 @@ grave_fits g = (g.id < 2 ^ 32) × (g.area_x < 2 ^ 16) × (g.area_y < 2 ^ 16) × 
 abbrev pub whole_bytes : Whole → List ℕ
 whole_bytes w = little_endian 2 (length w.graves) ++ each_bytes grave_bytes w.graves ++ kept_bytes w.kept
 
+abbrev pub vehicle_short : Vehicle → Type 0
+vehicle_short v = (length v.ride ≤ 200) × (length v.seats ≤ 8)
+
+abbrev pub fifth_file : Whole → List ℕ
+fifth_file w = framed_as 5 (whole_bytes w)
+
+-- Format 6: a vehicle, and the body, which is that of format 5 with the vehicles behind it.
+abbrev pub saved_seat_bytes : ℕ → List ℕ
+saved_seat_bytes who = little_endian 2 who
+
+abbrev pub saved_seat_fits : ℕ → Type 0
+saved_seat_fits who = who < 2 ^ 16
+
+abbrev pub vehicle_bytes : Vehicle → List ℕ
+vehicle_bytes v =
+  little_endian 4 v.id ++ v.home.kind ∷ little_endian 2 v.home.area_x ++ little_endian 2 v.home.area_y ++ little_endian 2 v.home.n
+    ++ v.how ∷ v.style ∷ v.look ∷ v.paint ∷ text_bytes v.ride ++ length v.seats ∷ each_bytes saved_seat_bytes v.seats
+    ++ little_endian 2 v.area_x ++ little_endian 2 v.area_y ++ little_endian 8 v.touched
+
+abbrev pub vehicle_fits : Vehicle → Type 0
+vehicle_fits v =
+  (v.id < 2 ^ 32) × (v.home.area_x < 2 ^ 16) × (v.home.area_y < 2 ^ 16) × (v.home.n < 2 ^ 16) × (length v.ride ≤ 200) × (length v.seats ≤ 8)
+    × all_of saved_seat_fits v.seats × (v.area_x < 2 ^ 16) × (v.area_y < 2 ^ 16) × (v.touched < 2 ^ 64)
+
+abbrev pub six_body : Whole → List ℕ
+six_body w = whole_bytes w ++ little_endian 2 (length w.fleet) ++ each_bytes vehicle_bytes w.fleet
+
 abbrev pub all_bytes : Whole → List ℕ
-all_bytes w = framed_as 5 (whole_bytes w)
+all_bytes w = framed_as 6 (six_body w)
 
 abbrev pub whole_short : Whole → Type 0
-whole_short w = kept_short w.kept × (length w.graves ≤ 65535)
+whole_short w = kept_short w.kept × (length w.graves ≤ 65535) × (length w.fleet ≤ 65535) × all_of vehicle_short w.fleet
 
 abbrev pub whole_fits : Whole → Type 0
-whole_fits w = kept_fits w.kept × (length w.graves ≤ 65535) × all_of grave_fits w.graves
+whole_fits w =
+  kept_fits w.kept × (length w.graves ≤ 65535) × all_of grave_fits w.graves × (length w.fleet ≤ 65535) × all_of vehicle_fits w.fleet
 
 -- A file of format 4 says what was saved then, and nobody was dead.
 abbrev pub OfFourth : List ℕ → Whole → Type 0
-OfFourth bytes w = (bytes ≡ fourth_file w.kept) × (w.graves ≡ [])
+OfFourth bytes w = (bytes ≡ fourth_file w.kept) × (w.graves ≡ []) × (w.fleet ≡ [])
+
+-- And one of format 5, that there were no vehicles.
+abbrev pub OfFifth : List ℕ → Whole → Type 0
+OfFifth bytes w = (bytes ≡ fifth_file w) × (w.fleet ≡ [])
 
 -- What all the old pockets hold, with what each of their owners gets besides; and what all of them have afterwards, in lists or owed.
 abbrev pub before : ℕ → List Pocketed → ℕ
@@ -476,6 +508,3 @@ unseat v = reseated v (blank v.seats) v.touched
 abbrev pub unseated : List Vehicle → List Vehicle
 unseated [] = []
 unseated (v ∷ rest) = unseat v ∷ unseated rest
-
-abbrev pub vehicle_short : Vehicle → Type 0
-vehicle_short v = (length v.ride ≤ 200) × (length v.seats ≤ 8)

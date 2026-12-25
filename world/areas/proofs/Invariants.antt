@@ -14,7 +14,8 @@ from Rattle.areas.crate.given use
     save-put_entries-given, save-put_holders-given, save-put_placeds-given,
     fleet-ids_with-given, fleet-homes_with-given, fleet-find-given, fleet-at_home-given, fleet-place_in-given, fleet-seat_of-given,
     fleet-vacant-given, fleet-sat_in-given, fleet-twice-given, fleet-copy_bytes-given, fleet-copy_seats-given, fleet-copy-given,
-    fleet-passes-given, fleet-is_sound-given, fleet-empty_seats-given, fleet-all_empty-given
+    fleet-passes-given, fleet-is_sound-given, fleet-empty_seats-given, fleet-all_empty-given,
+    save-put_places-given, save-places-given, save-put_vehicles-given, save-vehicles-given
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
     OfLot, Quiet, Unnamed, crowd, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
@@ -23,7 +24,7 @@ from Rattle.areas.specs use
     Neat, after, before, count_in, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, holder_short, loose_thing, lying, neat_holder,
     owed_in, placed_bytes, placed_fits, placed_short, starter
 from Rattle.areas.specs use
-    blank, holds, home_is, homes, id_is, ids, passes, places, sat_once, seat_is, sound_fleet, total, unseated, vacant, well
+    saved_seat_bytes, saved_seat_fits, vehicle_bytes, vehicle_fits, vehicle_short, blank, holds, home_is, homes, id_is, ids, passes, places, sat_once, seat_is, sound_fleet, total, unseated, vacant, well
 from Rattle.areas.types use fleet-Vehicle as Vehicle
 from Rattle.areas.types use goods-House as House, graves-Grave as Grave, ground-Thing as Thing, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, carry-Owed as Owed, save-Bagged as Bagged
 from Rattle.gamerules.types use pack-Entry as Entry
@@ -391,3 +392,38 @@ fleet-empty_seats = record { loop-_s = λ now. now.out ++ blank now._s-iterator 
 
 abbrev pub fleet-all_empty {𝓁} : fleet-all_empty-given {𝓁, _}
 fleet-all_empty = record { loop-v = λ now. now.all ++ unseated now.v-iterator ≡ unseated now.fleet.now; }
+
+-- The vehicles in a file (save.rt).
+
+abbrev pub save-put_places {𝓁} : save-put_places-given {𝓁, _}
+save-put_places = record {
+  loop-who = λ now. (now.out.old ++ each_bytes saved_seat_bytes now.who-iterator ≡ now.args.out.old ++ each_bytes saved_seat_bytes now.them.now)
+    × (all_of saved_seat_fits now.who-iterator → all_of saved_seat_fits now.them.now);
+}
+
+abbrev pub save-places {𝓁} : save-places-given {𝓁, _}
+save-places = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes saved_seat_bytes now.out ++ now.r.old)
+    × all_of saved_seat_fits now.out
+    × ((all : List ℕ) (rest : List ℕ) → all_of saved_seat_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes saved_seat_bytes all ++ rest →
+        Going saved_seat_bytes saved_seat_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-put_vehicles {𝓁} : save-put_vehicles-given {𝓁, _}
+save-put_vehicles = record {
+  loop-v = λ now. (now.out.old ++ each_bytes vehicle_bytes now.v-iterator ≡ now.args.out.old ++ each_bytes vehicle_bytes now.them.now)
+    × all_of vehicle_short now.v-iterator
+    × (all_of vehicle_fits now.v-iterator → all_of vehicle_fits now.them.now);
+}
+
+abbrev pub save-vehicles {𝓁} : save-vehicles-given {𝓁, _}
+save-vehicles = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes vehicle_bytes now.out ++ now.r.old)
+    × all_of vehicle_fits now.out
+    × ((all : List Vehicle) (rest : List ℕ) → all_of vehicle_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes vehicle_bytes all ++ rest →
+        Going vehicle_bytes vehicle_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
