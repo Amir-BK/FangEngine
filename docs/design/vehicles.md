@@ -69,6 +69,39 @@ It flies on. The An-2 is a gentle aeroplane: with the hands off it holds more or
 New: `world/worldlib/src/skydive.rs` (the struct, the step, landing), `chute.rs` (the canopy's mesh), `world/worldvk/src/skydraw.rs`. Changed: `flight.rs` (the jump, the aircraft alone, the new one), `game.rs`, `character.rs` or `motion.rs` (the postures),
 `screen.rs`, `sound.rs`, `main.rs`; `aircheck`, whose line "vertical lift and no mid-air exit" now says that a tap does nothing and holding jumps.
 
+### As built: V1a (the rules; the looks and sounds are V1b)
+
+`world/worldlib/src/skydive.rs` is the step (`Dive`, `Pull`, `step`) and `Diving` what the game keeps beside it; `flight.rs` has the jump, the aircraft left alone and the new one; `aircheck dive` runs the checks (`world/aircheck/src/dive.rs`), and `check-air.sh` runs them with the rest. `Pull` also has `auto` (the mode's mercy), and "where one looks" is a heading and a pitch.
+
+Where it differs from the numbers above, or says more:
+
+| | |
+|---|---|
+| W in free fall | tips half over with the view level (18 m/s ahead, falling 66) and on to head down as one looks down (8 ahead, 78). Flat with nothing pressed goes 6 m/s ahead, spread none |
+| Opening | the canopy bites late, as the square of the time. It takes 82 m from spread, 91 m from flat and 131 m head down, not 90 to 130 |
+| Harm | "as a fall from that height" goes through `land`, which forgives 90 game units: nothing is lost below about 7.3 m/s, though counting starts at 5.5 |
+| The flare | from 9 m/s ahead or more. Pulled 2 to 2.5 m up it floats to the ground; pulled much higher it drops before one is down |
+| The empty An-2 | the stick is let go and after 10 s the lever creeps back over 30 s; in the check it is down after about a minute and a half. The assist is off |
+| The empty helicopter | the cyclic lies over to the right and the collective sinks; down after some 20 s |
+| Height to jump | more than 3 m, and not on the wheels |
+| Roofs without walk-in houses | a closed house's roof is no floor to who walks, so the figure is "perched" (`Character::perched`) until it walks off, and nothing stops it up there |
+| Sweeping | walls, trunks and rocks by the way walkers are pushed out of them (tree crowns are passed through), looked at every 8 game units; not `obstacle_sweep` |
+
+Left to V1b, and done there: `Game::dive` (`Diving::now`: `state`, `tip`, `open`, `brakes`, `front`, `turn`, `flare`, speeds, `height`; `shown()`, `since_pull`, `pulled`, `opened`) and `Game::landed` (place, what on, speeds, canopy, and how long ago).
+
+### As built: V1b (the looks and sounds)
+
+`chute.rs` is the canopy (`canopy`, `fallen`: functions of plain numbers, with a far mesh), `skypose.rs` the postures, the pack and what `Game` hands to the canopy, the camera and the ears, `world/worldvk/src/skydraw.rs` the drawing on the GPU; the software renderer draws the same batch. `sounds/chute.patch` (the pull, the crack when the canopy is full, the landing) and `sounds/flutter.patch` (the cloth) are new; the wind in the ears is `wind.patch`'s rush, with little of the breeze while one dives. An aircraft that flies alone is now heard also after the other one is boarded. `Diving` has `between()` for the picture; the rules are unchanged. `FANG_DIVE=600` and the console's `jump 600` put one out in the air.
+
+| | |
+|---|---|
+| The pack | drawn while one dives, in place of the worn backpack (the inventory is as it was). Aboard the figure is not drawn at all, so there is nothing to see it on before the jump |
+| Size | 7.5 m span and 2.9 m chord, 5 m over the hips; six pairs of colours by where the jump began |
+| Where it falls | with the weather's wind, but always ahead of the one who landed (the camera is behind, and the cloth would sweep through it); without weather ahead and to the right. It lies in low folds, six rows by eighteen |
+| Far mesh | only for a canopy lying more than 80 m from the camera until others are seen under one |
+| Camera | the boom is 110 units longer in free fall and 330 under the canopy, eased; heading and tilt are untouched |
+| Hard landing | above 3.5 m/s the hips drop and come back (where the figure has `motion.rs`'s weight); no roll-out |
+
 ## V2. Bicycles
 
 A bicycle is what one would look for on an island without petrol: quiet, quick on a road, and it goes between the trees.

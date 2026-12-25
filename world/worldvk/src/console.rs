@@ -62,6 +62,7 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
     out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
+    out.push("AIR    jump 600   (out in the air so many metres up: skydiving; W S A D, space opens)".to_string());
     out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
     out
 }
@@ -279,6 +280,14 @@ impl Console {
                     return true;
                 }
                 return false;
+            }
+            "jump" => {
+                let high = arg.parse::<f64>().unwrap_or(600.0);
+                if game.jump_from(high) {
+                    self.say(&format!("out at {} m", high));
+                } else {
+                    self.say("not from here (get out first; 10 m or more)");
+                }
             }
             "onslaught" => {
                 if game.survival.is_some() {

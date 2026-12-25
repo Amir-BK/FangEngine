@@ -30,6 +30,9 @@ impl Figures {
             Some(soft) => push_soft(soft, ch.bones(), model, &mut self.mats, &mut self.posed, &mut self.verts),
             None => push_skinned(ch.mesh(), ch.bones(), model, &mut self.mats, scratch, &mut self.verts),
         }
+        if let Some(rig) = ch.rig() {
+            push_skinned(rig, ch.bones(), model, &mut self.mats, scratch, &mut self.verts);
+        }
         gpu.draw_dynamic(&self.verts);
     }
 

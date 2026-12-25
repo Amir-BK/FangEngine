@@ -152,6 +152,8 @@ const HOUSE_ROAD_RISE: f64 = 100.0;
 // A context keeps the edits this far round its chunk: the neighbour it may be asked about (1000), and the far end of a wire that
 // starts in that neighbour (480 more).
 const EDIT_REACH: f64 = 1500.0;
+// Extra margin around a chunk for `rpad_local` (covers `slope` probes and slight out-of-chunk queries).
+const RPAD_LOCAL_MARGIN: f64 = 100.0;
 
 // What the generators keep between chunks: the town grids and the lake shapes.
 pub struct Cache {
@@ -290,6 +292,8 @@ pub struct Ctx {
     pub ostubs: Vec<OGate>,     // gates of the towns near the chunk
     pub olots: Vec<OLot>,       // lots whose pad can reach the chunk
     pub rpads: Vec<[f64; 9]>,   // their pads (rotated rectangles, see organic::lot_pad)
+    rpad_aabb: Vec<[f64; 4]>,   // world-space AABBs [x0, y0, x1, y1] of rpads (exact conservative bounds)
+    rpad_local: Vec<usize>,     // indices into rpads whose expanded AABB overlaps the chunk + LOCAL_MARGIN
     // airfields (airfield.rs): those whose pads can reach this chunk, and their pads (rotated rectangles with a bank of their own in [7])
     pub air: Vec<Airfield>,
     pub apads: Vec<[f64; 9]>,
@@ -638,6 +642,8 @@ impl Ctx {
             ostubs: Vec::new(),
             olots: Vec::new(),
             rpads: Vec::new(),
+            rpad_aabb: Vec::new(),
+            rpad_local: Vec::new(),
             air: Vec::new(),
             apads: Vec::new(),
             yards: Vec::new(),
@@ -659,6 +665,7 @@ impl Ctx {
                 s.in_chunk(cx, cy, &mut c.signs);
             }
         }
+        c.build_rpad_index();
         if cache.air.on {
             let x0 = (cx as f64) * CHUNK_F;
             let y0 = (cy as f64) * CHUNK_F;
@@ -923,15 +930,28 @@ impl Ctx {
         let sh = self.seed.sh;
         let road_d = if reach >= 1.0e11 { 1.0e12 } else { (reach - 120.0).max(0.0) - FLAT_ROAD };
         let mut d = REACH.min(road_d);
-        for k in 0..self.npads {
-            let r = self.pads[k];
-            d = d.min(rect_distance(x, y, r[0], r[1], r[2], r[3]) - BANK);
-        }
-        for k in 0..self.rpads.len() {
-            d = d.min(rpad_distance(&self.rpads[k], x, y, 1.0) - BANK);
-        }
-        for k in 0..self.apads.len() {
-            d = d.min(rpad_distance(&self.apads[k], x, y, 1.0) - self.apads[k][7]);
+        if d > GUARD {
+            for k in 0..self.npads {
+                let r = self.pads[k];
+                d = d.min(rect_distance(x, y, r[0], r[1], r[2], r[3]) - BANK);
+            }
+            for k in 0..self.rpads.len() {
+                if d <= GUARD {
+                    break;
+                }
+                let a = self.rpad_aabb[k];
+                let gap = d + BANK + 1.0e-6;
+                if x < a[0] - gap || x > a[2] + gap || y < a[1] - gap || y > a[3] + gap {
+                    continue;
+                }
+                d = d.min(rpad_distance(&self.rpads[k], x, y, 1.0) - BANK);
+            }
+            for k in 0..self.apads.len() {
+                if d <= GUARD {
+                    break;
+                }
+                d = d.min(rpad_distance(&self.apads[k], x, y, 1.0) - self.apads[k][7]);
+            }
         }
         let wd = self.water_dist(x, y);
         d = d.min(wd - FLAT_WATER);
@@ -1037,14 +1057,38 @@ impl Ctx {
             sum += w;
             weighted += w * self.pads[k][4];
         }
-        for k in 0..self.rpads.len() {
-            let d = rpad_distance(&self.rpads[k], x, y, BANK);
-            if d >= 1.0 {
-                continue;
+        let cx0 = (self.cx as f64) * CHUNK_F;
+        let cy0 = (self.cy as f64) * CHUNK_F;
+        let gap = BANK + 1.0e-6;
+        if x >= cx0 - RPAD_LOCAL_MARGIN && x <= cx0 + CHUNK_F + RPAD_LOCAL_MARGIN && y >= cy0 - RPAD_LOCAL_MARGIN && y <= cy0 + CHUNK_F + RPAD_LOCAL_MARGIN {
+            for m in 0..self.rpad_local.len() {
+                let k = self.rpad_local[m];
+                let a = self.rpad_aabb[k];
+                if x < a[0] - gap || x > a[2] + gap || y < a[1] - gap || y > a[3] + gap {
+                    continue;
+                }
+                let d = rpad_distance(&self.rpads[k], x, y, BANK);
+                if d >= 1.0 {
+                    continue;
+                }
+                let w = 1.0 - smooth(d);
+                sum += w;
+                weighted += w * self.rpads[k][6];
             }
-            let w = 1.0 - smooth(d);
-            sum += w;
-            weighted += w * self.rpads[k][6];
+        } else {
+            for k in 0..self.rpads.len() {
+                let a = self.rpad_aabb[k];
+                if x < a[0] - gap || x > a[2] + gap || y < a[1] - gap || y > a[3] + gap {
+                    continue;
+                }
+                let d = rpad_distance(&self.rpads[k], x, y, BANK);
+                if d >= 1.0 {
+                    continue;
+                }
+                let w = 1.0 - smooth(d);
+                sum += w;
+                weighted += w * self.rpads[k][6];
+            }
         }
         for k in 0..self.apads.len() {
             let d = rpad_distance(&self.apads[k], x, y, self.apads[k][7]);
@@ -1198,12 +1242,12 @@ impl Ctx {
         let y1 = y0 + CHUNK_F;
         net.pieces_near(x0, y0, x1, y1, 3500.0, &mut self.opieces);
         net.nodes_near(x0, y0, x1, y1, 200.0, &mut self.onodes);
-        for k in 0..net.lots.len() {
-            let l = net.lots[k];
-            if lot_near(&l, x0, y0, x1, y1, 4100.0) {
-                self.olots.push(l);
-                self.rpads.push(lot_pad(&l));
-            }
+        let mut near_lots: Vec<OLot> = Vec::new();
+        net.lots_near(x0, y0, x1, y1, 4100.0, &mut near_lots);
+        for k in 0..near_lots.len() {
+            let l = near_lots[k];
+            self.olots.push(l);
+            self.rpads.push(lot_pad(&l));
         }
         if let Some(lift) = &net.lift {
             for p in lift.pads() {
@@ -1221,6 +1265,26 @@ impl Ctx {
         if let Some(p) = net.cleared() {
             if rpad_distance(&p, x0 + 500.0, y0 + 500.0, 1.0) < 2000.0 {
                 self.yards.push(p); // (no ground is levelled for it: only nothing grows)
+            }
+        }
+    }
+
+    // Precomputes world-space AABBs for `rpads` and collects the indices of pads near the chunk.
+    fn build_rpad_index(&mut self) {
+        self.rpad_aabb.clear();
+        self.rpad_local.clear();
+        let x0 = (self.cx as f64) * CHUNK_F - RPAD_LOCAL_MARGIN - BANK - 1.0;
+        let y0 = (self.cy as f64) * CHUNK_F - RPAD_LOCAL_MARGIN - BANK - 1.0;
+        let x1 = (self.cx as f64) * CHUNK_F + CHUNK_F + RPAD_LOCAL_MARGIN + BANK + 1.0;
+        let y1 = (self.cy as f64) * CHUNK_F + CHUNK_F + RPAD_LOCAL_MARGIN + BANK + 1.0;
+        for k in 0..self.rpads.len() {
+            let r = self.rpads[k];
+            let hx = r[4] * r[2].abs() + r[5] * r[3].abs();
+            let hy = r[4] * r[3].abs() + r[5] * r[2].abs();
+            let a = [r[0] - hx, r[1] - hy, r[0] + hx, r[1] + hy];
+            self.rpad_aabb.push(a);
+            if a[2] >= x0 && a[0] <= x1 && a[3] >= y0 && a[1] <= y1 {
+                self.rpad_local.push(k);
             }
         }
     }
@@ -1247,9 +1311,29 @@ impl Ctx {
                 return true;
             }
         }
-        for k in 0..self.rpads.len() {
-            if rpad_distance(&self.rpads[k], x, y, BANK) < 1.0 {
-                return true;
+        let cx0 = (self.cx as f64) * CHUNK_F;
+        let cy0 = (self.cy as f64) * CHUNK_F;
+        let gap = BANK + 1.0e-6;
+        if x >= cx0 - RPAD_LOCAL_MARGIN && x <= cx0 + CHUNK_F + RPAD_LOCAL_MARGIN && y >= cy0 - RPAD_LOCAL_MARGIN && y <= cy0 + CHUNK_F + RPAD_LOCAL_MARGIN {
+            for m in 0..self.rpad_local.len() {
+                let k = self.rpad_local[m];
+                let a = self.rpad_aabb[k];
+                if x < a[0] - gap || x > a[2] + gap || y < a[1] - gap || y > a[3] + gap {
+                    continue;
+                }
+                if rpad_distance(&self.rpads[k], x, y, BANK) < 1.0 {
+                    return true;
+                }
+            }
+        } else {
+            for k in 0..self.rpads.len() {
+                let a = self.rpad_aabb[k];
+                if x < a[0] - gap || x > a[2] + gap || y < a[1] - gap || y > a[3] + gap {
+                    continue;
+                }
+                if rpad_distance(&self.rpads[k], x, y, BANK) < 1.0 {
+                    return true;
+                }
             }
         }
         for k in 0..self.yards.len() {

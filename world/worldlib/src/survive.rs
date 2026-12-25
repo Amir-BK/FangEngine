@@ -322,7 +322,9 @@ pub struct Survival {
     pub stalk: Stalk,
     gasped: f64,          // when the player last got a moment to get away
     pub leap: Option<Leap>,    // out of a window,
-    pub leap_at: Option<Leap>, // and the one B would take
+    pub leap_at: Option<Leap>, // the one E, held, would take
+    pub leap_hold: Option<f64>, // the seconds it has been held for that
+    pub use_late: bool,        // E was only a tap: what else it does is done in this step
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub breaking: Breaking,
@@ -343,6 +345,7 @@ pub struct Survival {
     pub police: bool,    // the player drives a police car,
     pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
     pub siren_aboard: bool, // with the player in the car
+    pub diving: bool,       // the player is out of an aircraft and not down (skydive.rs): the game says so before each step
     pub siren_at: (f64, f64, f64), // where that is
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
@@ -431,6 +434,8 @@ impl Survival {
             gasped: -1.0e9,
             leap: None,
             leap_at: None,
+            leap_hold: None,
+            use_late: false,
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
@@ -453,6 +458,7 @@ impl Survival {
             thrown: 0.0,
             siren: false,
             siren_aboard: false,
+            diving: false,
             siren_at: (0.0, 0.0, 0.0),
             siren_yaw: 0.0,
             siren_left: 0.0,
@@ -518,7 +524,8 @@ impl Survival {
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
         self.prev_buttons = input.buttons;
-        let aboard = match flight {
+        // (who falls or hangs under a canopy is as far from everything as who flies)
+        let aboard = self.diving || match flight {
             Some(f) => f.aboard,
             None => false,
         };
@@ -566,13 +573,17 @@ impl Survival {
         }
         if aboard {
             slow = match flight {
-                Some(f) => f.can_leave() || f.plane.crashed(),
-                None => true,
+                Some(f) => !self.diving && (f.can_leave() || f.plane.crashed()),
+                None => !self.diving,
             };
         }
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
+        self.use_late = false;
+        if !on_foot || self.dead || climbing {
+            self.leap_hold = None;
+        }
         if on_foot && !self.dead && !climbing {
             self.door_guide(world, ch, dt);
             self.slip_step(world, ch, dt);
@@ -582,7 +593,7 @@ impl Survival {
             let was_hidden = self.hide.is_some();
             self.hide_step(world, ch, pressed & KEY_B != 0, away, dt);
             self.hid = was_hidden || self.hide.is_some();
-            self.window_step(world, ch, pressed & KEY_B != 0, dt);
+            self.window_step(world, ch, pressed & KEY_E != 0, input.keys & KEY_E != 0, dt);
             self.hid = self.hid || self.leap.is_some();
         }
         if !self.dead {
@@ -673,7 +684,8 @@ impl Survival {
             aim: self.player.aiming,
             reload: pressed & KEY_R != 0 && !busy && free, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
-            interact: pressed & KEY_E != 0 && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
+            // (at a window it waits for whether it is held: survive_window.rs)
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };

@@ -403,6 +403,13 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   throttle key (or a tap of Space); the first 30 percent of the lever ask for a taxi speed (about 10, 17 and 24 km/h at 10, 20
   and 30 percent), and with assist on the plane keeps the heading it has when you let go of the pedal. Flying into a building,
   a tree or the water ends the flight; `F` puts a fresh plane back on the apron.
+- **Jumping out:** off the ground, hold `F` for half a second (a parachute is at every seat of both aircraft). In free fall the mouse looks, `W` tips head
+  down (faster, and farther ahead), `S` spreads out (slower), `A`/`D` slide aside, **Space** opens the parachute. Under it `A`/`D` turn, `W` dives, `S`
+  brakes; `S` pulled just before the ground is the flare, and one lands unhurt. In survival the landing can hurt and a fall without a canopy kills; in
+  Survival Arcade, and outside survival, it opens by itself at 150 m. One can land on a roof, or in water and swim. The aircraft flies on alone until it
+  is down; ten minutes after a crash a new one stands on the apron, once you are 150 m from the spot ([docs/design/vehicles.md](docs/design/vehicles.md)).
+  On a pad hold Y to jump; under way the left stick is W A S D and A opens the parachute. To try it without flying: `FANG_DIVE=600` starts you out in the
+  air 600 m up, and the console's `jump 600` does the same at any time on foot.
 - **In the world** (`worldlib/src/flight.rs`): the flight model stands on the same ground the
   character walks on, and `tools/check-air.sh` drives the real game on six seeds: the scripted
   take-off stays within 4 m of the centre line and lifts off after about 290 m, a full left-hand
@@ -623,11 +630,12 @@ much as real ones, since nobody is farther than about 100 m). Then a gun wanders
 through them than over the shoulder. Standing in the sights, **Shift** holds the breath for up to four seconds, which costs stamina; **Z** sets the sights to the
 next distance, which the screen shows beside the weapon. "Advanced Ballistics" in the menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
 
-**Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees and, piece by piece, the walls and windows of homes; bullets
+**Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.
@@ -635,7 +643,7 @@ In the F1 console, `heli` or `plane` puts both back on the nearest apron and tak
 Allow two seconds for the rotors to spin up. **Shift** climbs, **Ctrl** descends, **WASD** moves, **Q/E** turn and **V** changes view.
 The lift lever stays where it is let go: a tap moves it a little, holding moves it faster. Its notch in the middle (the lamp LEVEL) holds the height, and
 the lever stops there on the way. To land, slow down and tap **Ctrl**: below 25 m the helicopter lets itself down gently and stops its drift, unless it
-drops fast. **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
+drops fast. Holding **F** in the air jumps out ([Flying](#flying-an-an-2-airfields-and-a-far-view)). **B** stops and hovers. The plane climbs at about 9 m/s with full power and the stick held back (S), one metre up for four forward. After a crash, **F** resets the aircraft.
 
 With `FANG_SURVIVAL=1` (off by default, and then every frame is as before) the town becomes a single-player survival game:
 search houses for food, water and weapons by day, and live through the pack that comes for you every night. The rules are ported

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
 mkdir -p build/shots; export MSYS_NO_PATHCONV=1; rc=0
-for pair in world-rustc:05b5de1367960f4b032df36a08bc8ccbe2929583 worldvk-rustc:a21b495d630ec6dd7f7ab2571d72f8eca3b467aa; do
+for pair in world-rustc:a85fc71474c62adece39721f3879e933778dc92b worldvk-rustc:563cc94dbc1ed5ec4dc7f69216b6a56163286170; do
   b=${pair%%:*}; want=${pair##*:}
   rm -f build/shots/check-$b.png   # a run that fails must not pass on the last picture
   node bridge/snapshot.mjs --script tools/fixtures/final.json --out build/shots/check-$b.png -- wsl -d rattle -u root -- env FANG_PLAIN=1 "$W/build/$b" >/dev/null 2>&1
