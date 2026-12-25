@@ -137,7 +137,7 @@ Rules in `survival/src/fit.rs` (`Fitted`, `Tuned`, `put_on`, `take_off`, `let_go
 - A fitting or a removal breaks off a reload of that gun.
 - The homemade suppressor is the 13th recipe; without the arms switch the list has the 12 it had.
 - The suppressed shot is the preset `hushed` in `sounds/gun.presets`; it is used for whatever has no flash because of a part.
-- A part is drawn in one cell on the gun, whatever its size in the bag. A small frame gives the row part of the hands' height.
+- A part is drawn in one cell on the gun, whatever its size in the bag. A small frame gives the row part of the hands' height; where the name of an empty place has no room, the part that goes there is drawn faintly (`fit::usual`).
 - Not yet: parts seen on the gun and down the sights (`Survival.fitted.on(w)` is there for it). Sway and climb of parts act once the gun that wanders reads `tuned(w)`.
 - Checked: `survivalcheck fit` (in `check-survival.sh`).
 

@@ -156,7 +156,13 @@ fn gun_places(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, 
             None => {
                 let words = fit::SLOT_WORDS[x as usize];
                 let s = fitting(gpu, l.small, words, r.w - 4);
-                gpu.hud_label(r.x + (r.w - gpu.hud_label_width(s, words)) / 2, r.y + (r.h - 7 * s) / 2, s, DIM, 1.0, words);
+                let wide = gpu.hud_label_width(s, words);
+                if wide <= r.w - 4 {
+                    gpu.hud_label(r.x + (r.w - wide) / 2, r.y + (r.h - 7 * s) / 2, s, DIM, 1.0, words);
+                } else if let Some(part) = fit::usual(w, x as usize) {
+                    // (no room for its name: faintly, what goes there)
+                    pics.item_within(gpu, part, shrink(r, (l.cell / 8).max(3)), l.cell, 0.3);
+                }
             }
         }
     }

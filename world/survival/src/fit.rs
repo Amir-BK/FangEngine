@@ -88,6 +88,16 @@ pub fn takes_parts(w: u8) -> bool {
     takes(w) != 0
 }
 
+// The first part that goes into a place of a gun: what an empty one is shown by.
+pub fn usual(w: u8, slot: usize) -> Option<ItemId> {
+    for part in item::SUPPRESSOR..item::BIG_MAGAZINE + 1 {
+        if slot_of(part) == Some(slot) && fits(w, part) {
+            return Some(part);
+        }
+    }
+    None
+}
+
 // What is on each kind of gun. A part that is fitted is in no bag.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Fitted {
