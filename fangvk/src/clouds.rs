@@ -69,6 +69,7 @@ pub struct CloudPass {
     low_extent: VkExtent2D,
     // with the richer look: its set as set 1, the pipelines that read it (without and with a time of day), and the map of the shade
     pub mode: usize, // of the frame being recorded: 0 without the look, LOOK or TIMED with it
+    pub windowed: bool, // true in windowed play (set by Gpu::new_windowed_with); offscreen stays false for bit-exact frames
     look_set: u64,
     look_layout: u64,
     look_modules: [u64; 4],
@@ -79,6 +80,13 @@ pub struct CloudPass {
     pub shade_mem: u64,
     pub shade_view: u64,
     shade_fb: u64,
+    shade_ready: bool,
+    shade_tape_play: bool,
+    shade_mode: usize,
+    shade_origin: [f32; 2],
+    shade_time: f32,
+    shade_sun: [f32; 3],
+    shade_cover: f32,
 }
 
 pub const LOOK: usize = 1;
@@ -125,7 +133,8 @@ impl CloudPass {
     pub fn off() -> CloudPass {
         CloudPass { on: false, done: false, ubo: 0, ubo_mem: 0, ubo_ptr: std::ptr::null_mut(), set_layout: 0, layout: 0, pool: 0, set: 0, sampler: 0, module: 0, pipe: 0, cover: COVER, usual: COVER, params: [0.0; 56],
             half: false, low_ready: false, low_pass: 0, low_module: 0, low_pipe: 0, low_image: 0, low_mem: 0, low_view: 0, low_fb: 0, low_extent: VkExtent2D { width: 1, height: 1 },
-            mode: 0, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0 }
+            mode: 0, windowed: false, look_set: 0, look_layout: 0, look_modules: [0; 4], look_pipes: [0; 4], shade_module: 0, shade_pipe: 0, shade_image: 0, shade_mem: 0, shade_view: 0, shade_fb: 0,
+            shade_ready: false, shade_tape_play: false, shade_mode: 0, shade_origin: [0.0; 2], shade_time: 0.0, shade_sun: [0.0; 3], shade_cover: 0.0 }
     }
 
     // The subpass that the see-through draw and the overlay belong to.
@@ -494,6 +503,8 @@ impl CloudPass {
         let r = unsafe { vkCreateFramebuffer(device, &info, std::ptr::null(), &mut fb) };
         vk("vkCreateFramebuffer", r)?;
         self.shade_fb = fb;
+        self.shade_ready = false;
+        self.shade_tape_play = std::env::var("FANG_TAPE_PLAY").is_ok();
         self.shade_module = shader_module(device, &spv::CLOUD_SHADOW_FRAG)?;
         self.shade_pipe = self.create_pipeline(device, cache, self.layout, self.low_pass, 0, 1, vert, self.shade_module, FALSE)?;
         self.create_look_pipes(device, cache, render_pass, samples, vert, LOOK)
@@ -532,7 +543,26 @@ impl CloudPass {
     }
 
     // The map of what the clouds do to the light, for the look's shaders: after the parameters are in place (record_low), before the scene.
-    fn record_shade(&self, cmd: VkCommandBuffer) {
+    // In windowed play (without FANG_TAPE_PLAY), skips re-rendering when the shaded state has barely moved.
+    fn record_shade(&mut self, cmd: VkCommandBuffer) {
+        let origin = [self.params[16], self.params[17]];
+        let cover = self.params[18];
+        let sun = [self.params[20], self.params[21], self.params[22]];
+        let time = self.params[35];
+        if self.windowed
+            && !self.shade_tape_play
+            && self.shade_ready
+            && self.shade_mode == self.mode
+            && wrapped_delta(time, self.shade_time, TIME_PERIOD) < 0.25
+            && wrapped_delta(origin[0], self.shade_origin[0], PERIOD) < 0.5
+            && wrapped_delta(origin[1], self.shade_origin[1], PERIOD) < 0.5
+            && sun[0] == self.shade_sun[0]
+            && sun[1] == self.shade_sun[1]
+            && sun[2] == self.shade_sun[2]
+            && cover == self.shade_cover
+        {
+            return;
+        }
         let area = VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: SHADE_SIDE as u32, height: SHADE_SIDE as u32 } };
         let begin = VkRenderPassBeginInfo {
             s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -555,6 +585,12 @@ impl CloudPass {
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRenderPass(cmd);
         }
+        self.shade_ready = true;
+        self.shade_mode = self.mode;
+        self.shade_origin = origin;
+        self.shade_time = time;
+        self.shade_sun = sun;
+        self.shade_cover = cover;
     }
 
     // For the look's block: from places counted from `origin` (Gpu::look_origin) to the clouds' own, the height of their base, and 1.
@@ -805,6 +841,8 @@ impl CloudPass {
         unsafe { std::ptr::copy_nonoverlapping(self.params.as_ptr() as *const u8, self.ubo_ptr, PARAM_BYTES) };
         if self.mode != 0 {
             self.record_shade(cmd);
+        } else {
+            self.shade_ready = false;
         }
         if !self.half && self.low_ready {
             return;
@@ -863,6 +901,8 @@ impl CloudPass {
             vkDestroyPipeline(device, self.shade_pipe, std::ptr::null());
             vkDestroyShaderModule(device, self.shade_module, std::ptr::null());
             vkDestroyFramebuffer(device, self.shade_fb, std::ptr::null());
+            self.shade_fb = 0;
+            self.shade_ready = false;
             vkDestroyPipelineLayout(device, self.look_layout, std::ptr::null());
             vkDestroyRenderPass(device, self.low_pass, std::ptr::null());
         }
@@ -871,6 +911,15 @@ impl CloudPass {
 
 fn wrap(x: f64, period: f64) -> f32 {
     (x - (x / period).floor() * period) as f32
+}
+
+fn wrapped_delta(a: f32, b: f32, period: f64) -> f32 {
+    let mut d = (a - b).abs();
+    let p = period as f32;
+    if d > p * 0.5 {
+        d = (p - d).abs();
+    }
+    d
 }
 
 // ---- the noise the shader reads --------------------------------------------------------------------------------------

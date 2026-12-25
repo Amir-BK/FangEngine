@@ -91,6 +91,7 @@ pub struct Look {
     modules: [u64; LOOK_MODULES],
     pipes: [u64; LOOK_PIPES],
     casters: Vec<Caster>,
+    pending_crowd_bounds: Option<(Vec3, f32)>, // bounding sphere computed in people_draw for look_cast_crowd
     sea: f32,                    // 0, or 1 + the wind with a sea (Gpu::look_sea)
     swell: [f32; 4],             // the phases of its waves
     wake: [f32; 4 + WAKE_POINTS * 4], // as the block has it (Gpu::look_wake)
@@ -144,6 +145,7 @@ impl Look {
             modules: [0u64; LOOK_MODULES],
             pipes: [0u64; LOOK_PIPES],
             casters: Vec::new(),
+            pending_crowd_bounds: None,
             sea: 0.0,
             swell: [0.0; 4],
             join: [0.0; 2],
@@ -1003,7 +1005,31 @@ impl Gpu {
         if !self.look.on {
             return false;
         }
-        self.horde_draw_as(slot, inst, BOUND_PEOPLE)
+        if !inst.is_empty() {
+            let mut lo = Vec3::new(inst[0].row0[3], inst[0].row1[3], inst[0].row2[3]);
+            let mut hi = lo;
+            let mut max_s2: f32 = 0.0;
+            for h in inst.iter() {
+                let p = Vec3::new(h.row0[3], h.row1[3], h.row2[3]);
+                lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+                let s0 = h.row0[0] * h.row0[0] + h.row0[1] * h.row0[1] + h.row0[2] * h.row0[2];
+                let s1 = h.row1[0] * h.row1[0] + h.row1[1] * h.row1[1] + h.row1[2] * h.row1[2];
+                let s2 = h.row2[0] * h.row2[0] + h.row2[1] * h.row2[1] + h.row2[2] * h.row2[2];
+                max_s2 = max_s2.max(s0.max(s1.max(s2)));
+            }
+            let center = (lo + hi) * 0.5;
+            // Dressed figure meshes live in game units with ~0.01 model scale (up to ~250 game units / 2.5 renderer units).
+            let s = max_s2.sqrt();
+            let pad = if s < 0.1 { (250.0 * s).max(1.5) } else { 2.0 * s };
+            let radius = (hi - center).length() + pad;
+            self.look.pending_crowd_bounds = Some((center, radius));
+        } else {
+            self.look.pending_crowd_bounds = None;
+        }
+        let drawn = self.horde_draw_as(slot, inst, BOUND_PEOPLE);
+        self.look.pending_crowd_bounds = None;
+        drawn
     }
 
     // Draws one kind of plant: the mesh `shape` (upload_mesh) once for every instance of `batch` (upload_trees, whose records
@@ -1058,6 +1084,7 @@ impl Gpu {
     // shadows do not crawl when the camera moves.
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
+        self.look.pending_crowd_bounds = None;
         self.look.waters.clear();
         self.look.lids.clear();
         let side = Vec3::new(0.0, 1.0, 0.0).cross(sun);
@@ -1134,7 +1161,11 @@ impl Gpu {
 
     pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32, people: bool) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: people });
+            let (center, radius) = match if people { self.look.pending_crowd_bounds } else { None } {
+                Some(b) => b,
+                None => (Vec3::ZERO, -1.0),
+            };
+            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
         }
     }
 
@@ -1193,7 +1224,8 @@ impl Gpu {
                     if map != i {
                         continue;
                     }
-                    pc[27] = self.look.wind;
+                    // Outer shadow cascades (120u, 330u): leaf shiver is sub-pixel, skip the weather wind trig branch.
+                    pc[27] = if i >= 2 { 0.0 } else { self.look.wind };
                     for k in 0..4 {
                         pc[28 + k] = wind[k];
                     }
