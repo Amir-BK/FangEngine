@@ -10,7 +10,7 @@ use crate::{open_all, put_back, way, Check, Stage3, Task, PLAYERS};
 pub type Lot = (u64, u64);
 
 // Every item that they have together.
-fn have(s: &Stage3, who: &[usize]) -> Vec<u32> {
+pub fn have(s: &Stage3, who: &[usize]) -> Vec<u32> {
     let mut n = vec![0u32; 256];
     for &k in who {
         for p in s.clients[k].led.bag.slots.iter().flatten() {
@@ -20,7 +20,7 @@ fn have(s: &Stage3, who: &[usize]) -> Vec<u32> {
     n
 }
 
-fn want(s: &mut Stage3, k: usize, lot: Lot, id: u64, want: u8) {
+pub fn want(s: &mut Stage3, k: usize, lot: Lot, id: u64, want: u8) {
     s.clients[k].led.wishes.push(Wish::Take { lot_x: lot.0, lot_y: lot.1, id: id, want: want });
 }
 
@@ -142,7 +142,7 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
 }
 
 // Both walk to a cupboard that has something behind a front, one that they have not been to: the thing, its front, and what it is.
-fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usize), been: &mut Vec<u64>) -> Option<(u64, u64, Stack)> {
+pub fn go(s: &mut Stage3, stocks: &mut Stocks, lot: Lot, seed: u32, who: (usize, usize), been: &mut Vec<u64>) -> Option<(u64, u64, Stack)> {
     let (a, b) = who;
     let p = s.clients[a].place();
     let mut near = Vec::new();

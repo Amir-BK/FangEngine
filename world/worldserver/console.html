@@ -400,6 +400,8 @@ function showStatus(lines) {
     ['Memory', mb ? `${mb.toFixed(0)} MB of 256` : 'unknown', mb > 256],
     // (what the world remembers, and when it was last written down)
     ['Doors touched', v.doors],
+    ['Houses touched', v.houses],
+    ['Things on the ground', v.ground],
     ['Last saved', v.saved === undefined ? undefined : /^\d+$/.test(v.saved) ? `${duration(+v.saved)} ago` : v.saved === 'not kept' ? 'never: this server keeps nothing' : v.saved, v.saved === 'not kept'],
     ['Chunks of the world', v.chunks],
     ['Connections', v.lines],

@@ -271,7 +271,7 @@ fn main() {
                                     let mut o = 0.0;
                                     leafy[3] += !is_same(f, t, tx, ty, cx, cy, &mut o) as u32;
                                 }
-                                let own = looks(t.species, (t.height / 3.0 + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
+                                let own = looks(t.species, ((t.height as f64) / worldlib::farforest::TALL_STEP + 0.5) as u8, [t.leaf.r, t.leaf.g, t.leaf.b]);
                                 let n = seen.partition_point(|s| (s.0, s.1) < (gx, gy));
                                 if n < seen.len() && (seen[n].0, seen[n].1) == (gx, gy) && seen[n].2 != own {
                                     unlike += 1;
@@ -368,7 +368,7 @@ fn main() {
             println!("{} [{}]", line, counts(&far_why).trim());
             if world.pal.forest {
                 println!("    leafy beyond the chunks: of {} trees {} differ and {} are missing (within 1.5 km), {} differ (to 2.5 km); ground at most {:.1} units off", leafy[0], leafy[1], leafy[2], leafy[3], off);
-                println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen: in a wood {:?}, in the open {:?}", unlike, &kinds[..6], &open[..6]);
+                println!("    unlike their stand-in {}; pine, oak, spruce, birch, alder, aspen, timber: in a wood {:?}, in the open {:?}", unlike, &kinds[..7], &open[..7]);
             }
         }
     }

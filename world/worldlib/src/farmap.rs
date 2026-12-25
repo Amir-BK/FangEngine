@@ -1236,7 +1236,11 @@ impl FarBaker {
                 }
             }
             let w = field_weights(&seed, x, y);
-            let c0 = base_colour(&self.means, &w);
+            let mut c0 = base_colour(&self.means, &w);
+            if pal.forest {
+                let wood = (self.back.color[(jj * N + i) * 4 + 3] as f64) / 255.0;
+                c0 = crate::grove::floor(&self.look, x, y, c0, wood * (1.0 - ((h - 4500.0) / 2000.0).max(0.0).min(1.0)), false);
+            }
             let mut c = relief_colour(c0, h, slope, &self.look, height_scale(&seed));
             if mount >= 0.0 {
                 c = mountain_banded(c, h, mount, vnoise2(x / 800.0, y / 800.0, 41), 0.5, 0.5, &self.look, &far_snow_of(&seed));
