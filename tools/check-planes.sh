@@ -11,7 +11,8 @@ list=
 if [ "$1" = "list" ]; then list=list; shift; fi
 parts=("$@")
 [ $# = 0 ] && parts=(furniture lift outsides lattice organic island-gate highway-junction country-junction gravel-junction track-junction
-  town-21 outsides+worked organic+worked island-gate+worked town-15+worked town-42+worked)
+  town-21 outsides+worked organic+worked island-gate+worked town-15+worked town-42+worked
+  town-10+worked town-12+worked town-69+worked)  # (gravel spilt from two roads, a street's bend at a gate, gravel roads that part at a sharp angle)
 # the parts do not depend on each other: all at once
 out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 pids=()
