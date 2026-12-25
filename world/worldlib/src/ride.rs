@@ -45,6 +45,7 @@ pub const BRAKE: u16 = 16; // a car's handbrake, an aeroplane's wheel brakes
 pub const FLAPS: u16 = 32; // these two act when they go down
 pub const ASSIST: u16 = 64;
 pub const OPEN: u16 = 128; // a dive: the parachute
+pub const BELL: u16 = 16; // a bicycle's, where it has no handbrake: no step reads it, the server rings when it goes down
 
 pub const SUBSTEPS: u32 = 4; // of the flight model in a step
 

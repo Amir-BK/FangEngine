@@ -415,7 +415,7 @@ Not built yet: an eye in a vehicle still asks for rooms like one on foot (nothin
 
 Two pieces that are built side by side on one frame that they share. The server's last part (noise, saves, resets) goes on beside both; it alone changes `.rt` files.
 
-**What is heard once:** `Tell::Heard { what, loud, x, y, z }`, message 21 of protocol 9 (which is on no server yet). `what`: 1 the bell, 2 somebody comes off a bicycle, 3 a car hits something; `loud`: how fast it was, in m/s. Told to everybody within 100 m but the one who did it: his own game has rung already. A bell counts when its bit (16) goes down,
+**What is heard once:** `Tell::Heard { what, loud, x, y, z }`, message 21 of protocol 9 (which is on no server yet). `what`: 1 the bell, 2 somebody comes off a bicycle, 3 a car hits something; `loud`: how fast it was, in m/s. Told to everybody within 100 m but the one who did it: his own game has rung already. A bell counts when its bit (`ride::BELL`) goes down,
 and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; whoever plays the sounds takes them out. The message is there; the server sends none before its last part.
 
 **The frame** (built, by the lead; the three pieces stand on it):

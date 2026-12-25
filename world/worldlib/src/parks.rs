@@ -90,7 +90,8 @@ pub fn add(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, keep: &
         fr.cuboid(b, -w, w, -d, d, z - 7.0, z + 2.0, pal.hex(paving));
         for side in [-1.0, 1.0] {
             let u = side * (w - 6.0);
-            fr.cuboid(b, u - 6.0, u + 6.0, -d, d, z + 1.0, z + 5.0, pal.hex(0x817a70));
+            // (a little over the paving's edge, not in line with it)
+            fr.cuboid(b, u - 6.6, u + 6.6, -d - 0.6, d + 0.6, z + 1.0, z + 5.0, pal.hex(0x817a70));
             bench(b, pal, &fr, side * 108.0, -d + 20.0, z);
         }
         if square {

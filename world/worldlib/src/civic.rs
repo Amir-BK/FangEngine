@@ -411,7 +411,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     }
     for side in [-1.0, 1.0] {
         let x = a + (w - 6.0) * side;
-        fr.cuboid(b, x-8.0, x+8.0, f-4.0, f+7.0, z+12.0, roof, accent);
+        fr.cuboid(b, x-8.6, x+8.6, f-4.0, f+7.0, z+12.0, roof, accent); // (0.6 past the bands on the ends)
     }
     if s.civic == WATCH {
         fr.cuboid(b, a-w-23.0, a+w+23.0, f-s.d-23.0, f+23.0, roof-3.0, roof+9.0, accent);
@@ -437,7 +437,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
     let p = |h| fr.at(x, v, roof + h);
     if s.civic == FIRE {
         // Hose drying tower, clerestory and the pair of ribbed folding doors.
-        fr.cuboid(b, x-68.0, x+68.0, v-68.0, v+68.0, roof, roof+219.0, chalk);
+        fr.cuboid(b, x-68.0, x+68.0, v-68.0, v+68.0, roof+3.0, roof+219.0, chalk); // (it stands in the roof's slab)
         fr.cuboid(b, x-70.0, x+70.0, v-70.0, v+70.0, roof+162.0, roof+201.0, dark);
         fr.cuboid(b, x-79.0, x+79.0, v-79.0, v+79.0, roof+216.0, roof+230.0, accent);
         for k in 0..4 {
@@ -451,7 +451,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
                 let q = u-76.0+i as f64*38.0;
                 fr.cuboid(b, q, q+36.0, f+5.0, f+9.0, z+7.0, z+114.0, accent);
                 fr.cuboid(b, q+3.0, q+33.0, f+8.0, f+11.0, z+65.0, z+89.0, dark);
-                fr.cuboid(b, q, q+36.0, f+8.0, f+10.0, z+42.0, z+49.0, chalk);
+                fr.cuboid(b, q+0.5, q+35.5, f+8.0, f+10.0, z+42.0, z+49.0, chalk);
             }
         }
     } else if s.civic == POWER {
@@ -499,7 +499,7 @@ pub fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near: bool)
                     let q = u + j as f64 * s.w / 72.0;
                     fr.cuboid(b, q-1.0, q+1.0, f+6.0, f+8.0, z+40.0, z+86.0, dark);
                 }
-                fr.cuboid(b, u-0.045*s.w, u+0.045*s.w, f+5.0, f+7.0, z+60.0, z+63.0, dark);
+                fr.cuboid(b, u-0.045*s.w, u+0.045*s.w, f+5.0, f+7.4, z+60.0, z+63.0, dark); // (past the end column's face at 7)
             }
         }
     }

@@ -51,12 +51,12 @@ things up in its docs instead of guessing.
 | Which commit broke it, what of a session matters, before and after | `bash tools/report.sh search R3`, `shorten R3`, `clip R3` (`--help`); checks: `bash tools/wsl.sh tools/check-search.sh`, `bash tools/check-clip.sh` | 1 to 5 min; 30 s, 15 s |
 | The multiplayer server, proved and played against (`world/worldserver/README.md`) | `bash tools/check-server.sh`; only the proofs of one crate: `bash tools/wsl.sh tools/build-server.sh dev wire` | 1 min (cold 3 min); 10 s |
 | What the server keeps: killed while it saves, torn saves | `bash tools/wsl.sh tools/check-saves.sh`, after the server's build | 60 to 90 s |
-| Playing together: scripted players with a bad line, and what comes back when they are away; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 150 s, 40 s, 10 s |
+| Playing together: scripted players on foot, in cars and on bicycles with a bad line, and what comes back when they are away; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 4 min, 40 s, 10 s |
 | The server's zombies: the same for all, whom they go for and catch, a punch, the dead and their return, 16 players on one processor (that lane, `--only full`, measures milliseconds, so it is not in the matrix) | `bash tools/wsl.sh tools/check-horde.sh`, after the server's build | 3 min |
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 4 min, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
 | A server on this machine for the owner's own game, which finds it by itself | `tools\server.cmd` (a window, until Ctrl-C), after the server's build | |
-| Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
+| Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the towns from outside, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
 | Places to land away from the airfields, and wood left between them | `bash tools/wsl.sh tools/check-open.sh` | 80 s |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |

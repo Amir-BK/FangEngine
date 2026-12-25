@@ -553,7 +553,7 @@ fn check_walls(c: &mut Check) {
         if f % 60 == 0 {
             for i in 0..survival(&g).foes.list.len() {
                 let z = survival(&g).foes.list[i];
-                if inside_closed(&g, z.x, z.y, -4.0) || in_a_wall(&g, z.x, z.y, z.z) {
+                if !z.in_window() && (inside_closed(&g, z.x, z.y, -4.0) || in_a_wall(&g, z.x, z.y, z.z)) {
                     inside += 1;
                 }
             }

@@ -255,17 +255,17 @@ fn house_of(g: &Game, lot: (f64, f64)) -> Option<(usize, usize)> {
 
 // A stretch of a home's outer wall on the ground floor without a door or window, with level ground before it and free floor behind it:
 // the lot, a point in the middle of a piece, and the way in, in the world.
-struct Spot {
-    lot: (f64, f64),
-    x: f64,
-    y: f64,
-    fx: f64,
-    fy: f64,
-    floor: f64,
-    stuff: u8,
+pub struct Spot {
+    pub lot: (f64, f64),
+    pub x: f64,
+    pub y: f64,
+    pub fx: f64,
+    pub fy: f64,
+    pub floor: f64,
+    pub stuff: u8,
 }
 
-fn spots(g: &Game) -> Vec<Spot> {
+pub fn spots(g: &Game) -> Vec<Spot> {
     let mut out: Vec<Spot> = Vec::new();
     let mut scratch = Vec::new();
     for (i, k) in homes(g) {
@@ -304,7 +304,7 @@ fn spots(g: &Game) -> Vec<Spot> {
 }
 
 // Breaks the piece that a line at height z over the floor meets, without a blow.
-fn knock_out(g: &mut Game, s: &Spot, side: f64, z: f64) -> Option<WallHit> {
+pub fn knock_out(g: &mut Game, s: &Spot, side: f64, z: f64) -> Option<WallHit> {
     let (x, y) = (s.x - s.fy * side, s.y + s.fx * side);
     let m = g.world.wall_met([x - s.fx * 40.0, y - s.fy * 40.0, s.floor + z], [x + s.fx * 20.0, y + s.fy * 20.0, s.floor + z], true)?;
     g.world.hurt_wall(&m, 1.0);

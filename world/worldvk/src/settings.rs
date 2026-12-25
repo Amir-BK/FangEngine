@@ -164,6 +164,7 @@ pub struct Settings {
     pub debug_hud: bool,
     pub time_preset: usize,
     pub ballistics: Option<bool>, // on or off; None: as the way to play has it (survival's mode.rs)
+    pub blueprints: bool, // houses are made fast with blueprints (mode.rs, blueprint_build), in every way to play
     pub from_launcher: bool,
     pub outfit: Outfit,
     file: Vec<String>,  // the lines the settings file holds (the launcher's default where it has none)
@@ -210,6 +211,11 @@ pub fn ballistics_told() -> Option<bool> {
         return Some(false);
     }
     None
+}
+
+// Whether blueprints build, where the setting has no say: FANG_BLUEPRINT_BUILD=0|1.
+pub fn blueprints_told() -> Option<bool> {
+    std::env::var("FANG_BLUEPRINT_BUILD").ok().and_then(|v| parse_bool(&v))
 }
 
 pub fn parse_bool(v: &str) -> Option<bool> {
@@ -291,6 +297,7 @@ impl Settings {
             debug_hud: false,
             time_preset: 0,
             ballistics: None,
+            blueprints: true,
             from_launcher: true,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -351,6 +358,7 @@ impl Settings {
             debug_hud: false,
             time_preset: 0,
             ballistics: None,
+            blueprints: true,
             from_launcher: false,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -377,6 +385,7 @@ impl Settings {
                 s.grade = loaded.grade;
                 s.debug_hud = loaded.debug_hud;
                 s.ballistics = loaded.ballistics;
+                s.blueprints = loaded.blueprints;
                 s.outfit = loaded.outfit;
             }
         }
@@ -559,6 +568,10 @@ impl Settings {
                 } else if let Some(b) = parse_bool(val) {
                     self.ballistics = Some(b);
                 }
+            } else if key == "blueprints" {
+                if let Some(b) = parse_bool(val) {
+                    self.blueprints = b;
+                }
             } else if key == "outfit_top" {
                 if let Ok(n) = val.parse::<u8>() {
                     self.outfit.top = n % worldlib::people::TOP_CHOICES; // the launcher has no "None"
@@ -627,6 +640,7 @@ impl Settings {
                 Some(false) => "off",
                 None => "mode",
             }),
+            format!("blueprints={}", if self.blueprints { 1 } else { 0 }),
             format!("outfit_top={}", self.outfit.top),
             format!("outfit_color={}", self.outfit.top_color),
             format!("outfit_pants={}", self.outfit.pants),
@@ -770,6 +784,10 @@ impl Settings {
     // What this session has: ballistics_told, else the setting; None: as the mode has it.
     pub fn ballistics_now(&self) -> Option<bool> {
         ballistics_told().or(self.ballistics)
+    }
+
+    pub fn blueprints_now(&self) -> bool {
+        blueprints_told().unwrap_or(self.blueprints)
     }
 
     pub fn time_preset_value(&self) -> &'static str {

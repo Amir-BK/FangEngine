@@ -1489,7 +1489,17 @@ fn main() {
         }
     }
     if said("roads") {
+        // `part K`: one of these seeds alone, or after the last the mountain (tools/check-air.sh runs them side by side)
+        let mut only = KEY_SEEDS + 1;
+        for i in 1..args.len() {
+            if args[i] == "part" && i + 1 < args.len() {
+                only = args[i + 1].parse().unwrap_or(only);
+            }
+        }
         for k in 0..KEY_SEEDS {
+            if only <= KEY_SEEDS && only != k {
+                continue;
+            }
             let g = aboard_on_apron(k);
             r.check(&format!("rf{}", k), home(fl(&g)).fenced, "its airfield has a compound", "");
             check_apron(&mut r, k);
@@ -1498,7 +1508,9 @@ fn main() {
             check_back(&mut r, k);
             check_circuit(&mut r, k);
         }
-        check_mountain(&mut r);
+        if only >= KEY_SEEDS {
+            check_mountain(&mut r);
+        }
         if r.fails == 0 {
             println!("ALL PASS");
         } else {

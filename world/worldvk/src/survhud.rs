@@ -462,6 +462,9 @@ impl SurvHud {
                         }
                     }
                 }
+                if let Some(kind) = crate::fortifydraw::clicked(s, &inv_l, self.win.px, self.win.py) {
+                    asks.push(worldlib::survive::Action::FortPlan(kind));
+                }
             }
         }
         for a in asks {
