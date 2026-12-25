@@ -90,7 +90,9 @@ enum Script {
     CarAt,   // flat out at (tx, ty)
     CarAlong, // along the way to (tx, ty), off to one side and back now and then
     BoatDice,
-    BoatSurf, // out, round, back onto the sand, pushing on, astern
+    BoatSurf, // out, round, back towards the shore, astern
+    Beached,  // starts bow on the sand, pushes on, backs off
+    AirDice,  // anything on every control
     Take,     // the An-2 from the runway's end: up, turns, assist off and on, flaps
     Final,    // and down onto the runway to a stop
     Stall,
@@ -133,11 +135,15 @@ struct Met {
     vrs: f32,
     crash: Crash,
     down: bool, // at the end: on the ground, at rest
+    stuck: u32,    // steps aground and pushed at for so long that the boat is shoved off
+    before: u32,   // steps in the air before the first crash
+    crashed: f32,  // the height (metres) at which it crashed,
+    ended: f32,    // and at the end
 }
 
 impl Met {
     fn new() -> Met {
-        Met { steps: 0, apart: 0, bent: 0, unsound: 0, chunks: 0, fast: 0, rebases: 0, top: 0.0, bumps: 0, edges: 0, afloat: 0, aground: 0, far: 0.0, airborne: 0, stall: 0.0, vrs: 0.0, crash: Crash::None, down: false }
+        Met { steps: 0, apart: 0, bent: 0, unsound: 0, chunks: 0, fast: 0, rebases: 0, top: 0.0, bumps: 0, edges: 0, afloat: 0, aground: 0, far: 0.0, airborne: 0, stall: 0.0, vrs: 0.0, crash: Crash::None, down: false, stuck: 0, before: 0, crashed: 0.0, ended: 0.0 }
     }
 }
 
@@ -361,6 +367,23 @@ fn drive_by(plan: &Plan, s: &Live, t: u32, dice: &mut Dice, held: &mut Press, le
             let x = if rd.on_ground { 0.0 } else { clamp(1.5 * wrap(to - hd), -0.4, 0.4) };
             press(128, 128, bits, x, y)
         }
+        (Script::Beached, _) => press(if sec < 8.0 { 255 } else { 0 }, if sec < 14.0 { 128 } else { 255 }, 0, 0.0, 0.0),
+        (Script::AirDice, _) => {
+            if *left == 0 {
+                *left = 3 + dice.below(40);
+                held.ahead = [0, 128, 128, 255][dice.below(4) as usize];
+                held.aside = [0, 128, 128, 255][dice.below(4) as usize];
+                held.held = dice.below(128) as u16; // every bit
+                if dice.below(4) == 0 {
+                    held.held |= ride::notches((dice.below(9) as i8) - 4);
+                }
+                let stick = [-1.0f32, -0.4, 0.0, 0.0, 0.2, 0.5, 1.0];
+                held.yaw = ride::turn_of_stick(stick[dice.below(7) as usize]);
+                held.pitch = ride::turn_of_stick(stick[dice.below(7) as usize]);
+            }
+            *left -= 1;
+            *held
+        }
         (Script::Stall, _) => {
             let mut bits = 0;
             if t == 1 {
@@ -408,11 +431,22 @@ fn drive_by(plan: &Plan, s: &Live, t: u32, dice: &mut Dice, held: &mut Press, le
             if t == 15 * STEPS {
                 bits |= ride::notches(1);
             }
-            if t == 40 * STEPS {
-                bits |= ride::ASSIST; // auto hover, and then gently down
+            if t == 32 * STEPS {
+                bits |= ride::ASSIST; // auto hover, then back over its spot and gently down
             }
-            if sec > 44.0 {
-                bits |= ride::LESS;
+            if sec > 33.0 {
+                // in auto hover the stick asks for a speed: towards the spot (tx, ty), in the helicopter's own frame
+                let p = a.place();
+                let (_bank, _pitch, hd) = a.plane.bank_pitch_heading();
+                let (east, south) = (((plan.tx - p[0]) / GU) as f32, ((plan.ty - p[1]) / GU) as f32);
+                let (fx, fy) = way_of(hd);
+                let ahead = east * fx + south * fy;
+                let right = -east * fy + south * fx;
+                x = clamp(right * 0.03, -1.0, 1.0);
+                y = clamp(-ahead * 0.03, -1.0, 1.0);
+                if ahead * ahead + right * right < 144.0 {
+                    bits |= ride::LESS;
+                }
             }
             press(128, 128, bits, x, y)
         }
@@ -535,7 +569,9 @@ impl Rides {
                     road = on;
                 }
                 (_, Live::Boat(s)) => {
-                    if boats::grounding(ring, s.kind, x, y, s.state.angle) > 0.0 || s.state.stuck > 0.0 {
+                    let ground = boats::grounding(ring, s.kind, x, y, s.state.angle);
+                    met.stuck += (ground > 0.0 && s.state.stuck > 0.8) as u32;
+                    if ground > 0.0 || s.state.stuck > 0.0 {
                         met.aground += 1;
                     } else {
                         met.afloat += 1;
@@ -548,6 +584,12 @@ impl Rides {
                     met.stall = met.stall.max(s1.plane.stall_frac);
                     if let Some(h) = s1.plane.heli {
                         met.vrs = met.vrs.max(h.vrs);
+                    }
+                    met.ended = s1.plane.pos.y;
+                    if met.crash == Crash::None && s1.plane.crashed() {
+                        met.crashed = s1.plane.pos.y;
+                    } else if !s1.plane.crashed() {
+                        met.before += (!rd.on_ground) as u32;
                     }
                     met.crash = s1.plane.crash;
                     met.down = rd.on_ground && rd.ground_speed_kmh < 8.0 && !s1.plane.crashed();
@@ -724,7 +766,8 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
             }
         }
         let angle = (dice.below(6283) as f64) * 0.001;
-        plans.push(plan("dice", CAR, Script::CarDice, Live::Car(Car::at(ring, at.0, at.1, angle, k as u8)), 30));
+        let name = ["dice-sedan", "dice-style-1", "dice-style-2", "dice-style-3", "dice-style-4", "dice-style-5", "dice-style-6", "dice-style-7"][k % 8];
+        plans.push(plan(name, CAR, Script::CarDice, Live::Car(Car::at(ring, at.0, at.1, angle, k as u8)), 30));
     }
 
     // ---- boats: from the beach at the landing
@@ -754,7 +797,22 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
         p.ty = out.1;
         p.heading = heading as f32;
         plans.push(p);
-        plans.push(plan("boat-dice", BOAT, Script::BoatDice, Live::Boat(Boat::at(at.0, at.1, heading, kind)), 30));
+        let dice_name = if kind == MOTOR { "dice-motor" } else if kind == ROW { "dice-row" } else { "dice-ferry" };
+        plans.push(plan(dice_name, BOAT, Script::BoatDice, Live::Boat(Boat::at(at.0, at.1, heading, kind)), 30));
+    }
+
+    for kind in [MOTOR, ROW] {
+        let ashore = heading + 3.141592653589793;
+        let mut at = shore;
+        for _k in 0..100 {
+            find(many, ring, at);
+            if boats::grounding(ring, kind, at.0, at.1, ashore) > 0.0 {
+                break;
+            }
+            at = (at.0 + up.0 * 5.0, at.1 + up.1 * 5.0);
+        }
+        let name = if kind == MOTOR { "beached" } else { "beached-row" };
+        plans.push(plan(name, BOAT, Script::Beached, Live::Boat(Boat::at(at.0, at.1, ashore, kind)), 20));
     }
 
     // ---- the aircraft
@@ -789,7 +847,10 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
 
         let spot = flight::spot(&af, true);
         find(many, ring, spot);
-        plans.push(plan("heli", HELI, Script::Tour, Live::Air(Aircraft::parked(ring, &af, true)), 66));
+        let mut tour = plan("heli", HELI, Script::Tour, Live::Air(Aircraft::parked(ring, &af, true)), 90);
+        tour.tx = spot.0;
+        tour.ty = spot.1;
+        plans.push(tour);
         let ground = ring.footing(spot.0, spot.1);
         let (o, m) = from_origin(spot.0, spot.1);
         let mut h = Plane::helicopter(m.0, m.1, ht, (ground / GU) as f32);
@@ -808,21 +869,47 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     } else {
         check.line(false, "rides: an airfield");
     }
-    match run_at(many, &|o: &Obstacle| o.kind == KIND_BOX && !o.rooftop && !o.prop && o.hu > 80.0 && o.top - o.z0 > 150.0) {
-        Some((_, _, angle, o)) => {
-            let (dx, dy) = (worldgen::organic_rng::js_cos(angle), worldgen::organic_rng::js_sin(angle));
-            let ht = atan2(dx as f32, -(dy as f32));
-            let from = (o.x - dx * 700.0, o.y - dy * 700.0);
-            plans.push(plan("into-a-house", WINGS, Script::Into, Live::Air(flying(from, o.top, -1.0, ht, 40.0)), 8));
+    if let Some(af) = home {
+        // across the runway and the apron, at the hangar
+        let h = af.hangar();
+        let target = af.world(h[0], h[1]);
+        let from = af.world(h[0], -h[1]);
+        let (dx, dy) = (target.0 - from.0, target.1 - from.1);
+        let ht = atan2(dx as f32, -(dy as f32));
+        find(many, ring, from);
+        plans.push(plan("into-the-hangar", WINGS, Script::Into, Live::Air(flying(from, af.alt, 6.0, ht, 36.0)), 8));
+        // and anything at all, high up
+        let (o, m) = from_origin(from.0, from.1);
+        plans.push(plan("dice-An-2", WINGS, Script::AirDice, Live::Air(flying(from, af.alt, 300.0, ht, 40.0)), 30));
+        let mut h = Plane::helicopter(m.0, m.1, ht, (af.alt / GU) as f32);
+        h.pos.y += 200.0;
+        h.rpm = 327.0;
+        h.wheel_load = [0.0, 0.0, 0.0];
+        if let Some(mut s) = h.heli {
+            s.skid_contact = false;
+            s.collective = 0.5;
+            s.collective_cmd = 0.5;
+            h.heli = Some(s);
         }
-        None => check.line(false, "rides: a house to fly into"),
+        plans.push(plan("dice-helicopter", HELI, Script::AirDice, Live::Air(Aircraft::boarded(true, h, o)), 30));
+        // what a vehicle nobody has touched is: made from the seed
+        for rotor in [false, true] {
+            find(many, ring, flight::spot(&af, rotor));
+            let mut bytes: Vec<u8> = Vec::new();
+            Aircraft::parked(ring, &af, rotor).ride().put(&mut bytes);
+            let mut m = Mix::new();
+            for k in 0..bytes.len() {
+                m.word(bytes[k] as u64);
+            }
+            println!("      parked {} {:016x}", NAMES[rotor as usize], m.get());
+        }
     }
 
     for p in plans.iter() {
         let met = r.ride(many, ring, p, &mut dice);
         println!(
-            "      ride {}: {} steps, {:.0} m out, {} chunk borders, top {:.0} units/s, bumps {}, road edges {}, afloat {}, aground or held {}, airborne {}, origin moved {}, crash {}",
-            p.name, met.steps, met.far * 0.03, met.chunks, met.top, met.bumps, met.edges, met.afloat, met.aground, met.airborne, met.rebases, met.crash.name()
+            "      ride {}: {} steps, {:.0} m out, {} chunk borders, top {:.0} units/s, bumps {}, road edges {}, afloat {}, aground or held {}, shoved {}, airborne {}, origin moved {}, in the air before a crash {}, fallen {:.1} m, crash {}",
+            p.name, met.steps, met.far * 0.03, met.chunks, met.top, met.bumps, met.edges, met.afloat, met.aground, met.stuck, met.airborne, met.rebases, met.before, met.crashed - met.ended, met.crash.name()
         );
         mets.push((p.name, p.kind, met));
     }
@@ -852,12 +939,14 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     check.line(of("fence").bumps >= 1, "and into a fence");
     check.line(of("car-box").bumps >= 1, "and into another car's box");
     check.line(of("fast").fast >= 10, "and over chunk borders at speed");
-    check.line(of("surf").aground > 30 && of("surf").afloat > 300 && of("surf").far > 1500.0, "the motor boat went out through the shallows and ran aground again");
+    check.line(of("surf").aground > 30 && of("surf").afloat > 300 && of("surf").far > 1500.0, "the motor boat went out through the shallows and was stopped at the shore again");
+    check.line(of("beached").stuck > 30 && of("beached").far > 200.0 && of("beached-row").stuck > 30, "boats on the sand were pushed at until they were shoved, and astern");
     check.line(of("take-off").airborne > 30 * STEPS && of("take-off").rebases >= 2 && of("take-off").crash == Crash::None, "the An-2 took off, turned and flew, over shifts of its origin");
     check.line(of("landing").down, "and landed and stopped");
     check.line(of("stall").stall > 0.6, "and stalled");
     check.line(of("hard-landing").crash != Crash::None, "and was put down too hard");
-    check.line(of("into-a-house").crash == Crash::Obstacle, "and flew into a house, and the wreck fell");
+    let hit = of("into-the-hangar");
+    check.line(hit.crash == Crash::Obstacle && hit.before >= 15 && hit.crashed - hit.ended > 0.5, "and flew into the hangar, and the wreck fell");
     check.line(of("heli").airborne > 30 * STEPS && of("heli").down && of("heli").rebases >= 1, "the helicopter took off, flew about and landed");
     check.line(of("heli-sink").vrs > 0.2 && of("heli-sink").crash != Crash::None, "and came down in its own sink, and crashed");
     println!("      a car's state {} bytes, a boat's {}, an An-2's or a helicopter's {}", r.bytes[CAR], r.bytes[BOAT], r.bytes[WINGS]);
