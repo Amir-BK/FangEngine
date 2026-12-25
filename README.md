@@ -604,7 +604,9 @@ container or garment, **I** closes. With a gamepad: the table under [Gamepad](#g
 **Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
 part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, the homemade one (made at a
 bench from 2 scrap and 1 tape), a red dot, a rifle scope, a foregrip, a bipod and an extended magazine; which gun takes which is in
-[docs/design/arms.md](docs/design/arms.md). A part belongs to the kind of gun: every pistol you carry has what one has.
+[docs/design/arms.md](docs/design/arms.md). A part belongs to the kind of gun: every pistol you carry has what one has. What is fitted is seen,
+on the gun in your hands and down the sights (a red dot shows its dot, a scope on an AK or a Mosin works as the hunting rifle's). Testers: `fit red_dot`
+in the console puts a new part on the gun in the hands, `fit none` takes them all off into the bag.
 
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.

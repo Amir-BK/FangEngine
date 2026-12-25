@@ -86,6 +86,47 @@ impl Survival {
         }
     }
 
+    // The console's `fit PART` and `fit none`, for testers: a part made from nothing goes onto the gun in the hands, by the same rules as
+    // one from the bag (what was in its place comes into the bag, as everything does that `none` takes off).
+    pub(crate) fn fit_command(&mut self, arg: &str) -> String {
+        let usage = "fit PART|none, with a gun in the hands (suppressor, red_dot, scope, foregrip, bipod ...)";
+        let w = match self.gun_in_hands() {
+            Some(w) => w,
+            None => return usage.to_string(),
+        };
+        if arg == "none" {
+            for slot in 0..fit::SLOTS {
+                self.fit_off(Cell { place: FITTED, x: slot as u8, y: 0 }, Dest::Room);
+            }
+            return if self.fitted.on(w) == [None; fit::SLOTS] { "nothing is fitted" } else { "no room in the bag for all of it" }.to_string();
+        }
+        let what = match item::find(arg) {
+            Some(what) if fit::slot_of(what).is_some() => what,
+            _ => return usage.to_string(),
+        };
+        let slot = fit::slot_of(what).unwrap_or(0);
+        if !fit::fits(w, what) {
+            return fit::no_fit_words(w).to_string();
+        }
+        if self.fitted.on(w)[slot] != Some(what) {
+            let had = self.bag.count(what);
+            if self.bag.add(what, 1) == 0 {
+                return "no room in the bag".to_string();
+            }
+            if let Some(cell) = self.bag.find(what) {
+                self.fit_on(cell);
+            }
+            // (it did not go on: what was made goes again)
+            if self.fitted.on(w)[slot] != Some(what) && self.bag.count(what) > had {
+                if let Some(cell) = self.bag.find(what) {
+                    let _ = self.bag.take(cell, 1);
+                }
+                return "no room in the bag for what would come off".to_string();
+            }
+        }
+        format!("fitted {}", item::def(what).name)
+    }
+
     // A reload of the gun that was changed starts over.
     fn changed(&mut self, w: u8) {
         if self.fight.reloading == w {

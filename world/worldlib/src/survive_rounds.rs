@@ -39,9 +39,15 @@ impl Survival {
         }
     }
 
-    // The distance in metres that the sights of gun `w` are set to.
+    // The distances in metres that the sights on gun `w` can be set to: its own, and through a fitted scope the hunting rifle's. (One on a
+    // crossbow is marked for bolts.)
+    pub fn distances(&self, w: u8) -> &'static [f64] {
+        ballistics::zeros(if self.tuned(w).scope && w != weapon::CROSSBOW { weapon::RIFLE } else { w })
+    }
+
+    // The one they are set to.
     pub fn zero_of(&self, w: u8) -> f64 {
-        let all = ballistics::zeros(w);
+        let all = self.distances(w);
         all[(self.fight.zero[w as usize] as usize).min(all.len() - 1)]
     }
 

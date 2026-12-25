@@ -65,6 +65,10 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
 - The figure is not drawn in them. The gun is, placed so that its line of sight is the view's middle, with two hands and sleeves in the outfit's colours. `Fight::held` is that gun, so the
   muzzle, the flash and the tracer follow. Rear and front sight are extra pieces drawn only in this view. Through the scope there is no gun: a black ring round a clear circle, and a reticle.
 - The cross-hair is not drawn in the sights.
+- **Fitted sights** ([arms.md](arms.md), "How fitted parts look"). A scope: the hunting rifle's view, wheel, distances and reticle, on any gun that takes one (on the crossbow the distances stay the bolt's: 10 to 50 m). A red dot:
+  50 degrees (both eyes open), the eye looks through the ring of its window, the iron sights are folded away, and the dot is the screen's: red, 3 pixels at 720 lines and larger in a larger
+  window, with a faint glow, in the middle of the frame, which is where the shot goes at the set distance. Fitting or taking off a sight lowers the view; a scope's
+  magnification does not outlive it.
 - One walks in them, not runs. The aim is as steady as over the shoulder; the bloom of a burst counts half as much again less.
 
 ## The join

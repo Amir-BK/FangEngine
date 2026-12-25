@@ -3,11 +3,12 @@
 
 use fang::batch::Batch;
 use fang::math::Vec3;
+use survival::fit;
 use survival::item;
 use survival::loot::{self, Rolled};
 use survival::{ballistics, breaking, weapon};
 use worldlib::strikes;
-use worldlib::survive_held::{build_weapon, gun_hold, muzzle_of};
+use worldlib::survive_held::{bipod_place, build_weapon, grip_place, gun_hold, muzzle_of, sight_place};
 use worldlib::survive_loot::{place_arms, roll_for, roll_with, shaped};
 use worldlib::survive_sights::gun_of;
 use worldlib::survive_sounds::{shot_name, swing_name};
@@ -91,6 +92,21 @@ fn missing(w: u8) -> Vec<&'static str> {
     out
 }
 
+// A gun that takes a part has a place for it.
+fn places(w: u8) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (takes, there, what) in [
+        (fit::has(w, fit::SIGHT), sight_place(w).is_some(), "place for a sight"),
+        (fit::fits(w, item::FOREGRIP), grip_place(w).is_some(), "place for a foregrip"),
+        (fit::fits(w, item::BIPOD), bipod_place(w).is_some(), "place for a bipod"),
+    ] {
+        if takes && !there {
+            out.push(what);
+        }
+    }
+    out
+}
+
 fn points(w: u8) -> Vec<u32> {
     let mut b = Batch::new();
     build_weapon(&mut b, w, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
@@ -106,7 +122,7 @@ fn points(w: u8) -> Vec<u32> {
 fn own_lines(c: &mut Check) {
     let mut bare: Vec<String> = Vec::new();
     for w in 0..weapon::COUNT as u8 {
-        for what in missing(w) {
+        for what in missing(w).into_iter().chain(places(w)) {
             bare.push(format!("{} {}", weapon::def(w).name, what));
         }
     }

@@ -99,7 +99,7 @@ impl Survival {
     // Arms: the sights of the gun in hand a distance farther (`way` 1) or nearer (-1); at the last one nothing happens.
     pub(crate) fn step_zero(&mut self, way: i32) {
         let w = self.weapon();
-        let n = ballistics::zeros(w).len() as i32;
+        let n = self.distances(w).len() as i32;
         if self.ballistics && weapon::def(w).gun {
             let k = (self.fight.zero[w as usize] as i32 + way).max(0).min(n - 1);
             self.fight.zero[w as usize] = k as u8;
@@ -109,7 +109,7 @@ impl Survival {
     // Z: the sights of the gun in hand to their next distance.
     pub(crate) fn next_zero(&mut self) {
         let w = self.weapon();
-        let n = ballistics::zeros(w).len() as u8;
+        let n = self.distances(w).len() as u8;
         if self.ballistics && weapon::def(w).gun && n > 1 {
             self.fight.zero[w as usize] = (self.fight.zero[w as usize] + 1) % n;
         }

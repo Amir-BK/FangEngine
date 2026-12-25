@@ -6,7 +6,6 @@ use fang::color::Color;
 use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Bag, BACK, HEAD, VEST};
-use survival::ballistics;
 use survival::building;
 use survival::item::{self, ItemId, Kind};
 use survival::needs::End;
@@ -175,6 +174,19 @@ fn scope(gpu: &mut Gpu, l: &Layout) {
         gpu.hud_panel(cx - k * step, cy - short / 2, thin, short, BLACK, 0.95);
         gpu.hud_panel(cx + k * step, cy - short / 2, thin, short, BLACK, 0.95);
     }
+}
+
+// A red dot's dot: the middle of the frame, where the shot goes at the set distance; 3 pixels at 720 lines, with a faint glow.
+fn red_dot(gpu: &mut Gpu, l: &Layout) {
+    let d = ((l.h as f32 / 240.0 + 0.5) as i32).max(2);
+    let (x, y) = (l.w / 2 - d / 2, l.h / 2 - d / 2);
+    let red = Color::rgb(255, 36, 24);
+    for (out, alpha) in [(d, 0.10), ((d + 1) / 2, 0.22)] {
+        // (two rectangles across each other: rounder than one)
+        gpu.hud_panel(x - out, y, d + 2 * out, d, red, alpha);
+        gpu.hud_panel(x, y - out, d, d + 2 * out, red, alpha);
+    }
+    gpu.hud_panel(x, y, d, d, red, 1.0);
 }
 
 impl SurvHud {
@@ -369,7 +381,7 @@ impl SurvHud {
                 if s.ballistics || s.arms {
                     tell("Shift", "hold breath");
                 }
-                if s.ballistics && ballistics::zeros(s.weapon()).len() > 1 {
+                if s.ballistics && s.distances(s.weapon()).len() > 1 {
                     tell(if s.arms { "PgUp PgDn" } else { "Z" }, "sight distance");
                 }
             }
@@ -472,6 +484,9 @@ impl SurvHud {
         // down the sights the gun's own are aimed with
         if s.sights.scoped() {
             scope(gpu, l);
+        }
+        if s.sights.dotted() {
+            red_dot(gpu, l);
         }
         if game.boom.sights >= survive_sights::SWAP {
             self.killed(gpu, l);

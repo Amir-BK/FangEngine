@@ -54,7 +54,7 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
         out.push("SKY    time 21:30".to_string());
     }
     if game.survival.is_some() {
-        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5, the items:".to_string());
+        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   fit PART   give ITEM 5, the items:".to_string());
         out.push(item::WORDS.join(" "));
     } else {
         out.push("FIGHT  onslaught".to_string());
@@ -252,6 +252,7 @@ impl Console {
                     if survival && HELP[i].starts_with("onslaught") {
                         self.say("give beans 5   heal   night (it falls)   zombies 6   fly (up from the ground, and back)");
                         self.say("band   brute   horde   crate   stalker: each comes now   tp wardrobe   tower on|off");
+                        self.say("fit red_dot (a part onto the gun in the hands)   fit none");
                     } else {
                         self.say(HELP[i]);
                     }
