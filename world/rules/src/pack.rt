@@ -36,10 +36,10 @@ pub fn at(list: &[Entry], place: u8, x: u8, y: u8) -> Option<usize>
     None
 }
 
-/// The grid of a place: of the garment that is worn or held there.
+/// The grid of a place: of the garment that is worn or held there. A garment that lies in a grid gives no room: there is no deeper nesting.
 pub fn grid_of(list: &[Entry], place: u8) -> (u8, u8)
 {
-    if place < INSIDE {
+    if place < INSIDE || place >= INSIDE + PLACES {
         return (0, 0);
     }
     match at(list, place - INSIDE, 0, 0) {
