@@ -97,7 +97,8 @@ fn supplies(slot: &PlanSlot, civic: u8) -> bool {
     println!("kind {} supplies: {} of 200 have some, {} things in all, {} to {} in one, {} hold a submachine gun", civic, some, all, least, most, armed);
     let may = civic == POLICE || civic == worldgen::outposts::BASE;
     let guns = if may { armed > 0 && armed < 120 } else { armed == 0 };
-    let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER || civic == FUEL || civic == BARN { least >= 2 && most <= 4 } else { true };
+    // (with the one garment more that a room may have: survival::loot::garment)
+    let fits = if civic == SHOP { least >= 3 && most <= 6 } else if civic == DINER || civic == FUEL || civic == BARN { least >= 2 && most <= 5 } else { true };
     some > 100 && fits && guns
 }
 
