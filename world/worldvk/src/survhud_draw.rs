@@ -170,7 +170,7 @@ impl SurvHud {
             return;
         }
         self.edges(gpu, game, s, &l);
-        if !map {
+        if !map && !s.ui_open() {
             self.line(gpu, s, &l);
         }
         bars(gpu, s, &l);
@@ -178,12 +178,17 @@ impl SurvHud {
         if map {
             return;
         }
-        clock(gpu, s, &l);
-        self.hotbar(gpu, s, &l);
         if s.ui_open() {
+            // the window takes the top of the screen: no clock and no lines under it, and a message goes over the hotbar
+            self.hotbar(gpu, s, &l);
             self.windows(gpu, s);
+            if self.message_left > 0.0 {
+                word(gpu, &l, l.w / 2, l.h - (PROMPT * l.u) as i32, self.message, WHITE, self.message_left.min(1.0));
+            }
             return;
         }
+        clock(gpu, s, &l);
+        self.hotbar(gpu, s, &l);
         self.cross(gpu, s, &l);
         let base = l.h - (PROMPT * l.u) as i32;
         if s.building.on {
