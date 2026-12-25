@@ -14,6 +14,7 @@ use wire_rs::tell::{self, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::fleet;
 use worldlib::led::{Cargo, Led, Wish};
 use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
@@ -131,6 +132,9 @@ impl Session {
                 self.company = Company::new();
                 self.throng = Throng::new();
                 world.reset_doors(); // (the server says which are not as they were made)
+                // (and it has cars and bicycles that are solid, and says which of them somebody has touched. Only after the stamp)
+                world.reset_fleet();
+                world.set_fleet(true);
                 self.stage = Stage::Welcome;
                 led.restart();
             }
@@ -173,8 +177,14 @@ impl Session {
                 self.caught += 1;
                 self.notices.push(moved(why).to_string());
             }
-            // (no vehicles yet)
-            Tell::Seated { .. } | Tell::Ride { .. } | Tell::Rolls { .. } | Tell::Stands { .. } => {}
+            // How a record of a car or bicycle is now: what is solid here is as the server has it.
+            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, .. } => {
+                let home = fleet::Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
+                world.fleet_put(id, &fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint });
+                led.rewalk(world, body);
+            }
+            // (getting in, driving and seeing others drive are not here yet)
+            Tell::Seated { .. } | Tell::Ride { .. } | Tell::Rolls { .. } => {}
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
