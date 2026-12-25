@@ -19,7 +19,8 @@ use crate::survive_fight::InHand;
 use crate::survive_held::{self, Holding};
 use crate::world::World;
 
-pub const TAP: f64 = 0.2; // seconds: the button let go within this is a tap
+pub const TAP: f64 = 0.2; // seconds: the button let go within this is a tap,
+const STUTTER: f64 = 0.05; // of which one frame is at most this much: in a frame that took long nobody knows when it was let go
 pub const SWAP: f32 = 0.5; // of the camera's way to the eye: from here on the view is the sights'
 pub const ZOOMS: [f32; 3] = [4.0, 6.0, 8.0]; // a scope's magnifications
 const IRON_FOV: f32 = 46.0; // degrees down iron sights
@@ -150,7 +151,7 @@ impl Survival {
             self.sights.pressed = 0.0;
             self.sights.weapon = w;
         } else if self.sights.pressed >= 0.0 {
-            self.sights.pressed += dt;
+            self.sights.pressed += dt.min(STUTTER);
             if w != self.sights.weapon || self.sights.pressed > TAP + 0.001 {
                 self.sights.pressed = -1.0;
             } else if input.buttons & BUTTON_RIGHT == 0 {

@@ -170,6 +170,23 @@ fn tapping(c: &mut Check) {
     c.line(!up(&g), "a hold of 0.3 s raises nothing");
     click(&mut g, 12);
     c.line(up(&g), "one of 0.2 s does");
+    // on a machine that stutters: frames of 0.1 s
+    let slow = |g: &mut Game, frames: u32, buttons: u8| {
+        for _f in 0..frames {
+            survival_mut(g).foes.list.clear();
+            let mut i = input(0, buttons);
+            i.dt = 0.1;
+            frame(g, &i);
+        }
+    };
+    let mut g = fresh(weapon::PISTOL);
+    slow(&mut g, 4, BUTTON_RIGHT);
+    slow(&mut g, 1, 0);
+    let tapped = up(&g);
+    let mut g = fresh(weapon::PISTOL);
+    slow(&mut g, 6, BUTTON_RIGHT);
+    slow(&mut g, 1, 0);
+    c.line(tapped && !up(&g), "in frames of 0.1 s four are still a tap, and six are not");
     let mut g = fresh(weapon::KNIFE);
     raise(&mut g);
     c.line(!up(&g), "without a gun there are no sights");

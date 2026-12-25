@@ -91,6 +91,7 @@ The view (ballistics and the join are not part of this). Where it differs from t
 - The mouse, and the arrow keys' turning, are slower by the ratio of the tangents.
 - The scope's black is a ring of triangles that both renderers draw, out to six half-heights; its soft edge and reticle are HUD panels, so the software
   renderer, which has no survival HUD, shows the ring without them.
+- One frame counts for at most 0.05 s of a tap: on a machine that stutters a click is still one.
 - The multiplayer walk has no weapons and no sights.
 
 The join (`survive_rounds.rs`: rounds in the world; `survive_steady.rs`: what it asks of the shooter):
