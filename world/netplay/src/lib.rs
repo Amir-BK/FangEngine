@@ -16,7 +16,7 @@ use worldlib::led::{Led, Wish};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 5;
+pub const PROTOCOL: u16 = 6;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -134,6 +134,7 @@ impl Session {
                 led.shelves.told(lot_x, lot_y, seed, &marks);
             }
             Tell::Mark { lot_x, lot_y, id, count } => led.shelves.mark(lot_x, lot_y, id, count),
+            Tell::Lies { id, item, count, x, y, z } => led.shelves.lies(id, item, count, [x, y, z]),
             Tell::Bag { pockets } => {
                 led.bag.clear();
                 led.bag.resize(pockets.len());
@@ -176,6 +177,8 @@ impl Session {
                 Wish::Door { name, open } => Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 },
                 Wish::Take { lot_x, lot_y, id, want } => Ask::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want },
                 Wish::Move { from, to } => Ask::Move { from: from, to: to },
+                Wish::Drop { from } => Ask::Drop { from: from },
+                Wish::Pick { id } => Ask::Pick { id: id },
             }));
         }
         for (lot_x, lot_y) in led.shelves.ask.drain(..) {

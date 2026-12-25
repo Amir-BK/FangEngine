@@ -166,6 +166,7 @@ pub struct Player {
     pub indoors: bool,
     pub in_reach: bool, // can be bitten: on foot, or in a car or a plane that stands or only crawls
     pub swimming: bool, // in deep water (World::sea): on foot, but with the hands busy
+    pub climbing: bool, // on a ladder (ladders.rs): the same
     pub loud: f64,      // the radius a boat's engine or oars are heard in; 0 on land
 }
 
@@ -347,7 +348,7 @@ impl Survival {
             kills: 0,
             clock: Clock::new(),
             clock_at_start: Clock::new(),
-            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
+            player: Player { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, moving: false, sprinting: false, sneaking: false, aiming: false, on_foot: true, climbing: false, indoors: false, in_reach: true, swimming: false, loud: 0.0 },
             events: Vec::new(),
             foes: Foes::new(seed ^ 0x2f0e5),
             fight: Fight::new(seed ^ 0xf1647),
@@ -471,6 +472,9 @@ impl Survival {
         self.player.on_foot = on_foot;
         self.player.swimming = on_foot && ch.swimming;
         let swimming = self.player.swimming;
+        self.player.climbing = on_foot && ch.climbing;
+        let climbing = self.player.climbing;
+        let busy = swimming || climbing; // the hands
         let lay = self.loot.ground.len(); // what is dropped in this step comes after it
         let mut slow = true;
         if let Some(c) = cars {
@@ -499,7 +503,7 @@ impl Survival {
         self.player.in_reach = on_foot || slow;
         self.player.indoors = world.indoors(ch.x, ch.y, ch.z + 30.0);
         self.player.moving = on_foot && ch.speed > 1.0;
-        if on_foot && !self.dead {
+        if on_foot && !self.dead && !climbing {
             self.door_guide(world, ch, dt);
             self.slip_step(world, ch, dt);
             self.player.x = ch.x;
@@ -526,11 +530,22 @@ impl Survival {
             }
         }
         let held = self.gait(input);
-        self.player.sneaking = self.sneaking && !swimming;
+        self.player.sneaking = self.sneaking && !busy;
         self.player.sprinting = self.player.moving && held.sprint;
-        self.player.aiming = on_foot && !swimming && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
+        self.player.aiming = on_foot && !busy && !self.ui_open() && input.buttons & BUTTON_RIGHT != 0;
         if swimming || (boating && world.water_over(ch.x, ch.y) > 0.0) {
             self.drop_ashore(world, lay);
+        }
+        if climbing && self.loot.ground.len() > lay {
+            // what is let go of on a ladder falls to its foot
+            if let Some(h) = world.ladder_by(ch.x, ch.y, ch.z) {
+                let (x, y) = h.at(0.0, 6.0);
+                for k in lay..self.loot.ground.len() {
+                    self.loot.ground[k].x = x;
+                    self.loot.ground[k].y = y;
+                    self.loot.ground[k].z = h.foot;
+                }
+            }
         }
         let turn = self.clock.advance(dt);
         if !self.dead {
@@ -550,7 +565,7 @@ impl Survival {
             }
         }
         let free = !self.ui_open();
-        if self.dead || aboard || boating || swimming {
+        if self.dead || aboard || boating || busy {
             self.fight_rest(ch);
         } else if driving {
             ch.arms = Overlay::none();
@@ -558,13 +573,13 @@ impl Survival {
             self.fight.drop_swing();
         }
         let keys = Keys {
-            attack: free && !swimming && input.buttons & BUTTON_LEFT != 0,
-            attack_now: free && !swimming && clicked & BUTTON_LEFT != 0,
+            attack: free && !busy && input.buttons & BUTTON_LEFT != 0,
+            attack_now: free && !busy && clicked & BUTTON_LEFT != 0,
             aim: self.player.aiming,
-            reload: pressed & KEY_R != 0 && !swimming,
+            reload: pressed & KEY_R != 0 && !busy,
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
-            interact: pressed & KEY_E != 0 && !(self.bag_open && self.loot.container.is_none()),
-            interact_held: input.keys & KEY_E != 0,
+            interact: pressed & KEY_E != 0 && !climbing && !(self.bag_open && self.loot.container.is_none()),
+            interact_held: input.keys & KEY_E != 0 && !climbing,
             wheel: if free { input.wheel } else { 0 },
         };
         let aim = self.aim(world, cam, ch);
@@ -577,7 +592,7 @@ impl Survival {
         self.knock_doors(world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
-        let thrown = on_foot && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
+        let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;
         self.loot_keep(world, dt);
@@ -587,7 +602,7 @@ impl Survival {
                 self.fight.held = None;
                 self.fight.drop_swing();
             } else if on_foot {
-                if !swimming {
+                if !busy {
                     self.shove_wait = (self.shove_wait - dt).max(0.0);
                     if pressed & KEY_V != 0 && !self.ui_open() {
                         self.shove(world, boom.yaw);
@@ -598,7 +613,7 @@ impl Survival {
             } else if driving {
                 self.drive_fight(&s, world);
             }
-            self.bar_step(world, on_foot && !self.hid && pressed & KEY_B != 0, dt);
+            self.bar_step(world, on_foot && !climbing && !self.hid && pressed & KEY_B != 0, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
             self.night_step(&s, world, ch, boom, turn);
@@ -1064,8 +1079,8 @@ impl Survival {
         let free = !self.ui_open(); // with a window open the figure stands: the arrows are the window's
         let aim = free && input.buttons & BUTTON_RIGHT != 0;
         let attack = free && input.buttons & BUTTON_LEFT != 0;
-        if self.player.swimming {
-            // the sprint key swims fast; no sneaking, aiming or facing where one looks
+        if self.player.swimming || self.player.climbing {
+            // the sprint key swims, or climbs, fast; no sneaking, aiming or facing where one looks
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
             return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free };
         }

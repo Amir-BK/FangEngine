@@ -84,16 +84,19 @@ pub struct Anim {
     pub hit_front: f32,
     pub hit_head: bool,
     pub clock: f32,    // seconds, its own: what it does while it stands
+    pub climb: f32,    // 0 .. 1 on a ladder,
+    pub rise: f32,     // and how far up, in CLIMB_CYCLEs, 0..1
     pub seed: u32,
     pub x: f64,        // where it was at the last step
     pub y: f64,
 }
 
 const NO_HIT: f32 = 100.0;
+pub const CLIMB_CYCLE: f64 = 40.0; // game units a climber rises while each hand and foot moves once
 
 impl Anim {
     pub fn none() -> Anim {
-        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, alert: 0.0, cock: 0.0, strike: 0.0, leap: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, seed: 0, x: 0.0, y: 0.0 }
+        Anim { live: false, phase: 0.0, moving: 0.0, urge: 0.0, run: false, alert: 0.0, cock: 0.0, strike: 0.0, leap: 0.0, act: ACT_FREE, side: 0, swings: 0, look: 0.0, hit_age: NO_HIT, hit_left: 0.0, hit_front: 0.0, hit_head: false, clock: 0.0, climb: 0.0, rise: 0.0, seed: 0, x: 0.0, y: 0.0 }
     }
 
     // A blow has landed, pushing along (left, front) of its own frame (a unit vector or nothing).
@@ -128,6 +131,7 @@ pub struct Seen {
     pub to_x: f32,       // the way to the player (world)
     pub to_y: f32,
     pub age: f32,        // seconds of the life
+    pub climb: Option<f64>, // on a ladder: its height
 }
 
 fn clamp01(v: f32) -> f32 {
@@ -229,6 +233,10 @@ pub fn advance(a: &mut Anim, s: &Seen) {
         want = want.max(-1.2).min(1.2);
     }
     a.look = towards(a.look, want, 7.0 * dt);
+    a.climb = towards(a.climb, if s.climb.is_some() { 1.0 } else { 0.0 }, 5.0 * dt);
+    if let Some(z) = s.climb {
+        a.rise = (z / CLIMB_CYCLE - (z / CLIMB_CYCLE).floor()) as f32;
+    }
     a.hit_age = (a.hit_age + dt).min(NO_HIT);
     a.clock = s.age + (a.seed % 977) as f32 * 0.1;
 }
@@ -439,6 +447,17 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
         // toes down as a foot leaves the ground, and a dragged one scrapes on them
         pitch[k] = m * if q >= duty { 0.7 * sin(PI * (q - duty) / (1.0 - duty)) * if bad && tr.drag { 1.6 } else { 1.0 } } else { 0.0 };
     }
+    // on a ladder the feet go up it by turns, the toes in to the wall
+    let climb = smooth(a.climb);
+    let rung = |k: usize| 0.5 - 0.5 * cos(TWO_PI * (a.rise + 0.5 * k as f32));
+    if climb > 0.0 {
+        for k in 0..2 {
+            foot_x[k] = mix(foot_x[k], if k == 0 { 0.09 } else { -0.09 }, climb);
+            foot_y[k] = mix(foot_y[k], 0.02 + 0.42 * rung(k), climb);
+            foot_z[k] = mix(foot_z[k], 0.20, climb);
+            pitch[k] *= 1.0 - climb;
+        }
+    }
     // a blow is a step into it; a lunge is off the ground, one leg thrown ahead and the other trailing
     let lead = if a.side < 0 { 1 } else { 0 };
     foot_z[lead] += 0.2 * strike * still;
@@ -498,6 +517,7 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
 
     // ---- the trunk
     let lean = g.lean * m + (0.12 + tr.hunch) * (1.0 - 0.3 * m) + 0.10 * reach * still + 0.5 * slump - 0.42 * cock + 0.62 * strike + 0.11 * slow;
+    let lean = mix(lean, 0.06, climb);
     let strike_twist = (a.side as f32) * (0.35 * cock - 0.3 * strike);
     let twist = -0.16 * m * sin(TWO_PI * p) + 0.35 * look_round + 0.18 * slow + strike_twist + 0.16 * a.look * reach;
     let tilt = 0.13 * dip * tr.bad * -1.0 + 0.13 * sway - 0.12 * shift * turn_side + 0.05 * m * sin(TWO_PI * p + 0.7) + 0.10 * twitch * turn_side;
@@ -527,6 +547,12 @@ pub fn pose(rig: &Rig, skel: &Skeleton, clips: &[Clip], a: &Anim, variant: usize
         let out_fore = Vec3::new(-0.10 * s, -0.12 + high + claw, 1.0);
         upper = upper.normalized().lerp(out_upper.normalized(), want);
         fore = fore.normalized().lerp(out_fore.normalized(), want);
+        // hand over hand, each with the other side's foot
+        if climb > 0.0 {
+            let u = rung(1 - k);
+            upper = upper.normalized().lerp(Vec3::new(0.22 * s, 0.15 + 0.75 * u, 0.75).normalized(), climb);
+            fore = fore.normalized().lerp(Vec3::new(-0.05 * s, 1.0, 0.35).normalized(), climb);
+        }
         // the blow
         let mine = if a.side == 0 || (a.side as f32) * s > 0.0 { 1.0 } else { 0.25 };
         let back = cock * mine;

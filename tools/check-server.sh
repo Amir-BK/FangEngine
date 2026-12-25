@@ -62,7 +62,7 @@ node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" "$(sed -n 's/^
 grep -q '^ALL PASS' "$O/clients.txt" || status=1
 kill -0 $server 2>/dev/null; verdict $? "the server still runs"
 lin tools/server-parts.sh "$O" stop $PORT forget; wait $server 2>/dev/null
-grep -q '^worldserver: the world is saved, [1-9][0-9]* players' "$O/server.txt"; verdict $? "told to end, it saves its world"
+grep -q '^worldserver: the world is saved, .* ground, [1-9][0-9]* players' "$O/server.txt"; verdict $? "told to end, it saves its world"
 grep '^step' "$O/server.txt" | sed 's/^/     /'
 if [ $status = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $status

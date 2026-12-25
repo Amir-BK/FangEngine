@@ -466,7 +466,8 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   frame is exactly what it was, and the software renderer does not have it. Pictures: [a street](docs/top-street.jpg),
   [night](docs/look-night.jpg), [the crowd](docs/look-people.png), [from the air](docs/look-air.jpg), [clouds at sunset](docs/look-clouds.png).
 - **Forests** (part of the richer look): the trees have real branches, thousands of leaves and their natural
-  size, 12 to 20 m, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe; ferns cover the floor ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
+  size, 12 to 20 m and up to 30 m in the high woods of bare trunks, and stand close: Scots pine, birch, oak, spruce, alder and aspen, each where it would grow in Eastern Europe.
+  Some have dried out or died; young trees, bushes, ferns, bilberries and fallen trunks stand and lie on a floor of needles ([picture](docs/look-forest.jpg)). After the method of EZ-Tree ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md),
   [docs/design/forest.md](docs/design/forest.md)). To try it: `tools\fly.cmd`, then `tp 1862500 28500` in the console.
 - **Sound** (worldvk with `FANG_VK_SOUND=1`; the two launch scripts set it; heard on Windows): the car's engine and tyres, the aeroplanes, the
   wind and footsteps, with weather the rain, the gale and a thunder after each strike, and in survival shots, blows, doors, hands and the zombies' voices, synthesised from the text files in `sounds/`, each heard from where it is ([docs/design/audio.md](docs/design/audio.md)).
@@ -655,6 +656,9 @@ floors and the camera in every frame.
 
 An airfield's control tower (nine flights up to the cab), its hangar and the garden sheds can be walked into
 too (`worldlib/src/sites.rs`).
+
+Shops, diners, schools, blocks of flats, police and fire stations have a ladder to the roof, and a barn one to its hay loft: walk into it to
+climb, forward goes up and back goes down, and from the roof walk out at it to go down. Zombies climb after you ([docs/design/ladders.md](docs/design/ladders.md)).
 
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 

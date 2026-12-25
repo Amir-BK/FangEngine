@@ -6,7 +6,11 @@
 //   netwalk URL WORD KEPT [DELAY JITTER]   milliseconds each way, 100 and 40 if not given. PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure.
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
+//   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
+//   netwalk come URL WORD KEPT, carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 
+mod ground;
+mod ladder;
 mod loot;
 
 use std::cmp::Reverse;
@@ -89,6 +93,7 @@ enum Task {
     Stand,
     Wander,
     Follow,
+    Keep, // what is pressed stays pressed
     // cheats: three inputs for every one, and inputs of nonsense
     Hurry,
     Babble,
@@ -121,6 +126,8 @@ struct Client {
     asked: u32,             // frames until it asks for a door again
     opened: u32,            // doors it has asked to be opened
     fixes: Vec<String>,     // where the server's word was another than its own, and by how much
+    full: f64,              // when so many of its inputs were unanswered last that the server lets go of some (WAITING_MOST there)
+    let_go: u32,            // corrections right after that: the server had stood still, or the line had
 }
 
 impl Client {
@@ -152,6 +159,8 @@ impl Client {
             asked: 0,
             opened: 0,
             fixes: Vec::new(),
+            full: -100.0,
+            let_go: 0,
         }
     }
 
@@ -189,6 +198,7 @@ impl Client {
     fn think(&mut self, dice: &mut Dice, world: &World) {
         match self.task {
             Task::Stand => self.press = netplay::still(self.press.yaw, 16384),
+            Task::Keep => {}
             Task::Wander | Task::Babble => {
                 if self.left == 0 {
                     self.left = 10 + dice.below(90);
@@ -245,6 +255,9 @@ impl Client {
                 self.closed = format!("closed: {}", s.why());
             }
         }
+        if self.led.waiting() >= 12 {
+            self.full = now;
+        }
         if now >= self.held_until {
             while let Some(m) = self.down.get(now) {
                 match m[0] {
@@ -260,9 +273,11 @@ impl Client {
                     self.closed = String::from("a message that is not understood");
                 }
                 if self.led.corrected > was {
+                    let queued = now - self.full < 1.0;
+                    self.let_go += queued as u32;
                     let p = self.place();
                     let door = nearest_door(world, p).map_or(String::from("no door"), |(d, at)| format!("a door {:.1} m off, state {}", d * 0.03, world.door_left(at).state));
-                    self.fixes.push(format!("{} at {:.2} s by {:.3} m, ahead {} aside {} held {}, speed {:.0}, {} inputs unanswered, {}", self.session.player.name, now, self.led.worst * 0.03, self.press.ahead, self.press.aside, self.press.held, self.led.shown().speed, self.led.waiting(), door));
+                    self.fixes.push(format!("{} at {:.2} s by {:.3} m, ahead {} aside {} held {}, speed {:.0}, {} inputs unanswered, {}{}", self.session.player.name, now, self.led.worst * 0.03, self.press.ahead, self.press.aside, self.press.held, self.led.shown().speed, self.led.waiting(), door, if queued { ", after 12 and more of them" } else { "" }));
                 }
                 self.led.worst = self.led.worst.max(had);
                 if self.led.placed && (self.task == Task::Hurry || self.task == Task::Babble) {
@@ -471,6 +486,11 @@ fn percentile(v: &mut Vec<f64>, share: f64) -> f64 {
 
 // A way on foot from `from` to `to`, on a grid of CELL, between everything that stops a walker, doors and rooms included.
 fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f64)>> {
+    way_to_floor(world, from, to, None)
+}
+
+// The same, to the floor at that height (else one may end over or under what it leads to).
+fn way_to_floor(world: &World, from: [f64; 3], to: (f64, f64), floor: Option<f64>) -> Option<VecDeque<(f64, f64)>> {
     let mut near: Vec<Obstacle> = Vec::new();
     let at = |c: (i32, i32)| (from[0] + (c.0 as f64) * CELL, from[1] + (c.1 as f64) * CELL);
     let goal = (((to.0 - from[0]) / CELL).round() as i32, ((to.1 - from[1]) / CELL).round() as i32);
@@ -481,7 +501,7 @@ fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f
     open.push(Reverse((guess((0, 0)), 0u32, (0, 0))));
     let mut looked = 0;
     while let Some(Reverse((_, cost, c))) = open.pop() {
-        if (c.0 - goal.0).abs() <= 1 && (c.1 - goal.1).abs() <= 1 {
+        if (c.0 - goal.0).abs() <= 1 && (c.1 - goal.1).abs() <= 1 && floor.map_or(true, |f| (seen[&c].0 - f).abs() < 20.0) {
             let mut list = VecDeque::new();
             let mut c = c;
             while c != (0, 0) {
@@ -571,7 +591,7 @@ fn print_cupboards(world: World, numbers: &[String]) {
     for f in fronts.iter() {
         // (side by side before it)
         let spots: Vec<(f64, f64)> = (0..at.len()).map(|k| { let aside = 16.0 * (k as f64) - 8.0 * (at.len() - 1) as f64; (f.1 + f.3 * 28.0 - f.4 * aside, f.2 + f.4 * 28.0 + f.3 * aside) }).collect();
-        let ways: Vec<_> = (0..at.len()).filter_map(|k| way(&s.world, at[k], spots[k])).collect();
+        let ways: Vec<_> = (0..at.len()).filter_map(|k| way_to_floor(&s.world, at[k], spots[k], Some(at[k][2]))).collect();
         if ways.len() < at.len() || told == 10 {
             continue;
         }
@@ -745,6 +765,9 @@ fn back(world: World, stamp: u32, url: &str, word: &str, kept: &str) {
         s.until(5.0, |s| s.clients[0].led.shelves.known((n[0], n[1])).is_some());
         check.line(house_of(&s.clients[0], (n[0], n[1])) == house, "and what was taken out of the house is gone from it");
     }
+    let lies = lines.next().unwrap();
+    s.until(5.0, |s| ground::lying_of(&s.clients[0]) == lies);
+    check.line(ground::lying_of(&s.clients[0]) == lies, &format!("what was dropped lies there ({})", if lies.is_empty() { "nothing" } else { lies }));
     let mut same = 0;
     let mut doors = 0;
     for l in lines {
@@ -795,6 +818,18 @@ fn main() {
     let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "again" {
+        return ground::again(world, stamp, &args[2], &args[3]);
+    }
+    if args[1] == "come" {
+        return ladder::come(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "carry" {
+        return ladder::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "climb" {
+        return ladder::climb(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
     }
     let (url, word) = (args[1].clone(), args[2].clone());
     let mut s = Stage3::new(world, number(4, 100.0), number(5, 40.0));
@@ -984,6 +1019,9 @@ fn main() {
     // ---- the cupboard
     let inside: Vec<usize> = (0..PLAYERS - 1).filter(|&k| { let p = s.clients[k].place(); s.world.indoors(p[0], p[1], p[2] + 1.0) && s.clients[k].way.len() < 6 && s.clients[k].way.len() > 0 }).collect();
     let lot = loot::cupboard(&mut s, &mut check, &inside);
+    if lot.is_some() {
+        ground::share(&mut s, &mut check, &inside);
+    }
 
     // ---- a line that stands still, one that breaks, one that is gone for long, a player who comes in twice, and two cheats: all at once
     let names: Vec<u16> = s.clients.iter().map(|c| c.session.who).collect();
@@ -1058,6 +1096,8 @@ fn main() {
     if let Some(l) = lot.filter(|_| inside.contains(&2) && inside.contains(&0)) {
         let (one, other) = (s.clients[0].led.shelves.known(l), s.clients[2].led.shelves.known(l));
         check.line(one.is_some() && one == other, "and it has been told again what is gone from the house");
+        let there = ground::lying_of(&s.clients[0]);
+        check.line(!there.is_empty() && there == ground::lying_of(&s.clients[2]), "and what lies on the ground");
     }
     check.line(!s.clients[0].left_heard.contains(&names[2]) && !s.clients[0].left_heard.contains(&names[4]), "and nobody was told that they left");
     println!("     the line that stood still for 1.5 s: {} corrections, {:.1} m at most", s.clients[1].led.corrected, s.clients[1].led.worst * 0.03);
@@ -1088,6 +1128,7 @@ fn main() {
     // (its bag; and the house: its seed and its marks)
     kept.push_str(&format!("{}\n", bag_of(c)));
     kept.push_str(&format!("{}\n", lot.map_or(String::new(), |l| house_of(c, l))));
+    kept.push_str(&format!("{}\n", ground::lying_of(c)));
     for d in s.world.doors.list.iter() {
         kept.push_str(&format!("{} {} {} {}\n", d.lot_x.to_bits(), d.lot_y.to_bits(), d.n, d.open as u8));
     }

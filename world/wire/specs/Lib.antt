@@ -1,9 +1,9 @@
 from RattleGenerated.Prelude use List, [], ℕ, length, ◌∷◌, ◌++◌, ◌≤◌, ◌<◌, ◌^◌, ⊤
 from Rattle.core.specs.Numbers.Bits use little_endian
 from Rattle.wire.types use ask-Ask as Ask, tell-Mark as Mark, tell-Own as Own, tell-Other as Other, tell-Pocket as Pocket, tell-Tell as Tell
-from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move
+from Rattle.wire.types.ask-Ask use Hello, Step, Looks, Who, Keep, Door as AskDoor, House as AskHouse, Take, Move, Drop as AskDrop, Pick
 from Rattle.wire.types.tell-Tell use
-    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag
+    Welcome, No, Came, Left, Now, Here, Notice, Kept, Door as TellDoor, House as TellHouse, Mark as TellMark, Bag, Lies
 
 abbrev pub text_bytes : List ℕ → List ℕ
 text_bytes t = length t ∷ t
@@ -35,6 +35,8 @@ ask_bytes (AskDoor lot_x lot_y n opens) = 6 ∷ door_bytes lot_x lot_y n opens
 ask_bytes (AskHouse lot_x lot_y) = 7 ∷ asked_bytes lot_x lot_y
 ask_bytes (Take lot_x lot_y id want) = 8 ∷ take_bytes lot_x lot_y id want
 ask_bytes (Move from to) = 9 ∷ from ∷ to ∷ []
+ask_bytes (AskDrop from) = 10 ∷ from ∷ []
+ask_bytes (Pick id) = 11 ∷ little_endian 4 id
 
 abbrev pub ask_fits : Ask → Type 0
 ask_fits (Hello protocol world key name word looks) =
@@ -47,6 +49,8 @@ ask_fits (AskDoor lot_x lot_y n _) = (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64) × (n 
 ask_fits (AskHouse lot_x lot_y) = (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64)
 ask_fits (Take lot_x lot_y id _) = (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64) × (id < 2 ^ 64)
 ask_fits (Move _ _) = ⊤
+ask_fits (AskDrop _) = ⊤
+ask_fits (Pick id) = id < 2 ^ 32
 
 abbrev pub own_bytes : Own → List ℕ
 own_bytes o =
@@ -119,6 +123,10 @@ house_bytes lot_x lot_y seed marks =
 abbrev pub marked_bytes : ℕ → ℕ → ℕ → ℕ → List ℕ
 marked_bytes lot_x lot_y id count = little_endian 8 lot_x ++ little_endian 8 lot_y ++ little_endian 8 id ++ little_endian 2 count
 
+abbrev pub lies_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+lies_bytes id item count x y z =
+  little_endian 4 id ++ item ∷ little_endian 2 count ++ little_endian 4 x ++ little_endian 4 y ++ little_endian 4 z
+
 abbrev pub tell_bytes : Tell → List ℕ
 tell_bytes (Welcome who step key seed island options) = 1 ∷ welcome_bytes who step key seed island options
 tell_bytes (No why) = 2 ∷ why ∷ []
@@ -132,6 +140,7 @@ tell_bytes (TellDoor lot_x lot_y n state points mends) = 9 ∷ left_bytes lot_x 
 tell_bytes (TellHouse lot_x lot_y seed marks) = 10 ∷ house_bytes lot_x lot_y seed marks
 tell_bytes (TellMark lot_x lot_y id count) = 11 ∷ marked_bytes lot_x lot_y id count
 tell_bytes (Bag pockets) = 12 ∷ length pockets ∷ each_bytes pocket_bytes pockets
+tell_bytes (Lies id item count x y z) = 13 ∷ lies_bytes id item count x y z
 
 abbrev pub tell_fits : Tell → Type 0
 tell_fits (Welcome who step key seed island options) =
@@ -149,6 +158,7 @@ tell_fits (TellHouse lot_x lot_y seed marks) =
   (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64) × (seed < 2 ^ 32) × (length marks ≤ 1024) × all_of mark_fits marks
 tell_fits (TellMark lot_x lot_y id count) = (lot_x < 2 ^ 64) × (lot_y < 2 ^ 64) × (id < 2 ^ 64) × (count < 2 ^ 16)
 tell_fits (Bag pockets) = (length pockets ≤ 20) × all_of pocket_fits pockets
+tell_fits (Lies id _ count x y z) = (id < 2 ^ 32) × (count < 2 ^ 16) × (x < 2 ^ 32) × (y < 2 ^ 32) × (z < 2 ^ 32)
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
 abbrev pub ask_short : Ask → Type 0
@@ -161,6 +171,8 @@ ask_short (AskDoor _ _ _ _) = ⊤
 ask_short (AskHouse _ _) = ⊤
 ask_short (Take _ _ _ _) = ⊤
 ask_short (Move _ _) = ⊤
+ask_short (AskDrop _) = ⊤
+ask_short (Pick _) = ⊤
 
 abbrev pub tell_short : Tell → Type 0
 tell_short (Welcome _ _ key seed _ _) = (length key ≤ 16) × (length seed ≤ 32)
@@ -175,3 +187,4 @@ tell_short (TellDoor _ _ _ _ _ _) = ⊤
 tell_short (TellHouse _ _ _ marks) = length marks ≤ 1024
 tell_short (TellMark _ _ _ _) = ⊤
 tell_short (Bag pockets) = length pockets ≤ 20
+tell_short (Lies _ _ _ _ _ _) = ⊤

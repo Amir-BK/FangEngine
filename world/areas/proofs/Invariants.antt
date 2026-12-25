@@ -5,15 +5,17 @@ from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌+
 from native.List use get_elem?
 from Rattle.areas.crate.given use
     bag-add-given, book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
+    ground-crowd-given, ground-find-given, resets-is_due-given,
     save-bags-given, save-doors-given, save-folks-given, save-houses-given, save-marks-given, save-pockets-given, save-put_bags-given,
-    save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given
+    save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given,
+    save-put_things-given, save-things-given
 from Rattle.areas.crate.proofs.Bag use Adding, Below, Every, FullStack, NotEmpty
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
-    OfLot, Unnamed, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
+    OfLot, Quiet, Unnamed, crowd, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
     saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, marked_in, sum_from, sum_of,
-    within, without
-from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk
+    thing_bytes, thing_fits, within, without
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk
 from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
 
 abbrev pub save-put_folks {𝓁} : save-put_folks-given {𝓁, _}
@@ -167,4 +169,42 @@ save-houses = record {
     × ((all : List House) (rest : List ℕ) → all_of house_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes house_bytes all ++ rest →
         Going house_bytes house_fits now.out now.r.old rest now.left all);
   each-measure = λ now. now.left;
+}
+
+-- And the things on the ground, written and read.
+
+abbrev pub save-put_things {𝓁} : save-put_things-given {𝓁, _}
+save-put_things = record {
+  loop-t = λ now. (now.out.old ++ each_bytes thing_bytes now.t-iterator ≡ now.args.out.old ++ each_bytes thing_bytes now.them.now)
+    × (all_of thing_fits now.t-iterator → all_of thing_fits now.them.now);
+}
+
+abbrev pub save-things {𝓁} : save-things-given {𝓁, _}
+save-things = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes thing_bytes now.out ++ now.r.old)
+    × all_of thing_fits now.out
+    × ((all : List Thing) (rest : List ℕ) → all_of thing_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes thing_bytes all ++ rest →
+        Going thing_bytes thing_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+-- The ground, and the gate of the resets.
+
+abbrev pub ground-find {𝓁} : ground-find-given {𝓁, _}
+ground-find = record {
+  loop-i = λ now. (j : ℕ) (t : Thing) → j < now.i → get_elem? now.things.now j ≡ Some t → t.id ≡ now.id → ⊥;
+  loop-i-measure = λ now. length now.things - now.i;
+}
+
+abbrev pub ground-crowd {𝓁} : ground-crowd-given {𝓁, _}
+ground-crowd = record {
+  loop-t = λ now. (now.n + crowd now.area_x now.area_y now.t-iterator ≡ crowd now.area_x now.area_y now.things.now)
+    × (now.n + length now.t-iterator ≤ length now.things.now);
+}
+
+abbrev pub resets-is_due {𝓁} : resets-is_due-given {𝓁, _}
+resets-is_due = record {
+  loop-e = λ now. (Quiet now.e-iterator now.area_x now.area_y → Quiet now.eyes.now now.area_x now.area_y)
+    × (Quiet now.eyes.now now.area_x now.area_y → Quiet now.e-iterator now.area_x now.area_y);
 }
