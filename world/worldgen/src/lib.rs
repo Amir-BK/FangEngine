@@ -10,6 +10,7 @@ pub mod basins;
 pub mod biome;
 pub mod civic;
 pub mod civicplan;
+pub mod clearings;
 pub mod coast;
 pub mod colour;
 pub mod edits;

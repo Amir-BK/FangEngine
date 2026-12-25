@@ -230,7 +230,8 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
     if pal.forest {
         let mut lobes = Lobes::new();
         for k in 0..4 {
-            woods[k] = farmap::forest_share(&ctx.seed, &mut lobes, ox + ((k & 1) as f64) * 1000.0, oy + ((k >> 1) as f64) * 1000.0);
+            let (x, y) = (ox + ((k & 1) as f64) * 1000.0, oy + ((k >> 1) as f64) * 1000.0);
+            woods[k] = farmap::forest_share(&ctx.seed, &mut lobes, x, y) * (1.0 - worldgen::clearings::open(&ctx.seed, x, y));
         }
     }
     for j in 0..n {

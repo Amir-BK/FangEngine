@@ -1,5 +1,5 @@
 // treecheck - do the distant forest's stand-ins (worldlib::farforest) stand where the chunks' trees (worldlib::scatter) do? Headless, with
-// rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute); `treecheck-rustc forest` for the branching trees.
+// rustc only: `bash tools/wsl.sh EXAMPLES=treecheck tools/build-rustc.sh`, then run build/treecheck-rustc in WSL (about a minute); `treecheck-rustc forest` for the branching trees, `treecheck-rustc island` for the game's island.
 //
 // Around a few places (a desert, a lake shore, open country, a country road, a grid town, the airfield, a mountain side, the flat at the start), with grid and with organic towns,
 // relief on as in the flights, every chunk of 2 x 2 tiles is built as the game builds it and its trees and saguaros are compared, spot by spot (one to a 200-unit cell),
@@ -109,6 +109,12 @@ fn main() {
         world.set_rich(true);
         world.set_forest(true);
     }
+    // with the word `island`: the game's island (walker::dress), whose clearings (worldgen's clearings.rs) the endless world has not
+    let island = std::env::args().any(|a| a == "island");
+    if island {
+        worldlib::walker::dress(&mut world);
+        world.set_houses(false);
+    }
     let seed = world.seed;
     let look = Look::new();
     let mut baker = FarBaker::new();
@@ -186,7 +192,7 @@ fn main() {
             }
         }
     }
-    let places = [
+    let mut places = vec![
         ("desert", desert.0, desert.1),
         ("lake", lake.0, lake.1),
         ("country", country.0, country.1),
@@ -197,7 +203,13 @@ fn main() {
         ("spawn", 3000.0, 2000.0), // the flat ground round the start: low without a lake
     ];
 
+    if island {
+        places = vec![("meadow", 65200.0, 70500.0), ("wood's edge", 60000.0, 40000.0), ("hillside", -90000.0, 60000.0), ("lowland", 0.0, -60000.0)];
+    }
     for organic in [false, true] {
+        if island && !organic {
+            continue; // its towns are organic
+        }
         world.set_organic(organic);
         let seed = world.seed;
         for place in places.iter() {
@@ -373,7 +385,7 @@ fn rolls(seed: &Seed, forest: bool, gx: i32, gy: i32) -> bool {
     let bi = spot_biome(seed, x, y);
     let swamp = bi == SWAMP;
     let chance = if bi == DESERT { worldlib::scatter::cactus_chance(bi, x, y) } else if forest { if swamp { 0.4 } else { 0.5 } } else if swamp { 0.28 } else { 0.2 };
-    roll(gx, gy, 21) < chance
+    worldlib::scatter::grows(seed, forest, roll(gx, gy, 21), chance, x, y)
 }
 
 // The rule by which the chunk has no tree where a stand-in is.
