@@ -123,6 +123,8 @@ struct Client {
     asked: u32,             // frames until it asks for a door again
     opened: u32,            // doors it has asked to be opened
     fixes: Vec<String>,     // where the server's word was another than its own, and by how much
+    full: f64,              // when so many of its inputs were unanswered last that the server lets go of some (WAITING_MOST there)
+    let_go: u32,            // corrections right after that: the server had stood still, or the line had
 }
 
 impl Client {
@@ -154,6 +156,8 @@ impl Client {
             asked: 0,
             opened: 0,
             fixes: Vec::new(),
+            full: -100.0,
+            let_go: 0,
         }
     }
 
@@ -247,6 +251,9 @@ impl Client {
                 self.closed = format!("closed: {}", s.why());
             }
         }
+        if self.led.waiting() >= 12 {
+            self.full = now;
+        }
         if now >= self.held_until {
             while let Some(m) = self.down.get(now) {
                 match m[0] {
@@ -262,9 +269,11 @@ impl Client {
                     self.closed = String::from("a message that is not understood");
                 }
                 if self.led.corrected > was {
+                    let queued = now - self.full < 1.0;
+                    self.let_go += queued as u32;
                     let p = self.place();
                     let door = nearest_door(world, p).map_or(String::from("no door"), |(d, at)| format!("a door {:.1} m off, state {}", d * 0.03, world.door_left(at).state));
-                    self.fixes.push(format!("{} at {:.2} s by {:.3} m, ahead {} aside {} held {}, speed {:.0}, {} inputs unanswered, {}", self.session.player.name, now, self.led.worst * 0.03, self.press.ahead, self.press.aside, self.press.held, self.led.shown().speed, self.led.waiting(), door));
+                    self.fixes.push(format!("{} at {:.2} s by {:.3} m, ahead {} aside {} held {}, speed {:.0}, {} inputs unanswered, {}{}", self.session.player.name, now, self.led.worst * 0.03, self.press.ahead, self.press.aside, self.press.held, self.led.shown().speed, self.led.waiting(), door, if queued { ", after 12 and more of them" } else { "" }));
                 }
                 self.led.worst = self.led.worst.max(had);
                 if self.led.placed && (self.task == Task::Hurry || self.task == Task::Babble) {

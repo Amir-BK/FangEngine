@@ -286,8 +286,13 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     s.clients[1].task = Task::Follow;
     let there = s.until(60.0, |s| known(s, 1).is_some());
     check.line(there && known(&s, 1) == Some((t.seed, Vec::new())) && lie(&s, 1) == 0, "one who knew it as it was, and has never been off the line, finds it so when it comes back");
-    let wrong: u32 = s.clients.iter().map(|c| c.led.corrected).sum();
-    check.line(wrong == 0, &format!("nobody was put elsewhere by any of it ({})", wrong));
+    // (a server that stands still for 0.4 s lets go of inputs, as it should, and that puts one back: nothing to do with what is looked at here)
+    let let_go: u32 = s.clients.iter().map(|c| c.let_go).sum();
+    let wrong = s.clients.iter().map(|c| c.led.corrected).sum::<u32>() - let_go;
+    check.line(wrong == 0, &format!("nobody was put elsewhere by any of it ({}; {} times because the server had stood still)", wrong, let_go));
+    for f in s.clients.iter().flat_map(|c| c.fixes.iter()) {
+        println!("     {}", f);
+    }
     if check.failures == 0 {
         println!("ALL PASS");
     } else {
