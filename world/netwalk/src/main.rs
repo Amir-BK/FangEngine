@@ -733,8 +733,9 @@ fn print_ways(world: World, numbers: &[String]) {
 }
 
 // netwalk cupboards X Y Z [X Y Z]...: for players who stand in one house at those places, up to ten of its fronts that open, the nearest to the first of
-// them first. A line for each: the middle of the front, then a way for each player from where it would stand at the front before (the first line: from
-// the places given), all as x,y with blanks between and " | " between the ways. What lies in them is only for the server to say.
+// them first, and then the same of the houses round it, on the floor that one comes in on. A line for each: the middle of the front, then a way for each
+// player from where it would stand at the front before (the first line: from the places given), all as x,y with blanks between and " | " between the ways.
+// What lies in them is only for the server to say.
 fn print_cupboards(world: World, numbers: &[String]) {
     let n: Vec<f64> = numbers.iter().filter_map(|s| s.parse().ok()).collect();
     let mut s = Stage3::new(world, 0.0, 0.0);
@@ -749,28 +750,40 @@ fn print_cupboards(world: World, numbers: &[String]) {
         let far = |l: (u64, u64)| (f64::from_bits(l.0) - n[0]).hypot(f64::from_bits(l.1) - n[1]);
         far(a.lot()).partial_cmp(&far(b.lot())).unwrap()
     });
-    let mut fronts: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
-    for h in shelves.houses.iter().take(1) {
-        for o in h.openings.iter().filter(|o| (o.z - n[2]).abs() < 20.0) {
-            let (x, y, _) = o.handle();
-            fronts.push(((x - n[0]).hypot(y - n[1]), x, y, o.fx, o.fy));
-        }
-    }
-    fronts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     let mut told = 0;
-    for f in fronts.iter() {
-        // (side by side before it)
-        let spots: Vec<(f64, f64)> = (0..at.len()).map(|k| { let aside = 16.0 * (k as f64) - 8.0 * (at.len() - 1) as f64; (f.1 + f.3 * 28.0 - f.4 * aside, f.2 + f.4 * 28.0 + f.3 * aside) }).collect();
-        let ways: Vec<_> = (0..at.len()).filter_map(|k| way_to_floor(&s.world, at[k], spots[k], Some(at[k][2]))).collect();
-        if ways.len() < at.len() || told == 10 {
-            continue;
+    for (nth, h) in shelves.houses.iter().enumerate() {
+        let floor = if nth == 0 { n[2] } else { h.openings.iter().map(|o| o.z).fold(f64::MAX, f64::min) };
+        let from = (at[0][0], at[0][1]);
+        let mut fronts: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+        for o in h.openings.iter().filter(|o| (o.z - floor).abs() < 20.0) {
+            let (x, y, _) = o.handle();
+            fronts.push(((x - from.0).hypot(y - from.1), x, y, o.fx, o.fy));
         }
-        told += 1;
-        let line: Vec<String> = ways.iter().map(|w| w.iter().map(|p| format!("{:.0},{:.0}", p.0, p.1)).collect::<Vec<_>>().join(" ")).collect();
-        println!("{:.0},{:.0} | {}", f.1, f.2, line.join(" | "));
-        for k in 0..at.len() {
-            if let Some(p) = ways[k].back() {
-                at[k] = [p.0, p.1, at[k][2]];
+        fronts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        let (mut here, mut none) = (0, 0);
+        for f in fronts.iter() {
+            // (side by side before it)
+            let spots: Vec<(f64, f64)> = (0..at.len()).map(|k| { let aside = 16.0 * (k as f64) - 8.0 * (at.len() - 1) as f64; (f.1 + f.3 * 28.0 - f.4 * aside, f.2 + f.4 * 28.0 + f.3 * aside) }).collect();
+            let ways: Vec<_> = (0..at.len()).map_while(|k| way_within(&s.world, at[k], spots[k], Some(floor), 200_000)).collect();
+            if ways.len() < at.len() {
+                // (a house that there is no way into)
+                none += 1;
+                if here == 0 && none == 3 {
+                    break;
+                }
+                continue;
+            }
+            here += 1;
+            told += 1;
+            let line: Vec<String> = ways.iter().map(|w| w.iter().map(|p| format!("{:.0},{:.0}", p.0, p.1)).collect::<Vec<_>>().join(" ")).collect();
+            println!("{:.0},{:.0} | {}", f.1, f.2, line.join(" | "));
+            for k in 0..at.len() {
+                if let Some(p) = ways[k].back() {
+                    at[k] = [p.0, p.1, s.world.stand(p.0, p.1, floor)];
+                }
+            }
+            if here == 10 {
+                break;
             }
         }
     }
