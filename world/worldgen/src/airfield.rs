@@ -34,7 +34,8 @@ const ROLL_BANK: f64 = 2.0; // on the rolling land so many times the spread unde
 const ROLL_RANGE: f64 = 660.0; // and the most a new place may spread there
 const ROLL_KEEP: f64 = 1000.0; // the most for one that keeps the place it had
 pub const PAD_MARGIN: f64 = 150.0; // the pad is this much larger than what is drawn on it
-pub const GATHER: f64 = 6500.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
+const LOW_WOODS: f64 = 13000.0; // how far round the runway no tree is above 17 m, 390 m: that is where aeroplanes turn in to land
+pub const GATHER: f64 = 18000.0; // a chunk gathers an airfield whose pad or track is at most this far from the chunk square
 pub const RT_CAP: f64 = 12000.0;
 pub const MAX_REACH: f64 = 61000.0; // the farthest any part of an airfield (bank and track included) can be from its town's centre
 // The towns kept. The distant stand-ins (worldlib's tile_ready) ask for every town within their radius, about a hundred at 12 km, and a
@@ -114,7 +115,7 @@ impl Airfield {
     // The control tower's footprint as (u, v, half u, half v), or None where no place for it is left. Two airfields can be so near each
     // other that their strips cross; the tower takes the first of its places that is TOWER_CLEAR from every other one's runway and apron,
     // else the farthest from them. `air` is a list from AirCache::near (it may hold this airfield). The places are at most 4500 units apart
-    // and GATHER is 6500, so every chunk or tile within 1000 units of a place has all the airfields that count for it and gets one answer.
+    // and GATHER is 18000, so every chunk or tile within 1000 units of a place has all the airfields that count for it and gets one answer.
     pub fn tower(&self, air: &Vec<Airfield>) -> Option<[f64; 4]> {
         let mut best = TOWER_SPOTS[0];
         let mut far = 0.0;
@@ -206,7 +207,7 @@ impl Airfield {
     }
 
     // How high something may stand at a point so as to be under the climb-out and the approach (game units; 1e9 off them): a slope from either
-    // end of the runway, its floor widening. It ends inside GATHER, where an aeroplane is above any tree.
+    // end of the runway, its floor widening. It ends inside GATHER, where an aeroplane is above anything but the tallest trees (`treetop`).
     pub fn headroom(&self, x: f64, y: f64) -> f64 {
         let (u, v) = self.local(x, y);
         let d = u.abs() - HALF_LEN;
@@ -214,6 +215,19 @@ impl Airfield {
             return 1.0e9;
         }
         60.0 + 0.065 * d
+    }
+
+    // The same for a tree: past that slope a steeper one, and round the whole airfield 17 m; from 540 m away as tall as trees get, 30 m.
+    pub fn treetop(&self, x: f64, y: f64) -> f64 {
+        let (u, v) = self.local(x, y);
+        let d = u.abs() - HALF_LEN;
+        let side = (v.abs() - HALF_WID).max(0.0);
+        let far = (d.max(0.0) * d.max(0.0) + side * side).sqrt() - LOW_WOODS;
+        let round = if far > 5000.0 { 1.0e9 } else { 560.0 + 0.092 * far.max(0.0) };
+        if d <= CLIMB_LEN || v.abs() > HALF_WID + 500.0 + 0.12 * d {
+            return self.headroom(x, y).min(round);
+        }
+        (60.0 + 0.065 * CLIMB_LEN + 0.15 * (d - CLIMB_LEN)).min(round)
     }
 
     // How far the ground beyond its ends rises into the climb-out, game units (below 0: it stays under it).

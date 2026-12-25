@@ -16,7 +16,7 @@ if (process.argv.includes('--help')) {
 const OUT = 'build/console';
 const WORD = 'sesame';
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
-const PROTOCOL = 5;
+const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('../world/worldserver/src/main.rt', import.meta.url), 'utf8'))[1];
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');

@@ -29,7 +29,7 @@ things up in its docs instead of guessing.
   own build folder and two agents never overwrite each other's binaries.
 - Every script in `tools/` works on the checkout it lives in. From Git Bash on Windows, run the Linux ones through
   `bash tools/wsl.sh tools/NAME.sh` (it passes this checkout's path to the WSL distro). Do not write `/mnt/d/Rattlesnake/...` by hand.
-- Commit on your branch when your checks pass. Do not push, and do not merge into `master`: the lead merges.
+- Commit on your branch when its light check passes ("What to check, and when"). Do not push, and do not merge into `master`: the lead merges.
 - `tools-index.md` lists every tool in one line each; each script's header has its usage (`--help` prints it). After adding or
   changing a tool run `bash tools/tools-index.sh`.
 
@@ -45,12 +45,13 @@ things up in its docs instead of guessing.
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
 | A session in the window, exactly again (`FANG_TAPE=FILE` records it) | `bash tools/tape.sh play FILE --frame N --picture OUT.png`; `bash tools/check-tape.sh`, after the Windows build | 10 s; 90 s |
+| Why a session was slow: stages, GPU passes, the machine's load | `bash tools/report.sh perf` (the newest; `perf S12`, `perf list`); any window run writes one with `FANG_PERF=FILE` | 1 s |
 | What testers reported with F8, and crashes | `bash tools/report.sh list`, `show R3`, `check R3` (does it replay?); `bash tools/check-report.sh`, after the Windows build | 10 s; 60 s |
 | A rattlib program's own checks; its sessions and reports | `bash tools/check-rattlib.sh` (`--vk --rattle`); `bash tools/check-rattlib-report.sh`, after the builds it names | 1 min (3 min); 40 s |
 | Which commit broke it, what of a session matters, before and after | `bash tools/report.sh search R3`, `shorten R3`, `clip R3` (`--help`); checks: `bash tools/wsl.sh tools/check-search.sh`, `bash tools/check-clip.sh` | 1 to 5 min; 30 s, 15 s |
 | The multiplayer server, proved and played against (`world/worldserver/README.md`) | `bash tools/check-server.sh`; only the proofs of one crate: `bash tools/wsl.sh tools/build-server.sh dev wire` | 1 min (cold 3 min); 10 s |
 | What the server keeps: killed while it saves, torn saves | `bash tools/wsl.sh tools/check-saves.sh`, after the server's build | 60 to 90 s |
-| Playing together: scripted players with a bad line; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 110 s, 40 s, 10 s |
+| Playing together: scripted players with a bad line, and what comes back when they are away; the step's bits on four builds; the sockets | `bash tools/wsl.sh tools/check-together.sh`, `bash tools/check-step.sh`, `bash tools/check-net.sh` (by itself: it measures milliseconds, so it is not in the matrix) | 150 s, 40 s, 10 s |
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 80 s, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
 | A server on this machine for the owner's own game, which finds it by itself | `tools\server.cmd` (a window, until Ctrl-C), after the server's build | |
@@ -60,7 +61,8 @@ things up in its docs instead of guessing.
 | A zip for itch.io, and that zip played in a frame | `node tools/pack-itch.mjs` (uploads nothing), then `node tools/check-itch.mjs` (hidden), after the browser build | 25 s |
 | Browser pictures against native | `node tools/check-web.mjs`, after both builds; `node tools/web-play.mjs NAME` plays the real page, hidden | 40 s |
 | A world kept for several eyes (`World::for_many`, a server's chunks) | `bash tools/check-many.sh` | 2 min |
-| The whole check matrix | `bash tools/check-all.sh` (`--quick`: without the proofs and the multiplayer server) | 19 min beside other work (11 min) |
+| **Before a branch is merged** | `bash tools/check-all.sh --branch [STEP ...]` | 3 min (7 beside much other work), and the steps named |
+| The whole check matrix, once a day on `master` | `bash tools/check-daily.sh` | 19 min beside other work |
 
 - Never open a visible window: every tool above runs hidden or offscreen.
 - `worldvk` is the full game without a switch. A check that is about one thing starts it with `FANG_PLAIN=1` and sets what it needs (`fangvk/README.md`, "The full game").
@@ -73,9 +75,24 @@ things up in its docs instead of guessing.
   that file. The browser's shaders are made from the same sources: `bash tools/wsl.sh tools/shaders-web.sh` regenerates
   `web/shaders.mjs` and `fangvk/src/spv_web.rs` (`build-web.sh` says when it is due).
 
+## What to check, and when
+
+The game changes quickly and many branches are open at once, so the whole matrix runs once a day, on `master`, and not per branch.
+
+- **While you work:** the build, and the one check or picture that shows your change.
+- **Before a branch is merged:** `bash tools/check-all.sh --branch`, once, with the step for what you changed: `check-survival`, `check-air`,
+  `check-edits`, `check-civic`, `check-poses`, `check-planes`, `check-weather`, `check-many`. One or two, not all. A change to documents
+  or tools only needs no matrix step. After merging `master` in without conflicts in code, only the build again.
+- **Do not run the whole matrix for a branch, and do not ask a worker to**, with two exceptions: a change to `world/wire`, `world/worldserver`
+  or another `.rt` or `.antt` file also runs `check-server`; a change to the engine's proved crates also runs `prove`.
+- **Once a day:** `bash tools/check-daily.sh` runs everything on `master` in a worktree of its own. It tries a failed step once more by
+  itself, and for one that fails again it lists the merges since the last green run. That goes before new features: one agent runs only the failed
+  step at those merges, and fixes or reverts the one that broke it.
+- **Before the game goes to staging or a release:** a green daily run of that commit.
+
 ## The whole check matrix
 
-Anyone may run `bash tools/check-all.sh` (Git Bash, in your worktree), also while others run it. It prints PASS or FAIL per step
+`bash tools/check-all.sh` without a switch (Git Bash) is what the daily run starts. It prints PASS or FAIL per step
 and the hashes, and keeps the whole output in `build/check-all.log`. It takes about 19 min while others work too (`--quick` 11 min), most of it the checks of air, survival, edits, public buildings and chunks for many. Run one per
 checkout: a second one there would share its `build/` folder. `check-relief.sh` and `check-organic.sh` are not part of it; anyone may
 run them too.

@@ -215,9 +215,7 @@ fn off(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, who: u16) ->
     isle.players[i].goes();
     for g in guests.iter_mut() {
         if g.who == who {
-            g.tell(&Tell::No { why: SENT_OFF });
-            g.who = 0;
-            g.leaves = true;
+            g.dismiss(SENT_OFF);
         }
     }
     desk.note(format!("{} was sent off", name_of(&isle.players[i].name)));
@@ -253,6 +251,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("memory\t{}", memory()));
         line(guests, at, &format!("doors\t{}", isle.book.len()));
         line(guests, at, &format!("houses\t{}", isle.houses.list.len()));
+        line(guests, at, &format!("ground\t{}", isle.ground.things.len()));
         line(guests, at, &format!("saved\t{}", desk.saved));
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {

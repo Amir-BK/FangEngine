@@ -312,6 +312,17 @@ void main() {
         // small stones and fallen bits near the eye
         col *= 1.0 - seen(0.03, pixel) * (0.30 * smoothstep(0.82, 0.96, lk_noise(w.xz + 7.0, 32.0)) - 0.01) * (1.0 - near);
         col = sk_turf(col, w.xz, green, sand, foot);
+        // the floor of a wood (grove.rs: floor), brown and dark: needles and bits of leaf lying every way, some of them pale
+        float litter = (1.0 - green) * clamp((col.r / max(col.g, 0.001) - 1.05) * 4.0, 0.0, 1.0) * smoothstep(0.50, 0.38, col.r);
+        if (litter > 0.0) {
+            vec2 needle = vec2(120.0, 30.0);
+            float f1 = lk_noise(w.xz * mat2(0.6, 0.8, -0.8, 0.6) * needle, 1.0);
+            float f2 = lk_noise(w.xz * mat2(-0.39, 0.92, -0.92, -0.39) * needle + 5.0, 1.0);
+            float f3 = lk_noise(w.xz * mat2(-0.99, 0.12, -0.12, -0.99) * needle + 9.0, 1.0);
+            float s6 = litter * seen(0.022, pixel);
+            col *= 1.0 + s6 * (0.70 * smoothstep(0.66, 0.90, max(f1, max(f2, f3))) - 0.40 * smoothstep(0.42, 0.20, min(f1, min(f2, f3))));
+            col = mix(col, col * vec3(1.35, 1.10, 0.85), litter * smoothstep(0.55, 0.80, lk_noise(w.xz + 41.0, 3.0)) * seen(0.33, pixel));
+        }
         // the wind's ripples on sand
         col *= 1.0 + 0.065 * sand * seen(0.5, pixel) * sin(dot(w.xz, vec2(9.0, 6.0)) + 7.0 * lk_noise(w.xz, 1.0));
         // tufts stand up: roughen the normal near the eye

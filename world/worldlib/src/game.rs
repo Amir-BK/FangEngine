@@ -47,9 +47,11 @@ use crate::boats::{self, Boats};
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
 use crate::editor::Editor;
+use crate::markers::Markers;
 use crate::pointer::Pointer;
 use crate::character::{Boom, Character, BODY_RADIUS, GAIT_NAMES, SWIM_DEPTH, SWIM_IN};
 use crate::flight::{self, Flight, PlaneView, GU};
+use crate::ladders;
 use crate::led::Led;
 use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
@@ -159,6 +161,7 @@ pub struct Game {
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
     island_choice: Option<u32>,   // explicit host choice for island radius (None lets enable_survival default it on)
+    pub markers: Markers,         // the places marked on the map (markers.rs)
     pub pointer: Pointer,         // edit mode: aim and click (pointer.rs); off until F2
     pub alt_cap: f64, // the free-fly camera goes no higher than this, game units
     pub host_streams: bool, // the host builds the chunks beyond the 3 x 3 itself (a timed loop, world.build_next); update() builds none
@@ -227,6 +230,7 @@ impl Game {
             skies: None,
             editor: Editor::new(),
             island_choice: None,
+            markers: Markers::new(),
             pointer: Pointer::new(),
             alt_cap: 14000.0,
             host_streams: false,
@@ -538,13 +542,18 @@ impl Game {
         true
     }
 
+    // Is the figure on a ladder, or on the roof or the loft one leads to, from where nothing down there is boarded?
+    fn aloft(&self) -> bool {
+        self.ch.climbing || self.world.a_ladder(self.ch.x, self.ch.y, self.ch.z, true).is_some()
+    }
+
     // The car F would take: one within reach of the figure, unless the plane is in reach and nearer.
     pub fn car_in_reach(&self) -> Option<(f64, usize, usize)> {
         let cars = match &self.cars {
             Some(c) => c,
             None => return None,
         };
-        if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.ch.swimming {
+        if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.ch.swimming || self.aloft() {
             return None;
         }
         let car = match cars.in_reach(self.ch.x, self.ch.y) {
@@ -576,7 +585,7 @@ impl Game {
 
     // The nearest boat within reach of the figure, wading and swimming too.
     fn boat_near(&self) -> Option<(f64, usize)> {
-        if !self.char_mode || self.aboard() || self.driving() {
+        if !self.char_mode || self.aboard() || self.driving() || self.aloft() {
             return None;
         }
         match &self.boats {
@@ -1041,7 +1050,7 @@ impl Game {
     // Is a plane within reach of the figure's F?
     pub fn plane_in_reach(&self) -> bool {
         match &self.flight {
-            Some(f) => self.char_mode && !self.ch.swimming && !self.boating() && f.in_reach(self.ch.x, self.ch.y),
+            Some(f) => self.char_mode && !self.ch.swimming && !self.boating() && !self.aloft() && f.in_reach(self.ch.x, self.ch.y),
             None => false,
         }
     }
@@ -1456,25 +1465,47 @@ impl Game {
                 dir = None;
                 face = None;
             }
-            self.ch.step(dt, dir, face, gait.walk, gait.sprint);
-            if gait.face_camera && dir.is_none() {
+            if dead {
+                self.ch.let_go();
+            }
+            // a step on a ladder is one in place of all that follows (ladders.rs)
+            let climbed = self.world.collide && !held && self.ch.climb(&self.world, dt, fwd, dir, gait.sprint);
+            if self.ch.climbing {
+                if let Some(h) = &self.ch.rungs {
+                    self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
+                }
+            }
+            if !climbed {
+                self.ch.step(dt, dir, face, gait.walk, gait.sprint);
+            }
+            if gait.face_camera && dir.is_none() && !climbed {
                 // standing still and aiming: the figure turns on the spot
                 self.ch.turn_to(self.boom.yaw, dt);
             }
-            if self.world.collide && !held {
+            if self.world.collide && !held && !climbed {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
             }
-            if !held {
+            if !held && !climbed {
                 self.ch.keep_swimming(ox, oy, &self.world, dt);
             }
             let nx = (self.ch.x / 1000.0).floor() as i32;
             let ny = (self.ch.y / 1000.0).floor() as i32;
             self.world.stream(nx, ny, 1, 0);
-            if !held {
+            if !held && !climbed {
+                let was = self.ch.z;
                 self.ch.ground(&self.world);
+                // (out of a window one jumps by survive_window.rs)
+                if self.survival.as_ref().map(|s| s.leap.is_some()).unwrap_or(false) {
+                    self.ch.drop = 0.0;
+                } else if self.ch.drop > 0.0 || self.world.may_fall(ox, oy, was) {
+                    let high = self.ch.come_down(was, dt);
+                    if let Some(s) = self.survival.as_mut() {
+                        s.fell(high);
+                    }
+                }
             }
             self.ch.limp = dead && self.ch.swimming;
             self.ch.set_sneaking(gait.sneak);
@@ -1506,7 +1537,9 @@ impl Game {
         } else {
             // the figure stands still while the camera flies
             self.ch.set_sneaking(false);
-            self.ch.step(dt, None, None, false, false);
+            if !self.ch.climbing {
+                self.ch.step(dt, None, None, false, false);
+            }
             self.ch.animate(dt);
             self.ch.float(&self.world, self.seconds, dt);
             if mouse_dx != 0 {

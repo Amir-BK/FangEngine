@@ -22,7 +22,8 @@ use crate::nightlights::Lamp;
 use crate::obstacle::Obstacle;
 use crate::scatter;
 use crate::shapes::{pt, tri_out};
-use crate::grove::Grove;
+use crate::farmap;
+use crate::grove::{self, Grove};
 use crate::sites::Ask;
 use crate::town::{self, HouseSpec};
 use crate::townprops;
@@ -115,7 +116,7 @@ pub fn surf(hn: &[f32; 121], lx: f64, ly: f64) -> f64 {
     }
 }
 
-pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights) -> Color {
+pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, slope: f64, w: Weights, wood: f64) -> Color {
     let rn = ctx.road_near(x, y);
     let mut dirt = 0.0;
     if rn < ROAD_HALF + 210.0 {
@@ -125,7 +126,10 @@ pub fn ground_colour(ctx: &Ctx, look: &Look, pal: &Pal, x: f64, y: f64, h: f64, 
         }
         dirt = (1.0 - e / 210.0) * 0.55;
     }
-    let c0 = land_colour(&ctx.seed, x, y, w, dirt, look);
+    let mut c0 = land_colour(&ctx.seed, x, y, w, dirt, look);
+    if wood > 0.0 && !ctx.on_pad(x, y) && ctx.air_clear(x, y, 900.0) {
+        c0 = grove::floor(look, x, y, c0, wood * (1.0 - dirt / 0.55) * (1.0 - ((h - 4500.0) / 2000.0).max(0.0).min(1.0)), true);
+    }
     let mut sl = slope;
     let mut mount = -1.0;
     if ctx.seed.relief {
@@ -221,10 +225,20 @@ const FILM_HIGH: f64 = 14.0; // no film on ground that stands higher over the se
 // across the edge comes out about half as steep, on each side from its own ground (streetcheck's `seam` says how much that shows).
 fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64) {
     let n = NODES as i32;
+    // the share of forest at the corners, which the neighbours have too, and between them for the colour of the floor
+    let mut woods = [0.0f64; 4];
+    if pal.forest {
+        let mut lobes = Lobes::new();
+        for k in 0..4 {
+            woods[k] = farmap::forest_share(&ctx.seed, &mut lobes, ox + ((k & 1) as f64) * 1000.0, oy + ((k >> 1) as f64) * 1000.0);
+        }
+    }
     for j in 0..n {
         for i in 0..n {
             let x = ox + (i as f64) * 100.0;
             let y = oy + (j as f64) * 100.0;
+            let (fu, fv) = ((i as f64) * 0.1, (j as f64) * 0.1);
+            let wood = (woods[0] * (1.0 - fu) + woods[1] * fu) * (1.0 - fv) + (woods[2] * (1.0 - fu) + woods[3] * fu) * fv;
             let mut h = [0.0f64; 4];
             for k in 0..4 {
                 let ii = i + if k == 0 { -1 } else if k == 1 { 1 } else { 0 };
@@ -241,7 +255,7 @@ fn smooth_ground(b: &mut Batch, ctx: &Ctx, look: &Look, pal: &Pal, hn: &[f32; 12
             let gy = (h[3] - h[2]) / 200.0;
             b.smooth_normals.push(Vec3::new(-gx as f32, 1.0, -gy as f32).normalized());
             let w = biome_weights(&ctx.seed, x, y);
-            b.smooth_colors.push(ground_colour(ctx, look, pal, x, y, hn[(j * n + i) as usize] as f64, (gx * gx + gy * gy).sqrt(), w));
+            b.smooth_colors.push(ground_colour(ctx, look, pal, x, y, hn[(j * n + i) as usize] as f64, (gx * gx + gy * gy).sqrt(), w, wood));
         }
     }
 }
@@ -324,11 +338,11 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                 // (v00, v01, v10) and (v10, v01, v11), centroids a third / two thirds into the cell
                 let ha = (h00 + h01 + h10) / 3.0;
                 let sa = (((h10 - h00) * (h10 - h00) + (h01 - h00) * (h01 - h00)).sqrt()) / 100.0;
-                let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w);
+                let ca = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.3333) * 100.0, oy + ((j as f64) + 0.3333) * 100.0, ha, sa, w, 0.0);
                 b.add_tri(v00, v01, v10, ca);
                 let hb = (h10 + h01 + h11) / 3.0;
                 let sb = (((h11 - h01) * (h11 - h01) + (h11 - h10) * (h11 - h10)).sqrt()) / 100.0;
-                let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w);
+                let cb = ground_colour(&ctx, look, pal, ox + ((i as f64) + 0.6667) * 100.0, oy + ((j as f64) + 0.6667) * 100.0, hb, sb, w, 0.0);
                 b.add_tri(v10, v01, v11, cb);
             }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
@@ -448,7 +462,10 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             for i in 0..moved.gone.len() {
                 obs.push(moved.gone[i]);
             }
-            scatter::add_bushes(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, &empty, cx, cy, ch.forest);
+            scatter::add_bushes(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, &empty, cx, cy, ch.forest, &mut ch.grove);
+            if pal.forest && ch.forest {
+                scatter::add_undergrowth(&mut b, &ctx, pal, &ch.hn, &obs, &ch.keep, cx, cy, &mut ch.grove);
+            }
             obs.truncate(n);
         }
         for i in 0..moved.placed.len() {

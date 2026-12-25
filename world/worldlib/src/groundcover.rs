@@ -576,6 +576,29 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
                 } else {
                     continue;
                 }
+            } else if (under || edge) && pal.forest && ch.forest {
+                // the floor of a tall wood: bilberry in low drifts, ferns in others, some of them dried, and thin grass between them
+                let berry = vnoise2(x / 360.0, y / 360.0, 78);
+                let ferns = ((clump - 0.40) * 2.4).max(0.04).min(0.44);
+                if r < 0.60 * ((berry - 0.52) * 5.0).max(0.0).min(1.0) {
+                    kind = SHRUB;
+                    size = 9.0 + 9.0 * s;
+                    col = blend(ground, if roll(gx, gy, 69) < 0.16 { Color::rgb(112, 74, 50) } else { Color::rgb(62, 92, 48) }, 0.8);
+                } else if roll(gx, gy, 69) < 0.02 {
+                    kind = SHRUB;
+                    size = 20.0 + 14.0 * s;
+                    col = blend(ground, Color::rgb(66, 104, 46), 0.8);
+                } else if r < ferns {
+                    kind = FERN;
+                    size = 11.0 + 13.0 * s * (0.5 + clump);
+                    let dead = roll(gx, gy, 68) < 0.12 + 0.9 * (patch - 0.5).max(0.0);
+                    col = blend(ground, if dead { Color::rgb(134, 98, 60) } else if tall > 0.5 { Color::rgb(70, 112, 46) } else { Color::rgb(92, 122, 50) }, 0.75);
+                } else if r < ferns + 0.05 + 0.34 * lush {
+                    kind = GRASS;
+                    size = 6.0 + 6.0 * s;
+                } else {
+                    continue;
+                }
             } else if !under && edge && house > 500.0 && roll(gx, gy, 69) < 0.045 * lush * (clump * 2.0).min(1.0) {
                 kind = SHRUB;
                 size = 24.0 + 18.0 * s;

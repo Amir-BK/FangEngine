@@ -16,6 +16,7 @@ use crate::barn;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
+use crate::ladders::Mount;
 use crate::premises;
 use crate::sites;
 use crate::town::{self, HouseSpec};
@@ -229,6 +230,8 @@ pub struct HouseWalk {
     pub walls: Vec<WallRun>,
     pub cuts: Vec<Cut>,
     pub stairs: Vec<Flight>,
+    pub holes: Vec<Cut>,    // the pieces of its walls that are broken (breakwall.rs), windows among them; none of them is in `cuts`
+    pub ways: Vec<Cut>,     // and where one can walk through them
     pub solid: Vec<Block>,  // walls with the doorways cut out of them, what is over the doorways, and door leaves standing free
     pub rails: Vec<WallRun>, // round the stair holes (floor: the storey they stand on)
     pub floors: Vec<Block>, // what is stood on indoors: z1 the floor, z0 the ceiling below it
@@ -239,6 +242,9 @@ pub struct HouseWalk {
     pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
     pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
+    pub ladders: Vec<Mount>, // and what they lead to (ladders.rs): what is stood on up there, z1 its top,
+    pub decks: Vec<Block>,
+    pub edges: Vec<Block>,   // and what holds a walker there
     pub hollow: bool,        // furniture that opens is meshed without its fronts (where doors work; survive_loot.rs draws them)
 }
 
@@ -558,7 +564,7 @@ fn minus(pieces: &mut Vec<(f64, f64)>, c0: f64, c1: f64) {
 }
 
 // Pushes a disc of radius r at (a, f) out of a box's plan. True if it moved.
-fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
+pub(crate) fn push_rect(a: &mut f64, f: &mut f64, r: f64, b: &Block) -> bool {
     let ea = *a - (*a).max(b.a0).min(b.a1);
     let ef = *f - (*f).max(b.f0).min(b.f1);
     let d2 = ea * ea + ef * ef;
@@ -676,6 +682,15 @@ impl HouseWalk {
         }
     }
 
+    // Every way through a wall: the holes in it, doorways among them, and then those broken into it.
+    pub fn passages(&self) -> usize {
+        self.cuts.len() + self.ways.len()
+    }
+
+    pub fn passage(&self, n: usize) -> Cut {
+        if n < self.cuts.len() { self.cuts[n] } else { self.ways[n - self.cuts.len()] }
+    }
+
     // Is there a wall of storey k at a point of the plan (holes not considered)?
     pub fn wall_at(&self, k: usize, a: f64, f: f64) -> bool {
         for i in 0..self.walls.len() {
@@ -713,11 +728,14 @@ impl HouseWalk {
         premises::reshape(&mut h);
         barn::reshape(&mut h);
         h.add_stairs(plan);
+        h.add_holes(doors);
+        h.add_ways(ctx);
         h.add_solid();
         h.add_leaves(doors);
         h.add_floors();
         h.add_rails();
         h.add_steps(ctx);
+        h.add_trim();
         h.hollow = doors.worked;
         h
     }
@@ -746,6 +764,8 @@ impl HouseWalk {
             walls: Vec::new(),
             cuts: Vec::new(),
             stairs: Vec::new(),
+            holes: Vec::new(),
+            ways: Vec::new(),
             solid: Vec::new(),
             rails: Vec::new(),
             floors: Vec::new(),
@@ -755,6 +775,9 @@ impl HouseWalk {
             leaves: Vec::new(),
             doors: Vec::new(),
             pieces: Vec::new(),
+            ladders: Vec::new(),
+            decks: Vec::new(),
+            edges: Vec::new(),
             tris: 0,
             hollow: false,
         }
@@ -775,7 +798,7 @@ impl HouseWalk {
     fn add_trim(&mut self) {
         for n in 0..self.cuts.len() {
             let c = self.cuts[n];
-            if c.side < 0 || !self.rich {
+            if c.side < 0 || !self.rich || self.window_gone(&c) {
                 continue;
             }
             let far = if c.door { 5.0 } else { 9.0 };
@@ -792,7 +815,9 @@ impl HouseWalk {
                 self.trim.push(if c.along_i { Block::new(lo, hi, v0, v1, z0, z1) } else { Block::new(v0, v1, lo, hi, z0, z1) });
             }
         }
-        if self.spec.civic == 0 {
+        // (these have fronts of their own, without them)
+        let civic = self.spec.civic;
+        if civic == 0 || crate::premises::is(civic) || crate::flats::is(civic) || crate::barn::is(civic) || crate::lodge::is(civic) || crate::sites::of_sites(civic) {
             return;
         }
         let (z, roof) = (self.spec.base, self.top());
@@ -1018,6 +1043,13 @@ impl HouseWalk {
                 let (q0, q1) = if w.along_i { (w.b.f0, w.b.f1) } else { (w.b.a0, w.b.a1) };
                 if c.door && c.floor == w.floor && c.along_i == w.along_i && c.t1.min(q1) - c.t0.max(q0) > 0.5 {
                     minus(&mut pieces, c.lo, c.hi);
+                }
+            }
+            if self.holes.len() > 0 {
+                let list = self.hollows(i);
+                for n in 0..list.len() {
+                    minus(&mut pieces, list[n].0, list[n].1);
+                    self.add_hollow(i, list[n].0, list[n].1, &list[n].2);
                 }
             }
             for n in 0..pieces.len() {
@@ -1409,6 +1441,12 @@ impl HouseWalk {
                 moved = true;
             }
         }
+        for i in 0..self.edges.len() {
+            let b = self.edges[i];
+            if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
         for i in 0..self.stairs.len() {
             let s = self.stairs[i];
             // solid where it is too high to step onto, from the side and from behind; one walks under a hung one, up the flight below it
@@ -1425,7 +1463,7 @@ impl HouseWalk {
         moved
     }
 
-    // The highest floor, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
+    // The highest floor, deck, stair or doorstep of this house at (x, y) that is not more than a step above z, and whether (x, y) is inside
     // the footprint.
     pub fn surface(&self, x: f64, y: f64, z: f64) -> Option<(f64, bool)> {
         let dx = x - self.cx;
@@ -1438,6 +1476,12 @@ impl HouseWalk {
         let lim = z + STEP_UP;
         for i in 0..self.floors.len() {
             let b = self.floors[i];
+            if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
+                best = Some(b.z1);
+            }
+        }
+        for i in 0..self.decks.len() {
+            let b = self.decks[i];
             if b.has(a, f) && b.z1 <= lim && (best.is_none() || b.z1 > best.unwrap_or(0.0)) {
                 best = Some(b.z1);
             }
@@ -1650,6 +1694,9 @@ impl HouseWalk {
                     break;
                 }
             }
+            if !through && self.holes.len() > 0 {
+                through = self.through_holes(i, from, to, ta, tb.max(ta));
+            }
             if !through {
                 best = ta;
             }
@@ -1659,6 +1706,9 @@ impl HouseWalk {
         for i in 0..floors + top {
             let b = if i < floors { self.floors[i] } else { self.cover[0] };
             best = best.min(enter_box(from, to, &b, 0.0));
+        }
+        for i in 0..self.decks.len() {
+            best = best.min(enter_box(from, to, &self.decks[i], 0.0));
         }
         best
     }

@@ -56,7 +56,7 @@ impl Dice {
     fn ask(&mut self) -> Ask
         ensures { specs.ask_short result }
     {
-        let kind = self.below(12);
+        let kind = self.below(14);
         if kind == 9 {
             let (lot_x, lot_y) = (self.next(), self.next());
             return Ask::House { lot_x, lot_y };
@@ -68,6 +68,12 @@ impl Dice {
         if kind == 11 {
             let (from, to) = (self.u8(), self.u8());
             return Ask::Move { from, to };
+        }
+        if kind == 12 {
+            return Ask::Drop { from: self.u8() };
+        }
+        if kind == 13 {
+            return Ask::Pick { id: self.u32() };
         }
         if kind == 0 {
             return Ask::Looks { looks: self.bytes(16) };
@@ -140,7 +146,7 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(13) {
+        match self.below(14) {
             10 => {
                 let (lot_x, lot_y, seed) = (self.next(), self.next(), self.u32());
                 let marks = self.marks();
@@ -151,6 +157,11 @@ impl Dice {
                 return Tell::Mark { lot_x, lot_y, id, count };
             }
             12 => return Tell::Bag { pockets: self.pockets() },
+            13 => {
+                let (id, item, count) = (self.u32(), self.u8(), self.u16());
+                let (x, y, z) = (self.u32(), self.u32(), self.u32());
+                return Tell::Lies { id, item, count, x, y, z };
+            }
             0 => {
                 let (who, step, key, seed) = (self.u16(), self.u32(), self.bytes(16), self.bytes(32));
                 let (island, options) = (self.u32(), self.u16());
