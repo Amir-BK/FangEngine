@@ -10,6 +10,7 @@ use worldgen::roads::OMT_F;
 use worldgen::terrain::Ctx;
 use worldlib::bikes;
 use worldlib::cardrive::{world_point, CarState};
+use worldlib::carmodel::ALL_STYLES;
 use worldlib::cars;
 use worldlib::character::{Character, BODY_RADIUS};
 use worldlib::fingerprint::Mix;
@@ -640,6 +641,13 @@ fn requests(check: &mut Check) {
     println!("      seeded: {} asked, {} named, hash {:016x}", asked, named, hash.get());
     check.line(named >= 15 && wrong == 0, &format!("fleet: `seeded` answers the same whether the chunk is there or not ({} answers differ)", wrong));
     check.line(outside == 0 && bare.live == 0, &format!("fleet: and names only what stands there, and builds no chunk ({} wrong)", outside));
+    // a record from a bad save: a car of a style that there is none of is not taken
+    let p = places[0];
+    let mut bad = record(Home { kind: CAR, cx: 900, cy: 900, n: 0 }, STANDS, (p[0] as f64) * 1000.0 + 500.0, (p[1] as f64) * 1000.0 + 500.0, 0.0);
+    bad.style = ALL_STYLES as u8;
+    settle(&mut used, p);
+    used.fleet_put(2, &bad);
+    check.line(!has_box(&used, &bad), "fleet: a car of a style that there is none of is not taken");
     // and bytes of any kind are no state
     let mut taken = 0;
     for k in 0..400u32 {
@@ -653,8 +661,31 @@ fn requests(check: &mut Check) {
     check.line(taken == 0, "fleet: bytes of another length are no state");
 }
 
+// What `seeded` costs for homes a line might name: chunks all over the island, each new to the world, and then asked again.
+fn times_seeded() {
+    let mut w = many();
+    let reach = (w.seed.island / 1000) as u32;
+    let mut dice = Dice { s: 20261232 };
+    let asked: Vec<Home> = (0..4000u32).map(|k| Home { kind: (k % 2) as u8, cx: dice.below(2 * reach) as i32 - reach as i32, cy: dice.below(2 * reach) as i32 - reach as i32, n: 0 }).collect();
+    for round in ["new", "again"] {
+        for kind in [CAR, BIKE] {
+            let (mut sum, mut worst, mut n) = (0.0f64, 0.0f64, 0u32);
+            for h in asked.iter().filter(|h| h.kind == kind) {
+                let t = Instant::now();
+                std::hint::black_box(fleet::seeded(&mut w, h).is_some());
+                let s = t.elapsed().as_secs_f64();
+                sum += s;
+                worst = worst.max(s);
+                n += 1;
+            }
+            eprintln!("fleet: seeded, {} {}: {} calls, {:.0} us each, the worst {:.0} us", if kind == CAR { "a car" } else { "a bicycle" }, round, n, sum * 1.0e6 / n as f64, worst * 1.0e6);
+        }
+    }
+}
+
 // What `settle` costs with vehicles: when nothing changed, and for chunks that get theirs.
 pub fn times() {
+    times_seeded();
     let mut w = many();
     let places = towns(&w, 12);
     let (mut build, mut dress, mut vehicles) = (0.0, 0.0, 0usize);

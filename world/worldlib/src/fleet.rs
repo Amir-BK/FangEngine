@@ -184,9 +184,9 @@ impl World {
     }
 
     // How the record `id` is from now on. GONE: there is none, and the seed's stands there again. Other numbers than one can stand at, or a
-    // kind or a `how` that there is none of, are not taken.
+    // kind, a `how` or a car's style that there is none of, are not taken.
     pub fn fleet_put(&mut self, id: u32, s: &Stand) {
-        if s.how > ROLLS || (s.how != GONE && (s.home.kind > BIKE || !s.sound())) {
+        if s.how > ROLLS || (s.how != GONE && (s.home.kind > BIKE || !s.sound() || (s.home.kind == CAR && s.style as usize >= ALL_STYLES))) {
             return;
         }
         let mut at = 0;
