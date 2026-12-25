@@ -148,9 +148,11 @@ What differs from the plan above, and what was settled on the way.
   share of 1000 hold. A room without a piece that holds things has it on the floor. The ski lodge's are in its hall (not on the landing or among the skis), the police's in a station's rooms. A piece
   that an edit file placed gets none.
 - **Bodies:** the rounds of the two rifles do not count against the pocket (`loot::in_pocket`), so that a body carries all it did before.
+- **Revolver beyond a few paces:** its 2.2 falls under a walker's 2.1 from about 9 m on with Advanced Ballistics, so that it then takes two.
+- **Crossbow:** drops fast at 110 m/s (the 20 m zero is the usual one, 17 units low at 25 m). Its noise is 0.06 of a rifle's, about 2 m.
 - **Sawn-off:** its load is the table's (380 m/s, 0.009, pattern 0.10) with a shell's 9 pellets as in the shotgun, whose own speed is 400. `weapon.rs` gives it 7 pellets and a fan of 0.42 without Advanced Ballistics.
 - **Blows:** the heavy ones are the bat's swing, the fire axe's 1.3 times and the sledgehammer's 1.6 times as long (`strikes::pace`); the crowbar chops with the hatchet's, the machete only cuts. Wind-up: crowbar 0.1,
-  fire axe 0.18, sledgehammer 0.25 s. Against things the fire axe needs about a third fewer blows than the hatchet, rounded up where the sledgehammer would else be no better on a wall
+  fire axe 0.18, sledgehammer 0.25 s. The sledgehammer is not carried as far round as the bat (keys of its own): with the bat's an arm lay across the chest. Against things the fire axe needs about a third fewer blows than the hatchet, rounded up where the sledgehammer would else be no better on a wall
   (`breaking.rs`).
 - **Held:** the revolver as the pistol is; it and the sawn-off sway as short guns do. The carbine has a carrying handle, the AK and the carbine change magazines, the revolver swings its cylinder out, the
   sawn-off breaks open, the crossbow is drawn and a bolt laid in (a sound of its own, `cock`).

@@ -1054,7 +1054,7 @@ impl Survival {
             loot::crate_contents(n, &mut out);
             return out;
         }
-        loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, self.arms, &mut out);
+        loot::body_contents(mix(mix(self.seed, 0xb0d7), n), t.thing, self.arms || self.loot.shelves.shared, &mut out);
         // (the newer rounds do not count here: what would have been in the pocket without them still is)
         if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES && st.item != item::AMMO_556 && st.item != item::AMMO_762) {
             if let Some(id) = loot::in_pocket(mix(mix(self.seed, 0x90c7), n) % 100) {
