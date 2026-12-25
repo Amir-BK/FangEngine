@@ -42,7 +42,7 @@ use worldgen::biome::{biome_at, biome_name, DESERT, SWAMP};
 use worldgen::edits::Edits;
 use worldgen::roads::{hub, town_at};
 
-use crate::boatmodel::MOTOR;
+use crate::boatmodel::{FERRY, MOTOR};
 use crate::boats::{self, Boats};
 use crate::cardrive::KMH_PER_SPEED;
 use crate::cars::{Cars, EXIT_SPEED};
@@ -377,6 +377,7 @@ impl Game {
         if !on {
             self.abandon_boat();
             self.boats = None;
+            self.world.rafts.clear();
         } else if self.boats.is_none() {
             self.boats = Some(Boats::new());
             self.boats_for = (usize::MAX, 0, false);
@@ -664,6 +665,10 @@ impl Game {
     fn put_figure(&mut self, x: f64, y: f64, yaw: f32) {
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
         self.ch.place(x, y, yaw);
+        // on to the ferry's deck one steps from the wheel, not from the water under it
+        if let Some(z) = self.world.raft_surface(x, y, 1.0e9) {
+            self.ch.z = z;
+        }
         self.ch.ground(&self.world);
         self.boom = Boom::new(yaw);
         self.cam.x = x;
@@ -1790,7 +1795,7 @@ impl Game {
             None => return None,
         };
         match &self.boats {
-            Some(b) => Some(if b.kind_of(i) == MOTOR { "DRIVE BOAT" } else { "ROW" }),
+            Some(b) => Some(if b.kind_of(i) == FERRY { "TAKE THE WHEEL" } else if b.kind_of(i) == MOTOR { "DRIVE BOAT" } else { "ROW" }),
             None => None,
         }
     }

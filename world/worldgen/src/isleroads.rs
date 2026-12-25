@@ -29,6 +29,7 @@ use crate::organic_rng::js_atan2;
 use crate::organic_streets::{COUNTRY, DIRT, HIGHWAY, RURAL};
 use crate::outposts::{Site, BASE, LAB, MEMORIAL, NUCLEAR, PRISON};
 use crate::water::{cos64, sin64};
+use crate::places::{choose, choose_park, Park, Places};
 use crate::roads::{organic_radius, town_at, Town, HAMLET, LOT_SLOPE, OMT_F, TOWN, TOWN_REGION};
 use crate::terrain::{seg_dist, BANK, LOT_OFF_RIVER};
 
@@ -38,6 +39,7 @@ const LAKE_BANK: f64 = 450.0;
 const RIVER_BANK: f64 = 120.0;
 const FENCE: f64 = 700.0; // round an airfield's compound
 const YARD: f64 = 330.0; // round a site's square
+const TRIES: usize = 12; // for places a road can reach
 const RING: f64 = 420.0; // beyond a town's circle: where its gates are looked for
 const NEW_GATE: f32 = 5000.0; // what one more way into a town costs
 const APART: f64 = 0.72; // the cosine between two gates of a town, at most
@@ -108,10 +110,22 @@ pub struct IsleRoads {
     pub pieces: Vec<OPiece>,
     pub nodes: Vec<ONode>,
     pub lots: Vec<OLot>,
-    pub civic: bool, // Seed::civic: with barns among the lots, and the ski lodge
-    pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge, which is the last lot
+    pub civic: bool, // Seed::civic: with barns among the lots, the ski lodge and the places' houses, and with what stands on the places
+    pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge
+    pub places: Places, // the places there is one of (places.rs); their lots come after the lodge's
     piece_at: Shelf,
     node_at: Shelf,
+}
+
+// One piece of land with its roads found, but not drawn yet.
+struct Laid<'a> {
+    isle: Isle,
+    net: Net<'a>,
+    p: Vec<Place>,
+    goals: Vec<Goal>,
+    ends: Vec<(u32, usize)>, // the cell each goal's road begins in
+    cut_off: Vec<[f64; 2]>,
+    joined: usize,
 }
 
 // Things by the tile their middle is in, so that a chunk finds those near it.
@@ -744,6 +758,9 @@ impl IsleRoads {
         net.organic = water.organic;
         net.air = water.air;
         net.sites = water.sites.clone();
+        for i in 0..net.sites.len() {
+            net.sites[i].2.z = net.places.level_of(&net.sites[i].2);
+        }
         for i in 0..water.fields.len() {
             let f = water.fields[i];
             let mut a = Airfield::none(f.sh, f.tx, f.ty);
@@ -796,11 +813,59 @@ impl IsleRoads {
         }
     }
 
+    // The levelled ground of the places, where they stand.
+    pub fn standing(&self) -> Vec<[f64; 9]> {
+        if self.civic {
+            self.places.pads()
+        } else {
+            Vec::new()
+        }
+    }
+
+    // (and the planted park: places.rs's `cleared`)
+    pub fn cleared(&self) -> Option<[f64; 9]> {
+        if self.civic {
+            self.places.cleared()
+        } else {
+            None
+        }
+    }
+
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let all = isles(seed);
-        let mut out = IsleRoads::net_of(seed, all[0], water, towns, fields, sites);
+        let mut park = None;
+        let mut laid: Vec<Laid> = Vec::new();
+        for i in 0..all.len() {
+            laid.push(IsleRoads::net_of(seed, all[i], water, towns, fields, sites, &mut park));
+        }
+        // (chosen with and without Seed::civic, as the sites are, so that every road and farm is the same; what stands there comes with it)
+        let mut places = Places::none();
+        let mut roads: Vec<[f64; 2]> = Vec::new();
+        for i in 0..laid.len() {
+            laid[i].cells(&mut roads);
+        }
+        // (a gate no road can come to, on a narrow headland: its place is looked for again elsewhere)
+        let mut shut: Vec<[f64; 2]> = Vec::new();
+        for _ in 0..TRIES {
+            places = choose(seed, water, towns, fields, sites, &roads, &park, &shut);
+            let before = shut.len();
+            for g in places.goals().iter() {
+                for i in 0..laid.len() {
+                    if laid[i].holds(seed, g) && !laid[i].open_to(g) {
+                        shut.push([g.x, g.y]);
+                    }
+                }
+            }
+            if shut.len() == before {
+                break;
+            }
+        }
+        for i in 0..laid.len() {
+            laid[i].reach(seed, &places);
+        }
+        let mut out = laid[0].drawn(seed);
         for i in 1..all.len() {
-            let more = IsleRoads::net_of(seed, all[i], water, towns, fields, sites);
+            let more = laid[i].drawn(seed);
             // the junctions of each piece of land are numbered from 0
             let mut from: u32 = 0;
             for k in 0..out.roads.len() {
@@ -834,6 +899,9 @@ impl IsleRoads {
         out.node_at = Shelf::new(&middles);
         out.pieces = pieces;
         out.nodes = nodes;
+        let mut sites = sites.clone();
+        sites.extend(places.squares()); // (what keeps off a site keeps off these)
+        let sites = &sites;
         out.lots = farms(seed, water, towns, fields, sites, &out);
         if seed.civic {
             barns(seed, water, towns, fields, sites, &mut out);
@@ -841,14 +909,17 @@ impl IsleRoads {
                 out.lots.push(lodge);
                 out.lift = Some(lift);
             }
+            for mut l in places.lots() {
+                l.idx = out.lots.len() as i32;
+                out.lots.push(l);
+            }
         }
+        out.places = places;
         out
     }
 
-    // The roads and the ways into town of one piece of land, and nothing else yet.
-    fn net_of(seed: &Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
-        let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+    // Finds the roads of one piece of land. `park`: the memorial's, chosen on the main island on the way.
+    fn net_of<'a>(seed: &'a Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>, park: &mut Option<Park>) -> Laid<'a> {
         let mut net = Net::new(seed, isle);
         // what no road goes through
         let mut p: Vec<Place> = Vec::new();
@@ -861,7 +932,7 @@ impl IsleRoads {
             }
         }
         if p.len() == 0 {
-            return out;
+            return Laid { isle: isle, net: net, p: p, goals: Vec::new(), ends: Vec::new(), cut_off: Vec::new(), joined: 0 };
         }
         for q in 0..water.pools.len() {
             if !isle.main {
@@ -1020,46 +1091,139 @@ impl IsleRoads {
         }
         grade(&mut net, &p);
         tracks(&mut net, &mut p);
+        let mut out = Laid { isle: isle, net: net, p: p, goals: Vec::new(), ends: Vec::new(), cut_off: cut_off, joined: joined };
         // the airfields and the sites
         let mut goals: Vec<Goal> = Vec::new();
         for i in 0..fields.len() {
             goals.push(field_goal(&fields[i]));
         }
+        let mut places = Places::none();
+        if isle.main {
+            let mut roads: Vec<[f64; 2]> = Vec::new();
+            out.cells(&mut roads);
+            *park = choose_park(seed, water, towns, fields, sites, &roads);
+            places.park = park.clone();
+            out.keep_off(&places);
+        }
         for i in 0..sites.len() {
-            goals.push(site_goal(&sites[i]));
+            goals.push(places.gate_of(&sites[i]));
         }
         goals.sort_by(|u, v| rank(v.cls).cmp(&rank(u.cls)));
-        let mut ends: Vec<(u32, usize)> = Vec::new();
-        for i in 0..goals.len() {
-            let g = goals[i];
-            if isle.shore(seed, g.x, g.y) <= 0.0 {
-                continue;
-            }
-            // the first free cell straight out of the gate
-            let mut k = net.cell(g.x + g.dx * CELL, g.y + g.dy * CELL);
-            for q in 0..5 {
-                if net.price(k) < NO {
-                    break;
-                }
-                k = net.cell(g.x + g.dx * CELL * (2.0 + 0.5 * q as f64), g.y + g.dy * CELL * (2.0 + 0.5 * q as f64));
-            }
-            if net.price(k) >= NO {
-                continue;
-            }
-            if net.links[k] != 0 {
-                ends.push((k as u32, i));
-                continue;
-            }
-            if let Some(path) = to_road(&mut net, &mut p, k) {
-                net.lay(&path, g.cls);
-                ends.push((k as u32, i));
+        out.join_all(seed, &goals);
+        out
+    }
+}
+
+impl Laid<'_> {
+    // The middles of the cells a road goes through.
+    fn cells(&self, out: &mut Vec<[f64; 2]>) {
+        for k in 0..self.net.links.len() {
+            if self.net.links[k] != 0 {
+                let q = self.net.at(k);
+                out.push([q.0, q.1]);
             }
         }
-        let (roads, entries) = draw(&mut net, &p, &goals, &ends);
-        out.roads = roads;
-        out.entries = entries;
-        out.cut_off = cut_off;
-        out.joined = joined;
+    }
+
+    // No road goes through these places from now on. (They were chosen where none does.)
+    fn keep_off(&mut self, places: &Places) {
+        let pads = places.pads();
+        for i in 0..pads.len() {
+            let p = pads[i];
+            let far = p[4] + p[5] + YARD;
+            for k in 0..self.net.stamp.len() {
+                let (x, y) = self.net.at(k);
+                if (x - p[0]).abs().max((y - p[1]).abs()) < far && self.net.links[k] == 0 && rpad_distance(&p, x, y, 1.0) < YARD {
+                    self.net.stamp[k] = 1;
+                    self.net.cost[k] = NO;
+                }
+            }
+        }
+    }
+
+    // Is this gate on this piece of land?
+    fn holds(&self, seed: &Seed, g: &Goal) -> bool {
+        self.p.len() > 0 && self.isle.shore(seed, g.x, g.y) > 0.0
+    }
+
+    // The first free cell straight out of a gate.
+    fn before(&mut self, g: &Goal) -> usize {
+        let mut k = self.net.cell(g.x + g.dx * CELL, g.y + g.dy * CELL);
+        for q in 0..5 {
+            if self.net.price(k) < NO {
+                break;
+            }
+            k = self.net.cell(g.x + g.dx * CELL * (2.0 + 0.5 * q as f64), g.y + g.dy * CELL * (2.0 + 0.5 * q as f64));
+        }
+        k
+    }
+
+    // Could a road come to it?
+    fn open_to(&mut self, g: &Goal) -> bool {
+        let k = self.before(g);
+        if self.net.price(k) >= NO {
+            return false;
+        }
+        self.net.begin();
+        self.net.open(k, 0.0, 255, 0.0);
+        while let Some(c) = self.net.next() {
+            if self.net.links[c] != 0 {
+                return true;
+            }
+            if !self.net.inside(c) {
+                continue;
+            }
+            for d in 0..8 {
+                let w = self.net.way(c, d);
+                if w < NO {
+                    let (g, to) = (self.net.g[c], self.net.step(c, d));
+                    self.net.open(to, g + w, d as u8, 0.0);
+                }
+            }
+        }
+        false
+    }
+
+    // A road to each of these gates, in their order.
+    fn join_all(&mut self, seed: &Seed, goals: &Vec<Goal>) {
+        for i in 0..goals.len() {
+            let g = goals[i];
+            let n = self.goals.len();
+            self.goals.push(g);
+            if !self.holds(seed, &g) {
+                continue;
+            }
+            let k = self.before(&g);
+            if self.net.price(k) >= NO {
+                continue;
+            }
+            if self.net.links[k] != 0 {
+                self.ends.push((k as u32, n));
+                continue;
+            }
+            if let Some(path) = to_road(&mut self.net, &mut self.p, k) {
+                self.net.lay(&path, g.cls);
+                self.ends.push((k as u32, n));
+            }
+        }
+    }
+
+    // The roads to the places that were chosen when all others lay.
+    fn reach(&mut self, seed: &Seed, places: &Places) {
+        if self.p.len() > 0 {
+            self.keep_off(places);
+            self.join_all(seed, &places.goals());
+        }
+    }
+
+    fn drawn(&mut self, seed: &Seed) -> IsleRoads {
+        let none = Vec::new();
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        if self.p.len() > 0 {
+            let (roads, entries) = draw(&mut self.net, &self.p, &self.goals, &self.ends);
+            out.roads = roads;
+            out.entries = entries;
+        }
         out
     }
 }

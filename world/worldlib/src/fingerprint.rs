@@ -196,6 +196,13 @@ impl Game {
             m.int(s.night.pulses as i64);
             m.int(s.night.waiting as i64);
             m.word(s.night.rng.state as u64);
+            s.signal.mix(&mut m);
+            if let Some(c) = &s.drops.answer {
+                m.long(c.x);
+                m.long(c.y);
+                m.long(c.high);
+                m.flag(c.open);
+            }
             out[6] = m.get();
 
             let mut m = Mix::new();

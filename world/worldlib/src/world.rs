@@ -156,7 +156,21 @@ fn of_houses(list: &Vec<Mark>) -> Vec<Mark> {
 const BREAKS: [u8; 11] = [edits::SHED, edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
 const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
+// A floor that is not the ground's: the deck of the ferry while she lies somewhere (boats.rs). Its middle, the way it is long, its half
+// length and width and its height.
+#[derive(Clone, Copy)]
+pub struct Raft {
+    pub x: f64,
+    pub y: f64,
+    pub ux: f64,
+    pub uy: f64,
+    pub hl: f64,
+    pub hw: f64,
+    pub z: f64,
+}
+
 pub struct World {
+    pub rafts: Vec<Raft>,
     pub seed: Seed,
     pub seed_idx: usize,
     pub live: u32,
@@ -213,7 +227,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -593,9 +607,13 @@ impl World {
     pub fn set_flow(&mut self, on: bool) {
         self.flow = on;
         self.seed.flow = on;
+        if !self.rivers {
+            return; // (nothing that is built depends on it)
+        }
         self.renew_cache();
         self.install_edits();
-        self.doors.list.clear();
+        self.doors.clear();
+        self.blocks.clear();
         self.drop_all();
     }
 
@@ -1155,6 +1173,9 @@ impl World {
     fn surface_of(&self, x: f64, y: f64, z: f64, roofs: bool) -> Option<f64> {
         // (what the player built is a floor like any)
         let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
+        if let Some(r) = self.raft_surface(x, y, z) {
+            best = Some(best.map_or(r, |h| h.max(r)));
+        }
         if !self.houses {
             return best;
         }
@@ -1183,6 +1204,25 @@ impl World {
             }
         }
         best
+    }
+
+    // The deck of a raft at (x, y), if it is not more than a step above z.
+    pub fn raft_surface(&self, x: f64, y: f64, z: f64) -> Option<f64> {
+        for r in self.rafts.iter() {
+            let (dx, dy) = (x - r.x, y - r.y);
+            if z + crate::housewalk::STEP_UP >= r.z && (dx * r.ux + dy * r.uy).abs() <= r.hl && (dy * r.ux - dx * r.uy).abs() <= r.hw {
+                return Some(r.z.max(self.footing(x, y)));
+            }
+        }
+        None
+    }
+
+    // Is (x, y) on a raft, or within `gap` of one?
+    pub fn raft_near(&self, x: f64, y: f64, gap: f64) -> bool {
+        self.rafts.iter().any(|r| {
+            let (dx, dy) = (x - r.x, y - r.y);
+            (dx * r.ux + dy * r.uy).abs() <= r.hl + gap && (dy * r.ux - dx * r.uy).abs() <= r.hw + gap
+        })
     }
 
     // The same for who was in a house that has become a lower one (an edit file's, while somebody plays): through its roof, onto the floor

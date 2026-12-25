@@ -17,7 +17,21 @@ pub struct Moment {
     pub shelter: f32,
     pub weather: Weather,
     pub river: (f32, f32, f32), // rapid, fall, wide
+    pub radio: Radio,
 }
+
+// What the radio tower's signal tells radio.patch.
+#[derive(Clone, Copy)]
+pub struct Radio {
+    pub buzz: f32,
+    pub key: f32,
+    pub other: f32,
+    pub clear: f32,
+    pub noise: f32,
+    pub full: f32,
+}
+
+const OFF: Radio = Radio { buzz: 0.0, key: 0.0, other: 0.0, clear: 1.0, noise: 0.0, full: 0.0 };
 
 // What the weather tells rain.patch and gale.patch.
 #[derive(Clone, Copy)]
@@ -31,7 +45,7 @@ pub struct Weather {
 
 const FAIR: Weather = Weather { rain: 0.0, storm: 0.0, cabin: 0.0, blow: 0.0, snow: 0.0 };
 
-const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR, river: (0.0, 0.0, 0.0) };
+const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR, river: (0.0, 0.0, 0.0), radio: OFF };
 
 impl Moment {
     // The value of a patch's input, by its name.
@@ -58,12 +72,18 @@ impl Moment {
             "wind" => Some(wind_level(self.weather.blow, self.weather.snow) as f32),
             "pitch" => Some(wind_pitch(self.weather.blow, self.weather.snow) as f32),
             "driven" => Some(blizzard_amount(self.weather.snow, self.weather.blow) as f32),
+            "buzz" => Some(self.radio.buzz),
+            "key" => Some(self.radio.key),
+            "other" => Some(self.radio.other),
+            "clear" => Some(self.radio.clear),
+            "static" => Some(self.radio.noise),
+            "full" => Some(self.radio.full),
             _ => None,
         }
     }
 }
 
-pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), river (river), gusts, blizzard (gale), or a steady RPM@LOAD such as 3000@1";
+pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), river (river), gusts, blizzard (gale), signal (radio), or a steady RPM@LOAD such as 3000@1";
 const FRAME: f32 = 1.0 / 60.0;
 
 fn frames(seconds: f32) -> usize {
@@ -174,6 +194,29 @@ fn gusts(snow: f64) -> Vec<Moment> {
     out
 }
 
+// The radio: the hum, the hum at full power, Morse, then in a car ever farther from the tower down to noise alone.
+fn signal() -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for i in 0..frames(25.0) {
+        let t = (i as f32) * FRAME;
+        let mut r = OFF;
+        let beat = t - (t / 2.5).floor() * 2.5 < 1.2;
+        if t < 10.0 {
+            r.buzz = if beat { 1.0 } else { 0.0 };
+            r.full = if t >= 5.0 { 1.0 } else { 0.0 };
+        } else {
+            r.key = if (i / 6) % 4 != 3 { 1.0 } else { 0.0 };
+            r.other = if t >= 13.0 && t < 15.0 { 1.0 } else { 0.0 };
+            if t >= 15.0 {
+                r.noise = 1.0;
+                r.clear = (1.0 - (t - 15.0) / 8.0).max(0.0);
+            }
+        }
+        out.push(Moment { radio: r, ..STILL });
+    }
+    out
+}
+
 pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
     let r = rules(preset);
     let mut out: Vec<Moment> = Vec::new();
@@ -208,6 +251,7 @@ pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
         "river" => return Some(river()),
         "gusts" => return Some(gusts(0.0)),
         "blizzard" => return Some(gusts(1.0)),
+        "signal" => return Some(signal()),
         _ => {
             let at = name.find('@')?;
             match (name[..at].parse::<f32>(), name[at + 1..].parse::<f32>()) {

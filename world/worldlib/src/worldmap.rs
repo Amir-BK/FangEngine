@@ -21,11 +21,13 @@ use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::islerivers::IsleRivers;
 use worldgen::isleroads::{surface, IsleRoads};
+use worldgen::places::{Places, Spot, FISHERS, PARK_FROM, PORT};
 use worldgen::organic::half_of;
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
 use worldgen::upland::gentle;
 use worldgen::townname::town_name;
+use worldgen::clearings::open;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
 use crate::town::{grid_spec_of, house_gone, organic_spec_of, placed_spec, HouseSpec};
@@ -79,10 +81,12 @@ pub struct House {
     pub gone: bool,  // a removal took it (Sheet::follow)
 }
 
+pub const LANDMARK: i32 = -1; // one of the places an island has one of (worldgen::places)
+
 pub struct Place {
     pub x: f64,
     pub y: f64,
-    pub class: i32, // roads::HAMLET, VILLAGE or TOWN
+    pub class: i32, // roads::HAMLET, VILLAGE or TOWN, or LANDMARK
     pub name: String,
 }
 
@@ -392,7 +396,7 @@ impl Baker {
                 for k in 0..4 {
                     let ex = if k & 1 != 0 { 0.3 } else { -0.3 } * s.cell;
                     let ey = if k & 2 != 0 { 0.3 } else { -0.3 } * s.cell;
-                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125;
+                    wood += ((forest_score(seed, &mut self.lobes, x + ex, y + ey) - FOREST_THRESHOLD) / soft + 0.5).max(0.0).min(1.0) * 0.125 * (1.0 - open(seed, x + ex, y + ey));
                 }
                 c = [mix(c[0], 48.0, wood), mix(c[1], 80.0, wood), mix(c[2], 46.0, wood)];
                 if seed.relief {
@@ -684,6 +688,41 @@ fn coast(s: &mut Sheet) {
     s.shore = Vec::new();
 }
 
+// The places an island has one of: their names, the floors over the water and the park's way.
+fn landmarks(s: &mut Sheet, places: &Places) {
+    let mut name = |x: f64, y: f64, text: &str| {
+        if (x - s.cx).abs() < s.half && (y - s.cy).abs() < s.half {
+            s.places.push(Place { x: x, y: y, class: LANDMARK, name: text.to_string() });
+        }
+    };
+    if let Some(t) = &places.tower {
+        name(t.at.x, t.at.y, "Radio tower");
+    }
+    if let Some(p) = &places.park {
+        name(p.at.x, p.at.y, "Memorial");
+    }
+    for q in places.quays.iter() {
+        let text = match q.kind {
+            PORT => "Port",
+            FISHERS => "Jetty",
+            _ => "Ferry",
+        };
+        name(q.at.x, q.at.y, text);
+    }
+    let mut strip = |at: &Spot, a0: f64, a1: f64, o: f64, hw: f64| {
+        let (p, q) = (at.at(a0, o), at.at(a1, o));
+        s.roads.push(Strip { x0: p.0, y0: p.1, x1: q.0, y1: q.1, hw: hw, kind: ROAD_STREET });
+    };
+    if let Some(p) = &places.park {
+        strip(&p.at, PARK_FROM, p.terraces[4].a1, 0.0, 150.0);
+    }
+    for q in places.quays.iter() {
+        for d in q.decks.iter() {
+            strip(&q.at, d.a0, d.a1, (d.o0 + d.o1) * 0.5, (d.o1 - d.o0) * 0.5);
+        }
+    }
+}
+
 // The roads of an island that has its own (isleroads.rs), the lesser under the greater, in fewer pieces the wider the view, and the houses
 // along them.
 fn lay_net(s: &mut Sheet, net: &IsleRoads, seed: &Seed) {
@@ -709,6 +748,9 @@ fn lay_net(s: &mut Sheet, net: &IsleRoads, seed: &Seed) {
                 s.roads.push(Strip { x0: a[0], y0: a[1], x1: b[0], y1: b[1], hw: half_of(road), kind: kind });
             }
         }
+    }
+    if net.civic {
+        landmarks(s, &net.places);
     }
     if s.zoom <= HOUSES_TO {
         for i in 0..net.lots.len() {

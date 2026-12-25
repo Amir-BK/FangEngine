@@ -135,7 +135,8 @@ impl World {
         let mut hit = self.collide_solid(x, y, r, z, scratch);
         if self.seed.island > 0 {
             let over = worldgen::island::sea_depth(&self.seed, *x, *y) + r - worldgen::island::DEEP_STOP;
-            if over > 0.0 {
+            // (not who stands on a jetty: deck.rs)
+            if over > 0.0 && self.base(*x, *y).1 <= 0.0 && self.raft_surface(*x, *y, z).is_none() {
                 let mut left = over;
                 for _step in 0..40 {
                     let g = worldgen::island::inland(&self.seed, *x, *y);

@@ -583,8 +583,8 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
         let lot = ctx.olots[k];
         // (a barn's yard reaches farther than a house's garden)
         let reach = if lot.civic == worldgen::civic::BARN { PLOT_REACH + 800.0 } else { PLOT_REACH };
-        // (no garden, fence or path round the lodge in the mountains)
-        if !crate::lodge::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
+        // (no garden, fence or path round the lodge in the mountains, nor at the places of places.rs)
+        if !crate::lodge::is(lot.civic) && !crate::wharf::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }
@@ -619,9 +619,9 @@ fn spot_on(ctx: &Ctx, lobes: &mut Lobes, gx: i32, gy: i32) -> Option<Spot> {
         tree_p = if forest { 0.4 } else { 0.28 };
         rock_p = 0.02;
     }
-    let is_tree = rt < tree_p;
-    let is_cactus = !is_tree && rt < tree_p + cactus_p;
-    let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p;
+    let is_tree = crate::scatter::grows(&ctx.seed, forest, rt, tree_p, x, y);
+    let is_cactus = !is_tree && cactus_p > 0.0 && rt < tree_p + cactus_p;
+    let is_rock = !is_tree && !is_cactus && rt > 1.0 - rock_p * worldgen::clearings::rocks(&ctx.seed, x, y);
     if !is_tree && !is_cactus && !is_rock {
         return None;
     }

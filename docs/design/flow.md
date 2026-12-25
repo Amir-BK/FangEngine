@@ -75,3 +75,4 @@ are pale and opaque, but nothing moves.
 
 **Cost**: looking at rapids that fill much of the picture, 2.2 ms more a frame at 4096x4096 (RTX 5080, shared with other work; waiting and presenting together, middle of the frames, two runs each:
 17.5 ms before, 17.5 and 17.8 with `FANG_FLOW=0`, 19.8 and 19.7 with it), so by the number of pixels about 0.3 ms at 1920x1080 and 1.1 ms at 3840x2160. Whole frame times say nothing on a busy computer.
+The processor: 0.2 % more instructions in the survival check's rivers part, the same in the other replays (`tools/count.sh`).
