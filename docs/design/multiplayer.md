@@ -282,7 +282,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 3c (done) | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
 | 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
-| 6 | **Barricades and breaking.** Parts with points and planks; holes and rubble | the same house for a client that watched and one that came later |
+| 6 | **Barricades, breaking, and Voxel Build Mode.** Parts with points and planks; holes and rubble; the cubes, where the server's mode has them ([modes.md](modes.md)). The cubes are a good first test of a world that changes and is kept (the owner, 25 December 2026) | the same house, and the same wall of cubes, for a client that watched, one that came later, and after the server was stopped and started |
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
 

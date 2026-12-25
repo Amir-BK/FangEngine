@@ -17,6 +17,8 @@
 #       WHAT: a report, a session (S12) or a file. QUESTION, when no check failed and nothing died: --says REGEX (a line of the replay's text) or
 #       --ask COMMAND (status 1: it is there, 0: it is not; it gets PROGRAM, SESSION, FRAME), for search also --changed; [--frame N]
 #   bash tools/report.sh clip WHAT [--before COMMIT] [--after COMMIT] [--frame N] [--seconds N]   its last seconds on two builds: sheet.png, clip.png
+#   bash tools/report.sh perf [P3|S12|R7|FILE] [--all]     why it was slow: a session's slow seconds beside its usual ones, and when they were
+#       (--all: every second); without a name the newest log. perf list: which there are (every session with reports on has one; the last 20 stay)
 #   bash tools/report.sh folder                             prints the folder
 # Exit: 0 done; 1 refused; 2 cannot run (bad use or a bad value). play, check and crash pass tape.sh's status on.
 [ "${1:-}" = --help ] && { sed -n '2,/^# Exit/p' "$0"; exit 0; }
@@ -350,6 +352,38 @@ cmd_clip() {
   exit 0
 }
 
+logs() { ls "$F/perf" 2> /dev/null | grep -E '^P[0-9]+[.]txt$' | sort -V; }   # the performance logs, newest last
+cmd_perf() {  # reads a performance log (world/worldvk/src/perf.rs); its numbers are taken as numbers only
+  local what= all=0 p= q s
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --all) all=1 ;;
+      -*) die "perf: $1? (--help)" ;;
+      *) [ -z "$what" ] || die "perf: one log at a time"; what=$1 ;;
+    esac
+    shift
+  done
+  if [ "$what" = list ]; then
+    for q in $(logs); do
+      printf '%s  %s  %s seconds  %s\n' "${q%.txt}" "$(sed -n 's/^session //p' "$F/perf/$q" | head -n 1)" "$(grep -c '^s ' "$F/perf/$q")" "$(date -r "$F/perf/$q" '+%Y-%m-%d %H:%M')" | out
+    done
+    return 0
+  fi
+  if [ -z "$what" ]; then q=$(logs | tail -n 1); [ -n "$q" ] && p=$F/perf/$q
+  elif [[ $what =~ ^[Pp][0-9]+$ ]]; then p=$F/perf/P${what#?}.txt
+  elif [[ $what =~ ^[RrSs][0-9]+$ ]]; then
+    s=S${what#?}
+    case $what in [Rr]*) load "$what"; fields; playable; s=$SESSION ;; esac
+    # the number of a session that left nothing is given again, so of several logs the newest
+    for q in $(logs); do [ "$(sed -n 's/^session //p' "$F/perf/$q" | head -n 1 | tr -d '\r')" = "$s" ] && p=$F/perf/$q; done
+  else p=$what; fi
+  [ -n "$p" ] && [ -f "$p" ] || die "no performance log${what:+ for $what} (perf list says which there are)"
+  [ "$(head -n 1 "$p" | tr -d '\r')" = "perf 1" ] || die "not a performance log of version 1: $p"
+  say "$p"
+  grep -E '^(session|build|gpu|frame|processors) ' "$p" | out
+  awk -v all=$all -f "$ROOT/tools/feedback/perf.awk" "$p" | out
+}
+
 cmd_trouble() {  # a report on the engine or its pages: no session; up to 4 files, checked before anything is made
   local about= text build p b q re size i names=() files=() list
   while [ $# -gt 0 ]; do
@@ -399,6 +433,7 @@ case $cmd in
   search) cmd_search "$@" ;;
   shorten) cmd_shorten "$@" ;;
   clip) cmd_clip "$@" ;;
+  perf) cmd_perf "$@" ;;
   folder) say "$F" ;;
   *) sed -n '2,/^# Exit/p' "$0" >&2; exit 2 ;;
 esac
