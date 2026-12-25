@@ -3,6 +3,7 @@
 // The exit code is not 0 if anything fails. No clock: the same text on every run.
 
 mod balance;
+mod ballistics;
 mod director;
 mod boats;
 mod breaking;
@@ -31,11 +32,14 @@ mod places;
 mod played;
 mod rivers;
 mod roads;
+mod rounds;
 mod sea;
 mod sight;
+mod sights;
 mod signal;
 mod thrill;
 mod sites;
+mod steady;
 mod swim;
 mod wildlife;
 
@@ -66,6 +70,10 @@ fn main() {
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }
+    if part("ballistics") { ballistics::run(&mut c); }
+    if part("rounds") { rounds::run(&mut c); }
+    if part("sights") { sights::run(&mut c); }
+    if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("motion") { motion::run(&mut c); }

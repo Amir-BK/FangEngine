@@ -4,6 +4,7 @@
 // Lengths are the game units of ZombieGame and of the world (the figure is 60 tall), times are seconds.
 
 pub mod bag;
+pub mod ballistics;
 pub mod breaking;
 pub mod building;
 pub mod door;
