@@ -17,7 +17,9 @@ pub const MOSIN: u8 = 7;
 pub const GARAND: u8 = 8;
 pub const WINCHESTER: u8 = 9;
 pub const SMG: u8 = 10;
-pub const COUNT: usize = 11;
+pub const NAIL_BAT: u8 = 11;
+pub const SPEAR: u8 = 12;
+pub const COUNT: usize = 13;
 
 pub fn classic(w: u8) -> bool {
     w == MOSIN || w == GARAND || w == WINCHESTER
@@ -102,6 +104,8 @@ pub fn def(w: u8) -> WeaponDef {
         BAT => melee("bat", 1.1, 93.75, PI * 5.0 / 12.0, 0.8, 1.3, 0.35, 20.0),
         KNIFE => melee("knife", 1.0, 62.0, PI / 3.0, 0.5, 0.8, 0.2, 8.0),
         HATCHET => melee("hatchet", 0.9, 80.0, PI / 3.0, 0.6, 1.0, 0.3, 14.0),
+        NAIL_BAT => melee("nail bat", 1.55, 96.0, PI * 5.0 / 12.0, 0.85, 1.4, 0.45, 24.0),
+        SPEAR => melee("wooden spear", 1.15, 125.0, PI / 4.5, 0.72, 1.05, 0.30, 26.0),
         PISTOL => gun("pistol", 1.05, 0.85, 0.23, 12, 1.5, 1, 0.0, 0.0, 1.0, item::AMMO_9),
         SHOTGUN => gun("shotgun", 1.05, 0.38, 0.8, 6, 3.0, 5, 0.30, 0.0, 1.6, item::SHELLS),
         MOSIN => gun("Mosin-Nagant", 4.6, 2.5, 1.35, 5, 2.8, 1, 0.0, 0.11, 2.5, item::AMMO_308),
@@ -131,7 +135,7 @@ pub fn reload_amount(w: u8, loaded: u16, reserve: u32) -> u16 {
 // Ours, not the original's, whose blows all land with the click: seconds from the click until a heavy weapon has come round. The
 // cooldown counts from the click, so the rate is the original's.
 pub fn wind_up(w: u8) -> f64 {
-    if w == BAT || w == HATCHET { 0.1 } else { 0.0 }
+    if w == BAT || w == HATCHET || w == NAIL_BAT { 0.1 } else { 0.0 }
 }
 
 // Ours: one that has hold of the player is struck wherever it stands but behind the back, this near and this far round.

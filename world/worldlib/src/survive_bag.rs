@@ -67,6 +67,10 @@ impl Survival {
                 Action::Close => {
                     self.bag_open = false;
                     self.close_container();
+                    self.craft.active = None;
+                    if !self.craft.by_key {
+                        self.craft.assembling = None;
+                    }
                 }
                 Action::PickUp(id) => self.pick_up(id),
                 Action::TakeGround { id, to, turned, count } => self.take_ground_to(id, to, turned, count),
@@ -74,6 +78,24 @@ impl Survival {
                 Action::TakeFound { index, to, turned, count } => self.take_found_to(index, to, turned, count),
                 Action::KeyFound { index, key } => self.key_found(index, key),
                 Action::DropPart(cell, count) => self.drop_part(cell, count),
+                Action::CraftPlace(rid) => {
+                    self.craft.pending_place = Some(rid);
+                }
+                Action::CraftFeedCell(bp_id, cell) => {
+                    self.craft_feed_cell(bp_id, cell);
+                }
+                Action::CraftFeedLoose(bp_id) => {
+                    self.craft_pull_all_loose(bp_id);
+                }
+                Action::CraftAssemble(bp_id) => {
+                    self.craft_start_assemble(bp_id, false);
+                }
+                Action::CraftRefund(bp_id) => {
+                    self.craft_refund(bp_id);
+                }
+                Action::CraftFocus(bp) => {
+                    self.craft.active = bp;
+                }
             }
         }
         self.actions.clear();
@@ -93,7 +115,7 @@ impl Survival {
     }
 
     // What is in the hands went in some other way than by a key: there is no place it came from.
-    fn hand_changed(&mut self, before: Option<ItemId>) {
+    pub(crate) fn hand_changed(&mut self, before: Option<ItemId>) {
         if self.bag.hand().map(|e| e.item) != before {
             self.hand_from = None;
         }
@@ -531,13 +553,13 @@ impl Survival {
     }
 
     // The opened garment and its things as an inventory of their own: it in the hands, they in place INSIDE.
-    fn lying_list(&self) -> Option<Vec<Entry>> {
+    pub(crate) fn lying_list(&self) -> Option<Vec<Entry>> {
         let i = self.opened_at()?;
         ground_list(&self.loot.ground[i])
     }
 
     // What is in it from now on: what `part` gives behind the garment.
-    fn set_lying(&mut self, list: &[Entry]) {
+    pub(crate) fn set_lying(&mut self, list: &[Entry]) {
         if let Some(i) = self.opened_at() {
             let mut with: Vec<Entry> = Vec::new();
             for k in 0..list.len() {

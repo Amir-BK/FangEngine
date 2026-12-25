@@ -152,7 +152,7 @@ fn view_of(id: ItemId) -> (f32, f32) {
         (68.0, 16.0)
     } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE {
         (55.0, 30.0)
-    } else if id >= item::BREAD && id <= item::SOAP {
+    } else if (id >= item::BREAD && id <= item::SOAP) || id == item::JAM_BREAD || id == item::CHEESE_BREAD {
         (20.0, 38.0)
     } else {
         (0.0, 72.0)

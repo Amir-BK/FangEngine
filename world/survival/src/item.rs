@@ -68,7 +68,11 @@ pub const SMG: ItemId = 52;
 pub const FIRE_BOTTLE: ItemId = 53; // worldlib survive_fire.rs
 pub const TEE: ItemId = 54;
 pub const JEANS: ItemId = 55;
-pub const COUNT: usize = 56;
+pub const NAIL_BAT: ItemId = 56; // crafted: survival::craft
+pub const SPEAR: ItemId = 57;
+pub const JAM_BREAD: ItemId = 58;
+pub const CHEESE_BREAD: ItemId = 59;
+pub const COUNT: usize = 60;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -124,6 +128,8 @@ fn table(id: ItemId) -> ItemDef {
         BAT => row("Baseball bat", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::BAT),
         KNIFE => row("Knife", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::KNIFE),
         HATCHET => row("Hatchet", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::HATCHET),
+        NAIL_BAT => row("Nail bat", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::NAIL_BAT),
+        SPEAR => row("Wooden spear", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SPEAR),
         PISTOL => row("Pistol", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::PISTOL),
         SHOTGUN => row("Shotgun", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SHOTGUN),
         RIFLE => row("Hunting rifle", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::RIFLE),
@@ -141,6 +147,8 @@ fn table(id: ItemId) -> ItemDef {
         JAM => row("Strawberry jam", Kind::Food, 1, 22.0, 3.0, 0.0, false, weapon::FISTS),
         BERRIES => row("Wild berries", Kind::Food, 1, 9.0, 6.0, 0.0, false, weapon::FISTS),
         MUSHROOMS => row("Field mushrooms", Kind::Food, 1, 12.0, 2.0, 0.0, false, weapon::FISTS),
+        JAM_BREAD => row("Jam bread", Kind::Food, 1, 48.0, 2.0, 0.0, false, weapon::FISTS),
+        CHEESE_BREAD => row("Cheese bread", Kind::Food, 1, 52.0, -2.0, 0.0, false, weapon::FISTS),
         TWINE => row("Twine", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         TAPE => row("Duct tape", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BATTERIES => row("Batteries", Kind::Material, 2, 0.0, 0.0, 0.0, false, weapon::FISTS),
@@ -176,7 +184,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

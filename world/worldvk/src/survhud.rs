@@ -9,7 +9,7 @@
 // few things, the largest clothes with things in them (instead of carry), a jacket, a full hiking pack and loose things at the
 // feet (`jacket`: the jacket alone), no map, no GPS.
 
-use fang::host::{Input, KEY_CTRL};
+use fang::host::{Input, BUTTON_LEFT, KEY_CTRL};
 use survival::senses::Mind;
 use fang::math::{cos, sin};
 use survival::bag::{self, Bag, Cell, Stack, BACK, HANDS, INSIDE, LYING, PLACES, TOP};
@@ -98,8 +98,10 @@ pub struct SurvHud {
     pub hotbar_awake: f32,
     pub time: f32, // of this life, for blinking
     pub win: Window,            // the inventory window
+    pub craft: crate::craftdraw::CraftHud, // focused 3D blueprint overlay
     pub pics: Option<Pictures>, // of the things and the figure, made at the first frame of a life in survival
     pub half: bool,             // Ctrl is held: half a stack goes
+    prev_buttons: u8,
     prev_seconds: f64,
     bag_seen: u64,
     log: bool,
@@ -240,8 +242,10 @@ impl SurvHud {
             hotbar_awake: HOTBAR_AWAKE,
             time: 0.0,
             win: Window::new(),
+            craft: crate::craftdraw::CraftHud::new(),
             pics: None,
             half: false,
+            prev_buttons: 0,
             prev_seconds: 0.0,
             bag_seen: 0,
             log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
@@ -417,14 +421,25 @@ impl SurvHud {
         if self.log {
             self.write_log(s);
         }
+        let pressed_left = (input.buttons & BUTTON_LEFT != 0) && (self.prev_buttons & BUTTON_LEFT == 0);
+        self.prev_buttons = input.buttons;
         self.half = input.keys & KEY_CTRL != 0;
         if s.ui_open() && !s.player.on_foot {
             s.act(worldlib::survive::Action::Close);
         }
         if !s.ui_open() || s.dead || !s.player.on_foot {
             self.win.shut(input);
+            self.craft.shut(input);
             return;
         }
+        if s.loot.container.is_none() && s.loot.opened.is_none() {
+            if let Some(bp_id) = s.craft.active {
+                self.win.shut(input);
+                self.craft.update(input, game, self.width, self.height, bp_id);
+                return;
+            }
+        }
+        self.craft.shut(input);
         if let Some(p) = self.pics.as_mut() {
             p.dress(outfit);
         }
@@ -433,6 +448,17 @@ impl SurvHud {
         {
             let view = s.window_view(outfit);
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
+            if s.loot.container.is_none() && s.loot.opened.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
+                let inv_l = self.win.layout(&view, self.width, self.height, keys);
+                if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l) {
+                    for ri in 0..survival::craft::COUNT {
+                        if crate::craftdraw::sketch_row(panel, &inv_l, ri).has(self.win.px, self.win.py) {
+                            asks.push(worldlib::survive::Action::CraftPlace(ri as u8));
+                            break;
+                        }
+                    }
+                }
+            }
         }
         for a in asks {
             s.act(a);

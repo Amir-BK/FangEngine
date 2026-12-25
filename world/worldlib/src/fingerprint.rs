@@ -237,6 +237,9 @@ impl Game {
 
             let mut m = Mix::new();
             s.loot.mix(&mut m);
+            if !s.craft.is_empty() {
+                s.craft.mix(&mut m);
+            }
             out[5] = m.get();
 
             let mut m = Mix::new();

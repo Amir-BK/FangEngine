@@ -8,6 +8,7 @@ mod director;
 mod boats;
 mod breaking;
 mod building;
+mod craft;
 mod clothes_report;
 mod doors;
 mod edits;
@@ -80,6 +81,7 @@ fn main() {
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
+    if part("craft") { craft::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
