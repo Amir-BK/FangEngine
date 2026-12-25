@@ -47,8 +47,8 @@ const dressed = (words) => (words ?? '').split('  ').filter((w) => !/^(pack|hat|
 // The bag as the log has it, without the clothes of the start: what the checks mean by having something. Each thing is place.x.y:item x count.
 const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.0.0:54x1', '4.0.0:55x1'].includes(p)));
 const what = (thing) => thing.split(':')[1];
-// (the word for a thing, as the label of what would be taken has it: survival's item.rs)
-const WORDS = [...readFileSync('world/survival/src/item.rs', 'utf8').match(/pub const WORDS[^=]*= \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+// (the word for a thing, as the label of what would be taken has it, which is not the short one of item.rs: survive_loot.rs, `word`)
+const WORDS = [...readFileSync('world/worldlib/src/survive_loot.rs', 'utf8').match(/const SHORT[^=]*= \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].replaceAll(' ', '_'));
 // A medkit or a submachine gun in the hands of one who has only jeans with pockets has no other place to go.
 const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && ['13', '52'].includes(what(p).split('x')[0]));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
@@ -379,7 +379,7 @@ try {
     const picked = x2.ground === 0 && y2.ground === 0 && held(y2.bag).map(what).join() === dropped;
     check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
     // the second drops it again, for when the server is started again
-    await letGo(bob);
+    if (picked) await letGo(bob);
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     check('and drops it again', picked && last(bob.log).ground === 1 && held(last(bob.log).bag).length === 0, last(bob.log).bag);
   }

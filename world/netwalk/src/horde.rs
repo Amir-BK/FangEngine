@@ -472,14 +472,15 @@ fn paces_of(s: &Stage3) -> (Vec<((u8, u32), f64, usize)>, u32) {
     (list, looks)
 }
 
-// Every player is in a town of its own, and goes to where zombies are and away again: for 45 s, and on until three walkers were after them
-// (who is near and sees them is by chance), 135 s at the most.
+// Every player is in a town of its own, and goes to zombies that have not been after it yet, and away again: for 45 s, and on until three walkers were
+// after them (who is near and sees them is by chance), 135 s at the most.
 pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
     let mut check = Check::new();
     let mut s = Stage3::new(world, 5.0, 0.0);
     let there = all_in(&mut s, url, word, stamp, kept);
     s.until(15.0, |s| s.clients.iter().all(|c| latest(c).len() > 4));
     let start: Vec<[f64; 3]> = s.clients.iter().map(|c| c.place()).collect();
+    let mut had: Vec<HashSet<u32>> = vec![HashSet::new(); start.len()]; // those that have been after each
     let from = s.now();
     let mut turn = 0;
     let (mut list, mut looks) = (Vec::new(), 0);
@@ -488,9 +489,12 @@ pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &s
             for k in 0..s.clients.len() {
                 let p = s.clients[k].place();
                 let mut goals = vec![(start[k][0], start[k][1])];
+                let mut them = latest(&s.clients[k]);
+                had[k].extend(them.iter().filter(|z| is_after(z)).map(|z| z.id));
                 if turn % 3 == 0 {
-                    let mut them = latest(&s.clients[k]);
-                    them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
+                    // (first to those that have not been after it: the others are at its heels)
+                    let old = |z: &Z| (had[k].contains(&z.id), flat(&z.at, &p));
+                    them.sort_by(|a, b| old(a).partial_cmp(&old(b)).unwrap());
                     goals = them.iter().take(6).map(|z| (z.at[0], z.at[1])).collect();
                 }
                 if let Some(w) = goals.iter().find_map(|g| way(&s.world, p, *g)) {
