@@ -25,7 +25,7 @@ use crate::editfile;
 use crate::fingerprint::Mix;
 use crate::flight::Flight;
 use crate::housechange::{self, Raised};
-use crate::obstacle::{Obstacle, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
 use crate::world::World;
 
@@ -462,7 +462,8 @@ impl Cars {
             None => return,
         };
         let obs = &mut world.slots[w].obs;
-        let there = obs.len() > 0 && obs[obs.len() - 1].kind == KIND_CAR;
+        // (bikes.rs keeps its bicycles before them)
+        let there = obs.iter().rev().find(|o| o.kind != KIND_BIKE).map_or(false, |o| o.kind == KIND_CAR);
         if there && !g.dirty {
             return;
         }
@@ -481,7 +482,7 @@ impl Cars {
     }
 
     // The ground of a chunk and of those round it is there (a car near the chunk's edge stands on the next one too).
-    fn ready(world: &World, cx: i32, cy: i32) -> bool {
+    pub(crate) fn ready(world: &World, cx: i32, cy: i32) -> bool {
         match world.get(cx, cy) {
             Some(i) => {
                 if !world.slots[i].detail {

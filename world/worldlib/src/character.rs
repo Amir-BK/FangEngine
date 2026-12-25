@@ -17,6 +17,7 @@ use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::survive_sights;
+use crate::bikemodel;
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
 use crate::body;
@@ -104,6 +105,20 @@ pub fn wrap_angle(a: f32) -> f32 {
     a - k * TWO_PI
 }
 
+// On a bicycle, for drawing the rider (Character::ride): where it is, how it leans, how far the cranks and the handlebar are turned.
+#[derive(Clone, Copy)]
+pub struct Pedals {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub angle: f64,
+    pub lean: f32,
+    pub crank: f32,
+    pub turned: f32, // the handlebar, radians to the right
+    pub hard: bool,  // pedalling hard: the back lower
+    pub stands: bool, // a foot on the ground
+}
+
 pub struct Character {
     pub x: f64, // game units, the world's x
     pub y: f64, // game units, the world's y (the renderer's z)
@@ -143,6 +158,7 @@ pub struct Character {
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
     seated: Option<Seated>, // in a boat (boats.rs)
+    riding: Option<Pedals>, // on a bicycle (bikes.rs)
     // on a ladder (ladders.rs)
     pub climbing: bool,
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
@@ -169,7 +185,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -229,6 +245,7 @@ impl Character {
         self.sink = SINK_TREAD;
         self.drawn = 0.0;
         self.seated = None;
+        self.riding = None;
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
@@ -306,6 +323,93 @@ impl Character {
         survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
+    }
+
+    // Once a frame on a bicycle, in place of step(), ground() and animate(): the figure rides where `r` says.
+    pub fn ride(&mut self, r: Pedals, dt: f32) {
+        if self.riding.is_none() {
+            let survival = self.motion.survival;
+            self.motion = Motion::new(&self.skel);
+            self.motion.survival = survival;
+            self.gait = rigdata::CLIP_IDLE;
+            self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
+        }
+        self.anim.advance(&self.clips, dt, 1.0, 1.0);
+        self.x = r.x;
+        self.y = r.y;
+        self.z = r.z;
+        self.yaw = atan2(-(cos(r.angle as f32)), -(sin(r.angle as f32)));
+        self.speed = 0.0;
+        self.aside = 0.0;
+        self.legs = 0.0;
+        self.back = false;
+        self.sneaking = false;
+        self.crouch = 0.0;
+        self.swimming = false;
+        self.limp = false;
+        self.wading = false;
+        self.depth = 0.0;
+        self.afloat = 0.0;
+        self.drawn = 0.0;
+        self.let_go();
+        self.hang = 0.0;
+        self.riding = Some(r);
+    }
+
+    pub fn riding(&self) -> bool {
+        self.riding.is_some()
+    }
+
+    // The pose on a bicycle: the hips on the saddle, the feet on the turning pedals (one on the ground while it stands), the back
+    // leaning forward, the hands on the grips.
+    fn pose_riding(&mut self, r: Pedals, ox: f64, oy: f64) -> Mat4 {
+        let mut p = Pose::new(rigdata::BONES);
+        p.copy_from(&self.anim.pose);
+        let k = 0.01 * self.units_per_metre;
+        let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 0.5 * PI);
+        let (sx, sy) = bikemodel::SADDLE;
+        let seat = Vec3::new(sx, sy, 0.0) * (1.0 / 3.0);
+        let anchor = Vec3::new(p.root.x, p.root.y - HIP_OVER, p.root.z);
+        let at = seat - q.rotate(anchor * k);
+        // a point of the bicycle (metres: ahead, up, to the right) in the model's space
+        let u = (1.0 / 3.0) / k;
+        let on = |x: f32, y: f32, z: f32| anchor + Vec3::new(-z, y - sy, x - sx) * u;
+        let lean = if r.stands { 0.3 } else if r.hard { 0.8 } else { 0.5 };
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        for i in 0..SPINE.len() {
+            Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, lean / (SPINE.len() as f32)));
+        }
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(right, -0.7 * lean));
+        let pedals = bikemodel::pedals(r.crank);
+        for i in 0..2 {
+            // left is +x in the model, -z on the bicycle
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            let ankle = if i == 0 && r.stands {
+                on(0.02, ANKLE_OVER, -0.27)
+            } else {
+                on(pedals[i].0 - 0.03, pedals[i].1 + 0.09, -side * (bikemodel::PEDAL_Z + 0.01))
+            };
+            survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.2, 1.0), Vec3::new(0.15 * side, 0.4, 1.0));
+        }
+        let middle = survive_held::shoulders(&self.skel, &p);
+        // the grips turn with the handlebar
+        let (c, s) = (cos(r.turned), sin(r.turned));
+        let grip = |z: f32| {
+            let (gx, gy, _) = bikemodel::GRIP;
+            let ahead = gx - 0.38;
+            on(0.38 + c * ahead - s * z, gy + 0.02, s * ahead + c * z)
+        };
+        let mut o = Overlay::none();
+        o.on = true;
+        o.weight = 1.0;
+        o.rw = 1.0;
+        o.lw = 1.0;
+        o.left = Some(grip_at(grip(-bikemodel::GRIP.2) - middle, 1.0));
+        o.right = Some(grip_at(grip(bikemodel::GRIP.2) - middle, -1.0));
+        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
+        self.skel.world(&p, &mut self.mats);
+        let t = Vec3::new(((r.x - ox) * 0.01) as f32, (r.z * 0.01) as f32, ((r.y - oy) * 0.01) as f32);
+        Mat4::translation(t).mul(&Mat4::rotation_y(-(r.angle as f32))).mul(&Mat4::rotation_x(r.lean)).mul(&Mat4::trs(at, q, k))
     }
 
     // Turns on the spot towards `yaw`, as fast as when walking.
@@ -701,7 +805,7 @@ impl Character {
 
     // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
     pub fn stride(&self) -> Option<f32> {
-        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() {
+        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() || self.riding.is_some() {
             return None;
         }
         if self.lively() && self.crouch > 0.5 {
@@ -824,6 +928,9 @@ impl Character {
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
         if let Some(s) = self.seated {
             return self.pose_seated(s, ox, oy);
+        }
+        if let Some(r) = self.riding {
+            return self.pose_riding(r, ox, oy);
         }
         let lively = self.lively();
         if lively {

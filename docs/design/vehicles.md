@@ -109,6 +109,18 @@ The tick of the freewheel when coasting, the chain when pedalling, tyres on grav
 
 New: `world/worldlib/src/bikes.rs` (where they stand, the step, getting on and off, what is drawn), `bikemodel.rs`, `world/worldvk/src/bikedraw.rs`, `world/bikecheck`, `tools/check-bikes.sh`. Changed: `game.rs`, `character.rs` (the seat with pedals), `screen.rs`, `sound.rs`, `main.rs`, the noise and the reach in the `survive*.rs`.
 
+### As built: V2a
+
+Bicycles stand, are ridden and are seen; the finer looks and every sound (the bell too) are V2b.
+
+- **A switch of its own**, `FANG_BIKES`, on wherever the cars are in the full game, so that a tape recorded before them plays without them.
+- **Downhill** by the step: on a road a slope of 1 in 10 ends at about 7.5 m/s, and 14 m/s takes about 1 in 4. On grass the same slope barely rolls.
+- **Outrunning a feral** (about 5.2 m/s) needs hard pedalling or a slope only off the road: on a road cruising is already faster.
+- **"A station"** is the police station; the ferry's landing is the terminal.
+- **Turning:** the radius is 2 m up to about 3.5 m/s and then what a lean of 35 degrees allows: 6 m at 6.5 m/s, 13 m at 9.5.
+- **Gamepad:** a table of its own (README.md, "Gamepad").
+- `world/bikecheck` and `tools/check-bikes.sh` hold the numbers above.
+
 ## V3. The same bits
 
 Before anything is planned on it: `stepcheck` drives a car over a road, into a kerb and a wall, takes a motorboat out through the surf, and flies the An-2 and the helicopter for a minute each through take-off, turns and a landing, in steps of 1/30 s with presses from its dice. Each through a state that is put into bits and back after

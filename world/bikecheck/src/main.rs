@@ -1,0 +1,771 @@
+// bikecheck - the bicycles, headless (docs/design/vehicles.md, V2): where they stand (the same from any order of loading, the shares and
+// places of the design, none in a doorway, a road, water, a parked car or anything built, and the world's stamp untouched), every number of
+// its table by the step itself, the same ride at 30, 60 and 144 frames a second to the bit, coming off, getting on and off, a walker at a
+// standing bicycle and what survival makes of a rider. Every number is printed as an integer or a fixed-point text built by hand, so the
+// text is the same from every build; tools/check-bikes.sh compares them. Exit status 1 if anything fails.
+
+use fang::host::{Input, KEY_DOWN, KEY_F, KEY_LEFT, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use worldgen::civic;
+use worldgen::terrain::{Cache, Ctx};
+use worldlib::bikes::{self, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
+use worldlib::cardrive::{hits_box, CarState};
+use worldlib::character::Boom;
+use worldlib::game::{Game, SEEDS};
+use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_BOX, KIND_CAR};
+use worldlib::parkedcars::{parked_cars, Parked};
+use worldlib::town::{self, HouseSpec};
+use worldlib::walker::{self, Press};
+use worldlib::world::World;
+
+const AREA: i32 = 5; // the bicycles of the chunks this far round the spawn are checked
+const DT: f64 = 1.0 / 30.0;
+
+struct Report {
+    fails: u32,
+}
+
+impl Report {
+    fn check(&mut self, id: &str, ok: bool, what: &str, detail: &str) {
+        if !ok {
+            self.fails += 1;
+        }
+        println!("{} {} {}: {}", if ok { "PASS" } else { "FAIL" }, id, what, detail);
+    }
+}
+
+// a fixed-point decimal text of v with d digits
+fn fx(v: f64, d: u32) -> String {
+    let mut scale = 1.0f64;
+    for _ in 0..d {
+        scale = scale * 10.0;
+    }
+    let neg = v < 0.0;
+    let a = if neg { -v } else { v };
+    let n = (a * scale + 0.5) as u64;
+    let s = scale as u64;
+    let mut out = String::new();
+    if neg && n != 0 {
+        out.push('-');
+    }
+    out.push_str(&(n / s).to_string());
+    if d > 0 {
+        out.push('.');
+        let f = (n % s).to_string();
+        for _ in f.len()..(d as usize) {
+            out.push('0');
+        }
+        out.push_str(&f);
+    }
+    out
+}
+
+fn chunk_of(v: f64) -> i32 {
+    (v / 1000.0).floor() as i32
+}
+
+// ---------------------------------------------------------------- where they stand
+
+fn same(a: &Placed, b: &Placed) -> bool {
+    a.x == b.x && a.y == b.y && a.angle == b.angle && a.kind == b.kind && a.paint == b.paint && a.n == b.n
+}
+
+// The first chunk, going out from the spawn, with houses of a village round it.
+fn village(organic: bool) -> (i32, i32) {
+    let mut w = World::with_max(SEEDS[0], 2);
+    w.set_organic(organic);
+    let mut cache = Cache::new();
+    cache.towns.organic = w.cache.towns.organic;
+    cache.air.on = w.cache.air.on;
+    for ring in 2..40 {
+        for dy in -ring..ring + 1 {
+            for dx in -ring..ring + 1 {
+                if (dx as i32).abs() != ring && (dy as i32).abs() != ring || dx % 3 != 0 || dy % 3 != 0 {
+                    continue;
+                }
+                let ctx = Ctx::new(&w.seed, &mut cache, dx, dy);
+                let mut n = 0;
+                for k in 0..ctx.nlots {
+                    n += (!ctx.lots[k].town && ctx.lots[k].civic == 0) as usize;
+                }
+                for k in 0..ctx.olots.len() {
+                    let o = ctx.olots[k];
+                    n += (o.civic == 0 && (o.tx == worldgen::isleroads::FARM || worldgen::roads::town_at(&w.seed, o.tx, o.ty).class != worldgen::roads::TOWN)) as usize;
+                }
+                if n >= 6 {
+                    return (dx, dy);
+                }
+            }
+        }
+    }
+    (0, 0)
+}
+
+fn check_placed(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool, mid: (i32, i32)) {
+    let tag = format!("p.{}{}{}{}", if organic { "organic" } else { "grid" }, seed_idx, if civic_on { "c" } else { "" }, if mid != (0, 0) { "v" } else { "" });
+    let mut w = World::with_max(SEEDS[seed_idx], AREA + 2);
+    w.seed.civic = civic_on;
+    w.set_organic(organic);
+    w.set_rich(true);
+    w.radius = AREA + 2;
+    let stamp = walker::stamp(&mut w);
+    let rules = walker::rules(&w);
+    w.stream(mid.0, mid.1, AREA + 1, 0);
+    // forwards with one cache, backwards with another
+    let mut forward: Vec<Placed> = Vec::new();
+    let mut back: Vec<Placed> = Vec::new();
+    let mut some: Vec<Placed> = Vec::new();
+    let mut cache = Cache::new();
+    cache.towns.organic = w.cache.towns.organic;
+    cache.air.on = w.cache.air.on;
+    let mut most = 0;
+    for cy in mid.1 - AREA..mid.1 + AREA {
+        for cx in mid.0 - AREA..mid.0 + AREA {
+            standing_bikes(&w.seed, &mut w.cache, cx, cy, &mut some);
+            most = most.max(some.len());
+            forward.extend_from_slice(&some);
+        }
+    }
+    for cy in (mid.1 - AREA..mid.1 + AREA).rev() {
+        for cx in (mid.0 - AREA..mid.0 + AREA).rev() {
+            standing_bikes(&w.seed, &mut w.cache, cx, cy, &mut some);
+            for k in (0..some.len()).rev() {
+                back.push(some[k]);
+            }
+        }
+    }
+    back.reverse();
+    let equal = forward.len() == back.len() && (0..forward.len()).all(|i| same(&forward[i], &back[i]));
+    rep.check(&tag, equal && forward.len() > 0 && most <= bikes::MAX_PER_CHUNK, "the same bicycles in either order of loading", &format!("{} of them, at most {} in a chunk", forward.len(), most));
+    // the houses of the area, and against each bicycle what it must not be in
+    let mut houses: Vec<(HouseSpec, bool)> = Vec::new();
+    let mut cars: Vec<Parked> = Vec::new();
+    let mut list: Vec<Parked> = Vec::new();
+    for cy in mid.1 - AREA - 1..mid.1 + AREA + 1 {
+        for cx in mid.0 - AREA - 1..mid.0 + AREA + 1 {
+            let ctx = Ctx::new(&w.seed, &mut w.cache, cx, cy);
+            parked_cars(&ctx, &mut list);
+            cars.extend_from_slice(&list);
+            if cx < mid.0 - AREA || cx >= mid.0 + AREA || cy < mid.1 - AREA || cy >= mid.1 + AREA {
+                continue;
+            }
+            for k in 0..ctx.nlots {
+                let s = town::grid_spec_of(&w.seed, &ctx.lots[k], ctx.lot_h[k]);
+                if chunk_of(s.lcx) == cx && chunk_of(s.lcy) == cy {
+                    houses.push((s, ctx.lots[k].town));
+                }
+            }
+            for k in 0..ctx.olots.len() {
+                let o = ctx.olots[k];
+                let s = town::organic_spec_of(&w.seed, &o);
+                if chunk_of(s.lcx) == cx && chunk_of(s.lcy) == cy {
+                    let in_town = o.tx != worldgen::isleroads::FARM && worldgen::roads::town_at(&w.seed, o.tx, o.ty).class == worldgen::roads::TOWN;
+                    houses.push((s, in_town));
+                }
+            }
+        }
+    }
+    let (mut door, mut road, mut water, mut car, mut away) = (0, 0, 0, 0, 0);
+    for p in forward.iter() {
+        let (c, s) = ((p.angle as f32).cos() as f64, (p.angle as f32).sin() as f64);
+        for t in [-1.0, 0.0, 1.0] {
+            let (x, y) = (p.x + c * bikes::HALF_LENGTH * t, p.y + s * bikes::HALF_LENGTH * t);
+            if w.base(x, y).1 > 0.0 {
+                road += 1;
+            }
+            if w.water_over(x, y) > 0.0 {
+                water += 1;
+            }
+        }
+        if cars.iter().any(|q| hits_box(&CarState::at(q.x, q.y, q.angle), p.x, p.y, c, s, bikes::HALF_LENGTH, bikes::HALF_WIDTH)) {
+            car += 1;
+        }
+        // its house: it stands before the front, and not in front of the door
+        match houses.iter().find(|h| h.0.lcx == p.house.0 && h.0.lcy == p.house.1) {
+            Some(h) => {
+                let a = (p.x - h.0.lcx) * -h.0.fy + (p.y - h.0.lcy) * h.0.fx;
+                let b = (p.x - h.0.lcx) * h.0.fx + (p.y - h.0.lcy) * h.0.fy;
+                if (a - h.0.door()).abs() - bikes::HALF_LENGTH < if h.0.civic == 0 { 45.0 } else { 75.0 } {
+                    door += 1;
+                }
+                if b - h.0.front_b > 20.0 || b < h.0.front_b {
+                    away += 1;
+                }
+            }
+            None => {
+                // (a house over the edge of the area)
+            }
+        }
+    }
+    rep.check(&tag, door == 0 && away == 0, "against the front of its house, not in the doorway", &format!("{} in a doorway, {} away from the wall", door, away));
+    rep.check(&tag, road == 0 && water == 0 && car == 0, "none on a road, in water or where a car is parked", &format!("{} on a road, {} in water, {} in a car", road, water, car));
+    // the shares
+    let mut n = [0usize; 2]; // plain houses: of villages and farms, of towns
+    let mut with = [0usize; 2];
+    let mut public = 0;
+    let mut public_bikes = 0;
+    for h in houses.iter() {
+        let here = forward.iter().filter(|p| p.house == (h.0.lcx, h.0.lcy)).count();
+        if h.0.civic == 0 {
+            let k = h.1 as usize;
+            n[k] += 1;
+            with[k] += (here > 0) as usize;
+        } else if h.0.civic == civic::SCHOOL || h.0.civic == civic::POLICE || h.0.civic == civic::TERMINAL {
+            public += 1;
+            public_bikes += here;
+        }
+    }
+    let share = |k: usize| if n[k] > 0 { with[k] as f64 / n[k] as f64 } else { 0.0 };
+    let near = |k: usize, want: f64| n[k] < 60 || (share(k) > want * 0.5 && share(k) < want * 1.4);
+    rep.check(&tag, near(1, 1.0 / 7.0) && near(0, 0.25), "the shares of the design: 1 house in 7 in towns, 1 in 4 elsewhere", &format!("towns {} of {} ({}), villages and farms {} of {} ({})", with[1], n[1], fx(share(1), 3), with[0], n[0], fx(share(0), 3)));
+    if civic_on {
+        rep.check(&tag, public == 0 || public_bikes >= public, "a school, a police station and the ferry's landing have some", &format!("{} such buildings, {} bicycles", public, public_bikes));
+    let after = (walker::stamp(&mut w), walker::rules(&w));
+    rep.check(&tag, after == (stamp, rules), "the world's stamp and rules are what they were", &format!("{} {}", after.0, after.1));
+    }
+    // kept: nothing built is where one stands, and the world is what it was
+    let mut kept = Bikes::new();
+    for _i in 0..300 {
+        kept.stream(&mut w, mid.0, mid.1);
+    }
+    let mut stands: Vec<Bike> = Vec::new();
+    let mut obs: Vec<Obstacle> = Vec::new();
+    let (mut held, mut fouled, mut seeded) = (0, 0, 0);
+    for cy in mid.1 - AREA..mid.1 + AREA {
+        for cx in mid.0 - AREA..mid.0 + AREA {
+            kept.standing(cx, cy, &mut stands);
+            seeded += forward.iter().filter(|p| chunk_of(p.x) == cx && chunk_of(p.y) == cy).count();
+            for b in stands.iter() {
+                held += 1;
+                w.obstacles_near(b.x, b.y, 120.0, &mut obs);
+                if obs.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(b.z + 6.0) && bikes::overlaps(o, b.x, b.y, b.angle)) {
+                    fouled += 1;
+                }
+            }
+        }
+    }
+    rep.check(&tag, fouled == 0 && held * 10 >= seeded * 7, "the keeper stands them where nothing is built", &format!("{} of {} kept, {} fouled", held, seeded, fouled));
+}
+
+// ---------------------------------------------------------------- the step, by the table
+
+const RUN: f64 = 2000.0; // 60 m
+
+// A straight way of `length` over ground of one kind with a grade in [lo, hi] all along, no water: (x, y, angle, grade).
+fn find_way(w: &World, mx: f64, my: f64, factor: f64, lo: f64, hi: f64, length: f64) -> Option<(f64, f64, f64, f64)> {
+    let ways = [(0.0, 1.0, 0.0), (1.5707963267948966, 0.0, 1.0), (3.141592653589793, -1.0, 0.0), (-1.5707963267948966, 0.0, -1.0)];
+    for iy in 0..160 {
+        for ix in 0..160 {
+            let x = mx - 4000.0 + (ix as f64) * 50.0;
+            let y = my - 4000.0 + (iy as f64) * 48.0;
+            if bikes::ground_factor(w, x, y) != factor {
+                continue;
+            }
+            for way in ways.iter() {
+                let n = (length / 20.0) as i32;
+                let mut ok = true;
+                for k in 0..n {
+                    let at = (k as f64) * 20.0;
+                    let (px, py) = (x + way.1 * at, y + way.2 * at);
+                    if (px - mx).abs() > 4800.0 || (py - my).abs() > 4800.0 {
+                        ok = false;
+                        break;
+                    }
+                    let g = (w.footing(px + way.1 * 20.0, py + way.2 * 20.0) - w.footing(px, py)) / 20.0;
+                    if g < lo || g > hi || bikes::ground_factor(w, px, py) != factor || w.water_over(px, py) > 0.0 {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    let g = (w.footing(x + way.1 * length, y + way.2 * length) - w.footing(x, y)) / length;
+                    return Some((x, y, way.0, g));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn press(ahead: i32, aside: i32, hard: bool) -> Press {
+    Press { ahead: (128 + ahead * 127) as u8, aside: (128 + aside * 127) as u8, held: if hard { walker::SPRINT } else { 0 }, yaw: 0, pitch: 0 }
+}
+
+// `n` steps with what is pressed; the last coming off, if any.
+fn steps(w: &World, s: &mut BikeState, p: Press, n: usize) -> Option<f64> {
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut off = None;
+    for _i in 0..n {
+        let (next, came) = ride_step(s, &p, w, None, &mut near);
+        *s = next;
+        if came.is_some() {
+            off = came;
+        }
+    }
+    off
+}
+
+fn ride_from(w: &World, at: (f64, f64, f64, f64), speed: f64) -> BikeState {
+    let mut s = BikeState::at(w, at.0, at.1, at.2);
+    s.speed = speed * U;
+    s
+}
+
+fn far(a: &BikeState, b: &BikeState) -> f64 {
+    ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).sqrt() / U
+}
+
+fn table_world(island: u32) -> World {
+    let mut w = World::with_max(SEEDS[0], 7);
+    if island > 0 {
+        w.set_island(island);
+        w.set_sea(true);
+    }
+    w.set_relief(true);
+    w.set_organic(false);
+    w.radius = 7;
+    w.stream(0, 0, 5, 0);
+    w
+}
+
+fn check_table(rep: &mut Report) {
+    let mut w = table_world(0);
+    w.collide = false;
+    let flat = find_way(&w, 0.0, 0.0, 1.0, -0.004, 0.004, RUN);
+    let grass = find_way(&w, 0.0, 0.0, bikes::ON_GRASS, -0.02, 0.02, 700.0);
+    let mut hill = table_world(0);
+    hill.collide = false;
+    let mut up = None;
+    for k in 0..12 {
+        if k > 0 {
+            // (hills are not at every spawn: farther out)
+            let c = 9000.0 * (((k + 3) / 4) as f64);
+            let way = [(c, 0.0), (0.0, c), (-c, 0.0), (0.0, -c)][((k - 1) % 4) as usize];
+            hill.stream(chunk_of(way.0), chunk_of(way.1), 5, 0);
+            up = find_way(&hill, way.0, way.1, bikes::ON_GRASS, 0.07, 0.14, 400.0);
+        } else {
+            up = find_way(&hill, 0.0, 0.0, bikes::ON_GRASS, 0.07, 0.14, 400.0);
+        }
+        if up.is_some() {
+            break;
+        }
+    }
+    match flat {
+        None => rep.check("t.road", false, "a flat road", "none found"),
+        Some(at) => {
+            let mut s = ride_from(&w, at, 0.0);
+            steps(&w, &mut s, press(1, 0, false), 150);
+            let cruise = s.speed / U;
+            rep.check("t.cruise", cruise > 6.3 && cruise < 6.6, "cruise on a road 6.5 m/s", &format!("{} m/s", fx(cruise, 2)));
+            let mut h = ride_from(&w, at, 6.5);
+            steps(&w, &mut h, press(1, 0, true), 75);
+            rep.check("t.hard", h.speed / U > 9.3 && h.speed / U < 9.6, "pedalling hard 9.5 m/s", &format!("{} m/s", fx(h.speed / U, 2)));
+            let from = ride_from(&w, at, 6.5);
+            let mut c = from;
+            let mut n = 0;
+            while c.speed > 0.0 && n < 900 {
+                steps(&w, &mut c, press(0, 0, false), 1);
+                n += 1;
+            }
+            rep.check("t.coast", far(&from, &c) > 35.0 && far(&from, &c) < 46.0, "from 6.5 m/s it coasts about 40 m", &format!("{} m in {} s", fx(far(&from, &c), 1), fx((n as f64) * DT, 1)));
+            let mut b = from;
+            let mut n = 0;
+            while b.speed > 0.0 && n < 900 {
+                steps(&w, &mut b, press(-1, 0, false), 1);
+                n += 1;
+            }
+            rep.check("t.brake", far(&from, &b) > 3.3 && far(&from, &b) < 4.6, "the brakes stop it in about 4 m", &format!("{} m in {} s", fx(far(&from, &b), 2), fx((n as f64) * DT, 2)));
+            steps(&w, &mut b, press(-1, 0, false), 45);
+            rep.check("t.back", b.speed / U < -0.9 && b.speed / U > -1.1, "and then it is walked back", &format!("{} m/s", fx(b.speed / U, 2)));
+            // the circle and the lean, from the yaw of one step with the handlebar over
+            let mut most = 0.0f64;
+            let mut text = String::new();
+            let mut ok = true;
+            for v in [1.5, 4.0, 6.5, 9.5, 14.0] {
+                let mut t = ride_from(&w, at, v);
+                t.steer = 1.0;
+                let before = t.angle;
+                steps(&w, &mut t, press(0, 1, false), 1);
+                let radius = t.speed * DT / (t.angle - before) / U;
+                let lean = t.lean * 57.29577951308232;
+                most = most.max(lean);
+                text.push_str(&format!("{} m/s: {} m, {} deg; ", fx(v, 1), fx(radius, 2), fx(lean, 1)));
+                ok = ok && radius > 1.99 && lean <= 35.01 && (v > 2.0 || radius < 2.01);
+            }
+            rep.check("t.turn", ok && most > 34.0, "a 2 m circle at walking speed, growing so that it never leans over 35 degrees", &text);
+        }
+    }
+    match grass {
+        None => rep.check("t.grass", false, "flat grass", "none found"),
+        Some(at) => {
+            let mut s = ride_from(&w, at, 3.5);
+            steps(&w, &mut s, press(1, 0, false), 60);
+            let want = 6.5 * bikes::ON_GRASS / (1.0 + 6.666666666666667 * at.3.max(0.0));
+            rep.check("t.grass", (s.speed / U - want).abs() < 0.5, "0.7 of the speed on grass", &format!("{} m/s", fx(s.speed / U, 2)));
+        }
+    }
+    match up {
+        None => rep.check("t.up", false, "a slope of about 1 in 10", "none found"),
+        Some(at) => {
+            let mut s = ride_from(&hill, at, 6.5 * 0.45);
+            steps(&hill, &mut s, press(1, 0, false), 45);
+            let of = s.speed / U / (6.5 * bikes::ON_GRASS);
+            // (0.6 at 1 in 10)
+            let tenth = of * (1.0 + 6.666666666666667 * at.3) / (1.0 + 6.666666666666667 * 0.1);
+            rep.check("t.up", tenth > 0.5 && tenth < 0.72, "up 1 in 10 about 0.6 of the speed", &format!("grade {}: {} of it, {} at 1 in 10", fx(at.3, 3), fx(of, 2), fx(tenth, 2)));
+            let top = (at.0 + (at.2 as f32).cos() as f64 * 400.0, at.1 + (at.2 as f32).sin() as f64 * 400.0, at.2 + 3.141592653589793, -at.3);
+            let mut d = ride_from(&hill, top, 0.0);
+            steps(&hill, &mut d, press(0, 0, false), 60);
+            rep.check("t.down", d.speed / U > 0.5, "downhill it rolls by itself", &format!("{} m/s after 2 s from a stand", fx(d.speed / U, 2)));
+            let mut t = ride_from(&hill, top, 20.0);
+            steps(&hill, &mut t, press(0, 0, false), 1);
+            rep.check("t.top", t.speed <= bikes::TOP, "up to 14 m/s", &format!("{} m/s", fx(t.speed / U, 2)));
+        }
+    }
+    // sand: along the sea of the smallest island, east of the middle
+    let mut isle = table_world(worldgen::island::MIN_RADIUS);
+    isle.collide = false;
+    let mut shore = 0.0;
+    let mut x = 100.0 * U;
+    while x < 2000.0 * U && shore == 0.0 {
+        if worldgen::island::sea_depth(&isle.seed, x, 0.0) > 0.0 {
+            shore = x;
+        }
+        x += 20.0;
+    }
+    let mut found = None;
+    for k in 0..150 {
+        let x = shore - worldgen::island::BEACH + (k as f64) * 10.0;
+        isle.stream(chunk_of(x), 0, 2, 0);
+        if bikes::ground_factor(&isle, x, 0.0) == bikes::ON_SAND && isle.water_over(x, 0.0) < -3.0 && isle.water_over(x + 100.0, 0.0) < 0.0 {
+            found = Some(x);
+            break;
+        }
+    }
+    match found {
+        None => rep.check("t.sand", false, "a beach", "none found"),
+        Some(x) => {
+            let mut s = BikeState::at(&isle, x, 0.0, 0.0);
+            s.speed = 3.0 * U;
+            steps(&isle, &mut s, press(1, 0, false), 20);
+            let half = 0.54 * U;
+            let g = ((isle.footing(s.x + half, s.y) - isle.footing(s.x - half, s.y)) / (2.0 * half)).max(0.0);
+            let want = 6.5 * bikes::ON_SAND / (1.0 + 6.666666666666667 * g);
+            rep.check("t.sand", (s.speed / U - want).abs() < 0.4, "0.55 of the speed on sand", &format!("{} m/s up a grade of {}", fx(s.speed / U, 2), fx(g, 3)));
+            // on into the sea
+            let mut deepest = 0.0f64;
+            for _i in 0..900 {
+                isle.stream(chunk_of(s.x), chunk_of(s.y), 1, 0);
+                steps(&isle, &mut s, press(1, 0, false), 1);
+                let front = (s.x + bikes::HALF_LENGTH, s.y);
+                deepest = deepest.max(isle.water_over(front.0, front.1));
+                if s.speed == 0.0 {
+                    break;
+                }
+            }
+            rep.check("t.water", s.speed == 0.0 && deepest > -5.0 && deepest <= bikes::HAND, "it stops at water deeper than a hand", &format!("front wheel in {} cm", fx(deepest.max(0.0) * 3.0, 1)));
+        }
+    }
+    // what it runs into: the side of a house
+    let mut built = table_world(0);
+    built.collide = true;
+    let mut near: Vec<Obstacle> = Vec::new();
+    built.obstacles_near(0.0, 0.0, 3000.0, &mut near);
+    let mut seen = 0;
+    let mut hits = [0usize; 2];
+    let mut slow_off = 0;
+    for o in near.clone().iter() {
+        if o.kind != KIND_BOX || o.hu < 20.0 || o.hv < 40.0 || seen >= 6 {
+            continue;
+        }
+        let back = o.hu + bikes::HALF_LENGTH + 25.0;
+        let (x, y) = (o.x - o.ux * back, o.y - o.uy * back);
+        let angle = (o.uy as f32).atan2(o.ux as f32) as f64;
+        let start = BikeState::at(&built, x, y, angle);
+        if (start.z - o.z0).abs() > 60.0 || bikes::overlaps(o, x, y, angle) {
+            continue;
+        }
+        seen += 1;
+        let mut s = start;
+        s.speed = 6.5 * U;
+        if steps(&built, &mut s, press(1, 0, false), 30).is_some() {
+            hits[0] += 1;
+        }
+        let mut s = start;
+        s.speed = 4.0 * U;
+        if steps(&built, &mut s, press(0, 0, false), 45).is_some() {
+            slow_off += 1;
+        } else if s.speed == 0.0 {
+            hits[1] += 1;
+        }
+    }
+    rep.check("t.off", seen > 0 && hits[0] == seen, "into a wall faster than 5 m/s: off", &format!("{} of {}", hits[0], seen));
+    rep.check("t.stop", slow_off == 0 && hits[1] > 0, "slower: it only stops", &format!("{} of {} stopped there, {} threw the rider", hits[1], seen, slow_off));
+}
+
+// ---------------------------------------------------------------- the game
+
+fn new_game() -> Game {
+    let mut g = Game::with_options(8, true, true, false);
+    g.world.radius = 8;
+    g.enable_cars();
+    g.enable_bikes();
+    g
+}
+
+fn input(keys: u64, dt: f32) -> Input {
+    Input { keys: keys, dt: dt, buttons: 0, dx: 0, dy: 0, wheel: 0 }
+}
+
+fn step(g: &mut Game, keys: u64) {
+    g.update(&input(keys, 1.0 / 60.0));
+    g.update_horde(&input(keys, 1.0 / 60.0));
+}
+
+fn hold(g: &mut Game, keys: u64, frames: usize) {
+    for _i in 0..frames {
+        step(g, keys);
+    }
+}
+
+fn keeper(g: &Game) -> &Bikes {
+    match &g.bikes {
+        Some(b) => b,
+        None => std::process::exit(2),
+    }
+}
+
+// A bicycle of the seed's near the spawn, once the game keeps them all.
+fn some_bike(g: &mut Game) -> Option<Bike> {
+    hold(g, 0, 250);
+    let mut list: Vec<Bike> = Vec::new();
+    let (ccx, ccy) = (g.ccx, g.ccy);
+    for ring in 0..6 {
+        for dy in -ring..ring + 1 {
+            for dx in -ring..ring + 1 {
+                keeper(g).standing(ccx + dx, ccy + dy, &mut list);
+                if list.len() > 0 {
+                    return Some(list[0]);
+                }
+            }
+        }
+    }
+    None
+}
+
+// The figure beside a bicycle, a step out from its left side or its right, facing it.
+fn walk_to(g: &mut Game, b: &Bike, out: f64) -> bool {
+    let (c, s) = ((b.angle as f32).cos() as f64, (b.angle as f32).sin() as f64);
+    g.world.stream(chunk_of(b.x), chunk_of(b.y), 1, 0);
+    let mut near: Vec<Obstacle> = Vec::new();
+    for side in [-1.0, 1.0] {
+        let (x, y) = (b.x - s * out * side, b.y + c * out * side);
+        let (mut px, mut py) = (x, y);
+        if g.world.collide_circle(&mut px, &mut py, 8.0, g.world.footing(x, y), &mut near) {
+            continue;
+        }
+        let yaw = (-((b.x - x) as f32)).atan2(-((b.y - y) as f32));
+        g.ch.place(x, y, yaw);
+        g.ch.z = g.world.footing(x, y);
+        g.boom = Boom::new(yaw);
+        return true;
+    }
+    false
+}
+
+fn check_on_off(rep: &mut Report) {
+    let mut g = new_game();
+    let b = match some_bike(&mut g) {
+        Some(b) => b,
+        None => {
+            rep.check("g.one", false, "a bicycle near the spawn", "none");
+            return;
+        }
+    };
+    // a walker stops at it
+    walk_to(&mut g, &b, 80.0);
+    let (x0, y0) = (g.ch.x, g.ch.y);
+    hold(&mut g, KEY_UP, 150);
+    let (c, s) = ((b.angle as f32).cos() as f64, (b.angle as f32).sin() as f64);
+    let side = |x: f64, y: f64| (y - b.y) * c - (x - b.x) * s;
+    let went = ((g.ch.x - x0) * (g.ch.x - x0) + (g.ch.y - y0) * (g.ch.y - y0)).sqrt();
+    rep.check("g.wall", side(x0, y0) * side(g.ch.x, g.ch.y) > 0.0 && side(g.ch.x, g.ch.y).abs() >= bikes::HALF_WIDTH && went > 20.0, "walking into a standing one stops there", &format!("went {} units, {} from its middle line", fx(went, 0), fx(side(g.ch.x, g.ch.y).abs(), 1)));
+    walk_to(&mut g, &b, 36.0);
+    hold(&mut g, 0, 5);
+    rep.check("g.reach", g.bike_in_reach().is_some(), "beside it F would ride", "");
+    let count = |g: &Game| {
+        let mut list: Vec<Bike> = Vec::new();
+        keeper(g).standing(chunk_of(b.x), chunk_of(b.y), &mut list);
+        list.len()
+    };
+    let before = count(&g);
+    step(&mut g, KEY_F);
+    step(&mut g, 0);
+    rep.check("g.on", g.riding() && !g.driving() && g.ch.riding() && count(&g) == before - 1, "F gets on, and it no longer stands there", &format!("{} stood, {} now", before, count(&g)));
+    hold(&mut g, KEY_UP, 90);
+    let fast = match keeper(&g).ridden {
+        Some(r) => r.state.speed / U,
+        None => 0.0,
+    };
+    step(&mut g, KEY_F);
+    step(&mut g, 0);
+    rep.check("g.fast", g.riding() == (fast > 1.6), "no getting off above walking speed", &format!("at {} m/s", fx(fast, 1)));
+    hold(&mut g, KEY_DOWN, 40);
+    hold(&mut g, 0, 60);
+    step(&mut g, KEY_F);
+    step(&mut g, 0);
+    let at = (g.ch.x, g.ch.y);
+    rep.check("g.off", !g.riding() && !g.ch.riding() && g.char_mode, "F gets off a standing one", &format!("at x {} y {}", fx(at.0, 0), fx(at.1, 0)));
+    let left = g.bike_in_reach().is_some();
+    // far away and back: it is where it was left
+    let here = (chunk_of(at.0), chunk_of(at.1));
+    g.teleport(at.0 + 40000.0, at.1, 0.0);
+    hold(&mut g, 0, 250);
+    g.teleport(at.0, at.1, 0.0);
+    hold(&mut g, 0, 300);
+    let mut list: Vec<Bike> = Vec::new();
+    let mut there = false;
+    for dy in -1..2 {
+        for dx in -1..2 {
+            keeper(&g).standing(here.0 + dx, here.1 + dy, &mut list);
+            there = there || list.iter().any(|q| (q.x - at.0).abs() < 60.0 && (q.y - at.1).abs() < 60.0 && !q.lies());
+        }
+    }
+    rep.check("g.kept", left && there && count(&g) == before - 1 + if chunk_of(at.0) == chunk_of(b.x) && chunk_of(at.1) == chunk_of(b.y) { 1 } else { 0 }, "left there it stays, and no new one takes its place", "");
+    let made = g.spawn_bike();
+    hold(&mut g, 0, 2);
+    rep.check("g.spawn", made && g.bike_in_reach().is_some(), "the console's bicycle stands beside the player", "");
+}
+
+// The same keys by the number of the step, at three rates of frames: the same place to the bit.
+fn keys_at(n: u64) -> u64 {
+    if n < 60 {
+        KEY_UP
+    } else if n < 120 {
+        KEY_UP | KEY_RIGHT
+    } else if n < 200 {
+        KEY_UP | KEY_THRUST | KEY_LEFT
+    } else if n < 260 {
+        KEY_DOWN
+    } else {
+        KEY_UP | KEY_LEFT
+    }
+}
+
+fn check_rates(rep: &mut Report) {
+    let mut ends: Vec<[u64; 6]> = Vec::new();
+    let mut text = String::new();
+    for rate in [30, 60, 144] {
+        let mut g = new_game();
+        let b = match some_bike(&mut g) {
+            Some(b) => b,
+            None => {
+                rep.check("g.rates", false, "a bicycle near the spawn", "none");
+                return;
+            }
+        };
+        walk_to(&mut g, &b, 36.0);
+        hold(&mut g, 0, 5);
+        step(&mut g, KEY_F);
+        // (no walls: the ride is the whole script)
+        g.world.collide = false;
+        let start = keeper(&g).steps;
+        let dt = 1.0 / (rate as f32);
+        let mut frames = 0;
+        while g.riding() && keeper(&g).steps - start < 360 && frames < 3000 {
+            let k = keys_at(keeper(&g).steps - start);
+            g.update(&input(k, dt));
+            frames += 1;
+        }
+        let s = match keeper(&g).ridden {
+            Some(r) => r.state,
+            None => BikeState::at(&g.world, g.ch.x, g.ch.y, 0.0),
+        };
+        ends.push([s.x.to_bits(), s.y.to_bits(), s.z.to_bits(), s.angle.to_bits(), s.speed.to_bits(), keeper(&g).steps - start]);
+        text.push_str(&format!("{} fps: {} frames, x {} y {}, {} steps; ", rate, frames, fx(s.x, 2), fx(s.y, 2), keeper(&g).steps - start));
+    }
+    rep.check("g.rates", ends[0] == ends[1] && ends[1] == ends[2] && ends[0][5] == 360, "a ride at 30, 60 and 144 frames a second ends in the same place to the bit", &text);
+}
+
+fn check_survival(rep: &mut Report) {
+    let mut g = new_game();
+    g.enable_survival();
+    // (a flat bit of the world to ride in, without walls to meet and without zombies)
+    g.world.collide = false;
+    let at = (g.ch.x, g.ch.y);
+    let put = |g: &mut Game| {
+        if let Some(b) = g.bikes.as_mut() {
+            b.put_ridden(&g.world, at.0, at.1, 0.0, 0, 0);
+        }
+    };
+    hold(&mut g, 0, 30);
+    put(&mut g);
+    let read = |g: &Game| match &g.survival {
+        Some(s) => (s.needs.stamina, s.needs.health, s.heard),
+        None => (0.0, 0.0, 0.0),
+    };
+    hold(&mut g, KEY_UP, 240);
+    let cruising = read(&g);
+    hold(&mut g, KEY_UP | KEY_THRUST, 240);
+    let hard = read(&g);
+    rep.check("s.breath", g.riding() && cruising.0 > 99.0 && hard.0 < cruising.0 - 30.0, "pedalling hard costs breath, cruising none", &format!("breath {} then {}", fx(cruising.0, 0), fx(hard.0, 0)));
+    rep.check("s.heard", cruising.2 > 0.0 && (hard.2 - cruising.2 * 5.0).abs() < 1.0, "cruising is heard a fifth as far as pedalling hard", &format!("{} and {} units", fx(cruising.2, 0), fx(hard.2, 0)));
+    // into a wall
+    g.world.collide = true;
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(g.ch.x, g.ch.y, 2500.0, &mut near);
+    let mut done = false;
+    for o in near.clone().iter() {
+        if done || o.kind != KIND_BOX || o.hu < 20.0 || o.hv < 40.0 {
+            continue;
+        }
+        let back = o.hu + bikes::HALF_LENGTH + 25.0;
+        let (x, y) = (o.x - o.ux * back, o.y - o.uy * back);
+        let angle = (o.uy as f32).atan2(o.ux as f32) as f64;
+        g.world.stream(chunk_of(x), chunk_of(y), 1, 0);
+        if let Some(b) = g.bikes.as_mut() {
+            b.put_ridden(&g.world, x, y, angle, 0, 0);
+            if let Some(r) = b.ridden.as_mut() {
+                r.state.speed = 6.5 * U;
+            }
+        }
+        let health = read(&g).1;
+        hold(&mut g, KEY_UP, 30);
+        if !g.riding() {
+            done = true;
+            let lost = health - read(&g).1;
+            let mut list: Vec<Bike> = Vec::new();
+            let mut lies = false;
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    keeper(&g).standing(chunk_of(x) + dx, chunk_of(y) + dy, &mut list);
+                    lies = lies || list.iter().any(|q| q.lies());
+                }
+            }
+            rep.check("s.off", lost > 3.9 && lost < 4.1 && lies && g.char_mode, "coming off costs 4 of health, and the bicycle lies there", &format!("{} lost", fx(lost, 1)));
+        }
+    }
+    if !done {
+        rep.check("s.off", false, "coming off costs health", "no wall to ride into");
+    }
+}
+
+fn main() {
+    let mut rep = Report { fails: 0 };
+    for i in 0..SEEDS.len().min(3) {
+        check_placed(&mut rep, i, false, false, (0, 0));
+        check_placed(&mut rep, i, true, false, (0, 0));
+    }
+    check_placed(&mut rep, 0, false, true, (0, 0));
+    check_placed(&mut rep, 0, true, false, village(true));
+    check_placed(&mut rep, 0, true, true, (0, 0));
+    check_table(&mut rep);
+    check_on_off(&mut rep);
+    check_rates(&mut rep);
+    check_survival(&mut rep);
+    if rep.fails == 0 {
+        println!("ALL PASS");
+    } else {
+        println!("{} FAILED", rep.fails);
+        std::process::exit(1);
+    }
+}

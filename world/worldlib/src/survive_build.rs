@@ -14,7 +14,7 @@ use survival::item;
 use crate::blocks::{self, Blocks, Built};
 use crate::character::{Character, BODY_RADIUS};
 use crate::flight::Flight;
-use crate::obstacle::{KIND_BLOCK, KIND_BOAT, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_POLE};
+use crate::obstacle::{KIND_BIKE, KIND_BLOCK, KIND_BOAT, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_POLE};
 use crate::survive::{Aim, EventKind, Survival};
 use crate::world::World;
 
@@ -255,7 +255,7 @@ impl Survival {
             if o.kind == KIND_BLOCK || o.kind == KIND_FENCE || o.kind == KIND_POLE || (o.kind == KIND_BOX && world.opened(&o)) || o.top + o.rise < b.z + 2.0 {
                 continue;
             }
-            let low = if o.rooftop || o.kind == KIND_CAR || o.kind == KIND_BOAT { o.z0 } else { -1.0e9 };
+            let low = if o.rooftop || o.kind == KIND_CAR || o.kind == KIND_BOAT || o.kind == KIND_BIKE { o.z0 } else { -1.0e9 };
             let (mut x, mut y) = (b.x, b.y);
             if low < b.top() && o.push_out(&mut x, &mut y, SIDE * 0.5 - 2.0) {
                 return ("something stands there", false);

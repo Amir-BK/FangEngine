@@ -77,6 +77,26 @@ fn car() -> [Bind; 12] {
         key(PAD_LEFT, KEY_4),
     ]
 }
+// On a bicycle: the stick or the right trigger pedals, its press pedals hard.
+fn bike() -> [Bind; 15] {
+    [
+        key(PAD_START, KEY_ESCAPE),
+        key(PAD_STICK_UP, KEY_UP),
+        key(PAD_STICK_DOWN, KEY_DOWN),
+        key(PAD_RT, KEY_UP),
+        key(PAD_LT, KEY_DOWN),
+        key(PAD_STICK_LEFT, KEY_LEFT),
+        key(PAD_STICK_RIGHT, KEY_RIGHT),
+        latch(PAD_L3, KEY_THRUST),
+        key(PAD_NORTH, KEY_F),
+        key(PAD_SOUTH, KEY_E), // standing: use
+        key(PAD_BACK, KEY_I),
+        key(PAD_UP, KEY_1), // in survival: eat and drink
+        key(PAD_RIGHT, KEY_2),
+        key(PAD_DOWN, KEY_3),
+        key(PAD_LEFT, KEY_4),
+    ]
+}
 // The plane or the helicopter: its stick follows the left one (Hands::fly).
 fn air() -> [Bind; 14] {
     [
@@ -174,6 +194,9 @@ impl Hands {
             return a;
         }
         self.flying = false;
+        if game.riding() {
+            return self.keys.step(pad, 10, &bike(), look, dt);
+        }
         if game.driving() || game.boating() {
             return self.keys.step(pad, 5, &car(), look, dt);
         }

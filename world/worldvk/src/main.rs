@@ -66,6 +66,7 @@ use worldlib::waves;
 use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
+mod bikedraw;  // the bicycles (FANG_BIKES)
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -661,6 +662,7 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    bikes: bikedraw::BikeDraw,
     boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
@@ -722,6 +724,7 @@ impl Scene {
             tree_far: if far_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            bikes: bikedraw::BikeDraw::new(),
             boats: boatdraw::BoatDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
@@ -786,6 +789,9 @@ impl Scene {
         }
         if let Err(e) = self.boats.upload(gpu, game) {
             fail("cannot upload the boats", e);
+        }
+        if let Err(e) = self.bikes.upload(gpu, game) {
+            fail("cannot upload the bicycles", e);
         }
         let mut li = 0;
         while li < self.resident_live.len() {
@@ -1065,6 +1071,7 @@ impl Scene {
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.bikes.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1460,6 +1467,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             let t = if env_time.is_some() { env_time } else { preset_time };
             s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
+    }
+    // bicycles stand where cars are (bikes.rs); a tape from before them has none
+    if game.cars.is_some() && settings::full("FANG_BIKES", false) {
+        game.enable_bikes();
     }
     weather::from_env(&mut game, look_on);
     game

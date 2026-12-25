@@ -276,6 +276,9 @@ impl Game {
             let mut m = Mix::new();
             if let Some(c) = &self.cars {
                 c.mix(&mut m);
+                if let Some(b) = &self.bikes {
+                    b.mix(&mut m);
+                }
             }
             if let Some(b) = boats {
                 b.mix(&mut m);
