@@ -451,6 +451,7 @@ impl Gpu {
         }
         let mut g = Gpu::blank(width, height);
         g.windowed = true;
+        g.cloud.windowed = true;
         g.vsync = vsync;
         g.follow_window = follow;
         g.target = *target;
