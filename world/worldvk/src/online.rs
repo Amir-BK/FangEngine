@@ -14,6 +14,7 @@ use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
 use worldlib::game::Game;
 use worldlib::led::Led;
+use worldlib::clothes;
 use worldlib::people::Outfit;
 use worldlib::survive_signal;
 
@@ -289,9 +290,14 @@ impl Online {
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
     pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
-        self.session.wear(&game.ch.outfit.to_bytes());
+        // (what was chosen goes out; what the others see of it, and what one sees of oneself, is as what one wears has it)
+        self.session.wear(&game.ch.chosen.to_bytes());
         if let Some(led) = game.led.as_mut() {
             self.line.hear(&mut self.session, led, &mut game.world, &mut game.ch, dt);
+            if led.told {
+                let worn = clothes::worn(&led.bag.list, &game.ch.chosen);
+                game.ch.wear(worn);
+            }
         }
         for text in self.session.notices.drain(..) {
             if self.log > 0.0 {
@@ -319,7 +325,7 @@ impl Online {
     // The frame's keys and mouse: the bag's window has them while it is open. What is left is for the figure.
     pub fn input(&mut self, game: &mut Game, input: &Input, width: i32, height: i32) -> Input {
         match game.led.as_mut() {
-            Some(led) => self.bag.input(led, input, width, height),
+            Some(led) => self.bag.input(led, &game.world, &game.ch, input, width, height),
             None => *input,
         }
     }
@@ -389,9 +395,9 @@ impl Online {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
-        // (what E would do with a thing or a front, one word; the bag, pocket:item x count for each stack; and how many things lie on the ground)
+        // (what E would do with a thing or a front, one word; the bag, place.x.y:item x count for each thing; and how many things lie on the ground)
         let hand = if led.door.is_some() { "none".to_string() } else { would(led).map_or("none".to_string(), |w| w.replace(' ', "_")) };
-        let bag: Vec<String> = led.bag.slots.iter().enumerate().filter_map(|(i, s)| s.map(|s| format!("{}:{}x{}", i, s.item, s.count))).collect();
+        let bag: Vec<String> = led.bag.list.iter().map(|e| format!("{}.{}.{}:{}x{}", e.place, e.x, e.y, e.item, e.count)).collect();
         let bag = if bag.is_empty() { "empty".to_string() } else { bag.join(",") };
         let stage = match self.session.stage {
             Stage::Away => "away",
@@ -468,12 +474,16 @@ impl Online {
             Stage::Here => {
                 let n = self.session.company.list.len();
                 let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
-                gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                // (the inventory window takes the screen, and E is its own)
+                let window = game.led.as_ref().map_or(false, |l| l.bag_open);
+                if !window {
+                    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                }
                 let led = match game.led.as_ref().filter(|_| !map_open) {
                     Some(l) => l,
                     None => return,
                 };
-                if let Some(text) = would(led) {
+                if let Some(text) = would(led).filter(|_| !window) {
                     screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
                 }
                 self.bag.draw(gpu, led);

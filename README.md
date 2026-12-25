@@ -100,7 +100,7 @@ What you run depends on the compiler that built it:
 - **Other examples:** 3D asteroids playable in a browser, and 2D lighting with radiance cascades.
 
 The Vulkan game (`worldvk`) has all of it without a switch: the richer look, clouds, mountains, the land beyond the chunks, cars, houses with
-rooms, and the island's sea, rivers and roads. Nine switches turn one of them off with `=0`, for the checks, and `FANG_PLAIN=1` all that are not set
+rooms, and the island's sea, rivers and roads. Ten switches turn one of them off with `=0`, for the checks, and `FANG_PLAIN=1` all that are not set
 to 1 ([fangvk/README.md](fangvk/README.md), "The full game"). In the software renderer (`world`) they are off by default. To open the **launcher & settings menu** (mode, resolution, fullscreen, VSync, volume, sensitivity, graphics): `tools\play.cmd` on Windows or `bash tools/play.sh` on Linux (`Esc` opens the in-game settings menu). `tools\rattlib.cmd` lists every mode and every rattlib game in a console; it always runs what is on `master` and builds it first when it is out of date (`tools\install-start-menu.cmd` puts it in the Start Menu). To jump straight into survival on Windows: `tools\survive.cmd` ([Survival](#survival)). `tools\world.cmd`, `tools\drive.cmd` and `tools\onslaught.cmd` open the world without it, organic towns for driving, and the zombie horde. `tools\fly.cmd` starts beside the aeroplane. `FANG_EDITS=FILE` (both renderers) applies hand-made changes on top of the seed, trees taken away, things placed, and the console (`` ` `` or F1, `help edit`) changes them while playing, as does aiming and clicking after F2 ([World edits](docs/design/edits.md)). Houses too: `remove house`, `place house small|medium|large`, and in edit mode one is aimed at, taken in the hand, placed, moved and removed like any thing, and the map on M follows. The furniture in them too, the seed's pieces included. `bash tools/edits.sh check FILE` says what a file does.
 
 ## Built by agents, checked without eyes
@@ -593,6 +593,14 @@ Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you b
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
 
+**The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
+things on the ground within reach), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
+**Mouse:** a click takes what lies near (on a garment with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
+thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
+fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
+the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
+container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
+
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
 With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks
@@ -630,7 +638,7 @@ prisons, laboratories, fire lookouts, water towers, a rare nuclear station and o
 `tools/check-civic.sh` finds and builds each kind. Island mode (`worldgen/src/island.rs`, 10 km radius by default, with up to six small islands round it) surrounds the map
 with bays, cliffs, beaches, lagoons and endless ocean, and gives it hills of up to 130 m (`worldgen/src/upland.rs`) and no desert (what would be desert is temperate country); `FANG_ISLAND_KM=k` resizes it, `FANG_ISLAND=0` brings back the endless continent and
 `FANG_ISLAND=1` turns it on outside survival. `FANG_RIVERS` (with the mountains; `FANG_RIVERS=0` takes it back)
-gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)). `FANG_ROADS`
+gives the island rolling land, lakes at their own height, rivers and bridges ([docs/design/rolling-land.md](docs/design/rolling-land.md)); `FANG_FLOW` lets them run, with rapids and small waterfalls ([docs/design/flow.md](docs/design/flow.md)). `FANG_ROADS`
 (`FANG_ROADS=0` takes it back) joins its towns, airfields and landmarks by one network of curved highways, country roads, gravel roads and dirt tracks ([docs/design/roads.md](docs/design/roads.md)). `FANG_SEA`
 (`FANG_SEA=0` takes it back) makes the sea deep and all water clear, with surf, swimming and boats ([docs/design/water.md](docs/design/water.md)). An island's summits
 are white, and in its mountains stands a ski lodge one can walk into, with a cable car that has not run for years ([docs/design/mountains.md](docs/design/mountains.md)). With `FANG_CIVIC` it has a radio tower, a park before the sword
@@ -646,8 +654,8 @@ walking and steering a car are on or off, as with keys.
 |---|---|---|---|---|---|
 | Left stick | walk; press it to run | choose | steer | fly | choose |
 | Right stick | look | | look | press: view | |
-| RT / LT | attack / LT held: aim, tapped: down the sights | | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / - | | rudder right / left | next page / - |
+| RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | drive / brake, reverse | power up / down | |
+| RB / LB | next / previous weapon | drop / turn | | rudder right / left | next page / - |
 | A | use | take or use | handbrake | wheel brakes | select |
 | X | reload | take all | radio | flaps | |
 | Y | get in | pick up, put down | get out | get out | |

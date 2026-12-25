@@ -141,10 +141,10 @@ What we ask the prover for, beyond memory safety:
 | `gate` | Any bytes: an answer, never a crash |
 | `wire` | `read (write m)` is `m`; anything else is refused |
 | `areas` | `read (write save)` is the save; a damaged file is an error, not a crash and not half a world |
-| `rules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
-| `rules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
+| `gamerules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
+| `gamerules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
 | `areas` | A reset never touches an area with a player near, nor what a player built |
-| `rules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
+| `gamerules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
 
 What a proof does not say: that the rules are fun, that a port is faithful (the golden comparisons do that), or that the server never stops. `sim` asks the generator, so it cannot be total; its functions can still have
 an `ensures`, which holds whenever they return (checked: `probes/server/promise`). **A panic ends the process**, for everybody, with no destructors. The
@@ -158,7 +158,7 @@ All in `world/`, since they use the world. About a thousand lines each at most: 
 |---|---|---|---|
 | `gate` | yes | no | WebSocket, handshake, limits of one connection |
 | `wire` | yes | stripped | every message, both ways |
-| `rules` | yes | stripped | needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
+| `gamerules` | yes | stripped | begun with the inventory ([inventory.md](inventory.md)); then needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
 | `areas` | yes | no | what differs from the seed, resets, the save's format |
 | `sim` | no: it asks the generator | in the last slice | players, zombies, fights, loot, night: one step for many players |
 | `worldserver` | no: it does IO | no | the program: sockets, clock, files |
@@ -281,7 +281,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
 | 3c (done) | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 (done) | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
-| 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
+| 5 | **Fights, needs, death.** The crate `survival` becomes `gamerules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades, breaking, and Voxel Build Mode.** Parts with points and planks; holes and rubble; the cubes, where the server's mode has them ([modes.md](modes.md)). The cubes are a good first test of a world that changes and is kept (the owner, 25 December 2026) | the same house, and the same wall of cubes, for a client that watched, one that came later, and after the server was stopped and started |
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
@@ -353,10 +353,17 @@ players and bags stay, everybody arrives anew, and doors, houses, what lies on t
 - **From a ladder** a thing falls to the foot, as in the game for one, and a swimmer lets go of nothing: `check-step.sh` looks at both at every step of its tours.
 - **Not tried:** the limits of 64 in a chunk and 4096 in all (proved of `put`, but no client has run into them).
 
+### Protocol 7: the grid inventory
+
+Slices 3b and 3c above are as they were built with pockets. Since 25 December 2026 the server has the grid inventory ([inventory.md](inventory.md), "As built: online"): protocol 7, save format 4, `areas/carry.rt` in place of
+`bag.rt`, and `gamerules` under both ends. The messages and the file are in [worldserver/README.md](../../world/worldserver/README.md); formats 3, 2 and 1 are still read. The sum `rules` changed with the item tables, so the marks of
+the houses in a save from before are dropped once.
+The clients show and change it in the inventory window of single player ([inventory.md](inventory.md), "As built: the window online"); protocol, save and server are as they were for that.
+
 ### Slice 4: zombies for many
 
-Written on 25 December 2026, and brought up to date the same day when it was built. Every zombie on the island is the server's: all players see the same ones at the same places, a zombie chooses between several players, and the killed come back by the table under "Resets". Protocol 7, save
-format 4. Fights, wounds, needs and death stay in slice 5. In three steps, each with its check: **4a** residents that stand and stroll are told and drawn; **4b** senses, minds and the choice of a player, with the mode's speeds; **4c** the killed, their return and the save.
+Written on 25 December 2026, and brought up to date the same day when it was built. Every zombie on the island is the server's: all players see the same ones at the same places, a zombie chooses between several players, and the killed come back by the table under "Resets". Protocol 8, save
+format 5 (it was built as 7 and 4 beside the grid inventory, which has those numbers). Fights, wounds, needs and death stay in slice 5. In three steps, each with its check: **4a** residents that stand and stroll are told and drawn; **4b** senses, minds and the choice of a player, with the mode's speeds; **4c** the killed, their return and the save.
 
 - **What it costs, measured before it was written** (16 towns far apart, everybody within 3 chunks of 16 players in the world at once, one core of the owner's PC; `manycheck horde 16`): 1,689 residents in 784 chunks, 1,586 of them in the world. A step of one that strolls takes 2.2 us, of one that is after somebody and goes
   round houses 5.8 us, a line of sight 1.3 to 4.5 us, planning a chunk 11 us. If all of them strolled that is 3.5 ms a step, of 33. So there is no cheap kind of zombie for the distance and no limit for each player, only one for the whole island (2,048).
@@ -377,11 +384,11 @@ format 4. Fights, wounds, needs and death stay in slice 5. In three steps, each 
 - **It is always day**, for there is no clock on the server yet. They see as far as by day; night and weather come with the clock.
 - **Zombies are not in the way of a player's step.** Client and server walk a figure without them, so walking stays free of corrections. It is they who keep off, as in single player.
 - **How fast they are** goes by the mode's `fast` (`mode.rs`), and so does who is among them: arcade has more ferals.
-- **The message** (`Tell::Herd`, 14): the step, the middle chunk, and every zombie within 3 chunks of it, at every report, 15 a second, not to a line that is behind. A zombie is 13 bytes: number, place (eighths of a unit from the corner of what is told, the height in halves), direction, kind, state. 105 of them, the most round one place in the measurement, are 20 KB a second; a village
+- **The message** (`Tell::Herd`, 15): the step, the middle chunk, and every zombie within 3 chunks of it, at every report, 15 a second, not to a line that is behind. A zombie is 13 bytes: number, place (eighths of a unit from the corner of what is told, the height in halves), direction, kind, state. 105 of them, the most round one place in the measurement, are 20 KB a second; a village
   has a fifth of that. It is told whole each time, so a report that was left out costs nothing. (Leaving out those that stand still would save about a third.)
 - **The client** draws them a moment in the past, between two messages, with everything single player has for it: figures, poses, voices. A zombie that is not in a message any more is gone. An online game keeps single player's zombies for it (`worldlib::mob`): each takes its place, direction and state from the server's list, and its walking, its bones and its voice go on by single player's own code, so it moans, is heard walking and calls out when it catches sight of somebody. The server does not tell whom it is after, so its head stays with its body.
 - **The dead** are a record each (`areas`, `graves.rt`): number, chunk, since when. A resident's number says which third it belongs to (`id % 8 % 3`), and that how long it is dead: 20, 30 or 40 minutes. When another one of its chunk is killed all the dead there wait anew. The gate is `is_due`, as for doors and loot, so none comes back with somebody
-  within 5 chunks. At most 4,096 are remembered; one more that is killed is back when somebody comes there again. They are in the save, format 4; formats 1 to 3 are still read.
+  within 5 chunks. At most 4,096 are remembered; one more that is killed is back when somebody comes there again. They are in the save, format 5; formats 1 to 4 are still read.
 - **Killing them** is only a word of the keeper's so far, `clear NUMBER`: all within 60 m of that player, also a button in the console. Slice 5 brings the players' own ways, through the same `Horde::kill`. It was made so that their return could be tried from end to end.
 - **Until slice 5 they are harmless**: one that has reached a player stands before it. No blow, no wound, no shove. (Asked of the owner on 25 December 2026, not answered yet.)
 - **A place is made before somebody stands in it.** 16 who came at once cost one step of 4.5 s, and one who came into a town 0.2 s, for `settle` made all chunks and rooms round them at once; that was so before there were zombies. Now a step makes 3 rooms at least and goes on while it has used less than 14 ms, and who comes stands still until its surroundings are
@@ -390,7 +397,7 @@ format 4. Fights, wounds, needs and death stay in slice 5. In three steps, each 
 - **What it takes now** (`check-horde.sh`, 16 players in 16 towns on a server that is kept to one processor of the owner's PC, their arrival among it): 4.7 ms a step in the mean, of 33, the worst of 1,500 steps 18 ms (21 ms in another run), no chunk late, 116 MB of memory. (The check lets 1 step in 100 be longer than 33 ms, for the PC is shared, but no chunk be late.) Everybody has 15 reports a second, 12 KB a second each,
   with 55 zombies in the mean and 143 at most. In the container, 32 players near each other: 1.3 ms a step, 93 MB.
 - **How it is checked** (`check-horde.sh`, five servers at once): two in one town are told the same of every zombie at every step; one goes for the player that is near, and for the other one when that player leaves; none appears within 9 m or in sight, none leaps, none stands in a wall; after a restart the same live there. With a
-  server 60 times sooner the killed come back by thirds, none of them near the player who stayed, and the dead stay dead over a restart. Hardcore's walkers are slower than arcade's. Eighteen planted bugs were refused by the prover, and three in the unproved order of things were caught by this check. `check-online.mjs` has two browsers draw the same zombies. `check-saves.sh` gives the server saves of another island in all four formats: the players are there with their bags, and nothing else.
+  server 60 times sooner the killed come back by thirds, none of them near the player who stayed, and the dead stay dead over a restart. Hardcore's walkers are slower than arcade's. Eighteen planted bugs were refused by the prover, and three in the unproved order of things were caught by this check. `check-online.mjs` has two browsers draw the same zombies. `check-saves.sh` gives the server saves of another island in all five formats: the players are there with their bags, and nothing else.
 - **Not in it:** climbing ladders after somebody, beating at doors, the night's pack, the director's hordes. A shut door holds them; that they break it belongs to the blows of slice 5.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller

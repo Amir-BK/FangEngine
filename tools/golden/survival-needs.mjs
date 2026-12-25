@@ -1,27 +1,28 @@
-// survival-needs.mjs - checks the Rust port of the needs, the items and the bag (world/survival/src/{needs,item,bag}.rs) against the
-// ORIGINAL JavaScript of ZombieGame, number for number:
-//   - the tables: the rule constants, every item of the first playable (name, stack, pickup, food, water, heal, bleeding, kind) and
-//     the food weights of each context (resolveFood) for 1000 rolls each;
+// survival-needs.mjs - checks the Rust port of the needs and the items (world/survival/src/{needs,item}.rs) against the ORIGINAL
+// JavaScript of ZombieGame, number for number:
+//   - the tables: the rule constants, every item of the first playable (name, pickup, food, water, heal, bleeding, kind) and the food
+//     weights of each context (resolveFood) for 1000 rolls each;
 //   - 2000 seeded random sequences of 100 operations each: a tick of the player's needs (sprinting or not, a dt of 16 ms to 15 s),
-//     a blow of damage, a bleed, eating or drinking from a pocket, adding loot, moving a stack, dropping one, spending ammunition,
-//     a hotbar key, a swing (the stamina cost of a weapon). After each operation the food, water, health, stamina, winded, bleeding,
-//     the hand and the ten pockets must agree.
+//     a blow of damage, a bleed, eating or drinking something, a swing (the stamina cost of a weapon). After each operation the food,
+//     water, health, stamina, winded and bleeding must agree.
+// What is carried is NOT compared any more: single player has an inventory of our own (clothes and a grid, docs/design/inventory.md),
+// so the operations of the bag (adding loot, moving, dropping, spending ammunition, the hotbar), the hand, the pockets and the stack
+// sizes left the comparison on purpose. survivalcheck checks them.
 //
 //   node tools/golden/survival-needs.mjs [--root D:/Repositories/ZombieGame] [--tolerance 1e-9] -- <survivalcheck command...>
 //     (`golden-needs` is appended: `survivalcheck golden-needs` prints only the "G" lines)
 //   node tools/golden/survival-needs.mjs --file out.txt   (compare a saved output instead of running it)
 //
 // The original functions are called as they are: tickSurvival, tickStatuses, tickRegen, spendStamina, regenStamina, consumeItem,
-// addToInventory, moveItem, dropItem, spendAmmo, resolveFood, applyStatus. What is written here, from the places named in the
-// comments, is only the composition of one step (sim/players.js updatePlayers and predictStep, the stamina part) and the damage
-// (a stand-in for damagePlayer: hp = max(0, hp - amount), lastHurtAt = now), the hotbar's press (public/client/hotbar.js press()),
-// and the swing's cost test (sim/weapons.js startMelee). The random numbers are xorshift32 on both sides, so the sequences match.
+// resolveFood, applyStatus. What is written here, from the places named in the comments, is only the composition of one step
+// (sim/players.js updatePlayers and predictStep, the stamina part) and the damage (a stand-in for damagePlayer: hp = max(0, hp -
+// amount), lastHurtAt = now), and the swing's cost test (sim/weapons.js startMelee). The random numbers are xorshift32 on both sides,
+// so the sequences match.
 //
 // Differences on purpose (the game is not the original yet): no heat (the thirst factor is 1); no nausea (no cooking, no raw meat);
 // no body or wounds (health.advanced); no endurance (AH-1); no skills, traits or rest (the multipliers are 1); no serum (healOver);
-// no garments, keys or backpacks (the bag is always ten pockets, and moves ignore durability and keys); the pistol is an item here
-// (the original keeps it always owned, so it has no row in ITEM_TYPES and is not drawn in the sequences); the hotbar is the first nine
-// pockets (no per-player layout and no @food, @water, @heal markers). Each is written down in docs/design/survival.md.
+// the pistol is an item here (the original keeps it always owned, so it has no row in ITEM_TYPES and is not drawn in the sequences).
+// Each is written down in docs/design/survival.md.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -44,13 +45,11 @@ const foods = await imp('public/foods.js');
 const stamina = await imp('public/stamina.js');
 const statuses = await imp('public/status-effects.js');
 const backpacks = await imp('public/backpacks.js');
-const weapons = await imp('public/weapons.js');
-const { ITEM_TYPES, tickSurvival, tickRegen, consumeItem, addToInventory, moveItem, dropItem } = survival;
+const { ITEM_TYPES, tickSurvival, tickRegen, consumeItem } = survival;
 const { STAMINA, spendStamina, regenStamina, canSprint, meleeCost } = stamina;
 const { STATUS_TYPES, applyStatus, tickStatuses } = statuses;
 const { FOODS, resolveFood, isFood } = foods;
-const { POCKET_SLOTS } = backpacks;
-const { spendAmmo } = weapons;
+const { POCKET_SLOTS } = backpacks; // (the original's consumeItem takes from a pocket)
 
 let text;
 if (file) text = readFileSync(file, 'utf8');
@@ -82,7 +81,6 @@ const PISTOL = 17;
 const WEAPON_TYPES = new Set(['bat', 'knife', 'hatchet', 'shotgun', 'rifle']);
 const AMMO_TYPES = new Set(['ammo9', 'shells', 'ammo308']);
 const ITEM_DRAWS = TYPES.filter((_, id) => id !== PISTOL);   // ITEMS in survivalcheck (27 of them)
-const AMMO_DRAWS = ['ammo9', 'shells', 'ammo308'];
 const DT_MS = [16, 17, 250, 1000, 4000, 15000];
 const AMOUNTS = [1, 2, 3, 5, 8, 13, 21, 40];
 const SWING = [0.5, 0.8, 1, 1.3];
@@ -97,7 +95,7 @@ function rowOf(type) {
   const stops = row.cures && row.cures.includes('bleeding') ? 1 : 0;
   const kind = row.nutrition ? 0 : type === 'water' ? 1 : row.heal !== undefined ? 2
     : WEAPON_TYPES.has(type) ? 3 : AMMO_TYPES.has(type) ? 4 : 5;
-  return { name: row.label.replace(/ /g, '_'), stack: row.stack, pickup: row.amount, food, water, heal, stops, kind };
+  return { name: row.label.replace(/ /g, '_'), pickup: row.amount, food, water, heal, stops, kind };
 }
 const kindOf = (type) => (isFood(type) ? 1 : type === 'water' ? 2 : (type === 'bandage' || type === 'medkit') ? 3 : 0);
 
@@ -127,18 +125,9 @@ function tick(p, dt, wantSprint, moving, out) {
   p.moveClock = now + dt;
   return out.starve + out.bleed;
 }
-// the hotbar's press (public/client/hotbar.js press): a food, drink or healing pocket is used at once, any other is taken in hand
-function press(p, n) {
-  if (n >= 9) return { code: 0, hand: null };   // the hotbar has nine keys
-  const s = p.inventory[n];
-  const usable = s && (isFood(s.type) || s.type === 'water' || s.type === 'bandage' || s.type === 'medkit');
-  if (usable) return { code: consumeItem(p, n) ? kindOf(s.type) : 0, hand: null };
-  return { code: 0, hand: n };
-}
-
 // ---- the records the two sides must agree on: each is an array of a string and numbers ----
 const expected = [];
-const tally = { starve: 0, bleed: 0, regen: 0, winded: 0, refused: 0, merge: 0, swap: 0, ate: 0, drank: 0, healed: 0, dead: 0, ammo: 0, drop: 0, add: 0, press_refused: 0 };
+const tally = { starve: 0, bleed: 0, regen: 0, winded: 0, refused: 0, ate: 0, drank: 0, healed: 0, dead: 0 };
 
 // constants: the original's named numbers, or the literal of the code that uses them
 const constants = {
@@ -146,7 +135,6 @@ const constants = {
   REGEN_DELAY: STAMINA.regenDelay, WINDED_UNTIL: STAMINA.resume, SWING_COST: STAMINA.meleeCost, THIRST_BELOW: STAMINA.thirstBelow,
   THIRST_MULT: STAMINA.thirstMult, HEAL_EVERY: survival.REGEN.interval, HEAL_QUIET: survival.REGEN.quiet, REGEN_MIN: survival.REGEN.minHunger,
   BLEED_INTERVAL: STATUS_TYPES.bleeding.interval, BLEED_CLOT: STATUS_TYPES.bleeding.clot, BLEED_STACKS: STATUS_TYPES.bleeding.maxStacks,
-  POCKETS: POCKET_SLOTS, HOTBAR: 9,
 };
 for (const [name, value] of Object.entries(constants)) expected.push(['c', name, value]);
 const constantNames = new Set(Object.keys(constants));
@@ -155,7 +143,7 @@ const constantNames = new Set(Object.keys(constants));
 for (let id = 0; id < TYPES.length; id++) {
   if (id === PISTOL) continue;
   const r = rowOf(TYPES[id]);
-  expected.push(['i', id, r.name, r.stack, r.pickup, r.food, r.water, r.heal, r.stops, r.kind]);
+  expected.push(['i', id, r.name, r.pickup, r.food, r.water, r.heal, r.stops, r.kind]);
 }
 
 // food weights: 1000 rolls per context, from the original's resolveFood
@@ -177,11 +165,10 @@ for (let seq = 0; seq < SEQS; seq++) {
   p.thirst = unit(r) * 100;
   p.stamina = unit(r) * 100;
   p.hp = 1 + below(r, 100);
-  let hand = 0;
   const out = { starve: 0, bleed: 0 };
   for (let i = 0; i < OPS; i++) {
     const pick = below(r, 100);
-    const op = pick < 45 ? 0 : pick < 52 ? 1 : pick < 57 ? 2 : pick < 67 ? 3 : pick < 75 ? 4 : pick < 81 ? 5 : pick < 85 ? 6 : pick < 89 ? 7 : pick < 95 ? 8 : 9;
+    const op = pick < 45 ? 0 : pick < 52 ? 1 : pick < 57 ? 2 : pick < 87 ? 3 : 4;
     const wasWinded = p.winded, hpBefore = p.hp, dead = p.hp <= 0;
     let res = 0;
     if (op === 0) {
@@ -198,52 +185,12 @@ for (let seq = 0; seq < SEQS; seq++) {
     } else if (op === 2) {
       if (!dead) { applyStatus(p, 'bleeding', 1); res = 1; }
     } else if (op === 3) {
-      const slot = below(r, 10);
-      const type = p.inventory[slot] ? p.inventory[slot].type : null;
-      const ok = consumeItem(p, slot);
+      const type = ITEM_DRAWS[below(r, ITEM_DRAWS.length)];
+      p.inventory[0] = { type, count: 1 };
+      const ok = consumeItem(p, 0);
       res = ok ? kindOf(type) : 0;
       if (ok) { if (type === 'water') tally.drank++; else if (isFood(type)) tally.ate++; else tally.healed++; }
-      if (!ok && type) tally.refused++;
-    } else if (op === 4) {
-      const type = ITEM_DRAWS[below(r, ITEM_DRAWS.length)];
-      const n = 1 + below(r, 30);
-      res = addToInventory(p.inventory, type, n);
-      if (res > 0) tally.add++;
-    } else if (op === 5) {
-      const from = below(r, 10), to = below(r, 10);
-      if (!dead) {
-        const a = p.inventory[from], b = p.inventory[to];
-        const bc = b ? b.count : 0;
-        const ok = moveItem(p, from, to);
-        if (!ok) res = 0;
-        else if (a && b && p.inventory[to] === b && b.count > bc) { res = 2; tally.merge++; }
-        else { res = 1; if (a) tally.swap++; }
-      }
-    } else if (op === 6) {
-      const slot = below(r, 10);
-      if (!dead) {
-        const id = `d${seq}_${i}`;
-        const items = new Map();
-        const ok = dropItem(p, items, slot, { x: 0, y: 0 }, id);
-        res = ok ? items.get(id).amount : 0;
-        if (ok) tally.drop++;
-      }
-    } else if (op === 7) {
-      const type = AMMO_DRAWS[below(r, 3)];
-      const want = 1 + below(r, 20);
-      let got = 0;
-      for (let k = 0; k < want; k++) { if (spendAmmo(p.inventory, type)) got++; else break; }
-      res = got;
-      if (got > 0) tally.ammo++;
-    } else if (op === 8) {
-      const n = below(r, 10);
-      if (!dead) {
-        const before = p.inventory[n] ? p.inventory[n].type : null;
-        const pr = press(p, n);
-        if (pr.hand !== null) hand = pr.hand;
-        res = pr.code;
-        if (pr.code === 0 && before && (isFood(before) || before === 'water' || before === 'bandage' || before === 'medkit')) tally.press_refused++;
-      }
+      if (!ok) tally.refused++;
     } else {
       const f = SWING[below(r, 4)];
       if (!dead) {
@@ -255,11 +202,7 @@ for (let seq = 0; seq < SEQS; seq++) {
     if (!wasWinded && p.winded) tally.winded++;
     if (p.hp <= 0 && !dead) tally.dead++;
     const rec = ['q', seq, i, op, res, p.hunger, p.thirst, p.hp, p.stamina, p.winded ? 1 : 0,
-      p.statuses.bleeding && p.statuses.bleeding.stacks > 0 ? p.statuses.bleeding.stacks : 0, hand];
-    for (let k = 0; k < POCKET_SLOTS; k++) {
-      const s = p.inventory[k];
-      rec.push(s ? TYPES.indexOf(s.type) : -1, s ? s.count : 0);
-    }
+      p.statuses.bleeding && p.statuses.bleeding.stacks > 0 ? p.statuses.bleeding.stacks : 0];
     expected.push(rec);
   }
 }

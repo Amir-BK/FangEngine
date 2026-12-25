@@ -11,11 +11,11 @@ from Rattle.wire.crate.needs use
     tell-others-returns-clause-whole-goal, tell-others-returns-in_err-o-clause-whole-goal,
     tell-others-returns-then-not-done-clause-whole-goal,
     tell-marks-each-preserved-goal, tell-marks-returns-in_err-m-clause-whole-goal,
-    tell-pockets-each-preserved-goal, tell-pockets-returns-in_err-p-clause-whole-goal,
+    tell-pieces-each-preserved-goal, tell-pieces-returns-in_err-p-clause-whole-goal,
     tell-zombies-each-preserved-goal, tell-zombies-returns-in_err-o-clause-whole-goal
 from Rattle.wire.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there as item-there, on as item-on
 from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, pocket_bytes, pocket_fits, zombie_bytes, zombie_fits
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, piece_bytes, piece_fits, zombie_bytes, zombie_fits
 
 pub mod Lists
 pub mod Others
@@ -94,28 +94,28 @@ tell-marks-returns-in_err-m-clause-whole known v fit long is =
     (λ a rest fits at. (known.mark-m.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
   grind (there.1, known.in_err-m.is)
 
-pub tell-pockets-each-preserved {𝓁} : tell-pockets-each-preserved-goal {𝓁}
-tell-pockets-each-preserved known =
+pub tell-pieces-each-preserved {𝓁} : tell-pieces-each-preserved-goal {𝓁}
+tell-pieces-each-preserved known =
   let o = known.in_ok-p.field-0 in
   let pushed = known.push.ensures.value in
-  let got = known.pocket-p.ensures.only o known.in_ok-p.is in
-  let more : each_bytes pocket_bytes known.borrow-push.new ≡ each_bytes pocket_bytes known.each.out ++ pocket_bytes o =
-    ap (each_bytes pocket_bytes) pushed ∙ each_bytes-one-more pocket_bytes known.each.out o in
+  let got = known.piece-p.ensures.only o known.in_ok-p.is in
+  let more : each_bytes piece_bytes known.borrow-push.new ≡ each_bytes piece_bytes known.each.out ++ piece_bytes o =
+    ap (each_bytes piece_bytes) pushed ∙ each_bytes-one-more piece_bytes known.each.out o in
   ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
-  , known.each.invariant.1 ∙ ap (λ l. each_bytes pocket_bytes known.each.out ++ l) got.0
-      ∙ sym (append_assoc (each_bytes pocket_bytes known.each.out) (pocket_bytes o) known.borrow-pocket.new)
-      ∙ ap (λ l. l ++ known.borrow-pocket.new) (sym more)
-  , subst (all_of pocket_fits) (sym pushed) (all_of-one-more pocket_fits known.each.out o known.each.invariant.2 got.1)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes piece_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes piece_bytes known.each.out) (piece_bytes o) known.borrow-piece.new)
+      ∙ ap (λ l. l ++ known.borrow-piece.new) (sym more)
+  , subst (all_of piece_fits) (sym pushed) (all_of-one-more piece_fits known.each.out o known.each.invariant.2 got.1)
   , λ all fit long is.
-      let next = item-on pocket_bytes pocket_fits known.each.out known.each.r known.borrow-pocket.new known.each.left all o
-        (λ a rest fits at. let read = known.pocket-p.ensures.whole a rest fits at in (sym known.in_ok-p.is ∙ read.0, read.1))
+      let next = item-on piece_bytes piece_fits known.each.out known.each.r known.borrow-piece.new known.each.left all o
+        (λ a rest fits at. let read = known.piece-p.ensures.whole a rest fits at in (sym known.in_ok-p.is ∙ read.0, read.1))
         known.each-test.is (known.each.invariant.3 all fit long is) in
       (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
 
-pub tell-pockets-returns-in_err-p-clause-whole {𝓁} : tell-pockets-returns-in_err-p-clause-whole-goal {𝓁}
-tell-pockets-returns-in_err-p-clause-whole known v fit long is =
-  let there = item-there pocket_bytes pocket_fits known.each.out known.each.r known.each.left v known.pocket-p.result
-    (λ a rest fits at. (known.pocket-p.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+pub tell-pieces-returns-in_err-p-clause-whole {𝓁} : tell-pieces-returns-in_err-p-clause-whole-goal {𝓁}
+tell-pieces-returns-in_err-p-clause-whole known v fit long is =
+  let there = item-there piece_bytes piece_fits known.each.out known.each.r known.each.left v known.piece-p.result
+    (λ a rest fits at. (known.piece-p.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
   grind (there.1, known.in_err-p.is)
 
 pub tell-zombies-each-preserved {𝓁} : tell-zombies-each-preserved-goal {𝓁}

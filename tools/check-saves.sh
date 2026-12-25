@@ -41,14 +41,17 @@ build/worldserver --check "$T/first/world" > "$T/first/check" && grep -q ", $fol
 verdict $? "and it is saved as one of this world"
 [ "$(stat -c %a "$T/first/world")" = 600 ]; verdict $? "which only its owner can read"
 
-# ---- saves of the formats before, without things on the ground and without the dead (netcheck compares all they hold, the bags too)
+# ---- saves of the formats before: without things on the ground, with pockets, and without the dead (netcheck compares all they hold)
 build/netcheck second 1 "$T/second" | grep -qx "second is read" && [ "$(od -An -tu1 -j8 -N2 "$T/second" | tr -d ' ')" = 20 ] &&
   build/worldserver --check "$T/second" > "$T/second.check" && grep -q ", [1-9][0-9]* players, [0-9]* doors, [1-9][0-9]* houses," "$T/second.check"
 verdict $? "a save of format 2: it is read, with its bags, and the server finds its players and houses"
 build/netcheck third 1 "$T/third" | grep -qx "third is read" && [ "$(od -An -tu1 -j8 -N2 "$T/third" | tr -d ' ')" = 30 ] &&
   build/worldserver --check "$T/third" > "$T/third.check" && grep -q ", [1-9][0-9]* things on the ground, 0 zombies dead," "$T/third.check"
-verdict $? "a save of format 3: it is read, with what lies on the ground, and nobody is dead"
-[ "$(od -An -tu1 -j8 -N2 "$T/other" | tr -d ' ')" = 40 ] && build/worldserver --check "$T/other" | grep -q ", [1-9][0-9]* zombies dead,"
+verdict $? "a save of format 3: it is read, with what lies on the ground"
+build/netcheck fourth 1 "$T/fourth" | grep -qx "fourth is read" && [ "$(od -An -tu1 -j8 -N2 "$T/fourth" | tr -d ' ')" = 40 ] &&
+  build/worldserver --check "$T/fourth" > "$T/fourth.check" && grep -q ", [1-9][0-9]* things on the ground, 0 zombies dead," "$T/fourth.check"
+verdict $? "a save of format 4: it is read, with its lists in order, and nobody is dead"
+[ "$(od -An -tu1 -j8 -N2 "$T/other" | tr -d ' ')" = 50 ] && build/worldserver --check "$T/other" | grep -q ", [1-9][0-9]* zombies dead,"
 verdict $? "one of today's format says how many are dead"
 
 # ---- the island has changed since: whoever was there comes back with the bag, and what stood or lay on the old one is gone, its dead, too. From every format
@@ -67,12 +70,35 @@ moved() { # moved FORMAT PORT WHAT-IT-HAD
 }
 some='[1-9][0-9]*'
 moves=()
-moved 4 $((BASE + 34)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things and the dead are gone" > "$T/moved4.txt" & moves+=($!)
-moved 3 $((BASE + 33)) ", 12 players, $some doors, $some houses, $some things on the ground, 0 zombies dead," "its 12 players have their bags; doors, houses and things are gone" > "$T/moved3.txt" & moves+=($!)
-moved 2 $((BASE + 32)) ", 12 players, $some doors, $some houses, 0 things on the ground, 0 zombies dead," "its 12 players have their bags; doors and houses are gone" > "$T/moved2.txt" & moves+=($!)
+moved 5 $((BASE + 35)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things and the dead are gone" > "$T/moved5.txt" & moves+=($!)
+moved 4 $((BASE + 34)) ", 12 players, $some doors, $some houses, $some things on the ground, 0 zombies dead," "its 12 players have their bags; doors, houses and things are gone" > "$T/moved4.txt" & moves+=($!)
+moved 3 $((BASE + 33)) ", 12 players, $some doors, $some houses, $some things on the ground, 0 zombies dead," "its 12 players have clothes, and in them what was in their pockets; doors, houses and things are gone" > "$T/moved3.txt" & moves+=($!)
+moved 2 $((BASE + 32)) ", 12 players, $some doors, $some houses, 0 things on the ground, 0 zombies dead," "its 12 players have clothes, and in them what was in their pockets; doors and houses are gone" > "$T/moved2.txt" & moves+=($!)
 moved 1 $((BASE + 31)) ", 12 players, $some doors, 0 houses, 0 things on the ground, 0 zombies dead," "its 12 players are known; its doors are gone" > "$T/moved1.txt" & moves+=($!)
 for m in "${moves[@]}"; do wait $m || status=1; done
-cat "$T"/moved[1-4].txt
+cat "$T"/moved[1-5].txt
+
+# ---- a save that is whole to the byte, but in which a list is not in order: it is damaged, and no world begins over it
+for n in 1 2; do
+  mkdir "$T/crossed$n"
+  build/netcheck crossed $n "$T/crossed$n/world" | grep -qx "crossed is refused" && cp "$T/crossed$n/world" "$T/crossed$n/was" &&
+    ! build/worldserver --check "$T/crossed$n/world" > /dev/null 2>&1
+  ok=$?
+  timeout 60 build/worldserver --listen 127.0.0.1:$((BASE + 23 + n)) --save "$T/crossed$n/world" --steps 5 > "$T/crossed$n/log" 2>&1
+  rc=$?
+  [ $ok = 0 ] && [ $rc = 3 ] && grep -q "not in order" "$T/crossed$n/log" && cmp -s "$T/crossed$n/world" "$T/crossed$n/was"
+  verdict $? "$([ $n = 1 ] && echo "two things in one cell of a player's list" || echo "a garment with something in it inside a garment on the ground"): the server does not start, and leaves the file as it is"
+done
+
+# ---- a save of format 3, of a server of before the grid inventory: it is read, and saved as one of today's. (What lay on the ground, and the
+# doors and houses, go back to how they were by the server's own rule, the file being old: that they come over is in check-server.sh)
+mkdir "$T/real"
+cp tools/fixtures/save3-full.bin "$T/real/world"
+build/worldserver --check "$T/real/world" > "$T/real/check" && grep -q ", 8 players, 5 doors, 1 houses, 1 things on the ground" "$T/real/check"
+verdict $? "a save of format 3 of the server before the grid inventory is read"
+start $((BASE + 26)) "$T/real/world" "$T/real/log" && finish
+[ "$(od -An -tu1 -j8 -N2 "$T/real/world" | tr -d ' ')" = 50 ] && build/worldserver --check "$T/real/world" | grep -q ", 8 players, "
+verdict $? "and saved as format 5, with all its players"
 
 # ---- killed while it saves. One lane is one world, over and over
 lane() {

@@ -4,7 +4,6 @@
 // and to a barn's loft (`loft`). And what the player builds: never in a ladder's way, and who falls off it falls past the ladder.
 
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP};
-use survival::bag::Stack;
 use survival::building::{self, SIDE};
 use survival::item;
 use survival::needs::Needs;
@@ -23,6 +22,7 @@ use worldlib::town::{openable_lots, HouseSpec};
 
 use crate::doors::quiet;
 use crate::foes::{find, flat, spawn};
+use survival::bag::{Cell, HANDS};
 use crate::harness::{frame, input, seen, set_all_doors, survival, survival_mut, Check};
 use crate::sights;
 
@@ -235,8 +235,8 @@ pub fn run(c: &mut Check, kind: u8) {
     let n = survival(&g).loot.ground.len();
     let s = survival_mut(&mut g);
     s.bag.add(item::BANDAGE, 1);
-    let slot = (0..s.bag.slots.len()).find(|&i| s.bag.slot(i).map_or(false, |k| k.item == item::BANDAGE)).unwrap_or(0);
-    s.act(Action::Drop(slot));
+    let cell = s.bag.find(item::BANDAGE).unwrap_or(Cell::on(HANDS));
+    s.act(Action::Drop(cell));
     play(&mut g, 0, 0);
     survival_mut(&mut g).foes.list.clear();
     let lies = survival(&g).loot.ground.get(n).map_or(1.0e9, |t| (t.z - hold.foot).abs().max(flat(t.x, t.y, hold.x, hold.y)));
@@ -371,7 +371,7 @@ pub fn built(c: &mut Check) {
         for n in 0..60 {
             let bag = &mut survival_mut(&mut g).bag;
             bag.clear();
-            bag.slots[1] = Some(Stack { item: item::WOOD, count: 10 });
+            bag.add(item::WOOD, 10);
             g.boom.yaw = yaw + 0.12 * ((n % 5) as f32 - 2.0);
             let tilt = 0.45 - 0.07 * ((n / 5) as f32);
             for _k in 0..12 {

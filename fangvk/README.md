@@ -85,6 +85,7 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_VK_FAR` | the land, trees, houses and roads beyond the chunks |
 | `FANG_RELIEF` | mountains |
 | `FANG_CARS`, `FANG_HOUSES` | cars to drive, houses with rooms |
+| `FANG_FLOW` | its rivers run, with rapids and falls |
 | `FANG_SEA`, `FANG_RIVERS`, `FANG_ROADS` | an island's deep sea, its rivers and rolling land, its network of roads |
 | `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |
 

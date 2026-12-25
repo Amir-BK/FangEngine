@@ -22,7 +22,7 @@ use worldlib::pointer;
 use worldlib::survive_foes::{Zombie, INDOORS, OUTDOORS};
 use worldlib::sites;
 use worldlib::shelves::Thing;
-use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things, Ground};
+use worldlib::survive_loot::{piece_key, placed_room_kind, placed_things};
 use worldlib::town::{self, house_centre, placed_spec, HouseSpec};
 
 use crate::doors::quiet;
@@ -137,7 +137,7 @@ fn kill(g: &mut Game, id: u32) {
 }
 
 fn drop_at(g: &mut Game, p: (f64, f64, f64), count: u16) {
-    survival_mut(g).loot.ground.push(Ground { x: p.0, y: p.1, z: p.2, stack: Stack { item: item::SCRAP, count: count } });
+    let _ = survival_mut(g).loot.lay(p.0, p.1, p.2, Stack { item: item::SCRAP, count: count }, Vec::new());
 }
 
 fn things(g: &Game, count: u16) -> Option<(f64, f64, f64)> {

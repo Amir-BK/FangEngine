@@ -5,7 +5,7 @@
 use fang::batch::Batch;
 use fang::host::{BUTTON_LEFT, KEY_UP};
 use fang::math::{atan2, cos, sin};
-use survival::bag::Stack;
+use survival::bag::{self, Cell, HANDS};
 use survival::breaking;
 use survival::foe;
 use survival::item;
@@ -26,8 +26,10 @@ use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check
 
 fn arm(g: &mut Game, id: item::ItemId) {
     let s = survival_mut(g);
-    s.bag.slots[0] = Some(Stack { item: id, count: 1 });
-    s.hand = 0;
+    let _ = s.bag.lift(Cell::on(HANDS));
+    let mut home = None;
+    let _ = s.bag.hand_over(&[bag::loose(id, 1)], &mut home);
+    s.hand_from = None;
     s.fight.cooldown = 0.0;
     s.fight.coming = 0.0;
     let w = weapon::of_item(Some(id));
@@ -181,7 +183,7 @@ fn things(c: &mut Check, g: &mut Game) {
     c.line(lamps > 2 && met == [lamps, lamps, 0], &format!("a lamp beside one's way is struck, one behind is not: {:?} of {}", met, lamps));
     // what a weapon does no harm stays, and says so
     if let Some((o, fx, fy, off)) = find(g, breaking::TREE, 0) {
-        survival_mut(g).bag.slots[0] = None;
+        let _ = survival_mut(g).bag.lift(Cell::on(HANDS));
         put(g, o.x - fx * off, o.y - fy * off, 1.0e6, fx, fy);
         let n = blows(g, 12);
         c.line(n == 0 && there(g, &o) && survival(g).breaking.hard && survival(g).breaking.told > 0.0, "fists do a tree no harm, and the screen says so");

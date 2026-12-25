@@ -1,12 +1,12 @@
 // ground - what lies on the ground, and what becomes as it was, for netwalk. A stack that one drops is there for all, whoever reaches for it first has it, and
 // nothing is ever there twice or not at all. And nothing comes back where somebody is; once they have been away for long enough all of it does.
 
-use survival::bag::Stack;
+use survival::bag::Cell;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
 use worldlib::world::World;
 
-use crate::loot::{go, have, want};
+use crate::loot::{first_thing, free_cell, go, have, want};
 use crate::{bag_of, houses_near, open_all, put_back, way, Check, Client, Stage3, Task, PLAYERS, SPOTS};
 
 // All that a client knows to lie there, in words, to compare.
@@ -25,41 +25,37 @@ fn in_all(s: &Stage3, who: &[usize]) -> Vec<u32> {
     n
 }
 
-fn first_stack(s: &Stage3, k: usize) -> Option<(usize, Stack)> {
-    s.clients[k].led.bag.slots.iter().enumerate().find_map(|(i, p)| p.map(|p| (i, p)))
-}
-
-fn drop_it(s: &mut Stage3, k: usize, from: usize) {
-    s.clients[k].led.wishes.push(Wish::Drop { from: from as u8 });
+fn drop_it(s: &mut Stage3, k: usize, from: Cell) {
+    s.clients[k].led.wishes.push(Wish::Drop { from: from });
 }
 
 // After the cupboard: the two who stand at it and have what was in it.
 pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     let (a, b) = (inside[0], inside[1]);
-    let one = if first_stack(s, a).is_some() { a } else { b };
-    let (slot, stack) = match first_stack(s, one) {
-        Some(f) => f,
+    let one = if first_thing(s, a).is_some() { a } else { b };
+    let stack = match first_thing(s, one) {
+        Some(e) => e,
         None => return check.line(false, "one of them has something to drop"),
     };
     let all = in_all(s, &[a, b]);
     let was = bag_of(&s.clients[one]);
-    let empty = s.clients[one].led.bag.slots.iter().position(|p| p.is_none()).unwrap_or(200);
+    let empty = free_cell(&s.clients[one].led.bag.list, &stack).map_or(Cell::new(200, 0, 0), |c| c.0);
     drop_it(s, one, empty);
-    drop_it(s, one, 200);
-    s.clients[one].led.wishes.push(Wish::Pick { id: 1 });
+    drop_it(s, one, Cell::new(200, 0, 0));
+    s.clients[one].led.wishes.push(Wish::Pick { id: 1, to: None });
     s.run(1.0, false);
-    check.line(bag_of(&s.clients[one]) == was && lying_of(&s.clients[one]).is_empty(), "an empty pocket is not dropped, and what is not there is not picked up");
+    check.line(bag_of(&s.clients[one]) == was && lying_of(&s.clients[one]).is_empty(), "an empty cell is not dropped, and what is not there is not picked up");
 
-    drop_it(s, one, slot);
+    drop_it(s, one, Cell::of(&stack));
     let near: Vec<usize> = inside.to_vec();
     // (the one who drops it is told of their bag after everybody has been told of the thing, and each message takes its own time)
-    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1) && s.clients[one].led.bag.slot(slot).is_none());
+    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1) && s.clients[one].led.bag.get(Cell::of(&stack)).is_none());
     let there = lying_of(&s.clients[one]);
     let (id, far) = match s.clients[one].led.shelves.lying.first() {
         Some(l) => { let p = s.clients[one].place(); (l.id, (l.x - p[0]).hypot(l.y - p[1])) }
         None => (0, 1.0e9),
     };
-    let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack.item == stack.item && l.stack.count == stack.count) && s.clients[one].led.bag.slot(slot).is_none();
+    let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack.item == stack.item && l.stack.count == stack.count) && s.clients[one].led.bag.get(Cell::of(&stack)).is_none();
     check.line(seen && whole && far < 30.0 && near.iter().all(|&k| lying_of(&s.clients[k]) == there), &format!("what one drops ({} of item {}) lies by its feet for all {} there", stack.count, stack.item, near.len()));
     if !(seen && whole && far < 30.0) {
         println!("     {:.2} m off; {}", far * 0.03, near.iter().map(|&k| format!("P{} has {}; lying {}", k, bag_of(&s.clients[k]), lying_of(&s.clients[k]))).collect::<Vec<_>>().join(" | "));
@@ -67,11 +63,11 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
 
     let outside = PLAYERS - 1;
     let had = have(s, &[outside]);
-    s.clients[outside].led.wishes.push(Wish::Pick { id: id });
+    s.clients[outside].led.wishes.push(Wish::Pick { id: id, to: None });
     s.run(1.0, false);
     check.line(have(s, &[outside]) == had && lying_of(&s.clients[one]) == there, "somebody who is not there cannot pick it up");
     for k in [a, b] {
-        s.clients[k].led.wishes.push(Wish::Pick { id: id });
+        s.clients[k].led.wishes.push(Wish::Pick { id: id, to: None });
     }
     s.run(1.2, false);
     check.line(in_all(s, &[a, b]) == all && near.iter().all(|&k| s.clients[k].led.shelves.lying.is_empty()), "both reach for it at once: one of them has it, and it is gone for all");
@@ -80,8 +76,8 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     let mut moves = 0;
     for round in 0..3 {
         for k in [a, b] {
-            while let Some((i, _)) = first_stack(s, k) {
-                drop_it(s, k, i);
+            while let Some(e) = first_thing(s, k) {
+                drop_it(s, k, Cell::of(&e));
                 moves += 1;
                 s.run(0.5, false);
                 if moves > 60 {
@@ -92,7 +88,7 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
         let ids: Vec<u32> = s.clients[a].led.shelves.lying.iter().map(|l| l.id).collect();
         for (n, id) in ids.iter().enumerate() {
             for k in [a, b] {
-                s.clients[k].led.wishes.push(Wish::Pick { id: *id });
+                s.clients[k].led.wishes.push(Wish::Pick { id: *id, to: None });
             }
             moves += 1;
             if n % 2 == 1 {
@@ -106,9 +102,9 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     }
     check.line(in_all(s, &[a, b]) == all, &format!("{} times down and up again: they have what they had", moves));
     // one thing stays there, for `netwalk back`
-    let one = if first_stack(s, a).is_some() { a } else { b };
-    if let Some((slot, _)) = first_stack(s, one) {
-        drop_it(s, one, slot);
+    let one = if first_thing(s, a).is_some() { a } else { b };
+    if let Some(e) = first_thing(s, one) {
+        drop_it(s, one, Cell::of(&e));
     }
     s.run(1.0, false);
     let there = lying_of(&s.clients[one]);
@@ -197,9 +193,9 @@ pub fn again(world: World, stamp: u32, url: &str, word: &str) {
     want(&mut s, 0, lot, front, 1);
     s.run(0.6, false);
     want(&mut s, 0, lot, id, 1);
-    s.until(3.0, |s| first_stack(s, 0).is_some());
-    if let Some((slot, _)) = first_stack(&s, 0) {
-        drop_it(&mut s, 0, slot);
+    s.until(3.0, |s| first_thing(s, 0).is_some());
+    if let Some(e) = first_thing(&s, 0) {
+        drop_it(&mut s, 0, Cell::of(&e));
     }
     let known = |s: &Stage3, k: usize| s.clients[k].led.shelves.known(lot);
     let lie = |s: &Stage3, k: usize| s.clients[k].led.shelves.lying.len();

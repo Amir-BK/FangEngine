@@ -162,7 +162,7 @@ function scanRattlibExamples({ includeAll, localOnly }) {
 
 // What the programs are made of: one that is older than its sources is built again before it starts.
 const ENGINE = ['fang', 'fangvk', 'fangsound', 'fangsynth'];
-const WORLD_CRATES = ['worldgen', 'flightlib', 'survival', 'worldlib', 'worldvk', 'world'];
+const WORLD_CRATES = ['worldgen', 'flightlib', 'gamerules_rs', 'survival', 'worldlib', 'worldvk', 'world'];
 
 function newestSource(root, dirs) {
   let newest = 0;

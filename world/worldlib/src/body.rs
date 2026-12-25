@@ -31,6 +31,9 @@ pub struct Look {
     pub dark: Color,
     pub hair: Color,
     pub torn: bool, // ragged clothes: a bare belly and short sleeves
+    pub bare_arms: bool,    // an undershirt: the arms and the shoulders are skin
+    pub shorts: bool,       // trousers only to the knee
+    pub vest: Option<Color>, // worn over the top
 }
 
 impl Look {
@@ -44,6 +47,9 @@ impl Look {
             dark: Color::rgb(0x2d, 0x3c, 0x46).scaled(0.55),
             hair: Color::rgb(0x4a, 0x35, 0x26),
             torn: false,
+            bare_arms: false,
+            shorts: false,
+            vest: None,
         }
     }
 
@@ -57,6 +63,9 @@ impl Look {
             dark: Color::rgb(0x18, 0x10, 0x0e),
             hair: Color::rgb(0x36, 0x32, 0x2a),
             torn: true,
+            bare_arms: false,
+            shorts: false,
+            vest: None,
         }
     }
 
@@ -72,6 +81,9 @@ impl Look {
             dark: bottom.scaled(0.55),
             hair: Color::rgb(p[people::R_HAIR as usize][0], p[people::R_HAIR as usize][1], p[people::R_HAIR as usize][2]),
             torn: false,
+            bare_arms: outfit.top == people::TOP_NONE,
+            shorts: outfit.pants == people::PANTS_NONE,
+            vest: if outfit.vest == people::VEST_ON { Some(Color::rgb(p[people::R_VEST as usize][0], p[people::R_VEST as usize][1], p[people::R_VEST as usize][2])) } else { None },
         }
     }
 }
@@ -408,7 +420,23 @@ pub fn build_detail(skel: &Skeleton, look: &Look, low: bool) -> (SkinMesh, f32) 
     if lk.torn {
         tr[3] = lk.skin;
     }
+    if lk.bare_arms {
+        // the shoulders above the undershirt
+        tr[7] = lk.skin;
+        tr[8] = lk.skin;
+        tr[9] = lk.skin;
+    }
     b.loft(&trunk, 8, [true, true], &tr, None);
+    // A vest: a shell round the trunk from the belt to the shoulders, ring for ring on the same bones, so nothing comes through it.
+    if let Some(col) = lk.vest {
+        let mut shell: Vec<Ring> = Vec::new();
+        for i in 3..9 {
+            let (j, dy, hw, zf, zb, bone) = rows[i];
+            let at = Vec3::new(j.x, j.y + dy * k, leg_z + (zf + zb) * 0.5 * k);
+            shell.push(b.ring(at, 2.0 * hw + 2.2, zf - zb + 2.2, bone, 0.38));
+        }
+        b.loft(&shell, 8, [true, true], &[col], None);
+    }
 
     // Neck: runs into the chest and the head, so no end caps.
     let neck_rings = [
@@ -482,6 +510,9 @@ pub fn build_detail(skel: &Skeleton, look: &Look, low: bool) -> (SkinMesh, f32) 
             ar[2] = lk.skin;
             ar[3] = lk.skin;
         }
+        if lk.bare_arms {
+            ar = [lk.skin; 10];
+        }
         b.loft(&arm, 8, [false, true], &ar, None);
         // Thumb: a short wedge forward and down from the palm.
         let thumb = [
@@ -515,7 +546,13 @@ pub fn build_detail(skel: &Skeleton, look: &Look, low: bool) -> (SkinMesh, f32) 
             b.ring(shn(0.85), 9.6, 10.2, bone_l2, 0.28),
             b.ring(shn(1.0) + b.up(-3.0), 8.6, 9.2, bone_l2, 0.28),
         ];
-        b.loft(&leg, 8, [false, true], &[lk.bottom], None);
+        let mut lc = [lk.bottom; 6];
+        if lk.shorts {
+            lc[3] = lk.skin;
+            lc[4] = lk.skin;
+            lc[5] = lk.skin;
+        }
+        b.loft(&leg, 8, [false, true], &lc, None);
         // Foot: heel to toe tip, bending at the toe joint (w is the width, d the height).
         let shoe = |x: f32, y: f32, z: f32, w: f32, d: f32, bone: usize| -> Ring { Ring { c: Vec3::new(x, y * k, z), w: w * k, d: d * k, chamfer: 0.22, bone: bone } };
         let foot = [

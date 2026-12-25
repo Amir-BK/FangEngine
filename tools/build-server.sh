@@ -11,7 +11,7 @@ set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 W=${SERVER_DIR:-/root/serverproof-shared}
-CRATES="wire areas gate minds netcheck worldserver"
+CRATES="wire gamerules areas gate minds netcheck worldserver"
 MODE=${1:-build}
 case "$MODE" in build | dev) ;; *) echo "usage: build-server.sh [dev [CRATE]]" >&2; exit 2 ;; esac
 NOISE='^\[|^INFO|^Loading|^Analyzing|^Computing|^Starting|^Use --|^$|^WARNING: Build option'
@@ -30,8 +30,8 @@ for c in $CRATES; do rm -rf "world/$c" && cp -r "$P/world/$c" "world/$c"; done
 # examples/). They are proved with the rest: memory safety.
 lib() { printf 'load("@rattle//bazel:rules.bzl", "rattle_library")\nrattle_library(name = "%s", deps = ["@rattle//library/std"%s], visibility = ["//visibility:public"])\n' "$1" "$2"; }
 rm -rf fang examples && mkdir -p fang examples && cp -r "$P/fang/src" fang/src && lib fang "" > fang/BUILD.bazel
-for c in worldgen survival flightlib worldlib; do
-  D=', "//fang"'; [ $c = worldlib ] && D=', "//fang", "//examples/worldgen", "//examples/flightlib", "//examples/survival"'
+for c in worldgen gamerules_rs survival flightlib worldlib; do
+  D=', "//fang"'; [ $c = survival ] && D=', "//fang", "//examples/gamerules_rs"'; [ $c = worldlib ] && D=', "//fang", "//examples/worldgen", "//examples/flightlib", "//examples/survival"'
   mkdir -p examples/$c && cp -r "$P/world/$c/src" examples/$c/src && lib $c "$D" > examples/$c/BUILD.bazel
 done
 # What a verdict may leave out or assume has to be listed in a crate's Bazel file (the compiler refuses an axiom that is not), so nothing of

@@ -959,6 +959,11 @@ impl IsleRoads {
                 let t = (i as f64) / n;
                 net.mark(s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t, (s.ha.max(s.hb) + RIVER_BANK).max(CELL * 0.72), 2);
             }
+            if s.lip > 0.0 {
+                // no bridge over a fall
+                let (p, _) = s.brink();
+                net.mark(p[0], p[1], (s.brink_half() + RIVER_BANK).max(CELL * 0.72), 1);
+            }
         }
         for k in 0..net.stamp.len() {
             let (x, y) = net.at(k);

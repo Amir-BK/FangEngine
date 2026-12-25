@@ -4,23 +4,17 @@ import net from 'node:net';
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { wait, text, step, WHO, helloOf, move, drop, pick, open, clientOn, TEE, JEANS, TOP, LEGS } from './talk.mjs';
 
 const PORT = +process.argv[2], WORD = process.argv[3], SECONDS = +process.argv[4];
 const PROTOCOL = +/^const PROTOCOL: u16 = (\d+);/m.exec(readFileSync(new URL('src/main.rt', import.meta.url), 'utf8'))[1], WORLD = parseInt(process.argv[5], 16);
 const SECRET = 'only for the check'; // (server-parts.sh gives the server its hash)
-const wait = ms => new Promise(r => setTimeout(r, ms));
 let failed = 0;
 const check = (ok, text) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${text}`); if (!ok) failed++; };
 
-// ---- messages, written by hand from docs/design/multiplayer.md's layout, so that a mistake in both ends of `wire` shows
-const text = s => { const b = Buffer.isBuffer(s) ? s : Buffer.from(s, 'utf8'); return Buffer.concat([Buffer.from([b.length]), b]); };
-function hello({ protocol = PROTOCOL, world = WORLD, key = '', name = 'Ann', word = WORD, looks = '' } = {}) {
-  const head = Buffer.alloc(7);
-  head[0] = 1; head.writeUInt16LE(protocol, 1); head.writeUInt32LE(world, 3);
-  return Buffer.concat([head, text(key), text(name), text(word), text(looks)]);
-}
+// ---- messages (talk.mjs)
+const hello = ({ protocol = PROTOCOL, world = WORLD, key = '', name = 'Ann', word = WORD, looks = '' } = {}) => helloOf({ protocol, world, key, name, word, looks });
 const looksOf = (...n) => Buffer.concat([Buffer.from([3]), text(Buffer.from(n))]);
-const WHO = Buffer.from([4]);
 function door(x, y, n, opens) {
   const b = Buffer.alloc(20);
   b[0] = 6; b.writeDoubleLE(x, 1); b.writeDoubleLE(y, 9); b.writeUInt16LE(n, 17); b[19] = opens;
@@ -29,55 +23,11 @@ function door(x, y, n, opens) {
 const lotOf = (kind, x, y, more = Buffer.alloc(0)) => { const b = Buffer.alloc(17); b[0] = kind; b.writeDoubleLE(x, 1); b.writeDoubleLE(y, 9); return Buffer.concat([b, more]); };
 const house = (x, y) => lotOf(7, x, y);
 function take(x, y, id, want) { const b = Buffer.alloc(9); b.writeBigUInt64LE(BigInt(id)); b[8] = want; return lotOf(8, x, y, b); }
-const move = (from, to) => Buffer.from([9, from, to]);
-const drop = from => Buffer.from([10, from]);
-function pick(id) { const b = Buffer.alloc(5); b[0] = 11; b.writeUInt32LE(id, 1); return b; }
 const keep = (line, secret = SECRET) => Buffer.concat([Buffer.from([5]), text(secret), text(line)]);
-function step(seq) {
-  const b = Buffer.alloc(13);
-  b[0] = 2; b.writeUInt32LE(seq >>> 0, 1); b[5] = 128; b[6] = 128;
-  return b;
-}
-function read(b) {
-  let i = 1;
-  const u8 = () => b[i++], u16 = () => (i += 2, b.readUInt16LE(i - 2)), u32 = () => (i += 4, b.readUInt32LE(i - 4));
-  const str = () => { const n = u8(); i += n; return b.subarray(i - n, i); };
-  let m;
-  if (b[0] === 1) m = { is: 'welcome', who: u16(), step: u32(), key: Buffer.from(str()), seed: str().toString(), island: u32(), options: u16() };
-  else if (b[0] === 2) m = { is: 'no', why: u8() };
-  else if (b[0] === 3) m = { is: 'came', who: u16(), name: str().toString(), looks: [...str()] };
-  else if (b[0] === 4) m = { is: 'left', who: u16() };
-  else if (b[0] === 5) { m = { is: 'now', step: u32(), answered: u32(), waiting: u8() }; m.x = b.readDoubleLE(i); m.y = b.readDoubleLE(i + 8); i += 58; m.others = u8(); i += 20 * m.others; }
-  else if (b[0] === 6) m = { is: 'here', protocol: u16(), world: u32(), players: u8(), most: u8(), options: u16(), title: str().toString() };
-  else if (b[0] === 7) m = { is: 'notice', text: str().toString() };
-  else if (b[0] === 8) m = { is: 'kept', line: str().toString() };
-  else if (b[0] === 9) { m = { is: 'door' }; i += 22; }
-  else if (b[0] === 10) { m = { is: 'house', x: b.readDoubleLE(1), y: b.readDoubleLE(9) }; i += 16; m.seed = u32(); m.marks = u16(); i += 10 * m.marks; }
-  else if (b[0] === 11) { m = { is: 'mark' }; i += 26; }
-  else if (b[0] === 12) { m = { is: 'bag', pockets: [] }; for (let n = u8(); n > 0; n--) m.pockets.push([u8(), u16()]); }
-  else if (b[0] === 13) m = { is: 'lies', id: u32(), item: u8(), count: u16(), x: u32(), y: u32(), z: u32() };
-  else if (b[0] === 14) {
-    m = { is: 'herd', step: u32(), area: [u16(), u16()], list: [] };
-    for (let n = u16(); n > 0; n--) m.list.push({ id: u32(), x: u16(), y: u16(), z: u16(), turn: u8(), kind: u8(), state: u8() });
-  } else throw new Error('unknown message ' + b[0]);
-  if (i !== b.length) throw new Error(`message ${b[0]}: ${b.length} bytes, read ${i}`);
-  return m;
-}
-
-// ---- a client through node's own WebSocket (an implementation that is not ours)
-function client(first) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/`);
-  ws.binaryType = 'arraybuffer';
-  const c = { ws, got: [], closed: false, error: null };
-  ws.onmessage = e => { try { c.got.push({ at: Date.now(), ...read(Buffer.from(e.data)) }); } catch (x) { c.error = x; console.error(x.message); } };
-  ws.onclose = () => { c.closed = true; };
-  ws.onerror = () => {};
-  ws.onopen = () => { if (first) ws.send(first); };
-  c.all = is => c.got.filter(m => m.is === is);
-  c.until = async (f, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = f(c); if (r) return r; await wait(5); } return null; };
-  c.last = is => c.all(is).at(-1);
-  return c;
-}
+const client = first => clientOn(PORT, first);
+// What the others are told: hair, skin and colours as chosen, the rest as dressed (worldlib's people.rs): a T-shirt, jeans or the chosen
+// trousers, no pack, no hat, no vest.
+const dressed = ([, topColor, pants, , , hair, hairColor, skin]) => [3, topColor, pants === 1 || pants === 6 ? 0 : pants, 0, 0, hair, hairColor, skin, 0].join();
 // ---- and one by hand, for what a browser would never send
 const GREETING = 'GET /x HTTP/1.1\r\nHost: a\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ';
 function raw(greeting = GREETING + randomBytes(16).toString('base64') + '\r\n\r\n') {
@@ -144,13 +94,13 @@ for (const [why, what, h] of [[1, 'another protocol', { protocol: 1 }], [1, 'ano
   check(c.closed && c.last('no')?.why === why && !c.last('welcome'), `${what} is told no, reason ${why}, and let go`);
 }
 for (const [what, first] of [['a step before the hello', step(1)], ['new clothes before the hello', looksOf(1, 2)], ['a door before the hello', door(0, 0, 0, 1)],
-  ['a house before the hello', house(0, 0)], ['a wish before the hello', take(0, 0, 1, 1)], ['a pocket before the hello', move(0, 1)]]) {
+  ['a house before the hello', house(0, 0)], ['a wish before the hello', take(0, 0, 1, 1)], ['a move before the hello', move([TOP, 0, 0], [0, 0, 0])], ['a look into a garment before the hello', open(1)]]) {
   const c = client(first);
   await c.until(x => x.closed);
   check(c.closed && c.got.length === 0, `${what}: let go without a word`);
 }
 for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25) })], ['a byte too many', Buffer.concat([hello(), Buffer.from([0])])], ['an empty message', Buffer.alloc(0)],
-  ['a hello of protocol 2, which had no looks', hello({ protocol: 2 }).subarray(0, -1)], ['a hello of protocol 3, which had no doors', hello({ protocol: 3 })], ['a hello of protocol 4, which had no bags', hello({ protocol: 4 })]]) {
+  ['a hello of protocol 2, which had no looks', hello({ protocol: 2 }).subarray(0, -1)], ['a hello of protocol 3, which had no doors', hello({ protocol: 3 })], ['a hello of protocol 4, which had no bags', hello({ protocol: 4 })], ['a hello of protocol 6, which had pockets', hello({ protocol: 6 })]]) {
   const c = client(first);
   await c.until(x => x.closed);
   check(c.closed && c.got.length === 1 && c.last('no')?.why === 1, `${what}: told that it is of another version, and let go`);
@@ -171,17 +121,19 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   check(await c.until(x => x.closed, 12000) && !a.closed, 'which is let go after ten seconds all the same');
 }
 {
-  const c = client(hello({ name: 'Dressed', looks: Buffer.from([1, 2, 3, 0, 1, 2, 3, 1]) }));
+  const chosen = [1, 2, 3, 0, 1, 2, 3, 1];
+  const c = client(hello({ name: 'Dressed', looks: Buffer.from(chosen) }));
   await c.until(x => x.last('welcome'));
   const worn = name => a.all('came').filter(m => m.name === name).map(m => m.looks.join());
-  check(await a.until(() => worn('Dressed').at(-1) === '1,2,3,0,1,2,3,1'), 'what somebody wears is told with the name');
+  check(await a.until(() => worn('Dressed').at(-1) === dressed(chosen)), `what somebody wears is told with the name, as dressed and not as asked (${worn('Dressed').at(-1)})`);
   const n = worn('Dressed').length;
-  for (let i = 0; i < 40; i++) { c.ws.send(looksOf(i, 0, 0, 0, 0, 0, 0, 0)); await wait(25); }
+  const chosenAt = i => [0, i % 8, 0, 0, 0, i % 5, i % 6, (i + 1) % 5];
+  for (let i = 0; i < 40; i++) { c.ws.send(looksOf(...chosenAt(i))); await wait(25); }
   await wait(1200);
   const more = worn('Dressed').slice(n);
-  check(more.at(-1) === '39,0,0,0,0,0,0,0' && more.length <= 3, `new clothes are told, and not more than once a second (${more.length} times for 40 changes in a second)`);
+  check(more.at(-1) === dressed(chosenAt(39)) && more.length <= 3, `new looks are told, and not more than once a second (${more.length} times for 40 changes in a second)`);
   const late = client(hello({ name: 'Late one' }));
-  check(await late.until(x => x.all('came').some(m => m.name === 'Dressed' && m.looks[0] === 39)), 'and to one who comes later');
+  check(await late.until(x => x.all('came').some(m => m.name === 'Dressed' && m.looks.join() === dressed(chosenAt(39)))), 'and to one who comes later');
   late.ws.close(); c.ws.close();
 }
 
@@ -212,7 +164,7 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   const c = client(hello({ name: 'Finder' }));
   const here = await c.until(x => x.last('now'), 10000);
   const bag = await c.until(x => x.last('bag'));
-  check(bag && bag.pockets.length === 10 && bag.pockets.every(p => p[0] === 0 && p[1] === 0), 'a new player has a bag of ten pockets with nothing in them');
+  check(bag && bag.pieces.map(p => `${p.item}x${p.count}@${p.place}`).join() === `${TEE}x1@${TOP},${JEANS}x1@${LEGS}`, 'a new player has a T-shirt and jeans on, and nothing else');
   const lots = [[here.x + 100.5, here.y], [here.x - 700.25, here.y + 300]];
   for (const l of [...lots, lots[0]]) c.ws.send(house(...l));
   await c.until(x => x.all('house').length === 3);
@@ -221,15 +173,17 @@ for (const [what, first] of [['a name of 25 bytes', hello({ name: 'x'.repeat(25)
   const n = c.got.length;
   for (const [x, y] of [[here.x + 9000, here.y], [NaN, 0], [Infinity, -Infinity], [1e300, -1e300], [-0, 4e9]]) { c.ws.send(house(x, y)); c.ws.send(take(x, y, 1, 1)); }
   for (const id of [0n, 1n, 1n << 62n, (1n << 63n) + 5n, (1n << 64n) - 1n]) for (const want of [0, 1, 255]) c.ws.send(take(...lots[0], id, want));
-  for (const [from, to] of [[0, 1], [3, 3], [9, 10], [255, 0], [0, 255]]) c.ws.send(move(from, to));
-  await wait(700);
-  // (four wishes wait at most)
-  for (const m of [drop(0), drop(10), drop(255), pick(0)]) c.ws.send(m);
+  for (const [from, to, count] of [[[0, 0, 0], [TOP, 0, 0], 1], [[TOP, 0, 0], [TOP, 0, 0], 0], [[TOP, 0, 0], [200, 9, 9], 1], [[255, 255, 255], [0, 0, 0], 65535]]) c.ws.send(move(from, to, count));
   await wait(300);
-  for (const m of [pick(1), pick(4294967295), drop(9)]) c.ws.send(m);
+  // (four wishes wait at most)
+  for (const m of [drop(0), drop(255, 255, 255), drop(24), pick(0)]) c.ws.send(m);
+  await wait(300);
+  for (const m of [pick(1), pick(4294967295, [200, 9, 9]), move([24, 0, 0], [0, 0, 0], 1, 77), move([TOP, 0, 0], [24, 0, 0], 1, 0)]) c.ws.send(m);
   await wait(500);
   const after = c.got.slice(n).filter(m => m.is !== 'now' && m.is !== 'herd' && m.is !== 'came' && m.is !== 'left');
-  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty pockets: nothing happens (${after.map(m => m.is)})`);
+  check(after.length === 0 && !c.closed, `houses far away or nowhere, things that are not there, in a house or on the ground, and empty cells: nothing happens (${after.map(m => m.is)})`);
+  c.ws.send(open(12345));
+  check((await c.until(x => x.last('cargo')))?.there === 0 && !c.closed, 'and a look into a garment that is not there is answered with that');
   c.ws.close();
 }
 

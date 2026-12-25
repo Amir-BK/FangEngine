@@ -4,7 +4,7 @@
 
 use crate::houses::Houses;
 use areas::graves::{self, Grave};
-use areas::ground::Thing;
+use areas::ground::{self, Thing};
 use areas::resets::{self, Eye, DOORS_AFTER, HOUSES_AFTER, THINGS_AFTER};
 use areas::save::Door;
 use worldlib::doorways::{DoorLeft, DoorName};
@@ -14,11 +14,34 @@ use worldlib::world::World;
 const LOOKS: usize = 64;
 const CHANGES: usize = 8;
 
+/// What a client hears of a thing that lies there: what it is and where, not what is in it. A count of 0: gone.
+#[derive(Clone, Copy)]
+pub struct Seen {
+    pub id: u32,
+    pub item: u8,
+    pub count: u16,
+    pub area_x: u16,
+    pub area_y: u16,
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+}
+
+pub fn seen(t: &Thing) -> Seen {
+    let mut item = 0;
+    let mut count = 0;
+    if t.list.len() > 0 {
+        item = t.list[0].item;
+        count = t.list[0].count;
+    }
+    Seen { id: t.id, item, count, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z }
+}
+
 #[derive(Drop)]
 pub struct Ground {
     pub things: Vec<Thing>,
-    /// How things lie since somebody last took this out of here; a count of 0: gone.
-    pub news: Vec<Thing>,
+    /// How things lie since somebody last took this out of here.
+    pub news: Vec<Seen>,
     /// The id of the next one.
     pub next: u32,
 }
@@ -28,12 +51,33 @@ impl Ground {
         Ground { things: Vec::new(), news: Vec::new(), next: 1 }
     }
 
+    /// The last one is news.
+    pub fn lies_last(&mut self) {
+        if self.things.len() > 0 {
+            let s = seen(&self.things[self.things.len() - 1]);
+            self.news.push(s);
+        }
+    }
+
+    /// How the thing that was `before` lies now is news: as it is, or gone.
+    pub fn lies_now(&mut self, before: Seen) {
+        match ground::find(&self.things, before.id) {
+            Some(i) => {
+                if i < self.things.len() {
+                    let s = seen(&self.things[i]);
+                    self.news.push(s);
+                }
+            }
+            None => self.news.push(Seen { count: 0, ..before }),
+        }
+    }
+
     /// What was saved.
     pub fn recall(&mut self, things: Vec<Thing>) {
         self.next = 1;
         for t in things.iter() {
             if t.id >= self.next {
-                self.next = t.id.wrapping_add(1);
+                self.next = if t.id >= 4294967295 { 1 } else { t.id + 1 };
             }
         }
         self.things = things;
@@ -130,7 +174,7 @@ impl Rounds {
             }
             match resets::thing(&mut ground.things, self.thing, eyes, after, now) {
                 Some(t) => {
-                    ground.news.push(Thing { count: 0, ..t });
+                    ground.news.push(Seen { count: 0, ..seen(&t) });
                     changes += 1;
                 }
                 None => self.thing = self.thing.wrapping_add(1),

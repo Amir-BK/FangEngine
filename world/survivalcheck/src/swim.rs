@@ -13,7 +13,8 @@ use worldlib::character::{SWIM_DEPTH, SWIM_IN, SWIM_OUT, SWIM_SPEED};
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
-use crate::harness::{frame, new_game, survival, survival_mut, Check};
+use survival::bag::{Cell, HANDS};
+use crate::harness::{frame, new_game, survival, survival_mut, Check, take_in_hand};
 
 const STEP: f32 = 0.05; // seconds a frame: the long ways take a third of the frames
 const LAKES: [[f64; 2]; 2] = [[19000.0, 8000.0], [8000.0, -22000.0]];
@@ -200,13 +201,7 @@ fn hands(c: &mut Check) {
         let s = survival_mut(&mut g);
         s.bag.add(item::PISTOL, 1);
         s.bag.add(item::AMMO_9, 20);
-        for i in 0..s.bag.slots.len() {
-            if let Some(k) = s.bag.slot(i) {
-                if k.item == item::PISTOL {
-                    s.hand = i;
-                }
-            }
-        }
+        let _ = take_in_hand(s, item::PISTOL);
         s.needs.food = 50.0;
     }
     let mut t = Track::new();
@@ -229,36 +224,23 @@ fn hands(c: &mut Check) {
         crouched = crouched.max(g.ch.crouch);
     }
     c.line(used == 0 && !posed && crouched == 0.0, &format!("swimming: {} shots, blows or reloads, nothing in hand, no aim, no crouch", used));
-    let slot = survival(&g).bag.hotbar(0);
     let beans = {
         let s = survival_mut(&mut g);
-        match slot {
-            Some(i) => {
-                s.bag.take(i);
-            }
-            None => {}
-        }
+        s.bag.clear();
         s.bag.add(item::BEANS, 1);
-        s.bag.hotbar(0).is_some()
+        s.bag.hot[0] == Some(item::BEANS)
     };
     let food = survival(&g).needs.food;
     t.alone(&mut g, &keys(KEY_1, 0));
     c.line(beans && survival(&g).needs.food > food, "the hotbar still feeds");
     // what is dropped goes ashore
     let n = survival(&g).loot.ground.len();
-    let mut slot = 0;
     {
         let s = survival_mut(&mut g);
         s.bag.add(item::BANDAGE, 1);
-        for i in 0..s.bag.slots.len() {
-            if let Some(k) = s.bag.slot(i) {
-                if k.item == item::BANDAGE {
-                    slot = i;
-                }
-            }
-        }
+        let cell = s.bag.find(item::BANDAGE).unwrap_or(Cell::on(HANDS));
+        s.act(worldlib::survive::Action::Drop(cell));
     }
-    survival_mut(&mut g).act(worldlib::survive::Action::Drop(slot));
     t.alone(&mut g, &keys(0, 0));
     let dry = {
         let s = survival(&g);
@@ -372,13 +354,67 @@ fn shores(c: &mut Check) {
         swam = swam || g.ch.swimming;
     }
     c.line(t.frames < 1500 && !swam && deep > 40.0 && deep <= SWIM_IN && t.rise < 8.0, &format!("a river {:.0} deep is waded across, at most {:.1} up or down in a frame", deep, t.rise));
+    // (12 a frame: one stands long before the edge there and runs up a bank as steep as 45 degrees)
     // where its level falls it is a little deeper in places, and there one swims; out on both banks
     let (x, y) = (FALL[0], FALL[1]);
     g.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 2, 0);
     let deep = g.world.water_over(x, y);
     let a = climb(&mut g, x, y, FALL[2], FALL[3]);
     let b = climb(&mut g, x, y, -FALL[2], -FALL[3]);
-    c.line(deep > SWIM_IN && a.0 > 0 && b.0 > 0 && a.1 < 8.0 && b.1 < 8.0, &format!("a river {:.1} deep in a spot: swum there and climbed out on both banks, at most {:.1} up or down in a frame", deep, a.1.max(b.1)));
+    c.line(deep > SWIM_IN && a.0 > 0 && b.0 > 0 && a.1 < 12.0 && b.1 < 12.0, &format!("a river {:.1} deep in a spot: swum there and climbed out on both banks, at most {:.1} up or down in a frame", deep, a.1.max(b.1)));
+    // the pools below the falls (flow.md): those that are deep enough are swum in, and left on both sides
+    let mut falls: Vec<([f64; 2], [f64; 2], f64)> = Vec::new();
+    if let Some(net) = g.world.cache.network(&g.world.seed) {
+        for s in net.segs.iter() {
+            if s.lip > 0.0 {
+                let (p, d) = s.brink();
+                falls.push((p, d, s.brink_half()));
+            }
+        }
+    }
+    let (mut pools, mut looked, mut out, mut ways_out) = (0, 0, 0, 0);
+    let mut rise = 0.0f64;
+    for k in 0..falls.len() {
+        if k % 5 != 0 {
+            continue;
+        }
+        looked += 1;
+        let (p, d, half) = falls[k];
+        g.world.stream((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32, 2, 0);
+        // the deepest place across it
+        let mut best = (0.0f64, 0.0, 0.0);
+        for a in 0..4 {
+            for s in -8..9 {
+                let (a, s) = (50.0 + 30.0 * (a as f64), (s as f64) / 8.0 * half);
+                let (x, y) = (p[0] + a * d[0] - s * d[1], p[1] + a * d[1] + s * d[0]);
+                let deep = g.world.water_over(x, y);
+                if deep > best.0 {
+                    best = (deep, x, y);
+                }
+            }
+        }
+        if best.0 <= SWIM_IN + 5.0 {
+            continue;
+        }
+        pools += 1;
+        // (30 a frame: the bank beside a ledge rises by the whole fall over one of the ground's cells)
+        // straight at both banks, where rocks may lie, and slanting down the river
+        let q = 0.7071;
+        let ways = [[-d[1], d[0]], [d[1], -d[0]], [q * (d[0] - d[1]), q * (d[1] + d[0])], [q * (d[0] + d[1]), q * (d[1] - d[0])]];
+        let mut ok = 0;
+        for w in ways {
+            survival_mut(&mut g).needs = survival::needs::Needs::new(); // (rested: so many pools would drown anybody)
+            let r = climb(&mut g, best.1, best.2, w[0], w[1]);
+            ok += (r.0 > 0) as i32;
+            rise = rise.max(r.1);
+        }
+        ways_out += ok;
+        out += (ok > 0) as i32;
+        if ok == 0 {
+            println!("      no way out of the pool at {:.0} {:.0}, {:.0} deep", best.1, best.2, best.0);
+        }
+    }
+    c.line(pools * 3 >= looked && out == pools && ways_out * 3 >= pools * 8 && rise < 30.0, &format!("of {} falls {} have a pool to swim in, and one gets out of {}, by {} of {} ways tried, at most {:.1} up or down in a frame", looked, pools, out, ways_out, pools * 4, rise));
 }
 
 fn edge(c: &mut Check) {

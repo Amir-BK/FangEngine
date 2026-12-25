@@ -460,6 +460,18 @@ pub fn stamp(world: &mut World) -> u32 {
         }
         None => m.word(0),
     }
+    if world.seed.flow {
+        // the falls: ground that is a step here and none there
+        if let Some(net) = world.cache.network(&world.seed) {
+            for s in net.segs.iter() {
+                if s.lip > 0.0 {
+                    for v in [s.lip, s.lc, s.ld] {
+                        m.long(v);
+                    }
+                }
+            }
+        }
+    }
     if let Some((x, y)) = lodge {
         mix_place(&mut m, world, x, y);
     }

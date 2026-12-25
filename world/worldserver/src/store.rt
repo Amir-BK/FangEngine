@@ -111,7 +111,20 @@ fn reason(why: u8) -> &'static str {
         2 => "it is of another version of the server",
         3 => "a part of it is missing",
         4 => "it is damaged",
+        6 => "a list of things in it is not in order",
         _ => "it cannot be read",
+    }
+}
+
+/// What a file holds, if it is a whole save: of today's format or the one before, or of one before the grid inventory, moved over (areas' save.rt: everybody
+/// gets a T-shirt, jeans and a pack, what was in their pockets is put in, and nothing is lost).
+pub fn load(bytes: &[u8]) -> Option<Whole> {
+    if let Some(w) = save::read_all(bytes) {
+        return Some(w);
+    }
+    match save::read_old(bytes) {
+        Some(was) => Some(Whole { kept: save::migrate(was), graves: Vec::new() }),
+        None => None,
     }
 }
 
@@ -134,7 +147,7 @@ pub fn find(path: &str) -> Found {
                 continue;
             }
         };
-        match save::read_all(&bytes) {
+        match load(&bytes) {
             Some(s) => {
                 let newer = match &best {
                     Some(b) => s.kept.save.at > b.kept.save.at,

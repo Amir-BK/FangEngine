@@ -180,7 +180,7 @@ fn env_is_one(name: &str) -> bool {
 
 // What the full game has, on unless its switch is 0. No way to play sets these: they are for checks, which look at one thing at a time, and
 // FANG_PLAIN=1 turns off all that are not set to 1: the small plain world the first pictures were made of. A tape has all of them (tape.rs).
-pub const FULL: [&str; 10] = ["FANG_CARS", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
+pub const FULL: [&str; 11] = ["FANG_CARS", "FANG_FLOW", "FANG_HOUSES", "FANG_RELIEF", "FANG_RIVERS", "FANG_ROADS", "FANG_SEA", "FANG_SIGHTS", "FANG_VK_CLOUDS", "FANG_VK_FAR", "FANG_VK_LOOK"];
 
 // Is this one of FULL on? `before`: what it was without its switch when they were off by default. A tape of that time does not have it.
 pub fn full(name: &str, before: bool) -> bool {
@@ -561,7 +561,7 @@ impl Settings {
                 }
             } else if key == "outfit_top" {
                 if let Ok(n) = val.parse::<u8>() {
-                    self.outfit.top = n;
+                    self.outfit.top = n % worldlib::people::TOP_CHOICES; // the launcher has no "None"
                     self.outfit = self.outfit.clamped();
                 }
             } else if key == "outfit_color" {
@@ -571,7 +571,7 @@ impl Settings {
                 }
             } else if key == "outfit_pants" {
                 if let Ok(n) = val.parse::<u8>() {
-                    self.outfit.pants = n;
+                    self.outfit.pants = n % worldlib::people::PANTS_CHOICES;
                     self.outfit = self.outfit.clamped();
                 }
             } else if key == "outfit_pack" {

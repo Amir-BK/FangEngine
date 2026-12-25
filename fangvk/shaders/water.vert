@@ -21,12 +21,23 @@ layout(push_constant) uniform Frame {
 layout(location = 0) out vec3 v_rel;
 layout(location = 1) out vec4 v_data;  // depth (game units), shore distance, swell share, 1 above the sea's level
 layout(location = 2) out vec2 v_slope; // of the swell
+layout(location = 3) out vec3 v_flow;  // which way the water runs (renderer units a second), and how white it is
 
 void main() {
     vec3 world = in_pos + pc.offset_fog_start.xyz;
     float depth = in_color.r * 64.0 - 12.0 + max(in_data.x, 0.0) * 384.0;
     float shore = in_color.g * 1000.0 - 200.0;
     float open = in_color.b;
+    // where the water runs there is more in the same bytes (chunk.rs, sea_data)
+    float fresh = in_data.z;
+    int south = int(round(in_data.z * 127.0));
+    v_flow = vec3(0.0);
+    if (south != 0 && south != 127) {
+        fresh = south > 0 ? 1.0 : 0.0;
+        float lake = 31.0 / 255.0; // waves::LAKE
+        v_flow = vec3(1.3 * in_data.y, 1.3 * (float(abs(south)) - 63.5) / 62.5, clamp((open - lake) * (255.0 / 200.0), 0.0, 1.0));
+        open = lake;
+    }
     vec2 at = world.xz + lk.origin.xy;
     float near = 1.0 - smoothstep(40.0, 120.0, length(world - pc.cam_fog_end.xyz));
     vec3 swell = wv_swell(at, pc.phases, depth, open) * near;
@@ -42,6 +53,6 @@ void main() {
     vec4 c = pc.vp * vec4(world, 1.0);
     gl_Position = vec4(c.x, -c.y, (c.w - c.z) * 0.5, c.w);
     v_rel = world - pc.cam_fog_end.xyz;
-    v_data = vec4(depth, shore, open, in_data.z);
+    v_data = vec4(depth, shore, open, fresh);
     v_slope = swell.yz;
 }

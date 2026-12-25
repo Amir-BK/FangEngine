@@ -3,9 +3,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.netcheck.crate.given use
-    saves-impl-Dice-bags-given, saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-people-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given, wires-impl-Dice-bytes-given,
-    wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pockets-given, wires-impl-Dice-zombies-given
-from Rattle.netcheck.specs use all_of, bagged_short, folk_short, house_short
+    saves-first_of-given, saves-impl-Dice-bags-given, saves-impl-Dice-bytes-given, saves-impl-Dice-kept-given, saves-impl-Dice-marks-given, saves-impl-Dice-old-given,
+    saves-impl-Dice-people-given, saves-impl-Dice-pocketed-given, saves-impl-Dice-pockets-given, saves-impl-Dice-save-given, saves-impl-Dice-whole-given,
+    wires-impl-Dice-bytes-given, wires-impl-Dice-marks-given, wires-impl-Dice-others-given, wires-impl-Dice-pieces-given, wires-impl-Dice-zombies-given
+from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short
 
 abbrev pub saves-impl-Dice-bytes {𝓁} : saves-impl-Dice-bytes-given {𝓁, _}
 saves-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }
@@ -23,7 +24,10 @@ abbrev pub saves-impl-Dice-people {𝓁} : saves-impl-Dice-people-given {𝓁, _
 saves-impl-Dice-people = record { people = λ now. (length now.v ≤ 12) × all_of folk_short now.v }
 
 abbrev pub saves-impl-Dice-bags {𝓁} : saves-impl-Dice-bags-given {𝓁, _}
-saves-impl-Dice-bags = record { bags = λ now. (length now.v ≤ 12) × all_of bagged_short now.v }
+saves-impl-Dice-bags = record { bags = λ now. (length now.v ≤ 12) × all_of holder_short now.v }
+
+abbrev pub saves-impl-Dice-pocketed {𝓁} : saves-impl-Dice-pocketed-given {𝓁, _}
+saves-impl-Dice-pocketed = record { bags = λ now. (length now.v ≤ 12) × all_of bagged_short now.v }
 
 abbrev pub wires-impl-Dice-bytes {𝓁} : wires-impl-Dice-bytes-given {𝓁, _}
 wires-impl-Dice-bytes = record { more = λ now. length now.v ≤ now.n }
@@ -34,8 +38,11 @@ wires-impl-Dice-others = record { more = λ now. length now.v ≤ now.n }
 abbrev pub wires-impl-Dice-marks {𝓁} : wires-impl-Dice-marks-given {𝓁, _}
 wires-impl-Dice-marks = record { more = λ now. length now.v ≤ now.n }
 
-abbrev pub wires-impl-Dice-pockets {𝓁} : wires-impl-Dice-pockets-given {𝓁, _}
-wires-impl-Dice-pockets = record { more = λ now. length now.v ≤ now.n }
+abbrev pub wires-impl-Dice-pieces {𝓁} : wires-impl-Dice-pieces-given {𝓁, _}
+wires-impl-Dice-pieces = record { more = λ now. length now.v ≤ now.n }
+
+abbrev pub saves-first_of {𝓁} : saves-first_of-given {𝓁, _}
+saves-first_of = record { loop-e = λ now. length now.v ≤ 250 }
 
 abbrev pub wires-impl-Dice-zombies {𝓁} : wires-impl-Dice-zombies-given {𝓁, _}
 wires-impl-Dice-zombies = record { more = λ now. length now.v ≤ now.n }
@@ -48,6 +55,13 @@ saves-impl-Dice-pockets = record { more = λ now. length now.v ≤ now.n }
 
 abbrev pub saves-impl-Dice-kept {𝓁} : saves-impl-Dice-kept-given {𝓁, _}
 saves-impl-Dice-kept = record {
+  bags = λ now. (length now.bags ≤ now.have) × all_of holder_short now.bags;
+  houses = λ now. (length now.houses ≤ now.touched) × all_of house_short now.houses;
+  things = λ now. (length now.things ≤ now.lie) × all_of placed_short now.things;
+}
+
+abbrev pub saves-impl-Dice-old {𝓁} : saves-impl-Dice-old-given {𝓁, _}
+saves-impl-Dice-old = record {
   bags = λ now. (length now.bags ≤ now.have) × all_of bagged_short now.bags;
   houses = λ now. (length now.houses ≤ now.touched) × all_of house_short now.houses;
   things = λ now. length now.things ≤ now.lie;

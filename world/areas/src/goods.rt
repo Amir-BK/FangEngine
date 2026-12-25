@@ -1,8 +1,9 @@
 //! What is not as it was in the houses: a record for every house that somebody has touched, with its marks. A thing's mark says how many
-//! of it have been taken, so what is in the bags and what lies in the houses always add up.
+//! of it have been taken, so what is in the lists and what lies in the houses always add up.
 
-use crate::bag::add;
-use wire::tell::{Mark, Pocket, MARKS_MOST};
+use crate::carry::give;
+use gamerules::pack::Entry;
+use wire::tell::{Mark, MARKS_MOST};
 
 ghost { from native.List use get_elem? };
 
@@ -109,8 +110,8 @@ pub fn mark(marks: &mut Vec<Mark>, id: u64, count: u16) -> bool
     }
 }
 
-/// Of the `there` pieces of `item` that lie at `id`, those not taken yet go into the bag, as many as fit. Answers how many.
-pub fn take(marks: &mut Vec<Mark>, bag: &mut Vec<Pocket>, id: u64, item: u8, there: u16, stack: u16) -> u16
+/// Of the `there` pieces of `item` that lie at `id`, those not taken yet go into the list, as many as fit. Answers how many.
+pub fn take(marks: &mut Vec<Mark>, bag: &mut Vec<Entry>, id: u64, item: u8, there: u16) -> u16
     ensures marked { specs.marked_in id marks.new ≡ specs.marked_in id marks.old + result }
     ensures most { specs.marked_in id marks.old ≤ there → specs.marked_in id marks.new ≤ there }
     ensures others { (x : ℕ) → (x ≡ id → ⊥) → specs.marked_in x marks.new ≡ specs.marked_in x marks.old }
@@ -120,21 +121,21 @@ pub fn take(marks: &mut Vec<Mark>, bag: &mut Vec<Pocket>, id: u64, item: u8, the
     ensures full { 1024 ≤ length marks.old → specs.Unmarked marks.old id → result ≡ 0 }
     ensures all {
         specs.marked_in id marks.old + result < there →
-        specs.NoRoom item stack bag.new ⊎ ((1024 ≤ length marks.old) × specs.Unmarked marks.old id)
+        (specs.Full bag.new item × specs.NoSpot bag.new item) ⊎ ((1024 ≤ length marks.old) × specs.Unmarked marks.old id)
     }
     ensures room { length marks.old ≤ 1024 → length marks.new ≤ 1024 }
-    ensures long { length bag.new ≡ length bag.old }
-    ensures within { specs.Within stack bag.old bag.new }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+    ensures within { specs.Within item bag.old bag.new }
 {
     let had = marked(marks, id);
     if had >= there {
         return 0;
     }
-    // Nothing goes into the bag unless the mark for it can be written.
+    // Nothing goes into the list unless the mark for it can be written.
     if marks.len() >= MARKS_MOST as usize && place(marks, id).is_none() {
         return 0;
     }
-    let got = add(bag, item, there - had, stack);
+    let got = give(bag, item, there - had);
     if got > 0 {
         let _ = mark(marks, id, had + got);
     }

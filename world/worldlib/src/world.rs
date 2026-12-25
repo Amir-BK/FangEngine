@@ -190,6 +190,7 @@ pub struct World {
     pub relief: bool, // the mountain layer (worldgen::relief); FANG_RELIEF=1 turns it on (off by default)
     pub island: u32,  // island mode radius in game units (worldgen::island); 0 means off
     pub rivers: bool, // the island's rivers (worldgen::islerivers); FANG_RIVERS=1 turns them on (off by default)
+    pub flow: bool,   // those rivers have rapids and falls and are seen to run (docs/design/flow.md); on, FANG_FLOW=0 turns it off
     pub sea: bool,    // a deep sea to swim and sail in (docs/design/water.md); FANG_SEA=1 turns it on (off by default)
     pub roads: bool,  // one network of roads for the island (worldgen::isleroads); FANG_ROADS=1 turns it on (off by default)
     pub built_detail: u32, // chunks built so far, by variant (counters for the hosts' reports)
@@ -226,9 +227,10 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
+        world.seed.flow = true;
         world
     }
 
@@ -503,6 +505,7 @@ impl World {
         self.seed.relief = self.relief;
         self.seed.island = self.island;
         self.seed.rivers = self.rivers;
+        self.seed.flow = self.flow;
         self.seed.sea = self.sea;
         self.seed.roads = self.roads;
         self.seed.grown = self.grown;
@@ -594,6 +597,20 @@ impl World {
         self.rivers = on;
         self.seed.rivers = on;
         self.renew_cache(); // the land, its lakes and where the towns stand differ
+        self.install_edits();
+        self.doors.clear();
+        self.blocks.clear();
+        self.drop_all();
+    }
+
+    // Rapids, falls and running water on or off (off: the rivers as they were before). Before `set_rivers` or `set_roads`, or they are made twice.
+    pub fn set_flow(&mut self, on: bool) {
+        self.flow = on;
+        self.seed.flow = on;
+        if !self.rivers {
+            return; // (nothing that is built depends on it)
+        }
+        self.renew_cache();
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
@@ -1494,7 +1511,14 @@ impl World {
         let cx = (gx / 1000.0).floor() as i32;
         let cy = (gy / 1000.0).floor() as i32;
         match self.get(cx, cy) {
-            Some(i) => surf(&self.slots[i].wn, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0),
+            Some(i) => {
+                let c = &self.slots[i];
+                let (lx, ly) = (gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0);
+                match crate::falls::level(&c.falls, lx, ly) {
+                    Some(l) => l,
+                    None => surf(&c.wn, lx, ly),
+                }
+            }
             None => WATER_Y,
         }
     }
@@ -1526,7 +1550,15 @@ impl World {
         match self.get(cx, cy) {
             Some(i) => {
                 let c = &self.slots[i];
-                base_of(&c.hn, &c.rn, &c.lift, gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0)
+                let (lx, ly) = (gx - (cx as f64) * 1000.0, gy - (cy as f64) * 1000.0);
+                let (base, lift) = base_of(&c.hn, &c.rn, &c.lift, lx, ly);
+                if c.falls.len() > 0 {
+                    // a fall's ledge is rock like the ground: exactly, for the bed under it is too steep for the cells of `lift`
+                    if let Some(z) = crate::falls::top(&c.falls, lx, ly) {
+                        return (z.max(surf(&c.hn, lx, ly)), 0.0);
+                    }
+                }
+                (base, lift)
             }
             None => (0.0, 0.0),
         }

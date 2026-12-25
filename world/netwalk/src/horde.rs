@@ -21,7 +21,7 @@ use worldlib::world::World;
 use crate::ladder::{end, players, put_in};
 use crate::{way, Check, Client, Dice, Stage3, Task};
 
-pub const HERD: u8 = 14; // the first byte of that message
+pub const HERD: u8 = 15; // the first byte of that message
 const NEVER: f64 = 300.0; // nobody comes into the world as near as this, nor in sight within
 const IN_VIEW: f64 = 1900.0;
 const FASTEST: f64 = 24.0; // game units in the two steps from one report to the next: a feral's rush and somebody's elbow

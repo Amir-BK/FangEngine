@@ -16,7 +16,7 @@ const STANDIN_VIEW = 24;
 const TRUTH_VIEW = 44;
 
 // What the views of an island's mountains need besides (docs/design/mountains.md).
-const ISLE = { FANG_ISLAND: '1', FANG_RIVERS: '1', FANG_ROADS: '1', FANG_CIVIC: '1', FANG_HOUSES: '1' };
+const ISLE = { FANG_ISLAND: '1', FANG_RIVERS: '1', FANG_FLOW: '1', FANG_ROADS: '1', FANG_CIVIC: '1', FANG_HOUSES: '1' };
 
 // name: [x, y, alt (game units, 3 cm), heading, pitch, settings of its own]. Default seed, FANG_RELIEF=1. Each place is framed so that it lies in the ring.
 export const VIEWS = {

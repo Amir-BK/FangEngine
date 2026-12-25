@@ -3,7 +3,7 @@
 // left out. A part that is not in the game is 0.
 
 use fang::math::Vec3;
-use survival::bag::Stack;
+use survival::bag::{Cell, Entry, Stack};
 
 use crate::game::Game;
 
@@ -40,6 +40,19 @@ impl Mix {
         self.real(v.y);
         self.real(v.z);
     }
+    pub fn cell(&mut self, c: Cell) {
+        self.int(c.place as i64);
+        self.int(c.x as i64);
+        self.int(c.y as i64);
+    }
+
+    pub fn entry(&mut self, e: &Entry) {
+        self.int(e.item as i64);
+        self.int(e.count as i64);
+        self.cell(Cell::of(e));
+        self.flag(e.turned);
+    }
+
     pub fn stack(&mut self, s: &Stack) {
         self.word(((s.item as u64) << 16) | (s.count as u64));
     }
@@ -156,12 +169,18 @@ impl Game {
             out[1] = m.get();
 
             let mut m = Mix::new();
-            m.int(s.hand as i64);
-            m.int(s.selected as i64);
+            m.cell(s.selected);
+            match s.hand_from {
+                Some(c) => m.cell(c),
+                None => m.word(u64::MAX),
+            }
             m.flag(s.bag_open);
-            for p in s.bag.slots.iter() {
-                match p {
-                    Some(k) => m.stack(k),
+            for e in s.bag.list.iter() {
+                m.entry(e);
+            }
+            for h in s.bag.hot.iter() {
+                match h {
+                    Some(what) => m.int(*what as i64),
                     None => m.word(u64::MAX),
                 }
             }

@@ -36,7 +36,8 @@ build_rattle() { # SUFFIX [compiler flags]
     alloc=$L/alloc/src/lib.rt,core,global std=$L/std/src/lib.rt,core,access,alloc,global,heap,os \
     fang="$W/fang/src/lib.rs",core,std fangsynth="$W/fangsynth/src/lib.rs",core,std,fang rattlib="$W/rattlib/src/lib.rs",core,std,fang \
     worldgen="$W/examples/worldgen/src/lib.rs",core,std flightlib="$W/examples/flightlib/src/lib.rs",core,std,fang \
-    survival="$W/examples/survival/src/lib.rs",core,std,fang \
+    gamerules_rs="$W/examples/gamerules_rs/src/lib.rs",core,std \
+    survival="$W/examples/survival/src/lib.rs",core,std,fang,gamerules_rs \
     worldlib="$W/examples/worldlib/src/lib.rs",core,std,fang,worldgen,flightlib,survival \
     hear="$W/examples/hear/src/main.rs",core,std,fang,fangsynth,rattlib,worldgen,worldlib
   cp "$W/out" "build/hear-$sfx"
@@ -57,7 +58,9 @@ if [ $BUILD = 1 ]; then
   lib rattlib rattlib/src/lib.rs $X & b=$!
   lib worldgen $(crate_dir worldgen)/src/lib.rs & c=$!
   lib flightlib $(crate_dir flightlib)/src/lib.rs $X & d=$!
-  lib survival $(crate_dir survival)/src/lib.rs $X & e=$!
+  lib gamerules_rs $(crate_dir gamerules_rs)/src/lib.rs & g=$!
+  wait $g
+  lib survival $(crate_dir survival)/src/lib.rs $X --extern gamerules_rs=build/libgamerules_rs.rlib & e=$!
   wait $a; wait $b; wait $c; wait $d; wait $e
   X="$X --extern worldgen=build/libworldgen.rlib"
   lib worldlib $(crate_dir worldlib)/src/lib.rs $X --extern flightlib=build/libflightlib.rlib --extern survival=build/libsurvival.rlib
@@ -74,7 +77,7 @@ play_all() {
       "$bin" play $m ${s%:*} ${s#*:} "$dir" > "$dir/$m-${s%:*}-${s#*:}.txt" & pids+=($!)
     done
   done
-  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air rain:open:shower gale:open:gusts gale:open:blizzard radio:car:signal radio:place:signal; do
+  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air rain:open:shower gale:open:gusts gale:open:blizzard radio:car:signal radio:place:signal river:open:river; do
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
   # what is played once: four takes of each; one job a patch, and a step on each kind of ground
@@ -111,5 +114,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,rain,gale}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,rain,gale,river}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

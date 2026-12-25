@@ -34,12 +34,15 @@ pub enum Ask {
     House { lot_x: u64, lot_y: u64 },
     /// Takes a thing (`want` 1), or opens (1) or shuts (0) a front, by its number in the house.
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
-    /// Moves a stack from a pocket to another.
-    Move { from: u8, to: u8 },
-    /// Puts all of a pocket down on the ground.
-    Drop { from: u8 },
-    /// Picks up a thing that lies on the ground, as much of it as there is room for.
-    Pick { id: u32 },
+    /// Drags `count` of what is in a cell to another cell, `turned` (1) or not (0). Places are gamerules' ones (the hands 0, the body 1 to 7,
+    /// 16 and up the grid of the garment at that place) and 24, the cells of the garment that is open where it lies, `id`.
+    Move { id: u32, from_place: u8, from_x: u8, from_y: u8, to_place: u8, to_x: u8, to_y: u8, turned: u8, count: u16 },
+    /// Puts what is in a cell of one's own down on the ground, with all that is in it.
+    Drop { place: u8, x: u8, y: u8 },
+    /// Picks up a thing that lies on the ground: into that cell, or anywhere (place 255) as much of it as there is room for.
+    Pick { id: u32, place: u8, x: u8, y: u8, turned: u8 },
+    /// Looks into the garment `id` that lies on the ground, until another Open, or closes it (0).
+    Open { id: u32 },
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
@@ -92,17 +95,34 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_u64(&mut out, *id);
             out.push(*want);
         }
-        Ask::Move { from, to } => {
+        Ask::Move { id, from_place, from_x, from_y, to_place, to_x, to_y, turned, count } => {
             out.push(9);
-            out.push(*from);
-            out.push(*to);
+            put_u32(&mut out, *id);
+            out.push(*from_place);
+            out.push(*from_x);
+            out.push(*from_y);
+            out.push(*to_place);
+            out.push(*to_x);
+            out.push(*to_y);
+            out.push(*turned);
+            put_u16(&mut out, *count);
         }
-        Ask::Drop { from } => {
+        Ask::Drop { place, x, y } => {
             out.push(10);
-            out.push(*from);
+            out.push(*place);
+            out.push(*x);
+            out.push(*y);
         }
-        Ask::Pick { id } => {
+        Ask::Pick { id, place, x, y, turned } => {
             out.push(11);
+            put_u32(&mut out, *id);
+            out.push(*place);
+            out.push(*x);
+            out.push(*y);
+            out.push(*turned);
+        }
+        Ask::Open { id } => {
+            out.push(12);
             put_u32(&mut out, *id);
         }
     }
@@ -161,9 +181,32 @@ fn take(mut r: Rest) -> Option<Ask> {
 }
 
 fn shift(mut r: Rest) -> Option<Ask> {
-    let from = r.u8()?;
-    let to = r.last_u8()?;
-    Some(Ask::Move { from, to })
+    let id = r.u32()?;
+    let from_place = r.u8()?;
+    let from_x = r.u8()?;
+    let from_y = r.u8()?;
+    let to_place = r.u8()?;
+    let to_x = r.u8()?;
+    let to_y = r.u8()?;
+    let turned = r.u8()?;
+    let count = r.last_u16()?;
+    Some(Ask::Move { id, from_place, from_x, from_y, to_place, to_x, to_y, turned, count })
+}
+
+fn let_go(mut r: Rest) -> Option<Ask> {
+    let place = r.u8()?;
+    let x = r.u8()?;
+    let y = r.last_u8()?;
+    Some(Ask::Drop { place, x, y })
+}
+
+fn pick(mut r: Rest) -> Option<Ask> {
+    let id = r.u32()?;
+    let place = r.u8()?;
+    let x = r.u8()?;
+    let y = r.u8()?;
+    let turned = r.last_u8()?;
+    Some(Ask::Pick { id, place, x, y, turned })
 }
 
 /// The message these bytes are, if they are one, to the last byte.
@@ -179,8 +222,9 @@ pub fn read(bytes: &[u8]) -> Option<Ask> {
         7 => return house(r),
         8 => return take(r),
         9 => return shift(r),
-        10 => return Some(Ask::Drop { from: r.last_u8()? }),
-        11 => return Some(Ask::Pick { id: r.last_u32()? }),
+        10 => return let_go(r),
+        11 => return pick(r),
+        12 => return Some(Ask::Open { id: r.last_u32()? }),
         _ => return None,
     }
 }

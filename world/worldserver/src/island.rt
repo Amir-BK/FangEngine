@@ -3,28 +3,32 @@
 //! lies in the houses is in houses.rt, and what lies on the ground in ground.rt.
 
 use crate::dice::Dice;
-use crate::ground::{Ground, Rounds};
+use crate::ground::{seen, Ground, Rounds};
 use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
-use areas::bag;
 use areas::book;
+use areas::carry::{self, Cell, Owed};
 use areas::graves::Grave;
 use areas::goods::House;
-use areas::ground::{self, Thing};
+use areas::ground::{self, Spot, Thing};
 use areas::resets::Eye;
 use areas::save::{Bagged, Door, Folk, Kept, Save, Whole};
-use std::time::Instant;
+use gamerules::pack::Entry;
+use gamerules::things;
 use gate::pace::{Pace, SAVED_MOST};
 use minds::choice::Place;
-use wire::tell::{Own, Pocket};
+use std::time::Instant;
+use wire::tell::{Own, Piece, Tell};
 use worldlib::character::Character;
+use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::obstacle::Obstacle;
-use worldlib::shelves;
+use worldlib::people::Outfit;
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
-ghost { from Rattle.areas.specs use whole_short as areas_whole_short, folk_short as areas_folk_short };
+ghost { from Rattle.areas.specs use whole_short as areas_whole_short, folk_short as areas_folk_short, placed_short as areas_placed_short };
+ghost { from Rattle.wire.types use tell-Piece as ToldPiece, tell-Tell as ToldTell };
 
 /// Chunks (30 m) round everybody that are built ahead of them.
 const VIEW: i32 = 4;
@@ -62,8 +66,6 @@ const HANDS: u32 = 6;
 
 /// How far round a player the keeper can have the zombies killed: 60 m, squared, in 256ths of a game unit.
 const CLEARED: u64 = 262144000000;
-/// The pockets of a bag.
-const POCKETS: u32 = 10;
 /// How many chunks from its player a house may be that a client asks about.
 const ASKED_FROM: u32 = 3;
 
@@ -74,12 +76,12 @@ pub enum Work {
     Door { name: DoorName, opens: bool },
     /// A thing of a house, or a front of one open (1) or shut (0): the lot, the id, and which.
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
-    /// A stack of the bag into another pocket.
-    Move { from: u8, to: u8 },
-    /// A stack out of the bag, to the ground.
-    Drop { from: u8 },
-    /// A thing from the ground, into the bag.
-    Pick { id: u32 },
+    /// `n` of what is in one cell to another: of its own list, or of the garment `id` that lies on the ground.
+    Move { id: u32, from: Cell, to: Cell, turned: bool, n: u16 },
+    /// What is in a cell out of its list, to the ground, with all that is in it.
+    Drop { from: Cell },
+    /// A thing from the ground: into that cell, turned or not, or wherever there is room.
+    Pick { id: u32, to: Option<(Cell, bool)> },
 }
 
 /// An input with its number.
@@ -95,9 +97,10 @@ pub struct Player {
     /// The SHA-256 of its key. The key itself is not kept.
     pub hash: Vec<u8>,
     pub name: Vec<u8>,
-    /// What it wears (wire's looks), and whether the others have yet to hear of a change.
+    /// What it has chosen to look like (wire's looks): hair, skin and colours.
     pub looks: Vec<u8>,
-    pub restyled: bool,
+    /// What the others have been told that it looks like: what it has chosen, dressed in what it wears.
+    pub shown: Vec<u8>,
     /// On the island, or only remembered.
     pub here: bool,
     /// It has a spot to stand on; until then `feet` is the place that a spot is looked for at.
@@ -115,9 +118,15 @@ pub struct Player {
     set: bool,
     waiting: Vec<Asked>,
     works: Vec<Work>,
-    /// What it has, and whether its client has yet to hear of a change.
-    pub bag: Vec<Pocket>,
+    /// What it wears and carries (gamerules' list), and whether its client has yet to hear of a change.
+    pub bag: Vec<Entry>,
     pub rebagged: bool,
+    /// What it had in the pockets of a world of before the grid inventory and there was no room for: it comes to lie at its feet.
+    pub owed: Vec<Owed>,
+    /// The garment on the ground that its client looks into (0: none), what it has been told is in it, and whether it has yet to be told.
+    opened: u32,
+    told: Vec<Piece>,
+    fresh: bool,
     /// Steps until it has a hand free for the next thing.
     busy: u32,
     pace: Pace,
@@ -127,7 +136,7 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, pace: Pace::new(), tries: 0 }
     }
 
     /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
@@ -147,6 +156,26 @@ impl Player {
         self.waiting.clear();
         self.works.clear();
         self.rebagged = true;
+        self.opened = 0;
+        self.told.clear();
+    }
+
+    /// Its client looks into the garment of that id from now on, or into none (0).
+    pub fn opens(&mut self, id: u32) {
+        self.opened = id;
+        self.told.clear();
+        self.fresh = true;
+    }
+
+    /// Works out how the others see it. True: otherwise than they have been told.
+    #[unconfined]
+    pub fn dress(&mut self) -> bool {
+        let looks = dressed_looks(&self.looks, &self.bag);
+        if same_bytes(&looks, &self.shown) {
+            return false;
+        }
+        self.shown = looks;
+        true
     }
 
     /// It is off the island with the next step, and does not stand on.
@@ -218,34 +247,116 @@ pub struct Island {
     pub renewed: bool,
 }
 
-/// Nothing in any pocket.
-pub fn empty() -> Vec<Pocket> {
-    let mut v: Vec<Pocket> = Vec::new();
-    for _ in 0..POCKETS {
-        v.push(Pocket { item: 0, count: 0 });
-    }
-    v
+/// A place where something is worn.
+fn on_body(place: u8) -> bool {
+    place >= things::HEAD && place <= things::BACK
 }
 
-/// Is there anything in it?
-fn carries(bag: &[Pocket]) -> bool {
-    for p in bag {
-        if p.count > 0 {
+/// Has it anything but the clothes that everybody starts with?
+fn carries(bag: &[Entry], owed: &[Owed]) -> bool {
+    if owed.len() > 0 {
+        return true;
+    }
+    for e in bag {
+        if e.item != carry::TEE && e.item != carry::JEANS {
             return true;
         }
     }
     false
 }
 
-/// No more pockets than a message or a save may have.
-pub fn pockets_of(bag: &[Pocket]) -> Vec<Pocket>
-    ensures { length result ≤ 20 }
+/// A player's looks as the others are told them: hair, skin and colours as it has chosen them (worldlib's usual ones if it says nothing
+/// that can be read), and on it what it wears, as a game for one draws it. So nobody can look otherwise than dressed.
+#[unconfined]
+fn dressed_looks(chosen: &[u8], bag: &[Entry]) -> Vec<u8> {
+    let own = match Outfit::from_bytes(chosen) {
+        Some(o) => o,
+        None => Outfit::default(),
+    };
+    // (the same entries, as worldlib knows them: it is made of the list in the clients' dialect)
+    let mut list: Vec<survival::bag::Entry> = Vec::new();
+    for e in bag {
+        list.push(survival::bag::Entry { item: e.item, count: e.count, place: e.place, x: e.x, y: e.y, turned: e.turned });
+    }
+    clothes::worn(&list, &own).to_bytes()
+}
+
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_pieces(a: &[Piece], b: &[Piece]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        let (p, q) = (a[i], b[i]);
+        if p.item != q.item || p.count != q.count || p.place != q.place || p.x != q.x || p.y != q.y || p.turned != q.turned {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A list as a message has it. (What one wears and carries, and what is in a garment, has room for far fewer than that.)
+pub fn pieces_of(list: &[Entry]) -> Vec<Piece>
+    ensures { length result ≤ 250 }
 {
-    let mut v: Vec<Pocket> = Vec::new();
-    if bag.len() <= 20 {
-        v.extend_from_slice(bag);
+    let mut v: Vec<Piece> = Vec::new();
+    for e in list {
+        if v.len() < 250 {
+            v.push(Piece { item: e.item, count: e.count, place: e.place, x: e.x, y: e.y, turned: if e.turned { 1 } else { 0 } });
+        }
     }
     v
+}
+
+/// A list as a save has it: no more entries than it may.
+fn kept_list(list: &[Entry]) -> Vec<Entry>
+    ensures { length result ≤ 250 }
+{
+    let mut v: Vec<Entry> = Vec::new();
+    for e in list {
+        if v.len() < 250 {
+            v.push(*e);
+        }
+    }
+    v
+}
+
+fn kept_owed(owed: &[Owed]) -> Vec<Owed>
+    ensures { length result ≤ 64 }
+{
+    let mut v: Vec<Owed> = Vec::new();
+    for o in owed {
+        if v.len() < 64 {
+            v.push(*o);
+        }
+    }
+    v
+}
+
+fn kept_thing(t: &Thing) -> Thing
+    ensures { areas_placed_short result }
+{
+    Thing { id: t.id, list: kept_list(&t.list), area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: t.touched }
+}
+
+/// The id that the next thing on the ground gets. (0 says "none" in the messages.)
+fn after(id: u32) -> u32 {
+    if id >= 4294967295 { 1 } else { id + 1 }
 }
 
 /// One of a chunk's two numbers as the book has it.
@@ -353,7 +464,7 @@ impl Island {
                     let fewer = match least {
                         Some(k) => {
                             if k < self.players.len() {
-                                let (one, other) = (carries(&self.players[i].bag), carries(&self.players[k].bag));
+                                let (one, other) = (carries(&self.players[i].bag, &self.players[i].owed), carries(&self.players[k].bag, &self.players[k].owed));
                                 if one == other { self.players[i].spent < self.players[k].spent } else { other }
                             } else {
                                 false
@@ -531,7 +642,13 @@ impl Island {
             self.players[at].busy -= 1;
             return;
         }
-        if self.players[at].works.len() == 0 || !self.players[at].set {
+        if !self.players[at].set {
+            return;
+        }
+        if self.players[at].owed.len() > 0 && self.lay_owed(at, now) {
+            return;
+        }
+        if at >= self.players.len() || self.players[at].works.len() == 0 {
             return;
         }
         match self.players[at].works.remove(0) {
@@ -549,53 +666,156 @@ impl Island {
                 }
                 p.busy = HANDS;
             }
-            Work::Move { from, to } => {
-                let p = &mut self.players[at];
-                if (from as usize) < p.bag.len() {
-                    let stack = shelves::stack_of(p.bag[from as usize].item);
-                    if bag::move_slot(&mut p.bag, from, to, stack) {
-                        p.rebagged = true;
-                    }
-                }
-            }
+            Work::Move { id, from, to, turned, n } => self.drag(at, id, from, to, turned, n, now),
             Work::Drop { from } => self.drop_down(at, from, now),
-            Work::Pick { id } => self.pick_up(at, id, now),
+            Work::Pick { id, to } => self.pick_up(at, id, to, now),
         }
     }
 
-    /// The player at `at` lets go of what is in a pocket.
+    /// Can the figure of the player at `at` reach what lies at that place?
     #[unconfined]
-    fn drop_down(&mut self, at: usize, from: u8, now: u64) {
+    fn reaches(&mut self, at: usize, x: u32, y: u32, z: u32) -> bool {
+        if at >= self.players.len() {
+            return false;
+        }
+        let feet = self.players[at].feet;
+        let c = feet.chunk();
+        let _ = self.world.settle(c[0], c[1], walker::NEAR);
+        walker::reaches_lying(&self.world, &feet, [x, y, z], &mut self.near)
+    }
+
+    /// The player at `at` drags something: in its own list, or out of, into or within the garment of that id that lies on the ground, which it
+    /// has to reach. Onto a taken place of the body it is a change of clothes. (areas says what may be done.)
+    #[unconfined]
+    fn drag(&mut self, at: usize, id: u32, from: Cell, to: Cell, turned: bool, n: u16, now: u64) {
+        if from.place == carry::LYING || to.place == carry::LYING {
+            let i = match ground::find(&self.ground.things, id) {
+                Some(i) => i,
+                None => return,
+            };
+            if i >= self.ground.things.len() {
+                return;
+            }
+            let s = seen(&self.ground.things[i]);
+            if !self.reaches(at, s.x, s.y, s.z) {
+                return;
+            }
+        }
+        if n == 1 && on_body(to.place) && self.change_clothes(at, id, Some(from), to.place, now) {
+            return;
+        }
         if at >= self.players.len() {
             return;
+        }
+        let p = &mut self.players[at];
+        if ground::drag(&mut p.bag, &mut self.ground.things, id, from, to, turned, n, now) {
+            p.rebagged = true;
+        }
+    }
+
+    /// A garment goes onto a taken place of the body of the player at `at`: from a cell, or (`from` None) it is the thing `id` itself, off the
+    /// ground. What was worn there goes into free hands, else it lies at the player's feet. False: nothing was done.
+    #[unconfined]
+    fn change_clothes(&mut self, at: usize, id: u32, from: Option<Cell>, place: u8, now: u64) -> bool {
+        if at >= self.players.len() {
+            return false;
+        }
+        let spot = self.spot(at, now);
+        let before = match ground::find(&self.ground.things, id) {
+            Some(i) => {
+                if i < self.ground.things.len() {
+                    Some(seen(&self.ground.things[i]))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        if at >= self.players.len() {
+            return false;
+        }
+        let p = &mut self.players[at];
+        if !ground::dress(&mut p.bag, &mut self.ground.things, id, from, place, spot, now) {
+            return false;
+        }
+        p.rebagged = true;
+        p.busy = HANDS;
+        if from.is_none() {
+            if let Some(before) = before {
+                self.ground.lies_now(before);
+            }
+        }
+        // (what came off lies last, under the id of the spot)
+        if let Some(s) = spot {
+            let n = self.ground.things.len();
+            if n > 0 && self.ground.things[n - 1].id == s.id {
+                self.ground.lies_last();
+                self.ground.next = after(s.id);
+            }
+        }
+        true
+    }
+
+    /// The player at `at` lets go of what is in a cell.
+    #[unconfined]
+    fn drop_down(&mut self, at: usize, from: Cell, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let spot = match self.spot(at, now) {
+            Some(s) => s,
+            None => return,
+        };
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        if ground::put(&mut p.bag, &mut self.ground.things, from, spot) {
+            self.ground.lies_last();
+            p.rebagged = true;
+            p.busy = HANDS;
+        }
+        self.ground.next = after(spot.id);
+    }
+
+    /// Where the next thing that the player at `at` lets go of comes to lie. None: it swims.
+    #[unconfined]
+    fn spot(&mut self, at: usize, now: u64) -> Option<Spot> {
+        if at >= self.players.len() {
+            return None;
         }
         let feet = self.players[at].feet;
         let c = feet.chunk();
         let _ = self.world.settle(c[0], c[1], walker::NEAR);
         let id = self.ground.next;
-        let place = match walker::lay(&self.world, &feet, id, &mut self.near) {
-            Some(p) => p,
-            None => return,
-        };
+        let place = walker::lay(&self.world, &feet, id, &mut self.near)?;
         let c = walker::lies_in(place);
-        let t = Thing { id, item: 0, count: 0, area_x: shifted(c[0]), area_y: shifted(c[1]), x: place[0], y: place[1], z: place[2], touched: now };
-        if at >= self.players.len() {
-            return;
-        }
-        let p = &mut self.players[at];
-        if ground::put(&mut p.bag, &mut self.ground.things, from, t) {
-            if let Some(t) = self.ground.things.last() {
-                self.ground.news.push(*t);
-            }
-            p.rebagged = true;
-            p.busy = HANDS;
-        }
-        self.ground.next = id.wrapping_add(1);
+        Some(Spot { id, area_x: shifted(c[0]), area_y: shifted(c[1]), x: place[0], y: place[1], z: place[2], touched: now })
     }
 
-    /// The player at `at` picks up what it can of a thing.
+    /// Some of what the player at `at` is owed is laid at its feet. False: the ground has no room here, or it swims.
     #[unconfined]
-    fn pick_up(&mut self, at: usize, id: u32, now: u64) {
+    fn lay_owed(&mut self, at: usize, now: u64) -> bool {
+        let spot = match self.spot(at, now) {
+            Some(s) => s,
+            None => return false,
+        };
+        if at >= self.players.len() {
+            return false;
+        }
+        let p = &mut self.players[at];
+        let laid = ground::lay(&mut p.owed, &mut self.ground.things, spot);
+        if laid {
+            self.ground.lies_last();
+            p.busy = HANDS;
+        }
+        self.ground.next = after(spot.id);
+        laid
+    }
+
+    /// The player at `at` picks up a thing, or what it can of a stack.
+    #[unconfined]
+    fn pick_up(&mut self, at: usize, id: u32, to: Option<(Cell, bool)>, now: u64) {
         let i = match ground::find(&self.ground.things, id) {
             Some(i) => i,
             None => return,
@@ -603,19 +823,73 @@ impl Island {
         if at >= self.players.len() || i >= self.ground.things.len() {
             return;
         }
-        let t = self.ground.things[i];
-        let feet = self.players[at].feet;
-        let c = feet.chunk();
-        let _ = self.world.settle(c[0], c[1], walker::NEAR);
-        if !walker::reaches_lying(&self.world, &feet, [t.x, t.y, t.z], &mut self.near) || at >= self.players.len() {
+        let before = seen(&self.ground.things[i]);
+        if !self.reaches(at, before.x, before.y, before.z) || at >= self.players.len() {
+            return;
+        }
+        // (onto a taken place of the body: a change of clothes)
+        if let Some((cell, _)) = to {
+            if on_body(cell.place) && self.change_clothes(at, id, None, cell.place, now) {
+                return;
+            }
+        }
+        if at >= self.players.len() {
             return;
         }
         let p = &mut self.players[at];
-        if let Some(left) = ground::pick(&mut p.bag, &mut self.ground.things, id, shelves::stack_of(t.item), now) {
-            self.ground.news.push(left);
+        if ground::pick(&mut p.bag, &mut self.ground.things, id, to, now) {
+            self.ground.lies_now(before);
             p.rebagged = true;
         }
         p.busy = HANDS;
+    }
+
+    /// What is in the garment of that id, if the player at `at` can look into it: it lies there, it has room inside, and it is within reach.
+    #[unconfined]
+    fn look_into(&mut self, at: usize, id: u32) -> Option<Vec<Piece>>
+        ensures { (v : List ToldPiece) → result ≡ Some v → length v ≤ 250 }
+    {
+        let i = ground::find(&self.ground.things, id)?;
+        if i >= self.ground.things.len() {
+            return None;
+        }
+        let s = seen(&self.ground.things[i]);
+        let (w, h) = things::grid(s.item);
+        if w == 0 || h == 0 || !self.reaches(at, s.x, s.y, s.z) || i >= self.ground.things.len() {
+            return None;
+        }
+        Some(pieces_of(&self.ground.things[i].list))
+    }
+
+    /// What the client of the player at `at` is to hear of the garment it has open: what is in it when that is news to it, or that it is closed.
+    #[unconfined]
+    pub fn cargo(&mut self, at: usize) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        if at >= self.players.len() || self.players[at].opened == 0 {
+            return None;
+        }
+        let id = self.players[at].opened;
+        let inside = self.look_into(at, id);
+        if at >= self.players.len() {
+            return None;
+        }
+        let p = &mut self.players[at];
+        match inside {
+            Some(pieces) => {
+                if !p.fresh && same_pieces(&p.told, &pieces) {
+                    return None;
+                }
+                p.fresh = false;
+                p.told = pieces.clone();
+                Some(Tell::Cargo { id, there: 1, pieces })
+            }
+            None => {
+                p.opened = 0;
+                p.told.clear();
+                Some(Tell::Cargo { id, there: 0, pieces: Vec::new() })
+            }
+        }
     }
 
     /// What nobody has been near for long enough becomes as it was, a little each step. Near is where a figure is, or a spot is looked for.
@@ -693,8 +967,9 @@ impl Island {
             }
             p.spent = f.spent;
             for b in k.bags.iter() {
-                if b.who == f.who && b.pockets.len() > 0 {
-                    p.bag = b.pockets.clone();
+                if b.who == f.who {
+                    p.bag = carry::copy(&b.list);
+                    p.owed = b.owed.clone();
                 }
             }
             self.players.push(p);
@@ -728,7 +1003,7 @@ impl Island {
         let mut bags: Vec<Bagged> = Vec::new();
         'bags: for p in self.players.iter() {
             if bags.len() < 65535 {
-                bags.push(Bagged { who: p.who, pockets: pockets_of(&p.bag) });
+                bags.push(Bagged { who: p.who, list: kept_list(&p.bag), owed: kept_owed(&p.owed) });
             }
         }
         let mut houses: Vec<House> = Vec::new();
@@ -747,7 +1022,7 @@ impl Island {
         let mut things: Vec<Thing> = Vec::new();
         'things: for t in self.ground.things.iter() {
             if things.len() < 65535 {
-                things.push(*t);
+                things.push(kept_thing(t));
             }
         }
         let save = Save { stamp: self.stamp, at, word: up_to_32(word.as_bytes()), given: up_to_32(given.as_bytes()), folk, doors };

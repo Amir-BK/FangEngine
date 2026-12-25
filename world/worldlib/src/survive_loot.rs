@@ -11,7 +11,7 @@ use fang::batch::Batch;
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Vec3};
 use fang::rng::Rng;
-use survival::bag::Stack;
+use survival::bag::{self, Entry, Stack};
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
@@ -37,12 +37,13 @@ use crate::world::World;
 
 pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
-#[derive(Clone, Copy)]
 pub struct Ground {
+    pub id: u32, // its own among these, from 1 on
     pub x: f64,
     pub y: f64,
     pub z: f64,
     pub stack: Stack,
+    pub cargo: Vec<Entry>, // what is in it, if it is a garment (place INSIDE, as gamerules_rs::pack::part gives it)
 }
 
 pub struct Search {
@@ -74,6 +75,8 @@ pub struct Loot {
     pub ground: Vec<Ground>,
     pub search: Option<Search>,       // under way
     pub container: Option<Container>, // open in its window
+    pub opened: Option<u32>,          // a garment with things in it, open where it lies (Ground::id)
+    made: u32,                        // the last id given to a thing on the ground
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched body, with what is left in it
     pub shelves: Shelves,             // the things and fronts of the houses
@@ -95,6 +98,14 @@ impl Loot {
             m.long(g.y);
             m.long(g.z);
             m.stack(&g.stack);
+            m.int(g.id as i64);
+            for e in g.cargo.iter() {
+                m.entry(e);
+            }
+        }
+        match self.opened {
+            Some(id) => m.int(id as i64),
+            None => m.word(u64::MAX),
         }
         if let Some(s) = &self.search {
             m.long(s.done);
@@ -136,7 +147,15 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false }
+    }
+
+    // A thing comes to lie on the ground, with what is in it. Answers its id.
+    pub fn lay(&mut self, x: f64, y: f64, z: f64, stack: Stack, cargo: Vec<Entry>) -> u32 {
+        self.made += 1;
+        let id = self.made;
+        self.ground.push(Ground { id: id, x: x, y: y, z: z, stack: stack, cargo: cargo });
+        id
     }
 
     fn stored_at(&self, key: Key) -> Option<usize> {
@@ -284,8 +303,93 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
     true
 }
 
+// What the room of a public building may hold to wear (loot::garment): packs and vests where police and soldiers were, work
+// clothes in sheds, port and industry, what a hiker takes along up on the mountain.
+fn place_clothes(kind: u8) -> loot::Chances {
+    use crate::{barn, lighthouse, lodge, portside, premises, sheds, ship, sites, transmitter};
+    use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
+    use worldgen::outposts::{BASE, NUCLEAR, PRISON, WATCH};
+    const SERVICE: u8 = crate::civic::SERVICE;
+    const POLICE_ROOM: u8 = SERVICE + POLICE;
+    const SCHOOL_ROOM: u8 = SERVICE + SCHOOL;
+    const FIRE_ROOM: u8 = SERVICE + FIRE;
+    const POWER_ROOM: u8 = SERVICE + POWER;
+    const NUCLEAR_ROOM: u8 = SERVICE + NUCLEAR;
+    const PRISON_ROOM: u8 = SERVICE + PRISON;
+    const BASE_ROOM: u8 = SERVICE + BASE;
+    const WATCH_ROOM: u8 = SERVICE + WATCH;
+    const CONTROL_ROOM: u8 = SERVICE + sites::CONTROL;
+    const HANGAR_ROOM: u8 = SERVICE + sites::HANGAR;
+    const GATE_ROOM: u8 = SERVICE + sites::GATEHOUSE;
+    const STORE_ROOM: u8 = SERVICE + sites::STORE;
+    match kind {
+        POLICE_ROOM => &[(item::VEST, 150), (item::JACKET, 60), (item::CAP, 60), (item::TACTICAL_PACK, 30)],
+        BASE_ROOM => &[(item::VEST, 120), (item::CARGO_PANTS, 80), (item::BOONIE, 60), (item::TACTICAL_PACK, 40)],
+        GATE_ROOM => &[(item::VEST, 80), (item::JACKET, 60), (item::CAP, 60)],
+        WATCH_ROOM => &[(item::BOONIE, 120), (item::JACKET, 60), (item::VEST, 60), (item::HIKING_PACK, 50)],
+        CONTROL_ROOM => &[(item::JACKET, 100), (item::CAP, 50)],
+        PRISON_ROOM => &[(item::TEE, 100), (item::JEANS, 100), (item::BEANIE, 50)],
+        SCHOOL_ROOM => &[(item::DAYPACK, 180), (item::HOODIE, 40), (item::CAP, 30)],
+        FIRE_ROOM => &[(item::JACKET, 150), (item::CARGO_PANTS, 100)],
+        POWER_ROOM | NUCLEAR_ROOM | HANGAR_ROOM => &[(item::CARGO_PANTS, 100), (item::JACKET, 60), (item::CAP, 40)],
+        STORE_ROOM => &[(item::CARGO_PANTS, 80), (item::JACKET, 50), (item::VEST, 40), (item::FIELD_PACK, 50)],
+        premises::BACKROOM => &[(item::CARGO_PANTS, 120), (item::CAP, 80)],
+        barn::HALL => &[(item::CARGO_PANTS, 120), (item::JACKET, 90), (item::CAP, 60), (item::HIKING_PACK, 30)],
+        lodge::HALL => &[(item::JACKET, 120), (item::BEANIE, 90), (item::HOODIE, 60), (item::HIKING_PACK, 30)],
+        lodge::SKIS => &[(item::JACKET, 180), (item::BEANIE, 120), (item::CARGO_PANTS, 80), (item::HIKING_PACK, 120)],
+        portside::WAREHOUSE_ROOM => &[(item::CARGO_PANTS, 180), (item::JACKET, 120)],
+        portside::FISH_ROOM => &[(item::JACKET, 120), (item::CARGO_PANTS, 80), (item::BEANIE, 60)],
+        portside::LOBBY => &[(item::JACKET, 100), (item::CAP, 50)],
+        sheds::SHED | sheds::BENCH => &[(item::CARGO_PANTS, 100), (item::JACKET, 80), (item::BEANIE, 70)],
+        ship::CABIN => &[(item::TEE, 60), (item::JEANS, 60), (item::HOODIE, 100), (item::JACKET, 100), (item::BEANIE, 50)],
+        ship::HOLD => &[(item::CARGO_PANTS, 100), (item::FIELD_PACK, 80)],
+        lighthouse::WATCHROOM => &[(item::JACKET, 150), (item::BEANIE, 100)],
+        transmitter::OPERATOR => &[(item::HOODIE, 120), (item::CAP, 80)],
+        _ => &[],
+    }
+}
+
+// The garment a room has beside its other things (at most one): in a wardrobe or a drawer if the room has one, else in another
+// piece that holds things; a room with none of those has none.
+fn dress(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) -> bool {
+    let list = if kind >= crate::civic::SERVICE { place_clothes(kind) } else { loot::home_clothes(kind) };
+    let what = match loot::garment(seed, list) {
+        Some(w) => w,
+        None => return false,
+    };
+    let mut into: Vec<usize> = Vec::new();
+    for i in 0..kinds.len() {
+        if kinds[i] == loot::WARDROBE || kinds[i] == loot::DRESSER {
+            into.push(i);
+        }
+    }
+    if into.is_empty() {
+        for i in 0..kinds.len() {
+            if loot::searchable(kinds[i]) {
+                into.push(i);
+            }
+        }
+    }
+    if into.is_empty() {
+        return false;
+    }
+    let at = into[mix(seed, 960) as usize % into.len()];
+    out.push(Rolled { stack: Stack { item: what, count: 1 }, at: at });
+    true
+}
+
 // The roll of one seed over a list of pieces of the kinds `kinds` in a room of houseplan kind `kind`: `at` indexes `kinds`.
-fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
+pub fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
+    things_for(seed, kind, kinds, out);
+    // (last, so that nothing above takes it for one of its own and changes it)
+    let mut garment: Vec<Rolled> = Vec::new();
+    if dress(seed, kind, kinds, &mut garment) {
+        out.push(garment[0]);
+    }
+}
+
+// All of a room but that garment.
+fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
     if kind >= crate::civic::SERVICE {
         use worldgen::civic::{FIRE, POLICE, POWER, SCHOOL};
         use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
@@ -346,8 +450,9 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
             }
         }
     }
-    // One independent chance per room. Prefer the furniture that normally holds the supply.
-    if mix(seed, 710) % 100 < 26 {
+    // One independent chance per room, but not in one that has a garment (dress): a house is not to be fuller for its clothes.
+    // Prefer the furniture that normally holds the supply.
+    if mix(seed, 710) % 100 < 26 && loot::garment(seed, loot::home_clothes(kind)).is_none() {
         let start = (mix(seed, 711) as usize) % kinds.len().max(1);
         for k in 0..kinds.len() {
             let at = (start + k) % kinds.len();
@@ -388,7 +493,7 @@ fn roll_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -503,8 +608,8 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         if id == item::CAP {
             slab(out, x, y, z + 0.6, turn, 5.0, 5.0, 7.0, 0.9, dark);
         }
-    } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS {
-        let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else { Color::rgb(82, 90, 62) };
+    } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS {
+        let col = if id == item::JACKET { Color::rgb(38, 128, 112) } else if id == item::HOODIE { Color::rgb(156, 72, 48) } else if id == item::VEST { Color::rgb(82, 98, 62) } else if id == item::TEE { Color::rgb(198, 194, 182) } else if id == item::JEANS { Color::rgb(62, 86, 122) } else { Color::rgb(82, 90, 62) };
         slab(out, x, y, z, turn, 0.0, 14.0, 11.0, 2.2, col);
         slab(out, x, y, z + 2.2, turn + 0.2, 0.5, 10.0, 8.0, 1.8, col);
     } else {
@@ -513,8 +618,8 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     }
 }
 
-// What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, how many of an item go into a
-// pocket, and what the seeds of a few houses lay out in the open ones round the chunk (cx, cy).
+// What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, what every item is to an
+// inventory (gamerules' tables), and what the seeds of a few houses lay out in the open ones round the chunk (cx, cy).
 pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     let mut sum = 0u32;
     let mut out: Vec<Rolled> = Vec::new();
@@ -529,7 +634,10 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     }
     for id in 0..item::COUNT {
         let d = item::def(id as u8);
+        let ((wide, high), (across, down)) = (bag::shape(id as u8, false), bag::grid(id as u8));
         sum = mix(sum, ((d.stack as u32) << 16) | d.pickup as u32);
+        sum = mix(sum, ((wide as u32) << 24) | ((high as u32) << 16) | ((across as u32) << 8) | down as u32);
+        sum = mix(sum, bag::slot(id as u8) as u32);
     }
     let (_, bounds) = item_meshes();
     let mut things: Vec<Thing> = Vec::new();
@@ -689,7 +797,7 @@ impl Survival {
             let z = world.footing(x, y);
             world.collide_circle(&mut x, &mut y, 8.0, z, &mut self.scratch);
             let z = world.stand(x, y, self.player.z);
-            self.loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: what[i], count: item::def(what[i]).pickup } });
+            let _ = self.loot.lay(x, y, z, Stack { item: what[i], count: item::def(what[i]).pickup }, Vec::new());
         }
     }
 
@@ -732,7 +840,7 @@ impl Survival {
         let who = self.seeker(None);
         let mut things: Vec<(Target, f64)> = Vec::new();
         for i in 0..self.loot.ground.len() {
-            let g = self.loot.ground[i];
+            let g = &self.loot.ground[i];
             if (g.x - who.x).abs() > loot::GROUND_REACH || (g.y - who.y).abs() > loot::GROUND_REACH {
                 continue;
             }
@@ -870,17 +978,7 @@ impl Survival {
     // E on what is in front: pick it up, open a searched body again, or begin to search one.
     fn use_target(&mut self, t: Target) {
         if t.key.what == ON_GROUND {
-            let mut g = self.loot.ground[t.index];
-            let got = self.bag.add(g.stack.item, g.stack.count);
-            if got > 0 {
-                self.event(EventKind::PickedUp, g.x, g.y, g.z, g.stack.item as f64);
-                if got == g.stack.count {
-                    self.loot.ground.remove(t.index);
-                } else {
-                    g.stack.count -= got;
-                    self.loot.ground[t.index] = g;
-                }
-            }
+            self.take_ground(t.index);
             return;
         }
         if t.key.what == ON_FRONT {
@@ -932,6 +1030,46 @@ impl Survival {
         self.event(EventKind::Opened, t.x, t.y, t.z, if open { 1.0 } else { 0.0 });
     }
 
+    // Thing `i` of the ground into one's things: a garment with all that is in it (onto the body where its place is free), anything else as
+    // much as goes.
+    pub(crate) fn take_ground(&mut self, i: usize) {
+        let g = &self.loot.ground[i];
+        let (x, y, z) = (g.x, g.y, g.z);
+        let (what, count) = (g.stack.item, g.stack.count);
+        let before = self.bag.hand().map(|e| e.item);
+        let (got, gone) = if bag::is_clothing(what) {
+            let mut parted: Vec<Entry> = Vec::new();
+            parted.push(bag::loose(what, count));
+            for k in 0..g.cargo.len() {
+                parted.push(g.cargo[k]);
+            }
+            if self.bag.receive(&parted) {
+                (count, true)
+            } else {
+                (0, false)
+            }
+        } else {
+            let got = self.bag.add(what, count);
+            (got, got == count)
+        };
+        if got == 0 {
+            self.event(EventKind::NoRoom, x, y, z, what as f64);
+            return;
+        }
+        self.event(EventKind::PickedUp, x, y, z, what as f64);
+        if gone {
+            let taken = self.loot.ground.remove(i);
+            if self.loot.opened == Some(taken.id) {
+                self.loot.opened = None;
+            }
+        } else {
+            self.loot.ground[i].stack.count -= got;
+        }
+        if self.bag.hand().map(|e| e.item) != before {
+            self.hand_from = None;
+        }
+    }
+
     // One thing of a house into the bag (as much as goes).
     fn take_thing(&mut self, hx: i64, hy: i64, id: u64) {
         let t = match self.loot.shelves.thing(hx, hy, id) {
@@ -940,6 +1078,7 @@ impl Survival {
         };
         let got = self.bag.add(t.stack.item, t.stack.count);
         if got == 0 {
+            self.event(EventKind::NoRoom, t.x, t.y, t.z, t.stack.item as f64);
             return;
         }
         self.not_empty(t.stack.item);
@@ -971,6 +1110,22 @@ impl Survival {
                 self.close_container();
             } else if s.keys.interact {
                 self.take_all();
+            }
+        } else if self.loot.opened.is_some() {
+            // a garment open where it lies: it shuts when it is out of reach; E takes what there is room for, or shuts an empty one
+            let at = self.opened_at();
+            let (far, empty) = match at {
+                Some(i) => {
+                    let g = &self.loot.ground[i];
+                    (!self.reaches(g), g.cargo.len() == 0)
+                }
+                None => (true, true),
+            };
+            let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
+            if far || struck || s.keys.attack || (s.keys.interact && empty) {
+                self.loot.opened = None;
+            } else if s.keys.interact {
+                self.take_all_lying();
             }
         } else if self.loot.search.is_some() {
             self.search_step(s);
@@ -1007,6 +1162,9 @@ impl Survival {
         if let Some(c) = &self.loot.container {
             return Some(if c.items.is_empty() { "Close".to_string() } else { "Take all".to_string() });
         }
+        if let Some(i) = self.opened_at() {
+            return Some(if self.loot.ground[i].cargo.len() == 0 { "Close".to_string() } else { "Take all".to_string() });
+        }
         if self.bag_open || self.loot.search.is_some() {
             return None;
         }
@@ -1042,8 +1200,21 @@ impl Survival {
     }
 
     pub fn drop_stack(&mut self, stack: Stack, x: f64, y: f64, z: f64) {
-        self.loot.ground.push(Ground { x: x, y: y, z: z, stack: stack });
+        let _ = self.loot.lay(x, y, z, stack, Vec::new());
         self.event(EventKind::Dropped, x, y, z, stack.item as f64);
+    }
+
+    // The same for what `gamerules_rs::pack::part` gave: the thing first, what is in it behind.
+    pub fn drop_parted(&mut self, parted: &[Entry], x: f64, y: f64, z: f64) {
+        if parted.len() == 0 {
+            return;
+        }
+        let mut cargo: Vec<Entry> = Vec::new();
+        for k in 1..parted.len() {
+            cargo.push(parted[k]);
+        }
+        let _ = self.loot.lay(x, y, z, Stack { item: parted[0].item, count: parted[0].count }, cargo);
+        self.event(EventKind::Dropped, x, y, z, parted[0].item as f64);
     }
 
     // What is left in the window stays in its source.
@@ -1063,6 +1234,20 @@ impl Survival {
         }
     }
 
+    // Thing `i` of the open container is down to `rest` (0: gone).
+    pub(crate) fn container_keeps(&mut self, i: usize, rest: u16) {
+        if let Some(c) = self.loot.container.as_mut() {
+            if i < c.items.len() {
+                if rest == 0 {
+                    c.items.remove(i);
+                } else {
+                    c.items[i].count = rest;
+                }
+            }
+        }
+        self.keep_window();
+    }
+
     // Thing `i` of the open container into the bag (as much as goes).
     pub fn take_from_container(&mut self, i: usize) {
         let s = match &self.loot.container {
@@ -1076,16 +1261,11 @@ impl Survival {
         };
         let got = self.bag.add(s.item, s.count);
         if got == 0 {
+            let (x, y, z) = (self.player.x, self.player.y, self.player.z);
+            self.event(EventKind::NoRoom, x, y, z, s.item as f64);
             return;
         }
-        if let Some(c) = self.loot.container.as_mut() {
-            if got == s.count {
-                c.items.remove(i);
-            } else {
-                c.items[i] = Stack { item: s.item, count: s.count - got };
-            }
-        }
-        self.keep_window();
+        self.container_keeps(i, s.count - got);
         let (x, y, z) = match &self.loot.source {
             Some(t) => (t.x, t.y, t.z),
             None => (self.player.x, self.player.y, self.player.z),
@@ -1162,7 +1342,8 @@ impl Survival {
 
     // Shuts the window and ends a search.
     pub fn close_container(&mut self) {
-        self.loot.closed = self.loot.container.is_some();
+        self.loot.closed = self.loot.container.is_some() || self.loot.opened.is_some();
+        self.loot.opened = None;
         self.loot.container = None;
         self.loot.search = None;
         self.loot.source = None;
@@ -1171,7 +1352,7 @@ impl Survival {
     pub fn loot_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         let marked = self.loot.target;
         for i in 0..self.loot.ground.len() {
-            let g = self.loot.ground[i];
+            let g = &self.loot.ground[i];
             let aimed = marked.map_or(false, |m| m.key.what == ON_GROUND && m.index == i);
             self.loot.shelves.draw_lying(g.x, g.y, g.z, g.stack, self.player.x, self.player.y, ox, oy, aimed, out);
         }

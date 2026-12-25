@@ -2,7 +2,7 @@
 
 Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
 walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and dropped for others, and the world is still as
-it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. There are no fights yet: they hurt nobody, and what is in one's bag can be carried and dropped but not used.
+it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. There are no fights yet: they hurt nobody, and what one has can be worn, moved and dropped but not used.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
@@ -32,7 +32,8 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 | [`gate`](../gate) | WebSocket for one connection, its limits, SHA-1, SHA-256, base64 | No bytes can crash it or keep it busy for ever. A message has at most 4096 bytes and costs one from the allowance. A line that waits has room for more bytes, or has used up its allowance |
 | [`gate`'s `pace`](../gate/src/pace.rt) | how many steps a player gets | In n ticks at most n + 3, whatever is sent |
 | `worldserver` | sockets, clock, who is here and where | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
-| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving stacks about changes no count. A dropped or picked up stack is in the bag or on the ground, never in both or in neither. Nothing is reset before its time or with a player within 5 chunks. Who is buried is dead and nobody else, and only the dead of that chunk wait anew |
+| [`gamerules`](../gamerules) | what a player wears and carries: the list, the grids, the places on the body | Every function keeps the count of every item; no two things overlap and all lie where they may (`neat`, `loose`); "no" changes nothing |
+| [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving things about changes no count. What is moved between a player's list and the ground, with what is in it, is in one of the two, never in both or in neither; the lists stay in order. A list read from a file is in order or the file is refused; a format 3 file's pockets come over with nothing lost. Nothing is reset before its time or with a player within 5 chunks. Who is buried is dead and nobody else, and only the dead of that chunk wait anew |
 | [`minds`](../minds) | what the zombies have in their heads: whom one is after, what it hears and from how far it sees, when it gives up | It goes for the one that weighs least of those it sees. It is after somebody only if it sees or has just lost that one, and after nobody else. It cannot crash |
 | [`netcheck`](../netcheck) | made-up messages and saves, for the check | the same as `worldserver` |
 | [`wire_rs`](../wire_rs) | `wire` without its contracts, for the clients, which `rustc` builds | Nothing. `tools/strip.sh` writes it; never edit it. `tools/check-server.sh` compares it with `wire` on 160,000 messages |
@@ -69,7 +70,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 7), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`) |
+| 1 hello | protocol u16 (now 8), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
@@ -77,9 +78,10 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 6 door | the house's lot as the bits of two f64, the door's number in the house u16, 1 to have it open and 0 to have it shut u8 |
 | 7 house | a lot as above: what is in this house? Answered only for a house within 3 chunks (90 m) of one's figure |
 | 8 take | lot, id u64, u8: 1 takes the thing, or opens the front; 0 shuts the front |
-| 9 move | from u8, to u8: a stack of the bag into another pocket |
-| 10 drop | from u8: all of a pocket to the ground |
-| 11 pick | id u32: what lies there, as much of it as there is room for |
+| 9 move | id u32, from cell, to cell, turned u8, count u16: that many of what is in a cell go to another, onto its like, onto the body or into the hands. A cell is place u8, x u8, y u8; place 24 is a cell of the garment `id` that lies on the ground (else `id` is 0) |
+| 10 drop | cell: what is in it to the ground, with all that is in it |
+| 11 pick | id u32, place u8, x u8, y u8, turned u8: what lies there into that cell; place 255: wherever there is room, as much of a stack as goes |
+| 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until another open; 0: no more, and nothing is told |
 
 | From the server | |
 |---|---|
@@ -94,9 +96,10 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 9 door | lot and number as above, state u8 (1 open, 2 a front door, 4 barred), points u16, how often it was mended u8 |
 | 10 house | lot, seed u32, count u16 (up to 1024), that many marks: id u64, count u16 |
 | 11 mark | lot, id u64, count u16: one mark is so from now on |
-| 12 bag | count u8 (up to 20), that many pockets: item u8, count u16. One's own, all of it, whenever it has changed |
+| 12 bag | count u8 (up to 250), that many entries: item u8, count u16, place u8, x u8, y u8, turned u8 (gamerules' `Entry`). One's own, all of it, whenever it has changed |
 | 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
-| 14 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
+| 14 cargo | id u32, there u8, count u8 (up to 250), entries as in 12: the garment (in the hands) and what is in it (place 16); or `there` 0 and no entries: it is gone, out of reach, or nothing to look into |
+| 15 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
 - **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.
@@ -131,8 +134,13 @@ that only the server and its save have: nobody can work out where the guns are. 
 fronts stand open. An id is the thing's own number there, or that of a front with bit 62 set.
 
 A wish to take something is worked like one for a door, and waits in the same line. The server lays the house out itself and looks: is there such a thing, is some of it left, does the front that it lies behind stand open, is the figure
-within reach (25 units more than the game allows, since it walks on meanwhile) with nothing between, is there room in the bag? If not, nothing happens. If so, the bag and the mark change in one step, everybody near hears of the mark, and
-the player of the bag. Two who reach for the same thing get it once: the claim is proved in [`areas`](../areas) (`goods.rt`).
+within reach (25 units more than the game allows, since it walks on meanwhile) with nothing between, is there room? If not, nothing happens. If so, the list and the mark change in one step, everybody near hears of the mark, and
+the player of the list. Two who reach for the same thing get it once: the claim is proved in [`areas`](../areas) (`goods.rt`).
+
+Moving, dropping and picking up are wishes of the same line; the client says cells and a count and nothing else, and the server looks for itself: is there a thing in that cell, does it go there, is the thing on the ground there and
+within reach. A move, or a pick, onto a place of the body that is taken is a change of clothes (`areas`' `dress`): what was worn goes into free hands, else onto the ground. After a drop, a pick or a change the next wish waits 6 steps. A look into a garment (`open`) is no wish: it is answered in the next step.
+
+**What the others see** of a player's clothes is worked out by the server from the list (`worldlib`'s `clothes::worn`, as in single player) over the looks that the player chose, once a second when it has changed.
 
 ## Zombies
 
@@ -147,7 +155,7 @@ are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day o
 ## On the ground, and again
 
 What a player drops lies beside its feet, a little way round from the one before, or at its feet where a wall or water is in the way. A swimmer drops nothing. At most 4096 things lie there in all, and 64 in one chunk: what does not go there stays
-in the bag. To pick a thing up one needs it within reach with nothing between, as in a house. A client has just what lies within 8 chunks of the place that its news go by, which follows it every 4 chunks: it is told of what comes within that, and that the rest is
+on one. A garment lies there with all that is in it. To pick a thing up, or to take from it or put into it, one needs it within reach with nothing between, as in a house. A client has just what lies within 8 chunks of the place that its news go by, which follows it every 4 chunks: it is told of what comes within that, and that the rest is
 gone.
 
 What nobody has touched for long enough becomes as it was, by real time, so also while the server is off:
@@ -166,14 +174,15 @@ keeps, so everybody on the island hears of one that is as it was made. Each step
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, clothes, place), what each has in the bag, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
 - **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
-- The file is of format 4. One of format 3 is read as one with no zombies dead; one of format 2, without the things on the ground, is read as one with nothing lying there; one of format 1 has no bags or houses either, and is read as one with empty bags.
+- The file is of format 5. A list in it that is not in order (two things in one cell, a garment with things in it inside another) makes it a damaged file.
+- **Formats before it** are still read. One of format 4 has no dead. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.
 

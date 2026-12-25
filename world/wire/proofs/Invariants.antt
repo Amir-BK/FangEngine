@@ -3,12 +3,12 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, ℕ, length, ◌+◌, ◌++◌, ◌≡◌
 from Rattle.wire.crate.given use
-    tell-marks-given, tell-others-given, tell-pockets-given, tell-put_marks-given, tell-put_others-given, tell-put_pockets-given,
+    tell-marks-given, tell-others-given, tell-pieces-given, tell-put_marks-given, tell-put_others-given, tell-put_pieces-given,
     tell-put_zombies-given, tell-zombies-given
 from Rattle.wire.crate.proofs.Lists use Going as ListGoing
 from Rattle.wire.crate.proofs.Others use Going
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, pocket_bytes, pocket_fits, zombie_bytes, zombie_fits
-from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Pocket as Pocket, tell-Zombie as Zombie
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, others_fit, piece_bytes, piece_fits, zombie_bytes, zombie_fits
+from Rattle.wire.types use tell-Mark as Mark, tell-Other as Other, tell-Piece as Piece, tell-Zombie as Zombie
 
 abbrev pub tell-put_others {𝓁} : tell-put_others-given {𝓁, _}
 tell-put_others = record {
@@ -30,10 +30,10 @@ tell-put_marks = record {
     × (all_of mark_fits now.m-iterator → all_of mark_fits now.marks.now);
 }
 
-abbrev pub tell-put_pockets {𝓁} : tell-put_pockets-given {𝓁, _}
-tell-put_pockets = record {
-  loop-p = λ now. (now.out.old ++ each_bytes pocket_bytes now.p-iterator ≡ now.args.out.old ++ each_bytes pocket_bytes now.pockets.now)
-    × (all_of pocket_fits now.p-iterator → all_of pocket_fits now.pockets.now);
+abbrev pub tell-put_pieces {𝓁} : tell-put_pieces-given {𝓁, _}
+tell-put_pieces = record {
+  loop-p = λ now. (now.out.old ++ each_bytes piece_bytes now.p-iterator ≡ now.args.out.old ++ each_bytes piece_bytes now.pieces.now)
+    × (all_of piece_fits now.p-iterator → all_of piece_fits now.pieces.now);
 }
 
 abbrev pub tell-put_zombies {𝓁} : tell-put_zombies-given {𝓁, _}
@@ -52,13 +52,13 @@ tell-marks = record {
   each-measure = λ now. now.left;
 }
 
-abbrev pub tell-pockets {𝓁} : tell-pockets-given {𝓁, _}
-tell-pockets = record {
+abbrev pub tell-pieces {𝓁} : tell-pieces-given {𝓁, _}
+tell-pieces = record {
   each = λ now. (length now.out + now.left ≡ now.n)
-    × (now.args.r ≡ each_bytes pocket_bytes now.out ++ now.r)
-    × all_of pocket_fits now.out
-    × ((all : List Pocket) → all_of pocket_fits all → length all ≡ now.n → now.args.r ≡ each_bytes pocket_bytes all →
-        ListGoing pocket_bytes pocket_fits now.out now.r now.left all);
+    × (now.args.r ≡ each_bytes piece_bytes now.out ++ now.r)
+    × all_of piece_fits now.out
+    × ((all : List Piece) → all_of piece_fits all → length all ≡ now.n → now.args.r ≡ each_bytes piece_bytes all →
+        ListGoing piece_bytes piece_fits now.out now.r now.left all);
   each-measure = λ now. now.left;
 }
 

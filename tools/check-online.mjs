@@ -3,16 +3,18 @@
 // key and mouse along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there, and drops
 // a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
 // find back to it by themselves, and to where they stood.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     90 s, up to three minutes beside others; writes pictures to build/online/
+// Then tools/check-online-window.mjs: the whole inventory window, between two players with full packs.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
+import { sleep, children, watch, wsl, answer, until, standing, last, shown, drag } from './online-page.mjs';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 7).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 8).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -35,59 +37,24 @@ function outfit(top, color, pants, pack, hat, hair, hairColor, skin) {
   };
 }
 const WEARS = { Ann: outfit(1, 6, 4, 3, 2, 1, 2, 1), Bob: outfit(2, 7, 2, 0, 3, 4, 1, 4), Cid: outfit(3, 3, 5, 1, 0, 2, 3, 2) };
+// What is seen of a choice on the server: the colours, hair and skin and the trousers chosen; the top, pack and hat are what is worn, at the start a T-shirt
+// and jeans and no more (jeans are drawn as the trousers chosen, unless those are cargo trousers or none).
+const SEEN = { Ann: outfit(3, 6, 4, 0, 0, 1, 2, 1), Bob: outfit(3, 7, 2, 0, 0, 4, 1, 4), Cid: outfit(3, 3, 5, 0, 0, 2, 3, 2) };
+// (something found on the way may be worn on the head, the chest or the back)
+const dressed = (words) => (words ?? '').split('  ').filter((w) => !/^(pack|hat|vest):/.test(w)).join('  ');
+// The bag as the log has it, without the clothes of the start: what the checks mean by having something. Each thing is place.x.y:item x count.
+const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.0.0:54x1', '4.0.0:55x1'].includes(p)));
+const what = (thing) => thing.split(':')[1];
+// (the word for a thing, as the label of what would be taken has it: survival's item.rs)
+const WORDS = [...readFileSync('world/survival/src/item.rs', 'utf8').match(/pub const WORDS[^=]*= \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+// A medkit or a submachine gun in the hands of one who has only jeans with pockets has no other place to go.
+const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && ['13', '52'].includes(what(p).split('x')[0]));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const here = process.cwd().replace(/\\/g, '/');
-const linux = here.replace(/^([A-Za-z]):/, (_, d) => `/mnt/${d.toLowerCase()}`);
-const children = [];
-
-// a script of this checkout, or a program of it, in the distro; its output as it comes
-function wsl(...args) {
-  const child = spawn('wsl', ['-d', 'rattle', '-u', 'root', '--', 'bash', '-l', '-c', `cd ${linux} && ${args.join(' ')}`], { windowsHide: true });
-  return watch(child);
-}
-// What a program there says. (On a busy machine Windows sometimes does not reach the distro: its message then has a zero after every letter)
-async function answer(command) {
-  let asked;
-  for (let i = 0; i < 3; i++) {
-    asked = wsl(command);
-    await asked.over;
-    if (!asked.text.includes('\0')) break;
-    await sleep(2000);
-  }
-  return asked.text;
-}
-function watch(child) {
-  child.text = '';
-  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (child.text += d));
-  child.over = new Promise((r) => child.on('close', r)); // (at its exit the last of what it said may still be on the way)
-  children.push(child);
-  return child;
-}
 let failed = 0, unlucky = false;
 function check(what, good, seen = '') {
   if (!good) failed++;
   console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
 }
-async function until(what, most, f) {
-  for (const end = Date.now() + most * 1000; Date.now() < end; await sleep(100)) {
-    const r = await f();
-    if (r) return r;
-  }
-  throw new Error(`waited ${most} s for ${what}`);
-}
-
-// how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
-function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)(?: zombies (\d+)((?: \d+:\S+)*))? ground (\d+)/.exec(line ?? '');
-  if (!m) return null;
-  const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  // the zombies that it draws: how many, and where the nearest three are
-  const zombies = { count: Number(m[12] ?? 0), near: new Map([...(m[13] ?? '').matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)])) };
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others, zombies, ground: Number(m[14]) };
-}
-const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
-
 // How often a player was put right without a reason. There is one: when the page stands still for a moment, it then sends more inputs at once than the
 // twelve that the server lets wait, and that one drops the oldest. So it is when the server has stood still, on a busy computer: then twelve and more are
 // unanswered. Only a pause that the page has measured itself just before counts, or so many unanswered.
@@ -308,34 +275,50 @@ try {
     while (hands()[0].startsWith('Take_') && taps++ < 9) await tap(ann, 'KeyE');
     await sleep(300);
     const [x, y] = pages.map((p) => last(p.log));
-    check('the first takes it all, and it is gone for the second', x.bag !== 'empty' && y.bag === 'empty' && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
+    check('the first takes it all, and it is gone for the second', held(x.bag).length > 0 && held(y.bag).length === 0 && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
     console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
-    // the bag's window: a stack goes into another pocket, by keys
-    const was = x.bag.split(',')[0];
+    // (a thing that cannot be moved tells little about the window: then once more, in another world)
+    unlucky = stuck(x.bag) && !failed && process.env.FANG_AGAIN !== '1';
+    if (unlucky) throw new Error('all that was found has no other place to go');
+    // the bag's window, single player's own (check-online-window.mjs has the rest of it): with it open M is not for the map, and a thing
+    // that was found is dragged to another place
     const map = () => /map open (\w+)/.exec(ann.log.findLast((l) => l.includes('map open ')) ?? '')?.[1];
     await tap(ann, 'KeyM');
-    const shown = map();
+    const wasMap = map();
     await tap(ann, 'KeyI');
-    const maps = [shown, map()];
+    const maps = [wasMap, map()];
     await tap(ann, 'KeyM');
     maps.push(map());
-    await tap(ann, 'ArrowLeft');
+    // (a thing that was found: one in the hands or a pocket, else one that was put on)
+    const found = (p) => shown(p).bag.find((t) => t.at === 'hands' || t.at.startsWith('in-')) ?? shown(p).bag.find((t) => !['top', 'legs'].includes(t.at));
+    const thing = found(ann);
+    // (into the hands, or out of them into the first of the jeans' cells that takes it)
+    for (const to of thing.at === 'hands' ? [0, 1, 2, 3, 4].map((x) => `in-legs@${x},0`) : ['hands']) {
+      await drag(ann, thing.at, to);
+      if (!shown(ann).bag.some((t) => t.at === thing.at && t.word === thing.word)) break;
+    }
     const open = await ann.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/bag.png`, Buffer.from(open.data, 'base64'));
-    await tap(ann, 'KeyM');
     await tap(ann, 'KeyI');
     const now = last(ann.log).bag;
     check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
-    check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+    // (one drags a thing to the ground, the window shut before and after)
+    const letGo = async (p) => {
+      await tap(p, 'KeyI');
+      await drag(p, found(p).at, 'ground');
+      await tap(p, 'KeyI');
+    };
+    const sorted = (bag) => held(bag).sort().join();
+    const things = (bag) => held(bag).map(what).sort().join();
+    check('in the window of the bag a thing goes into another cell', (stuck(x.bag) || sorted(now) !== sorted(x.bag)) && things(now) === things(x.bag), [x.bag, now]);
 
-    // ---- what one drops (X, on the marked pocket), the other sees lie there and picks up
-    const dropped = now.split(',').find((p) => p.startsWith('9:'))?.slice(2);
-    await tap(ann, 'KeyI');
-    await tap(ann, 'KeyX');
-    await tap(ann, 'KeyI');
+    // ---- what one drops, the other sees lie there and picks up
+    await letGo(ann);
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     const lies = pages.map((p) => last(p.log));
-    check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
+    const gone = held(now).filter((p) => !held(lies[0].bag).includes(p));
+    const dropped = gone.length === 1 ? what(gone[0]) : null;
+    check('one drops a thing, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && held(lies[1].bag).length === 0, lies.map((s) => [s.ground, s.bag]));
     // (pictures of it: the first steps back from it and looks past it on either side, or its own back would hide it)
     await ann.evaluate("fang.input.keyDown('KeyS')");
     await sleep(700);
@@ -350,10 +333,12 @@ try {
     await ann.evaluate('fang.input.move(-260, -160)');
     // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
     let turns = 0;
+    const wanted = dropped && `Take_${WORDS[+dropped.split('x')[0]]}`;
     const from = lies[1];
     const beside = () => Math.atan2(from.at[0] - lies[0].at[0], from.at[1] - lies[0].at[1]);
     const seek = async () => {
-      for (let n = 0; n < 24 && !last(bob.log).hand.startsWith('Take_'); n++, turns++) {
+      // (what lies there, not some other thing of the house that can be taken on the way)
+      for (let n = 0; n < 24 && last(bob.log).hand !== wanted; n++, turns++) {
         if (n === 12) {
           // nearer: to where the first stands
           await face(bob, lies[0].at);
@@ -373,14 +358,12 @@ try {
     await tap(bob, 'KeyE');
     await until('it to be picked up', 5, () => pages.every((p) => last(p.log).ground === 0)).catch(() => {});
     const [x2, y2] = pages.map((p) => last(p.log));
-    const picked = x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`;
+    const picked = x2.ground === 0 && y2.ground === 0 && held(y2.bag).map(what).join() === dropped;
     check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
     // the second drops it again, for when the server is started again
-    await tap(bob, 'KeyI');
-    await tap(bob, 'KeyX');
-    await tap(bob, 'KeyI');
+    await letGo(bob);
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
-    check('and drops it again', picked && last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
+    check('and drops it again', picked && last(bob.log).ground === 1 && held(last(bob.log).bag).length === 0, last(bob.log).bag);
   }
   [a1, b1] = pages.map((p) => last(p.log));
 
@@ -410,7 +393,8 @@ try {
   // ---- what they wear is what each has chosen
   const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
   const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
-  check('each is seen in the clothes it has chosen', seenWearing.every(([who, log]) => sees(log, who) === WEARS[who].words), seenWearing.map(([who, log]) => [WEARS[who].words, sees(log, who)]));
+  check('each is seen dressed: in the colours, trousers, hair and skin it has chosen, and in a T-shirt', seenWearing.every(([who, log]) => dressed(sees(log, who)) === dressed(SEEN[who].words)), seenWearing.map(([who, log]) => [SEEN[who].words, sees(log, who)]));
+  check('and one who has found nothing, with no pack and nothing on the head', sees(ann.log, 'Cid') === SEEN.Cid.words, [sees(ann.log, 'Cid'), SEEN.Cid.words]);
 
   // ---- the exe and a page again, without name and word: these and the key are kept
   const again = play({ FANG_VK_SECONDS: '12' });
@@ -469,5 +453,7 @@ try {
   for (const c of children) if (c.exitCode === null) c.kill();
 }
 if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
+// the whole inventory window, on a server with a save of its own (the browsers above are closed: it takes the same two)
+if (spawnSync(process.execPath, ['tools/check-online-window.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
 console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : 0);

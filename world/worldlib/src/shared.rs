@@ -164,7 +164,7 @@ impl Game {
                 led.wishes.push(Wish::Door { name: name, open: !open });
             } else if let Some(t) = led.target {
                 if t.key.what == ON_GROUND {
-                    led.wishes.push(Wish::Pick { id: t.key.n as u32 });
+                    led.wishes.push(Wish::Pick { id: t.key.n as u32, to: None });
                 } else if let Some((lot_x, lot_y, id, want)) = led.shelves.wish(&t) {
                     led.wishes.push(Wish::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want });
                 }
