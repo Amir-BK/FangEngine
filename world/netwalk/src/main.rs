@@ -120,6 +120,7 @@ struct Client {
     cheat_seq: u32,
     way_told: f64, // how far the figure has gone as the server tells it,
     told: Option<[f64; 3]>,
+    stood: [f64; 3], // where a hurrying one was when it last looked whether something stops it
     hasty: Option<Clock>,
     waits: Vec<f64>, // inputs not answered yet, each frame
     near: Vec<Obstacle>,
@@ -153,6 +154,7 @@ impl Client {
             cheat_seq: 0,
             way_told: 0.0,
             told: None,
+            stood: [0.0; 3],
             hasty: None,
             waits: Vec::new(),
             near: Vec::new(),
@@ -230,7 +232,9 @@ impl Client {
                 let p = self.place();
                 if self.left == 0 {
                     self.left = 30;
-                    let q = self.trail.iter().rev().nth(20).map(|t| t.1).unwrap_or(p);
+                    // (as the server tells it: such a client draws nothing, so its trail stands still)
+                    let q = self.stood;
+                    self.stood = p;
                     if (p[0] - q[0]).hypot(p[1] - q[1]) < 40.0 {
                         self.press.yaw = self.press.yaw.wrapping_add(12000 + dice.below(30000) as u16);
                     }

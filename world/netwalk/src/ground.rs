@@ -52,7 +52,8 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
 
     drop_it(s, one, slot);
     let near: Vec<usize> = inside.to_vec();
-    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1));
+    // (the one who drops it is told of their bag after everybody has been told of the thing, and each message takes its own time)
+    let seen = s.until(3.0, |s| near.iter().all(|&k| s.clients[k].led.shelves.lying.len() == 1) && s.clients[one].led.bag.slot(slot).is_none());
     let there = lying_of(&s.clients[one]);
     let (id, far) = match s.clients[one].led.shelves.lying.first() {
         Some(l) => { let p = s.clients[one].place(); (l.id, (l.x - p[0]).hypot(l.y - p[1])) }
@@ -60,6 +61,9 @@ pub fn share(s: &mut Stage3, check: &mut Check, inside: &[usize]) {
     };
     let whole = s.clients[one].led.shelves.lying.first().map_or(false, |l| l.stack.item == stack.item && l.stack.count == stack.count) && s.clients[one].led.bag.slot(slot).is_none();
     check.line(seen && whole && far < 30.0 && near.iter().all(|&k| lying_of(&s.clients[k]) == there), &format!("what one drops ({} of item {}) lies by its feet for all {} there", stack.count, stack.item, near.len()));
+    if !(seen && whole && far < 30.0) {
+        println!("     {:.2} m off; {}", far * 0.03, near.iter().map(|&k| format!("P{} has {}; lying {}", k, bag_of(&s.clients[k]), lying_of(&s.clients[k]))).collect::<Vec<_>>().join(" | "));
+    }
 
     let outside = PLAYERS - 1;
     let had = have(s, &[outside]);
