@@ -385,7 +385,7 @@ impl Online {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
-        // (what E would do in a house, one word; and the bag, pocket:item x count for each stack)
+        // (what E would do with a thing or a front, one word; the bag, pocket:item x count for each stack; and how many things lie on the ground)
         let hand = if led.door.is_some() { "none".to_string() } else { would(led).map_or("none".to_string(), |w| w.replace(' ', "_")) };
         let bag: Vec<String> = led.bag.slots.iter().enumerate().filter_map(|(i, s)| s.map(|s| format!("{}:{}x{}", i, s.item, s.count))).collect();
         let bag = if bag.is_empty() { "empty".to_string() } else { bag.join(",") };
@@ -396,7 +396,7 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, self.line.trouble);
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, led.shelves.lying.len(), self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.

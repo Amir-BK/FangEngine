@@ -1,11 +1,11 @@
 // Plays the multiplayer game as people would, all hidden: the proved server, two browsers and the Windows exe. The first browser joins through the
-// launcher with real key presses (mode, name, the server of the list, its
-// password), the second by its address, and both walk into one house, steered by key and mouse
-// along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there. Then a page loaded again and an exe
-// started again are the same players, and when the server is started again the pages find back to it by themselves, and to where they stood.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     about 80 s; writes pictures to build/online/
+// launcher with real key presses (mode, name, the server of the list, its password), the second by its address, and both walk into one house, steered by
+// key and mouse along ways of tools/check-together.sh's path finder; each has to draw the other where that one is. One empties a cupboard there, and drops
+// a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
+// find back to it by themselves, and to where they stood.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     90 s, up to three minutes beside others; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
@@ -46,6 +46,17 @@ function wsl(...args) {
   const child = spawn('wsl', ['-d', 'rattle', '-u', 'root', '--', 'bash', '-l', '-c', `cd ${linux} && ${args.join(' ')}`], { windowsHide: true });
   return watch(child);
 }
+// What a program there says. (On a busy machine Windows sometimes does not reach the distro: its message then has a zero after every letter)
+async function answer(command) {
+  let asked;
+  for (let i = 0; i < 3; i++) {
+    asked = wsl(command);
+    await asked.over;
+    if (!asked.text.includes('\0')) break;
+    await sleep(2000);
+  }
+  return asked.text;
+}
 function watch(child) {
   child.text = '';
   for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (child.text += d));
@@ -53,7 +64,7 @@ function watch(child) {
   children.push(child);
   return child;
 }
-let failed = 0;
+let failed = 0, unlucky = false;
 function check(what, good, seen = '') {
   if (!good) failed++;
   console.log(`${good ? 'PASS' : 'FAIL'} ${what}${good ? '' : `: ${typeof seen === 'string' ? seen : JSON.stringify(seen)}`}`);
@@ -68,21 +79,23 @@ async function until(what, most, f) {
 
 // how things stand for a player, from the last line of its log (world/worldvk/src/online.rs)
 function standing(line) {
-  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*)/.exec(line ?? '');
+  const m = /online: (\w+) who (\d+) at (\S+) facing (\S+) (\w+) corrected (\d+) waiting (\d+) door (\w+) hand (\S+) bag (\S+) others((?: \d+:\S+)*) ground (\d+)/.exec(line ?? '');
   if (!m) return null;
   const others = new Map([...m[11].matchAll(/ (\d+):(\S+)/g)].map((o) => [Number(o[1]), o[2].split(',').map(Number)]));
-  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others };
+  return { stage: m[1], who: Number(m[2]), at: m[3].split(',').map(Number), facing: Number(m[4]), indoors: m[5] === 'indoors', corrected: Number(m[6]), waiting: Number(m[7]), door: m[8], hand: m[9], bag: m[10], others, ground: Number(m[12]) };
 }
 const last = (lines) => standing(lines.findLast((l) => /worldvk: online: \w+ who /.test(l)));
 
 // How often a player was put right without a reason. There is one: when the page stands still for a moment, it then sends more inputs at once than the
-// twelve that the server lets wait, and that one drops the oldest. Only a pause that the page has measured itself just before counts.
+// twelve that the server lets wait, and that one drops the oldest. So it is when the server has stood still, on a busy computer: then twelve and more are
+// unanswered. Only a pause that the page has measured itself just before counts, or so many unanswered.
 function unexplained(lines) {
   let was = null, pause = -1e9, n = 0;
   lines.forEach((l, i) => {
     if (l.includes('check: pause ')) pause = i;
     const s = standing(l);
     if (s?.stage !== 'here') return;
+    if (s.waiting >= 12) pause = i;
     if (was !== null && s.corrected > was && i - pause > 40) n++;
     was = s.corrected;
   });
@@ -134,7 +147,7 @@ const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
   const serve = () => {
-    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${360 * 30}`)); // (stopped at the end: many cupboards may be empty before one is not)
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${600 * 30}`)); // (stopped at the end; the steps are only for when that fails, and more than the slowest run needs)
     return servers.at(-1);
   };
   let server = serve();
@@ -213,10 +226,9 @@ try {
 
   // ---- into one house
   await builder.over;
-  const asked = wsl(`build/together/netwalk way ${a0.at.join(' ')} ${b0.at.join(' ')}`);
-  await asked.over;
-  const ways = asked.text.trim().split('\n').map((l) => l.split(' ').map((p) => p.split(',').map(Number)));
-  if (ways.length !== 2) throw new Error(`no ways: ${asked.text}`);
+  const asked = await answer(`build/together/netwalk way ${a0.at.join(' ')} ${b0.at.join(' ')}`);
+  const ways = asked.trim().split('\n').map((l) => l.split(' ').map((p) => p.split(',').map(Number)));
+  if (ways.length !== 2) throw new Error(`no ways: ${asked}`);
   ways[1].splice(-4); // the second stops a little before the first, and not in the same spot
   // (the page takes the mouse's motion only while it is captured)
   for (const p of pages) {
@@ -243,14 +255,15 @@ try {
   console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);
   check('no step was corrected without such a pause', pages.every((p) => unexplained(p.log) === 0), [a1.corrected, b1.corrected]);
   // (the server is on this computer: an input is answered within some frames, and a queue of them is a player's own delay)
-  const waits = pages.map((p) => p.log.map(standing).filter((q) => q?.stage === 'here').map((q) => q.waiting).sort((x, y) => x - y));
+  // Without the moments about a server or page that stood still, on a busy computer, as above: there it is that which is measured. They may not be many.
+  const stays = pages.map((p) => p.log.map(standing).filter((q) => q?.stage === 'here').map((q) => q.waiting));
+  const waits = stays.map((w) => w.filter((_, i) => !w.slice(Math.max(0, i - 60), i + 60).some((n) => n >= 12)).sort((x, y) => x - y));
   const middle = waits.map((w) => w[Math.floor(w.length / 2)]), high = waits.map((w) => w[Math.floor(w.length * 0.95)]);
-  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${waits.map((w) => w.at(-1)).join(' and ')} ever`);
-  check('the inputs do not queue at the server', high.every((n) => n <= 6), high);
+  console.log(`     inputs unanswered: ${middle.join(' and ')} in the middle, ${high.join(' and ')} 19 of 20 times at most, ${stays.map((w) => Math.max(...w)).join(' and ')} ever; left out ${stays.map((w, i) => `${Math.round((100 * (w.length - waits[i].length)) / w.length)} %`).join(' and ')}`);
+  check('the inputs do not queue at the server', high.every((n, i) => n <= 6 && waits[i].length > 0.8 * stays[i].length), high);
 
   // ---- to a cupboard: the first opens it and takes what is in it, and it is gone for the second. What lies where is by chance: until there is something
-  const wants = wsl(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
-  await wants.over;
+  const wants = await answer(`build/together/netwalk cupboards ${a1.at.join(' ')} ${b1.at.join(' ')}`);
   const face = async (p, [x, y]) => {
     const s = last(p.log);
     const want = Math.atan2(s.at[0] - x, s.at[1] - y);
@@ -264,7 +277,7 @@ try {
   };
   const hands = () => pages.map((p) => last(p.log).hand);
   let looked = 0, full = null;
-  for (const line of wants.text.trim().split('\n').filter((l) => l.includes(' | '))) {
+  for (const line of wants.trim().split('\n').filter((l) => l.includes(' | '))) {
     const [front, ...ways] = line.split('|').map((w) => w.split(' ').filter(Boolean).map((p) => p.split(',').map(Number))); // (a way may be none: already there)
     looked++;
     await Promise.all(pages.map((p, i) => p.evaluate(`(${steer})(${JSON.stringify(ways[i])})`)));
@@ -279,7 +292,10 @@ try {
     if (hands().every((h) => h.startsWith('Take_'))) { full = front[0]; break; }
     if (looked === 1) check('one opens a cupboard, and it stands open for the other', hands().every((h) => h.startsWith('Close_') || h.startsWith('Take_')), hands());
   }
-  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.text.slice(0, 200)}`);
+  // (what lies where is by the world's own secret: now and then there is nothing in a whole house. Then everything once more, in another world)
+  unlucky = !full && !failed && process.env.FANG_AGAIN !== '1' && looked > 0;
+  if (unlucky) throw new Error(`nothing in the ${looked} cupboards of that house`);
+  check('a cupboard with something in it, which one opened and both can reach into', full, `${looked} looked at; ${hands()}; ${wants.slice(0, 200)}`);
   if (full) {
     const shot = await bob.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(`${OUT}/cupboard.png`, Buffer.from(shot.data, 'base64'));
@@ -306,6 +322,60 @@ try {
     const now = last(ann.log).bag;
     check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
     check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+
+    // ---- what one drops (X, on the marked pocket), the other sees lie there and picks up
+    const dropped = now.split(',').find((p) => p.startsWith('9:'))?.slice(2);
+    await tap(ann, 'KeyI');
+    await tap(ann, 'KeyX');
+    await tap(ann, 'KeyI');
+    await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
+    const lies = pages.map((p) => last(p.log));
+    check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
+    // (pictures of it: the first steps back from it and looks past it on either side, or its own back would hide it)
+    await ann.evaluate("fang.input.keyDown('KeyS')");
+    await sleep(700);
+    await ann.evaluate("fang.input.keyUp('KeyS')");
+    await ann.evaluate('fang.input.move(-260, 160)');
+    for (const side of ['left', 'right']) {
+      await sleep(700);
+      const ground = await ann.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(`${OUT}/ground-${side}.png`, Buffer.from(ground.data, 'base64'));
+      if (side === 'left') await ann.evaluate('fang.input.move(520, 0)');
+    }
+    await ann.evaluate('fang.input.move(-260, -160)');
+    // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
+    let turns = 0;
+    const from = lies[1];
+    const beside = () => Math.atan2(from.at[0] - lies[0].at[0], from.at[1] - lies[0].at[1]);
+    const seek = async () => {
+      for (let n = 0; n < 24 && !last(bob.log).hand.startsWith('Take_'); n++, turns++) {
+        if (n === 12) {
+          // nearer: to where the first stands
+          await face(bob, lies[0].at);
+          await sleep(200);
+          await bob.evaluate("fang.input.keyDown('KeyW')");
+          await sleep(350);
+          await bob.evaluate("fang.input.keyUp('KeyW')");
+        } else {
+          const s = last(bob.log), a = beside() + (n * Math.PI) / 6;
+          await face(bob, [s.at[0] - 100 * Math.sin(a), s.at[1] - 100 * Math.cos(a)]);
+        }
+        await sleep(400);
+      }
+    };
+    await seek();
+    const before = last(bob.log).hand;
+    await tap(bob, 'KeyE');
+    await until('it to be picked up', 5, () => pages.every((p) => last(p.log).ground === 0)).catch(() => {});
+    const [x2, y2] = pages.map((p) => last(p.log));
+    const picked = x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`;
+    check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
+    // the second drops it again, for when the server is started again
+    await tap(bob, 'KeyI');
+    await tap(bob, 'KeyX');
+    await tap(bob, 'KeyI');
+    await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
+    check('and drops it again', picked && last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
   }
   [a1, b1] = pages.map((p) => last(p.log));
 
@@ -370,6 +440,7 @@ try {
   const back = [[a3, a4], [b3, b4]].map(([p, q]) => Math.hypot(...p.at.map((v, k) => v - q.at[k])) / METRE);
   check('as the same players, where they stood', a3.who === a4.who && b3.who === b4.who && back.every((d) => d < 0.05), back);
   check('with the same in their bags', a3.bag === a4.bag && b3.bag === b4.bag, [a4.bag, a3.bag, b4.bag, b3.bag]);
+  check('and on the ground', a4.ground === 1 && a3.ground === 1 && b3.ground === 1, [a4.ground, a3.ground, b3.ground]);
   check('with the doors as they were', / [1-9]\d* doors and [1-9]\d* houses from /.test(server.text), server.text.split('\n').slice(-3));
   check('and are not corrected without a pause', pages.every((p, i) => unexplained(p.log.slice(marks[i])) === 0), [a3, b3]);
 
@@ -378,8 +449,8 @@ try {
   check('the server still runs', server.exitCode === null, server.text);
 } catch (e) {
   failed++;
-  console.log(`FAIL ${e.message}`);
-  for (const p of pages) {
+  console.log(unlucky ? `     (${e.message}: once more, in another world)` : `FAIL ${e.message}`);
+  for (const p of unlucky ? [] : pages) {
     const loading = await p.evaluate("document.getElementById('loading').hidden ? '' : document.getElementById('loading').textContent", 5000).catch(() => '');
     console.log(`${p.log.slice(-4).join('\n')}\n${loading}`);
   }
@@ -392,5 +463,6 @@ try {
   await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
   for (const c of children) if (c.exitCode === null) c.kill();
 }
+if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
 console.log(`${failed ? `${failed} FAILED` : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : 0);

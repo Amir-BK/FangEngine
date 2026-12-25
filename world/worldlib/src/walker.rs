@@ -14,12 +14,16 @@ use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
 use crate::ladders;
 use crate::obstacle::Obstacle;
+use crate::shelves;
 use crate::survive_loot;
 use crate::world::World;
 
 pub const STEPS: u32 = 30; // a second
 pub const STEP: f32 = 1.0 / 30.0; // seconds
 pub const NEAR: i32 = 2; // chunks: a step can end in the next one, and a house reaches one farther
+
+const ASIDE: f64 = 26.0; // from the feet to what they let go of
+const THING_RADIUS: f64 = 5.0;
 
 // The world that server and clients share, until the server names another.
 pub const SEED: usize = 0; // of game::SEEDS
@@ -298,6 +302,51 @@ pub fn work_door(world: &mut World, feet: &Feet, name: &DoorName, open: bool, ot
     }
     world.set_door(at, open);
     Some(world.door_left(at))
+}
+
+// Where a stack comes to lie that a figure lets go of, x, y and z as Seen has them: beside its feet, each (`turn` counts them) a little way round from the one
+// before, if a figure could stand there and nothing is between; else at its feet. From a ladder it falls to the foot, as in the game for one. None: it swims.
+pub fn lay(world: &World, feet: &Feet, turn: u32, near: &mut Vec<Obstacle>) -> Option<[u32; 3]> {
+    if feet.state & SWIMS != 0 {
+        return None;
+    }
+    let [x, y, z] = feet.place();
+    if feet.state & CLIMBS != 0 {
+        if let Some(h) = world.ladder_by(x, y, z) {
+            let (fx, fy) = h.at(0.0, 6.0);
+            return Some([grid(fx), grid(fy), grid(h.foot)]);
+        }
+    }
+    let a = TWO_PI * ((turn % 13) as f32) * (5.0 / 13.0);
+    let (px, py) = (x + ASIDE * (cos(a) as f64), y + ASIDE * (sin(a) as f64));
+    let pz = world.stand(px, py, z);
+    let (mut qx, mut qy) = (px, py);
+    let free = (pz - z).abs() < 12.0
+        && world.water_over(px, py) <= 0.0
+        && !world.collide_solid(&mut qx, &mut qy, THING_RADIUS, pz, near)
+        && world.sight_blocked([x, y, z + 20.0], [px, py, pz + 20.0], near).is_none();
+    let p = if free { [px, py, pz] } else { [x, y, world.stand(x, y, z)] };
+    Some([grid(p[0]), grid(p[1]), grid(p[2])])
+}
+
+// May a figure pick up what lies there? Within an arm, as the game for one has it, and a little more, since the figure has gone on since.
+pub fn reaches_lying(world: &World, feet: &Feet, at: [u32; 3], near: &mut Vec<Obstacle>) -> bool {
+    if feet.state & SWIMS != 0 {
+        return false;
+    }
+    let [x, y, z] = feet.place();
+    shelves::reaches_ground(world, (x, y, z), lies_at(at), near)
+}
+
+// The place in game units.
+pub fn lies_at(at: [u32; 3]) -> (f64, f64, f64) {
+    (off_grid(at[0]), off_grid(at[1]), off_grid(at[2]))
+}
+
+// The chunk of it.
+pub fn lies_in(at: [u32; 3]) -> [i32; 2] {
+    let (x, y, _) = lies_at(at);
+    [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]
 }
 
 // Can a figure be put at a place (its x and y): dry ground, not steep, nothing within a step of it, not in a building? As it would stand there, looking `yaw`.
