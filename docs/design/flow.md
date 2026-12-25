@@ -35,6 +35,8 @@ river and 70 into each bank, with a ragged lip and two steps in the face. Under 
 - Nobody gets up the face: a wall stands in it that ends 60 under the upper water, so whoever comes down the river goes over. Its middle lies behind the edge, so it pushes
   who has stepped off it on, not back.
 - The water's squares are cut along the lip (`split`), and the sheet hangs between the two edges. Each column belongs to the chunk its middle lies in, so neighbours fit.
+- **No creases across the banks** (report R5). The bank is held above all water near it. A higher piece of river used to be heard in full up to 150 units away and then not at all,
+  so where a river came down its bank dropped at once, every piece anew. Now its say dwindles with how much farther than the nearest piece it is (`shape`, with the switch).
 - Near a river the ground's normals are taken from the real ground beyond the chunk's edge too (`Fresh::beyond`): without it the banks showed the chunks' borders.
 
 ## What one sees
@@ -56,7 +58,7 @@ are pale and opaque, but nothing moves.
 
 ## Checks
 
-- `rivercheck shores SEED`: no water above the land beside it, the current goes downstream, is none beside the river and equal in neighbouring chunks.
+- `rivercheck shores SEED`: no water above the land beside it, the banks of falling rivers have no creases, the current goes downstream, is none beside the river and equal in neighbouring chunks.
 - `rivercheck islecheck` (`tools/check-islerivers.sh`): the network's own rules with the falls too, the same with Rattle.
 - `survivalcheck flow`: over a sixth of the falls and not up them, the ledge shallow, a pool below, two levels, and none with the switch off.
 - `survivalcheck swim`: out of the pools below a fifth of the falls, at the banks and down the river.

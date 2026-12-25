@@ -1022,7 +1022,7 @@ const RAISED: f64 = 150.0; // so far from the water's edge the land is never low
 
 // What the rivers `near` make of the ground at a node: the land `h` with their beds, banks and valleys, the level of the water over or beside the
 // node (-1e9: none near) and how far the node is from the water's edge, 0 or less in a bed (1e9: no river near). `lake`: the node is under a lake's water, where a river raises no bank.
-pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, f64) {
+pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool, flow: bool) -> (f64, f64, f64) {
     let mut cap = 1.0e9f64;
     let mut floor = -1.0e9f64;
     let mut bed = 1.0e9f64;
@@ -1055,7 +1055,7 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, 
                 side = l + (g.la + (g.lb - g.la) * t - l) * smooth(((e - SHELF) / 300.0).max(0.0).min(1.0));
             }
             cap = cap.min(side + BANK_TOP + (e - SHELF).max(0.0) * VALLEY_SIDE);
-            if e <= RAISED {
+            if e <= RAISED && !flow {
                 floor = floor.max(l + BANK_TOP - 3.0);
             }
         }
@@ -1068,6 +1068,18 @@ pub fn shape(near: &Vec<Seg>, x: f64, y: f64, h: f64, lake: bool) -> (f64, f64, 
     }
     if edge <= 0.0 {
         return (h.min(bed), level, edge);
+    }
+    if flow && edge <= RAISED {
+        // The bank is no lower than any water beside it. A piece's say in that dwindles with how much farther than the nearest one it is: were it
+        // heard in full up to a distance and then not at all, the bank of a river that comes down would drop there in a crease.
+        for k in 0..near.len() {
+            let g = &near[k];
+            let (d2, t) = to_segment(x, y, g.a, g.b);
+            let e = d2.sqrt() - (g.ha + (g.hb - g.ha) * t).max(NARROWEST);
+            if e <= RAISED + 150.0 {
+                floor = floor.max(g.level(t) + BANK_TOP - 3.0 - (e - edge));
+            }
+        }
     }
     let mut g = h.min(cap);
     if !lake {

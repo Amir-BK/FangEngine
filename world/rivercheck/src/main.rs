@@ -1646,6 +1646,53 @@ fn over(name: &str) {
 
 // The water on the ground of the game: contexts of the chunks round every `skip`th lake and river piece, and what their nodes say.
 // With "+organic" after the seed: with organic towns.
+// Creases across the banks: along the pieces of river that come down, 40 and 110 from the water's edge, how much the lowest height the bank may
+// have (islerivers::shape) changes in 10 units. Falls, with a piece on either side, are left out: a step is what they are. The creases, the most, where, and the places looked at.
+fn creases(net: &IsleRivers) -> (i32, f64, [f64; 2], i32) {
+    let (mut count, mut most, mut at, mut places) = (0, 0.0f64, [0.0f64; 2], 0);
+    let mut near: Vec<u32> = Vec::new();
+    for k in 0..net.segs.len() {
+        let g = net.segs[k];
+        if g.lake || g.la - g.lb < 5.0 {
+            continue;
+        }
+        net.near((g.a[0] / 1000.0).floor() as i32, (g.a[1] / 1000.0).floor() as i32, 1500.0, &mut near);
+        let segs: Vec<Seg> = near.iter().map(|n| net.segs[*n as usize]).collect();
+        let l = len2(g.a, g.b).max(1.0);
+        let (dx, dy) = ((g.b[0] - g.a[0]) / l, (g.b[1] - g.a[1]) / l);
+        for side in [-110.0, -40.0, 40.0, 110.0] {
+            let mut last: Option<f64> = None;
+            let n = (l / 10.0) as i32;
+            for i in 0..n {
+                let s = (i as f64) * 10.0;
+                let half = (g.ha + (g.hb - g.ha) * s / l).max(islerivers::NARROWEST);
+                let off = if side < 0.0 { side - half } else { side + half };
+                let p = [g.a[0] + dx * s - dy * off, g.a[1] + dy * s + dx * off];
+                let by_fall = segs.iter().any(|o| {
+                    let (b, _) = o.brink();
+                    o.lip > 0.0 && len2(b, p) < o.brink_half() + 400.0
+                });
+                let (low, _, edge) = islerivers::shape(&segs, p[0], p[1], -1.0e9, false, net.flow);
+                if by_fall || edge <= 5.0 || edge > 140.0 || low < -1.0e8 {
+                    last = None;
+                    continue;
+                }
+                if let Some(z) = last {
+                    places += 1;
+                    let d = (low - z).abs();
+                    count += (d > 14.0) as i32;
+                    if d > most {
+                        most = d;
+                        at = p;
+                    }
+                }
+                last = Some(low);
+            }
+        }
+    }
+    (count, most, at, places)
+}
+
 fn shores(name: &str, skip: usize) -> bool {
     let mut seed = island_seed(name.trim_end_matches("+organic"));
     seed.grown = name.ends_with("+organic"); // as the game has them
@@ -1764,7 +1811,14 @@ fn shores(name: &str, skip: usize) -> bool {
     }
     println!("== {}: {} chunks, {} nodes with water at or beside them", name, want.len(), nodes);
     println!("     {} meant to be wet are dry; {} dry ones lie under the level beside them, by {:.0} at most (at {:.0} {:.0}); {} cells of water steeper than 60 in 100, the most {:.0} (at {:.0} {:.0})", dry, held, worst.0, worst.1, worst.2, steep, hang.0, hang.1, hang.2);
-    let ok = differ == 0 && road == 0 && pad == 0 && parted == 0 && uphill * 1000 < moving && still == 0;
+    let (folds, fold, at, places) = match cache.network(&seed) {
+        Some(net) => creases(net),
+        None => (0, 0.0, [0.0; 2], 0),
+    };
+    // (without Seed::flow the banks are as they were, creases and all)
+    let even = !seed.flow || folds * 1000 < places;
+    println!("{} the banks of falling rivers have no creases: {} of {} places more than 14 in 10, {:.0} at most (at {:.0} {:.0})", if even { "PASS" } else { "FAIL" }, folds, places, fold, at[0], at[1]);
+    let ok = even && differ == 0 && road == 0 && pad == 0 && parted == 0 && uphill * 1000 < moving && still == 0;
     println!("{} the water runs down its river: {} nodes in midstream, {} against it (where two meet), {} beside it that run, {} that differ between chunks", if parted == 0 && uphill * 1000 < moving && still == 0 { "PASS" } else { "FAIL" }, moving, uphill, still, parted);
     println!("{} chunks agree at their borders: {} nodes differ, by {:.1} at most (at {:.0} {:.0})", if differ == 0 { "PASS" } else { "FAIL" }, differ, apart.0, apart.1, apart.2);
     println!("{} no road or lot under water: {} nodes of roads, {} of lots", if road == 0 && pad == 0 { "PASS" } else { "FAIL" }, road, pad);
