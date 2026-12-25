@@ -40,6 +40,10 @@ round() {  # one pass over all that is queued, on the newest master
   todo=$(cut -d'|' -f1 "$D/taken" | tr ' ' '\n' | sort -u | tr '\n' ' ')
   if [ -e "$WT/.git" ]; then git -C "$WT" checkout -q --detach "$commit"; else git worktree add -q --detach "$WT" "$commit"; fi || { say "ERROR no checkout in $WT"; return; }
   if ! bash "$WT/tools/check-all.sh" --only build-vk-rustc; then say "FAIL build-vk-rustc"; return; fi
+  # (what plays on the server only takes the one that lies in build/, and that may be of an earlier merge)
+  if grep -qE '\bcheck-(together|horde|saves)\b' <<< "$todo"; then
+    bash "$WT/tools/wsl.sh" tools/build-server.sh > "$D/build.log" 2>&1 || { say "FAIL the build of the server, see build/after-merge/build.log"; return; }
+  fi
   for s in $todo; do
     if bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s"
     elif bash "$WT/tools/check-all.sh" --only "$s"; then say "PASS $s (the second time: flaky)"
