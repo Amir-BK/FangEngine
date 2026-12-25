@@ -1,15 +1,15 @@
-// bag - what a player of single player wears and carries (docs/design/inventory.md): the list of rules_rs::pack and the keys 1 to 9, and
+// bag - what a player of single player wears and carries (docs/design/inventory.md): the list of gamerules_rs::pack and the keys 1 to 9, and
 // the moves that take several of the rules' steps. Such a move is made on a copy of the list, which takes the list's place only when every
 // step has gone through: a "no" changes nothing and nothing is lost. A thing is named by its Cell, never by its place in the list.
 // A shared world still has the old pockets (pockets.rs).
 
 use crate::item::{self, ItemId, Kind};
 use crate::needs::{Consumed, Needs};
-use rules_rs::pack;
-use rules_rs::things;
+use gamerules_rs::pack;
+use gamerules_rs::things;
 
-pub use rules_rs::pack::{join, part, shape, shift, take, Entry};
-pub use rules_rs::things::{grid, slot, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
+pub use gamerules_rs::pack::{join, part, shape, shift, take, Entry};
+pub use gamerules_rs::things::{grid, slot, BACK, HANDS, HEAD, INSIDE, LEGS, PLACES, SHOULDER, SIDE, TOP, VEST};
 
 // Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
 pub const LYING: u8 = INSIDE + PLACES;

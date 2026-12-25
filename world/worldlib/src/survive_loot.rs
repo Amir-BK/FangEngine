@@ -44,7 +44,7 @@ pub struct Ground {
     pub y: f64,
     pub z: f64,
     pub stack: Stack,
-    pub cargo: Vec<Entry>, // what is in it, if it is a garment (place INSIDE, as rules_rs::pack::part gives it)
+    pub cargo: Vec<Entry>, // what is in it, if it is a garment (place INSIDE, as gamerules_rs::pack::part gives it)
 }
 
 pub struct Search {
@@ -1100,7 +1100,7 @@ impl Survival {
         self.event(EventKind::Dropped, x, y, z, stack.item as f64);
     }
 
-    // The same for what `rules_rs::pack::part` gave: the thing first, what is in it behind.
+    // The same for what `gamerules_rs::pack::part` gave: the thing first, what is in it behind.
     pub fn drop_parted(&mut self, parted: &[Entry], x: f64, y: f64, z: f64) {
         if parted.len() == 0 {
             return;

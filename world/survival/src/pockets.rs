@@ -1,6 +1,6 @@
 // pockets - the old bag of 10 to 20 pockets, as single player had it before the grid inventory (docs/design/inventory.md). The multiplayer
 // server, its clients and the screen of a shared world still use it, unchanged in behaviour, until protocol 7. That goes for the stack
-// sizes too: they are kept here, apart from rules_rs::things, since the server and what both roll (`rules`) go by them.
+// sizes too: they are kept here, apart from gamerules_rs::things, since the server and what both roll (`rules`) go by them.
 
 use crate::bag::Stack;
 use crate::item::{self, ItemId};

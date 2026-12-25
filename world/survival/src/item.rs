@@ -3,7 +3,7 @@
 // The ids are a contract between the slices (loot tables, weapons, the bag, the console's `give`): add new ones at the end.
 
 use crate::weapon;
-use rules_rs::things;
+use gamerules_rs::things;
 
 pub type ItemId = u8;
 
@@ -85,7 +85,7 @@ pub enum Kind {
 pub struct ItemDef {
     pub name: &'static str, // as shown, and as the console's `give` takes it (in any case, spaces as underscores)
     pub kind: Kind,
-    pub stack: u16,         // the most in one stack (rules_rs::things::stack)
+    pub stack: u16,         // the most in one stack (gamerules_rs::things::stack)
     pub pickup: u16,        // how many one piece of loot is (15 rounds, one can)
     pub food: f64,          // added to food and water (may be negative: chips are dry)
     pub water: f64,

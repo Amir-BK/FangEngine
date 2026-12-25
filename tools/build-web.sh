@@ -33,10 +33,10 @@ start lib worldgen $(crate_dir worldgen)/src/lib.rs
 start lib fangsound fangsound/src/lib.rs
 start lib fangnet fangnet/src/lib.rs
 start lib wire_rs $(crate_dir wire_rs)/src/lib.rs
-start lib rules_rs $(crate_dir rules_rs)/src/lib.rs
+start lib gamerules_rs $(crate_dir gamerules_rs)/src/lib.rs
 finish
 start lib flightlib $(crate_dir flightlib)/src/lib.rs $(ext fang)
-start lib survival $(crate_dir survival)/src/lib.rs $(ext fang rules_rs)
+start lib survival $(crate_dir survival)/src/lib.rs $(ext fang gamerules_rs)
 start lib fangsynth fangsynth/src/lib.rs $(ext fang)
 start lib fangvk fangvk/src/lib.rs $(ext fang)
 finish

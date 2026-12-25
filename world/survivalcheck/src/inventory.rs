@@ -98,7 +98,7 @@ fn garments(c: &mut Check) {
     act(&mut g, Action::Drop(Cell::on(TOP)));
     let gone = on(&g, TOP).is_none() && count(&g, item::BEANS) == 0 && lying_holds(&g, item::JACKET, item::BEANS) == 1 && lying_holds(&g, item::JACKET, item::BANDAGE) == 3;
     c.line(inside && gone, "dropped, the jacket takes its things with it");
-    c.line(g.ch.outfit.top == people::TOP_TEE, "and the figure is seen without it");
+    c.line(g.ch.outfit.top == people::TOP_NONE, "and the figure is seen without it, in its undershirt");
     tap(&mut g, KEY_E);
     let back = on(&g, TOP) == Some(item::JACKET) && count(&g, item::BEANS) == 1 && count(&g, item::BANDAGE) == 3 && survival(&g).loot.ground.is_empty();
     c.line(back && g.ch.outfit.top == people::TOP_JACKET, "E picks it up and puts it on, with all that is in it");
@@ -151,7 +151,8 @@ fn garments(c: &mut Check) {
 
     // the clothes are the figure's looks
     let mut g = game(Bag::empty());
-    c.line(g.ch.outfit.pack == people::PACK_NONE && g.ch.outfit.hat == people::HAT_NONE, "bare, the figure has no pack and no hat");
+    let o = g.ch.outfit;
+    c.line(o.pack == people::PACK_NONE && o.hat == people::HAT_NONE && o.vest == people::VEST_NONE && o.top == people::TOP_NONE && o.pants == people::PANTS_NONE, "bare, the figure is in undershirt and shorts, with no vest, pack or hat");
     for what in [item::DAYPACK, item::BEANIE, item::HOODIE, item::CARGO_PANTS] {
         give(&mut g, what, 1);
     }
@@ -160,7 +161,7 @@ fn garments(c: &mut Check) {
     c.line(o.pack == people::PACK_DAYPACK && o.hat == people::HAT_BEANIE && o.top == people::TOP_HOODIE && o.pants == people::PANTS_CARGO && on(&g, HEAD) == Some(item::BEANIE), "it wears what is found and put on: pack, hat, hoodie, cargo trousers");
     give(&mut g, item::VEST, 1);
     frame(&mut g, &input(0, 0));
-    c.line(on(&g, VEST) == Some(item::VEST) && g.ch.outfit.top == people::TOP_VEST, "a vest is seen over the top");
+    c.line(on(&g, VEST) == Some(item::VEST) && g.ch.outfit.vest == people::VEST_ON && g.ch.outfit.top == people::TOP_HOODIE, "a vest is seen over the top");
 }
 
 fn hands(c: &mut Check) {

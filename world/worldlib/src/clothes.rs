@@ -13,28 +13,26 @@ fn at(list: &[Entry], place: u8) -> Option<item::ItemId> {
     }
 }
 
-// The outfit of who wears what `list` says, with the looks of `chosen`. There is no look without a top or trousers, and none of a vest
-// over a top: a T-shirt, jeans and the vest look stand in.
+// The outfit of who wears what `list` says, with the looks of `chosen`.
 pub fn worn(list: &[Entry], chosen: &Outfit) -> Outfit {
     let mut o = *chosen;
     o.top = match at(list, TOP) {
         Some(item::JACKET) => people::TOP_JACKET,
         Some(item::HOODIE) => people::TOP_HOODIE,
-        _ => people::TOP_TEE,
+        Some(_) => people::TOP_TEE,
+        None => people::TOP_NONE,
     };
-    if at(list, VEST).is_some() {
-        o.top = people::TOP_VEST;
-    }
+    o.vest = if at(list, VEST).is_some() { people::VEST_ON } else { people::VEST_NONE };
     o.pants = match at(list, LEGS) {
         Some(item::CARGO_PANTS) => people::PANTS_CARGO,
         Some(_) => {
-            if chosen.pants == people::PANTS_CARGO {
+            if chosen.pants == people::PANTS_CARGO || chosen.pants == people::PANTS_NONE {
                 people::PANTS_JEANS
             } else {
                 chosen.pants
             }
         }
-        None => people::PANTS_JEANS,
+        None => people::PANTS_NONE,
     };
     o.hat = match at(list, HEAD) {
         Some(item::CAP) => people::HAT_CAP,
