@@ -19,6 +19,8 @@ use crate::town::{Frame, HouseSpec};
 use crate::wharf::{self, piece, Make};
 
 // (kinds of rooms of its own: SERVICE + 75 to 79)
+pub const WAREHOUSE_ROOM: u8 = SERVICE + WAREHOUSE;
+pub const FISH_ROOM: u8 = SERVICE + FISH_HALL;
 pub const LOBBY: u8 = SERVICE + 75;
 pub const FILES: u8 = SERVICE + 76; // and the fish hall's store
 pub const CHARTS: u8 = SERVICE + 77;

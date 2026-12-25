@@ -3,7 +3,8 @@
 // out once, on the CPU: projected, the faces turned away left out, shaded, sorted back to front. A frame only places it: the
 // triangles go to the overlay (Gpu::hud_triangle), with a rim one pixel wide round the outline that fades out. No image, texture
 // or shader of its own, so it is the same on every backend. Without the richer look the overlay takes no triangles.
-// Clothes are drawn here as flat shapes in the colours their bundles on the ground have: two folded slabs say nothing.
+// Clothes are drawn here as flat shapes (two folded slabs say nothing), and they, hats and packs in the colours the figure wears
+// them in (Pictures::tint), which go by what was chosen for it in the launcher.
 
 use fang::batch::Batch;
 use fang::math::{cos, sin, Mat4, Vec3};
@@ -13,8 +14,9 @@ use survival::bag;
 use survival::item::{self, ItemId, Kind};
 use survival::weapon;
 use worldlib::character::Character;
+use worldlib::clothes;
 use worldlib::invwin::Rect;
-use worldlib::people::Outfit;
+use worldlib::people::{self, Outfit};
 use worldlib::survive_held::build_weapon;
 use worldlib::survive_loot::item_meshes;
 
@@ -174,15 +176,37 @@ fn weapon_mesh(id: ItemId) -> Option<Batch> {
 
 // ---- clothes: flat shapes -------------------------------------------------------------------------------------------
 
+// The things one wears, whose pictures go by the outfit.
+const WORN: [ItemId; 13] = [item::TEE, item::JEANS, item::CARGO_PANTS, item::HOODIE, item::JACKET, item::VEST, item::CAP, item::BEANIE, item::BOONIE, item::DAYPACK, item::FIELD_PACK, item::HIKING_PACK, item::TACTICAL_PACK];
+
+// The colours of the figure wearing `id` and nothing else, with the looks of `chosen`: by the regions of its paint.
+fn paint_of(id: ItemId, chosen: &Outfit) -> Vec<[u8; 3]> {
+    let place = match id {
+        item::TEE | item::HOODIE | item::JACKET => bag::TOP,
+        item::VEST => bag::VEST,
+        item::JEANS | item::CARGO_PANTS => bag::LEGS,
+        item::CAP | item::BEANIE | item::BOONIE => bag::HEAD,
+        _ => bag::BACK,
+    };
+    let on = [bag::Entry { item: id, count: 1, place: place, x: 0, y: 0, turned: false }];
+    clothes::worn(&on, chosen).palette().to_vec()
+}
+
 // A quad of a shape on a board of 100 x 100, y down.
 #[derive(Clone, Copy)]
 struct Patch {
     p: [[f32; 2]; 4],
-    tone: f32, // of the garment's colour
+    tone: f32, // of its colour
+    ink: u8,   // the region of the figure's paint it has the colour of; 0 (skin): the garment's own
 }
 
 fn patch(p: [[f32; 2]; 4], tone: f32) -> Patch {
-    Patch { p: p, tone: tone }
+    Patch { p: p, tone: tone, ink: 0 }
+}
+
+fn inked(mut p: Patch, region: u8) -> Patch {
+    p.ink = region;
+    p
 }
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32, tone: f32) -> Patch {
@@ -192,14 +216,15 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32, tone: f32) -> Patch {
 // The same on the other side of the middle.
 fn mirrored(p: Patch) -> Patch {
     let m = |q: [f32; 2]| [100.0 - q[0], q[1]];
-    patch([m(p.p[1]), m(p.p[0]), m(p.p[3]), m(p.p[2])], p.tone)
+    inked(patch([m(p.p[1]), m(p.p[0]), m(p.p[3]), m(p.p[2])], p.tone), p.ink)
 }
 
-fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, [u8; 3])> {
+// The shape of a garment and the region of the figure's paint that is its main colour.
+fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, u8)> {
     let mut s: Vec<Patch> = Vec::new();
-    let colour: [u8; 3];
+    let main: u8;
     if id == item::TEE || id == item::HOODIE || id == item::JACKET {
-        colour = if id == item::JACKET { [38, 128, 112] } else if id == item::HOODIE { [156, 72, 48] } else { [198, 194, 182] };
+        main = people::R_TOP;
         // the trunk, then a sleeve each side: short on a T-shirt
         s.push(patch([[28.0, 16.0], [72.0, 16.0], [70.0, 92.0], [30.0, 92.0]], 1.0));
         let sleeve = if id == item::TEE { patch([[8.0, 36.0], [29.0, 16.0], [31.0, 40.0], [19.0, 50.0]], 0.92) } else { patch([[5.0, 80.0], [28.0, 16.0], [32.0, 42.0], [18.0, 84.0]], 0.9) };
@@ -214,7 +239,10 @@ fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, [u8; 3])> {
             s.push(rect(30.0, 86.0, 70.0, 92.0, 0.68));
         } else {
             let lapel = patch([[38.0, 12.0], [50.0, 30.0], [44.0, 34.0], [34.0, 18.0]], 1.25);
-            s.push(patch([[38.0, 14.0], [62.0, 14.0], [52.0, 30.0], [48.0, 30.0]], 0.4));
+            let stripe = inked(rect(29.0, 41.0, 46.0, 46.0, 1.0), people::R_TRIM);
+            s.push(stripe);
+            s.push(mirrored(stripe));
+            s.push(inked(patch([[38.0, 14.0], [62.0, 14.0], [52.0, 30.0], [48.0, 30.0]], 1.0), people::R_SHIRT));
             s.push(lapel);
             s.push(mirrored(lapel));
             s.push(rect(48.6, 30.0, 51.4, 90.0, 0.35));
@@ -223,24 +251,27 @@ fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, [u8; 3])> {
             s.push(mirrored(pocket));
         }
     } else if id == item::VEST {
-        colour = [82, 98, 62];
+        main = people::R_VEST;
         let side = patch([[22.0, 10.0], [40.0, 10.0], [47.0, 88.0], [20.0, 88.0]], 1.0);
         let neck = patch([[40.0, 10.0], [42.0, 26.0], [50.0, 42.0], [47.0, 88.0]], 1.0);
-        let pocket = rect(25.0, 56.0, 43.0, 74.0, 0.68);
-        let top = rect(27.0, 36.0, 41.0, 48.0, 0.74);
+        let pocket = inked(rect(25.0, 56.0, 43.0, 74.0, 1.0), people::R_VEST_TRIM);
+        let top = inked(rect(27.0, 36.0, 41.0, 48.0, 1.1), people::R_VEST_TRIM);
         for p in [side, neck, pocket, top] {
             s.push(p);
             s.push(mirrored(p));
         }
         s.push(rect(47.0, 56.0, 53.0, 88.0, 0.8));
     } else if id == item::JEANS || id == item::CARGO_PANTS {
-        colour = if id == item::JEANS { [62, 86, 122] } else { [96, 106, 68] };
-        s.push(rect(27.0, 6.0, 73.0, 16.0, 0.7));
+        main = people::R_THIGH;
+        s.push(inked(rect(27.0, 6.0, 73.0, 16.0, 1.0), people::R_BELT));
         s.push(patch([[27.0, 16.0], [73.0, 16.0], [72.0, 36.0], [28.0, 36.0]], 1.0));
         let leg = patch([[28.0, 36.0], [50.0, 34.0], [44.0, 96.0], [26.0, 96.0]], 0.94);
         s.push(leg);
         s.push(mirrored(leg));
         s.push(rect(49.2, 16.0, 50.8, 36.0, 0.6));
+        let hem = inked(patch([[26.3, 90.0], [44.6, 90.0], [44.0, 96.0], [26.0, 96.0]], 1.0), people::R_HEM);
+        s.push(hem);
+        s.push(mirrored(hem));
         if id == item::CARGO_PANTS {
             let pocket = rect(25.0, 50.0, 39.0, 68.0, 0.72);
             s.push(pocket);
@@ -260,14 +291,14 @@ fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, [u8; 3])> {
             }
         }
     }
-    Some((s, colour))
+    Some((s, main))
 }
 
-fn garment_picture(shape: &Vec<Patch>, colour: [u8; 3]) -> Picture {
+fn garment_picture(shape: &Vec<Patch>, main: u8, paint: &Vec<[u8; 3]>) -> Picture {
     let mut faces: Vec<Face> = Vec::new();
     for i in 0..shape.len() {
         let q = shape[i];
-        let c = shade(colour, 1.02 * q.tone);
+        let c = shade(paint[(if q.ink == 0 { main } else { q.ink }) as usize], 1.02 * q.tone);
         for half in [[0usize, 1, 2], [0, 2, 3]] {
             let mut p = [[0.0f32; 2]; 3];
             let mut at = [[0.0f32; 3]; 3];
@@ -284,9 +315,21 @@ fn garment_picture(shape: &Vec<Patch>, colour: [u8; 3]) -> Picture {
     picture
 }
 
-fn item_picture(id: ItemId, mesh: &Batch) -> Picture {
-    if let Some((shape, colour)) = garment_shape(id) {
-        return garment_picture(&shape, colour);
+// A hat's or pack's colour on the figure in place of the one its bundle on the ground has (survive_loot::shape).
+fn dyed(id: ItemId, c: [u8; 3], paint: &Vec<[u8; 3]>) -> [u8; 3] {
+    let dark = c == [44, 46, 50];
+    let region = match id {
+        item::CAP | item::BEANIE | item::BOONIE => if dark { people::R_HAT_TRIM } else { people::R_CAP },
+        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => if dark { people::R_PACK_ROLL } else if c == [72, 54, 40] { people::R_PACK_ACCENT } else { people::R_PACK_MAIN },
+        _ => return c,
+    };
+    paint[region as usize]
+}
+
+fn item_picture(id: ItemId, mesh: &Batch, chosen: &Outfit) -> Picture {
+    let paint = paint_of(id, chosen);
+    if let Some((shape, main)) = garment_shape(id) {
+        return garment_picture(&shape, main, &paint);
     }
     let held = weapon_mesh(id);
     let (mesh, (turn, above)) = match &held {
@@ -302,7 +345,7 @@ fn item_picture(id: ItemId, mesh: &Batch) -> Picture {
             continue;
         }
         let col = mesh.colors[t];
-        let c = shade([col.r, col.g, col.b], light);
+        let c = shade(dyed(id, [col.r, col.g, col.b], &paint), light);
         let mut p = [[0.0f32; 2]; 3];
         let mut at = [[0.0f32; 3]; 3];
         let mut near = 0.0;
@@ -472,17 +515,31 @@ pub struct Pictures {
     items: Vec<Picture>,
     figure: Picture,
     dressed: Option<Outfit>,
+    tinted: Outfit, // whose colours the clothes' pictures have
 }
 
 impl Pictures {
     // All items' pictures, once.
     pub fn new() -> Pictures {
         let (meshes, _bounds) = item_meshes();
+        let chosen = Outfit::default();
         let mut items: Vec<Picture> = Vec::new();
         for id in 0..meshes.len() {
-            items.push(item_picture(id as ItemId, &meshes[id]));
+            items.push(item_picture(id as ItemId, &meshes[id], &chosen));
         }
-        Pictures { items: items, figure: Picture { tris: Vec::new(), wide: 1.0, high: 1.0, upright: true }, dressed: None }
+        Pictures { items: items, figure: Picture { tris: Vec::new(), wide: 1.0, high: 1.0, upright: true }, dressed: None, tinted: chosen }
+    }
+
+    // The clothes' pictures in the colours of `chosen`, worked out again only when those are others.
+    pub fn tint(&mut self, chosen: Outfit) {
+        if self.tinted == chosen {
+            return;
+        }
+        self.tinted = chosen;
+        let (meshes, _bounds) = item_meshes();
+        for id in WORN.iter() {
+            self.items[*id as usize] = item_picture(*id, &meshes[*id as usize], &chosen);
+        }
     }
 
     // The figure is worked out again only when what it wears has changed.

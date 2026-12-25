@@ -153,6 +153,37 @@ pub fn container_name(piece: u8) -> &'static str {
     }
 }
 
+// ---- clothes and packs (ours; docs/design/inventory.md, "As built: loot")
+// Everybody starts with no room but the jeans', so what gives room has to be found: on top of the original's rows, a room has at
+// most one garment more, by its own draw, which moves nothing else. An entry is (item, chance in a thousand rooms of the kind).
+
+pub type Chances = &'static [(item::ItemId, u32)];
+
+// What a room of a home may hold: wardrobes and drawers in the bedroom, the coats and packs by the front door, the washing.
+pub fn home_clothes(room: u8) -> Chances {
+    match room {
+        BEDROOM => &[(item::TEE, 22), (item::JEANS, 14), (item::CARGO_PANTS, 40), (item::HOODIE, 30), (item::JACKET, 20), (item::VEST, 8), (item::HIKING_PACK, 10)],
+        HALL => &[(item::JACKET, 32), (item::HOODIE, 18), (item::VEST, 22), (item::CAP, 8), (item::BEANIE, 8), (item::HIKING_PACK, 10)],
+        BATHROOM => &[(item::TEE, 18), (item::JEANS, 12), (item::HOODIE, 8)],
+        LIVING => &[(item::HOODIE, 15), (item::JACKET, 10), (item::VEST, 7), (item::DAYPACK, 10)],
+        _ => &[],
+    }
+}
+
+// The garment of one room, if it has one: `seed` is the room's.
+pub fn garment(seed: u32, list: Chances) -> Option<item::ItemId> {
+    let mut rng = Rng::new(seed ^ 0xC107_4E55);
+    let pick = (roll(&mut rng) * 1000.0) as u32;
+    let mut sum = 0;
+    for i in 0..list.len() {
+        sum += list[i].1;
+        if pick < sum {
+            return Some(list[i].0);
+        }
+    }
+    None
+}
+
 fn roll(rng: &mut Rng) -> f64 {
     rng.next_f32() as f64
 }
