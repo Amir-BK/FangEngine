@@ -71,6 +71,7 @@ struct Rider {
     seats: Vec<(u8, u32, u8)>,               // every Seated
     heard: Vec<(u32, u8, Vec<u16>)>,         // every Stands: number, how, who sits where
     rides: HashMap<u32, Vec<u8>>,            // every Ride by its step
+    on_foot: Vec<(u32, [f64; 3])>,           // where the server has had it on foot, by the last input that it had used then
     owns: HashMap<u32, [u64; 3]>,            // where it has been told it is, by the step
     rolls: HashMap<(u32, u32), Roll>,        // by the step and the vehicle
     went: f64,                               // how far what it drives has gone as the server has it
@@ -114,7 +115,7 @@ fn new_world() -> World {
 impl Rider {
     fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
         let player = Player { name: name.to_string(), word: String::new(), key: key.clone(), looks: Vec::new() };
-        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), placed: false, feet: Feet::nowhere(), turn: 0, id: 0, seat: 0, seq: 0, kept: VecDeque::new(), last: (0, None, None), base: None, ride: None, fell: None, since: 0.0, queue: 0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, lies: false, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, checked: 0, wrong: 0, walked: 0, strayed: 0, let_go: 0, full: -100.0, fixes: Vec::new() }
+        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), placed: false, feet: Feet::nowhere(), turn: 0, id: 0, seat: 0, seq: 0, kept: VecDeque::new(), last: (0, None, None), base: None, ride: None, fell: None, since: 0.0, queue: 0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, lies: false, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, checked: 0, wrong: 0, walked: 0, strayed: 0, let_go: 0, full: -100.0, fixes: Vec::new() }
     }
 
     // A line is opened: everything that is of the line begins anew, as in a game that has lost its line.
@@ -256,6 +257,9 @@ impl Rider {
                 }
                 let here = if self.last.0 == answered { self.last.1 } else { None };
                 self.last = (answered, Some(feet), if self.last.0 == answered { self.last.2.take() } else { None });
+                if self.id == 0 {
+                    self.on_foot.push((answered, feet.place()));
+                }
                 if self.id != 0 {
                     self.feet = feet;
                 } else if !self.placed {
@@ -1190,7 +1194,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     }
     s.until(5.0, |s| s.riders[D].id != 0 && s.riders[D].ride.is_some());
     let mut fall = None;
-    'tries: for round in 0..6 {
+    'tries: for _round in 0..6 {
         for wheel in [128u8, 255, 0, 180, 70, 210, 40] {
             let press = keys(255, wheel, walker::SPRINT, yaw);
             if let Some((_, true, _)) = s.riders[D].foresee(&press, 450) {
@@ -1199,7 +1203,6 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
             }
         }
         // (nothing to fall over from here: somewhere else)
-        let _ = round;
         s.riders[D].left = 0;
         s.riders[D].dice_drives = true;
         s.run(3.0);
@@ -1222,19 +1225,20 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     // W stays held all the way
     s.riders[D].press = keys(255, 128, 0, press.yaw);
     let got_off = s.until(3.0, |s| s.riders[D].id == 0 && s.riders[D].placed);
-    let lies_at = s.riders[D].feet.place();
     let how = s.riders[D].seats.last().copied();
     // (W towards somewhere free: it has just run into something)
     let open = s.riders[D].open_way();
     s.riders[D].press = keys(255, 128, 0, open);
-    let early = s.riders[D].last.0 < at + DOWN as u32;
-    s.until(3.0, |s| s.riders[D].last.0 + 2 >= at + DOWN as u32);
-    let got_up = feet_off(&s.riders[D], lies_at);
-    s.run(2.0);
-    let moved = feet_off(&s.riders[D], lies_at);
+    s.run(3.0);
+    // as the server has had it: what one has gone ahead to itself says nothing of the inputs that the server has used
+    let told: Vec<(u32, [f64; 3])> = s.riders[D].on_foot.iter().filter(|t| t.0 >= at).copied().collect();
+    let off = |p: [f64; 3]| told.first().map_or(0.0, |f| (p[0] - f.1[0]).hypot(p[1] - f.1[1]));
+    let down: Vec<f64> = told.iter().filter(|t| t.0 <= at + DOWN as u32).map(|t| off(t.1)).collect();
+    let got_up = down.iter().fold(0.0f64, |a, &b| a.max(b));
+    let moved = told.last().map_or(0.0, |t| off(t.1));
     check.line(fell && got_off && how.map_or(false, |h| h.1 == 0 && h.2 == 1), &format!("a rider comes off a bicycle and is told that it is down ({:?})", how));
     // (it may be pushed a little off the bicycle that lies there)
-    check.line(early && got_up < 12.0 && moved > 60.0, &format!("W held: it lies still for the {} inputs that it is down, and goes then ({:.0} units before, {:.0} in the end)", DOWN, got_up, moved));
+    check.line(down.len() >= 3 && got_up < 12.0 && moved > 60.0, &format!("W held: it lies still for the {} inputs that it is down, and goes then ({:.0} units before, {:.0} in the end)", DOWN, got_up, moved));
     s.run(4.0);
     let lies = s.riders[C].records.get(&pedals).map_or(0, |r| r.0.how);
     check.line(lies == LIES_LEFT || lies == LIES_RIGHT, "and the bicycle lies");
