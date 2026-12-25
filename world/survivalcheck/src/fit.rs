@@ -29,7 +29,7 @@ fn below(rng: &mut Rng, n: u32) -> u32 {
 
 // ---- the rules ------------------------------------------------------------------------------------------------------
 
-// The design's table, written again by the parts' places: (weapon, suppressor, homemade, red dot, scope, foregrip, bipod, magazine).
+// The design's table, written again by the parts' places: (weapon, suppressor, scrap one, red dot, scope, foregrip, bipod, magazine).
 const TABLE: [(u8, [u8; 7]); 9] = [
     (weapon::PISTOL, [1, 1, 1, 0, 0, 0, 1]),
     (weapon::SMG, [1, 1, 1, 0, 1, 0, 1]),
@@ -417,7 +417,7 @@ fn effects(c: &mut Check) {
     let home = shot(&mut g);
     c.line(fitted && swapped, "fit: used, a part goes onto the gun in the hands and what was there comes into the bag");
     c.line(loud.0 == NOISE_SHOT && quiet.0 == NOISE_SHOT * 0.35 && home.0 == NOISE_SHOT * 0.6, "fit: a shot is heard 950, 332 and 570 far");
-    c.line((home.1 - loud.1 - 0.004).abs() < 1.0e-9 && quiet.1 == loud.1 && !survival(&g).tuned(w).flash, "fit: the homemade suppressor strays by 0.004 more, and there is no flash");
+    c.line((home.1 - loud.1 - 0.004).abs() < 1.0e-9 && quiet.1 == loud.1 && !survival(&g).tuned(w).flash, "fit: the scrap suppressor strays by 0.004 more, and there is no flash");
 
     survival_mut(&mut g).fight.loaded[w as usize] = 0;
     let short = reload_frames(&mut g);
@@ -912,11 +912,11 @@ fn window(c: &mut Check) {
     c.line(fits, "fit window: in frames from 640 x 360 to 2560 x 1080 the places overlap nothing");
 }
 
-// The homemade suppressor: the thirteenth recipe, at a bench.
+// The scrap suppressor: the thirteenth recipe, at a bench.
 fn recipe(c: &mut Check) {
     let r = craft::def(12);
     let parts = r.part_count == 2 && r.parts[0].item == item::SCRAP && r.parts[0].count == 2 && r.parts[1].item == item::TAPE && r.parts[1].count == 1;
-    c.line(parts && r.surface == craft::SURFACE_BENCH && r.out == craft::Output::Item(item::MUFFLER, 1) && craft::find("muffler") == Some(12) && craft::def(11).key == "scrap_hatchet", "fit: the homemade suppressor is made at a bench from 2 scrap and 1 tape");
+    c.line(parts && r.surface == craft::SURFACE_BENCH && r.out == craft::Output::Item(item::MUFFLER, 1) && craft::find("muffler") == Some(12) && craft::def(11).key == "scrap_hatchet", "fit: the scrap suppressor is made at a bench from 2 scrap and 1 tape");
 }
 
 pub fn run(c: &mut Check) {

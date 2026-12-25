@@ -205,7 +205,7 @@ fn table(id: ItemId) -> ItemDef {
         AMMO_44 => row(".44 rounds", Kind::Ammo, 6, 0.0, 0.0, 0.0, false, weapon::FISTS),
         BOLTS => row("Crossbow bolts", Kind::Ammo, 3, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SUPPRESSOR => row("Suppressor", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
-        MUFFLER => row("Homemade suppressor", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        MUFFLER => row("Scrap suppressor", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         RED_DOT => row("Red dot sight", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         SCOPE => row("Rifle scope", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         FOREGRIP => row("Foregrip", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),

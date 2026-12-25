@@ -14,7 +14,7 @@ pub const SIGHT: usize = 1;
 pub const RAIL: usize = 2;
 pub const MAGAZINE: usize = 3;
 pub const SLOTS: usize = 4;
-pub const SLOT_WORDS: [&str; SLOTS] = ["muzzle", "sight", "rail", "magazine"];
+pub const SLOT_WORDS: [&str; SLOTS] = ["muzzle", "sight", "rail", "mag"];
 
 // The rounds that are loaded, for every kind of gun.
 pub type Loaded = [u16; weapon::COUNT];

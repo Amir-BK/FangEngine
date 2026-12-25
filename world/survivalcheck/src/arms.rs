@@ -220,7 +220,7 @@ fn found(c: &mut Check) {
     }
     c.line(off.is_empty(), "each turns up about as often as the table says, and nowhere else");
     let never: Vec<&str> = (item::AK..=item::BIG_MAGAZINE).filter(|id| !there[*id as usize] && *id != item::MUFFLER).map(|id| item::def(id).name).collect();
-    c.line(never.is_empty() && !there[item::MUFFLER as usize], &format!("every one can be found, but the homemade suppressor, which is made ({})", never.join(", ")));
+    c.line(never.is_empty() && !there[item::MUFFLER as usize], &format!("every one can be found, but the scrap suppressor, which is made ({})", never.join(", ")));
 }
 
 fn carried(c: &mut Check) {

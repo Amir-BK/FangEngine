@@ -197,7 +197,7 @@ pub fn def(id: u8) -> Recipe {
             2.8, 440.0, false,
         ),
         _ => make2(
-            12, "muffler", "Homemade suppressor", SURFACE_BENCH,
+            12, "muffler", "Scrap suppressor", SURFACE_BENCH,
             Output::Item(item::MUFFLER, 1),
             part(item::SCRAP, 2, -8.0, 0.0, 0.0, 0.3),
             part(item::TAPE, 1, 8.0, 0.0, 0.0, -0.2),
