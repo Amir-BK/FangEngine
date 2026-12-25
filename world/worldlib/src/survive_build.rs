@@ -236,6 +236,9 @@ impl Survival {
         if world.blocks.taken(b) || !world.has(cx, cy) || b.z + BURIED < ground {
             return ("no room there", false);
         }
+        if world.raft_near(b.x, b.y, SIDE * 0.71) {
+            return ("the ferry would sail away from it", false);
+        }
         if world.water(b.x, b.y) > world.footing(b.x, b.y) + 20.0 && b.z < world.water(b.x, b.y) {
             return ("the water is too deep", false);
         }

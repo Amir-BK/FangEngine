@@ -8,7 +8,7 @@ pub struct Mode {
     pub key: &'static str,  // in a settings file, and what a server is started with
     pub name: &'static str, // on the screen
     pub hunts: bool,   // somebody is sent after the player: bands, hordes and brutes, the night's pack, the one that follows, the one in an empty house
-    pub crates: bool,  // supply crates
+    pub crates: bool,  // supply crates (whoever calls them with the radio tower has both in every mode: survive_signal.rs)
     pub rewards: bool, // kills give breath and health back, and rounds for a row of them; the screen counts them
     pub mercy: bool,   // softer bites at the start and when nearly dead, and a gun, a bat and bandages for the life after a death
     pub guides: bool,  // the screen says where the nearest door, car and crowd are

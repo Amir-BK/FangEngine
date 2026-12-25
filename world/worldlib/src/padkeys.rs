@@ -60,7 +60,7 @@ fn bag() -> [Bind; 16] {
         key(PAD_BACK, KEY_I),
     ]
 }
-fn car() -> [Bind; 11] {
+fn car() -> [Bind; 12] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_RT, KEY_UP),
@@ -69,6 +69,7 @@ fn car() -> [Bind; 11] {
         key(PAD_STICK_RIGHT, KEY_RIGHT),
         key(PAD_SOUTH, KEY_FIRE), // the handbrake
         key(PAD_NORTH, KEY_F),
+        key(PAD_WEST, KEY_T), // in survival: the radio
         key(PAD_UP, KEY_1), // in survival: eat and drink
         key(PAD_RIGHT, KEY_2),
         key(PAD_DOWN, KEY_3),

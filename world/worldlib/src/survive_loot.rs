@@ -280,7 +280,10 @@ fn premises_loot(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) ->
         // the ski lodge's: what a kiosk sold and guests left behind, and what is needed on a mountain
         lodge::HALL => (2, 3, &[item::CHOCOLATE, item::CHOCOLATE, item::SOUP, item::CRACKERS, item::PEANUT_BUTTER, item::WATER, item::SODA, item::CLOTH]),
         lodge::SKIS => (2, 2, &[item::BANDAGE, item::BANDAGE, item::MEDKIT, item::TWINE, item::TAPE, item::CLOTH, item::CLOTH, item::SCRAP]),
-        _ => return false,
+        _ => match crate::wharf::supplies(kind) {
+            Some(s) => s,
+            None => return false,
+        },
     };
     let mut on: Vec<usize> = Vec::new();
     for i in 0..kinds.len() {
@@ -536,7 +539,7 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     let mut sum = 0u32;
     let mut out: Vec<Rolled> = Vec::new();
     let every: Vec<u8> = (0..32u8).collect();
-    for kind in 0..64u8 {
+    for kind in 0..128u8 {
         for seed in 0..24u32 {
             roll_for(mix(seed, 0x101), kind, &every, &mut out);
             for q in out.iter() {
@@ -758,7 +761,7 @@ impl Survival {
             things.push((Target { key: key, thing: g.stack.item, index: i, x: g.x, y: g.y, z: g.z, rx: g.x, ry: g.y }, 6.0));
         }
         self.loot.shelves.near_things(&who, &mut things);
-        if let Some(c) = self.drops.lying {
+        for c in [self.drops.lying, self.drops.answer].into_iter().flatten() {
             let key = Key { what: IN_CRATE, hx: 0, hy: 0, n: c.n as u64 };
             if c.high <= 0.0 && !self.emptied(key) {
                 things.push((Target { key: key, thing: 0, index: 0, x: c.x, y: c.y, z: c.z, rx: c.x, ry: c.y }, 26.0));
@@ -1036,6 +1039,11 @@ impl Survival {
             }
         } else if self.loot.search.is_some() {
             self.search_step(s);
+        } else if !self.bag_open && self.signal.at_switch {
+            // the radio tower's switch, looked at, goes before all else
+            if s.keys.interact && !self.loot.closed {
+                self.throw_switch();
+            }
         } else if !self.bag_open {
             let (target, score) = self.find_target(world, &s.aim);
             self.loot.target = target;
@@ -1069,6 +1077,9 @@ impl Survival {
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;
+        }
+        if self.signal.at_switch {
+            return Some(if self.signal.full() { "Switch the tower back to its hum" } else { "Switch the tower to full power" }.to_string());
         }
         if let Some(u) = &self.door {
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });

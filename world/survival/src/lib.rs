@@ -15,4 +15,5 @@ pub mod needs;
 pub mod night;
 pub mod pockets;
 pub mod senses;
+pub mod signal;
 pub mod weapon;

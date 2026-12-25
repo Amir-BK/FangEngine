@@ -1,6 +1,6 @@
 // skilift - the ski lodge of an island and the cable car behind it, which has not run for years (docs/design/mountains.md): where they stand.
 // One of each on an island that has its own roads (isleroads.rs asks for it last, so that no road, river, site or other lot moves), and only
-// with Seed::civic. The lodge is a lot like a farm's or a barn's, the last of the island's lots, on the most level shoulder near the snow
+// with Seed::civic. The lodge is a lot like a farm's or a barn's, after all of those, on the most level shoulder near the snow
 // line from which a straight line climbs to a white summit. worldlib's lodge.rs and skilift.rs build them.
 //
 // The cable car: a valley station beside the lodge, a summit station, and towers between them. Two cabins hung on two tracks, one to each

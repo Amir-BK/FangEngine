@@ -400,14 +400,24 @@ pub fn body_contents(seed: u32, kind: u8, out: &mut Vec<Stack>) {
 
 // What supply crate `n` of a life holds (0 is the first): a gun, its rounds, and something for the body. Ours.
 pub fn crate_contents(n: u32, out: &mut Vec<Stack>) {
+    // the crate that answers the radio tower holds what three do
+    let (first, many) = if n >= BIG_CRATE { (n - BIG_CRATE, 3) } else { (n, 1) };
+    for k in 0..many {
+        one_crate(first + k, out);
+    }
+}
+
+pub const BIG_CRATE: u32 = 1 << 16; // numbers from here on are big ones
+
+fn one_crate(n: u32, out: &mut Vec<Stack>) {
     let (gun, ammo, count) = match n % 3 {
         0 => (item::SMG, item::AMMO_9, 45),
         1 => (item::SHOTGUN, item::SHELLS, 14),
         _ => (item::RIFLE, item::AMMO_308, 20),
     };
-    out.push(Stack { item: gun, count: 1 });
-    out.push(Stack { item: ammo, count: count });
-    out.push(Stack { item: if n % 2 == 0 { item::BANDAGE } else { item::MEDKIT }, count: if n % 2 == 0 { 2 } else { 1 } });
-    out.push(Stack { item: item::MRE, count: 1 });
-    out.push(Stack { item: item::FIRE_BOTTLE, count: 2 });
+    put_in(out, Stack { item: gun, count: 1 });
+    put_in(out, Stack { item: ammo, count: count });
+    put_in(out, Stack { item: if n % 2 == 0 { item::BANDAGE } else { item::MEDKIT }, count: if n % 2 == 0 { 2 } else { 1 } });
+    put_in(out, Stack { item: item::MRE, count: 1 });
+    put_in(out, Stack { item: item::FIRE_BOTTLE, count: 2 });
 }

@@ -285,8 +285,11 @@ impl SurvHud {
         }
     }
 
-    // Dusk, night or dawn, under the clock and the objective; and a note, if one was found.
+    // Dusk, night or dawn, under the clock and the objective; a note, if one was found; and under them what the radio tower's Morse says.
     fn line(&self, gpu: &mut Gpu, s: &Survival, l: &Layout) {
+        if let Some(text) = s.signal.line() {
+            word(gpu, l, l.w / 2, (150.0 * l.u) as i32 + 33 * l.text, text, WHITE, 0.95);
+        }
         if s.note_left > 0.0 {
             let (first, second) = s.note_text();
             let a = (s.note_left as f32).min(1.0);
@@ -728,16 +731,15 @@ fn edge(gpu: &mut Gpu, l: &Layout, side: i32, deep: i32, c: Color, alpha: f32) {
     }
 }
 
-// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides.
+// Where the supply crate is, as long as nobody has opened it, and the nearest door and car; nothing in the mode without guides. The radio tower's
+// answer, which is far off, goes before a crate that has its flare here.
 fn crate_line(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
     if s.dead || !s.mode.guides {
         return;
     }
     let mut line = String::new();
-    if let Some(c) = &s.drops.lying {
-        if !c.open {
-            line = way_to(game, s, "supply crate", c.x, c.y);
-        }
+    if let Some((c, big)) = s.crate_ahead() {
+        line = way_to(game, s, if big { "big supply crate" } else { "supply crate" }, c.x, c.y);
     }
     // on foot in the street: the nearest front door,
     if s.player.on_foot && !s.player.indoors {
