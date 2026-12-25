@@ -1027,6 +1027,19 @@ impl Cars {
         Some(&self.groups[i].far)
     }
 
+    // Whether group i is still live with the given batch stamp and non-empty car list.
+    pub fn group_is_same(&self, i: usize, stamp: u32) -> bool {
+        i < self.groups.len() && self.groups[i].live && self.groups[i].stamp == stamp && self.groups[i].cars.len() > 0
+    }
+
+    // Drops the CPU triangle batches of group i after uploading them to the GPU (matching Scene::upload for chunks).
+    pub fn drop_group_batches(&mut self, i: usize) {
+        if i < self.groups.len() {
+            self.groups[i].batch = Batch::new();
+            self.groups[i].far = Batch::new();
+        }
+    }
+
     // Draws every car in view with the software renderer; (ox, oy) is the renderer's origin, the corner of chunk (ccx, ccy).
     pub fn draw(&self, r: &mut Renderer, ccx: i32, ccy: i32, ox: f64, oy: f64, radius: i32) {
         for i in 0..self.group_count() {

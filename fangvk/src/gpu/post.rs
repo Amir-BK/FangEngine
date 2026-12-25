@@ -76,9 +76,11 @@ pub struct Post {
     target: [u64; IMAGES], // framebuffers (none for SCENE: see scene_fb)
     size: [(i32, i32); IMAGES],
     depth_view: u64, // the depth aspect of the scene's depth image
+    ao_format: u32,
     scene_pass: u64,
     scene_fb: u64,
     pass_dist: u64,
+    pass_ao: u64,
     pass_rgba: u64,
     pass_final: u64,
     final_fb: u64,
@@ -110,9 +112,11 @@ impl Post {
             target: [0u64; IMAGES],
             size: [(0, 0); IMAGES],
             depth_view: 0,
+            ao_format: FORMAT_R8G8B8A8_UNORM,
             scene_pass: 0,
             scene_fb: 0,
             pass_dist: 0,
+            pass_ao: 0,
             pass_rgba: 0,
             pass_final: 0,
             final_fb: 0,
@@ -169,10 +173,17 @@ impl Gpu {
         self.post.bloom = match self.opts.bloom { Some(v) => v, None => true };
         self.post.grade = match self.opts.grade { Some(v) => v, None => true };
 
+        let ao_need = FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        self.post.ao_format = if self.format_features(FORMAT_R8_UNORM) & ao_need == ao_need {
+            FORMAT_R8_UNORM
+        } else {
+            FORMAT_R8G8B8A8_UNORM
+        };
         self.post.nearest = self.post_sampler(FILTER_NEAREST)?;
         self.post.linear = self.post_sampler(FILTER_LINEAR)?;
         self.post.scene_pass = self.post_scene_pass()?;
         self.post.pass_dist = self.post_color_pass(FORMAT_R32_SFLOAT, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
+        self.post.pass_ao = self.post_color_pass(self.post.ao_format, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
         self.post.pass_rgba = self.post_color_pass(FORMAT_R8G8B8A8_UNORM, IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)?;
         self.post.pass_final = self.post_color_pass(FORMAT_R8G8B8A8_UNORM, IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)?;
         self.post_sets()?;
@@ -506,6 +517,8 @@ impl Gpu {
             infos[k].p_stages = stages[k].as_ptr();
         }
         infos[P_DIST].render_pass = self.post.pass_dist;
+        infos[P_AO].render_pass = self.post.pass_ao;
+        infos[P_BLUR].render_pass = self.post.pass_ao;
         infos[P_COMPOSE].render_pass = self.post.pass_final;
         infos[P_TEXT].render_pass = self.post.pass_final;
         infos[P_TEXT].p_vertex_input_state = &text_in;
@@ -525,7 +538,7 @@ impl Gpu {
         let quarter = ((w / 4).max(1), (h / 4).max(1));
         self.post.size = [(w, h), (w, h), half, half, quarter, quarter];
         for i in 0..IMAGES {
-            let format = if i == DIST { FORMAT_R32_SFLOAT } else { FORMAT_R8G8B8A8_UNORM };
+            let format = if i == DIST { FORMAT_R32_SFLOAT } else if i == AO_A || i == AO_B { self.post.ao_format } else { FORMAT_R8G8B8A8_UNORM };
             let (iw, ih) = self.post.size[i];
             let (image, mem, view) = self.create_image_sized(format, 1, IMAGE_USAGE_COLOR_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_COLOR_BIT, iw, ih)?;
             self.post.image[i] = image;
@@ -534,7 +547,7 @@ impl Gpu {
         }
         for i in 0..IMAGES {
             if i != SCENE {
-                let pass = if i == DIST { self.post.pass_dist } else { self.post.pass_rgba };
+                let pass = if i == DIST { self.post.pass_dist } else if i == AO_A || i == AO_B { self.post.pass_ao } else { self.post.pass_rgba };
                 let (iw, ih) = self.post.size[i];
                 let views: [u64; 1] = [self.post.view[i]];
                 self.post.target[i] = self.post_framebuffer(pass, &views, iw, ih)?;
@@ -660,6 +673,7 @@ impl Gpu {
             vkDestroySampler(d, self.post.linear, null());
             vkDestroyRenderPass(d, self.post.scene_pass, null());
             vkDestroyRenderPass(d, self.post.pass_dist, null());
+            vkDestroyRenderPass(d, self.post.pass_ao, null());
             vkDestroyRenderPass(d, self.post.pass_rgba, null());
             vkDestroyRenderPass(d, self.post.pass_final, null());
         }
@@ -716,7 +730,7 @@ impl Gpu {
 
     // A whole pass into image `target` of the chain. With `draw` false it only brings the image into the layout its readers name.
     fn post_step(&mut self, target: usize, draw: bool, pipe: usize, set: usize, v: [f32; 4]) {
-        let pass = if target == DIST { self.post.pass_dist } else { self.post.pass_rgba };
+        let pass = if target == DIST { self.post.pass_dist } else if target == AO_A || target == AO_B { self.post.pass_ao } else { self.post.pass_rgba };
         let fb = self.post.target[target];
         let (w, h) = self.post.size[target];
         self.post_open(pass, fb, w, h, if draw { pipe } else { PIPES }, set, v);
@@ -727,15 +741,18 @@ impl Gpu {
     // Ends the scene and whatever comes after it, up to the finished picture in the colour image (TRANSFER_SRC_OPTIMAL).
     pub(super) fn finish_picture(&mut self) {
         self.water_flush(); // (cloud_pass has done it in any frame with something see-through)
+        self.marks.mark(self.cmd, marks::SCENE); // if nothing see-through was drawn
         if !self.post.on {
             self.record_overlay();
             // SAFETY: recording, inside the render pass
             unsafe { vkCmdEndRenderPass(self.cmd) };
+            self.marks.mark(self.cmd, marks::POST);
             return;
         }
         self.cloud_pass(); // if nothing see-through was drawn
         // SAFETY: recording, inside the scene's pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.marks.mark(self.cmd, marks::CLOUDS);
         self.post_barriers();
         let ao = self.post.ao;
         if ao || !self.post.ao_ready {
@@ -764,6 +781,7 @@ impl Gpu {
         self.post_overlay();
         // SAFETY: recording, inside the final pass
         unsafe { vkCmdEndRenderPass(self.cmd) };
+        self.marks.mark(self.cmd, marks::POST);
     }
 
     pub fn post_options(&self) -> (bool, bool, bool) {

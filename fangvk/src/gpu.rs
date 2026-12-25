@@ -27,6 +27,7 @@ use fang::math::Vec3;
 
 use crate::clouds::{self, CloudPass};
 use crate::compute::{self, Compute, Device};
+use crate::marks::{self, Marks, Passes};
 use crate::mesh::{HordeInstance, TreeInstance, Vertex, INSTANCE_BYTES, TREE_INSTANCE_BYTES, VERTEX_BYTES};
 use crate::spv;
 use crate::sys::*;
@@ -330,6 +331,7 @@ pub struct Gpu {
     blit_linear: bool,
     acquire_sem: u64,
     render_sems: Vec<u64>,
+    marks: Marks,
     submitted: bool, // a frame is on the queue and its fence not yet waited for
     rebuild: bool,   // the swapchain no longer fits the window (or does not exist yet)
     minimized: bool, // the window has no area: nothing to present to
@@ -340,10 +342,11 @@ pub struct Gpu {
     pending_free: Vec<(usize, u64, u64)>, // ranges released while a frame that may draw them is in flight: (block, offset, bytes)
     blocks: Vec<Block>,
     pool_used: u64,
-    staging_buf: u64,
-    staging_mem: u64,
-    staging_ptr: *mut u8,
-    staging_size: usize,
+    staging_buf: [u64; 2],
+    staging_mem: [u64; 2],
+    staging_ptr: [*mut u8; 2],
+    staging_size: [usize; 2],
+    staging_cur: usize,
     staging_used: usize,
     copies: Vec<StagedCopy>,
     in_frame: bool,
@@ -448,6 +451,7 @@ impl Gpu {
         }
         let mut g = Gpu::blank(width, height);
         g.windowed = true;
+        g.cloud.windowed = true;
         g.vsync = vsync;
         g.follow_window = follow;
         g.target = *target;
@@ -567,6 +571,7 @@ impl Gpu {
             blit_linear: false,
             acquire_sem: 0,
             render_sems: Vec::new(),
+            marks: Marks::off(),
             submitted: false,
             rebuild: false,
             minimized: false,
@@ -577,10 +582,11 @@ impl Gpu {
             pending_free: Vec::new(),
             blocks: Vec::new(),
             pool_used: 0,
-            staging_buf: 0,
-            staging_mem: 0,
-            staging_ptr: std::ptr::null_mut(),
-            staging_size: 0,
+            staging_buf: [0u64; 2],
+            staging_mem: [0u64; 2],
+            staging_ptr: [std::ptr::null_mut(); 2],
+            staging_size: [0usize; 2],
+            staging_cur: 0,
             staging_used: 0,
             copies: Vec::new(),
             in_frame: false,
@@ -764,6 +770,7 @@ impl Gpu {
         if !self.windowed || !self.follow_window || self.in_frame {
             return Ok(false);
         }
+        let mut waited = false;
         if self.rebuild {
             if self.submitted {
                 let f = self.fence;
@@ -772,6 +779,7 @@ impl Gpu {
                 self.free_pending();
             }
             self.create_swapchain()?;
+            waited = !self.minimized;
         }
         if self.minimized {
             return Ok(false);
@@ -781,24 +789,30 @@ impl Gpu {
         if w < 1 || h < 1 || (w == self.width && h == self.height) {
             return Ok(false);
         }
-        self.resize_frame(w, h)?;
+        self.resize_frame_inner(w, h, !waited)?;
         Ok(true)
     }
 
     // Makes the colour, depth and resolve images, the framebuffer and the readback buffer again at a new size. The queue is waited for
     // first. The pipelines keep their viewport (it is dynamic state), so nothing else depends on the size.
     fn resize_frame(&mut self, width: i32, height: i32) -> Result<(), String> {
+        self.resize_frame_inner(width, height, true)
+    }
+
+    fn resize_frame_inner(&mut self, width: i32, height: i32, wait_idle: bool) -> Result<(), String> {
         if self.in_frame {
             return Err("the frame size cannot change inside a frame".to_string());
         }
-        // SAFETY: valid device
-        unsafe { vkDeviceWaitIdle(self.device) };
-        if self.submitted {
-            let f = self.fence;
-            self.wait_fence(f)?;
-            self.submitted = false;
+        if wait_idle {
+            // SAFETY: valid device
+            unsafe { vkDeviceWaitIdle(self.device) };
+            if self.submitted {
+                let f = self.fence;
+                self.wait_fence(f)?;
+                self.submitted = false;
+            }
+            self.free_pending();
         }
-        self.free_pending();
         self.destroy_frame_targets();
         self.width = width;
         self.height = height;
@@ -1029,6 +1043,30 @@ impl Gpu {
         // SAFETY: valid physical device and out pointer
         unsafe { vkGetPhysicalDeviceProperties(dev, &mut p) };
         p
+    }
+
+    // From here on the GPU's time for the parts of a frame is measured (marks.rs), where the device can.
+    pub fn time_passes(&mut self) {
+        let mut n: u32 = self.family + 1;
+        let zero = VkQueueFamilyProperties { queue_flags: 0, queue_count: 0, timestamp_valid_bits: 0, min_image_transfer_granularity: VkExtent3D { width: 0, height: 0, depth: 0 } };
+        let mut fams: Vec<VkQueueFamilyProperties> = vec![zero; n as usize];
+        // SAFETY: `fams` has room for `n` entries, and there are at least so many
+        unsafe { vkGetPhysicalDeviceQueueFamilyProperties(self.phys, &mut n, fams.as_mut_ptr()) };
+        let props = self.properties(self.phys);
+        let at = &props.limits as *const VkPhysicalDeviceLimits as *const u8;
+        // SAFETY: the offset is the header's (tools/check-vk-layout.sh) and lies inside the struct
+        let period = unsafe { (at.add(LIMITS_TIMESTAMP_PERIOD_AT) as *const f32).read_unaligned() };
+        self.marks.start(self.device, fams[self.family as usize].timestamp_valid_bits, period);
+    }
+
+    // What the GPU took for the last frame that is done: in between begin_frame and end_frame that is the frame before.
+    // None: not measured.
+    pub fn pass_times(&self) -> Option<Passes> {
+        if self.marks.on() {
+            Some(self.marks.last)
+        } else {
+            None
+        }
     }
 
     fn graphics_family(&self, dev: VkPhysicalDevice) -> Option<u32> {
@@ -2151,6 +2189,9 @@ impl Gpu {
     // Draws the clouds, once a frame, when the opaque scene is complete: before the see-through draw or the overlay.
     fn cloud_pass(&mut self) {
         self.water_flush();
+        if self.in_frame {
+            self.marks.mark(self.cmd, marks::SCENE);
+        }
         if self.cloud.on && !self.cloud.done && self.in_frame {
             self.cloud.record(self.cmd);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
@@ -2470,17 +2511,18 @@ impl Gpu {
         Ok(())
     }
 
-    // Makes the staging buffer at least `bytes` bytes large (the queue has to be idle and no copies queued).
+    // Makes the current staging buffer at least `bytes` bytes large (the queue has to be idle and no copies queued).
     fn ensure_staging(&mut self, bytes: usize) -> Result<(), String> {
-        if self.staging_buf != 0 && self.staging_size >= bytes {
+        let cur = self.staging_cur;
+        if self.staging_buf[cur] != 0 && self.staging_size[cur] >= bytes {
             return Ok(());
         }
-        let (b, m) = (self.staging_buf, self.staging_mem);
+        let (b, m) = (self.staging_buf[cur], self.staging_mem[cur]);
         self.destroy_buffer(b, m);
-        self.staging_buf = 0;
-        self.staging_mem = 0;
-        self.staging_ptr = std::ptr::null_mut();
-        self.staging_size = 0;
+        self.staging_buf[cur] = 0;
+        self.staging_mem[cur] = 0;
+        self.staging_ptr[cur] = std::ptr::null_mut();
+        self.staging_size[cur] = 0;
         self.staging_used = 0;
         let size = STAGING_BYTES.max((bytes + 0xfffff) & !0xfffff);
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -2492,10 +2534,10 @@ impl Gpu {
                 return Err(e);
             }
         };
-        self.staging_buf = b;
-        self.staging_mem = m;
-        self.staging_ptr = p;
-        self.staging_size = size;
+        self.staging_buf[cur] = b;
+        self.staging_mem[cur] = m;
+        self.staging_ptr[cur] = p;
+        self.staging_size[cur] = size;
         Ok(())
     }
 
@@ -2602,8 +2644,9 @@ impl Gpu {
         self.settle()?;
         self.flush_uploads()?;
         self.ensure_staging(bytes)?;
+        let cur = self.staging_cur;
         // SAFETY: the staging buffer is mapped whole, holds at least `bytes` bytes, and no copy is queued; `data` has `bytes` bytes
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.staging_ptr, bytes) };
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.staging_ptr[cur], bytes) };
         let image = self.textures[id].image;
         let first = !self.textures[id].ready;
         let range = VkImageSubresourceRange { aspect_mask: IMAGE_ASPECT_COLOR_BIT, base_mip_level: 0, level_count: 1, base_array_layer: 0, layer_count: 1 };
@@ -2648,7 +2691,7 @@ impl Gpu {
         // region is inside both the staging buffer (it holds `bytes` bytes) and the image
         unsafe {
             vkCmdPipelineBarrier(self.xfer_cmd, src_stage, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
-            vkCmdCopyBufferToImage(self.xfer_cmd, self.staging_buf, image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdCopyBufferToImage(self.xfer_cmd, self.staging_buf[cur], image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
             vkCmdPipelineBarrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
         }
         // SAFETY: the command buffer is recording
@@ -3091,20 +3134,22 @@ impl Gpu {
         (self.blocks.len(), total, self.pool_used)
     }
 
-    // Queues a copy of `bytes` bytes from `src` to a device-local block through the staging buffer.
+    // Queues a copy of `bytes` bytes from `src` to a device-local block through the current staging buffer.
     fn stage(&mut self, src: *const u8, bytes: usize, block: usize, offset: u64) -> Result<(), String> {
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if self.staging_buf != 0 && bytes > self.staging_size {
-            // a mesh bigger than the staging buffer: send what is queued, and make a staging buffer that fits
+        let cur = self.staging_cur;
+        if self.staging_buf[cur] != 0 && bytes > self.staging_size[cur] {
+            // a mesh bigger than the staging buffer: send what is queued, settle the GPU, and make a staging buffer that fits
             self.flush_uploads()?;
-            let (b, m) = (self.staging_buf, self.staging_mem);
+            self.settle()?;
+            let (b, m) = (self.staging_buf[cur], self.staging_mem[cur]);
             self.destroy_buffer(b, m);
-            self.staging_buf = 0;
-            self.staging_mem = 0;
-            self.staging_ptr = std::ptr::null_mut();
-            self.staging_size = 0;
+            self.staging_buf[cur] = 0;
+            self.staging_mem[cur] = 0;
+            self.staging_ptr[cur] = std::ptr::null_mut();
+            self.staging_size[cur] = 0;
         }
-        if self.staging_buf == 0 {
+        if self.staging_buf[cur] == 0 {
             let size = STAGING_BYTES.max((bytes + 0xfffff) & !0xfffff);
             let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_TRANSFER_SRC_BIT, visible, 0)?;
             let p = match self.map(m) {
@@ -3114,17 +3159,17 @@ impl Gpu {
                     return Err(e);
                 }
             };
-            self.staging_buf = b;
-            self.staging_mem = m;
-            self.staging_ptr = p;
-            self.staging_size = size;
+            self.staging_buf[cur] = b;
+            self.staging_mem[cur] = m;
+            self.staging_ptr[cur] = p;
+            self.staging_size[cur] = size;
             self.staging_used = 0;
         }
-        if self.staging_used + bytes > self.staging_size {
+        if self.staging_used + bytes > self.staging_size[cur] {
             self.flush_uploads()?;
         }
         // SAFETY: the staging buffer is mapped whole, [used, used + bytes) is inside it, and `src` has `bytes` bytes
-        unsafe { std::ptr::copy_nonoverlapping(src, self.staging_ptr.add(self.staging_used), bytes) };
+        unsafe { std::ptr::copy_nonoverlapping(src, self.staging_ptr[cur].add(self.staging_used), bytes) };
         self.copies.push(StagedCopy { dst: self.blocks[block].buffer, dst_offset: offset, src_offset: self.staging_used as u64, size: bytes as u64 });
         self.staging_used = (self.staging_used + bytes + (POOL_ALIGN as usize) - 1) / (POOL_ALIGN as usize) * (POOL_ALIGN as usize);
         if self.in_frame {
@@ -3134,16 +3179,8 @@ impl Gpu {
         Ok(())
     }
 
-    // Sends the queued staging copies to the queue (one submission) and waits for them. Nothing queued: nothing happens.
-    fn flush_uploads(&mut self) -> Result<(), String> {
-        if self.copies.is_empty() {
-            return Ok(());
-        }
-        let t = Instant::now();
-        let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
-        // SAFETY: the transfer command buffer is idle (every use waits for its fence)
-        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
-        vk("vkBeginCommandBuffer", r)?;
+    // Records all queued staging copies and a transfer-to-vertex barrier into `cmd`.
+    fn record_copies(&self, cmd: VkCommandBuffer, src_buf: u64) {
         let mut regions: Vec<VkBufferCopy> = Vec::new();
         let mut k = 0;
         while k < self.copies.len() {
@@ -3155,10 +3192,49 @@ impl Gpu {
                 k += 1;
             }
             // SAFETY: every region is inside the staging buffer and inside the destination block, both with the transfer usages
-            unsafe { vkCmdCopyBuffer(self.xfer_cmd, self.staging_buf, dst, regions.len() as u32, regions.as_ptr()) };
+            unsafe { vkCmdCopyBuffer(cmd, src_buf, dst, regions.len() as u32, regions.as_ptr()) };
         }
-        // the fence below does not make the writes visible to the vertex fetches of later submissions; this barrier does
-        compute::barrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+        // make the writes visible to the vertex fetches of subsequent commands (shadow pass and main pass)
+        compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+    }
+
+    // Records queued staging copies into xfer_cmd without waiting, to be submitted ahead of shadows and the frame command buffer
+    // under self.fence. Flips the ping-pong staging slot on native targets (WebGPU has no GPU wait so keeps slot 0).
+    fn record_staged_uploads(&mut self) -> Result<VkCommandBuffer, String> {
+        if self.copies.is_empty() {
+            return Ok(0);
+        }
+        let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
+        // SAFETY: xfer_cmd is idle (the previous frame's self.fence was waited in begin_frame, and any mid-frame flush waited xfer_fence)
+        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        vk("vkBeginCommandBuffer", r)?;
+        let cur = self.staging_cur;
+        self.record_copies(self.xfer_cmd, self.staging_buf[cur]);
+        // SAFETY: the command buffer is recording
+        let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
+        vk("vkEndCommandBuffer", r)?;
+        self.copies.clear();
+        self.staging_used = 0;
+        if !cfg!(target_arch = "wasm32") {
+            self.staging_cur = 1 - cur;
+        }
+        Ok(self.xfer_cmd)
+    }
+
+    // Fallback: sends the queued staging copies to the queue (one submission) and waits for them. Nothing queued: nothing happens.
+    fn flush_uploads(&mut self) -> Result<(), String> {
+        if self.copies.is_empty() {
+            return Ok(());
+        }
+        // xfer_cmd may still belong to the previous frame's submitted batch until self.fence is waited
+        self.settle()?;
+        let t = Instant::now();
+        let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
+        // SAFETY: the transfer command buffer is idle (settled above; every flush waits for xfer_fence)
+        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        vk("vkBeginCommandBuffer", r)?;
+        let cur = self.staging_cur;
+        self.record_copies(self.xfer_cmd, self.staging_buf[cur]);
         // SAFETY: the command buffer is recording
         let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
         vk("vkEndCommandBuffer", r)?;
@@ -3236,9 +3312,8 @@ impl Gpu {
             return Err("begin_frame called twice without end_frame".to_string());
         }
         self.sync_window()?;
-        self.flush_uploads()?;
-        // windowed frames are not waited for when they are submitted: the command buffer, the dynamic vertex buffer and any mesh
-        // released since then are free again only now
+        // windowed frames are not waited for when they are submitted: the command buffer, the previous frame's staging slot,
+        // the dynamic vertex buffer and any mesh released since then are free again only now
         let mut waited_us: u64 = 0;
         if self.submitted {
             let tw = Instant::now();
@@ -3248,6 +3323,7 @@ impl Gpu {
             waited_us = tw.elapsed().as_micros() as u64;
             self.free_pending();
         }
+        self.marks.read(self.device);
         let aspect = (self.width as f32) / (self.height as f32);
         let view = camera.view_matrix();
         let proj = camera.projection(aspect);
@@ -3353,6 +3429,8 @@ impl Gpu {
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
+        self.marks.reset(self.cmd, marks::BEGIN, marks::POST + 1);
+        self.marks.mark(self.cmd, marks::BEGIN);
         self.record_rows();
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
@@ -3364,6 +3442,7 @@ impl Gpu {
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
             VkClearValue { v: [0.0, 0.0, 0.0, 0.0] },
         ];
+        self.marks.mark(self.cmd, marks::PREPARE);
         // with the look on the scene goes into a pass of its own, which the post passes read (post.rs)
         let (scene_pass, scene_target) = self.post_begin(camera.near, camera.far, tan_x, tan_y);
         let rp = VkRenderPassBeginInfo {
@@ -3575,8 +3654,19 @@ impl Gpu {
         }
         // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
-        // how big it is does not matter much: a figure or a machine near the eye (radius below 0: in every shadow map)
-        self.look_cast(self.dyn_buf, self.dyn_cursor as u64, verts.len() as u32, Vec3::ZERO, Vec3::ZERO, -1.0);
+        let (center, radius) = if self.look.on {
+            let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
+            let mut hi = lo;
+            for v in verts.iter() {
+                lo = Vec3::new(lo.x.min(v.pos[0]), lo.y.min(v.pos[1]), lo.z.min(v.pos[2]));
+                hi = Vec3::new(hi.x.max(v.pos[0]), hi.y.max(v.pos[1]), hi.z.max(v.pos[2]));
+            }
+            let c = (lo + hi) * 0.5;
+            (c, (hi - c).length())
+        } else {
+            (Vec3::ZERO, 0.0)
+        };
+        self.look_cast(self.dyn_buf, self.dyn_cursor as u64, verts.len() as u32, Vec3::ZERO, center, radius);
         self.use_world_pipeline();
         self.push_frame(Vec3::ZERO);
         let offs: [u64; 1] = [self.dyn_cursor as u64];
@@ -3957,18 +4047,29 @@ impl Gpu {
         let r = unsafe { vkEndCommandBuffer(self.cmd) };
         self.in_frame = false;
         vk("vkEndCommandBuffer", r)?;
-        // the shadow maps, if any, go in front of the picture that reads them
+        // staged uploads (if any) go first so both shadows and the picture see them under one submit and one fence
+        let mut cmds: [VkCommandBuffer; 3] = [0usize; 3];
+        let mut cmd_count: u32 = 0;
+        let xfer = self.record_staged_uploads()?;
+        if xfer != 0 {
+            cmds[cmd_count as usize] = xfer;
+            cmd_count += 1;
+        }
         let shadows = if self.look.on { self.look_record_shadows()? } else { 0 };
-        let first = if self.look.on { 0 } else { 1 };
-        let cmds: [VkCommandBuffer; 2] = [shadows, self.cmd];
+        if shadows != 0 {
+            cmds[cmd_count as usize] = shadows;
+            cmd_count += 1;
+        }
+        cmds[cmd_count as usize] = self.cmd;
+        cmd_count += 1;
         let submit = VkSubmitInfo {
             s_type: STRUCTURE_TYPE_SUBMIT_INFO,
             p_next: null(),
             wait_semaphore_count: 0,
             p_wait_semaphores: null(),
             p_wait_dst_stage_mask: null(),
-            command_buffer_count: 2 - (first as u32),
-            p_command_buffers: &cmds[first],
+            command_buffer_count: cmd_count,
+            p_command_buffers: cmds.as_ptr(),
             signal_semaphore_count: 0,
             p_signal_semaphores: null(),
         };
@@ -4058,10 +4159,21 @@ impl Gpu {
         let r = unsafe { vkEndCommandBuffer(self.cmd) };
         self.in_frame = false;
         vk("vkEndCommandBuffer", r)?;
-        // the shadow maps, if any, go in front of the picture that reads them
+        // staged uploads (if any) go first so both shadows and the picture see them under one submit and one fence
+        let mut cmds: [VkCommandBuffer; 3] = [0usize; 3];
+        let mut cmd_count: u32 = 0;
+        let xfer = self.record_staged_uploads()?;
+        if xfer != 0 {
+            cmds[cmd_count as usize] = xfer;
+            cmd_count += 1;
+        }
         let shadows = if self.look.on { self.look_record_shadows()? } else { 0 };
-        let first = if self.look.on { 0 } else { 1 };
-        let cmds: [VkCommandBuffer; 2] = [shadows, self.cmd];
+        if shadows != 0 {
+            cmds[cmd_count as usize] = shadows;
+            cmd_count += 1;
+        }
+        cmds[cmd_count as usize] = self.cmd;
+        cmd_count += 1;
         let wait_sems: [u64; 1] = [self.acquire_sem];
         let wait_stage: [u32; 1] = [PIPELINE_STAGE_TRANSFER_BIT];
         let signal_sems: [u64; 1] = [if have { self.render_sems[index as usize] } else { 0 }];
@@ -4071,8 +4183,8 @@ impl Gpu {
             wait_semaphore_count: if have { 1 } else { 0 },
             p_wait_semaphores: wait_sems.as_ptr(),
             p_wait_dst_stage_mask: wait_stage.as_ptr(),
-            command_buffer_count: 2 - (first as u32),
-            p_command_buffers: &cmds[first],
+            command_buffer_count: cmd_count,
+            p_command_buffers: cmds.as_ptr(),
             signal_semaphore_count: if have { 1 } else { 0 },
             p_signal_semaphores: signal_sems.as_ptr(),
         };
@@ -4449,6 +4561,7 @@ impl Drop for Gpu {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
             self.free_pending();
+            self.marks.destroy(self.device);
             self.save_and_destroy_pipeline_cache();
             self.destroy_post();
             self.destroy_look();
@@ -4459,8 +4572,10 @@ impl Drop for Gpu {
             for b in blocks.iter() {
                 self.destroy_buffer(b.buffer, b.memory);
             }
-            let (b, m) = (self.staging_buf, self.staging_mem);
-            self.destroy_buffer(b, m);
+            for i in 0..2 {
+                let (b, m) = (self.staging_buf[i], self.staging_mem[i]);
+                self.destroy_buffer(b, m);
+            }
             let (b, m) = (self.dyn_buf, self.dyn_mem);
             self.destroy_buffer(b, m);
             let (b, m) = (self.horde_buf, self.horde_mem);

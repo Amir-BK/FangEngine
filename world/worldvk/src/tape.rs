@@ -10,6 +10,7 @@
 //                                that is of the time when they were a choice, and plays in those that it began with (old_towns)
 //   settings KEY=VALUE;...       the menu's settings (settings.rs), with launcher=1 for a session the launcher started; the size is not taken from it
 //   edits N                      the edit file (FANG_EDITS): N lines follow, each after "| "
+//   marker SEED ISLAND X Y NAME  a marker the map had (worldlib's markers.rs): the console can go to one
 // then a line for every frame, `f` and those of these that are not as usual (nothing pressed, nothing built, the step, size and r of the frame before):
 //   t=HEX    the time step, the bits of the f32         k=HEX  keys          b=N  buttons     m=DX,DY  mouse    w=N  wheel     s=WxH  size
 //   x=1      Escape closed the console                  e=1    Escape closed the map or survival's window              l=1  the view is being filled
@@ -165,7 +166,7 @@ pub struct Recorder {
 
 impl Recorder {
     // To the file `path`, None for no name or a file that cannot be written.
-    pub fn new(path: &str, settings: &str) -> Option<Recorder> {
+    pub fn new(path: &str, settings: &str, markers: &str) -> Option<Recorder> {
         if path.len() == 0 {
             return None;
         }
@@ -206,6 +207,9 @@ impl Recorder {
                     head.push_str(&format!("| {}\n", l));
                 }
             }
+        }
+        for l in markers.lines() {
+            head.push_str(&format!("marker {}\n", l));
         }
         head.push_str("go\n");
         eprintln!("worldvk: tape: recording to {}", path);
@@ -334,6 +338,7 @@ fn every() -> u64 {
 
 pub struct Player {
     pub settings: Option<String>, // the session began with
+    pub markers: String,          // that the map had, a line each
     pub steps: Vec<Step>,
     marks: Vec<(u64, [u64; PARTS])>,
     at: usize, // the next of `marks`
@@ -413,7 +418,7 @@ impl Player {
             Ok(t) => t,
             Err(e) => refuse(&format!("cannot read {}: {}", path, e)),
         };
-        let mut p = Player { settings: None, steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
+        let mut p = Player { settings: None, markers: String::new(), steps: Vec::new(), marks: Vec::new(), at: 0, frames: 0, same: 0, parted: None, short: 0, whole: false, unfinished: false, fast: std::env::var("FANG_TAPE_FAST").map_or(false, |v| v == "1") };
         let mut set: Vec<(String, String)> = Vec::new();
         let mut going = false;
         let mut last = Step::new();
@@ -431,6 +436,8 @@ impl Player {
                     going = true;
                 } else if let Some(rest) = line.strip_prefix("settings ") {
                     p.settings = Some(rest.to_string());
+                } else if let Some(rest) = line.strip_prefix("marker ") {
+                    p.markers.push_str(&format!("{}\n", rest));
                 } else if let Some(rest) = line.strip_prefix("set ") {
                     if let Some((name, v)) = rest.split_once('=') {
                         set.push((name.to_string(), v.to_string()));

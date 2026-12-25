@@ -225,6 +225,7 @@ fn format_features(format: u32) -> u32 {
     let moved = FORMAT_FEATURE_SAMPLED_IMAGE_BIT | FORMAT_FEATURE_TRANSFER_SRC_BIT | FORMAT_FEATURE_TRANSFER_DST_BIT;
     let linear = FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     match format {
+        FORMAT_R8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
         FORMAT_R8G8B8A8_UNORM | FORMAT_B8G8R8A8_UNORM => moved | linear | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | FORMAT_FEATURE_BLIT_SRC_BIT | FORMAT_FEATURE_BLIT_DST_BIT,
         // (no R16_UNORM: where WebGPU has it at all, it cannot be filtered)
         FORMAT_R32_SFLOAT => moved | FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | if c[0] != 0 { linear } else { 0 },
@@ -780,6 +781,26 @@ unsafe extern "C" fn vkCmdBindDescriptorSets(cmd: VkCommandBuffer, _bind_point: 
 extern "C" fn vkCmdDraw(cmd: VkCommandBuffer, vertex_count: u32, instance_count: u32, first_vertex: u32, first_instance: u32) {
     record(cmd, OP_DRAW, &[vertex_count, instance_count, first_vertex, first_instance]);
 }
+
+// Timestamps: the queue says it has none (timestamp_valid_bits), so marks.rs never makes a pool and none of these is reached.
+#[unsafe(no_mangle)]
+extern "C" fn vkCreateQueryPool(_device: VkDevice, _info: *const VkQueryPoolCreateInfo, _alloc: *const u8, _out: *mut u64) -> i32 {
+    ERROR_FEATURE_NOT_PRESENT
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkDestroyQueryPool(_device: VkDevice, _pool: u64, _alloc: *const u8) {}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkGetQueryPoolResults(_device: VkDevice, _pool: u64, _first: u32, _count: u32, _bytes: usize, _out: *mut u64, _stride: u64, _flags: u32) -> i32 {
+    NOT_READY
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkCmdResetQueryPool(_cmd: VkCommandBuffer, _pool: u64, _first: u32, _count: u32) {}
+
+#[unsafe(no_mangle)]
+extern "C" fn vkCmdWriteTimestamp(_cmd: VkCommandBuffer, _stage: u32, _pool: u64, _query: u32) {}
 
 #[unsafe(no_mangle)]
 extern "C" fn vkCmdDispatch(cmd: VkCommandBuffer, x: u32, y: u32, z: u32) {

@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`).
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -111,7 +111,7 @@ The project is also a test of how agents build software together.
 - **Checks instead of looking.** Popping at the edge of the view, frame times in flight, take-offs
   and landings on six seeds, parked cars, walks through 24 houses: each has a shell script that answers
   in text, with a verdict or with numbers to compare. `tools/check-all.sh` runs the standard set (builds,
-  proofs, flight, default pictures) in about four minutes.
+  proofs, flight, the server, default pictures) in about twenty minutes, once a day; `--branch` is the three-minute part.
 - **Sessions that can be played again.** A session in the window is recorded as a tape and replays exactly. F8 files a report
   with that tape; `tools/report.sh` then replays it, searches the commits for the one that broke it, shortens it to what
   matters, and makes a clip of before and after ([docs/design/feedback.md](docs/design/feedback.md)).

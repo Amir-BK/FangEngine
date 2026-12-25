@@ -258,10 +258,8 @@ impl World {
         }
         let brass = self.pal.hex(BRASS);
         let plank = self.pal.hex(PLANK);
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for k in 0..self.slots[i].open.len() {
                 let h = &self.slots[i].open[k];
                 let fr = Frame { x: h.spec.lcx - ox, y: h.spec.lcy - oy, fx: h.spec.fx, fy: h.spec.fy };
@@ -278,7 +276,8 @@ impl World {
 
     // Doors on their way open or shut, and those that shake.
     pub fn step_doors(&mut self, dt: f64) {
-        for i in 0..self.slots.len() {
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for k in 0..self.slots[i].open.len() {
                 let doors = &mut self.slots[i].open[k].doors;
                 for n in 0..doors.len() {
