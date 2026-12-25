@@ -114,7 +114,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
   two tabs of one browser are the same player, so a second player on the same computer needs another browser profile, a private window, or the Windows exe.
 - **When the server is started again** the games that are running find back by themselves within some seconds. With `--save` it knows everybody and they stand where they stood; without it, those who come with a key that it
   has never seen are new players who keep that key.
-- **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
+- **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there, or by the landing, too, when six such places have a zombie within 30 m.
 - **Until the world round it is there** (mostly under a second, 5 to 6 s when 16 come back into 16 towns at once, 15 s at most) who arrives or comes back is told nothing of the island, and its game goes on saying that it is joining.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
 - **Being sent away:** a line whose key comes on another line, or whose player the keeper sends off, is told why and kept for a second more, in which nothing it says counts. Closed at once it could lose that word (4 of 20 did), and the game would come back by itself.
