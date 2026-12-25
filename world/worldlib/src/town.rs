@@ -613,6 +613,8 @@ fn rich_roof(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, wall_mat
     roof_on(b, &Frame { x: s.lcx - ox, y: s.lcy - oy, fx: s.fx, fy: s.fy }, pal, s, wall_mat);
 }
 
+pub(crate) const ROOF_THICK: f64 = 7.0; // a pitched one's tiles, over the shape that is met
+
 // The same, in a frame the caller has.
 pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_mat: u8) {
     let wall = crate::civic::wall_colour(pal, s);
@@ -628,7 +630,7 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
     let top = s.top();
     if s.pitched {
         let rh = roof_rise(s);
-        let thick = 7.0;
+        let thick = ROOF_THICK;
         // half the span the roof slopes over, and half the length of the ridge
         let span = if s.ridge_lat { s.d * 0.5 } else { s.w * 0.5 };
         let len = (if s.ridge_lat { s.w * 0.5 } else { s.d * 0.5 }) + 18.0;
@@ -969,6 +971,22 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
     }
     let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
+    // what is broken out of its walls is dark from there
+    let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
+    for n in 0..doors.holes.len() {
+        let h = &doors.holes[n];
+        let c = h.cut;
+        if h.left > 0.0 || c.side < 0 || h.lot_x != spec.lcx || h.lot_y != spec.lcy {
+            continue;
+        }
+        let v = if c.side == 0 || c.side == 2 { c.t0 } else { c.t1 };
+        b.mat = MAT_PLAIN;
+        if c.along_i {
+            fr.cuboid(b, c.lo, c.hi, v - 1.5, v + 1.5, c.z0, c.z1, pal.hex(0x252524));
+        } else {
+            fr.cuboid(b, v - 1.5, v + 1.5, c.lo, c.hi, c.z0, c.z1, pal.hex(0x252524));
+        }
+    }
 }
 
 // The closed house as edit mode shows it before it stands (pointer.rs). No window of it is lit: which are is drawn by the house's name,
