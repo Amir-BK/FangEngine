@@ -103,7 +103,8 @@ impl Fight {
             return (0.0, 0.0);
         }
         let size = match self.last {
-            weapon::BAT => 1.0,
+            weapon::BAT | weapon::NAIL_BAT => 1.0,
+            weapon::SPEAR => 0.9,
             weapon::HATCHET => 0.8,
             weapon::KNIFE => 0.35,
             _ => 0.5,

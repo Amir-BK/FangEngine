@@ -133,6 +133,15 @@ fn state(g: &Game, s: &HouseSpec) -> Option<(usize, usize, usize, usize)> {
 
 pub fn run(c: &mut Check) {
     println!("keep:");
+    // the file has things by their names, word by word
+    let mut same = 0;
+    for a in 0..item::COUNT {
+        let name = item::def(a as u8).name;
+        let words: Vec<&str> = name.split_whitespace().collect();
+        let first = (0..item::COUNT).find(|b| item::def(*b as u8).name == name);
+        same += (words.join(" ") == name && name.len() > 0 && first == Some(a)) as usize;
+    }
+    c.line(same == item::COUNT, "every thing has a name of its own, which the file keeps as it is");
     let mut g = new_game();
     g.world.set_rich(true);
     calm(&mut g, 300);

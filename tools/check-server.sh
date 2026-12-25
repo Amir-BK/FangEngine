@@ -63,13 +63,15 @@ for _ in $(seq 100); do grep -q '^worldserver:' "$O/server.txt" && break; sleep 
 node world/worldserver/check.mjs $PORT sesame "$SECONDS_OF_NOISE" "$(sed -n 's/^worldserver:.* world \([0-9a-f]*\) .*/\1/p' "$O/server.txt")" | tee "$O/clients.txt"
 grep -q '^ALL PASS' "$O/clients.txt" || status=1
 kill -0 $server 2>/dev/null; verdict $? "the server still runs"
-lin tools/server-parts.sh "$O" stop $PORT forget; wait $server 2>/dev/null
+lin tools/server-parts.sh "$O" stop $PORT; wait $server 2>/dev/null
+stamp=$(lin tools/server-parts.sh "$O" stamp $PORT)
+lin tools/server-parts.sh "$O" stop $PORT forget
 grep -q '^worldserver: the world is saved, .* ground, [1-9][0-9]* players' "$O/server.txt"; verdict $? "told to end, it saves its world"
 grep '^step' "$O/server.txt" | sed 's/^/     /'
 
 # the inventory: on a server that has a save of the format before it
 PORT=$((20000 + RANDOM % 20000))
-node world/worldserver/bags.mjs save tools/fixtures/save3-full.bin "$O/bags.bin" || status=1
+node world/worldserver/bags.mjs save tools/fixtures/save3-full.bin "$O/bags.bin" "${stamp:?}" || status=1
 lin tools/server-parts.sh "$O" load $PORT "$O/bags.bin"
 world=
 : > "$O/bags.txt"

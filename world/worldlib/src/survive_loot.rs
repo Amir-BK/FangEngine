@@ -498,7 +498,7 @@ fn things_for(seed: u32, kind: u8, kinds: &Vec<u8>, out: &mut Vec<Rolled>) {
 
 // The word for an item in a prompt.
 pub fn word(id: item::ItemId) -> &'static str {
-    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans"];
+    const SHORT: [&str; item::COUNT] = ["beans", "soup", "ration bar", "chips", "chocolate", "crackers", "apple", "peanut butter", "soda", "cereal", "MRE", "water", "bandages", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "rounds", "shells", "rifle rounds", "wood", "nails", "cloth", "scrap", "clothes", "Mosin-Nagant", "M1 Garand", "Winchester", "bread loaf", "cheese wedge", "pear", "strawberry jam", "wild berries", "field mushrooms", "twine", "duct tape", "batteries", "soap", "daypack", "field pack", "hiking pack", "tactical pack", "cap", "beanie", "boonie hat", "jacket", "hoodie", "vest", "cargo pants", "submachine gun", "fire bottle", "T-shirt", "jeans", "nail bat", "wooden spear", "jam bread", "cheese bread"];
     if (id as usize) < SHORT.len() {
         SHORT[id as usize]
     } else {
@@ -557,6 +557,20 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
         slab(out, x, y, z, turn, -13.0, 2.0, 3.4, 3.4, dark);
         slab(out, x, y, z, turn, -6.0, 12.0, 2.2, 2.2, wood);
         slab(out, x, y, z, turn, 8.0, 16.0, 4.0, 4.0, Color::rgb(188, 140, 84));
+    } else if id == item::NAIL_BAT {
+        slab(out, x, y, z, turn, -13.0, 2.0, 3.4, 3.4, dark);
+        slab(out, x, y, z, turn, -6.0, 12.0, 2.4, 2.4, Color::rgb(96, 100, 106));
+        slab(out, x, y, z, turn, 8.0, 16.0, 4.0, 4.0, Color::rgb(188, 140, 84));
+        slab(out, x, y, z + 1.2, turn, 10.0, 1.4, 9.5, 1.2, steel);
+        slab(out, x, y, z + 2.6, turn + 0.35, 13.0, 1.4, 9.5, 1.2, steel);
+    } else if id == item::SPEAR {
+        slab(out, x, y, z, turn, 0.0, 30.0, 2.0, 2.0, wood);
+        slab(out, x, y, z + 0.2, turn, 11.0, 4.0, 2.8, 2.6, Color::rgb(176, 148, 102));
+        slab(out, x, y, z + 0.3, turn, 17.5, 7.0, 2.8, 1.1, pale);
+    } else if id == item::JAM_BREAD || id == item::CHEESE_BREAD {
+        let top = if id == item::JAM_BREAD { Color::rgb(176, 46, 56) } else { Color::rgb(228, 194, 72) };
+        slab(out, x, y, z, turn, 0.0, 10.0, 7.0, 2.4, Color::rgb(172, 124, 72));
+        slab(out, x, y, z + 2.4, turn, 0.0, 8.6, 5.8, 0.8, top);
     } else if id == item::PISTOL {
         slab(out, x, y, z, turn, 1.0, 13.0, 3.2, 2.6, dark);
         slab(out, x - (sin(turn) as f64) * -3.6, y + (cos(turn) as f64) * -3.6, z, turn, -3.5, 4.0, 6.0, 2.4, Color::rgb(70, 56, 46));
@@ -1171,6 +1185,13 @@ impl Survival {
                 if let Some(u) = self.door {
                     self.use_door(world, u);
                     self.door = self.find_door(world, score);
+                } else if self.craft.target.is_some() || self.craft.target_prop.is_some() {
+                    if !self.craft_use_world() {
+                        if let Some(t) = self.loot.target {
+                            self.use_target(t);
+                            self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
+                        }
+                    }
                 } else if let Some(t) = self.loot.target {
                     self.use_target(t);
                     self.loot.target = if self.loot.search.is_none() && self.loot.container.is_none() { self.find_target(world, &s.aim).0 } else { None };
@@ -1202,6 +1223,9 @@ impl Survival {
         }
         if let Some(u) = &self.door {
             return Some(if u.occupied { "Doorway blocked".to_string() } else if u.open { "Close door".to_string() } else if u.barred { "Take the bars off".to_string() } else { "Open door".to_string() });
+        }
+        if let Some(cp) = self.craft_prompt() {
+            return Some(cp);
         }
         let t = self.loot.target?;
         let mut words = String::new();

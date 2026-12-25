@@ -25,7 +25,7 @@ use worldlib::survive_held::{self, Holding, StanceBlend, PALM};
 const DT: f32 = 1.0 / 60.0;
 const W: i32 = 1600;
 const H: i32 = 1000;
-const NAMES: [&str; 11] = ["fists", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "mosin", "garand", "winchester", "smg"];
+const NAMES: [&str; weapon::COUNT] = ["fists", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "mosin", "garand", "winchester", "smg", "nail_bat", "spear"];
 
 const CHEST: usize = 3;
 const NECK: usize = 4;
@@ -205,7 +205,7 @@ fn faults(f: &Figure, w: u8, d: &Doing, h: &Held) -> [f32; FAULTS] {
     out[5] = degrees(front(&c).dot(front(&e)));
     // the haft, from past the fists to its head (13 cm steps; a gun's stock is meant to touch)
     if !gun && w != weapon::FISTS {
-        let long = if w == weapon::BAT { 0.7 } else if w == weapon::HATCHET { 0.33 } else { 0.22 };
+        let long = if w == weapon::BAT || w == weapon::NAIL_BAT { 0.7 } else if w == weapon::SPEAR { 0.85 } else if w == weapon::HATCHET { 0.33 } else { 0.22 };
         let skull = between(ch, NECK).0.lerp(between(ch, HEAD).0 + between(ch, HEAD).1 * 0.13, 0.75);
         for k in 1..9 {
             let p = h.grip + h.x * (long * k as f32 / 8.0);
