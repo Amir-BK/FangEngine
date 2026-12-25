@@ -178,6 +178,7 @@ pub struct World {
     pub(crate) look: Look,
     pub pal: Pal,
     pub slots: Vec<Chunk>,
+    pub(crate) open_slots: Vec<usize>, // sorted slot indices with live chunks and non-empty `open`
     pub radius: i32, // view distance: chunks streamed and drawn on each side of the camera chunk
     pub rmax: i32,   // the largest radius this world can hold
     pub w: i32,      // slots per side: 2 * rmax + 1
@@ -198,7 +199,8 @@ pub struct World {
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
-    pub blocks: Blocks, // what the player has built (blocks.rs), until a new life
+    pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
+    pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub(crate) eyes: Vec<[i32; 2]>, // the chunks the eyes were in when the streaming last ran; for one eye, the camera's alone
     pub(crate) many: bool,          // chunks are kept for several eyes (for_many): found by `places`, not in a ring
@@ -227,7 +229,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -272,6 +274,19 @@ impl World {
         self.cache.ready_isle(&self.seed);
     }
 
+    fn set_open_slot(&mut self, i: usize, has_open: bool) {
+        let mut pos = 0;
+        while pos < self.open_slots.len() && self.open_slots[pos] < i {
+            pos += 1;
+        }
+        let found = pos < self.open_slots.len() && self.open_slots[pos] == i;
+        if has_open && !found {
+            self.open_slots.insert(pos, i);
+        } else if !has_open && found {
+            self.open_slots.remove(pos);
+        }
+    }
+
     // The one place where a slot is emptied.
     pub(crate) fn empty_slot(&mut self, i: usize) {
         if self.slots[i].live {
@@ -280,6 +295,7 @@ impl World {
             }
             self.live -= 1;
         }
+        self.set_open_slot(i, false);
         self.slots[i] = Chunk::empty();
     }
 
@@ -307,15 +323,14 @@ impl World {
     fn apply_to_plan(&mut self, i: usize) {
         if self.plans[i].stamp != self.edits_stamp {
             self.plans[i].apply(&self.cache.edits, self.edits_stamp);
+            self.plans[i].wreck(&self.doors.wrecks);
         }
     }
 
     // A furniture line's place, or a removal's circle, met an open house: its chunk is to be built again, and no other.
     fn stale_rooms(&mut self, marks: &Vec<Mark>) {
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for k in 0..self.slots[i].open.len() {
                 let s = self.slots[i].open[k].spec;
                 if marks.iter().any(|m| housewalk::footprint_away(&s, m[1], m[2]) <= m[3].max(0.0)) {
@@ -409,6 +424,15 @@ impl World {
             }
         }
         let mut k = 0;
+        while k < self.doors.wrecks.len() {
+            let (x, y) = (self.doors.wrecks[k].lot_x, self.doors.wrecks[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.wrecks.remove(k);
+            } else {
+                k += 1;
+            }
+        }
+        let mut k = 0;
         while k < self.doors.holes.len() {
             let (x, y) = (self.doors.holes[k].lot_x, self.doors.holes[k].lot_y);
             if change.renamed(self, x, y) {
@@ -423,10 +447,17 @@ impl World {
     // seen again.)
     pub fn rebuilding(&self) -> bool {
         let rad = self.radius;
-        for i in 0..self.slots.len() {
-            let s = &self.slots[i];
-            if s.live && s.stale && self.seen_within(s.cx, s.cy, rad) {
-                return true;
+        for k in 0..self.eyes.len() {
+            let ex = self.eyes[k][0];
+            let ey = self.eyes[k][1];
+            for dy in -rad..(rad + 1) {
+                for dx in -rad..(rad + 1) {
+                    if let Some(i) = self.get(ex + dx, ey + dy) {
+                        if self.slots[i].stale {
+                            return true;
+                        }
+                    }
+                }
             }
         }
         false
@@ -483,6 +514,24 @@ impl World {
         true
     }
 
+    // What was felled near a base in an earlier session goes again (keep.rs), as break_things() did it.
+    pub(crate) fn fell_again(&mut self, felled: Vec<edits::Removal>) {
+        let mut e = self.edits.clone();
+        let mut name = String::new();
+        for i in 0..self.seed.len {
+            name.push(self.seed.name[i] as char);
+        }
+        if e.is_empty() {
+            e.world = name.clone();
+            e.organic = self.organic;
+        }
+        if e.world != name || e.organic != self.organic || e.removals.len() + e.places.len() + felled.len() > edits::MAX_EDITS {
+            return;
+        }
+        e.removals.extend(felled);
+        self.change_edits(e);
+    }
+
     // Has any change of the edits since `edits_stamp` was `since` reached the rectangle (x0, y0, x1, y1)? What every keeper of
     // something built from the world asks: the chunks, the cars' groups, the stand-ins' tiles.
     pub fn touched(&self, since: u32, rect: [f64; 4]) -> bool {
@@ -514,6 +563,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
 
@@ -532,6 +582,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
 
@@ -588,6 +639,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
 
@@ -600,6 +652,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
 
@@ -648,6 +701,7 @@ impl World {
         self.install_edits();
         self.doors.clear();
         self.blocks.clear();
+        self.wiped = self.wiped.wrapping_add(1);
         self.drop_all();
     }
 
@@ -790,6 +844,7 @@ impl World {
             self.built_far += 1;
         }
         self.slots[i] = ch;
+        self.set_open_slot(i, !self.slots[i].open.is_empty());
         if came {
             self.live += 1;
             if self.many {
@@ -1085,6 +1140,68 @@ impl World {
         false
     }
 
+    // Gathers the (slot, house) pairs of open houses that can reach within `reach` of (x, y), in the same chunk order as push_houses.
+    pub(crate) fn open_houses_near(&self, x: f64, y: f64, reach: f64, out: &mut Vec<(usize, usize)>) {
+        out.clear();
+        if !self.houses {
+            return;
+        }
+        let span = reach + HOUSE_SPAN;
+        let cx0 = ((x - span) / 1000.0).floor() as i32;
+        let cx1 = ((x + span) / 1000.0).floor() as i32;
+        let cy0 = ((y - span) / 1000.0).floor() as i32;
+        let cy1 = ((y + span) / 1000.0).floor() as i32;
+        for cy in cy0..(cy1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                if let Some(i) = self.get(cx, cy) {
+                    let open = &self.slots[i].open;
+                    for k in 0..open.len() {
+                        let h = &open[k];
+                        if (h.cx - x).abs() <= h.reach + reach && (h.cy - y).abs() <= h.reach + reach {
+                            out.push((i, k));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn push_house_list(&self, houses: &[(usize, usize)], x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
+        let mut moved = false;
+        for idx in 0..houses.len() {
+            let (i, k) = houses[idx];
+            if self.slots[i].open[k].push(x, y, r, z) {
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    pub(crate) fn stand_in_list(&self, houses: &[(usize, usize)], x: f64, y: f64, z: f64) -> f64 {
+        let mut best = self.blocks.surface(x, y, z).map(|h| h.max(self.footing(x, y)));
+        if self.houses {
+            for idx in 0..houses.len() {
+                let (i, k) = houses[idx];
+                let h = &self.slots[i].open[k];
+                if let Some((sh, inside)) = h.surface(x, y, z) {
+                    let sh = if inside { sh } else { sh.max(self.footing(x, y)) };
+                    if best.is_none() || sh > best.unwrap_or(0.0) {
+                        best = Some(sh);
+                    }
+                }
+                if let Some(rh) = self.roof_under(i, h, x, y, z) {
+                    if best.is_none() || rh > best.unwrap_or(0.0) {
+                        best = Some(rh);
+                    }
+                }
+            }
+        }
+        match best {
+            Some(h) => h,
+            None => self.footing(x, y),
+        }
+    }
+
     // Pushes a walker out of the walls, rails and stairs of the open houses near it. True if it moved.
     pub fn push_houses(&self, x: &mut f64, y: &mut f64, r: f64, z: f64) -> bool {
         let mut moved = false;
@@ -1264,7 +1381,11 @@ impl World {
     // How far the camera may go from p towards q (x, y, height) before it comes within `grow` of a wall, floor or ceiling of an open
     // house: a fraction of the way, 1 if nothing is there.
     pub fn house_enter(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> f64 {
-        let mut best = 1.0f64;
+        self.house_way(p, q, grow).far(1.0)
+    }
+
+    pub fn house_way(&self, p: [f64; 3], q: [f64; 3], grow: f64) -> housewalk::Way {
+        let mut way = housewalk::Way::open();
         let cx0 = ((p[0] - HOUSE_SPAN) / 1000.0).floor() as i32;
         let cx1 = ((p[0] + HOUSE_SPAN) / 1000.0).floor() as i32;
         let cy0 = ((p[1] - HOUSE_SPAN) / 1000.0).floor() as i32;
@@ -1274,15 +1395,17 @@ impl World {
                 if let Some(i) = self.get(cx, cy) {
                     let open = &self.slots[i].open;
                     for k in 0..open.len() {
-                        best = best.min(open[k].enter(p, q, grow));
+                        open[k].enter(p, q, grow, &mut way);
                     }
                 }
             }
         }
         if self.blocks.any() {
-            best = best.min(self.blocks.enter(p, q, grow).0);
+            let t = self.blocks.enter(p, q, grow).0;
+            way.free = way.free.min(t);
+            way.tight = way.tight.min(t);
         }
-        best
+        way
     }
 
     // The doorway, or the hole in a wall, that (x, y) at about the height z is in or right before, for who fills it with blocks: the middle
@@ -1294,10 +1417,8 @@ impl World {
         const BLOCK: f64 = 40.0;
         let mut best = 1.0e9;
         let mut found = None;
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for h in self.slots[i].open.iter() {
                 if (h.cx - at.0).abs() > h.reach + BEFORE || (h.cy - at.1).abs() > h.reach + BEFORE {
                     continue;
@@ -1334,10 +1455,8 @@ impl World {
     pub fn house_beside(&self, x: f64, y: f64, far: f64) -> Option<(f64, f64, f64, f64)> {
         let mut best = 1.0e9;
         let mut found = None;
-        for i in 0..self.slots.len() {
-            if !self.slots[i].live {
-                continue;
-            }
+        for idx in 0..self.open_slots.len() {
+            let i = self.open_slots[idx];
             for h in self.slots[i].open.iter() {
                 let d = ((h.cx - x) * (h.cx - x) + (h.cy - y) * (h.cy - y)).sqrt() - h.reach;
                 if d < far && d < best {

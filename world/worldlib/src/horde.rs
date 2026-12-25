@@ -84,6 +84,7 @@ struct Mate {
 // All that are awake, for who is next to whom, and what finding the way needs.
 pub struct Herd {
     graphs: Vec<Graph>,
+    tick: u32, // of those: which was used last
     near: Vec<Obstacle>,
     mates: Vec<Mate>,
     heads: Vec<u32>,
@@ -142,7 +143,7 @@ pub fn residents(world: &World, cx: i32, cy: i32, home: &Feet, salt: u32, fast: 
 
 impl Herd {
     pub fn new() -> Herd {
-        Herd { graphs: Vec::new(), near: Vec::new(), mates: Vec::new(), heads: vec![NONE; BUCKETS] }
+        Herd { graphs: Vec::new(), tick: 0, near: Vec::new(), mates: Vec::new(), heads: vec![NONE; BUCKETS] }
     }
 
     // A resident as it stands in the world. None: not yet, its house has no rooms so far.
@@ -282,7 +283,7 @@ impl Herd {
             if w.round {
                 if b.way_t == 0 || flat(ox, oy, b.way_x, b.way_y) < 8.0 {
                     let goal = house_at(world, gx, gy, gz);
-                    let way = route(&mut self.graphs, world, [ox, oy, oz], [gx, gy, gz], r, goal);
+                    let way = route(&mut self.graphs, &mut self.tick, world, [ox, oy, oz], [gx, gy, gz], r, goal);
                     b.way_x = way.0;
                     b.way_y = way.1;
                     b.way_t = if way.2 { WAY_KEEP } else { 0 };

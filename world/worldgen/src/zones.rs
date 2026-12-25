@@ -238,6 +238,7 @@ pub struct LakeCache {
     at: Vec<LakeAt>, // the same slots
     side: i32,       // slots per side
     pub made: u32,   // shapes built so far (for who watches what the cache misses)
+    towns: TownCache,
 }
 
 // Where a region's lake is, without its shape: a few microseconds to find.
@@ -267,7 +268,7 @@ impl LakeCache {
             s.push(empty_shape());
         }
         let none = LakeAt { live: false, sh: 0, island: 0, rx: 0, ry: 0, lake: None };
-        LakeCache { s: s, at: vec![none; (side * side) as usize], side: side, made: 0 }
+        LakeCache { s: s, at: vec![none; (side * side) as usize], side: side, made: 0, towns: TownCache::new() }
     }
 
     // The slot of region (rx, ry).
@@ -284,7 +285,7 @@ impl LakeCache {
         if e.live && e.sh == seed.sh && e.island == seed.island && e.rx == rx && e.ry == ry {
             return e.lake;
         }
-        let lake = lake_for_region(seed, rx, ry);
+        let lake = lake_with(seed, &mut self.towns, rx, ry);
         self.at[i] = LakeAt { live: true, sh: seed.sh, island: seed.island, rx: rx, ry: ry, lake: lake };
         lake
     }

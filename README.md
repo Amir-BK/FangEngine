@@ -613,11 +613,12 @@ much as real ones, since nobody is farther than about 100 m). Then a gun wanders
 through them than over the shoulder. Standing in the sights, **Shift** holds the breath for up to four seconds, which costs stamina; **Z** sets the sights to the
 next distance, which the screen shows beside the weapon. "Advanced Ballistics" in the menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
 
-**Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees and, piece by piece, the walls and windows of homes; bullets
+**Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.
+What you build stays: after you die, and when you start the game again (`fang-base.txt` beside the settings file; delete it for an untouched world).
 
 A helicopter and an An-2 stand side by side on the apron of the airfield nearest the start, in survival and in flight; **F** takes the one
 you stand beside, and the other stays where it was left. In survival that airfield is about 1 km north-east of the first start.

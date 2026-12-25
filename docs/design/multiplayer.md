@@ -414,7 +414,7 @@ Zombies that only stand before one are no danger, and nobody could do anything a
 - **Proved** (`minds::standin`): a blow of a zombie takes its whole time, whom it is for and which way does not change on the way, and nobody is caught except at the end of a lunge; from one blow of a player to the next go at least as many steps as were asked for. Reaches, times and lines of sight are worldlib's, out of single player's own tables.
 - **How it is checked** (`check-horde.sh`, lane `fists`, `world/netwalk`'s `standin.rs`): one steps aside three times and is not caught, then stands still and wakes elsewhere with the same full pack; one is behind a shut door with a zombie outside that hears it, strikes, and nothing happens to either until the player is outside again; the same is asked of the world with a zombie 1 m off, the door shut and open; one strikes with
   its back to them; a blow in every input comes no more often than it may; two fight, both see the same ones fall in the same step, and those stay dead over a restart. Nine planted
-  faults were each found: a lunge through the door, a blow through it, a blow backwards, one in every step, a hold on whoever has stepped aside, the bag emptied, the dead not written down, nobody told of the
+  faults were each found by the lane as it was first (its door and its blows are judged a little otherwise since): a lunge through the door, a blow through it, a blow backwards, one in every step, a hold on whoever has stepped aside, the bag emptied, the dead not written down, nobody told of the
   jump, nor of one that falls.
 - **What it costs:** nothing that can be measured. 16 players in 16 towns for 65 s took the server 150.6 thousand million instructions, and 151.7 before the stand-in; the difference is chance.
 
@@ -424,12 +424,12 @@ Zombies that only stand before one are no danger, and nobody could do anything a
 |---|---|
 | `minds` | `pub mod standin`, and `due` in `specs/Lib.antt` |
 | `worldserver`, `horde.rt` | `Zombie.blow`, `Horde.standin`, `strike`, `forget`, `known`, and in `act` the lines after "the stand-in"; in `told` those that fall |
-| `worldserver`, `island.rt` | `Player`'s `fists`, `aim` and `moved`, `is_caught`, `strike`, `take_away`. (`refused` and `Horde::nearest`, an arrival away from zombies, can stay) |
+| `worldserver`, `island.rt` | `Player`'s `fists`, `aim`, `moved` and `left` (with the lines in `arrive` that ask for it), `is_caught`, `strike`, `take_away`. (`refused`, `BY_OTHERS`, `WIDER` and `Horde::nearest`, an arrival away from zombies, can stay) |
 | `worldserver`, `main.rt` | `tell_moved`, the option `--caught stay` (three lanes of `check-horde.sh`, `check-together.sh`, `server-parts.sh` and `check-container.sh` use it, whose players stand about for something else), the two upper bits of a figure's state in `others` |
 | `wire` | `Tell::Moved` (16), if a death is told otherwise; the states 5 to 8 of a zombie; bit 8 of an input's `held` |
 | `worldlib` | in `led.rs` `strikes`, `blows`, `taken`; in `shared.rs` the left button and `arms_at`; in `mob.rs` and `throng.rs` the states 5 to 8, `attacks`, `fell`, `swings`; in `survive_sounds.rs` their sounds |
 | `netplay`, `worldvk` | `moved` and its line; the `blows` of `online.rs` |
-| Checks | the lane `fists`; that a scripted player can step aside (`dodges` in `netwalk`), if the real blows need something else; the blow in `check-online.mjs` |
+| Checks | the lane `fists`, also in `check-all.sh`'s step `check-horde`; that a scripted player can step aside (`dodges` in `netwalk`), if the real blows need something else; the blow in `check-online.mjs` |
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

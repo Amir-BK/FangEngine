@@ -115,6 +115,7 @@ pub struct IsleRoads {
     pub places: Places, // the places there is one of (places.rs); their lots come after the lodge's
     piece_at: Shelf,
     node_at: Shelf,
+    lot_at: Shelf,
 }
 
 // One piece of land with its roads found, but not drawn yet.
@@ -831,6 +832,19 @@ impl IsleRoads {
         }
     }
 
+    // Adds the lots whose pad box can come within `reach` of [x0, y0, x1, y1], in ascending index order.
+    pub fn lots_near(&self, x0: f64, y0: f64, x1: f64, y1: f64, reach: f64, out: &mut Vec<OLot>) {
+        let m = reach + 1.0;
+        let mut near = self.lot_at.near(x0 - m, y0 - m, x1 + m, y1 + m);
+        near.sort();
+        for i in 0..near.len() {
+            let l = self.lots[near[i] as usize];
+            if crate::organic::lot_near(&l, x0, y0, x1, y1, reach) {
+                out.push(l);
+            }
+        }
+    }
+
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let all = isles(seed);
         let mut park = None;
@@ -914,6 +928,11 @@ impl IsleRoads {
                 out.lots.push(l);
             }
         }
+        let mut lot_middles: Vec<[f64; 2]> = Vec::new();
+        for i in 0..out.lots.len() {
+            lot_middles.push([out.lots[i].px, out.lots[i].py]);
+        }
+        out.lot_at = Shelf::new(&lot_middles);
         out.places = places;
         out
     }
@@ -1218,7 +1237,7 @@ impl Laid<'_> {
 
     fn drawn(&mut self, seed: &Seed) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: self.cut_off.clone(), joined: self.joined, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, places: Places::none(), piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
         if self.p.len() > 0 {
             let (roads, entries) = draw(&mut self.net, &self.p, &self.goals, &self.ends);
             out.roads = roads;

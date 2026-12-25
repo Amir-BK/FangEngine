@@ -128,6 +128,7 @@ pub const MEMORY_PROPERTY_HOST_CACHED_BIT: u32 = 8;
 // ---- formats, images -----------------------------------------------------------------------------------------------
 pub const FORMAT_R32G32B32_SFLOAT: u32 = 106;
 pub const FORMAT_R32G32B32A32_SFLOAT: u32 = 109;
+pub const FORMAT_R8_UNORM: u32 = 9;
 pub const FORMAT_R8G8B8A8_UNORM: u32 = 37;
 pub const FORMAT_B8G8R8A8_UNORM: u32 = 44;
 pub const FORMAT_R32G32_SFLOAT: u32 = 103;
@@ -696,6 +697,22 @@ pub struct VkFramebufferCreateInfo {
 #[derive(Clone, Copy)]
 pub struct VkClearValue {
     pub v: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkClearAttachment {
+    pub aspect_mask: u32,
+    pub color_attachment: u32,
+    pub clear_value: VkClearValue,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkClearRect {
+    pub rect: VkRect2D,
+    pub base_array_layer: u32,
+    pub layer_count: u32,
 }
 
 #[repr(C)]
@@ -1363,6 +1380,7 @@ unsafe extern "C" {
     pub fn vkCmdBlitImage(cmd: VkCommandBuffer, src: u64, src_layout: u32, dst: u64, dst_layout: u32, count: u32, regions: *const VkImageBlit, filter: u32);
     // the colour is a VkClearColorValue (a union of four floats, ints or uints) in C; four floats are all that is used
     pub fn vkCmdClearColorImage(cmd: VkCommandBuffer, image: u64, layout: u32, color: *const VkClearValue, range_count: u32, ranges: *const VkImageSubresourceRange);
+    pub fn vkCmdClearAttachments(cmd: VkCommandBuffer, attachment_count: u32, attachments: *const VkClearAttachment, rect_count: u32, rects: *const VkClearRect);
 
     // window system integration; the loader exports these (VK_KHR_surface and VK_KHR_xcb_surface are instance extensions,
     // VK_KHR_swapchain a device one)

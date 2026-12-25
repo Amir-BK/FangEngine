@@ -1,10 +1,13 @@
-// survive_window - B at a window: out through it. The way out of a house whose doors are lost: whoever is inside has to go round by a
+// survive_window - E held at a window: out through it. The way out of a house whose doors are lost: whoever is inside has to go round by a
 // door. From upstairs it costs health, and the glass is heard down the street. Nobody gets through the bars before the windows of a
 // police station's ground floor. Ours, not ZombieGame's.
 
 use worldgen::civic;
 
+use fang::math::{cos, sin};
+
 use crate::character::Character;
+use crate::doorways::AHEAD;
 use crate::housewalk;
 use crate::survive::{EventKind, Survival};
 use crate::shelves::score_of;
@@ -14,6 +17,7 @@ const REACH: f64 = 62.0; // game units from the pane
 const SIDE: f64 = 14.0; // so far beside the frame one still gets hold of it
 const LANDS: [f64; 4] = [52.0, 70.0, 95.0, 125.0]; // before the wall, the first that is free
 const TAKES: f64 = 0.62; // seconds
+const HOLD: f64 = 0.5; // seconds E is held first: let go of sooner, it does what E does there anyway
 const HOP: f64 = 16.0; // over the sill
 const FALL_FREE: f64 = 70.0; // a drop that does no harm
 const FALL_COSTS: f64 = 0.12; // health a unit beyond it
@@ -75,6 +79,14 @@ impl Survival {
                         if d < 0.0 || d > REACH {
                             continue;
                         }
+                        // the glass itself has to be ahead, not a wall beside it: nobody jumps out who turned to do something else
+                        let glass = u.max(c.lo).min(c.hi);
+                        let (ga, gf) = if c.along_i { (glass, face + out * 4.0) } else { (face + out * 4.0, glass) };
+                        let (gx, gy) = housewalk::to_world(&h.spec, ga, gf);
+                        let (gx, gy) = (gx - px, gy - py);
+                        if -((sin(self.gaze) as f64) * gx + (cos(self.gaze) as f64) * gy) < AHEAD * (gx * gx + gy * gy).sqrt() {
+                            continue;
+                        }
                         let mid = u.max(c.lo + BODY).min((c.hi - BODY).max(c.lo + BODY));
                         for n in 0..LANDS.len() {
                             let w = face + out * LANDS[n];
@@ -103,8 +115,11 @@ impl Survival {
     }
 
     // Before the zombies think: the prompt, the jump and the landing.
-    pub fn window_step(&mut self, world: &World, ch: &mut Character, pressed: bool, dt: f64) {
+    // At a window E waits: whether it is a tap, which opens, takes or searches what else is there, or is held is not known before.
+    pub fn window_step(&mut self, world: &World, ch: &mut Character, pressed: bool, held: bool, dt: f64) {
         self.leap_at = None;
+        let hold = self.leap_hold;
+        self.leap_hold = None;
         if let Some(mut l) = self.leap {
             l.t += dt;
             let p = (l.t / TAKES).min(1.0);
@@ -131,15 +146,33 @@ impl Survival {
             }
             return;
         }
-        if self.hid || self.hide_at.is_some() || self.ui_open() || self.loot.search.is_some() || self.barring.is_some() || self.slip.is_some() || self.bar_prompt() {
+        if self.hid || self.ui_open() || self.loot.search.is_some() || self.barring.is_some() || self.slip.is_some() {
             return;
         }
-        self.leap_at = self.window_ahead(world);
-        if let (Some(l), true) = (self.leap_at, pressed) {
+        // (E held puts a filled blueprint in reach together: survive_craft.rs)
+        self.leap_at = if self.craft_ready() { None } else { self.window_ahead(world) };
+        let hold = if pressed && self.leap_at.is_some() { Some(0.0) } else { hold };
+        let done = match hold {
+            Some(h) => h + dt,
+            None => return,
+        };
+        if !held || self.leap_at.is_none() {
+            self.use_late = true;
+        } else if done < HOLD {
+            self.leap_hold = Some(done);
+        } else if let Some(l) = self.leap_at {
             self.leap_at = None;
             self.leap = Some(l);
             self.foes.noise(l.from[0], l.from[1], l.from[2], HEARD);
             self.event(EventKind::Smash, l.from[0], l.from[1], l.from[2], 0.0);
+        }
+    }
+
+    // How long E has been held at a window, 0 to 1.
+    pub fn leap_progress(&self) -> Option<f64> {
+        match self.leap_hold {
+            Some(h) => Some((h / HOLD).min(1.0)),
+            None => None,
         }
     }
 }

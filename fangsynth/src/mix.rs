@@ -10,7 +10,10 @@ use crate::voice::Voice;
 use crate::{BLOCK, RATE};
 
 pub const MAX_INPUTS: usize = 6;
+#[cfg(not(target_arch = "wasm32"))]
 pub const MAX_VOICES: usize = 48; // more than this at once are not started (Mixer::dropped counts them)
+#[cfg(target_arch = "wasm32")]
+pub const MAX_VOICES: usize = 20; // fewer in a single-threaded browser frame
 const LOG2_E: f32 = 1.44269504;
 const FADE_IN: f32 = 0.12; // seconds
 const FADE_OUT: f32 = 0.25;

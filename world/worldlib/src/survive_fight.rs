@@ -86,6 +86,7 @@ pub struct Fight {
     pub ready: f64,    // seconds the figure stays turned to where it struck or shot
     pub swings: u32,
     met: bool, // the last blow met something (drawing only)
+    pub warded: u32, // the zombie that blow is for (its id, 0: none): it does not get its bite in before the blow lands
     pub coming: f64, // seconds until the blow under way lands (weapon::wind_up); 0: none is
     pub marks: Vec<Mark>,
     pub held: Option<InHand>,
@@ -118,7 +119,7 @@ impl Fight {
         for w in 0..weapon::COUNT {
             zero[w] = ballistics::usual(w as u8) as u8;
         }
-        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
+        Fight { cooldown: 0.0, reload_left: 0.0, loaded: [0; weapon::COUNT], swung: 10.0, shot: 10.0, tracers: Vec::new(), rounds: Vec::new(), zero: zero, rng: Rng::new(seed | 1), reloading: weapon::FISTS, bloom: weapon::BLOOM_BASE, spread: 0.0, ready: 0.0, swings: 0, met: false, warded: 0, coming: 0.0, marks: Vec::new(), held: None, unseen: false, last: weapon::FISTS, blend: StanceBlend::new() }
     }
 
     // How far off the cross-hair a shot of the gun in hand may go, radians (the shotgun's fan included); 0 without a gun.
@@ -357,6 +358,7 @@ impl Survival {
     pub fn fight_rest(&mut self, ch: &mut Character) {
         ch.arms = Overlay::none();
         ch.motion.arms_at(weapon::FISTS, 10.0, 0, 10.0);
+        ch.invalidate_pose();
         self.fight.held = None;
         self.fight.reload_left = 0.0;
         self.fight.ready = 0.0;
@@ -441,6 +443,12 @@ impl Survival {
             self.fight.coming = weapon::wind_up(w);
             lands = self.fight.coming <= 0.0;
             self.fight.ready = BLOW_READY + self.fight.coming;
+            self.fight.warded = 0;
+            if !lands {
+                if let Some((i, _near)) = self.struck_by(world, boom.yaw, w) {
+                    self.fight.warded = self.foes.list[i].id;
+                }
+            }
             self.needs.spend(SWING_COST * def.stamina);
             self.event(EventKind::Swing, px, py, pz, w as f64);
         }
@@ -515,6 +523,7 @@ impl Survival {
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
+        ch.invalidate_pose();
         self.fight.held = None;
         if def.gun && boom.sights >= survive_sights::SWAP {
             self.fight.held = Some(self.sights_held(s.aim, ch, boom, holding));
@@ -648,8 +657,26 @@ impl Survival {
     // Where there is nobody it goes into what stands there (survive_break.rs).
     fn strike(&mut self, world: &mut World, aim: &Aim, yaw: f32, w: u8) {
         let def = weapon::def(w);
-        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
+        let (px, py) = (self.player.x, self.player.y);
         self.loud(NOISE_MELEE);
+        let fx = -(sin(yaw) as f64);
+        let fy = -(cos(yaw) as f64);
+        if let Some((i, near)) = self.struck_by(world, yaw, w) {
+            let z = self.foes.list[i];
+            let kind = foe::def(z.kind);
+            let d = near.sqrt().max(1.0);
+            let at = [z.x - (z.x - px) / d * kind.radius * 0.6, z.y - (z.y - py) / d * kind.radius * 0.6, z.z + 38.0 * kind.scale];
+            self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
+            self.fight.mark(at, true);
+            self.fight.met = true;
+        } else if self.hack(world, aim, fx, fy, w) {
+            self.fight.met = true;
+        }
+    }
+
+    // The nearest zombie a blow of weapon `w` along `yaw` would meet now, and the square of how far it is.
+    fn struck_by(&mut self, world: &World, yaw: f32, w: u8) -> Option<(usize, f64)> {
+        let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
         let fx = -(sin(yaw) as f64);
         let fy = -(cos(yaw) as f64);
         let mut best: Option<usize> = None;
@@ -667,17 +694,7 @@ impl Survival {
                 best = Some(i);
             }
         }
-        if let Some(i) = best {
-            let z = self.foes.list[i];
-            let kind = foe::def(z.kind);
-            let d = near.sqrt().max(1.0);
-            let at = [z.x - (z.x - px) / d * kind.radius * 0.6, z.y - (z.y - py) / d * kind.radius * 0.6, z.z + 38.0 * kind.scale];
-            self.hurt_zombie(world, i, def.damage, false, px, py, def.stagger, def.push);
-            self.fight.mark(at, true);
-            self.fight.met = true;
-        } else if self.hack(world, aim, fx, fy, w) {
-            self.fight.met = true;
-        }
+        best.map(|i| (i, near))
     }
 
     // Both hands against whoever is close in front: they reel back, and the nearest falls over. It costs stamina, hurts nobody and is
