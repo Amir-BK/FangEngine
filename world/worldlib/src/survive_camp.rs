@@ -330,12 +330,17 @@ impl Survival {
             Some(id) => id,
             None => return false,
         };
-        if self.camp.store_of(id).map_or(false, |k| self.camp.stores[k].g.cargo.len() > 0) {
-            self.fort_say("Empty it first");
+        if self.camp_full(id) {
+            self.fort_say("Empty the crate to take it down");
             return true;
         }
         self.camp.work = Some(Work { id: id, done: 0.0 });
         true
+    }
+
+    // Is something in it?
+    fn camp_full(&self, id: u32) -> bool {
+        self.camp.store_of(id).map_or(false, |k| self.camp.stores[k].g.cargo.len() > 0)
     }
 
     pub fn camp_progress(&self) -> Option<(f64, &'static str)> {
@@ -347,6 +352,10 @@ impl Survival {
             return None;
         }
         let p = self.craft.prop(self.camp.near?)?;
+        // (not offered while something is in it; who presses B all the same is told why)
+        if self.camp_full(p.id) {
+            return None;
+        }
         Some(format!("Hold B: take down {}", camp::word(p.kind)))
     }
 

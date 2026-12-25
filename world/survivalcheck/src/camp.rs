@@ -308,10 +308,11 @@ fn crates(c: &mut Check) {
     survival_mut(&mut g).loot.opened = None;
     calm(&mut g, 0, 2);
     let words = survival(&g).use_prompt().unwrap_or_default();
+    let offered = survival(&g).camp_prompt().is_some();
     // it is not taken down with things in it
     calm(&mut g, KEY_B, 150);
     calm(&mut g, 0, 2);
-    c.line(words == "Open the crate (3 inside)" && prop(&g, PROP_CRATE).is_some() && cargo(&g) == 3, "B does not take it down while something is in it");
+    c.line(words == "Open the crate (3 inside)" && !offered && prop(&g, PROP_CRATE).is_some() && cargo(&g) == 3, "B is not offered, and does not take it down, while something is in it");
     // open, and walked away from
     press(&mut g, KEY_E);
     let open = survival(&g).crate_open().is_some();
