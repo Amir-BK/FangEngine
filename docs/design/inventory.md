@@ -19,7 +19,7 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
   what was there back where it came from; without room for that, nothing happens and the screen says so.
 - **The window** (I): left what lies near and the container that is open, in the middle the figure with its places, right the grids of all that is worn, one under another. Drag; R turns while dragging; double click uses, wears or takes in hand; X drops; Ctrl and
   drag splits a stack. All of it also by keys and by gamepad, as the window has now.
-- **Changing clothes:** a garment dropped on a place that is taken changes with what is there: the old one goes into free hands, else on the ground, with its things.
+- **Changing clothes:** a garment dropped on a place that is taken changes with what is there: the old one goes into free hands, else on the ground, with its things. One that is picked up (E, a click, a double click) changes by itself with a worn one that is empty and has less room, which then lies on the ground: a jacket for the T-shirt (`Bag::change`; single player).
 
 ## Sizes
 
@@ -83,7 +83,7 @@ Sizes and stacks are in the sum `rules` (`walker::rules`), so the marks of stagi
 
 The pictures are the item meshes (`survive_loot::item_meshes`; a weapon's is the model one holds) projected once on the CPU and drawn as overlay triangles (`Gpu::hud_triangle`): no texture, shader or image, the same on every backend. Clothes are flat shapes, since a folded bundle says nothing. The figure is the player's own rich figure in what he wears, worked out again only when that changes. While the window is open the bars, the clock and the weapon readout give way to it; how one is stands in a line over it. Closed, it costs nothing but the hotbar's pictures.
 
-What the design did not say: a click takes a loose thing that lies near, and opens a garment with room in it (a double click takes that one); the mark goes with the pointer; one click on a thing of a container takes it; a long column scrolls and a narrow frame puts the places over the two columns; the things of a house's shelves are not listed in the vicinity (only what lies on the ground), and are taken with **E** as before.
+What the design did not say: a click takes a loose thing that lies near, and opens a garment with room in it (a double click takes that one); the mark goes with the pointer; one click on a thing of a container takes it; a long column scrolls and a narrow frame puts the places over the two columns; the vicinity also lists the things of a house that a hand gets at from where one stands, whichever way one faces (`survive_within.rs`: on the floor, on furniture, behind a front that stands open; not behind a shut one), and a click takes them, clothes too, which are not opened there. Single player: in a shared world the list is the ground alone, and what is on the shelves is taken with **E**.
 
 **As built: online** (protocol 7, save format 4; the messages and the file are in [worldserver/README.md](../../world/worldserver/README.md)). The server's players and the garments on its ground are `gamerules` lists, changed by proved functions of `areas` (`carry.rt`, `ground.rt`, `goods.rt`); the client sends cells and a count and never a list. Proved in `areas`: a request makes and loses no item, "no" changes nothing, and lists stay `neat`; `neat` and `loose` are decided by functions of `gamerules`, proved both ways, for what comes from a file. Not proved: the server's own part (who is within reach, that a list is told when it changed, the looks, the 6 steps).
 

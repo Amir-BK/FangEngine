@@ -634,6 +634,82 @@ fn emptied_then_shut(c: &mut Check) {
     c.line(tried >= 5 && good == tried, "E, again and again before a front: opened, emptied, then shut");
 }
 
+// The things of a house in the bag's window: those behind a front are in its list while that stands open, and can be taken from it.
+fn from_the_window(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 600);
+    survival_mut(&mut g).loot.ground.clear();
+    let specs = open_specs(&g);
+    let mut found: Option<(HouseSpec, Thing)> = None;
+    for h in 0..specs.len() {
+        let list = things_of(&mut g, &specs[h]);
+        for t in list.iter() {
+            // (of several behind one front, so that some are left when one is taken)
+            let behind = list.iter().filter(|o| o.piece == t.piece && o.inside).count();
+            if found.is_none() && behind >= 2 && t.inside && swing_of(&g, &specs[h], t.piece) == Some(0.0) && stand_at_front(&mut g, &specs[h], t.piece) {
+                found = Some((specs[h], *t));
+            }
+        }
+    }
+    let (spec, t) = match found {
+        Some(v) => v,
+        None => {
+            c.line(false, "a house with two things behind a shut front");
+            return;
+        }
+    };
+    let mine: Vec<Thing> = things_of(&mut g, &spec).iter().filter(|o| o.piece == t.piece && o.inside).map(|o| *o).collect();
+    let _ = stand_at_front(&mut g, &spec, t.piece);
+    let left = |g: &mut Game| -> usize { things_of(g, &spec).iter().filter(|o| o.piece == t.piece && o.inside).count() };
+    // which of them the window has: (its id there, the item)
+    let listed = |g: &Game| -> Vec<(u32, item::ItemId)> {
+        let s = survival(g);
+        let view = s.window_view(worldlib::people::Outfit::default());
+        let theirs = |id: u32| s.loot.within.iter().any(|w| w.id == id && mine.iter().any(|o| o.id == w.n));
+        view.near.iter().filter(|n| theirs(n.id)).map(|n| (n.id, n.item)).collect()
+    };
+    survival_mut(&mut g).bag.list.clear();
+    quiet(&mut g, KEY_I, 1);
+    quiet(&mut g, 0, 2);
+    let hidden = survival(&g).ui_open() && listed(&g).is_empty();
+    quiet(&mut g, KEY_I, 1);
+    quiet(&mut g, 0, 2);
+    let forgotten = survival(&g).loot.within.is_empty();
+    let _ = stand_at_front(&mut g, &spec, t.piece);
+    press_e(&mut g);
+    quiet(&mut g, 0, 30);
+    quiet(&mut g, KEY_I, 1);
+    quiet(&mut g, 0, 2);
+    let first = listed(&g);
+    println!("      {} things behind the front, {} in the window once it is open", mine.len(), first.len());
+    c.line(hidden && forgotten && first.len() == mine.len(), "the bag's window lists what is in a piece while its front stands open");
+    survival_mut(&mut g).bag.list.clear();
+    if first.len() > 0 {
+        survival_mut(&mut g).act(Action::PickUp(first[0].0));
+    }
+    quiet(&mut g, 0, 1);
+    let took = first.len() > 0 && survival(&g).bag.count(first[0].1) > 0;
+    let rest = listed(&g);
+    c.line(took && left(&mut g) == mine.len() - 1 && rest.len() == first.len() - 1 && rest.iter().all(|r| first.contains(r)), "a click takes one of them, and the others stay what they were");
+    survival_mut(&mut g).bag.list.clear();
+    if rest.len() > 0 {
+        survival_mut(&mut g).act(Action::TakeGround { id: rest[0].0, to: Cell::on(HANDS), turned: false, count: 1 });
+    }
+    quiet(&mut g, 0, 1);
+    let held = rest.len() > 0 && survival(&g).bag.hand().map(|e| (e.item, e.count)) == Some((rest[0].1, 1));
+    c.line(held, "and one is dragged into the hands");
+    // far away it cannot be asked for any more
+    let again = listed(&g);
+    let (x, y) = (g.ch.x, g.ch.y);
+    let before = left(&mut g);
+    g.teleport(x + 400.0, y + 400.0, 0.0);
+    for l in first.iter().chain(again.iter()) {
+        survival_mut(&mut g).act(Action::PickUp(l.0));
+    }
+    quiet(&mut g, 0, 1);
+    c.line(left(&mut g) == before, "nor is one taken from afar");
+}
+
 fn fronts_work(c: &mut Check) {
     let mut g = new_game();
     quiet(&mut g, 0, 600);
@@ -1494,6 +1570,7 @@ pub fn run(c: &mut Check) {
     underfoot(c);
     start(c);
     fronts_work(c);
+    from_the_window(c);
     emptied_then_shut(c);
     if let Some(case) = house(c) {
         order(c, &case);

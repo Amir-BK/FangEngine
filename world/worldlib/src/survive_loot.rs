@@ -32,6 +32,7 @@ use crate::shelves::{distance_to, house_key, reach_of, Key, Opening, Shelves, Ta
 use crate::spots::{self, Bounds, Home, Laid, NO_PIECE};
 use crate::survive::{Aim, EventKind, Step, Survival};
 use crate::survive_foes::Body;
+use crate::survive_within::Within;
 use crate::town::HouseSpec;
 use crate::world::World;
 
@@ -78,6 +79,8 @@ pub struct Loot {
     pub container: Option<Container>, // open in its window
     pub opened: Option<u32>,          // a garment with things in it, open where it lies (Ground::id)
     made: u32,                        // the last id given to a thing on the ground
+    pub within: Vec<Within>,          // the things of a house within reach, while a window is open (survive_within.rs),
+    pub(crate) named: u32,            // and the last number given to one
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched body, with what is left in it
     pub shelves: Shelves,             // the things and fronts of the houses
@@ -152,7 +155,7 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
+        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, within: Vec::new(), named: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
     }
 
     // A thing comes to lie on the ground, with what is in it. Answers its id.
@@ -1044,10 +1047,10 @@ impl Survival {
         if open && !self.drawers_seen.contains(&at) {
             self.drawers_seen.push(at);
             self.drawer_new = true;
+            self.drawer_kind = t.thing;
         }
         if open {
             let (px, py, pz) = (self.player.x, self.player.y, self.player.z);
-            self.drawer_kind = t.thing;
             let quiet = if self.sneaking { loot::SNEAK_NOISE } else { 1.0 };
             self.foes.noise(px, py, pz, loot::NOISE_RADIUS * quiet);
         }
@@ -1067,7 +1070,7 @@ impl Survival {
             for k in 0..g.cargo.len() {
                 parted.push(g.cargo[k]);
             }
-            if self.bag.receive(&parted) {
+            if self.take_garment(&parted) {
                 (count, true)
             } else {
                 (0, false)
@@ -1112,12 +1115,12 @@ impl Survival {
     }
 
     // One thing of a house into the bag (as much as goes).
-    fn take_thing(&mut self, hx: i64, hy: i64, id: u64) {
+    pub(crate) fn take_thing(&mut self, hx: i64, hy: i64, id: u64) {
         let t = match self.loot.shelves.thing(hx, hy, id) {
             Some(t) => t,
             None => return,
         };
-        let got = self.bag.add(t.stack.item, t.stack.count);
+        let got = self.take_in(t.stack);
         if got == 0 {
             self.event(EventKind::NoRoom, t.x, t.y, t.z, t.stack.item as f64);
             return;
@@ -1200,6 +1203,7 @@ impl Survival {
             }
         }
         self.loot.closed = false;
+        self.look_within(world);
     }
 
     // What E would do here, in words; None if nothing.
@@ -1310,7 +1314,7 @@ impl Survival {
             }
             None => return,
         };
-        let got = self.bag.add(s.item, s.count);
+        let got = self.take_in(s);
         if got == 0 {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             self.event(EventKind::NoRoom, x, y, z, s.item as f64);

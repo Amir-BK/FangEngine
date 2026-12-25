@@ -13,6 +13,7 @@ use crate::people::Outfit;
 use crate::shelves::distance_to;
 use crate::survive::{Action, EventKind, Survival};
 use crate::survive_loot::Ground;
+use crate::survive_within::OF_HOUSE;
 
 fn usable(what: ItemId) -> bool {
     let k = item::def(what).kind;
@@ -102,14 +103,34 @@ impl Survival {
     }
 
     // What has changed with a thing and can lie nowhere else is at the player's feet.
-    fn lay_left(&mut self, left: Vec<Entry>) {
+    pub(crate) fn lay_left(&mut self, left: Vec<Entry>) {
         if left.len() > 0 {
             let (x, y, z) = (self.player.x, self.player.y, self.player.z);
             self.drop_parted(&left, x, y, z);
         }
     }
 
-    fn no_room(&mut self, what: ItemId) {
+    // A garment comes in with what is in it (as `bag::part` gives it): in the place of an empty one with less room, which then lies on the
+    // ground, else where there is room. False: there is none.
+    pub(crate) fn take_garment(&mut self, parted: &[Entry]) -> bool {
+        match self.bag.change(parted) {
+            Some(old) => {
+                self.lay_left(old);
+                true
+            }
+            None => self.bag.receive(parted),
+        }
+    }
+
+    // Things that are found come in, as many as there is room for. Answers how many.
+    pub(crate) fn take_in(&mut self, s: Stack) -> u16 {
+        if bag::is_clothing(s.item) && s.count == 1 {
+            return self.take_garment(&[bag::loose(s.item, 1)]) as u16;
+        }
+        self.bag.add(s.item, s.count)
+    }
+
+    pub(crate) fn no_room(&mut self, what: ItemId) {
         let (x, y, z) = (self.player.x, self.player.y, self.player.z);
         self.event(EventKind::NoRoom, x, y, z, what as f64);
     }
@@ -364,6 +385,9 @@ impl Survival {
                 near.push(Near { id: g.id, item: g.stack.item, count: g.stack.count, cargo: &g.cargo });
             }
         }
+        for w in self.loot.within.iter() {
+            near.push(Near { id: w.id, item: w.stack.item, count: w.stack.count, cargo: &[] });
+        }
         View { list: &self.bag.list, hot: self.bag.hot, home: self.hand_from, bag_open: self.bag_open, found: found, opened: opened, near: near, outfit: outfit, mark: self.selected, shared: None }
     }
 
@@ -383,6 +407,10 @@ impl Survival {
     }
 
     fn pick_up(&mut self, id: u32) {
+        if id & OF_HOUSE != 0 {
+            self.pick_within(id);
+            return;
+        }
         if let Some(i) = self.in_reach(id) {
             self.take_ground(i);
         }
@@ -410,6 +438,10 @@ impl Survival {
     }
 
     fn take_ground_to(&mut self, id: u32, to: Cell, turned: bool, count: u16) {
+        if id & OF_HOUSE != 0 {
+            self.take_within_to(id, to, turned, count);
+            return;
+        }
         let i = match self.in_reach(id) {
             Some(i) => i,
             None => return,
@@ -449,6 +481,10 @@ impl Survival {
     }
 
     fn key_ground(&mut self, id: u32, key: usize) {
+        if id & OF_HOUSE != 0 {
+            self.key_within(id, key);
+            return;
+        }
         let i = match self.in_reach(id) {
             Some(i) => i,
             None => return,

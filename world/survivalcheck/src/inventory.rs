@@ -290,6 +290,24 @@ fn taking(c: &mut Check) {
     act(&mut g, Action::TakeGround { id: jacket, to: Cell::on(TOP), turned: false, count: 1 });
     c.line(on(&g, TOP) == Some(item::JACKET) && count(&g, item::BEANS) == 1 && on(&g, HANDS) == Some(item::TEE) && survival(&g).loot.ground.is_empty(), "a jacket is dragged from the ground onto the body with what is in it, the T-shirt into the hands");
 
+    // with something in the hands: the jacket for the T-shirt, which holds nothing; not a T-shirt for a jacket, nor for one that is in use
+    let mut g = game(Bag::new());
+    give(&mut g, item::BAT, 1);
+    let jacket = lay(&mut g, item::JACKET, 1);
+    act(&mut g, Action::PickUp(jacket));
+    let s = survival(&g);
+    let shirt = s.loot.ground.len() == 1 && s.loot.ground[0].stack.item == item::TEE;
+    c.line(on(&g, TOP) == Some(item::JACKET) && on(&g, HANDS) == Some(item::BAT) && shirt, "a jacket that is picked up with a bat in hand is put on, and the empty T-shirt lies on the ground");
+    let tee = survival(&g).loot.ground[0].id;
+    act(&mut g, Action::PickUp(tee));
+    c.line(on(&g, TOP) == Some(item::JACKET), "nobody changes a jacket for a T-shirt that way");
+    let mut g = game(Bag::new());
+    give(&mut g, item::BAT, 1);
+    give(&mut g, item::BEANS, 1);
+    let trousers = lay(&mut g, item::CARGO_PANTS, 1);
+    act(&mut g, Action::PickUp(trousers));
+    c.line(on(&g, LEGS) == Some(item::JEANS) && count(&g, item::BEANS) == 1 && on_ground(survival(&g), trousers) == 1, "nor the jeans that have something in them");
+
     // dropping part of a stack
     let mut g = game(Bag::new());
     give(&mut g, item::NAILS, 30);
