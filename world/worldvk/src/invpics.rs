@@ -315,12 +315,13 @@ fn garment_picture(shape: &Vec<Patch>, main: u8, paint: &Vec<[u8; 3]>) -> Pictur
     picture
 }
 
-// A hat's or pack's colour on the figure in place of the one its bundle on the ground has (survive_loot::shape).
+// A hat's or pack's colour on the figure in place of the one its bundle on the ground has (survive_loot::shape). (The daypack has no roll:
+// its lid has the colour of its pocket.)
 fn dyed(id: ItemId, c: [u8; 3], paint: &Vec<[u8; 3]>) -> [u8; 3] {
     let dark = c == [44, 46, 50];
     let region = match id {
         item::CAP | item::BEANIE | item::BOONIE => if dark { people::R_HAT_TRIM } else { people::R_CAP },
-        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => if dark { people::R_PACK_ROLL } else if c == [72, 54, 40] { people::R_PACK_ACCENT } else { people::R_PACK_MAIN },
+        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK => if dark && id != item::DAYPACK { people::R_PACK_ROLL } else if dark || c == [72, 54, 40] { people::R_PACK_ACCENT } else { people::R_PACK_MAIN },
         _ => return c,
     };
     paint[region as usize]
