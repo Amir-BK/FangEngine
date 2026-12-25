@@ -264,8 +264,11 @@ a landing without a parachute.
 | `Ask::Leave` | out, or a jump in the air |
 | `Tell::Ride { step, answered, what, id, bits }` | after a `Now` for whoever drives or dives: the ride's bits (65 a car, 81 a bicycle, 85 a boat, 86 a dive, 184 an aircraft), which only worldlib reads. 15 a second: 1 to 3 KB/s for a driver |
 | `Tell::Rolls { step, list }` | every vehicle that moves or has somebody in it, and everybody in the air, within 1 km (aircraft 3 km): number, kind, place, three angles, two numbers for its looks (wheels or rotor, flaps or canopy), who sits where. About 30 bytes each |
-| `Tell::Stands { ... }` | a record that stands: number, which of the seed's it was, place, angle, style and paint; or that it is gone |
+| `Tell::Stands { ... }` | a record that stands: number, which of the seed's it was, place, angle, style and paint, and for a bicycle whether it lies and to which side (one that lies is a lower obstacle); or that it is gone |
 | `Tell::Broke { ... }` | a fence or post that a car went through, named as in the generator, until it stands again after 2 h |
+
+A bicycle's bell is a bit of `held`; the server rings it on the press and no oftener than every 12 steps (0.4 s, which the game for one player counts by the frame today), wakes the zombies near and tells everybody near (`Tell::Heard { what, at }`, new: the protocol has no sounds yet). So with coming off: everybody near hears the clatter and sees the getting up, and the server
+keeps the rider where he fell for `bikes::DOWN` (24 steps), or his own game, which does, would be ahead of it.
 
 Flaps and hover are sent as the wanted setting, not as a press, so a lost line cannot leave them the other way round.
 
