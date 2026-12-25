@@ -7,6 +7,7 @@ use survival::bag::Stack;
 use survival::breaking;
 use survival::building;
 use survival::door;
+use survival::structure;
 use survival::weapon;
 
 use crate::breakwall::WallHit;
@@ -118,6 +119,28 @@ impl Survival {
                 return true;
             }
         }
+        // boards over a window, or a patch
+        if let Some((t, i)) = world.fort_met(a, b) {
+            if t <= tw.min(tt) && stop > t - 0.08 {
+                if posts {
+                    return false;
+                }
+                let at = [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t];
+                self.fight.mark(at, false);
+                let f = world.doors.forts[i];
+                let (stuff, size) = structure::face(f.kind, f.stage);
+                let part = breaking::blow(w, stuff, size);
+                self.loud(breaking::KNOCK);
+                if part <= 0.0 {
+                    self.event(EventKind::Chop, at[0], at[1], at[2], stuff as f64);
+                    self.tell(stuff, 1.0, true);
+                } else {
+                    self.debris.burst(at, (fx, fy), 2, 4.0, stuff);
+                    let _ = self.wear_fort(world, i, part * structure::strength(f.kind, f.stage), true);
+                }
+                return true;
+            }
+        }
         // a door, or a piece of furniture
         let door = world.door_met(a, b);
         let piece = world.furniture_met(a, b);
@@ -195,9 +218,16 @@ impl Survival {
             self.tell(breaking::DOOR, 1.0, true);
             return;
         }
-        let whole = world.doors.full + if world.door_barred(d) { door::BARS } else { 0.0 };
-        let broken = world.hack_door(d, part);
-        self.tell(breaking::DOOR, (world.door_hp(d) / whole).max(0.0).min(1.0), false);
+        let (_left, whole) = world.door_holds(d);
+        let broken = match world.beam_at(d) {
+            Some(n) => {
+                world.shake_door(d);
+                let _ = self.wear_fort(world, n, world.doors.full * part, false);
+                false
+            }
+            None => world.hack_door(d, part),
+        };
+        self.tell(breaking::DOOR, (world.door_holds(d).0 / whole).max(0.0).min(1.0), false);
         if !broken {
             self.debris.burst(at, way, 2, 4.0, breaking::DOOR);
             return;
@@ -205,6 +235,7 @@ impl Survival {
         self.debris.burst([x, y, z + 32.0], way, 9, 16.0, breaking::DOOR);
         self.breaking.broken += 1;
         self.event(EventKind::DoorBroken, x, y, z, 0.0);
+        self.forts_fall(world);
         self.loud(breaking::CRASH);
         self.leave(world, breaking::DOOR, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, z);
     }
@@ -282,6 +313,7 @@ impl Survival {
         self.breaking.low = !world.way_through(m.slot, m.house, &m.cut);
         // on the side of the wall the player is on: nobody has to climb after it
         self.leave(world, m.stuff, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, floor);
+        self.forts_fall(world);
         self.foes.forget_ways();
     }
 

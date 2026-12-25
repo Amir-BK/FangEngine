@@ -172,3 +172,47 @@ Keep pure rules in `world/survival` (Rattle dialect, zero external crates, no `s
 3. **Slice F3 — Standalone Single-Storey Buildings (Tier 1A):** `40×40` stilt foundations/floors, thin stud/plank/metal walls, corner posts, doorframes, window-walls, and swinging wooden doors (`door.rs`).
 4. **Slice F4 — Multi-Storey, Roofs & Real Indoors (Tier 1A):** Stairs/ramps, retractable rope ladders (`ladders.md`), 2nd-floor decks with connectivity checks, flat/pitched Roof Panels registering `world.indoors` & rain occlusion.
 5. **Slice F5 — Co-op Blueprints & Territory:** Follow [`docs/design/coop-building.md`](coop-building.md) (squads, permissions, Protocol 8 `wire` sync, staging pallets, `resets.rt` exemption, `.rt` concurrency proofs).
+
+---
+
+## As built: slice F1 (25 December 2026)
+
+Rules: `survival/src/structure.rs`. The pieces, the keys, zombies and the drawing: `worldlib/src/survive_fortify.rs`. Zombies in windows: `worldlib/src/survive_sill.rs`. Plans and the list beside the bag: `worldvk/src/fortifydraw.rs`. Saving: `keep.rs`. Check: `survivalcheck fortify`.
+
+| Piece | Stages | Each costs | Bears (a walker's blows; a door: 6) | Hammering |
+|---|---|---|---|---|
+| Window planks | 4 | 1 wood, 2 nails | 4 each | 1.2 s, heard at 210 |
+| Window plate | 1 | 1 scrap, 2 nails, 1 tape | 24 | 2.4 s, 280 |
+| Wall patch | nailers, planks, metal | 1 wood 2 nails; the same; 2 scrap 2 nails | 7, 7, 18 | 1.2, 1.4, 2.4 s, 240 to 300 |
+| Door bar | beam, metal on it | 1 wood 2 nails; 1 scrap | 15, 12 | 1.8, 1.4 s, 220 |
+
+- **Planning.** T before the opening that is looked at, within 62 units of the wall: planks, at a window T again a plate, then nothing. A plan costs nothing; dropping it gives back all that was brought, onto the floor if the bag is full. With the bag open the rows of
+  FORTIFY do the same for one kind, in both modes. The console word is `fort` (`planks`, `plate`, `patch`, `bar`, `list`).
+- **Building.** E brings all that is at hand, from the bag first and then from the floor within 85 units; held, it hammers. Letting go, a blow or stepping away stops the work where it is. With the key still down the next plank follows while there is material.
+  A new stage mends what is under it.
+- **Taking down.** E held at a finished piece, 0.9 s a stage: all of its materials if more than half of that stage is left, else what breaking it leaves.
+- **What it stops.** A patch stops bodies from its first stage, and sight and shots from the second. Planks stop sight each over its quarter of the window, a plate over all of it. Nobody climbs out of a window with anything on it.
+- **Zombies** beat on a patch or on boards as on a door. In the check a walker is through a whole patch in 74 s (an open hole: 1 s), and through a door with a plated beam in 65 s (without: 11 s). Stages go one by one, the last first, and leave some of their materials.
+  The player's own axe breaks pieces too. When a window or a door is broken, what was nailed to it falls to the floor.
+- **Zombies climb through windows** that are left as they are, in to the player or out after them, and very slowly: 8 s from the ground to the floor, ferals too, one at a time in a window. One hears their hands on the frame. In the window they bite nobody; a blow
+  makes them reel and stay, a shove (V) throws them out again, and boards nailed up before they are over the sill keep them out. Brutes do not fit. They choose by the way: a window counts as 700 units more to walk, and 100 for each point that its boards, or a
+  shut door, still bear. So a near door is beaten on as ever, and a barred one sends them to a window. A window with no room to come down behind it (a wardrobe) is none for them, nor is one from which furniture shuts off the way on, nor is one on a police station's ground floor, which has bars.
+- **Round the furniture.** Who comes in by a window can come down behind a counter or a table with its chairs, and the way by the doorways of a house, which knows no furniture, held them there for good. One that climbed in, or that a room has held up for 2 s, now
+  finds its way through the free squares (8 units) of that storey: `worldlib/src/survive_rooms.rs`.
+- **The switch.** `blueprint_build` is on in both modes. "Blueprint Building" in the options (Audio & HUD) turns it off, also in the middle of a game, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. What stands stays.
+- **Kept.** Pieces, plans that something was brought to, crafted things and their blueprints are in `fang-base.txt` and outlast a death. Round a piece the house stays as it was, as round a cube; crafted things keep nothing round them (decided so).
+  Hardcore has a base of its own there, apart from arcade's.
+
+**Otherwise than planned above**
+
+- Zombies do not wait `TRIES` (2 s) before a patch. The hole stays a way in for their routing, as a shut door does; one that first looked for a way round lost interest before it struck.
+- B, not E, does all the work on a door's beam, since E opens the door. The quick bars that B always put up are still there where no beam is planned.
+- A hole that one can walk through is two broken pieces, one over the other, and each takes a patch of its own. One patch already keeps bodies out.
+- The plans are drawn see-through on the opening; there are no drop-zone brackets in the bag window.
+
+**Not there**
+
+- The panes: a window has no broken state, so a zombie climbs through and the glass looks as before.
+- Pieces and patches on houses that are not open yet (far off) are not drawn.
+- Sliding doors (hangars, the barn's front) and doors wider than 70 units take no beam. No sounds of their own: they use those of crafting.
+- Slices F2 to F5.

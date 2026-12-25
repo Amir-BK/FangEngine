@@ -97,6 +97,9 @@ impl Survival {
             return;
         }
         let (x, y, z) = world.door_place(u.at);
+        if !u.open && self.fort_lift(world, u.at) {
+            return;
+        }
         if u.barred {
             world.unbar_door(u.at, door::BARS);
             self.event(EventKind::Barred, x, y, z, 0.0);
@@ -240,7 +243,15 @@ impl Survival {
     pub fn knock_doors(&mut self, world: &mut World) {
         for i in 0..self.foes.knocks.len() {
             let (at, damage) = self.foes.knocks[i];
-            let broken = world.hit_door(at, damage);
+            // (a beam behind it takes the blow)
+            let broken = match world.beam_at(at) {
+                Some(n) => {
+                    world.shake_door(at);
+                    let _ = self.wear_fort(world, n, damage, false);
+                    false
+                }
+                None => world.hit_door(at, damage),
+            };
             let (x, y, z) = world.door_place(at);
             // any door of the house the player is in, and what is near
             let h = &world.slots[at.slot].open[at.house];
@@ -248,8 +259,8 @@ impl Survival {
             let near = own || (x - self.player.x).abs().max((y - self.player.y).abs()) < TOLD;
             if near {
                 // the screen tells how long the one just struck will hold
-                let whole = world.doors.full + if world.door_barred(at) { door::BARS } else { 0.0 };
-                let left = (world.door_hp(at).max(0.0) / whole).min(1.0);
+                let (left, whole) = world.door_holds(at);
+                let left = (left / whole).min(1.0);
                 // of several the weakest, and one that is down for as long as it is told
                 if self.door_told <= 0.0 || self.door_at == (x, y, z) || left < self.door_left {
                     self.door_left = left;
@@ -261,6 +272,7 @@ impl Survival {
             self.foes.noise(x, y, z, door::THUD);
             if broken {
                 self.event(EventKind::DoorBroken, x, y, z, 0.0);
+                self.forts_fall(world);
                 // who was at the door comes in, and knows for a while where to look
                 for k in 0..self.foes.list.len() {
                     let f = &mut self.foes.list[k];

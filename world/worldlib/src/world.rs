@@ -441,6 +441,15 @@ impl World {
                 k += 1;
             }
         }
+        let mut k = 0;
+        while k < self.doors.forts.len() {
+            let (x, y) = (self.doors.forts[k].lot_x, self.doors.forts[k].lot_y);
+            if change.renamed(self, x, y) {
+                self.doors.forts.remove(k);
+            } else {
+                k += 1;
+            }
+        }
     }
 
     // Is a chunk in view (round where the streaming last ran) still to be built again for an edit? (One out of view is, when it is

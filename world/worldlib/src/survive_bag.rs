@@ -98,6 +98,7 @@ impl Survival {
                 Action::CraftFocus(bp) => {
                     self.craft.active = bp;
                 }
+                Action::FortPlan(kind) => self.fort.ask(kind),
             }
         }
         self.actions.clear();

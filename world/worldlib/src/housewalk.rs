@@ -13,6 +13,7 @@ use worldgen::terrain::Ctx;
 use worldgen::houseplanner::house_plan;
 use worldgen::outposts::WATCH;
 use crate::barn;
+use crate::survive_fortify::Board;
 use crate::doors::{hole, Door, Doors, FRONT_HALF};
 use crate::flats;
 use crate::furniture::piece_box;
@@ -239,6 +240,7 @@ pub struct HouseWalk {
     pub trim: Vec<Block>,   // and the frames and sills of the outer walls
     pub steps: Vec<DoorStep>,
     pub leaves: Vec<WallRun>, // the door leaves, standing open for good (none where doors work)
+    pub boards: Vec<Board>,   // and what they are made fast with (survive_fortify.rs)
     pub doors: Vec<Door>,     // the doors that work (doors.rs; none without Doors::worked)
     pub pieces: Vec<Block>,   // the furniture that stops a walker
     pub tris: u32,           // triangles drawn for the inside and the openings
@@ -790,6 +792,7 @@ impl HouseWalk {
         h.add_steps(ctx);
         h.add_trim();
         h.hollow = doors.worked;
+        h.fit_boards(doors);
         h
     }
 
@@ -826,6 +829,7 @@ impl HouseWalk {
             trim: Vec::new(),
             steps: Vec::new(),
             leaves: Vec::new(),
+            boards: Vec::new(),
             doors: Vec::new(),
             pieces: Vec::new(),
             ladders: Vec::new(),
@@ -1488,6 +1492,12 @@ impl HouseWalk {
                 }
             }
         }
+        for i in 0..self.boards.len() {
+            let b = self.boards[i].b;
+            if self.boards[i].stops(z) && push_rect(&mut a, &mut f, r, &b) {
+                moved = true;
+            }
+        }
         for i in 0..self.rails.len() {
             let b = self.rails[i].b;
             if z + HEAD > b.z0 && z + STEP_UP < b.z1 && push_rect(&mut a, &mut f, r, &b) {
@@ -1609,11 +1619,16 @@ impl HouseWalk {
             let b = self.trim[i];
             return Some(Block::new(b.a0 - PAINT_GAP, b.a1 + PAINT_GAP, b.f0 - PAINT_GAP, b.f1 + PAINT_GAP, b.z0, b.z1));
         }
-        self.door_block(i - self.trim.len())
+        i -= self.trim.len();
+        if i < self.doors.len() {
+            return self.door_block(i);
+        }
+        let q = self.boards[i - self.doors.len()];
+        if q.lens { Some(q.b) } else { None }
     }
 
     pub fn seen_blocks(&self) -> usize {
-        self.solid.len() + self.floors.len() + self.cover.len() + self.pieces.len() + self.trim.len() + self.doors.len()
+        self.solid.len() + self.floors.len() + self.cover.len() + self.pieces.len() + self.trim.len() + self.doors.len() + self.boards.len()
     }
 
     // Moves the point the camera looks from (x, y, height) sideways until nothing upright is within `room` of it: a body stands nearer
@@ -1689,7 +1704,7 @@ impl HouseWalk {
     // too, and so do shut doors. Furniture, rails, stairs and open door leaves do not.
     pub fn sight(&self, p: [f64; 3], q: [f64; 3]) -> f64 {
         let mut best = self.sight_walls(p, q);
-        if self.doors.is_empty() || (best >= 1.0 && !self.crosses(p, q)) {
+        if (self.doors.is_empty() && self.boards.is_empty()) || (best >= 1.0 && !self.crosses(p, q)) {
             return best;
         }
         let (pa, pf) = to_local(&self.spec, p[0], p[1]);
@@ -1697,6 +1712,11 @@ impl HouseWalk {
         for n in 0..self.doors.len() {
             if let Some(b) = self.shut_block(n) {
                 best = best.min(enter_box([pa, pf, p[2]], [qa, qf, q[2]], &b, 0.0));
+            }
+        }
+        for n in 0..self.boards.len() {
+            if self.boards[n].sight {
+                best = best.min(enter_box([pa, pf, p[2]], [qa, qf, q[2]], &self.boards[n].b, 0.0));
             }
         }
         best

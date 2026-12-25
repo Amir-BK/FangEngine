@@ -2,11 +2,10 @@
 # Checks the map on M: scripted keys and mouse through build/worldvk-rustc (offscreen, no window), and the program's own log (FANG_SURVHUD_LOG)
 # must say that it opened, zoomed, moved and closed, and that nothing meant for it reached the weapon or the bag.
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-map.sh     logs and last frames in build/map/, about 1 min
-#   JOBS=n (environment): runs at a time, default 5.
+#   JOBS=n (environment): runs at a time, default 5.   DRAW=wsl|exe: who draws, see tools/drawn.sh
 [ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
-W=$(pwd -W 2>/dev/null || pwd)
-case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
+. tools/drawn.sh
 rm -rf build/map
 mkdir -p build/map/named
 export MSYS_NO_PATHCONV=1
@@ -18,9 +17,8 @@ run() {
   echo "$3" > build/map/$name.json
   shift 3
   while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-5}" ]; do wait -n; done
-  { node bridge/snapshot.mjs --script build/map/$name.json --out build/map/$name.png -- wsl -d rattle -u root -- env \
-      VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-      FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$W/build/worldvk-rustc" > build/map/$name.log 2>&1
+  { node bridge/snapshot.mjs --script build/map/$name.json --out build/map/$name.png -- "${DRAWN[@]}" \
+      FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$demo "$@" "$DRAWN_GAME" > build/map/$name.log 2>&1
     # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
     sed 's/\[game\] //g' build/map/$name.log | grep -E "survhud:|worldvk: edit:|worldvk: console:" > build/map/$name.txt; } &
 }

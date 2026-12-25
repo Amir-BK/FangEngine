@@ -122,6 +122,8 @@ fn main() {
         }
         // FANG_VOXEL_BUILD=0 or 1: Voxel Build Mode, whatever the mode has
         game.mode = game.mode.with_voxel_build(if env_on("FANG_VOXEL_BUILD") { Some(true) } else if env_off("FANG_VOXEL_BUILD") { Some(false) } else { None });
+        // FANG_BLUEPRINT_BUILD=0 or 1: the same of making houses fast
+        game.mode = game.mode.with_blueprint_build(if env_on("FANG_BLUEPRINT_BUILD") { Some(true) } else if env_off("FANG_BLUEPRINT_BUILD") { Some(false) } else { None });
         game.newcomers = true;
         game.sights_on = env_on("FANG_SIGHTS");
         game.arms_on = env_on("FANG_ARMS");

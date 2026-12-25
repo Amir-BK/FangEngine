@@ -48,7 +48,7 @@ pub struct WallHit {
     pub stuff: u8,
 }
 
-fn same(a: &Cut, b: &Cut) -> bool {
+pub(crate) fn same(a: &Cut, b: &Cut) -> bool {
     a.floor == b.floor && a.along_i == b.along_i && (a.lo - b.lo).abs() < 0.01 && (a.hi - b.hi).abs() < 0.01 && (a.t0 - b.t0).abs() < 0.01 && (a.z0 - b.z0).abs() < 0.01 && (a.z1 - b.z1).abs() < 0.01
 }
 

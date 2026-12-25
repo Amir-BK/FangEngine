@@ -143,6 +143,7 @@ fn doors(g: &Game) -> u64 {
         m.long(w.y);
         m.long(w.left);
     }
+    crate::survive_fortify::mix(&g.world.doors.forts, &mut m);
     for b in g.world.blocks.list.iter() {
         m.int(b.kind as i64);
         m.long(b.x);
