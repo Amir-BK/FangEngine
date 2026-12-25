@@ -1,8 +1,9 @@
 //! One client: its socket, its line, and what is still to be sent to it.
 
+use crate::ground::{seen, Seen};
 use crate::houses::News;
 use areas::book;
-use areas::ground::{self, Thing};
+use areas::ground::Thing;
 use areas::save::Door;
 use gate::frames::{put_frame, BINARY};
 use gate::line::{Got, Line};
@@ -31,8 +32,8 @@ fn is_near(d: &Door, x: u16, y: u16) -> bool {
     apart(d.area_x, x) <= KNOWS && apart(d.area_y, y) <= KNOWS
 }
 
-fn is_by(t: &Thing, x: u16, y: u16) -> bool {
-    apart(t.area_x, x) <= LIES_WITHIN && apart(t.area_y, y) <= LIES_WITHIN
+fn is_by(area_x: u16, area_y: u16, x: u16, y: u16) -> bool {
+    apart(area_x, x) <= LIES_WITHIN && apart(area_y, y) <= LIES_WITHIN
 }
 
 fn how_it_is(d: &Door) -> Tell
@@ -54,7 +55,7 @@ pub struct Guest {
     knows: Option<(u16, u16)>,
     doors: Vec<Door>,
     /// How things lie on the ground that it is still to hear of, each only once; a count of 0: not there, or too far away now.
-    things: Vec<Thing>,
+    things: Vec<Seen>,
     /// Steps that have gone by before it was let in.
     pub waited: u32,
     /// It has shown the keeper's secret (keeper.rt).
@@ -159,34 +160,35 @@ impl Guest {
         }
         for t in things {
             let had = match before {
-                Some((a, b)) => is_by(t, a, b),
+                Some((a, b)) => is_by(t.area_x, t.area_y, a, b),
                 None => false,
             };
-            let has = is_by(t, x, y);
+            let has = is_by(t.area_x, t.area_y, x, y);
             if has && !had {
-                self.note(*t);
+                self.note(seen(t));
             } else if had && !has {
-                self.note(Thing { count: 0, ..*t });
+                self.note(Seen { count: 0, ..seen(t) });
             }
         }
     }
 
     /// So a thing lies now, for this one.
-    fn note(&mut self, t: Thing) {
-        match ground::find(&self.things, t.id) {
-            Some(i) => {
-                if i < self.things.len() {
-                    self.things[i] = t;
-                }
+    fn note(&mut self, t: Seen) {
+        let mut i = 0;
+        while i < self.things.len() {
+            if self.things[i].id == t.id {
+                self.things[i] = t;
+                return;
             }
-            None => self.things.push(t),
+            i += 1;
         }
+        self.things.push(t);
     }
 
     /// A thing lies otherwise now, or is gone.
-    pub fn hears_thing(&mut self, t: &Thing) {
+    pub fn hears_thing(&mut self, t: &Seen) {
         if let Some((x, y)) = self.knows {
-            if is_by(t, x, y) {
+            if is_by(t.area_x, t.area_y, x, y) {
                 self.note(*t);
             }
         }

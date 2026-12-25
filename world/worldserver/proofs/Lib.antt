@@ -3,8 +3,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from RattleGenerated.Prelude use List, [], ◌++◌, ◌∷◌
-from Rattle.areas.specs use all_of, bagged_short, folk_short, house_short
-from Rattle.areas.types use goods-House as House, save-Bagged as Bagged, save-Folk as Folk
+from Rattle.areas.specs use all_of, folk_short, holder_short, house_short, placed_short
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Folk as Folk
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
 
@@ -13,12 +13,16 @@ pub folk-one-more : (them : List Folk) (f : Folk) → all_of folk_short them →
 folk-one-more [] _ _ one = (one, tt)
 folk-one-more (g ∷ rest) f all one = (all.0, folk-one-more rest f all.1 one)
 
-pub bag-one-more : (them : List Bagged) (b : Bagged) → all_of bagged_short them → bagged_short b → all_of bagged_short (them ++ [ b ])
+pub bag-one-more : (them : List Bagged) (b : Bagged) → all_of holder_short them → holder_short b → all_of holder_short (them ++ [ b ])
 bag-one-more [] _ _ one = (one, tt)
 bag-one-more (c ∷ rest) b all one = (all.0, bag-one-more rest b all.1 one)
+
+pub thing-one-more : (them : List Thing) (t : Thing) → all_of placed_short them → placed_short t → all_of placed_short (them ++ [ t ])
+thing-one-more [] _ _ one = (one, tt)
+thing-one-more (u ∷ rest) t all one = (all.0, thing-one-more rest t all.1 one)
 
 pub house-one-more : (them : List House) (h : House) → all_of house_short them → house_short h → all_of house_short (them ++ [ h ])
 house-one-more [] _ _ one = (one, tt)
 house-one-more (g ∷ rest) h all one = (all.0, house-one-more rest h all.1 one)
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, folk-one-more, bag-one-more, house-one-more)
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, folk-one-more, bag-one-more, house-one-more, thing-one-more)
