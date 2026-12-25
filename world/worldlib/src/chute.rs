@@ -14,6 +14,7 @@ pub const HIP_HIGH: f64 = 30.0; // game units from the feet to the hips, about w
 pub const PAIRS: u8 = 6; // of colours
 pub const LIES: f32 = 8.0; // seconds the canopy lies where it came down
 const FALLS_IN: f32 = 1.6; // and takes so long to fall together
+const ROWS: usize = 6; // of the cloth that lies, from its front edge to the back
 const CELLS: usize = 9;
 const ARC: f32 = 0.78; // radians from the middle to an end
 const RADIUS: f32 = 176.0; // of the arc: the span is then about 248 units, 7.5 m
@@ -163,8 +164,9 @@ impl Shape {
         let z = Z[station] * CHORD * self.chord;
         let mut p = Vec3::new(x + s * thick, y + c * thick - z * 0.05, z);
         if self.rag > 0.001 {
-            let k = across * 9.0 + (station as f32) * 1.7 + if top { 0.0 } else { 0.9 };
-            let amp = 9.0 * self.rag;
+            // (slowly along the span: neighbours go together, so that it writhes as cloth and does not stand up in spikes)
+            let k = across * 1.6 + (station as f32) * 0.8 + if top { 0.0 } else { 0.25 };
+            let amp = 8.0 * self.rag;
             p = p + Vec3::new(sin(self.time * 17.0 + k * 2.1), sin(self.time * 23.0 + k * 3.3), sin(self.time * 19.0 + k * 1.3)) * amp;
         }
         p
@@ -265,37 +267,41 @@ pub fn fallen(f: &Fallen, floor: &dyn Fn(f64, f64) -> f64, ox: f64, oy: f64, far
     let (one, two) = colours(f.hue);
     let (dx, dy) = f.wind;
     let to = |x: f64, y: f64, h: f64| -> Vec3 { Vec3::new(((x - ox) * 0.01) as f32, (h * 0.01) as f32, ((y - oy) * 0.01) as f32) };
-    // a point of the cloth: `i` of the ribs 0 to 9, station 0 (front) to 3 (back)
-    let cloth = |i: usize, station: usize| -> Vec3 {
-        let u = (i as f32) / (CELLS as f32) * 2.0 - 1.0;
+    // a point of the cloth: `i` across, two to a cell, and `row` from the front (0) to the back
+    let cloth = |i: usize, row: usize| -> Vec3 {
+        let u = (i as f32) / ((2 * CELLS) as f32) * 2.0 - 1.0;
         // where it was over the landing,
-        let fly = yaw.rotate(sh.point(u, station, true, 1.0));
+        let fly = yaw.rotate(sh.point(u, row / 2, true, 1.0));
         let from = (f.at[0] + fly.x as f64, f.at[1] + fly.z as f64, f.at[2] + HIP_HIGH + fly.y as f64);
         // and where it lies: across the wind, its front edge nearest, rumpled
-        let along = (95.0 + 24.0 * (station as f32) + 46.0 * (chance(i, station) - 0.5)) as f64;
-        let aside = (u * 88.0 + 30.0 * (chance(station, i + 11) - 0.5)) as f64;
+        let v = (row as f32) / (ROWS as f32);
+        let along = (85.0 + 92.0 * v + 9.0 * sin(u * 5.0 + 1.0) + 7.0 * (chance(i, row) - 0.5)) as f64;
+        let aside = (u * 104.0 + 8.0 * sin(v * 5.0 + u * 3.0) + 6.0 * (chance(row, i + 11) - 0.5)) as f64;
         let (x, y) = (f.at[0] + dx * along - dy * aside, f.at[1] + dy * along + dx * aside);
-        // folds: every other rib stands up, and no two the same
-        let fold = if (i + station) % 2 == 0 { 9.0 + 17.0 * (chance(i + 23, station) as f64) } else { 0.0 };
-        let h = floor(x, y) + 3.0 + fold;
+        // low folds that run from the front to the back, no two the same, and flat at the edges
+        let edge = ((1.0 - u.abs()) * 5.0).min(1.0) * (4.0 * v * (1.0 - v) + 0.35).min(1.0);
+        let fold = (5.0 + 4.0 * sin(u * 17.0 + v * 2.2) + 3.0 * sin(u * 31.0 - v * 4.0) + 3.0 * chance(i + 23, row)) * edge;
+        let h = floor(x, y) + 2.0 + fold.max(0.0) as f64;
         let k = t as f64;
-        let billow = 34.0 * (sin(t * PI) as f64) * (1.0 - 0.3 * (station as f64));
+        let billow = 34.0 * (sin(t * PI) as f64) * (1.0 - 0.9 * v as f64);
         let p = (from.0 + (x - from.0) * k, from.1 + (y - from.1) * k, from.2 + (h - from.2) * k + billow);
         let g = gone as f64;
         to(p.0 + (f.at[0] - p.0) * g, p.1 + (f.at[1] - p.1) * g, p.2)
     };
-    let step: usize = if far { 3 } else { 1 };
-    for cell in 0..CELLS {
-        let col = if cell % 2 == 0 { one } else { two };
+    let (wide, step): (usize, usize) = if far { (2, ROWS) } else { (1, 1) };
+    let mut i = 0;
+    while i < 2 * CELLS {
+        let col = if (i / 2) % 2 == 0 { one } else { two };
         let mut k = 0;
-        while k < 3 {
+        while k < ROWS {
             let n = k + step;
-            let q = [cloth(cell, k), cloth(cell + 1, k), cloth(cell + 1, n), cloth(cell, n)];
-            // both sides: what lies may be folded over
-            face(b, q, Vec3::new(0.0, 1.0, 0.0), col.scaled(0.9 + 0.1 * chance(cell, k)));
+            let q = [cloth(i, k), cloth(i + wide, k), cloth(i + wide, n), cloth(i, n)];
+            // both sides: it is seen from below while it comes down
+            face(b, q, Vec3::new(0.0, 1.0, 0.0), col);
             face(b, q, Vec3::new(0.0, -1.0, 0.0), col.scaled(0.75));
             k = n;
         }
+        i += wide;
     }
     if far {
         return;
@@ -303,6 +309,6 @@ pub fn fallen(f: &Fallen, floor: &dyn Fn(f64, f64) -> f64, ox: f64, oy: f64, far
     let cord = Color::rgb(46, 48, 54);
     let harness = to(f.at[0] + dx * 8.0, f.at[1] + dy * 8.0, floor(f.at[0] + dx * 8.0, f.at[1] + dy * 8.0) + 3.0 + 40.0 * ((1.0 - t) as f64));
     for k in 0..4 {
-        line(b, harness, cloth(1 + 2 * k + k / 2, 1), 0.007, cord);
+        line(b, harness, cloth(2 + 4 * k + k / 2, 1), 0.007, cord);
     }
 }

@@ -194,16 +194,23 @@ impl Game {
         }
     }
 
-    // The way the wind blows over the ground (a unit vector, x and y): where there is no weather, back over the shoulder.
+    // The way the canopy falls (a unit vector over the ground, x and y): with the wind, and where there is no weather on past the one who
+    // has stopped. Never back over the shoulder: the camera is there, and the cloth would sweep through it.
     fn downwind(&self, yaw: f32) -> (f64, f64) {
-        match &self.skies {
-            Some(s) => {
-                let w = survive_rounds::wind_of(s.wind.dir, 1.0);
-                let l = (w[0] * w[0] + w[1] * w[1]).sqrt().max(1.0e-9);
-                (w[0] / l, w[1] / l)
-            }
-            None => (sin(yaw) as f64, fang::math::cos(yaw) as f64),
+        let ahead = (-(sin(yaw) as f64), -(fang::math::cos(yaw) as f64));
+        let right = (-ahead.1, ahead.0);
+        let (mut a, mut r) = (0.8, 0.6);
+        if let Some(s) = &self.skies {
+            let w = survive_rounds::wind_of(s.wind.dir, 1.0);
+            let l = (w[0] * w[0] + w[1] * w[1]).sqrt().max(1.0e-9);
+            a = (w[0] * ahead.0 + w[1] * ahead.1) / l;
+            r = (w[0] * right.0 + w[1] * right.1) / l;
         }
+        if a < 0.2 {
+            a = 0.2;
+            r = if r < 0.0 { -0.98 } else { 0.98 };
+        }
+        (ahead.0 * a + right.0 * r, ahead.1 * a + right.1 * r)
     }
 
     // The canopy as this frame has it, over the one who dives or lying where one came down: into `b`, whose coordinates are the

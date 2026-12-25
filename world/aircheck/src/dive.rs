@@ -9,6 +9,8 @@ use worldlib::flight::{self, GU};
 use worldlib::game::Game;
 use worldlib::obstacle::{Obstacle, KIND_BOX};
 use worldlib::skydive::{self, Dive, Pull};
+use worldlib::sounding;
+use worldlib::survive_sounds::Once;
 use worldlib::walker::STEP;
 
 use crate::{aboard_on_runway, fl, fl_mut, fx, home, input, new_game, Report, DT};
@@ -508,7 +510,17 @@ fn check_jump(r: &mut Report, rotor: bool) {
     r.check("dive8", !early && !close && far && (dx * dx + dy * dy).sqrt() < GU, "a new one stands on its spot after ten minutes, once the player is 150 m off", &format!("{}: early {}, close {}, then {}", what, early, close, far));
 }
 
-// Out of the An-2 and straight to the helicopter: the one in the air cannot be taken and goes on.
+// The aeroplane engines that are heard: how far each is, metres, the nearest first.
+fn engines(g: &Game) -> Vec<f32> {
+    let mut out: Vec<sounding::Emitter> = Vec::new();
+    sounding::sounds(g, &mut Once::new(), DT, &mut out);
+    let mut far: Vec<f32> = out.iter().filter(|e| e.patch == "motor" && e.preset == "aeroplane").map(|e| e.at.length()).collect();
+    far.sort_by(|a, b| a.total_cmp(b));
+    far
+}
+
+// Out of the An-2 and straight to the helicopter: the one in the air cannot be taken and goes on, and is heard. Then out of the helicopter
+// too: both come down.
 fn check_other_one(r: &mut Report) {
     let mut g = aboard_on_runway(0, 0.0);
     lift(&mut g, 400.0, 45.0);
@@ -528,6 +540,19 @@ fn check_other_one(r: &mut Report) {
     let is = (f.other.origin.0 + f.other.plane.pos.x as f64, f.other.origin.1 + f.other.plane.pos.z as f64);
     let gone = ((is.0 - was.0) * (is.0 - was.0) + (is.1 - was.1) * (is.1 - was.1)).sqrt();
     r.check("dive9", jumped && took && gone > 40.0, "the other can be boarded while one is in the air, which flies on", &format!("{} m in 2 s", d1(gone)));
+    hold(&mut g, KEY_THRUST, 2.0);
+    let heard = engines(&g);
+    r.check("dive9", heard.len() == 2 && heard[1] > heard[0] + 100.0, "and both engines are heard, each from where it is", &format!("{} engines, the farther one {} m off", heard.len(), if heard.len() == 2 { d1(heard[1] as f64) } else { String::new() }));
+    hold(&mut g, KEY_THRUST, 4.0);
+    lift(&mut g, 300.0, 5.0);
+    hold(&mut g, 0, 0.2);
+    hold(&mut g, KEY_F, 0.6);
+    let both = fl(&g).is_adrift(false) && fl(&g).is_adrift(true) && g.dive.is_some();
+    let a = until_wreck(&mut g, true);
+    let b = until_wreck(&mut g, false);
+    let down = !fl(&g).is_adrift(false) && !fl(&g).is_adrift(true) && crashed_one(&g, false) && crashed_one(&g, true);
+    g.update(&input(0));
+    r.check("dive9", both && down && engines(&g).len() == 0, "with nobody in either both come down, and are silent then", &format!("the helicopter after {} s, the An-2 {} s later", fx(a, 0), fx(b, 0)));
 }
 
 pub fn run(r: &mut Report) {
