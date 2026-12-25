@@ -494,8 +494,8 @@ impl Fresh {
 
 // The house lots that a context of chunk (cx, cy) holds, or more of them: none is left out for a river, the sea, a town's circle or an airfield,
 // and none of the dear parts of a context is made (the ground's nodes, the roads' pieces). For who has to know whether a chunk is worth a
-// context (worldlib's bikes.rs). Not among them: the compounds of outposts.rs, and in a world with public buildings the airfields' barracks;
-// all of those are public buildings of their own kinds.
+// context (worldlib's bikes.rs). Not among them: the compounds of outposts.rs and the barracks of airfields, public buildings of their own kinds that
+// no one asking this wants (a world with barracks, an island with its own roads, always has public buildings: World::set_roads).
 pub fn lots_round(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, lots: &mut Vec<Lot>, olots: &mut Vec<OLot>) {
     let x0 = (cx as f64) * CHUNK_F;
     let y0 = (cy as f64) * CHUNK_F;
@@ -546,18 +546,6 @@ pub fn lots_round(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32, lots: &mut V
         for k in 0..net.lots.len() {
             if lot_near(&net.lots[k], x0, y0, x1, y1, 4100.0) {
                 olots.push(net.lots[k]);
-            }
-        }
-    }
-    // (without public buildings a barracks is a house like any other)
-    if cache.air.on && !seed.civic {
-        let air = cache.air.near_block(seed, &mut cache.towns, &mut cache.lakes, cx, cy);
-        for k in 0..air.len() {
-            if air[k].fenced {
-                let l = crate::airbase::barracks_at(&air[k]);
-                if lot_near(&l, x0, y0, x1, y1, 4100.0) {
-                    olots.push(l);
-                }
             }
         }
     }

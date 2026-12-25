@@ -306,7 +306,6 @@ pub struct AirCache {
     pub fixed: Vec<Airfield>, // the rolling land's, kept for good: also what the island's network found for all towns (Cache::ready_isle)
     was_towns: Vec<TownCache>, // one of each once asked for: the towns and lakes of the island without its rivers (the caches do not know of
     was_lakes: Vec<LakeCache>, // `Seed::rivers`, so the two worlds may not share them)
-    blocks: Vec<(u32, u32, usize, i32, i32, Vec<Airfield>)>, // near_block's answers: seed, island, how many are fixed, block
 }
 
 impl AirCache {
@@ -315,7 +314,7 @@ impl AirCache {
         for _i in 0..AIR_SLOTS {
             slots.push(Entry { live: false, af: Airfield::none(0, 0, 0), stamp: 0 });
         }
-        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)), fixed: Vec::new(), was_towns: Vec::new(), was_lakes: Vec::new(), blocks: Vec::new() }
+        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)), fixed: Vec::new(), was_towns: Vec::new(), was_lakes: Vec::new() }
     }
 
     // The rolling land's airfield of a town.
@@ -484,26 +483,6 @@ impl AirCache {
                 out.push(af);
             }
         }
-    }
-
-    // `near` for the whole block of 8 x 8 chunks that holds chunk (cx, cy), remembered: for who asks chunk after chunk and can take an airfield or
-    // two more than the chunk's own (terrain.rs, lots_round).
-    pub fn near_block(&mut self, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, cx: i32, cy: i32) -> Vec<Airfield> {
-        let (bx, by) = (cx >> 3, cy >> 3);
-        let key = (seed.sh, seed.island, self.fixed.len(), bx, by);
-        for b in self.blocks.iter() {
-            if (b.0, b.1, b.2, b.3, b.4) == key {
-                return b.5.clone();
-            }
-        }
-        let mut out: Vec<Airfield> = Vec::new();
-        let (x0, y0) = ((bx as f64) * 8000.0, (by as f64) * 8000.0);
-        self.near(seed, towns, lakes, x0, y0, x0 + 8000.0, y0 + 8000.0, &mut out);
-        if self.blocks.len() >= 16 {
-            self.blocks.remove(0);
-        }
-        self.blocks.push((key.0, key.1, key.2, key.3, key.4, out.clone()));
-        out
     }
 
     // The towns `near` asks about for a square (appended to `ts`), the square's middle and the distance it gathers within.
