@@ -95,6 +95,7 @@ pub mod scatter;
 pub mod shapes;
 pub mod skies;
 pub mod skilift;
+pub mod skydive;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;

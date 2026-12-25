@@ -69,6 +69,26 @@ It flies on. The An-2 is a gentle aeroplane: with the hands off it holds more or
 New: `world/worldlib/src/skydive.rs` (the struct, the step, landing), `chute.rs` (the canopy's mesh), `world/worldvk/src/skydraw.rs`. Changed: `flight.rs` (the jump, the aircraft alone, the new one), `game.rs`, `character.rs` or `motion.rs` (the postures),
 `screen.rs`, `sound.rs`, `main.rs`; `aircheck`, whose line "vertical lift and no mid-air exit" now says that a tap does nothing and holding jumps.
 
+### As built: V1a (the rules; the looks and sounds are V1b)
+
+`world/worldlib/src/skydive.rs` is the step (`Dive`, `Pull`, `step`) and `Diving` what the game keeps beside it; `flight.rs` has the jump, the aircraft left alone and the new one; `aircheck dive` runs the checks (`world/aircheck/src/dive.rs`), and `check-air.sh` runs them with the rest. `Pull` also has `auto` (the mode's mercy), and "where one looks" is a heading and a pitch.
+
+Where it differs from the numbers above, or says more:
+
+| | |
+|---|---|
+| W in free fall | tips half over with the view level (18 m/s ahead, falling 66) and on to head down as one looks down (8 ahead, 78). Flat with nothing pressed goes 6 m/s ahead, spread none |
+| Opening | the canopy bites late, as the square of the time. It takes 82 m from spread, 91 m from flat and 131 m head down, not 90 to 130 |
+| Harm | "as a fall from that height" goes through `land`, which forgives 90 game units: nothing is lost below about 7.3 m/s, though counting starts at 5.5 |
+| The flare | from 9 m/s ahead or more. Pulled 2 to 2.5 m up it floats to the ground; pulled much higher it drops before one is down |
+| The empty An-2 | the stick is let go and after 10 s the lever creeps back over 30 s; in the check it is down after about a minute and a half. The assist is off |
+| The empty helicopter | the cyclic lies over to the right and the collective sinks; down after some 20 s |
+| Height to jump | more than 3 m, and not on the wheels |
+| Roofs without walk-in houses | a closed house's roof is no floor to who walks, so the figure is "perched" (`Character::perched`) until it walks off, and nothing stops it up there |
+| Sweeping | walls, trunks and rocks by the way walkers are pushed out of them (tree crowns are passed through), looked at every 8 game units; not `obstacle_sweep` |
+
+Not done here: the engine of an aircraft that flies alone is heard only while it is the one last flown (`sounding.rs`), and nothing is drawn of the pack, the canopy or the postures. For V1b: `Game::dive` (`Diving::now`: `state`, `tip`, `open`, `brakes`, `front`, `turn`, `flare`, speeds, `height`; `shown()`, `since_pull`, `pulled`, `opened`) and `Game::landed` (place, what on, speeds, canopy, and how long ago).
+
 ## V2. Bicycles
 
 A bicycle is what one would look for on an island without petrol: quiet, quick on a road, and it goes between the trees.
@@ -132,11 +152,16 @@ than 90 s. Each kind has scripted rides (a road, a wall, a fence, another car, t
 
 The chunk builds are counts along straight lines from the middle of the island; what each costs depends on where it is.
 
+**Somebody who has jumped out** steps to the same bits too (`ride::dive`, 45100 steps in 53 dives, 0 apart, 86 bytes): pressed by dice, the parachute pulled or left to the device, down onto the ground, roofs and water, and eight without it. A `Press` is read as on foot, and `OPEN` may stay down, so that a lost one costs nothing.
+
+**Building for a vehicle at top speed** is cheap: 0.02 s of work for a second of car, 0.03 s for a second of aircraft (Rattle -O3, a world with a view of 4 chunks). So an aircraft costs a server about 3 % of a core.
+
 **A `Press` in a vehicle** keeps its shape. `ahead` and `aside` are throttle and steering (car, boat) or the arrow keys (aircraft); `held` has the rudder, lever up and down, brake, flaps and assist, and the wheel's notches in its high byte; `yaw` and `pitch` are **where the mouse's stick
 is**, roll and pull, each an i16. The client keeps the stick itself (sensitivity, the creeping back to the middle, freelook): only its place travels, and the client flies on the same rounded value. Flaps and assist act when their bit goes down, so the state holds the bits of the step before; a press that is lost on the way is a toggle lost (sending the wanted setting instead would not have that, and is the other choice).
 
 **What the server slice will need:**
 
+- A fixed step for an aircraft that nobody is in: `Flight::fly_alone` goes by frame times and has its own lever and stick, and its ten minutes to a new one are the server's to count.
 - To know from the seat which way to read a `Press`, and to `settle` `walker::NEAR` chunks round `chunk()` before each step.
 - What the game for one does outside the step: a car knocking down fences and posts (`Cars::go_through`, which changes the world, so it is to be told like a door), and being freed after pushing in vain (`Cars::work_free`, a timer). Without them a car glances off a fence.
 - Vehicles as obstacles to one another: a car or boat that stands is in the chunk's list, as here. Parked aircraft are not: `ride` runs no car and no aircraft into another aircraft.

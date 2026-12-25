@@ -335,6 +335,7 @@ pub struct Survival {
     pub police: bool,    // the player drives a police car,
     pub siren: bool,     // its siren is on: it goes on for a while when the player has got out,
     pub siren_aboard: bool, // with the player in the car
+    pub diving: bool,       // the player is out of an aircraft and not down (skydive.rs): the game says so before each step
     pub siren_at: (f64, f64, f64), // where that is
     pub siren_yaw: f64,  // and how the car stands
     siren_left: f64,
@@ -443,6 +444,7 @@ impl Survival {
             police: false,
             siren: false,
             siren_aboard: false,
+            diving: false,
             siren_at: (0.0, 0.0, 0.0),
             siren_yaw: 0.0,
             siren_left: 0.0,
@@ -508,7 +510,8 @@ impl Survival {
         let clicked = input.buttons & !self.prev_buttons;
         self.prev_keys = input.keys;
         self.prev_buttons = input.buttons;
-        let aboard = match flight {
+        // (who falls or hangs under a canopy is as far from everything as who flies)
+        let aboard = self.diving || match flight {
             Some(f) => f.aboard,
             None => false,
         };
@@ -553,8 +556,8 @@ impl Survival {
         }
         if aboard {
             slow = match flight {
-                Some(f) => f.can_leave() || f.plane.crashed(),
-                None => true,
+                Some(f) => !self.diving && (f.can_leave() || f.plane.crashed()),
+                None => !self.diving,
             };
         }
         self.player.in_reach = on_foot || slow;

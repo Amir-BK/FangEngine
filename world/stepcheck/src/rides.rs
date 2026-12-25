@@ -2,6 +2,7 @@
 // figures. Each scripted ride is pressed by its own dice and by a driver that looks at the third vehicle, the one that is never put
 // into bits and back. After every step the server's world and a client's have to agree to the last bit, and so does that third one.
 // A hash of the state is printed for every second of ride, so that a difference between two builds says where it starts.
+// `dives` does the same for somebody who has jumped out (skydive.rs).
 
 use std::time::Instant;
 
@@ -17,7 +18,8 @@ use worldlib::carmodel::{roof_top, ALL_STYLES, SPORTS, SUV, TRUCK};
 use worldlib::fingerprint::Mix;
 use worldlib::flight::{self, GU};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_FENCE};
-use worldlib::ride::{self, Aircraft, AirRide, Boat, BoatRide, Car, CarRide};
+use worldlib::ride::{self, Aircraft, AirRide, Boat, BoatRide, Car, CarRide, DiveRide};
+use worldlib::skydive::{self, Dive};
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
 
@@ -951,6 +953,106 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     check.line(of("heli-sink").vrs > 0.2 && of("heli-sink").crash != Crash::None, "and came down in its own sink, and crashed");
     println!("      a car's state {} bytes, a boat's {}, an An-2's or a helicopter's {}", r.bytes[CAR], r.bytes[BOAT], r.bytes[WINGS]);
     r
+}
+
+// Jumps over the landing, over towns and off the shore, pressed by dice: free fall in every posture, the parachute pulled or (every
+// other one) left to the device, turns and flares, down onto the ground, roofs and water. The last ones never pull it: spread out,
+// straight down onto a house.
+pub fn dives(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f64)) {
+    let mut dice = Dice { s: 20261227 };
+    let towns = towns_of(&many.seed);
+    let (mut steps, mut apart, mut bent, mut unsound) = (0u32, 0u32, 0u32, 0u32);
+    let (mut on, mut auto_opened, mut flared, mut aloft) = ([0u32; 3], 0u32, 0u32, 0u32);
+    let mut size = 0;
+    let mut bare = 0;
+    for n in 0..53u32 {
+        let falls = n >= 45;
+        let mercy = !falls && n % 2 == 0;
+        let spread = |dice: &mut Dice, r: u32| (dice.below(2 * r) as f64) - (r as f64);
+        let mut at = land;
+        if n % 3 == 1 {
+            let q = &towns[(n as usize * 7) % towns.len()];
+            at = ((q.cx as f64) * worldgen::roads::OMT_F, (q.cy as f64) * worldgen::roads::OMT_F);
+        } else if n % 3 == 2 {
+            let up = worldgen::island::inland(&many.seed, land.0, land.1);
+            at = (land.0 - up.0 * 40000.0, land.1 - up.1 * 40000.0);
+        }
+        let (mut x, mut y) = (at.0 + spread(&mut dice, 1500), at.1 + spread(&mut dice, 1500));
+        if falls {
+            let q = &towns[(n as usize * 5) % towns.len()];
+            let c = [((q.cx as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32, ((q.cy as f64) * worldgen::roads::OMT_F / 1000.0).floor() as i32];
+            settle(many, ring, c, &None);
+            if let Some(i) = many.get(c[0], c[1]) {
+                if let Some(o) = many.slots[i].obs.iter().find(|o| o.kind == KIND_BOX && !o.rooftop && !o.prop && o.hu > 100.0 && o.hv > 100.0) {
+                    x = o.x;
+                    y = o.y;
+                }
+            }
+        }
+        settle(many, ring, [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32], &None);
+        let up = many.footing(x, y).max(many.water(x, y)) + (200.0 + dice.below(250) as f64) * GU;
+        let vel = if falls { [0.0, 0.0, 0.0] } else { [spread(&mut dice, 50), spread(&mut dice, 50), spread(&mut dice, 8)] };
+        let mut straight = Dive::new(x, y, up, vel, (dice.below(6283) as f32) * 0.001);
+        let mut a = DiveRide::of(&straight);
+        let mut b = a;
+        let pull_at = 20 + dice.below(100); // steps, for those without the device
+        let mut held = press(128, 128, 0, 0.0, 0.0);
+        let mut left = 0;
+        let mut hash = Mix::new();
+        let mut end = None;
+        let mut t = 0;
+        while end.is_none() && t < 200 * STEPS {
+            settle(many, ring, a.chunk(), &None);
+            if left == 0 {
+                left = 10 + dice.below(60);
+                held.ahead = [128, 128, 255, 0][dice.below(4) as usize];
+                held.aside = [128, 128, 255, 0][dice.below(4) as usize];
+                held.yaw = dice.below(65536) as u16;
+                held.pitch = dice.below(32769) as u16;
+            }
+            left -= 1;
+            if falls {
+                held = press(0, 128, 0, 0.0, 0.0);
+            }
+            held.held = if !mercy && !falls && t >= pull_at { ride::OPEN } else { 0 };
+            let fell = a.state == skydive::FALLS;
+            let (mut e1, mut e2) = (None, None);
+            unsound += !ride::dive(many, &mut a, &held, mercy, &mut e1) as u32;
+            unsound += !ride::dive(ring, &mut b, &held, mercy, &mut e2) as u32;
+            end = skydive::step(&mut straight, ring, &ride::pull_of(&held, mercy));
+            steps += 1;
+            t += 1;
+            if a != b || e1 != e2 {
+                apart += 1;
+                b = a;
+            }
+            bent += (straight != a.dive() || DiveRide::of(&straight) != a || end != e1) as u32;
+            auto_opened += (mercy && fell && a.state == skydive::OPENS) as u32;
+            flared += (straight.flare == 0.0) as u32;
+            let mut bytes: Vec<u8> = Vec::new();
+            a.put(&mut bytes);
+            size = bytes.len();
+            for k in 0..bytes.len() {
+                hash.word(bytes[k] as u64);
+            }
+            if t % (5 * STEPS) == 0 {
+                println!("      dive {} {:3} s {:016x}", n, t / STEPS, hash.get());
+            }
+        }
+        match end {
+            Some(l) => {
+                on[(l.on as usize).min(2)] += 1;
+                bare += (l.canopy == 0.0 && l.down > 40.0) as u32;
+                println!("      dive {}: {} steps, down on {} at {:.2} m/s, {:.2} ahead, canopy {:.2}, {:016x}", n, t, ["the ground", "a roof", "the water"][(l.on as usize).min(2)], l.down, l.ahead, l.canopy, hash.get());
+            }
+            None => aloft += 1,
+        }
+    }
+    check.line(steps > 0 && apart == 0, &format!("dives: the server's world and a client's agree on every step ({} of {} apart)", apart, steps));
+    check.line(bent == 0, &format!("dives: put into bits and back it goes as one that never was ({} apart)", bent));
+    check.line(unsound == 0 && aloft == 0, "dives: every step ends in a sound state, and every dive on something");
+    check.line(on[0] >= 5 && on[1] >= 6 && on[2] >= 5 && bare >= 8 && auto_opened >= 10 && flared >= 10, &format!("they came down on the ground ({}), on roofs ({}) and on water ({}), {} of them without a canopy; the device opened for {}, and there were {} flares", on[0], on[1], on[2], bare, auto_opened, flared));
+    println!("      a dive's state {} bytes", size);
 }
 
 // For `stepcheck times`: what a step costs and how many chunks it asks for, and how many a server with a view of VIEW chunks would

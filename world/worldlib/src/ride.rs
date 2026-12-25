@@ -1,6 +1,6 @@
 // ride - one step of a vehicle as the multiplayer server and its clients can both take it (docs/design/vehicles.md, V3), as walker.rs
 // is for a figure on foot: always walker::STEP long, from what the driver presses (walker's Press, read another way, below), from the
-// vehicle's state as bits (CarRide, BoatRide, AirRide) and from the world, and from nothing else: no frame time, camera, clock or dice.
+// vehicle's state as bits (CarRide, BoatRide, AirRide; DiveRide is somebody who has jumped out) and from the world, and from nothing else: no frame time, camera, clock or dice.
 // The rules are those of the game for one, called and not copied: cardrive::drive_style, boats::step_on, flightlib's Player and Plane
 // and flight.rs's sweep. World::settle has to have been asked for walker::NEAR chunks round `chunk()` before each step.
 //
@@ -15,13 +15,14 @@
 //   yaw, pitch     aircraft: where the mouse's stick is, roll (right positive) and pitch (pull positive), each an i16 of -32767 to 32767
 //                  (`turn_of_stick`). The client keeps the stick (flightlib's VirtualStick: mouse motion, sensitivity, the creeping
 //                  back to the middle, freelook), so none of that is in the state. Car and boat: not read.
+// And for a dive: ahead, aside as keys; yaw, pitch where one looks, as on foot; held: OPEN, which may stay down (a lost press costs nothing).
 
 use flightlib::helicopter::{HeliControls, HeliState};
 use flightlib::model::{Controls, Crash, Plane};
 use flightlib::player::{key_stick, Keys, Player};
 use worldgen::airfield::Airfield;
 
-use fang::math::{clamp, Quat, Vec3};
+use fang::math::{clamp, Quat, Vec3, PI};
 
 use crate::boats::{self, BoatState};
 use crate::cardrive::{self, CarState};
@@ -29,7 +30,8 @@ use crate::carmodel::{WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::flight::{self, WorldGround, GU};
 use crate::obstacle::Obstacle;
-use crate::walker::{Press, STEP};
+use crate::skydive::{self, Dive, Landed, Pull};
+use crate::walker::{angle_of, Press, STEP};
 use crate::world::World;
 
 // Press::held in a vehicle
@@ -40,6 +42,7 @@ pub const LESS: u16 = 8;
 pub const BRAKE: u16 = 16; // a car's handbrake, an aeroplane's wheel brakes
 pub const FLAPS: u16 = 32; // these two act when they go down
 pub const ASSIST: u16 = 64;
+pub const OPEN: u16 = 128; // a dive: the parachute
 
 pub const SUBSTEPS: u32 = 4; // of the flight model in a step
 
@@ -556,7 +559,7 @@ impl Aircraft {
                 self.plane.substeps(SUBSTEPS, &wings, &ground);
             }
         }
-        flight::sweep(world, self.rotor, &mut self.plane, &before, self.origin, None);
+        flight::sweep(world, self.rotor, &mut self.plane, self.origin, &before, None);
     }
 }
 
@@ -619,5 +622,104 @@ pub fn fly(world: &mut World, body: &mut Aircraft, ride: &mut AirRide, press: &P
         return false;
     }
     *ride = next;
+    true
+}
+
+// ---------------------------------------------------------------- out of the door
+
+// All of a Dive.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DiveRide {
+    pub at: [u64; 3],
+    pub vel: [u64; 3],
+    pub pulled_at: u64,
+    pub yaw: u32,
+    pub tip: u32,
+    pub open: u32,
+    pub brakes: u32,
+    pub front: u32,
+    pub turn: u32,
+    pub flare: u32,
+    pub state: u8,
+    pub braking: bool,
+}
+
+impl DiveRide {
+    pub fn of(d: &Dive) -> DiveRide {
+        let (braking, pulled_at) = d.inner();
+        DiveRide {
+            at: [d.x.to_bits(), d.y.to_bits(), d.z.to_bits()],
+            vel: [d.vx.to_bits(), d.vy.to_bits(), d.vz.to_bits()],
+            pulled_at: pulled_at.to_bits(),
+            yaw: d.yaw.to_bits(),
+            tip: d.tip.to_bits(),
+            open: d.open.to_bits(),
+            brakes: d.brakes.to_bits(),
+            front: d.front.to_bits(),
+            turn: d.turn.to_bits(),
+            flare: d.flare.to_bits(),
+            state: d.state,
+            braking: braking,
+        }
+    }
+
+    pub fn dive(&self) -> Dive {
+        let f = f64::from_bits;
+        let g = f32::from_bits;
+        let mut d = Dive::new(f(self.at[0]), f(self.at[1]), f(self.at[2]), [f(self.vel[0]), f(self.vel[1]), f(self.vel[2])], g(self.yaw));
+        d.state = self.state;
+        d.tip = g(self.tip);
+        d.open = g(self.open);
+        d.brakes = g(self.brakes);
+        d.front = g(self.front);
+        d.turn = g(self.turn);
+        d.flare = g(self.flare);
+        d.set_inner(self.braking, f(self.pulled_at));
+        d
+    }
+
+    pub fn chunk(&self) -> [i32; 2] {
+        chunk_of(f64::from_bits(self.at[0]), f64::from_bits(self.at[1]))
+    }
+
+    pub fn sound(&self) -> bool {
+        let mut ok = f64::from_bits(self.pulled_at).is_finite();
+        for k in 0..3 {
+            ok = ok && f64::from_bits(self.at[k]).abs() < FAR && f64::from_bits(self.vel[k]).is_finite();
+        }
+        for v in [self.yaw, self.tip, self.open, self.brakes, self.front, self.turn, self.flare] {
+            ok = ok && f32::from_bits(v).is_finite();
+        }
+        ok
+    }
+
+    pub fn put(&self, out: &mut Vec<u8>) {
+        for v in [self.at[0], self.at[1], self.at[2], self.vel[0], self.vel[1], self.vel[2], self.pulled_at] {
+            put64(out, v);
+        }
+        for v in [self.yaw, self.tip, self.open, self.brakes, self.front, self.turn, self.flare] {
+            put32(out, v);
+        }
+        out.push(self.state);
+        out.push(self.braking as u8);
+    }
+}
+
+// What a press means to somebody who falls or glides. `auto`: the parachute opens by itself near the ground (the mode says).
+pub fn pull_of(press: &Press, auto: bool) -> Pull {
+    let key = |v: u8| -> i8 { (v > 128) as i8 - (v < 128) as i8 };
+    Pull { ahead: key(press.ahead), aside: key(press.aside), yaw: angle_of(press.yaw), pitch: angle_of(press.pitch) - PI * 0.5, open: press.held & OPEN != 0, auto: auto }
+}
+
+// One step of a dive. `landed` says whether and how it ended with this step.
+pub fn dive(world: &World, ride: &mut DiveRide, press: &Press, auto: bool, landed: &mut Option<Landed>) -> bool {
+    let mut d = ride.dive();
+    let end = skydive::step(&mut d, world, &pull_of(press, auto));
+    let next = DiveRide::of(&d);
+    if !next.sound() {
+        return false;
+    }
+    *ride = next;
+    *landed = end;
     true
 }

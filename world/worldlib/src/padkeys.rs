@@ -174,6 +174,10 @@ impl Hands {
             return a;
         }
         self.flying = false;
+        // falling or under the canopy: the stick is W A S D and A is space, which opens the parachute
+        if game.dive.is_some() {
+            return self.keys.step(pad, 7, &roam(), look, dt);
+        }
         if game.driving() || game.boating() {
             return self.keys.step(pad, 5, &car(), look, dt);
         }
