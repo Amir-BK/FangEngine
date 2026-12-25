@@ -45,7 +45,7 @@ pub fn sight_scale(hour: f64) -> f64 {
 }
 
 // The horde of night `night` (the first is 1) as the original has it for one player with a beacon.
-fn horde_size(night: u32) -> usize {
+pub fn horde_size(night: u32) -> usize {
     let total = PACK_BASE + PACK_PER_NIGHT * (night as f64);
     (total.round() as usize).min(PACK_CAP)
 }
@@ -53,17 +53,21 @@ fn horde_size(night: u32) -> usize {
 // How many of them come in pulse `p` (0..PULSES). We have no beacon, so it is the original's half-size pack: each pulse of a
 // quarter, 35 percent and the rest, halved upwards.
 pub fn pulse_size(night: u32, p: usize) -> usize {
+    (full_pulse(night, p) + 1) / 2
+}
+
+// The whole of pulse `p`, as a beacon would bring it: ours does when the radio tower is at full power (survive_signal.rs).
+pub fn full_pulse(night: u32, p: usize) -> usize {
     let total = horde_size(night);
     let first = ((total as f64) * 0.25).round() as usize;
     let second = ((total as f64) * 0.35).round() as usize;
-    let whole = if p == 0 {
+    if p == 0 {
         first
     } else if p == 1 {
         second
     } else {
         total - first - second
-    };
-    (whole + 1) / 2
+    }
 }
 
 // How many come on night `night`, all three pulses.

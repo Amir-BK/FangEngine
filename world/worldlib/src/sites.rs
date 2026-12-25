@@ -99,7 +99,7 @@ pub fn storey(civic: u8) -> f64 {
     } else if civic == worldgen::civic::DINER || civic == worldgen::civic::FUEL {
         120.0
     } else {
-        HOME_STOREY
+        crate::wharf::storey(civic).unwrap_or(HOME_STOREY)
     }
 }
 

@@ -15,9 +15,10 @@ use crate::hash::Seed;
 use crate::island::coast_dist;
 use crate::islerivers::{Heap, IsleRivers};
 use crate::isleroads::{field_goal, site_goal, surface, IsleRoads};
-use crate::organic::{band_of, half_of, rect_seg, rects_overlap, OPiece};
+use crate::organic::{band_of, half_of, rect_seg, rects_overlap, rpad_distance, OPiece};
 use crate::organic_streets::HIGHWAY;
 use crate::outposts::{BASE, LAB, MEMORIAL, NUCLEAR, PRISON};
+use crate::places::{FERRY, FERRY_ISLE, FISHERS, PORT, TOWER};
 use crate::roads::{organic_radius, town_at, TOWN};
 use crate::townname::town_name;
 use crate::water::{cos64, sin64};
@@ -126,6 +127,18 @@ pub fn words(to: u8) -> &'static [u8] {
     }
     if to == MEMORIAL {
         return &[15, 8, 15, 17, 19, 11, 3, 14];
+    }
+    if to == TOWER {
+        return &[19, 3, 7, 11, 17];
+    }
+    if to == PORT {
+        return &[18, 17, 19, 21];
+    }
+    if to == FISHERS {
+        return &[18, 19, 11, 26, 3, 14];
+    }
+    if to == FERRY || to == FERRY_ISLE {
+        return &[18, 3, 19, 17, 15];
     }
     &[3, 32, 19, 17, 7, 19, 17, 15] // an airfield
 }
@@ -364,7 +377,7 @@ fn end_at(seed: &Seed, net: &IsleRoads, p: [f64; 2]) -> End {
     }
     for i in 0..net.sites.len() {
         let (tx, ty, s) = net.sites[i];
-        let q = site_goal(&s);
+        let q = net.places.gate_of(&s);
         if near(q.x - q.dx * q.inn, q.y - q.dy * q.inn) {
             let named = s.kind == NUCLEAR || s.kind == LAB || s.kind == PRISON || s.kind == BASE || s.kind == MEMORIAL;
             return End { what: if named { 2 } else { 3 }, to: s.kind, tx: tx, ty: ty, class: 0 };
@@ -379,6 +392,10 @@ fn end_at(seed: &Seed, net: &IsleRoads, p: [f64; 2]) -> End {
             }
         }
     }
+    let to = net.places.ends_at(p[0], p[1]);
+    if to != 0 {
+        return End { what: 2, to: to, tx: 0, ty: 0, class: 0 };
+    }
     End { what: 3, to: 0, tx: 0, ty: 0, class: 0 }
 }
 
@@ -391,6 +408,7 @@ struct Room<'a> {
     taken: Vec<[f64; 6]>,
     near: Vec<OPiece>,
     foot: Vec<([f64; 6], bool)>,
+    pads: Vec<[f64; 9]>, // of places.rs
 }
 
 impl<'a> Room<'a> {
@@ -428,6 +446,11 @@ impl<'a> Room<'a> {
                 for k in 0..self.net.sites.len() {
                     let c = self.net.sites[k].2;
                     if (c.x - r[0]).abs().max((c.y - r[1]).abs()) < c.half + r[4] + 20.0 {
+                        return -1.0;
+                    }
+                }
+                for p in self.pads.iter() {
+                    if rpad_distance(p, r[0], r[1], 1.0) < r[4] + 20.0 {
                         return -1.0;
                     }
                 }
@@ -496,7 +519,7 @@ fn blank(kind: u8) -> Sign {
 impl Signs {
     pub fn lay(seed: &Seed, net: &IsleRoads, water: &IsleRivers) -> Signs {
         let mut g = Graph::new(seed, net);
-        let mut room = Room { seed: seed, net: net, water: water, taken: Vec::new(), near: Vec::new(), foot: Vec::new() };
+        let mut room = Room { seed: seed, net: net, water: water, taken: Vec::new(), near: Vec::new(), foot: Vec::new(), pads: net.places.pads() };
         let mut out = Signs { sh: seed.sh, island: seed.island, list: Vec::new(), skipped: Vec::new(), n: 0, start: Vec::new(), items: Vec::new() };
         posts(&mut g, &mut room, &mut out);
         warnings(&mut room, &mut out);

@@ -583,8 +583,8 @@ fn plots(ctx: &Ctx, sc: &mut Scene) {
         let lot = ctx.olots[k];
         // (a barn's yard reaches farther than a house's garden)
         let reach = if lot.civic == worldgen::civic::BARN { PLOT_REACH + 800.0 } else { PLOT_REACH };
-        // (no garden, fence or path round the lodge in the mountains)
-        if !crate::lodge::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
+        // (no garden, fence or path round the lodge in the mountains, nor at the places of places.rs)
+        if !crate::lodge::is(lot.civic) && !crate::wharf::is(lot.civic) && (!ctx.seed.civic || !worldgen::civic::fixed(lot.civic) || worldgen::civic::park(lot.civic)) && near_box(sc.cx, sc.cy, lot.px, lot.py, lot.px, lot.py, reach) {
             let p = organic_plot(ctx, k);
             sc.plots.push(p);
         }

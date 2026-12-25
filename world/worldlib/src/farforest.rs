@@ -613,6 +613,7 @@ struct TileGround {
     roads: Vec<Vec<[f64; 4]>>, // centre lines
     pads: Vec<Vec<[f64; 9]>>,  // the grid's lot pads: rectangles along the axes (terrain.rs)
     rpads: Vec<Vec<[f64; 9]>>, // an organic town's: rotated rectangles (organic.rs)
+    bare: Vec<[f64; 9]>, // where nothing grows though no ground is levelled (IsleRoads::cleared)
     closed: Vec<Town>,         // organic towns whose plan was not asked for: nothing stands inside their circle
     // band 0 only (add_lakes): the lakes near the tile, the rectangles of their water's cover, and the mesh nodes worked out so far
     lakes: Vec<Field>,
@@ -635,7 +636,7 @@ fn chunks_of(ox: f64, oy: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> [i32; 4] {
 impl TileGround {
     // `plans`: take the streets and lots of organic towns from their plans (else only their gate stubs, and the town goes in `closed`).
     fn new(seed: &Seed, cache: &mut Cache, air: &Vec<Airfield>, organic: bool, plans: bool, ox: f64, oy: f64) -> TileGround {
-        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), fresh: Vec::new(), regional: Vec::new(), dune: Vec::new() };
+        let mut g = TileGround { ox: ox, oy: oy, roads: Vec::new(), pads: Vec::new(), rpads: Vec::new(), bare: Vec::new(), closed: Vec::new(), lakes: Vec::new(), water: Vec::new(), hn: Vec::new(), fresh: Vec::new(), regional: Vec::new(), dune: Vec::new() };
         for _k in 0..(TILE_CHUNKS * TILE_CHUNKS) {
             g.roads.push(Vec::new());
             g.pads.push(Vec::new());
@@ -714,6 +715,18 @@ impl TileGround {
                     if p[0] > ox - 1000.0 && p[0] < x1 + 1000.0 && p[1] > oy - 1000.0 && p[1] < y1 + 1000.0 {
                         g.add_pad(p);
                     }
+                }
+            }
+            if let Some(p) = net.cleared() {
+                let far = p[4] + p[5] + 1000.0;
+                if p[0] > ox - far && p[0] < x1 + far && p[1] > oy - far && p[1] < y1 + far {
+                    g.bare.push(p);
+                }
+            }
+            for p in net.standing() {
+                let far = p[4] + p[5] + 1000.0;
+                if p[0] > ox - far && p[0] < x1 + far && p[1] > oy - far && p[1] < y1 + far {
+                    g.add_pad(p);
                 }
             }
         }
@@ -982,6 +995,9 @@ impl TileGround {
             if pad_distance(&pads[k], x, y) < 1.0 {
                 return true;
             }
+        }
+        if self.bare.iter().any(|p| rpad_distance(p, x, y, BANK) < 1.0) {
+            return true;
         }
         let rpads = &self.rpads[chunk];
         for k in 0..rpads.len() {
