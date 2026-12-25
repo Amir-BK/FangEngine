@@ -657,14 +657,27 @@ impl TreeField {
         // the wanted tiles that are missing or built for another band
         self.cands.clear();
         let half_diag = 0.7072 * TILE_GU;
+        let max_r = self.radius + half_diag;
+        let max_r_safe = max_r * 1.000001;
+        let max_r_sq = max_r_safe * max_r_safe;
         for dy in -self.reach..(self.reach + 1) {
+            let ty = cty + dy;
+            let wy = wrap(ty, w) * w;
+            let my = ((ty as f64) + 0.5) * TILE_GU - py;
+            let my_sq = my * my;
             for dx in -self.reach..(self.reach + 1) {
                 let tx = ctx + dx;
-                let ty = cty + dy;
-                let s = (wrap(ty, w) * w + wrap(tx, w)) as usize;
+                let s = (wy + wrap(tx, w)) as usize;
                 let mx = ((tx as f64) + 0.5) * TILE_GU - px;
-                let my = ((ty as f64) + 0.5) * TILE_GU - py;
-                let dist = (mx * mx + my * my).sqrt();
+                let dist_sq = mx * mx + my_sq;
+                if dist_sq > max_r_sq {
+                    let t = self.tiles[s];
+                    if t.live && t.tx == tx && t.ty == ty {
+                        self.release(gpu, s);
+                    }
+                    continue;
+                }
+                let dist = dist_sq.sqrt();
                 let t = self.tiles[s];
                 let covered = if self.kind != 0 {
                     false
