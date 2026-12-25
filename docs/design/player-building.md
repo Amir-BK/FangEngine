@@ -13,10 +13,10 @@
 
 This resolves the Hardcore Survival note in [`docs/design/modes.md`](modes.md) (*"cubes of 1.2 m clash with the look of the game and are not the building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both."*).
 
-### Alignment with C1 Crafting & the New Grid Inventory
+### Alignment with C1 Crafting & the Grid Inventory
 
-- **Shared Blueprint Loop (C1 Crafting):** Branch `crafting` (commit `a45ce0d` in worktree `D:\Rattlesnake-wt\crafting`, **not yet merged into `master`**) already implements the matching diegetic crafting loop — place a zero-cost translucent 3D blueprint on `Ground`, `Table`, or `Bench`, drag or feed components so sub-parts snap from cyan ghost to solid 3D geometry, then hold `E` / click `Assemble` with zombie-alerting noise pulses. Player building reuses the exact same interaction vocabulary.
-- **Rebase / Inventory Integration Note (`master` baseline `1aef6533`):** `master` merged the DayZ-style grid inventory (`docs/design/inventory.md`, commit `ccae12ff`): `world/gamerules/src/pack.rt` + `things.rt`, `world/worldlib/src/invwin.rs`, and `world/worldvk/src/invdraw.rs` replaced the old 10-pocket bag. Both the unmerged `crafting` branch and the building slices below should feed/drag materials by **`bag::Cell` / `gamerules_rs::pack`** through `invwin` / `invdraw` (not the retired pocket array).
+- **Shared Blueprint Loop (C1 Crafting — merged on `master`):** C1 diegetic world-blueprint crafting (`world/survival/src/craft.rs`, `world/worldlib/src/survive_craft.rs`, `world/worldvk/src/craftdraw.rs`, rebased as `6ffecf1b`) is merged on `master`. It places zero-cost translucent 3D blueprints on `Ground`, `Table`, or `Bench`, feeds components so sub-parts snap from cyan ghost to solid 3D geometry, and holds `E` / clicks `Assemble` with zombie-alerting noise pulses. Player building reuses the exact same interaction vocabulary.
+- **Grid Inventory Integration (`bag::Cell` / `gamerules` / `invpics`):** Both C1 crafting and the building slices below feed/drag materials by **`bag::Cell`** through `world/gamerules` (`things.rt` / `pack.rt`), `invwin` / `invdraw`, and `invpics`. Crafting displays a compact `CRAFT (<surface>)` sidebar in the right margin beside the DayZ grid inventory and switches to a focused 3D blueprint overlay with a bottom-docked `invpics` strip while placing/feeding a blueprint.
 
 ---
 
