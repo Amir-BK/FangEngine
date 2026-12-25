@@ -94,6 +94,12 @@ fn home_of(kind: u8, area_x: u16, area_y: u16, n: u16) -> Home {
 }
 
 // x, y and speed of a ride.
+// How far apart two states of a ride are.
+fn gone(a: &Ride, b: &Ride) -> f64 {
+    let (p, q) = (of(a), of(b));
+    (q.0 - p.0).hypot(q.1 - p.1)
+}
+
 fn of(ride: &Ride) -> (f64, f64, f64) {
     let s = fleet::stands(ride, &Home { kind: 0, cx: 0, cy: 0, n: 0 }, [0; 3]);
     let (x, y, _) = at_of(&s);
@@ -384,7 +390,7 @@ impl Rider {
             let press = keys(PEDALS[dice.below(6) as usize], WHEELS[dice.below(7) as usize], held[dice.below(6) as usize], self.press.yaw);
             let steps = 20 + dice.below(40);
             match self.foresee(&press, steps + 30) {
-                Some((false, false, _)) => {
+                Some((false, false, end)) if self.ride.map_or(false, |r| gone(&r, &end) > 30.0) => {
                     self.press = press;
                     self.left = steps;
                     return;
@@ -392,8 +398,28 @@ impl Rider {
                 _ => {}
             }
         }
-        self.press = keys(128, 128, BRAKE, self.press.yaw);
-        self.left = 15;
+        self.press = self.way_out(60);
+        self.left = 30;
+    }
+
+    // The pedal and wheel that take it the farthest in `steps`: without running into anything if there is such a way, else whichever moves
+    // it (a car that has been braked into a wall runs into it whatever one presses first). Never one that throws the rider off.
+    fn way_out(&mut self, steps: u32) -> Press {
+        let yaw = self.press.yaw;
+        let mut best = (-1.0, keys(128, 128, BRAKE, yaw));
+        for pedal in [255u8, 0] {
+            for wheel in [128u8, 255, 0, 180, 70] {
+                let press = keys(pedal, wheel, 0, yaw);
+                if let Some((bumps, false, end)) = self.foresee(&press, steps) {
+                    let far = self.ride.map_or(0.0, |r| gone(&r, &end));
+                    let worth = if !bumps && far > 60.0 { far + 1000000.0 } else { far };
+                    if worth > best.0 {
+                        best = (worth, press);
+                    }
+                }
+            }
+        }
+        best.1
     }
 
     fn steer(&mut self, dice: &mut Dice) {
@@ -1017,7 +1043,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
 
     // nonsense and cheats, while it drives
     s.riders[B].dice_drives = false;
-    s.riders[B].press = keys(255, 128, 0, yaw);
+    s.riders[B].press = s.riders[B].way_out(90);
     s.run(1.0);
     let heard = s.riders[C].heard.len();
     let seated: Vec<usize> = s.riders.iter().map(|r| r.seats.len()).collect();
@@ -1075,32 +1101,29 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     check.line(out, "and it gets out again");
 
     // a car comes to rest on somebody: who has just got out beside it walks to where it will be
-    let (kx, ky, heading) = s.riders[B].ride.map_or((0.0, 0.0, 0.0), |r| {
-        let st = fleet::stands(&r, &car, [0; 3]);
-        at_of(&st)
-    });
+    let from = s.riders[B].ride.map_or((0.0, 0.0, 0.0), |r| of(&r));
     let mut plan = None;
-    'spot: for ahead in [130.0, -130.0, 180.0, -180.0, 100.0, -100.0] {
-        let to = (kx + heading.cos() * ahead, ky + heading.sin() * ahead);
-        let gas = if ahead > 0.0 { 255 } else { 0 };
-        for held in 1..80u32 {
-            let mut ride = match s.riders[B].ride {
-                Some(r) => r,
-                None => break 'spot,
-            };
-            let mut bumps = false;
-            for t in 0..held + 120 {
-                let press = if t < held { keys(gas, 128, 0, yaw) } else { keys(128, 128, BRAKE, yaw) };
-                bumps = bumps || s.riders[B].roll(&mut ride, &press).bump > 0.0;
-            }
-            let (ex, ey, v) = of(&ride);
-            if !bumps && v == 0.0 && (ex - to.0).hypot(ey - to.1) < 20.0 {
-                plan = Some((to, gas, held));
-                break 'spot;
+    'spot: for held in [40u32, 60, 30, 80, 50, 20, 100, 70] {
+        for gas in [255u8, 0] {
+            for wheel in [128u8, 255, 0] {
+                let mut ride = match s.riders[B].ride {
+                    Some(r) => r,
+                    None => break 'spot,
+                };
+                for t in 0..held + 150 {
+                    let press = if t < held { keys(gas, wheel, 0, yaw) } else { keys(128, 128, BRAKE, yaw) };
+                    s.riders[B].roll(&mut ride, &press);
+                }
+                let (ex, ey, v) = of(&ride);
+                // (far enough that the one on foot is not where it is now)
+                if v == 0.0 && (ex - from.0).hypot(ey - from.1) > 100.0 {
+                    plan = Some(((ex, ey), gas, wheel, held));
+                    break 'spot;
+                }
             }
         }
     }
-    let (to, gas, held) = match plan {
+    let (to, gas, wheel, held) = match plan {
         Some(p) => p,
         None => {
             check.line(false, "there is a way for the car onto somebody");
@@ -1112,7 +1135,7 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     let stood = s.riders[A].feet.place();
     let strayed = s.riders[A].strayed;
     let n = s.riders[B].seq;
-    s.riders[B].press = keys(gas, 128, 0, yaw);
+    s.riders[B].press = keys(gas, wheel, 0, yaw);
     while s.riders[B].seq < n + held {
         s.frame();
     }
