@@ -4,19 +4,23 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
 from native.List use get_elem?
 from Rattle.areas.crate.given use
-    bag-add-given, book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
+    book-find-given, book-near-given, goods-find-given, goods-marked-given, goods-place-given, goods-without-given,
     ground-crowd-given, ground-find-given, resets-is_due-given,
     save-bags-given, save-doors-given, save-folks-given, save-houses-given, save-marks-given, save-pockets-given, save-put_bags-given,
     save-put_doors-given, save-put_folks-given, save-put_houses-given, save-put_marks-given, save-put_pockets-given, save-sum-given,
-    save-put_things-given, save-things-given
-from Rattle.areas.crate.proofs.Bag use Adding, Below, Every, FullStack, NotEmpty
+    save-put_things-given, save-things-given,
+    carry-outfit-given, save-all_loose-given, save-all_neat-given, save-entries-given, save-holders-given, save-migrate-given, save-placeds-given,
+    save-put_entries-given, save-put_holders-given, save-put_placeds-given
 from Rattle.areas.crate.proofs.Lists use Going
 from Rattle.areas.specs use
     OfLot, Quiet, Unnamed, crowd, all_of, bagged_bytes, bagged_fits, bagged_short, house_bytes, house_fits, house_short, saved_mark_bytes,
     saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, door_bytes, door_fits, each_bytes, folk_bytes, folk_fits, folk_short, marked_in, sum_from, sum_of,
-    thing_bytes, thing_fits, within, without
-from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Door as Door, save-Folk as Folk
-from Rattle.wire.types use tell-Mark as Mark, tell-Pocket as Pocket
+    thing_bytes, thing_fits, within, without,
+    Neat, after, before, count_in, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, holder_short, loose_thing, lying, neat_holder,
+    owed_in, placed_bytes, placed_fits, placed_short, starter
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, carry-Owed as Owed, save-Bagged as Bagged
+from Rattle.gamerules.types use pack-Entry as Entry
+from Rattle.wire.types use tell-Mark as Mark
 
 abbrev pub save-put_folks {𝓁} : save-put_folks-given {𝓁, _}
 save-put_folks = record {
@@ -65,18 +69,6 @@ book-find = record {
 abbrev pub book-near {𝓁} : book-near-given {𝓁, _}
 book-near = record {
   loop-d = λ now. now.out.old ++ within now.x now.y now.r now.d-iterator ≡ now.args.out.old ++ within now.x now.y now.r now.doors.now;
-}
-
--- Putting into a bag. While something is left, the pockets that were passed take no more.
-abbrev pub bag-add {𝓁} : bag-add-given {𝓁, _}
-bag-add = record {
-  onto = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
-    × (0 < now.left → Below (FullStack now.item now.stack) now.i now.bag.old);
-  onto-measure = λ now. length now.bag - now.i;
-  empty = λ now. Adding now.item now.count now.stack now.args.bag.old now.bag.old now.left
-    × (0 < now.left → Every (FullStack now.item now.stack) now.bag.old)
-    × (0 < now.left → Below (NotEmpty now.stack) now.j now.bag.old);
-  empty-measure = λ now. length now.bag - now.j;
 }
 
 abbrev pub goods-find {𝓁} : goods-find-given {𝓁, _}
@@ -136,7 +128,7 @@ save-pockets = record {
   each = λ now. (length now.out + now.left ≡ now.n)
     × (now.args.r.old ≡ each_bytes saved_pocket_bytes now.out ++ now.r.old)
     × all_of saved_pocket_fits now.out
-    × ((all : List Pocket) (rest : List ℕ) → all_of saved_pocket_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes saved_pocket_bytes all ++ rest →
+    × ((all : List Owed) (rest : List ℕ) → all_of saved_pocket_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes saved_pocket_bytes all ++ rest →
         Going saved_pocket_bytes saved_pocket_fits now.out now.r.old rest now.left all);
   each-measure = λ now. now.left;
 }
@@ -156,7 +148,7 @@ save-bags = record {
   each = λ now. (length now.out + now.left ≡ now.n)
     × (now.args.r.old ≡ each_bytes bagged_bytes now.out ++ now.r.old)
     × all_of bagged_fits now.out
-    × ((all : List Bagged) (rest : List ℕ) → all_of bagged_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes bagged_bytes all ++ rest →
+    × ((all : List Pocketed) (rest : List ℕ) → all_of bagged_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes bagged_bytes all ++ rest →
         Going bagged_bytes bagged_fits now.out now.r.old rest now.left all);
   each-measure = λ now. now.left;
 }
@@ -184,7 +176,7 @@ save-things = record {
   each = λ now. (length now.out + now.left ≡ now.n)
     × (now.args.r.old ≡ each_bytes thing_bytes now.out ++ now.r.old)
     × all_of thing_fits now.out
-    × ((all : List Thing) (rest : List ℕ) → all_of thing_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes thing_bytes all ++ rest →
+    × ((all : List Dropped) (rest : List ℕ) → all_of thing_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes thing_bytes all ++ rest →
         Going thing_bytes thing_fits now.out now.r.old rest now.left all);
   each-measure = λ now. now.left;
 }
@@ -207,4 +199,87 @@ abbrev pub resets-is_due {𝓁} : resets-is_due-given {𝓁, _}
 resets-is_due = record {
   loop-e = λ now. (Quiet now.e-iterator now.area_x now.area_y → Quiet now.eyes.now now.area_x now.area_y)
     × (Quiet now.eyes.now now.area_x now.area_y → Quiet now.e-iterator now.area_x now.area_y);
+}
+
+-- Format 4, written and read.
+
+abbrev pub save-put_entries {𝓁} : save-put_entries-given {𝓁, _}
+save-put_entries = record {
+  loop-e = λ now. (now.out.old ++ each_bytes entry_bytes now.e-iterator ≡ now.args.out.old ++ each_bytes entry_bytes now.them.now)
+    × (all_of entry_fits now.e-iterator → all_of entry_fits now.them.now);
+}
+
+abbrev pub save-put_holders {𝓁} : save-put_holders-given {𝓁, _}
+save-put_holders = record {
+  loop-b = λ now. (now.out.old ++ each_bytes holder_bytes now.b-iterator ≡ now.args.out.old ++ each_bytes holder_bytes now.them.now)
+    × all_of holder_short now.b-iterator
+    × (all_of holder_fits now.b-iterator → all_of holder_fits now.them.now);
+}
+
+abbrev pub save-put_placeds {𝓁} : save-put_placeds-given {𝓁, _}
+save-put_placeds = record {
+  loop-t = λ now. (now.out.old ++ each_bytes placed_bytes now.t-iterator ≡ now.args.out.old ++ each_bytes placed_bytes now.them.now)
+    × all_of placed_short now.t-iterator
+    × (all_of placed_fits now.t-iterator → all_of placed_fits now.them.now);
+}
+
+abbrev pub save-entries {𝓁} : save-entries-given {𝓁, _}
+save-entries = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes entry_bytes now.out ++ now.r.old)
+    × all_of entry_fits now.out
+    × ((all : List Entry) (rest : List ℕ) → all_of entry_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes entry_bytes all ++ rest →
+        Going entry_bytes entry_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-holders {𝓁} : save-holders-given {𝓁, _}
+save-holders = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes holder_bytes now.out ++ now.r.old)
+    × all_of holder_fits now.out
+    × ((all : List Bagged) (rest : List ℕ) → all_of holder_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes holder_bytes all ++ rest →
+        Going holder_bytes holder_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+abbrev pub save-placeds {𝓁} : save-placeds-given {𝓁, _}
+save-placeds = record {
+  each = λ now. (length now.out + now.left ≡ now.n)
+    × (now.args.r.old ≡ each_bytes placed_bytes now.out ++ now.r.old)
+    × all_of placed_fits now.out
+    × ((all : List Thing) (rest : List ℕ) → all_of placed_fits all → length all ≡ now.n → now.args.r.old ≡ each_bytes placed_bytes all ++ rest →
+        Going placed_bytes placed_fits now.out now.r.old rest now.left all);
+  each-measure = λ now. now.left;
+}
+
+-- Are all of them in order?
+
+abbrev pub save-all_neat {𝓁} : save-all_neat-given {𝓁, _}
+save-all_neat = record {
+  loop-b = λ now. (all_of neat_holder now.b-iterator → all_of neat_holder now.them.now)
+    × (all_of neat_holder now.them.now → all_of neat_holder now.b-iterator);
+}
+
+abbrev pub save-all_loose {𝓁} : save-all_loose-given {𝓁, _}
+save-all_loose = record {
+  loop-t = λ now. (all_of loose_thing now.t-iterator → all_of loose_thing now.them.now)
+    × (all_of loose_thing now.them.now → all_of loose_thing now.t-iterator);
+}
+
+-- From the old pockets to lists: what is done and what is left together is what there was.
+
+abbrev pub carry-outfit {𝓁} : carry-outfit-given {𝓁, _}
+carry-outfit = record {
+  loop-p = λ now. ((k : ℕ) → count_in k now.list + owed_in k now.owed + owed_in k now.p-iterator ≡ owed_in k now.pockets.now + starter k)
+    × Neat now.list
+    × (length now.owed + length now.p-iterator ≤ length now.pockets.now + 1);
+}
+
+abbrev pub save-migrate {𝓁} : save-migrate-given {𝓁, _}
+save-migrate = record {
+  loop-p = λ now. ((k : ℕ) → after k now.bags + before k now.p-iterator ≡ before k now.was.bags)
+    × all_of neat_holder now.bags;
+  loop-t = λ now. ((k : ℕ) → lying k now.things + dropped k now.t-iterator ≡ dropped k now.was.things)
+    × all_of loose_thing now.things;
 }

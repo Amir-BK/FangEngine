@@ -76,12 +76,11 @@ pub fn thing(things: &mut Vec<Thing>, i: usize, eyes: &[Eye], after: u64, now: u
     if i >= things.len() {
         return None;
     }
-    let t = things[i];
+    let t = &things[i];
     if !is_due(eyes, t.area_x, t.area_y, t.touched, after, now) {
         return None;
     }
-    let _ = things.remove(i);
-    Some(t)
+    Some(things.remove(i))
 }
 
 /// The house at `i` is full again if it is due and something was taken or left open in it: no marks, and another round, so that other things are in it.

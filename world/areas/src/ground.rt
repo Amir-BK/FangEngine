@@ -1,18 +1,19 @@
-//! What lies on the ground: a record for everything that somebody has let go of. With what is in the bags it always adds up: a stack goes
-//! from a pocket to the ground and from there into a bag, and is never in both or in neither.
+//! What lies on the ground: a record for everything that somebody has let go of. With what is in the lists it always adds up: a thing goes
+//! from a list to the ground with all that is in it and from there into a list, and is never in both or in neither.
 
-use crate::bag::add;
-use wire::tell::Pocket;
+use crate::carry::{across, copy, receive, rearrange, worn_thing, Cell, Owed, LYING};
+use gamerules::pack::{add, at, join, loose, part, Entry};
+use gamerules::things::{stack, HANDS};
 
 ghost { from native.List use get_elem?, set };
 
-/// One thing, or a stack of them.
-#[derive(Clone, Copy)]
+/// One thing, or a stack of them, with what is in it.
+#[derive(Drop)]
 pub struct Thing {
     /// Names it: no two that lie there have the same.
     pub id: u32,
-    pub item: u8,
-    pub count: u16,
+    /// The thing itself first, in the hands, with its count; what is in it behind, in place INSIDE.
+    pub list: Vec<Entry>,
     /// The chunk it lies in, each number plus 32768.
     pub area_x: u16,
     pub area_y: u16,
@@ -20,7 +21,19 @@ pub struct Thing {
     pub x: u32,
     pub y: u32,
     pub z: u32,
-    /// When it was dropped or last picked from, in seconds since 1970.
+    /// When it was let go of, picked from or put into, in seconds since 1970.
+    pub touched: u64,
+}
+
+/// Where something is let go of: the fields of a Thing but what lies there.
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub id: u32,
+    pub area_x: u16,
+    pub area_y: u16,
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
     pub touched: u64,
 }
 
@@ -56,60 +69,154 @@ pub fn crowd(things: &[Thing], area_x: u16, area_y: u16) -> usize
     n
 }
 
-/// All of a pocket goes to the ground as the thing `at`, whose item and count are the pocket's. False, and nothing changed: the pocket is empty,
-/// there is no more room on the ground, or something of that id lies there.
-pub fn put(bag: &mut Vec<Pocket>, things: &mut Vec<Thing>, from: u8, at: Thing) -> bool
+/// Is there room on the ground for one more at a spot, and is its id free?
+fn free(things: &[Thing], spot: Spot) -> bool
+    ensures { result ≡ true → (length things.now < 4096) × (specs.crowd spot.area_x spot.area_y things.now < 64) × specs.NoThing things.now spot.id }
+{
+    things.len() < THINGS_MOST && crowd(things, spot.area_x, spot.area_y) < CROWD_MOST && find(things, spot.id).is_none()
+}
+
+/// What is in a cell goes to the ground, with all that is in it. False, and nothing changed: there is nothing, no more room on the ground, or
+/// something of that id lies there.
+pub fn put(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, from: Cell, spot: Spot) -> bool
     ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
     ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
     ensures placed {
         result ≡ true →
-        (t : types.ground-Thing) × (things.new ≡ things.old ++ [ t ]) × (t.id ≡ at.id) × (0 < t.count) × specs.NoThing things.old at.id
+        (t : types.ground-Thing) × (things.new ≡ things.old ++ [ t ]) × (t.id ≡ spot.id) × (0 < length t.list) × specs.NoThing things.old spot.id
+            × (specs.Neat bag.old → specs.Loose t.list)
     }
     ensures room { length things.old ≤ 4096 → length things.new ≤ 4096 }
     ensures crowd { (x y : ℕ) → specs.crowd x y things.old ≤ 64 → specs.crowd x y things.new ≤ 64 }
-    ensures long { length bag.new ≡ length bag.old }
 {
-    let i = from as usize;
-    if i >= bag.len() {
+    if !free(things, spot) {
         return false;
     }
-    let p = bag[i];
-    if p.count == 0 || things.len() >= THINGS_MOST || crowd(things, at.area_x, at.area_y) >= CROWD_MOST || find(things, at.id).is_some() {
+    let i = match at(bag, from.place, from.x, from.y) {
+        Some(i) => i,
+        None => return false,
+    };
+    let list = part(bag, i);
+    if list.len() == 0 {
         return false;
     }
-    let t = Thing { id: at.id, item: p.item, count: p.count, area_x: at.area_x, area_y: at.area_y, x: at.x, y: at.y, z: at.z, touched: at.touched };
-    bag[i] = Pocket { item: 0, count: 0 };
-    things.push(t);
+    things.push(Thing { id: spot.id, list, area_x: spot.area_x, area_y: spot.area_y, x: spot.x, y: spot.y, z: spot.z, touched: spot.touched });
     true
 }
 
-/// As much of a thing as fits goes into the bag. Answers how it lies from now on, with a count of 0 if it is gone; None, and nothing changed: there is no
-/// such thing, or no room for any of it.
-pub fn pick(bag: &mut Vec<Pocket>, things: &mut Vec<Thing>, id: u32, stack: u16, now: u64) -> Option<Thing>
-    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
-    ensures nothing { result ≡ None → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
-    ensures picked {
-        (t : types.ground-Thing) → result ≡ Some t →
-        (i : ℕ) × (was : types.ground-Thing) × specs.FirstThing things.old i id × (get_elem? things.old i ≡ Some was) × (t.id ≡ id)
-            × (t.item ≡ was.item) × (t.count < was.count)
-            × ((t.count ≡ 0 → things.new ≡ specs.but things.old i) × (0 < t.count → things.new ≡ set things.old i t))
+/// Some of the last thing that somebody is owed is let go of at a spot, no more than a stack. False, and nothing lies there: nothing is owed, or
+/// there is no room on the ground.
+pub fn lay(owed: &mut Vec<Owed>, things: &mut Vec<Thing>, spot: Spot) -> bool
+    ensures together { (x : ℕ) → specs.owed_in x owed.new + specs.lying x things.new ≡ specs.owed_in x owed.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → things.new ≡ things.old }
+    ensures room { length things.old ≤ 4096 → length things.new ≤ 4096 }
+    ensures crowd { (x y : ℕ) → specs.crowd x y things.old ≤ 64 → specs.crowd x y things.new ≤ 64 }
+    ensures long { length owed.new ≤ length owed.old }
+{
+    if owed.len() == 0 || !free(things, spot) {
+        return false;
     }
-    ensures long { length bag.new ≡ length bag.old }
+    let o = match owed.pop() {
+        Some(o) => o,
+        None => return false,
+    };
+    if o.count == 0 {
+        return false;
+    }
+    let most = stack(o.item);
+    let k = if o.count < most { o.count } else { most };
+    if k < o.count {
+        owed.push(Owed { item: o.item, count: o.count - k });
+    }
+    let mut list: Vec<Entry> = Vec::new();
+    list.push(Entry { item: o.item, count: k, place: HANDS, x: 0, y: 0, turned: false });
+    things.push(Thing { id: spot.id, list, area_x: spot.area_x, area_y: spot.area_y, x: spot.x, y: spot.y, z: spot.z, touched: spot.touched });
+    true
+}
+
+/// A thing from the ground comes into a list: into the cell of `to` (turned or not), or wherever there is room. A stack that goes anywhere may
+/// go in part. False, and nothing changed: there is no such thing, or no room for any of it.
+pub fn pick(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, to: Option<(Cell, bool)>, now: u64) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+    ensures picked {
+        result ≡ true →
+        (i : ℕ) × specs.FirstThing things.old i id
+            × ((things.new ≡ specs.but things.old i) ⊎ ((t : types.ground-Thing) × (things.new ≡ set things.old i t) × (t.id ≡ id)))
+    }
 {
     let i = match find(things, id) {
         Some(i) => i,
-        None => return None,
+        None => return false,
     };
-    let t = things[i];
-    let got = add(bag, t.item, t.count, stack);
-    if got == 0 {
-        return None;
+    // (what lies there has been put there by the rules; one that were not in order could put a list out of order)
+    if things[i].list.len() == 0 || !loose(&things[i].list) {
+        return false;
     }
-    let left = Thing { id: t.id, item: t.item, count: t.count - got, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
-    if left.count == 0 {
-        let _ = things.remove(i);
+    let head = things[i].list[0];
+    match to {
+        Some((cell, turned)) => {
+            // (no more into one cell than a stack holds)
+            if head.count > stack(head.item) || !join(bag, &things[i].list, cell.place, cell.x, cell.y, turned) {
+                return false;
+            }
+        }
+        None => {
+            if things[i].list.len() > 1 || worn_thing(head.item) {
+                if !receive(bag, &things[i].list) {
+                    return false;
+                }
+            } else {
+                let got = add(bag, head.item, head.count);
+                if got == 0 {
+                    return false;
+                }
+                if got < head.count {
+                    let mut list: Vec<Entry> = Vec::new();
+                    list.push(Entry { item: head.item, count: head.count - got, place: HANDS, x: 0, y: 0, turned: false });
+                    let t = &things[i];
+                    let left = Thing { id: t.id, list, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
+                    things[i] = left;
+                    return true;
+                }
+            }
+        }
+    }
+    let _ = things.remove(i);
+    true
+}
+
+/// A drag of which one end or both are in the garment of that id that lies on the ground (cells of place LYING). False, and nothing changed.
+fn within(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, from: Cell, to: Cell, turned: bool, n: u16, now: u64) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+{
+    let i = match find(things, id) {
+        Some(i) => i,
+        None => return false,
+    };
+    let mut list = copy(&things[i].list);
+    if !across(bag, &mut list, from, to, turned, n) {
+        return false;
+    }
+    let t = &things[i];
+    let after = Thing { id: t.id, list, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
+    things[i] = after;
+    true
+}
+
+/// What is dragged from one cell to another, of one's own list or of the garment of that id on the ground. False, and nothing changed.
+pub fn drag(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, from: Cell, to: Cell, turned: bool, n: u16, now: u64) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+{
+    if from.place == LYING || to.place == LYING {
+        within(bag, things, id, from, to, turned, n, now)
     } else {
-        things[i] = left;
+        rearrange(bag, from, to, turned, n)
     }
-    Some(left)
 }
