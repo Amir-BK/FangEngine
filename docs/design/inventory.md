@@ -58,9 +58,9 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 | `room(list, item, place, x, y, turned, but) -> bool` | may it lie there: the place takes it, inside the grid, on nothing but `but` |
 | `add(list, item, count) -> u16` | onto stacks, then the first free cells of top, vest, legs, back (both ways round), then shoulder, side, hands; how many went in |
 | `shift(list, i, count, place, x, y, turned) -> bool` | moves, splits or merges; false: nothing was done |
-| `take(list, i, count) -> u16`, `spend(list, item, n) -> u32`, `count(list, item) -> u32` | |
+| `take(list, i, count) -> u16`, `spend(list, item, n) -> u16`, `count(list, item) -> u64` | |
 | `part(list, i) -> Vec<Entry>` | an entry with all that is in it leaves: it first, its things behind |
-| `join(list, parted, place) -> bool` | and comes back, onto the body |
+| `join(list, parted, place, x, y, turned) -> bool` | and comes back; onto the body, or into a grid if nothing is in it |
 
 **Proved:**
 
@@ -74,7 +74,7 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 A vest is drawn over the top, which `people.rs` cannot do yet; bare arms, chest and legs neither.
 
 **Online.** Protocol 7. `Tell::Bag` carries entries (7 bytes each, at most 250: 1.8 kB of the 4 kB a frame may have). `Ask::Move` names cells and a count, `Ask::Drop` a cell; `Ask::Open { id }` asks what is in a garment that lies near, `Tell::Cargo` answers
-and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
+and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; a list that is read has to be `Neat` and a cargo `Loose` (a proved function in `rules` says so), else the save is refused as a damaged one; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
 Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dropped once, as with every change of the loot.
 
 ## What it touches that is easy to forget
