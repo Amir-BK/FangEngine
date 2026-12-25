@@ -1,7 +1,8 @@
 // What is fitted to the guns (docs/design/arms.md): the table of what fits, the numbers of a fitted gun, that nothing is made or lost by any
 // of the moves, what the parts do to a shot, a reload and its noise, and the window's row of places under the gun, by mouse and keys.
 
-use fang::host::{BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_E, KEY_I, KEY_R};
+use fang::batch::Batch;
+use fang::host::{BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_E, KEY_I, KEY_M, KEY_R};
 use fang::rng::Rng;
 use survival::bag::{self, Bag, Cell, Stack, Verdict, FITTED, HANDS, INSIDE, LEGS};
 use survival::craft;
@@ -196,7 +197,8 @@ fn conserved(c: &mut Check) {
             }
         } else if what < 6 {
             if let Some(w) = held_gun(&s.bag) {
-                let slot = below(&mut rng, 4) as usize;
+                // (the magazine more often: its rounds come with it)
+                let slot = if below(&mut rng, 2) == 0 { fit::MAGAZINE } else { below(&mut rng, 4) as usize };
                 let to = match below(&mut rng, 3) {
                     0 => Dest::Room,
                     1 => Dest::Cell(some_cell(&mut rng, &s.bag), below(&mut rng, 2) == 0),
@@ -369,6 +371,18 @@ fn shot(g: &mut Game) -> (f64, f64) {
     out
 }
 
+// The triangles of the gun in the hands, and of its flash, in the step a shot leaves it.
+fn drawn_at_shot(g: &mut Game) -> usize {
+    idle(g, 260);
+    frame(g, &input(0, BUTTON_LEFT));
+    let s = survival_mut(g);
+    s.fight.marks.clear();
+    let mut out = Batch::new();
+    survival(g).fight_props(g.ox, g.oy, &mut out);
+    frame(g, &input(0, 0));
+    out.triangle_count()
+}
+
 // Frames a reload takes, from R to the rounds being in.
 fn reload_frames(g: &mut Game) -> u32 {
     idle(g, 30);
@@ -387,10 +401,13 @@ fn effects(c: &mut Check) {
     let w = weapon::PISTOL;
     survival_mut(&mut g).fight.loaded[w as usize] = 12;
     let loud = shot(&mut g);
+    let flashing = drawn_at_shot(&mut g);
     let at = cell_of(&g, item::SUPPRESSOR);
     act(&mut g, Action::Use(at));
     let fitted = on_gun(&g, w, fit::MUZZLE) == Some(item::SUPPRESSOR) && has(&g, item::SUPPRESSOR) == 0 && seen(&g, EventKind::PartOn) == 1;
     let quiet = shot(&mut g);
+    let dark = drawn_at_shot(&mut g);
+    c.line(dark > 0 && flashing > dark, "fit: the bare pistol's shot draws a flash, through the suppressor none");
     let at = cell_of(&g, item::MUFFLER);
     act(&mut g, Action::Use(at));
     let swapped = on_gun(&g, w, fit::MUZZLE) == Some(item::MUFFLER) && has(&g, item::SUPPRESSOR) == 1 && has(&g, item::MUFFLER) == 0;
@@ -610,7 +627,6 @@ fn played(c: &mut Check) {
         let mut buttons = 0;
         let mut a: Option<Action> = None;
         let mut said = None;
-        let mut asked_of = String::new();
         {
             let s = survival(&g);
             let mut from = any_cell(&mut rng, s);
@@ -632,7 +648,6 @@ fn played(c: &mut Check) {
                     _ => false,
                 };
                 said = if alike { None } else { told(s, Spot::Cell(from), to, turned) };
-                asked_of = format!("{:?}({},{},{}) to ({},{},{}) turned {} gun {}", s.thing_in(from).map(|e| (e.item, e.count)), from.place, from.x, from.y, to.place, to.x, to.y, turned, s.weapon());
                 a = Some(Action::Move { from: from, to: to, turned: turned, count: n });
             } else if what < 9 {
                 a = Some(Action::Use(from));
@@ -716,7 +731,7 @@ fn played(c: &mut Check) {
             if (v == Verdict::No) != (state(s) == was) {
                 wrong += 1;
                 if wrong == 1 {
-                    println!("      the window's answer was wrong at action {} (kind {}): it said {} of {}", k, what, if v == Verdict::No { "no" } else { "yes" }, asked_of);
+                    println!("      the window's answer was wrong at action {} (kind {}): it said {}", k, what, if v == Verdict::No { "no" } else { "yes" });
                 }
             }
         }
@@ -839,6 +854,21 @@ fn window(c: &mut Check) {
         _ => false,
     };
     c.line(enter && x && reached, "fit window: by keys the arrows reach the places, Enter takes a part off and X drops it");
+
+    // carried with M, off a place and onto one
+    let mut g2 = armed(&[(item::PISTOL, 1), (item::RED_DOT, 1)]);
+    let mut win2 = Window::new();
+    press(&mut g2, &mut win2, KEY_I);
+    let free = Cell::new(INSIDE + LEGS, 3, 1);
+    win2.mark = Spot::Cell(cell_of(&g2, item::RED_DOT));
+    press(&mut g2, &mut win2, KEY_M);
+    win2.mark = place(fit::SIGHT);
+    press(&mut g2, &mut win2, KEY_M);
+    let by_m = on_gun(&g2, w, fit::SIGHT) == Some(item::RED_DOT);
+    press(&mut g2, &mut win2, KEY_M);
+    win2.mark = Spot::Cell(free);
+    press(&mut g2, &mut win2, KEY_M);
+    c.line(by_m && on_gun(&g2, w, fit::SIGHT).is_none() && survival(&g2).bag.find(item::RED_DOT) == Some(free), "fit window: M carries a part onto a place and off it");
 
     // what lies on the ground goes onto no gun
     let id = survival(&g).loot.ground.iter().find(|t| t.stack.item == item::SUPPRESSOR).map_or(0, |t| t.id);

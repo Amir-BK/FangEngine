@@ -216,3 +216,7 @@ At its top speed the car sits at the red line, 5200 rpm, as in the listening tes
 Rain, wind and thunder are three more patches (`rain`, `gale`, `thunder`) and `worldlib/src/weather_sounds.rs`, which adds them to the frame's list; what they do and cost is in [weather.md](weather.md).
 
 Running water is a patch too (`river`, inputs `rapid`, `fall`, `wide`; `worldlib/src/sounding.rs`): the three loudest pieces of river within 260 m, see [flow.md](flow.md).
+
+## A suppressed shot
+
+The preset `hushed` of the `gun` patch (`sounds/gun.presets`): what a shot sounds like through a suppressor, whatever the gun (arms.md, "What is fitted"). About 16 dB under the pistol, with the high band furthest down.
