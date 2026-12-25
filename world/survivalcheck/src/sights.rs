@@ -240,11 +240,7 @@ fn lowering(c: &mut Check) {
         survival_mut(g).leap = Some(Leap { from: p, to: p, t: 0.0 });
         hold(g, 1, 0, 0);
     });
-    lowers(c, "building with cubes", &|g| {
-        hold(g, 1, KEY_T, 0);
-        hold(g, 4, 0, BUTTON_RIGHT);
-        hold(g, 2, 0, 0);
-    });
+    lowers(c, "building with cubes", &|g| hold(g, 2, KEY_T, 0));
     lowers(c, "death", &|g| {
         survival_mut(g).needs.health = 0.0;
         survival_mut(g).needs.end = survival::needs::End::Killed;
@@ -259,6 +255,11 @@ fn lowering(c: &mut Check) {
         g.teleport(19000.0, 8000.0, 0.0);
         hold(g, 20, 0, 0);
     });
+    let mut g = fresh(weapon::PISTOL);
+    hold(&mut g, 2, KEY_T, 0);
+    let builds = survival(&g).building.on;
+    raise(&mut g);
+    c.line(builds && !up(&g), "and while one builds a tap is the builder's");
     let mut g = fresh(weapon::PISTOL);
     raise(&mut g);
     hold(&mut g, 20, KEY_THRUST, 0);
