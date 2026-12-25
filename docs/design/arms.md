@@ -57,7 +57,7 @@ Numbers of a shot and a blow are in `weapon.rs`. AK and service rifle are Zombie
 | service rifle | faster, steadier | 5.56 mm | 880, 0.0013, 0.0006 | 0.009 | 25 50 75 100 |
 | revolver | one round, one walker; six of them, loaded one by one | .44 | 430, 0.0024, 0.0025 | 0.040 | 15 25 50 |
 | sawn-off shotgun | fits in a pack; two shells, useless past a room's length | shells | as the shotgun: 380, 0.009; pattern 0.10 | 0.065 | 15 |
-| crossbow | nobody hears it; one bolt, then slow | bolts | 110, 0.0012, 0.0012 | 0.012 | 10 20 30 |
+| crossbow | nobody hears it; one bolt, then slow | bolts | 110, 0.0012, 0.0012 | 0.012 | 10 20 30 50 |
 | machete | the knife's quickness, more reach | | | | |
 | fire axe | one blow, one walker; slow; best on wood | | | | |
 | crowbar | an even weapon; best on doors, sheds and windows | | | | |
