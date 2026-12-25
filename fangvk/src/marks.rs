@@ -12,6 +12,7 @@ pub const SCENE: usize = 4;
 pub const CLOUDS: usize = 5; // and what is see-through, drawn with them
 pub const POST: usize = 6; // occlusion, glow, grade, overlay
 const COUNT: usize = 7;
+const FRAMES: usize = 2;
 
 // Microseconds of the last frame that is done.
 #[derive(Clone, Copy)]
@@ -35,17 +36,22 @@ pub struct Marks {
     pool: u64, // 0: off
     period: f64, // nanoseconds a tick
     mask: u64,   // the bits of a timestamp that count
-    written: [bool; COUNT],
+    slot: usize, // active frame-in-flight slot (0 or 1)
+    written: [[bool; COUNT]; FRAMES],
     pub last: Passes,
 }
 
 impl Marks {
     pub fn off() -> Marks {
-        Marks { pool: 0, period: 0.0, mask: 0, written: [false; COUNT], last: NO_PASSES }
+        Marks { pool: 0, period: 0.0, mask: 0, slot: 0, written: [[false; COUNT]; FRAMES], last: NO_PASSES }
     }
 
     pub fn on(&self) -> bool {
         self.pool != 0
+    }
+
+    pub fn set_slot(&mut self, slot: usize) {
+        self.slot = slot % FRAMES;
     }
 
     // `bits`: timestamp_valid_bits of the queue's family; `period`: timestampPeriod of the device.
@@ -53,7 +59,7 @@ impl Marks {
         if self.pool != 0 || bits == 0 || !(period > 0.0) {
             return;
         }
-        let info = VkQueryPoolCreateInfo { s_type: STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, p_next: std::ptr::null(), flags: 0, query_type: QUERY_TYPE_TIMESTAMP, query_count: COUNT as u32, pipeline_statistics: 0 };
+        let info = VkQueryPoolCreateInfo { s_type: STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, p_next: std::ptr::null(), flags: 0, query_type: QUERY_TYPE_TIMESTAMP, query_count: (FRAMES * COUNT) as u32, pipeline_statistics: 0 };
         let mut pool: u64 = 0;
         // SAFETY: valid device and info
         if unsafe { vkCreateQueryPool(device, &info, std::ptr::null(), &mut pool) } != SUCCESS {
@@ -67,34 +73,39 @@ impl Marks {
     // At the start of a command buffer, outside a render pass: the marks it will write are free again.
     pub fn reset(&self, cmd: VkCommandBuffer, first: usize, end: usize) {
         if self.pool != 0 {
-            // SAFETY: recording outside a render pass; the last frame that wrote them is done
-            unsafe { vkCmdResetQueryPool(cmd, self.pool, first as u32, (end - first) as u32) };
+            let base = (self.slot * COUNT) as u32;
+            // SAFETY: recording outside a render pass; the last frame that wrote this slot's marks is done
+            unsafe { vkCmdResetQueryPool(cmd, self.pool, base + (first as u32), (end - first) as u32) };
         }
     }
 
     // Everything recorded so far is done here. The first call of a frame for a mark counts.
     pub fn mark(&mut self, cmd: VkCommandBuffer, which: usize) {
-        if self.pool != 0 && !self.written[which] {
-            self.written[which] = true;
+        let s = self.slot;
+        if self.pool != 0 && !self.written[s][which] {
+            self.written[s][which] = true;
+            let q = (s * COUNT + which) as u32;
             // SAFETY: recording; the query was reset in front of this in the same command buffer and is written once
-            unsafe { vkCmdWriteTimestamp(cmd, PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, self.pool, which as u32) };
+            unsafe { vkCmdWriteTimestamp(cmd, PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, self.pool, q) };
         }
     }
 
-    // The frame that wrote the marks is done (its fence was waited for): works out `last`.
+    // The frame that wrote this slot's marks is done (its fence was waited for): works out `last`.
     pub fn read(&mut self, device: VkDevice) {
         if self.pool == 0 {
             return;
         }
+        let s = self.slot;
+        let base = (s * COUNT) as u32;
         let mut at = [0u64; COUNT];
         let mut there = [false; COUNT];
         for i in 0..COUNT {
-            if self.written[i] {
+            if self.written[s][i] {
                 // SAFETY: one 64-bit result into one u64
-                let r = unsafe { vkGetQueryPoolResults(device, self.pool, i as u32, 1, 8, &mut at[i], 8, QUERY_RESULT_64_BIT) };
+                let r = unsafe { vkGetQueryPoolResults(device, self.pool, base + (i as u32), 1, 8, &mut at[i], 8, QUERY_RESULT_64_BIT) };
                 there[i] = r == SUCCESS;
             }
-            self.written[i] = false;
+            self.written[s][i] = false;
         }
         let mut us = [0u64; COUNT];
         for i in 1..COUNT {

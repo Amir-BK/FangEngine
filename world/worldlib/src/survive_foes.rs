@@ -7,6 +7,7 @@
 // farther than POP_OUT chunks away go back into the record of the chunk they stand in, as they are. A dead one is not in any record,
 // so it stays dead.
 
+use fang::anim::Pose;
 use fang::math::{atan2, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::building;
@@ -80,6 +81,7 @@ const VEHICLE_GIRTH: f64 = 18.0; // half a car's width less the player's own rad
 const BODY: f64 = 11.0; // how wide a walker is taken to be on a way through a house
 const GRAPHS: usize = 48; // house graphs kept
 const NODES: usize = 40; // points in one, at most
+const DOLL_MAP_CAP: usize = 256; // power of 2, > 3 * onslaught::DOLLS (72)
 
 // Where a resident belongs.
 pub const OUTDOORS: u8 = 0;
@@ -252,6 +254,7 @@ struct Graph {
     lot_x: f64,
     lot_y: f64,
     floor: usize,
+    tick: u32,
     doors: Vec<Cut>,
     pts: Vec<(f64, f64)>,
     link: Vec<f64>,
@@ -306,6 +309,19 @@ pub struct Foes {
     cell_pos: Vec<u32>,
     cell_items: Vec<u32>,
     graphs: Vec<Graph>,
+    graph_tick: u32,
+    // O(1) id -> index lookup tables (sentinel id == 0; zombie ids start at 1).
+    doll_map_id: Vec<u32>,
+    doll_map_idx: Vec<u32>,
+    list_map_id: Vec<u32>,
+    list_map_idx: Vec<u32>,
+    // persistent per-frame scratch buffers
+    bones_scratch: Vec<Mat4>,
+    goal_scratch: Vec<Mat4>,
+    from_scratch: Vec<Mat4>,
+    drawn_scratch: Vec<Mat4>,
+    want_pose: Option<Pose>,
+    tmp_pose: Option<Pose>,
     // the richer look: the near ones' own bones (zombie_pose.rs), made at the end of each step
     pub own: Vec<Slot>,
     pub own_most: usize,        // how many may have them
@@ -375,7 +391,89 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+    }
+
+    fn rebuild_doll_map(&mut self) {
+        let mask = self.doll_map_id.len() - 1;
+        for i in 0..self.doll_map_id.len() {
+            self.doll_map_id[i] = 0;
+        }
+        for k in 0..self.dolls.len() {
+            let id = self.dolls[k].id;
+            let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
+            while self.doll_map_id[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.doll_map_id[slot] = id;
+            self.doll_map_idx[slot] = k as u32;
+        }
+    }
+
+    fn doll_index(&self, id: u32) -> Option<usize> {
+        let mask = self.doll_map_id.len() - 1;
+        let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
+        loop {
+            let cur = self.doll_map_id[slot];
+            if cur == 0 {
+                return None;
+            }
+            if cur == id {
+                return Some(self.doll_map_idx[slot] as usize);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn doll_map_insert(&mut self, id: u32, idx: usize) {
+        let mask = self.doll_map_id.len() - 1;
+        let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
+        while self.doll_map_id[slot] != 0 && self.doll_map_id[slot] != id {
+            slot = (slot + 1) & mask;
+        }
+        self.doll_map_id[slot] = id;
+        self.doll_map_idx[slot] = idx as u32;
+    }
+
+    fn rebuild_list_map(&mut self) {
+        let need = self.list.len().saturating_mul(2);
+        let mut cap = self.list_map_id.len();
+        if cap < need {
+            while cap < need {
+                cap *= 2;
+            }
+            self.list_map_id = vec![0; cap];
+            self.list_map_idx = vec![0; cap];
+        } else {
+            for i in 0..cap {
+                self.list_map_id[i] = 0;
+            }
+        }
+        let mask = cap - 1;
+        for i in 0..self.list.len() {
+            let id = self.list[i].id;
+            let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
+            while self.list_map_id[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.list_map_id[slot] = id;
+            self.list_map_idx[slot] = i as u32;
+        }
+    }
+
+    fn list_index(&self, id: u32) -> Option<usize> {
+        let mask = self.list_map_id.len() - 1;
+        let mut slot = (id.wrapping_mul(0x9E3779B1) as usize) & mask;
+        loop {
+            let cur = self.list_map_id[slot];
+            if cur == 0 {
+                return None;
+            }
+            if cur == id {
+                return Some(self.list_map_idx[slot] as usize);
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     // Puts a zombie into the world (a switched-off kind becomes a walker). Answers its id.
@@ -601,7 +699,7 @@ impl Foes {
 }
 
 // The next point on zombie `z`'s way to its end of a ladder.
-fn ladder_way(graphs: &mut Vec<Graph>, world: &World, z: &Zombie, l: &(Hold, usize, usize, bool)) -> (f64, f64, bool) {
+fn ladder_way(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, z: &Zombie, l: &(Hold, usize, usize, bool)) -> (f64, f64, bool) {
     let (h, slot, k, up) = l;
     if !*up {
         let top = h.at(0.0, -h.over);
@@ -611,7 +709,7 @@ fn ladder_way(graphs: &mut Vec<Graph>, world: &World, z: &Zombie, l: &(Hold, usi
     let r = wall_radius(z.kind);
     let indoors = house_at(world, foot.0, foot.1, h.foot).is_some(); // (a loft's)
     if indoors || house_at(world, z.x, z.y, z.z).is_some() {
-        let way = route(graphs, world, [z.x, z.y, z.z], [foot.0, foot.1, h.foot], r, if indoors { Some((*slot, *k)) } else { None });
+        let way = route(graphs, graph_tick, world, [z.x, z.y, z.z], [foot.0, foot.1, h.foot], r, if indoors { Some((*slot, *k)) } else { None });
         return (way.0, way.1, true);
     }
     let house = &world.slots[*slot].open[*k];
@@ -1029,14 +1127,28 @@ fn in_its_doorway(g: &Graph, i: usize, a: f64, f: f64) -> bool {
 }
 
 // The graph of a storey, made the first time somebody walks there. Answers its place in `graphs`.
-fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
+// Uses single-entry LRU eviction when capacity is reached instead of clearing the whole cache.
+fn graph_of(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, floor: usize) -> usize {
+    *graph_tick = graph_tick.wrapping_add(1);
+    let tick = *graph_tick;
     for i in 0..graphs.len() {
         if graphs[i].floor == floor && graphs[i].lot_x == h.spec.lcx && graphs[i].lot_y == h.spec.lcy {
+            graphs[i].tick = tick;
             return i;
         }
     }
+    let mut victim = graphs.len();
     if graphs.len() >= GRAPHS {
-        graphs.clear();
+        let mut oldest = 0usize;
+        let mut oldest_age = 0u32;
+        for i in 0..graphs.len() {
+            let age = tick.wrapping_sub(graphs[i].tick);
+            if i == 0 || age > oldest_age {
+                oldest_age = age;
+                oldest = i;
+            }
+        }
+        victim = oldest;
     }
     let mut doors: Vec<Cut> = Vec::new();
     let mut pts: Vec<(f64, f64)> = Vec::new();
@@ -1110,8 +1222,14 @@ fn graph_of(graphs: &mut Vec<Graph>, h: &HouseWalk, floor: usize) -> usize {
             }
         }
     }
-    graphs.push(Graph { lot_x: h.spec.lcx, lot_y: h.spec.lcy, floor: floor, doors: doors, pts: pts, link: link });
-    graphs.len() - 1
+    let built = Graph { lot_x: h.spec.lcx, lot_y: h.spec.lcy, floor: floor, tick: tick, doors: doors, pts: pts, link: link };
+    if victim < graphs.len() {
+        graphs[victim] = built;
+        victim
+    } else {
+        graphs.push(built);
+        graphs.len() - 1
+    }
 }
 
 // The points `out` before the foot and beyond the head of a flight.
@@ -1131,7 +1249,7 @@ fn flight_ends(s: &Flight, out: f64) -> ((f64, f64), (f64, f64)) {
 
 // The next point on the way from p to q, both in one house (in its frame, with their feet's heights): straight if a body can walk
 // there, else by the shortest way through the inner doorways; to another storey by its stair.
-fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> (f64, f64) {
+fn inside_the_house(graphs: &mut Vec<Graph>, graph_tick: &mut u32, h: &HouseWalk, p: (f64, f64), pz: f64, q: (f64, f64), qz: f64) -> (f64, f64) {
     let from = storey_of(h, pz);
     let to = storey_of(h, qz);
     let mut goal = q;
@@ -1162,7 +1280,7 @@ fn inside_the_house(graphs: &mut Vec<Graph>, h: &HouseWalk, p: (f64, f64), pz: f
     if walkable(h, p, goal, z, from, BODY) {
         return goal;
     }
-    let at = graph_of(graphs, h, from);
+    let at = graph_of(graphs, graph_tick, h, from);
     let g = &graphs[at];
     let count = g.pts.len();
     // how far it is from each doorway point to the goal (Dijkstra from the goal)
@@ -1274,7 +1392,7 @@ fn round_furniture(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) 
 // The next point for a walker at `from` that wants to get to `to`, when a walk-in house is in the way: into it or out of it by the
 // outer door that makes the shortest way, round its corners to get there, and through the doorways inside. `goal` is the house of
 // `to`. Straight to `to` when no house is involved; the third value says whether one was.
-fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r: f64, goal: Option<(usize, usize)>) -> (f64, f64, bool) {
+fn route(graphs: &mut Vec<Graph>, graph_tick: &mut u32, world: &World, from: [f64; 3], to: [f64; 3], r: f64, goal: Option<(usize, usize)>) -> (f64, f64, bool) {
     let own = house_at(world, from[0], from[1], from[2]);
     let pick = match own {
         Some(h) => Some(h),
@@ -1295,7 +1413,7 @@ fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r
         None => false,
     };
     let next = if same {
-        let way = inside_the_house(graphs, h, p, from[2], q, to[2]);
+        let way = inside_the_house(graphs, graph_tick, h, p, from[2], q, to[2]);
         round_furniture(h, p, way, from[2], r)
     } else {
         // through an outer door
@@ -1317,7 +1435,7 @@ fn route(graphs: &mut Vec<Graph>, world: &World, from: [f64; 3], to: [f64; 3], r
             go = if in_doorway(&c, p.0, p.1) || flat(p.0, p.1, first.0, first.1) < 14.0 {
                 second
             } else if leaving {
-                inside_the_house(graphs, h, p, from[2], first, h.floor_z(0))
+                inside_the_house(graphs, graph_tick, h, p, from[2], first, h.floor_z(0))
             } else {
                 round_the_house(h, p, first, r)
             };
@@ -1617,18 +1735,20 @@ impl Survival {
     // The dead lie their time out; above the cap the oldest goes first.
     fn foes_bury(&mut self, dt: f64) {
         let mut dead = 0;
-        let mut i = 0;
-        while i < self.foes.list.len() {
-            if !self.foes.list[i].alive() {
-                self.foes.list[i].down += dt;
-                if self.foes.list[i].down > foe::BODY_STAYS {
-                    self.foes.list.remove(i);
+        let mut write = 0;
+        for read in 0..self.foes.list.len() {
+            let mut z = self.foes.list[read];
+            if !z.alive() {
+                z.down += dt;
+                if z.down > foe::BODY_STAYS {
                     continue;
                 }
                 dead += 1;
             }
-            i += 1;
+            self.foes.list[write] = z;
+            write += 1;
         }
+        self.foes.list.truncate(write);
         while dead > foe::BODIES_CAP {
             let mut oldest = 0;
             let mut age = -1.0;
@@ -1650,24 +1770,35 @@ impl Survival {
         let pcy = chunk_of(p.y);
         let cap = if self.clock.is_night() { NIGHT_CAP } else { DAY_CAP };
         let mut living = 0;
-        let mut i = 0;
-        while i < self.foes.list.len() {
-            let z = self.foes.list[i];
+        let mut write = 0;
+        for read in 0..self.foes.list.len() {
+            let mut z = self.foes.list[read];
             if z.alive() {
                 if z.pack {
                     if flat(z.x, z.y, p.x, p.y) > PACK_LOST {
-                        self.foes.list.remove(i);
                         continue;
                     }
                 } else if (chunk_of(z.x) - pcx).abs() > POP_OUT || (chunk_of(z.y) - pcy).abs() > POP_OUT {
-                    self.foes.put_away(i);
+                    z.mind = Mind::Idle;
+                    z.act = Move::Free;
+                    z.sees = false;
+                    z.hunt = 0.0;
+                    z.stagger = 0.0;
+                    z.knock = 0.0;
+                    if z.climbs() {
+                        z.rung = GROUNDED;
+                    }
+                    let at = self.foes.record_at(chunk_of(z.x), chunk_of(z.y));
+                    self.foes.records[at].waiting.push(z);
                     continue;
                 } else {
                     living += 1;
                 }
             }
-            i += 1;
+            self.foes.list[write] = z;
+            write += 1;
         }
+        self.foes.list.truncate(write);
         // nothing comes while flying: after landing they are put in out of sight
         if let Some(f) = s.flight {
             if f.aboard {
@@ -1721,19 +1852,25 @@ impl Survival {
                 continue;
             }
             let mut n = 0;
-            while n < self.foes.records[at].waiting.len() && living < cap {
+            let mut write = 0;
+            let wlen = self.foes.records[at].waiting.len();
+            while n < wlen {
                 let mut z = self.foes.records[at].waiting[n];
                 // a quarter is held for those who live in houses: the rooms come later than the streets, which would fill all
-                let room = if z.inside == OUTDOORS { living < cap - cap / 4 } else { true };
-                if room && self.foes_bring(s, world, &mut z, fresh) {
-                    self.foes.records[at].waiting.remove(n);
-                    self.foes.list.push(z);
-                    living += 1;
-                } else {
-                    self.foes.records[at].waiting[n] = z;
-                    n += 1;
+                if living < cap {
+                    let room = if z.inside == OUTDOORS { living < cap - cap / 4 } else { true };
+                    if room && self.foes_bring(s, world, &mut z, fresh) {
+                        self.foes.list.push(z);
+                        living += 1;
+                        n += 1;
+                        continue;
+                    }
                 }
+                self.foes.records[at].waiting[write] = z;
+                write += 1;
+                n += 1;
             }
+            self.foes.records[at].waiting.truncate(write);
         }
     }
 
@@ -2262,10 +2399,10 @@ impl Survival {
                     let routed;
                     if z.way_t <= 0.0 || flat(z.x, z.y, wx, wy) < 8.0 {
                         let way = match by {
-                            Some(l) => ladder_way(&mut self.foes.graphs, world, &z, &l),
+                            Some(l) => ladder_way(&mut self.foes.graphs, &mut self.foes.graph_tick, world, &z, &l),
                             // (on a roof there is nothing to go round)
                             None if z.rung == ALOFT => (z.goal_x, z.goal_y, true),
-                            None => route(&mut self.foes.graphs, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal),
+                            None => route(&mut self.foes.graphs, &mut self.foes.graph_tick, world, [z.x, z.y, z.z], [z.goal_x, z.goal_y, tz], wall_radius(z.kind), goal),
                         };
                         wx = way.0;
                         wy = way.1;
@@ -2342,7 +2479,7 @@ impl Survival {
             z.moved += intended;
             // ---- the bite
             let near = flat(z.x, z.y, prey.x, prey.y);
-            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foes.bite_wait <= 0.0 && self.foes_clear(world, &z, prey) {
+            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foes.bite_wait <= 0.0 && !(self.fight.coming > 0.0 && self.fight.warded == z.id) && self.foes_clear(world, &z, prey) {
                 z.bitten = true;
                 z.act = Move::Recover;
                 z.act_t = 0.0;
@@ -2721,34 +2858,36 @@ impl Survival {
     // The bodies of those who fell: made for who was hit in this step, moved, and followed by the zombie they belong to, dead (it is
     // searched where it lies) or alive (it gets up there).
     pub fn foes_dolls(&mut self, s: &Step, world: &World) {
-        let mut k = 0;
-        while k < self.foes.dolls.len() {
-            let id = self.foes.dolls[k].id;
-            let mut needed = false;
-            for i in 0..self.foes.list.len() {
-                let z = &self.foes.list[i];
-                if z.id == id && (!z.alive() || z.knock > 0.0) {
-                    needed = true;
+        self.foes.rebuild_list_map();
+        let mut write = 0;
+        let dlen = self.foes.dolls.len();
+        for read in 0..dlen {
+            let id = self.foes.dolls[read].id;
+            let needed = match self.foes.list_index(id) {
+                Some(i) => {
+                    let z = &self.foes.list[i];
+                    !z.alive() || z.knock > 0.0
                 }
-            }
+                None => false,
+            };
             if needed {
-                k += 1;
-            } else {
-                self.foes.dolls.remove(k);
+                if write != read {
+                    self.foes.dolls.swap(write, read);
+                }
+                write += 1;
             }
         }
-        let mut bones: Vec<Mat4> = Vec::new();
+        self.foes.dolls.truncate(write);
+        self.foes.rebuild_doll_map();
+        self.foes.bones_scratch.clear();
         for n in 0..self.foes.flings.len() {
             let f = self.foes.flings[n].figure;
             let kick = self.foes.flings[n].kick;
-            let mut have = self.foes.dolls.len();
-            for k in 0..self.foes.dolls.len() {
-                if self.foes.dolls[k].id == f.id {
-                    have = k;
-                }
-            }
-            let size = self.foes.size_of(f.id);
-            if have < self.foes.dolls.len() {
+            let size = match self.foes.list_index(f.id) {
+                Some(i) => foe::def(self.foes.list[i].kind).scale as f32,
+                None => 1.0,
+            };
+            if let Some(have) = self.foes.doll_index(f.id) {
                 // hit again: from how it lies, or from how far up it was
                 let old = &self.foes.dolls[have];
                 if old.rising {
@@ -2770,8 +2909,8 @@ impl Survival {
                 Some(slot) => slot,
                 None => continue,
             };
-            s.crowd.figure_bones(&f, &mut bones);
-            let mut doll = Doll::new(f.id, slot, f.x, f.y, f.z, &bones, size);
+            s.crowd.figure_bones(&f, &mut self.foes.bones_scratch);
+            let mut doll = Doll::new(f.id, slot, f.x, f.y, f.z, &self.foes.bones_scratch, size);
             if s.crowd.rich() {
                 let shown = self.foes.flings[n].shown;
                 let mut from = Vec::new();
@@ -2779,7 +2918,9 @@ impl Survival {
                 self.foes.eases.push(Ease { id: f.id, x: shown.x, y: shown.y, z: shown.z, from: from, t: 0.0 });
             }
             doll.kick(&kick);
+            let idx = self.foes.dolls.len();
             self.foes.dolls.push(doll);
+            self.foes.doll_map_insert(f.id, idx);
         }
         self.foes.flings.clear();
         if self.foes.dolls.is_empty() {
@@ -2801,13 +2942,10 @@ impl Survival {
                 self.foes.dolls[k].age = 1.0e-6;
             }
             let id = self.foes.dolls[k].id;
-            for i in 0..self.foes.list.len() {
-                if self.foes.list[i].id == id {
-                    self.foe_lies(s, world, i, k);
-                    if s.crowd.rich() {
-                        self.foe_drawn(s, i, k);
-                    }
-                    break;
+            if let Some(i) = self.foes.list_index(id) {
+                self.foe_lies(s, world, i, k);
+                if s.crowd.rich() {
+                    self.foe_drawn(s, i, k);
                 }
             }
         }
@@ -2882,9 +3020,10 @@ impl Survival {
         if self.foes.dolls[k].rising {
             let mut up = z;
             up.knock = 0.0;
-            let mut goal: Vec<Mat4> = Vec::new();
-            s.crowd.figure_bones(&self.foes.plain_figure(&up), &mut goal);
-            self.foes.dolls[k].rise((1.0 - z.knock / foe::GET_UP_SECONDS) as f32, &goal);
+            self.foes.goal_scratch.clear();
+            let plain = self.foes.plain_figure(&up);
+            s.crowd.figure_bones(&plain, &mut self.foes.goal_scratch);
+            self.foes.dolls[k].rise((1.0 - z.knock / foe::GET_UP_SECONDS) as f32, &self.foes.goal_scratch);
         }
         self.foes.list[i] = z;
     }
@@ -2893,7 +3032,6 @@ impl Survival {
     // ones that will be; in between it is drawn as it is.
     fn foe_drawn(&mut self, s: &Step, i: usize, k: usize) {
         let z = self.foes.list[i];
-        let mut drawn: Vec<Mat4> = Vec::new();
         let mut n = 0;
         while n < self.foes.eases.len() && self.foes.eases[n].id != z.id {
             n += 1;
@@ -2903,15 +3041,20 @@ impl Survival {
             let d = &self.foes.dolls[k];
             // (about the body's place as it is now; the renderer's axes: x, up, y)
             let off = Vec3::new((e.x - d.x) as f32, (e.z - d.z) as f32, (e.y - d.y) as f32);
-            let mut from = Vec::new();
+            self.foes.from_scratch.clear();
             for b in 0..e.from.len() {
                 let mut m = e.from[b];
                 m.m[12] += off.x;
                 m.m[13] += off.y;
                 m.m[14] += off.z;
-                from.push(m);
+                self.foes.from_scratch.push(m);
             }
-            ragdoll::blend(&from, &d.bones, zombie_pose::smooth(e.t / FALL_EASE), &mut drawn);
+            self.foes.drawn_scratch.clear();
+            ragdoll::blend(&self.foes.from_scratch, &d.bones, zombie_pose::smooth(e.t / FALL_EASE), &mut self.foes.drawn_scratch);
+            self.foes.dolls[k].drawn.clear();
+            for b in 0..self.foes.drawn_scratch.len() {
+                self.foes.dolls[k].drawn.push(self.foes.drawn_scratch[b]);
+            }
             self.foes.eases[n].t += s.dt as f32;
             if self.foes.eases[n].t >= FALL_EASE {
                 self.foes.eases.remove(n);
@@ -2919,26 +3062,38 @@ impl Survival {
         } else if self.foes.dolls[k].rising {
             let mut up = z;
             up.knock = 0.0;
-            let mut goal: Vec<Mat4> = Vec::new();
+            self.foes.goal_scratch.clear();
             let shown = self.foes.figure(&up);
-            self.foes.bones_of(s.crowd, &shown, &mut goal);
+            if shown.own > 0 {
+                let bones = &self.foes.own[shown.own as usize - 1].bones;
+                for b in 0..bones.len() {
+                    self.foes.goal_scratch.push(bones[b]);
+                }
+                s.crowd.body_bones(&shown, &mut self.foes.goal_scratch);
+            } else {
+                s.crowd.shared_bones(&shown, &mut self.foes.goal_scratch);
+            }
             let u = (1.0 - z.knock / foe::GET_UP_SECONDS) as f32;
-            ragdoll::blend(&self.foes.dolls[k].bones, &goal, zombie_pose::smooth(u), &mut drawn);
+            self.foes.drawn_scratch.clear();
+            ragdoll::blend(&self.foes.dolls[k].bones, &self.foes.goal_scratch, zombie_pose::smooth(u), &mut self.foes.drawn_scratch);
+            self.foes.dolls[k].drawn.clear();
+            for b in 0..self.foes.drawn_scratch.len() {
+                self.foes.dolls[k].drawn.push(self.foes.drawn_scratch[b]);
+            }
+        } else {
+            self.foes.dolls[k].drawn.clear();
         }
-        self.foes.dolls[k].drawn = drawn;
     }
 
     pub fn foes_figures(&self, out: &mut Vec<Figure>) {
         for i in 0..self.foes.list.len() {
             let mut f = self.foes.figure(&self.foes.list[i]);
-            for k in 0..self.foes.dolls.len() {
+            if let Some(k) = self.foes.doll_index(f.id) {
                 let d = &self.foes.dolls[k];
-                if d.id == f.id {
-                    f.doll = (d.slot + 1) as u8;
-                    f.x = d.x;
-                    f.y = d.y;
-                    f.z = d.z;
-                }
+                f.doll = (d.slot + 1) as u8;
+                f.x = d.x;
+                f.y = d.y;
+                f.z = d.z;
             }
             out.push(f);
         }
@@ -3018,8 +3173,18 @@ impl Foes {
                 self.near.truncate(most);
             }
         }
-        let mut want = skel.rest_pose();
-        let mut tmp = skel.rest_pose();
+        if self.want_pose.is_none() {
+            self.want_pose = Some(skel.rest_pose());
+            self.tmp_pose = Some(skel.rest_pose());
+        }
+        let mut want = match self.want_pose.take() {
+            Some(p) => p,
+            None => skel.rest_pose(),
+        };
+        let mut tmp = match self.tmp_pose.take() {
+            Some(p) => p,
+            None => skel.rest_pose(),
+        };
         // those that are no longer among them go back to their shared poses, and then let go
         for k in 0..self.own.len() {
             if !self.own[k].used {
@@ -3093,6 +3258,8 @@ impl Foes {
             zombie_pose::follow(&mut slot.shown, &want, &z.anim, dt, if slot.since < 0.4 && !busy { 0.3 } else { 1.0 });
             skel.world(&slot.shown, &mut slot.bones);
         }
+        self.want_pose = Some(want);
+        self.tmp_pose = Some(tmp);
     }
 
     // How a zombie is drawn when it has no ragdoll.
@@ -3184,34 +3351,26 @@ impl Foes {
         Figure { x: z.x + bx, y: z.y + by, z: z.z, yaw: z.yaw, lean: lean, kind: kind, variant: (z.id % 4) as u8, pose: pose, id: z.id, doll: 0, own: 0 }
     }
 
-    fn size_of(&self, id: u32) -> f32 {
-        for i in 0..self.list.len() {
-            if self.list[i].id == id {
-                return foe::def(self.list[i].kind).scale as f32;
-            }
-        }
-        1.0
-    }
-
     // A place for one more ragdoll: a free one, else that of the dead who has lain longest (who then lies as the dead did before
     // there were any).
     fn free_slot(&mut self) -> Option<usize> {
-        for slot in 0..onslaught::DOLLS {
-            let mut used = false;
-            for k in 0..self.dolls.len() {
-                if self.dolls[k].slot == slot {
-                    used = true;
-                }
+        let mut used = [false; onslaught::DOLLS];
+        for k in 0..self.dolls.len() {
+            let s = self.dolls[k].slot;
+            if s < onslaught::DOLLS {
+                used[s] = true;
             }
-            if !used {
+        }
+        for slot in 0..onslaught::DOLLS {
+            if !used[slot] {
                 return Some(slot);
             }
         }
         let mut oldest = 0.0;
         let mut which: Option<usize> = None;
         for i in 0..self.list.len() {
-            for k in 0..self.dolls.len() {
-                if self.dolls[k].id == self.list[i].id && self.list[i].down > oldest {
+            if let Some(k) = self.doll_index(self.list[i].id) {
+                if self.list[i].down > oldest {
                     oldest = self.list[i].down;
                     which = Some(k);
                 }
@@ -3221,6 +3380,7 @@ impl Foes {
             Some(k) => {
                 let slot = self.dolls[k].slot;
                 self.dolls.remove(k);
+                self.rebuild_doll_map();
                 Some(slot)
             }
             None => None,

@@ -20,7 +20,8 @@ const GUIDE_PACE: f64 = 95.0; // sideways, units a second
 const GUIDE_SLOWEST: f64 = 25.0;
 const GUIDE_FASTEST: f64 = 500.0;
 const LOOK_COST: f64 = 60.0; // of two doors in reach the one looked at goes first: game units for a quarter turn away from it
-const STRUCK_FIRST: f64 = 45.0; // and one that is being beaten down before one that is not, by so much
+const STRUCK_FIRST: f64 = 45.0; // and one that is being beaten down before one that is not, by so much, if one looks that way at all
+pub const AHEAD: f64 = 0.6; // the cosine of how far beside the view a thing may be that one bars, takes the bars off or jumps through
 
 // What E would do to a door.
 #[derive(Clone, Copy)]
@@ -32,6 +33,7 @@ pub struct DoorUse {
     pub barred: bool,   // bars hold it: E takes them off
     pub front: bool,    // the front door of the house
     pub bare: bool,     // it is shut and may be barred
+    pub ahead: bool,    // the camera looks at it, not only the figure, and it is not off to a side: else B leaves it alone
     pub worn: bool,     // its bars were struck, and there are boards to mend them
 }
 
@@ -106,8 +108,12 @@ impl Seeker {
                             Some(d) => (m.0 - d.0).abs() + (m.1 - d.1).abs() < 1.0 && (b.z0 - d.2).abs() < 1.0,
                             None => false,
                         };
-                        let rank = s + LOOK_COST * (1.0 - look) - if struck { STRUCK_FIRST } else { 0.0 };
-                        if s >= best || rank >= near {
+                        // (from beside it the near post may be what one looks at)
+                        let seen = if gap < 1.0 { 1.0 } else { look.max(-((sin(self.gaze) as f64) * (q.0 - px) + (cos(self.gaze) as f64) * (q.1 - py)) / gap) };
+                        let barred = d.hp > world.doors.full;
+                        let rank = s + LOOK_COST * (1.0 - look) - if struck && seen > 0.4 { STRUCK_FIRST } else { 0.0 };
+                        // (bars do not come off a door beside the one that was meant)
+                        if s >= best || rank >= near || (barred && seen < AHEAD) {
                             continue;
                         }
                         // a clear line, to a point a little on this side of it
@@ -117,7 +123,7 @@ impl Seeker {
                             continue;
                         }
                         near = rank;
-                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, barred: d.hp > world.doors.full, bare: !d.barred, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
+                        found = Some(DoorUse { at: DoorAt { slot: slot, house: k, n: n }, open: d.open, occupied: false, own: false, front: h.cuts[d.cut].front, ahead: seen >= AHEAD, barred: barred, bare: !d.barred, worn: d.barred && !d.open && d.hp > 0.0 && d.hp < world.doors.full + door::BARS && d.mends < door::MENDS });
                     }
                 }
             }

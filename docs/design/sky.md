@@ -58,6 +58,21 @@ size, 16 to 17; at a third, and with bases at different heights, they took 17 to
 minutes: up to about 3 ms more, and often less than the noise. The price of the third is a crawling line, a few pixels high, where a near cloud's base
 passes in front of a bright far one.
 
+### One loop
+
+The thinner clouds made the clouds' pass twice as dear on the circuit at 1280x720 (`g.clouds` of `FANG_PERF`: 2.2 to 4.2 ms), and most of that was waiting: the
+search for slivers, the way back to the surface and the way to the sun were loops inside the step's loop, and the card runs neighbouring pixels together, so
+all of them waited for each in turn. Now `march` is one loop with one call of `cloud_density`, and `mode` says what the look is for. The pictures
+are the same and the pass takes 1.7 to 1.9 ms. So:
+
+- **Do not call `cloud_density` anywhere else in `march`.** With the way to the sun left in a loop of its own it was slower than before (5.3 ms).
+- The search for a sliver is a golden section: every look but the first two serves twice, 6 looks instead of 10.
+- `g_gap` lets a ray in long steps jump over the air under and above all that a cloud can reach over a place. Not one in short steps: it would go back and forth
+  between the two until its steps ran out, and undersides had bites taken out of them.
+- On large frames a pixel whose surface stands in the layer (a mountain) is marched at full size, unless the small march met nothing round it or the
+  surface lies under every base there (`under_all`). At 3840x2160 (Windows) at cloud height beside a mountain with clouds on it, the clouds took 6.5 ms in all and
+  now 4.4; the first version, whose clouds did not come down to that mountain, 3.2.
+
 ## What the march needs
 
 Found by breaking them; each showed as a torn or stepped rim:

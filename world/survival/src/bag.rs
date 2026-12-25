@@ -94,6 +94,14 @@ pub fn held_list(what: ItemId, count: u16, cargo: &[Entry]) -> Option<Vec<Entry>
     Some(list)
 }
 
+// Could this lie in the thing just so: every piece in the grid, and on no other? (What comes from a file is not known to.)
+pub fn packed(what: ItemId, count: u16, cargo: &[Entry]) -> bool {
+    match held_list(what, count, cargo) {
+        Some(list) => pack::neat(&list),
+        None => false,
+    }
+}
+
 // The one way `n` of a thing go from a cell to a cell, for the move itself and to try it on copies. `src` and `dst` are the lists they
 // come from and go to; None: one's own. (Within one other list: `shift_in`.) None: nothing was done and nothing has changed; else what
 // has to lie on the ground.

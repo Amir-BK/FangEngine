@@ -53,6 +53,11 @@ record aim 720 "[[60,0],$AIM" FANG_HARDCORE=1 "FANG_CMD=give rifle; give ammo308
 record before 420 "[[60,0],[4,$R],[200,0],[30,0,0,0,2],[4,0,2,0,3],[60,0,0,0,2],[4,0,-3,1,3],[50,0]]" FANG_HARDCORE=1 FANG_SIGHTS=0 FANG_BALLISTICS=0 "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 WAY=--launcher record wish 720 "[[3,0],$LAUNCH,[45,0],$AIM" FANG_VK_MENU=1 FANG_SETTINGS=$D/wish-settings.txt "FANG_CMD=give rifle; give ammo308 20; time 12:00" FANG_VK_SIZE=1280x720 &
 wait
+# a base: built in one session, there when the next begins, and on that one's tape
+T=16384
+record built 200 "[[60,0],[2,$T],[8,0],[2,0,0,0,1],[20,0],[2,0,0,0,1],[20,0]]" "FANG_CMD=give wood 20; time 11:00" FANG_VK_SIZE=1280x720 FANG_BASE=$D/base.txt
+cp $D/base.txt $D/base.txt.first
+record base 260 "[[100,0,2,0],[30,8],[60,4]]" "FANG_CMD=time 11:00" FANG_VK_SIZE=1280x720 FANG_BASE=$D/base.txt
 rm -f $D/room.txt.recorded; [ -f $D/room.txt ] && mv $D/room.txt $D/room.txt.recorded
 rm -f $D/houses.txt.recorded; [ -f $D/houses.txt ] && mv $D/houses.txt $D/houses.txt.recorded
 rm -f $D/saved.txt.recorded; [ -f $D/saved.txt ] && mv $D/saved.txt $D/saved.txt.recorded
@@ -61,6 +66,10 @@ has() { grep -qE -- "$2" $D/$1.tape; verdict $? "$1: the session has $3"; }
 has foot '^f.* s=1000x700' "a new window size"
 has foot '^f.* c=[1-9]' "chunks built"
 has car '^\| place rock' "an edit file"
+has base '^base block 0 ' "what was built in the one before"
+! grep -q '^base ' $D/built.tape && ! grep -q '^base ' $D/foot.tape; verdict $? "built, foot: without a base there is no word of one"
+[ "$(grep -c '^block ' $D/base.txt.first)" -ge 1 ] && [ "$(tail -n 1 $D/base.txt)" = end ]; verdict $? "built: the session wrote its base"
+sed '/^base /d' $D/base.tape > $D/bare.tape
 [ -f $D/saved.txt.recorded ]; verdict $? "car: the session saved its edits"
 # a part's fingerprint (field N of an h line) that changed at least so many times: the thing did happen
 moved() { [ "$(awk -v n=$2 '/^h/ { c[$n]++ } END { print length(c) }' $D/$1.tape)" -ge $3 ]; verdict $? "$1: $4"; }
@@ -83,7 +92,7 @@ sed -E '/^set FANG_(SIGHTS|BALLISTICS)=/d; /^settings/s/ballistics=mode;//' $D/b
 
 play() { local n=$1; shift; bash tools/tape.sh play $D/$n.tape "$@" > $D/$n.play.log 2>&1; echo $? > $D/$n.status; }
 linux() { bash tools/wsl.sh tools/tape.sh play $D/foot.tape > $D/linux.play.log 2>&1; echo $? > $D/linux.status; }
-play foot --picture $D/foot.png & play car & play key & play step & play houses & play room & play boat & { [ -f build/worldvk-rustc ] && linux; } &
+play foot --picture $D/foot.png & play car & play key & play step & play houses & play room & play boat & play base & play bare & { [ -f build/worldvk-rustc ] && linux; } &
 wait
 cp $D/foot.tape $D/full.tape; cp $D/car.tape $D/seen.tape
 play chunks & play cut & play stranger & play full --full --picture $D/full.png & play seen --full --picture $D/seen.png &
@@ -92,6 +101,8 @@ result() { [ "$(cat $D/$1.status)" = $2 ] && grep -q "$3" $D/$1.play.log; verdic
 result foot 0 '^same frames=820 of=820 .*tape=whole' "played again, the same"
 result car 0 '^same frames=640 of=640 .*tape=whole' "played again, the same"
 result boat 0 '^same frames=920 of=920 .*tape=whole' "played again, the same"
+result base 0 '^same frames=260 of=260 .*tape=whole' "played again, the same, with nothing but the tape"
+result bare 1 '^different' "without its base it is another session"
 result houses 0 '^same frames=470 of=470 .*tape=whole' "houses typed and clicked: played again, the same"
 for what in 'edit: place house large.*adds 1' 'edit: place house large.*moved from' 'edit: place house large.*line taken out' 'edit: undone:'; do
   sed 's/\[game\] //g' $D/houses.record.log | grep -qE "$what"; verdict $? "houses: the session had '$what'"
