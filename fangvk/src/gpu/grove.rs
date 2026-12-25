@@ -7,21 +7,21 @@ use std::ptr::null;
 use fang::math::Vec3;
 
 use super::look::{CASCADES, RADII, REACH_UP};
-use super::{Gpu, MeshId, BOUND_GROVE, FRAME_PUSH_BYTES};
+use super::{Gpu, MeshId, BOUND_GROVE, FRAMES, FRAME_PUSH_BYTES};
 use crate::mesh::{GroveInstance, GROVE_INSTANCE_BYTES};
 use crate::sys::*;
 
 pub struct GroveBuffer {
-    pub buf: u64,
-    pub mem: u64,
-    ptr: *mut u8,
+    pub buf: [u64; FRAMES],
+    pub mem: [u64; FRAMES],
+    ptr: [*mut u8; FRAMES],
     cap: usize,
     pub used: usize, // records written this frame
 }
 
 impl GroveBuffer {
     pub fn off() -> GroveBuffer {
-        GroveBuffer { buf: 0, mem: 0, ptr: std::ptr::null_mut(), cap: 0, used: 0 }
+        GroveBuffer { buf: [0; FRAMES], mem: [0; FRAMES], ptr: [std::ptr::null_mut(); FRAMES], cap: 0, used: 0 }
     }
 }
 
@@ -40,28 +40,32 @@ pub struct GroveDraw {
 impl Gpu {
     // Reserves room for `trees` records a frame, once and for good.
     pub fn grove_reserve(&mut self, trees: usize) -> Result<(), String> {
-        if self.grove.buf != 0 || trees == 0 {
+        if self.grove.buf[0] != 0 || trees == 0 {
             return Ok(());
         }
+        let frames = self.active_frames();
         let bytes = (trees * GROVE_INSTANCE_BYTES) as u64;
-        let (b, m, _f) = self.create_buffer(bytes, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.grove.buf = b;
-        self.grove.mem = m;
-        self.grove.ptr = self.map(m)?;
+        for s in 0..frames {
+            let (b, m, _f) = self.create_buffer(bytes, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.grove.buf[s] = b;
+            self.grove.mem[s] = m;
+            self.grove.ptr[s] = self.map(m)?;
+        }
         self.grove.cap = trees;
         Ok(())
     }
 
     // Copies records into the frame's buffer and says at which one they start; None if they do not fit. After begin_frame, which has
-    // waited for the frame that read the buffer last.
+    // waited for the frame that read this slot's buffer last.
     pub fn grove_load(&mut self, trees: &[GroveInstance]) -> Option<u32> {
-        if !self.in_frame || self.grove.buf == 0 || self.grove.used + trees.len() > self.grove.cap {
-            self.dynamic_overflow = self.dynamic_overflow || self.grove.buf != 0;
+        let slot = self.frame_slot;
+        if !self.in_frame || self.grove.buf[slot] == 0 || self.grove.used + trees.len() > self.grove.cap {
+            self.dynamic_overflow = self.dynamic_overflow || self.grove.buf[slot] != 0;
             return None;
         }
         let first = self.grove.used;
         // SAFETY: the records [first, first + len) are inside the mapping, which holds `cap` of them
-        unsafe { std::ptr::copy_nonoverlapping(trees.as_ptr() as *const u8, self.grove.ptr.add(first * GROVE_INSTANCE_BYTES), trees.len() * GROVE_INSTANCE_BYTES) };
+        unsafe { std::ptr::copy_nonoverlapping(trees.as_ptr() as *const u8, self.grove.ptr[slot].add(first * GROVE_INSTANCE_BYTES), trees.len() * GROVE_INSTANCE_BYTES) };
         self.grove.used += trees.len();
         Some(first as u32)
     }
@@ -104,7 +108,8 @@ impl Gpu {
         pc[29] = at[0];
         pc[30] = at[1];
         pc[31] = d.blades as f32;
-        let bufs: [u64; 2] = [self.meshes[d.shape].buffer, self.grove.buf];
+        let slot = self.frame_slot;
+        let bufs: [u64; 2] = [self.meshes[d.shape].buffer, self.grove.buf[slot]];
         let offs: [u64; 2] = [self.meshes[d.shape].offset, (d.first as usize * GROVE_INSTANCE_BYTES) as u64];
         // SAFETY: recording with the grove pipeline bound; pc is FRAME_PUSH_BYTES long; binding 0 holds at least `verts` vertices,
         // binding 1 `count` records from `first` on (grove_ok)
@@ -113,6 +118,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, d.verts, d.count, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;
         self.stats.triangles += (d.verts / 3) * d.count;
         true
@@ -121,17 +127,20 @@ impl Gpu {
     // Notes one list of trees as throwing shadows into shadow map `map`.
     pub fn grove_cast(&mut self, d: &GroveDraw, map: usize) {
         if self.grove_ok(d) {
+            let slot = self.frame_slot;
             let at = (d.first as usize * GROVE_INSTANCE_BYTES) as u64;
             let (buffer, offset) = (self.meshes[d.shape].buffer, self.meshes[d.shape].offset);
             let from = self.look.wind_at();
             let wind = [d.time, from[0], from[1], d.blades as f32];
-            self.look_cast_grove(buffer, offset, d.verts, self.grove.buf, at, d.count, wind, map);
+            self.look_cast_grove(buffer, offset, d.verts, self.grove.buf[slot], at, d.count, wind, map);
         }
     }
 
     pub(super) fn destroy_grove(&mut self) {
-        let (b, m) = (self.grove.buf, self.grove.mem);
-        self.destroy_buffer(b, m);
+        for s in 0..FRAMES {
+            let (b, m) = (self.grove.buf[s], self.grove.mem[s]);
+            self.destroy_buffer(b, m);
+        }
         self.grove = GroveBuffer::off();
     }
 

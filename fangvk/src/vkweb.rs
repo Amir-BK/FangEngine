@@ -846,6 +846,9 @@ unsafe extern "C" fn vkCmdClearColorImage(cmd: VkCommandBuffer, image: u64, _lay
     record(cmd, OP_CLEAR, &[image as u32, c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits()]);
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn vkCmdClearAttachments(_cmd: VkCommandBuffer, _attachment_count: u32, _attachments: *const VkClearAttachment, _rect_count: u32, _rects: *const VkClearRect) {}
+
 // ---- the canvas as a surface --------------------------------------------------------------------------------------------
 
 #[unsafe(no_mangle)]

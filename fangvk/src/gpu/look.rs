@@ -17,8 +17,7 @@ use crate::mesh::GROVE_INSTANCE_BYTES;
 
 pub const CASCADES: usize = 4;
 pub(super) const RADII: [f32; CASCADES] = [9.0, 34.0, 120.0, 330.0]; // half the side of each map's square, renderer units (3 m)
-const MAP_SIDE: i32 = 4096; // the whole image; a tile is half of it each way
-const TILE: i32 = MAP_SIDE / 2;
+const DEFAULT_MAP_SIDE: i32 = 4096; // default whole shadow image; a tile is half of it each way (FANG_VK_SHADOW_SIZE=2048|4096)
 pub(super) const REACH_UP: f32 = 160.0; // how far towards the sun beyond the square something can still throw a shadow into it
 pub const WAKE_POINTS: usize = 26;
 const BLOCK_WAKE: usize = CASCADES * 16 + 12; // where the wake begins in the block, floats
@@ -56,6 +55,7 @@ const P_WATER_LID: usize = 16; // what keeps it out of a boat: depth and no colo
 #[derive(Clone, Copy)]
 struct Caster {
     buffer: u64,
+    block: usize, // mesh pool block index (usize::MAX for dynamic/crowd/grove buffers)
     offset: u64,
     verts: u32,
     inst: u64,
@@ -74,20 +74,33 @@ pub struct Look {
     pub(super) time: f32, // seconds, repeating (Gpu::look_time)
     pub(super) wind: f32, // the wind of the weather as shaders/wind.glsl reads it, 0 without (Gpu::look_wind) ...
     blown: [f32; 2], // ... and the renderer's origin less the way it has come, repeating as `origin` does
-    cmd: VkCommandBuffer,
+    cmd: [VkCommandBuffer; FRAMES],
     set_layout: u64,
     layout: u64,
     pool: u64,
-    set: u64,
-    block_buf: u64,
-    block_mem: u64,
-    block_ptr: *mut u8,
+    set: [u64; FRAMES],
+    set_count: usize,
+    block_buf: [u64; FRAMES],
+    block_mem: [u64; FRAMES],
+    block_ptr: [*mut u8; FRAMES],
+    map_side: i32,
+    tile: i32,
     image: u64,
     mem: u64,
     view: u64,
     sampler: u64,
     pass: u64,
+    pass_keep: u64,
     framebuffer: u64,
+    framebuffer_keep: u64,
+    tape_play: bool,
+    shadow_ready: bool,
+    shadow_frame: u64,
+    kept_sun: Vec3,
+    kept_middle: [Vec3; CASCADES],
+    kept_clip: [[f32; 16]; CASCADES],
+    kept_texel: [f32; CASCADES],
+    shadow_update: [bool; CASCADES],
     modules: [u64; LOOK_MODULES],
     pipes: [u64; LOOK_PIPES],
     casters: Vec<Caster>,
@@ -98,12 +111,12 @@ pub struct Look {
     join: [f32; 2],              // from where to where the chunks' ground thins out (Gpu::look_join)
     waters: Vec<(f32, MeshId, Vec3)>, // the see-through water of the frame being recorded (how far off, squared), drawn after everything opaque
     lids: Vec<(u64, u32)>, // where in the dynamic buffer the triangles are that keep it out of the boats, and how many corners
-    // the time of day: the block's content, its buffer, and the twins that read it (made at the first look_day)
+    // the time of day: the block's content, its buffers, and the twins that read it (made at the first look_day)
     day_on: bool,
     day: Vec<f32>,
-    day_buf: u64,
-    day_mem: u64,
-    day_ptr: *mut u8,
+    day_buf: [u64; FRAMES],
+    day_mem: [u64; FRAMES],
+    day_ptr: [*mut u8; FRAMES],
     day_modules: [u64; 7],
     day_pipes: [u64; LOOK_PIPES],
     far_layout: u64, // the far set as set 0 and the look's as set 1
@@ -128,20 +141,33 @@ impl Look {
             time: 0.0,
             wind: 0.0,
             blown: [0.0; 2],
-            cmd: 0,
+            cmd: [0; FRAMES],
             set_layout: 0,
             layout: 0,
             pool: 0,
-            set: 0,
-            block_buf: 0,
-            block_mem: 0,
-            block_ptr: std::ptr::null_mut(),
+            set: [0; FRAMES],
+            set_count: 0,
+            block_buf: [0; FRAMES],
+            block_mem: [0; FRAMES],
+            block_ptr: [std::ptr::null_mut(); FRAMES],
+            map_side: DEFAULT_MAP_SIDE,
+            tile: DEFAULT_MAP_SIDE / 2,
             image: 0,
             mem: 0,
             view: 0,
             sampler: 0,
             pass: 0,
+            pass_keep: 0,
             framebuffer: 0,
+            framebuffer_keep: 0,
+            tape_play: false,
+            shadow_ready: false,
+            shadow_frame: 0,
+            kept_sun: Vec3::ZERO,
+            kept_middle: [Vec3::ZERO; CASCADES],
+            kept_clip: [[0.0f32; 16]; CASCADES],
+            kept_texel: [0.0f32; CASCADES],
+            shadow_update: [true; CASCADES],
             modules: [0u64; LOOK_MODULES],
             pipes: [0u64; LOOK_PIPES],
             casters: Vec::new(),
@@ -154,9 +180,9 @@ impl Look {
             lids: Vec::new(),
             day_on: false,
             day: Vec::new(),
-            day_buf: 0,
-            day_mem: 0,
-            day_ptr: std::ptr::null_mut(),
+            day_buf: [0; FRAMES],
+            day_mem: [0; FRAMES],
+            day_ptr: [std::ptr::null_mut(); FRAMES],
             day_modules: [0u64; 7],
             day_pipes: [0u64; LOOK_PIPES],
             far_layout: 0,
@@ -203,6 +229,9 @@ impl Gpu {
         }
         self.look.on = !rest;
         self.post.on = !rest;
+        if !rest {
+            self.look.shadow_ready = false;
+        }
     }
 
     // Tells the look where the renderer's origin is in the world (x and z in renderer units), so that the patterns of the ground, the
@@ -306,10 +335,10 @@ impl Gpu {
     // boat. Without the look nothing happens.
     pub fn draw_water_lid(&mut self, verts: &[Vertex]) {
         let bytes = verts.len() * VERTEX_BYTES;
-        if !self.look.on || !self.in_frame || verts.is_empty() || self.dyn_cursor + bytes > DYNAMIC_BYTES {
+        if !self.look.on || !self.in_frame || verts.is_empty() || !self.dyn_ensure_room(bytes) {
             return;
         }
-        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        // SAFETY: dyn_ptr maps at least dyn_size[slot] bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
         self.look.lids.push((self.dyn_cursor as u64, verts.len() as u32));
         self.dyn_cursor += (bytes + 15) & !15usize;
@@ -375,6 +404,7 @@ impl Gpu {
             }
         }
         self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
+        self.bound_vb_block = usize::MAX;
         list.clear();
         self.look.waters = list;
     }
@@ -419,14 +449,24 @@ impl Gpu {
 
     // Everything of the look that lives as long as the renderer.
     pub(super) fn create_look(&mut self) -> Result<(), String> {
-        let ainfo = VkCommandBufferAllocateInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, p_next: null(), command_pool: self.cmd_pool, level: COMMAND_BUFFER_LEVEL_PRIMARY, command_buffer_count: 1 };
-        let mut cmd: VkCommandBuffer = 0;
-        // SAFETY: valid device and pool; room for the one buffer
-        let r = unsafe { vkAllocateCommandBuffers(self.device, &ainfo, &mut cmd) };
+        let frames = self.active_frames();
+        let ainfo = VkCommandBufferAllocateInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, p_next: null(), command_pool: self.cmd_pool, level: COMMAND_BUFFER_LEVEL_PRIMARY, command_buffer_count: frames as u32 };
+        let mut cmds: [VkCommandBuffer; FRAMES] = [0; FRAMES];
+        // SAFETY: valid device and pool; room for `frames` buffers
+        let r = unsafe { vkAllocateCommandBuffers(self.device, &ainfo, cmds.as_mut_ptr()) };
         vk("vkAllocateCommandBuffers", r)?;
-        self.look.cmd = cmd;
+        self.look.cmd = cmds;
 
-        let (image, mem, view) = self.create_image_sized(self.depth_format, 1, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_DEPTH_BIT, MAP_SIDE, MAP_SIDE)?;
+        self.look.map_side = match std::env::var("FANG_VK_SHADOW_SIZE") {
+            Ok(v) if v.trim() == "2048" => 2048,
+            _ => DEFAULT_MAP_SIDE,
+        };
+        self.look.tile = self.look.map_side / 2;
+        self.look.tape_play = std::env::var("FANG_TAPE_PLAY").is_ok();
+        let map_side = self.look.map_side;
+        let tile = self.look.tile;
+
+        let (image, mem, view) = self.create_image_sized(self.depth_format, 1, IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | IMAGE_USAGE_SAMPLED_BIT, IMAGE_ASPECT_DEPTH_BIT, map_side, map_side)?;
         self.look.image = image;
         self.look.mem = mem;
         self.look.view = view;
@@ -462,12 +502,13 @@ impl Gpu {
         self.create_look_set()?;
         self.create_look_pipelines()?;
         self.look.on = true;
-        eprintln!("fangvk: the richer look is on: {} shadow maps of {} x {}{}", CASCADES, TILE, TILE, if smooth { "" } else { " (unfiltered)" });
+        eprintln!("fangvk: the richer look is on: {} shadow maps of {} x {}{}", CASCADES, tile, tile, if smooth { "" } else { " (unfiltered)" });
         Ok(())
     }
 
-    // The render pass of the shadow maps: one depth image, cleared, and ready to be sampled when the pass ends.
+    // The render passes of the shadow maps: one that clears the whole image, and one that preserves untouched cascade tiles for time-slicing.
     fn create_shadow_pass(&mut self) -> Result<(), String> {
+        let map_side = self.look.map_side;
         let depth = VkAttachmentDescription {
             flags: 0,
             format: self.depth_format,
@@ -515,6 +556,39 @@ impl Gpu {
         let r = unsafe { vkCreateRenderPass(self.device, &info, null(), &mut pass) };
         vk("vkCreateRenderPass", r)?;
         self.look.pass = pass;
+
+        let depth_keep = VkAttachmentDescription {
+            flags: 0,
+            format: self.depth_format,
+            samples: 1,
+            load_op: ATTACHMENT_LOAD_OP_LOAD,
+            store_op: ATTACHMENT_STORE_OP_STORE,
+            stencil_load_op: ATTACHMENT_LOAD_OP_DONT_CARE,
+            stencil_store_op: ATTACHMENT_STORE_OP_DONT_CARE,
+            initial_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+            final_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        let deps_keep: [VkSubpassDependency; 2] = [
+            VkSubpassDependency { src_subpass: SUBPASS_EXTERNAL, dst_subpass: 0, src_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT, dst_stage_mask: tests, src_access_mask: ACCESS_SHADER_READ_BIT, dst_access_mask: ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, dependency_flags: 0 },
+            VkSubpassDependency { src_subpass: 0, dst_subpass: SUBPASS_EXTERNAL, src_stage_mask: tests, dst_stage_mask: PIPELINE_STAGE_FRAGMENT_SHADER_BIT, src_access_mask: ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, dst_access_mask: ACCESS_SHADER_READ_BIT, dependency_flags: 0 },
+        ];
+        let info_keep = VkRenderPassCreateInfo {
+            s_type: STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+            p_next: null(),
+            flags: 0,
+            attachment_count: 1,
+            p_attachments: &depth_keep,
+            subpass_count: 1,
+            p_subpasses: &subpass,
+            dependency_count: 2,
+            p_dependencies: deps_keep.as_ptr(),
+        };
+        let mut pass_keep: u64 = 0;
+        // SAFETY: valid device; the info and everything it points to live until the call returns
+        let r = unsafe { vkCreateRenderPass(self.device, &info_keep, null(), &mut pass_keep) };
+        vk("vkCreateRenderPass", r)?;
+        self.look.pass_keep = pass_keep;
+
         let views: [u64; 1] = [self.look.view];
         let finfo = VkFramebufferCreateInfo {
             s_type: STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
@@ -523,8 +597,8 @@ impl Gpu {
             render_pass: pass,
             attachment_count: 1,
             p_attachments: views.as_ptr(),
-            width: MAP_SIDE as u32,
-            height: MAP_SIDE as u32,
+            width: map_side as u32,
+            height: map_side as u32,
             layers: 1,
         };
         let mut fb: u64 = 0;
@@ -532,12 +606,21 @@ impl Gpu {
         let r = unsafe { vkCreateFramebuffer(self.device, &finfo, null(), &mut fb) };
         vk("vkCreateFramebuffer", r)?;
         self.look.framebuffer = fb;
+
+        let mut finfo_keep = finfo;
+        finfo_keep.render_pass = pass_keep;
+        let mut fb_keep: u64 = 0;
+        // SAFETY: the view belongs to this device and matches pass_keep
+        let r = unsafe { vkCreateFramebuffer(self.device, &finfo_keep, null(), &mut fb_keep) };
+        vk("vkCreateFramebuffer", r)?;
+        self.look.framebuffer_keep = fb_keep;
         Ok(())
     }
 
-    // The descriptor set (0: the shadow maps, 1: the uniform block) and the pipeline layout: the scenery's push constants, so that they
-    // stay valid from one to the other, and the set.
+    // The descriptor sets (0: the shadow maps, 1: the uniform block, 2: time of day, 3: cloud shade) and the pipeline layout.
     fn create_look_set(&mut self) -> Result<(), String> {
+        let frames = self.active_frames();
+        let fc = frames as u32;
         let bindings: [VkDescriptorSetLayoutBinding; 4] = [
             VkDescriptorSetLayoutBinding { binding: 3, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
             VkDescriptorSetLayoutBinding { binding: 0, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 1, stage_flags: SHADER_STAGE_FRAGMENT_BIT, p_immutable_samplers: null() },
@@ -567,63 +650,69 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.look.layout = layout;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 2 },
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 2 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 2 * fc },
         ];
-        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
+        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
         let mut pool: u64 = 0;
         // SAFETY: valid device; `pinfo` and `sizes` outlive the call
         let r = unsafe { vkCreateDescriptorPool(self.device, &pinfo, null(), &mut pool) };
         vk("vkCreateDescriptorPool", r)?;
         self.look.pool = pool;
-        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: 1, p_set_layouts: sets.as_ptr() };
-        let mut set: u64 = 0;
-        // SAFETY: valid device; the pool has room for the one set, `sets` outlives the call
-        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, &mut set) };
+        let set_layouts: [u64; FRAMES] = [set_layout; FRAMES];
+        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: fc, p_set_layouts: set_layouts.as_ptr() };
+        let mut alloc_sets: [u64; FRAMES] = [0; FRAMES];
+        // SAFETY: valid device; the pool has room for `fc` sets, `set_layouts` outlives the call
+        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, alloc_sets.as_mut_ptr()) };
         vk("vkAllocateDescriptorSets", r)?;
-        self.look.set = set;
-        let (b, m, _f) = self.create_buffer(BLOCK_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.look.block_buf = b;
-        self.look.block_mem = m;
-        self.look.block_ptr = self.map(m)?;
-        // SAFETY: the buffer is mapped whole and holds BLOCK_BYTES bytes
-        unsafe { std::ptr::write_bytes(self.look.block_ptr, 0u8, BLOCK_BYTES) };
-        let iinfo = VkDescriptorImageInfo { sampler: self.look.sampler, image_view: self.look.view, image_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
-        let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: BLOCK_BYTES as u64 };
-        let writes: [VkWriteDescriptorSet; 2] = [
-            VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() },
-            VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &binfo, p_texel_buffer_view: null() },
-        ];
-        // SAFETY: valid device; the set is not in use (nothing was recorded yet); the writes and what they point to outlive the call
-        unsafe { vkUpdateDescriptorSets(self.device, 2, writes.as_ptr(), 0, null()) };
+        self.look.set = alloc_sets;
+        self.look.set_count = frames;
 
+        let iinfo = VkDescriptorImageInfo { sampler: self.look.sampler, image_view: self.look.view, image_layout: IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
         let day_bytes = (DAY_FLOATS * 4) as u64;
-        let (b, m, _f) = self.create_buffer(day_bytes, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.look.day_buf = b;
-        self.look.day_mem = m;
-        self.look.day_ptr = self.map(m)?;
-        // SAFETY: the buffer is mapped whole and holds day_bytes bytes
-        unsafe { std::ptr::write_bytes(self.look.day_ptr, 0u8, day_bytes as usize) };
-        let dinfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: day_bytes };
-        let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: set, dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &dinfo, p_texel_buffer_view: null() };
-        // SAFETY: as above
-        unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        for s in 0..frames {
+            let (b, m, _f) = self.create_buffer(BLOCK_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.look.block_buf[s] = b;
+            self.look.block_mem[s] = m;
+            self.look.block_ptr[s] = self.map(m)?;
+            // SAFETY: the buffer is mapped whole and holds BLOCK_BYTES bytes
+            unsafe { std::ptr::write_bytes(self.look.block_ptr[s], 0u8, BLOCK_BYTES) };
+
+            let (db, dm, _df) = self.create_buffer(day_bytes, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.look.day_buf[s] = db;
+            self.look.day_mem[s] = dm;
+            self.look.day_ptr[s] = self.map(dm)?;
+            // SAFETY: the buffer is mapped whole and holds day_bytes bytes
+            unsafe { std::ptr::write_bytes(self.look.day_ptr[s], 0u8, day_bytes as usize) };
+
+            let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: BLOCK_BYTES as u64 };
+            let dinfo = VkDescriptorBufferInfo { buffer: db, offset: 0, range: day_bytes };
+            let writes: [VkWriteDescriptorSet; 3] = [
+                VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 0, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() },
+                VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 1, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &binfo, p_texel_buffer_view: null() },
+                VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: alloc_sets[s], dst_binding: 2, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER, p_image_info: null(), p_buffer_info: &dinfo, p_texel_buffer_view: null() },
+            ];
+            // SAFETY: valid device; the set is not in use (nothing was recorded yet); the writes and what they point to outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 3, writes.as_ptr(), 0, null()) };
+        }
         // no volumetric clouds, no shade: a texel of nothing, unless create_clouds puts its map there
         let none = self.texture_create(1, 1, FORMAT_R8G8B8A8_UNORM)?;
         self.look_shade(self.textures[none].view);
         Ok(())
     }
 
-    // The map of the volumetric clouds' shade that the look's shaders read. The set is not in use.
+    // The map of the volumetric clouds' shade that the look's shaders read. The sets are not in use.
     pub(super) fn look_shade(&mut self, view: u64) {
         let iinfo = VkDescriptorImageInfo { sampler: self.sampler, image_view: view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: self.look.set, dst_binding: 3, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
-        // SAFETY: valid device; no frame that reads the set has been recorded yet; the write and the info outlive the call
-        unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        for s in 0..self.look.set_count {
+            let write = VkWriteDescriptorSet { s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, p_next: null(), dst_set: self.look.set[s], dst_binding: 3, dst_array_element: 0, descriptor_count: 1, descriptor_type: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, p_image_info: &iinfo, p_buffer_info: null(), p_texel_buffer_view: null() };
+            // SAFETY: valid device; no frame that reads the set has been recorded yet; the write and the info outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        }
     }
 
-    // The look's set and its layout, for the clouds' pipelines.
-    pub(super) fn look_set(&self) -> (u64, u64) {
+    // The look's sets and their layout, for the clouds' pipelines.
+    pub(super) fn look_set(&self) -> (u64, [u64; FRAMES]) {
         (self.look.set_layout, self.look.set)
     }
 
@@ -981,14 +1070,14 @@ impl Gpu {
 
     // The look's set for the far pass, whose own set is set 0 and was just bound.
     pub(super) fn look_bind_far(&mut self) {
-        let sets: [u64; 1] = [self.look.set];
+        let sets: [u64; 1] = [self.look.set[self.frame_slot]];
         // SAFETY: recording; the layout has the far set's layout as set 0, so that one stays bound, and the look's as set 1
         unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.far_layout, 1, 1, sets.as_ptr(), 0, std::ptr::null()) };
     }
 
     // The look's descriptor set, for the pipeline that was just bound (the far pass binds another in its place).
     pub(super) fn look_bind_set(&mut self) {
-        let sets: [u64; 1] = [self.look.set];
+        let sets: [u64; 1] = [self.look.set[self.frame_slot]];
         // SAFETY: recording; the set was made for this layout, its image and buffer live as long as the renderer
         unsafe { vkCmdBindDescriptorSets(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.look.layout, 0, 1, sets.as_ptr(), 0, std::ptr::null()) };
         self.look_set_bound = true;
@@ -1075,13 +1164,15 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts, count, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * count;
         true
     }
 
     // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the
-    // shadows do not crawl when the camera moves.
+    // shadows do not crawl when the camera moves. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
+    // alternate updates while keeping their previous matrices/centers until refreshed.
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
         self.look.pending_crowd_bounds = None;
@@ -1093,15 +1184,19 @@ impl Gpu {
         self.look.right = right;
         self.look.up = up;
         self.look.sun = sun;
-        let mut block = [0.0f32; BLOCK_BYTES / 4];
+
+        let tile = self.look.tile as f32;
+        let mut fresh_middle = [Vec3::ZERO; CASCADES];
+        let mut fresh_clip = [[0.0f32; 16]; CASCADES];
+        let mut fresh_texel = [0.0f32; CASCADES];
         for i in 0..CASCADES {
             let r = RADII[i];
-            let texel = 2.0 * r / (TILE as f32);
+            let texel = 2.0 * r / tile;
             let c = camera.position + camera.forward() * (r * 0.62);
             let a = (c.dot(right) / texel).floor() * texel;
             let b = (c.dot(up) / texel).floor() * texel;
             let d = c.dot(sun);
-            self.look.middle[i] = right * a + up * b + sun * d;
+            fresh_middle[i] = right * a + up * b + sun * d;
             let deep = r + REACH_UP;
             // clip space: x and y -1 to 1 across the square, z 0 (towards the sun) to 1
             let mut m = [0.0f32; 16];
@@ -1119,7 +1214,39 @@ impl Gpu {
             m[10] = sun.z * k;
             m[14] = 0.5 - d * k;
             m[15] = 1.0;
-            self.look.clip[i] = m;
+            fresh_clip[i] = m;
+            fresh_texel[i] = texel;
+        }
+
+        let full_update = !self.windowed
+            || cfg!(target_arch = "wasm32")
+            || self.look.tape_play
+            || !self.look.shadow_ready
+            || sun.dot(self.look.kept_sun) < 0.999999;
+        let mut update = [true; CASCADES];
+        if !full_update {
+            let jump2 = (fresh_middle[2] - self.look.kept_middle[2]).length() > 12.0;
+            let jump3 = (fresh_middle[3] - self.look.kept_middle[3]).length() > 30.0;
+            let even = (self.look.shadow_frame & 1) == 0;
+            update[2] = even || jump2;
+            update[3] = !even || jump3;
+        }
+        self.look.shadow_update = update;
+        self.look.kept_sun = sun;
+        self.look.shadow_ready = true;
+        self.look.shadow_frame = self.look.shadow_frame.wrapping_add(1);
+
+        let mut block = [0.0f32; BLOCK_BYTES / 4];
+        for i in 0..CASCADES {
+            if update[i] {
+                self.look.kept_middle[i] = fresh_middle[i];
+                self.look.kept_clip[i] = fresh_clip[i];
+                self.look.kept_texel[i] = fresh_texel[i];
+            }
+            self.look.middle[i] = self.look.kept_middle[i];
+            self.look.clip[i] = self.look.kept_clip[i];
+            let m = self.look.clip[i];
+            let texel = self.look.kept_texel[i];
             // for the lookup: x and y 0 to 1
             for j in 0..4 {
                 block[i * 16 + j * 4] = m[j * 4] * 0.5 + if j == 3 { 0.5 } else { 0.0 };
@@ -1138,70 +1265,111 @@ impl Gpu {
         }
         block[BLOCK_JOIN] = self.look.join[0];
         block[BLOCK_JOIN + 1] = self.look.join[1];
+        block[BLOCK_JOIN + 2] = 1.0 / (self.look.map_side as f32);
         if self.cloud.on {
             let v = self.cloud.for_look(self.look.origin);
             for i in 0..4 {
                 block[CASCADES * 16 + 8 + i] = v[i];
             }
         }
-        // SAFETY: the block is mapped, BLOCK_BYTES long, and the previous frame that read it is done (begin_frame waited for it)
-        unsafe { std::ptr::copy_nonoverlapping(block.as_ptr() as *const u8, self.look.block_ptr, BLOCK_BYTES) };
+        let slot = self.frame_slot;
+        // SAFETY: the block is mapped, BLOCK_BYTES long, and the previous frame that read this slot is done (begin_frame waited for it)
+        unsafe { std::ptr::copy_nonoverlapping(block.as_ptr() as *const u8, self.look.block_ptr[slot], BLOCK_BYTES) };
         if self.look.day_on {
-            // SAFETY: mapped, DAY_FLOATS floats long (look_day checked the length), and nothing reads it: the last frame is done
-            unsafe { std::ptr::copy_nonoverlapping(self.look.day.as_ptr() as *const u8, self.look.day_ptr, DAY_FLOATS * 4) };
+            // SAFETY: mapped, DAY_FLOATS floats long (look_day checked the length), and nothing reads this slot: its last frame is done
+            unsafe { std::ptr::copy_nonoverlapping(self.look.day.as_ptr() as *const u8, self.look.day_ptr[slot], DAY_FLOATS * 4) };
         }
     }
 
     // Notes of what the frame draws (see Caster).
-    pub(super) fn look_cast(&mut self, buffer: u64, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
+    pub(super) fn look_cast(&mut self, buffer: u64, block: usize, offset: u64, verts: u32, at: Vec3, center: Vec3, radius: f32) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: block, offset: offset, verts: verts, inst: 0, count: 0, inst_buffer: buffer, grove: None, at: at, center: center, radius: radius, people: false });
         }
     }
 
-    pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32, people: bool) {
+    pub(super) fn look_cast_crowd(&mut self, buffer: u64, offset: u64, verts: u32, inst: u64, count: u32, people: bool, bounds: Option<(Vec3, f32)>) {
         if self.look.on {
-            let (center, radius) = match if people { self.look.pending_crowd_bounds } else { None } {
+            let (center, radius) = match if people { self.look.pending_crowd_bounds } else { bounds } {
                 Some(b) => b,
                 None => (Vec3::ZERO, -1.0),
             };
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: buffer, grove: None, at: Vec3::ZERO, center: center, radius: radius, people: people });
         }
     }
 
     // As look_cast_crowd for a list of branching trees whose records are in a buffer of their own, for shadow map `map` alone.
     pub(super) fn look_cast_grove(&mut self, buffer: u64, offset: u64, verts: u32, inst_buffer: u64, inst: u64, count: u32, wind: [f32; 4], map: usize) {
         if self.look.on {
-            self.look.casters.push(Caster { buffer: buffer, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
+            self.look.casters.push(Caster { buffer: buffer, block: usize::MAX, offset: offset, verts: verts, inst: inst, count: count, inst_buffer: inst_buffer, grove: Some((wind, map)), at: Vec3::ZERO, center: Vec3::ZERO, radius: -1.0, people: false });
         }
     }
 
     // At the end of a frame: the shadow maps' own command buffer, which the caller submits in front of the frame's.
     pub(super) fn look_record_shadows(&mut self) -> Result<VkCommandBuffer, String> {
-        let cmd = self.look.cmd;
+        let slot = self.frame_slot;
+        let cmd = self.look.cmd[slot];
+        let map_side = self.look.map_side;
+        let tile = self.look.tile;
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
-        // SAFETY: the command buffer is idle: begin_frame waited for the last frame
+        // SAFETY: the command buffer is idle: begin_frame waited for this slot's last frame
         let r = unsafe { vkBeginCommandBuffer(cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.marks.reset(cmd, marks::SHADOWS_BEGIN, marks::SHADOWS + 1);
         self.marks.mark(cmd, marks::SHADOWS_BEGIN);
         let clear = VkClearValue { v: [1.0, 0.0, 0.0, 0.0] };
-        let rp = VkRenderPassBeginInfo {
-            s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-            p_next: null(),
-            render_pass: self.look.pass,
-            framebuffer: self.look.framebuffer,
-            render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: MAP_SIDE as u32, height: MAP_SIDE as u32 } },
-            clear_value_count: 1,
-            p_clear_values: &clear,
-        };
-        // SAFETY: recording; the clear value matches the one attachment
-        unsafe { vkCmdBeginRenderPass(cmd, &rp, SUBPASS_CONTENTS_INLINE) };
+        let all = self.look.shadow_update[0] && self.look.shadow_update[1] && self.look.shadow_update[2] && self.look.shadow_update[3];
+        if all {
+            let rp = VkRenderPassBeginInfo {
+                s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                p_next: null(),
+                render_pass: self.look.pass,
+                framebuffer: self.look.framebuffer,
+                render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: map_side as u32, height: map_side as u32 } },
+                clear_value_count: 1,
+                p_clear_values: &clear,
+            };
+            // SAFETY: recording; the clear value matches the one attachment
+            unsafe { vkCmdBeginRenderPass(cmd, &rp, SUBPASS_CONTENTS_INLINE) };
+        } else {
+            let rp = VkRenderPassBeginInfo {
+                s_type: STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                p_next: null(),
+                render_pass: self.look.pass_keep,
+                framebuffer: self.look.framebuffer_keep,
+                render_area: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: map_side as u32, height: map_side as u32 } },
+                clear_value_count: 0,
+                p_clear_values: null(),
+            };
+            let clear_att = VkClearAttachment { aspect_mask: IMAGE_ASPECT_DEPTH_BIT, color_attachment: 0, clear_value: clear };
+            let mut rects: [VkClearRect; CASCADES] = [VkClearRect { rect: VkRect2D { offset: VkOffset2D { x: 0, y: 0 }, extent: VkExtent2D { width: 0, height: 0 } }, base_array_layer: 0, layer_count: 1 }; CASCADES];
+            let mut rect_count: u32 = 0;
+            for i in 0..CASCADES {
+                if self.look.shadow_update[i] {
+                    rects[rect_count as usize] = VkClearRect {
+                        rect: VkRect2D { offset: VkOffset2D { x: ((i & 1) as i32) * tile, y: ((i >> 1) as i32) * tile }, extent: VkExtent2D { width: tile as u32, height: tile as u32 } },
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    };
+                    rect_count += 1;
+                }
+            }
+            // SAFETY: recording inside pass_keep; depth attachment is loaded and only updated cascade tiles are cleared
+            unsafe {
+                vkCmdBeginRenderPass(cmd, &rp, SUBPASS_CONTENTS_INLINE);
+                if rect_count > 0 {
+                    vkCmdClearAttachments(cmd, 1, &clear_att, rect_count, rects.as_ptr());
+                }
+            }
+        }
         for i in 0..CASCADES {
-            let x = ((i & 1) as i32) * TILE;
-            let y = ((i >> 1) as i32) * TILE;
-            let viewport = VkViewport { x: x as f32, y: y as f32, width: TILE as f32, height: TILE as f32, min_depth: 0.0, max_depth: 1.0 };
-            let scissor = VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: TILE as u32, height: TILE as u32 } };
+            if !self.look.shadow_update[i] {
+                continue;
+            }
+            let x = ((i & 1) as i32) * tile;
+            let y = ((i >> 1) as i32) * tile;
+            let viewport = VkViewport { x: x as f32, y: y as f32, width: tile as f32, height: tile as f32, min_depth: 0.0, max_depth: 1.0 };
+            let scissor = VkRect2D { offset: VkOffset2D { x: x, y: y }, extent: VkExtent2D { width: tile as u32, height: tile as u32 } };
             // SAFETY: recording; the shadow pipelines have viewport and scissor as dynamic state
             unsafe {
                 vkCmdSetViewport(cmd, 0, 1, &viewport);
@@ -1213,6 +1381,7 @@ impl Gpu {
             }
             let r = RADII[i];
             let mut bound = usize::MAX;
+            let mut bound_buf: u64 = 0;
             for c in self.look.casters.iter() {
                 if c.radius >= 0.0 {
                     let d = c.center - self.look.middle[i];
@@ -1234,8 +1403,6 @@ impl Gpu {
                 pc[16] = c.at.x;
                 pc[17] = c.at.y;
                 pc[18] = c.at.z;
-                let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
-                let offs: [u64; 2] = [c.offset, c.inst];
                 // SAFETY: recording inside the pass the pipelines were made for; the caster's buffers hold what the frame's own draw call
                 // read from them; pc is FRAME_PUSH_BYTES long
                 unsafe {
@@ -1244,8 +1411,22 @@ impl Gpu {
                         bound = want;
                     }
                     vkCmdPushConstants(cmd, self.look.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, FRAME_PUSH_BYTES, pc.as_ptr() as *const u8);
-                    vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
-                    vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                    if c.count == 0 && c.block != usize::MAX {
+                        let first_vert = (c.offset / (VERTEX_BYTES as u64)) as u32;
+                        if bound_buf != c.buffer {
+                            let offs: [u64; 1] = [0];
+                            let bufs: [u64; 1] = [c.buffer];
+                            vkCmdBindVertexBuffers(cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
+                            bound_buf = c.buffer;
+                        }
+                        vkCmdDraw(cmd, c.verts, 1, first_vert, 0);
+                    } else {
+                        let bufs: [u64; 2] = [c.buffer, c.inst_buffer];
+                        let offs: [u64; 2] = [c.offset, c.inst];
+                        vkCmdBindVertexBuffers(cmd, 0, if c.count > 0 { 2 } else { 1 }, bufs.as_ptr(), offs.as_ptr());
+                        vkCmdDraw(cmd, c.verts, if c.count > 0 { c.count } else { 1 }, 0, 0);
+                        bound_buf = 0;
+                    }
                 }
             }
         }
@@ -1261,10 +1442,12 @@ impl Gpu {
     // Releases everything of the look (the device is idle). Handles that were never made are 0, which every call below ignores.
     pub(super) fn destroy_look(&mut self) {
         let d = self.device;
-        let (b, m) = (self.look.block_buf, self.look.block_mem);
-        self.destroy_buffer(b, m);
-        let (b, m) = (self.look.day_buf, self.look.day_mem);
-        self.destroy_buffer(b, m);
+        for s in 0..FRAMES {
+            let (b, m) = (self.look.block_buf[s], self.look.block_mem[s]);
+            self.destroy_buffer(b, m);
+            let (b, m) = (self.look.day_buf[s], self.look.day_mem[s]);
+            self.destroy_buffer(b, m);
+        }
         // SAFETY (each call below): the handle is either 0 (a no-op) or was created from this device, which is idle
         unsafe {
             for i in 0..LOOK_PIPES {
@@ -1282,7 +1465,9 @@ impl Gpu {
             vkDestroyDescriptorPool(d, self.look.pool, null());
             vkDestroyDescriptorSetLayout(d, self.look.set_layout, null());
             vkDestroySampler(d, self.look.sampler, null());
+            vkDestroyFramebuffer(d, self.look.framebuffer_keep, null());
             vkDestroyFramebuffer(d, self.look.framebuffer, null());
+            vkDestroyRenderPass(d, self.look.pass_keep, null());
             vkDestroyRenderPass(d, self.look.pass, null());
             vkDestroyImageView(d, self.look.view, null());
             vkDestroyImage(d, self.look.image, null());
