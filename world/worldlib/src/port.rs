@@ -292,7 +292,7 @@ fn left(k: &mut Kit) {
     let iron = k.p.pal.hex(0x2e2c2b);
     k.mat(MAT_WOOD);
     k.solid(-330.0, -270.0, 220.0, 320.0, z + 14.0, z + 30.0, wood);
-    k.thing(-336.0, -328.0, 250.0, 290.0, z, z + 30.0, iron);
+    k.thing(-336.0, -328.0, 250.0, 290.0, z, z + 28.0, iron);
     k.thing(-270.0, -215.0, 230.0, 234.0, z + 20.0, z + 24.0, wood);
     k.thing(-270.0, -215.0, 306.0, 310.0, z + 20.0, z + 24.0, wood);
     for n in 0..9 {

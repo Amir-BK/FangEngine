@@ -56,7 +56,7 @@ things up in its docs instead of guessing.
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 4 min, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
 | A server on this machine for the owner's own game, which finds it by itself | `tools\server.cmd` (a window, until Ctrl-C), after the server's build | |
-| Faces that would flicker: two that look different in one plane, in furniture, rooms, roads and the cable car | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
+| Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
 | Places to land away from the airfields, and wood left between them | `bash tools/wsl.sh tools/check-open.sh` | 80 s |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
 | Browser launcher, menu, modes, kept files | `node tools/check-web-menu.mjs` (hidden) | 1 min |

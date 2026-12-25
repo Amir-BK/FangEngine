@@ -367,7 +367,14 @@ fn shell(b: &mut Build, kind: u8, c: &Paint, far: bool) {
                 // only what can be seen over the floor
                 if f0.1 > h.floor - 0.5 || f1.1 > h.floor - 0.5 {
                     b.m.mat = MAT_PLAIN;
-                    b.quad(p(x0, s * e0.0, e0.1), p(x1, s * e1.0, e1.1), p(x1, s * f1.0, f1.1), p(x0, s * f0.0, f0.1), p(0.0, -s, 0.6), inner);
+                    // (not where the two sides have drawn together: there it would lie in the plane of the other side's outside)
+                    let q = [p(x0, s * e0.0, e0.1), p(x1, s * e1.0, e1.1), p(x1, s * f1.0, f1.1), p(x0, s * f0.0, f0.1)];
+                    if e0.0 + e1.0 + f1.0 > 0.0 {
+                        b.tri(q[0], q[1], q[2], p(0.0, -s, 0.6), inner);
+                    }
+                    if e0.0 + f1.0 + f0.0 > 0.0 {
+                        b.tri(q[0], q[2], q[3], p(0.0, -s, 0.6), inner);
+                    }
                 }
             }
         }

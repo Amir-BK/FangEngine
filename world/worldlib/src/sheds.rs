@@ -99,7 +99,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     } else if kind == BENCH {
         piece(seed, floor, room, TABLE, 46.0, 176.0, [62.0, 34.0, 25.0], 1, out);
         piece(seed, floor, room, CHAIR, 80.0, 164.0, [15.0, 15.0, 30.0], 1, out);
-        piece(seed, floor, room, COUNTER, 92.0, OUTER_T + 14.0, [80.0, 26.0, 27.0], 0, out);
+        piece(seed, floor, room, COUNTER, 94.0, OUTER_T + 14.0, [80.0, 26.0, 27.0], 0, out); // (its end not in line with the end of the sill over it)
         piece(seed, floor, room, WARDROBE, 134.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
     } else {
         piece(seed, floor, room, TABLE, w - OUTER_T - 17.0, 150.0, [72.0, 30.0, 25.0], 3, out);
@@ -323,7 +323,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
     for (k, sg) in [(0, -1.0), (1, 1.0)] {
         let (u0, u1) = (am + sg * (GATE_HALF + 2.0), am + sg * (s.w * 0.5 - 4.0));
         let (u0, u1) = (u0.min(u1), u0.max(u1));
-        let skew = if k == 1 { 1.0 } else { 0.0 };
+        let skew = if k == 1 { 1.5 } else { 0.0 }; // (its face not in one plane with the corner post's and the doorway's frame)
         fr.cuboid(b, u0, u1, f1 + 1.0 + skew, f1 + 4.0 + skew, floor - 4.0, floor + GATE_HIGH + 2.0, leaf);
         if near {
             for z in [floor + 12.0, floor + GATE_HIGH - 16.0] {

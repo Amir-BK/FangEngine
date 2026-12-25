@@ -327,7 +327,7 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, sg: f64, wall: f64, h: [f64; 4], 
     b.mat = MAT_CONCRETE;
     let col = pal.hex(0x4a3226);
     let (f0, f1) = (wall.min(wall + out * sg), wall.max(wall + out * sg));
-    let [u0, u1, z0, z1] = [h[0] + 0.6, h[1] - 0.6, h[2] + 0.6, h[3] - 0.6];
+    let [u0, u1, z0, z1] = [h[0] + 0.6, h[1] - 0.6, h[2] + 1.2, h[3] - 0.6]; // (over the white sill, whose top is 0.6 up)
     fr.cuboid(b, u0 - wide, u0, f0, f1, z0 - wide, z1 + wide, col);
     fr.cuboid(b, u1, u1 + wide, f0, f1, z0 - wide, z1 + wide, col);
     fr.cuboid(b, u0, u1, f0, f1, z1, z1 + wide, col);
@@ -390,6 +390,7 @@ fn wear(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     let p = plan(s);
     for sg in [-1.0, 1.0] {
         let holes = hull_holes(s, &p, sg > 0.0);
+        let mut there: Vec<[f64; 3]> = Vec::new(); // the streaks so far: middle, half width, how far out
         for k in 0..28u32 {
             let roll = mix(seed, k * 2 + (sg > 0.0) as u32);
             // (on the flat sides only: the bows curve)
@@ -402,6 +403,11 @@ fn wear(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
             let wide = 1.0 + ((roll >> 20) % 3) as f64;
             let col = pal.hex(if roll & 1 == 0 { 0x5c3420 } else { 0x44291c });
             let f = sg * (SIDE + 0.7 + (k % 4) as f64 * 0.5);
+            // (never two of them over each other in one plane)
+            if there.iter().any(|t| t[2] == f && (t[0] - at).abs() < t[1] + wide) {
+                continue;
+            }
+            there.push([at, wide, f]);
             tri_pts(b, fr.at(at - wide, f, top), fr.at(at + wide, f, top), fr.at(at, f, top - long), fr.at(at, f - sg * 20.0, top), col);
         }
     }
@@ -617,9 +623,9 @@ fn tear(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
     b.mat = MAT_CONCRETE;
     let iron = pal.hex(0x4a3226);
     for (u0, u1) in [(u - 30.0, u - 20.4), (u + 20.4, u + 30.0)] {
-        fr.cuboid(b, u0, u1, f, f + 8.0, floor - 2.0, floor + 79.0, iron);
+        fr.cuboid(b, u0, u1, f + 0.5, f + 8.0, floor - 2.0, floor + 79.0, iron); // (its back is behind the rusty plate, off the wall and the step)
     }
-    fr.cuboid(b, u - 20.4, u + 20.4, f, f + 8.0, floor + 69.4, floor + 79.0, iron);
+    fr.cuboid(b, u - 20.4, u + 20.4, f + 0.5, f + 8.0, floor + 69.4, floor + 79.0, iron);
     // one great plate that was peeled back leans in the sand
     b.mat = MAT_CONCRETE;
     quad_pts(b, fr.at(u + TORN + 2.0, edge + 1.0, s.base + 40.0), fr.at(u + TORN + 2.0, edge + 1.0, s.base - 20.0), fr.at(u + TORN + 30.0, edge + 34.0, s.base - 30.0), fr.at(u + TORN + 40.0, edge + 20.0, s.base + 18.0), fr.at(u, f - 60.0, floor), pal.hex(RUST));

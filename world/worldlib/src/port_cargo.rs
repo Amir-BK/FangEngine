@@ -83,7 +83,7 @@ fn container(k: &mut Kit, a: f64, o: f64, across: bool, h: f64, col: Color, open
             k.block(b[0], b[1], b[2], b[3], h, h + HIGH, false);
         }
         let back = if e > 0.0 { q(-hu, -hu + SKIN, -hv + SKIN, hv - SKIN) } else { q(hu - SKIN, hu, -hv + SKIN, hv - SKIN) };
-        k.cuboid(back[0], back[1], back[2], back[3], h, top, inside);
+        k.cuboid(back[0], back[1], back[2], back[3], h, top - SKIN, inside); // (up to the lid)
         k.block(back[0], back[1], back[2], back[3], h, h + HIGH, false);
         let lid = q(-hu, hu, -hv + SKIN, hv - SKIN);
         k.cuboid(lid[0], lid[1], lid[2], lid[3], top - SKIN, top - 0.2, col);
