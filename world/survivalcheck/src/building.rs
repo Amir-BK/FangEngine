@@ -5,7 +5,6 @@
 use fang::batch::Batch;
 use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_F, KEY_FIRE, KEY_THRUST, KEY_R, KEY_T, KEY_UP};
 use fang::math::{atan2, cos, sin};
-use survival::bag::Stack;
 use survival::building::{self, SIDE};
 use survival::foe;
 use survival::item;
@@ -43,11 +42,12 @@ fn put(g: &mut Game, x: f64, y: f64, fx: f64, fy: f64) {
 
 fn fill(g: &mut Game) {
     let s = survival_mut(g);
+    // (the hatchet goes into the hands, the rest into a pack)
     s.bag.clear();
-    s.bag.slots[0] = Some(Stack { item: item::HATCHET, count: 1 });
-    s.bag.slots[1] = Some(Stack { item: item::WOOD, count: 10 });
-    s.bag.slots[2] = Some(Stack { item: item::SCRAP, count: 10 });
-    s.hand = 0;
+    s.bag.add(item::TACTICAL_PACK, 1);
+    s.bag.add(item::HATCHET, 1);
+    s.bag.add(item::WOOD, 10);
+    s.bag.add(item::SCRAP, 10);
 }
 
 // A block on the lattice of the whole world, or of `like`, `right` and `up` blocks from it.

@@ -4,6 +4,7 @@
 
 use fang::host::{KEY_RESTART, KEY_T};
 use survival::foe;
+use survival::weapon;
 use survival::item;
 use survival::mode::{self, Mode, ARCADE, HARDCORE};
 use survival::needs::{Needs, MAX};
@@ -11,7 +12,7 @@ use survival::senses::Mind;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
-use crate::harness::{frame, input, seen, survival, survival_mut, Check};
+use crate::harness::{frame, input, seen, survival, survival_mut, take_in_hand, Check};
 
 const LONG: f32 = 0.1; // the longest step the rules take
 const FOUGHT_OFF: f64 = 700.0;
@@ -147,11 +148,18 @@ pub fn run(c: &mut Check) {
 
     die(&mut g);
     let s = survival(&g);
-    let empty = (0..s.bag.slots.len()).all(|i| s.bag.slot(i).is_none());
-    c.line(!s.dead && s.mode == HARDCORE && !s.foes.fast && empty && s.needs.health > MAX - 1.0 && s.clock.label() == "08:00", "a life after a death is hardcore too, begins at eight, and with nothing");
+    let empty = s.bag.list.len() == 2 && s.bag.count(item::TEE) == 1 && s.bag.count(item::JEANS) == 1 && s.bag.hot.iter().all(|k| k.is_none());
+    c.line(!s.dead && s.mode == HARDCORE && !s.foes.fast && empty && s.needs.health > MAX - 1.0 && s.clock.label() == "08:00", "a life after a death is hardcore too, begins at eight, and with nothing but a T-shirt and jeans");
     die(&mut a);
     let s = survival(&a);
     c.line(s.mode == ARCADE && s.bag.count(item::PISTOL) == 1 && s.clock.hour >= 19.0, "in arcade it begins with a pistol, close to dark");
+    // (all of what arcade gives back has to fit a T-shirt and jeans)
+    let rounds = s.bag.count(item::AMMO_9) + s.fight.loaded[weapon::PISTOL as usize] as u32;
+    let all = rounds == 24 && s.bag.count(item::BAT) == 1 && s.bag.count(item::BANDAGE) == 2 && s.bag.count(item::FIRE_BOTTLE) == 1;
+    c.line(all && s.weapon() == weapon::PISTOL, "with 24 rounds, a bat, two bandages and a fire bottle, the pistol in hand");
+    let bat = take_in_hand(survival_mut(&mut a), item::BAT);
+    let s = survival(&a);
+    c.line(bat && s.weapon() == weapon::BAT && s.bag.count(item::PISTOL) == 1 && s.bag.count(item::FIRE_BOTTLE) == 1, "and the pistol goes into the jeans when the bat is taken");
 
     let told = mode::ALL.iter().all(|m| mode::from_options(mode::to_options(*m)) == Some(*m) && mode::from_options(mode::to_options(*m) | 1) == Some(*m) && mode::find(m.key) == Some(*m));
     c.line(told && mode::from_options(0) == Some(ARCADE) && mode::from_options(2) == Some(HARDCORE) && mode::from_options(14).is_none(), "a server's options say the mode, with a password or without");

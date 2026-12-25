@@ -46,6 +46,28 @@ build/netcheck second 1 "$T/second" | grep -qx "second is read" && [ "$(od -An -
   build/worldserver --check "$T/second" > "$T/second.check" && grep -q ", [1-9][0-9]* players, [0-9]* doors, [1-9][0-9]* houses," "$T/second.check"
 verdict $? "a save of format 2: it is read, with its bags, and the server finds its players and houses"
 
+# ---- a save that is whole to the byte, but in which a list is not in order: it is damaged, and no world begins over it
+for n in 1 2; do
+  mkdir "$T/crossed$n"
+  build/netcheck crossed $n "$T/crossed$n/world" | grep -qx "crossed is refused" && cp "$T/crossed$n/world" "$T/crossed$n/was" &&
+    ! build/worldserver --check "$T/crossed$n/world" > /dev/null 2>&1
+  ok=$?
+  timeout 60 build/worldserver --listen 127.0.0.1:$((BASE + 23 + n)) --save "$T/crossed$n/world" --steps 5 > "$T/crossed$n/log" 2>&1
+  rc=$?
+  [ $ok = 0 ] && [ $rc = 3 ] && grep -q "not in order" "$T/crossed$n/log" && cmp -s "$T/crossed$n/world" "$T/crossed$n/was"
+  verdict $? "$([ $n = 1 ] && echo "two things in one cell of a player's list" || echo "a garment with something in it inside a garment on the ground"): the server does not start, and leaves the file as it is"
+done
+
+# ---- a save of format 3, of a server of before the grid inventory: it is read, and saved as one of today's. (What lay on the ground, and the
+# doors and houses, go back to how they were by the server's own rule, the file being old: that they come over is in check-server.sh)
+mkdir "$T/third"
+cp tools/fixtures/save3-full.bin "$T/third/world"
+build/worldserver --check "$T/third/world" > "$T/third/check" && grep -q ", 8 players, 5 doors, 1 houses, 1 things on the ground" "$T/third/check"
+verdict $? "a save of format 3 of the server before the grid inventory is read"
+start $((BASE + 26)) "$T/third/world" "$T/third/log" && finish
+[ "$(od -An -tu1 -j8 -N2 "$T/third/world" | tr -d ' ')" = 40 ] && build/worldserver --check "$T/third/world" | grep -q ", 8 players, "
+verdict $? "and saved as format 4, with all its players"
+
 # ---- killed while it saves. One lane is one world, over and over
 lane() {
   local d=$T/lane$1 i out=$T/lane$1.txt

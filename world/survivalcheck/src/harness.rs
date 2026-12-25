@@ -1,5 +1,6 @@
 // What the checks share: a game with survival on, frames of input, finding a zombie to look at, and the PASS / FAIL lines.
 
+use survival::item::ItemId;
 use fang::host::Input;
 use fang::math::{atan2, PI};
 use worldlib::doors::DoorAt;
@@ -93,6 +94,19 @@ pub fn seen(g: &Game, kind: EventKind) -> u32 {
         }
     }
     n
+}
+
+// One of a kind goes into the hands, as its key would take it there. False: there is none, or no room to put the other away.
+pub fn take_in_hand(s: &mut Survival, what: ItemId) -> bool {
+    match s.bag.find(what) {
+        Some(cell) => {
+            let mut home = s.hand_from;
+            let done = s.bag.hold(cell, &mut home);
+            s.hand_from = home;
+            done
+        }
+        None => false,
+    }
 }
 
 pub fn report(g: &Game) {

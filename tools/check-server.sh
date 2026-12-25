@@ -3,8 +3,10 @@
 #   bash tools/check-server.sh [--no-build] [SECONDS]   SECONDS: how long random bytes go on, 20 if not given (from 60 on, also that a silent player is let go). A minute after the build
 # 1. world/*_rs is what tools/strip.sh makes of the plain Rattle, 2. the proved build (tools/build-server.sh), 3. messages made up, written, read and
 # spoilt give the same text from the proved crate and from the stripped one, built by rustc and by Rattle, 4. hashes and frames against Python's, 5. saves through a
-# file and back, and spoilt ones refused, 6. clients against the running server (world/worldserver/check.mjs). The server's port is a free one, and it ends by itself.
-[ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+# file and back, and spoilt ones refused, 6. clients against the running server (world/worldserver/check.mjs), 7. the inventory, on a server with a
+# save of before the grid inventory: nothing is lost, a full pack goes from one to another, and all is there after a kill (bags.mjs). The server's port
+# is a free one, and it ends by itself.
+[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 BUILD=1
@@ -64,5 +66,27 @@ kill -0 $server 2>/dev/null; verdict $? "the server still runs"
 lin tools/server-parts.sh "$O" stop $PORT forget; wait $server 2>/dev/null
 grep -q '^worldserver: the world is saved, .* ground, [1-9][0-9]* players' "$O/server.txt"; verdict $? "told to end, it saves its world"
 grep '^step' "$O/server.txt" | sed 's/^/     /'
+
+# the inventory: on a server that has a save of the format before it
+PORT=$((20000 + RANDOM % 20000))
+node world/worldserver/bags.mjs save tools/fixtures/save3-full.bin "$O/bags.bin" || status=1
+lin tools/server-parts.sh "$O" load $PORT "$O/bags.bin"
+world=
+: > "$O/bags.txt"
+for part in first again; do
+  lin tools/server-parts.sh "$O" $PORT sesame 9000 > "$O/bags-server-$part.txt" 2>&1 &
+  server=$!
+  for _ in $(seq 100); do grep -q ' from /tmp/' "$O/bags-server-$part.txt" && break; sleep 0.1; done
+  world=$(sed -n 's/^worldserver:.* world \([0-9a-f]*\) .*/\1/p' "$O/bags-server-$part.txt")
+  node world/worldserver/bags.mjs $part $PORT "$world" "$O/bags.json" | tee -a "$O/bags.txt"
+  [ "${PIPESTATUS[0]}" = 0 ] || status=1
+  if [ $part = first ]; then
+    lin tools/server-parts.sh "$O" kill $PORT
+  else
+    lin tools/server-parts.sh "$O" stop $PORT forget
+  fi
+  wait $server 2>/dev/null
+done
+[ "$(grep -c '^ALL PASS' "$O/bags.txt")" = 2 ] || status=1
 if [ $status = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $status

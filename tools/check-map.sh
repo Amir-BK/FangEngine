@@ -29,12 +29,12 @@ expect() { if grep -qE -- "$2" build/map/$1.txt; then echo "PASS  $1: $3"; else 
 never() { if [ -s build/map/$1.txt ] && ! grep -qE -- "$2" build/map/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (a line matches, or no log: $2)"; failed=1; fi; }
 last() { if grep "survhud: map" build/map/$1.txt | tail -1 | grep -qE -- "$2"; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (the last is: $(grep 'survhud: map' build/map/$1.txt | tail -1))"; failed=1; fi; }
 
-M=549755813888; I=8589934592; R=128; LESS=2048; MORE=4096; DOWN=8
+M=549755813888; I=8589934592; R=128; LESS=2048; MORE=4096; UP=4; DOWN=8
 m="[1,$M],[2,0]"; i="[1,$I],[2,0]"; less="[1,$LESS],[2,0]"; more="[1,$MORE],[2,0]"
 NEAR="FANG_VK_VIEW=3" # what lies round it is not looked at: a run is up in half the time
 # one life with the map: M opens it; the wheel zooms it out, a click does not fire; the left button drags it; M closes it and a click
-# fires; opened anew it is back on the player; I puts the bag in its place, where M moves the beans (pocket 2) one row down; I closes that
-run keys carry "[[5,0],$m,[1,0,0,0,0,-1],[2,0],[5,0,0,0,1],[5,0],[1,0,100,40,1],[5,0],$m,[2,0],[2,0,0,0,1],[5,0],$m,[2,0],$i,[2,0],[1,2],[2,0],[1,2],[2,0],$m,[1,$DOWN],[2,0],$m,$i,[5,0]]" $NEAR
+# fires; opened anew it is back on the player; I puts the bag in its place, where M moves a water bottle two cells on in the daypack; I closes that
+run keys carry "[[5,0],$m,[1,0,0,0,0,-1],[2,0],[5,0,0,0,1],[5,0],[1,0,100,40,1],[5,0],$m,[2,0],[2,0,0,0,1],[5,0],$m,[2,0],$i,[2,0],[1,$UP],[2,0],[1,2],[2,0],[1,$UP],[2,0],[1,$UP],[2,0],$m,[1,2],[2,0],[1,2],[2,0],$m,$i,[5,0]]" $NEAR
 # what `keys` says of the wheel can fail: with the map closed the wheel does change the weapon
 run wheel carry "[[5,0],[1,0,0,0,0,-1],[5,0]]" $NEAR
 # without the richer look there is no map to draw: M must not take the mouse away
@@ -89,15 +89,15 @@ expect keys "map open true zoom 2" "the wheel zooms it out"
 expect keys "map open true zoom 2 .* dragged true" "the left button drags it"
 expect keys "map open false zoom 2 .* dragged false" "M closes it"
 expect keys "map open true zoom 2 at 0 0 dragged false" "opened anew it is on the player"
-never keys "hand [1-9]" "the wheel changed no weapon"
-expect wheel "hand [1-9]" "with the map closed it does"
+never keys "weapon (bat|fists)" "the wheel changed no weapon"
+expect wheel "weapon (bat|fists)" "with the map closed it does"
 expect keys "rounds 11.45" "a click with the map closed fires"
 never keys "rounds 10.45" "... and one with the map open did not"
-expect keys "bag .* 7:beansx3" "M in the bag moves the beans"
+expect keys "bag .*in-back@2,1:waterx1" "M in the bag moves a water bottle"
 last keys "map open false" "... and does not open the map"
 never plain "map open true" "no map without the richer look"
 expect plain "rounds 11.45" "... and after M a click still fires"
-expect plain "hand [1-9]" "... and the wheel changes the weapon"
+expect plain "weapon (bat|fists)" "... and the wheel changes the weapon"
 last far "map open true zoom 1 at (-?[1-9][0-9]+ -?[0-9]+|-?[0-9]+ -?[1-9][0-9]+) " "opened again elsewhere"
 never dead "map open true" "none for the dead"
 never nomap "map open true" "none without a map"

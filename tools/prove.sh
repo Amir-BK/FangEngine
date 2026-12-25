@@ -8,7 +8,7 @@ set -uo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
 REPO=${RATTLE_REPO:-/root/rattle}
 R=${PROOF_DIR:-/root/fangproof-shared}
-LIBS="worldgen survival worldlib flightlib rollerlib pictureslib starlanelib"
+LIBS="worldgen gamerules_rs survival worldlib flightlib rollerlib pictureslib starlanelib"
 BINS="asteroids demo world worldcheck worldbench radiance flightcheck flightview aircheck walkcheck manycheck carcheck housecheck furnishcheck towncheck plantcheck streetcheck treecheck eztreecheck survivalcheck editcheck rattlibcheck bricks roller pictures skyhop starlane gallery invaders jumper snake hear"
 [ $# -gt 0 ] && BINS="$*"
 
@@ -56,7 +56,7 @@ rattle_library(
 )
 B
 for lib in $LIBS; do
-  D=""; case $lib in rollerlib|pictureslib|starlanelib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; esac
+  D=""; case $lib in rollerlib|pictureslib|starlanelib) D=', "//rattlib"';; worldlib) D=', "//examples/worldgen", "//examples/flightlib", "//examples/survival"';; survival) D=', "//examples/gamerules_rs"';; esac
   mkdir -p "examples/$lib" && cp -r "$P/$(crate_dir $lib)/src" "examples/$lib/src"
   cat > "examples/$lib/BUILD.bazel" <<B
 load("@rattle//bazel:rules.bzl", "rattle_library")

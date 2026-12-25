@@ -1,9 +1,10 @@
 #!/bin/bash
-# Checks survival's bag and container windows: scripted mouse and keys through build/worldvk-rustc (offscreen, no window), and the
-# program's own log (FANG_SURVHUD_LOG) must say that clicks and keys took, moved, used and dropped the right things.
-# Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-survhud.sh     logs and last frames in build/survhud/
-#   It aims at pockets by the layout of a 1280 x 720 frame (survhud.rs, Layout): a pocket is 70 pixels from the next.
-[ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
+# Checks survival's inventory window: scripted mouse and keys through build/worldvk-rustc (offscreen, no window), and the program's
+# own log (FANG_SURVHUD_LOG) must say that clicks, drags and keys took, moved, used, wore, bound and dropped the right things.
+# Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-survhud.sh     logs and pictures in build/survhud/
+#   It aims at cells by the layout of a 1280 x 720 frame (worldlib invwin.rs; the log's "layout" line): a cell is 34 pixels.
+#   The gamepad is in survivalcheck (inventory.rs): a script plays alone, without a pad.
+[ "$1" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
 W=$(pwd -W 2>/dev/null || pwd)
 case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
@@ -24,58 +25,181 @@ run() {
 expect() {
   if grep -qE -- "$2" build/survhud/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (no line matches: $2)"; failed=1; fi
 }
+# refuse NAME PATTERN WHAT: none does
+refuse() {
+  if grep -qE -- "$2" build/survhud/$1.txt; then echo "FAIL  $1: $3 (a line matches: $2)"; failed=1; else echo "PASS  $1: $3"; fi
+}
+# last NAME PATTERN WHAT: the last line about the bag matches
+last() {
+  if grep "survhud: bag " build/survhud/$1.txt | tail -1 | grep -qE -- "$2"; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (the last is: $(grep 'survhud: bag ' build/survhud/$1.txt | tail -1))"; failed=1; fi
+}
 
-I=8589934592; E=1024; X=128; M=549755813888; ENTER=64; LEFT=1; RIGHT=2; UP=4; DOWN=8
-# the start: the bag holds 0 pistol, 1 bat, 2 beans x3, 3 water x2, 4 bandage x3, 5 ammo x45; the player is hungry, thirsty and hurt
-open="[10,0],[1,$I],[3,0]"
-# double click on the beans (pocket 2), drag the water (pocket 3) down to pocket 8, X drops it, I closes
-run mouse low,carry "[$open,[1,0,140,0],[2,0],[2,0,0,0,1],[2,0],[2,0,0,0,1],[2,0],[25,0],[1,0,70,0],[2,0],[2,0,0,0,1],[1,0,0,70,1],[2,0,0,0,1],[3,0],[1,$X],[3,0],[1,$I],[5,0]]"
+I=8589934592; E=1024; X=128; M=549755813888; ENTER=64; LEFT=1; RIGHT=2; UP=4; DOWN=8; R=262144; CTRL=1073741824
+
+# The script being written (S) and where its pointer is (CX, CY). A segment is [frames, keys, dx, dy, buttons, wheel].
+# A container is open from the start: no I to open the window.
+found() { S="[[10,0]"; CX=232; CY=86; }                              # on the first thing found
+begin() { S="[[10,0],[1,$I],[3,0]"; CX=674; CY=426; }                # the window opens with the pointer on the hands
+press() { S+=",[1,$1],[3,0]"; }                                      # a key
+go()    { S+=",[1,0,$(($1 - CX)),$(($2 - CY))],[2,0]"; CX=$1; CY=$2; }
+click() { S+=",[2,0,0,0,1],[2,0]"; }
+twice() { click; click; }
+drag()  { local k=${3:-0}; S+=",[2,$k,0,0,1],[1,$k,$(($1 - CX)),$(($2 - CY)),1],[2,$k,0,0,1],[3,$k]"; CX=$1; CY=$2; }
+hold()  { S+=",[2,0,0,0,1],[1,0,$(($1 - CX)),$(($2 - CY)),1],[4,0,0,0,1]"; CX=$1; CY=$2; }   # and does not let go
+wheel() { S+=",[1,0,0,0,0,$1],[3,0]"; }
+shut()  { S+=",[1,$I],[5,0]]"; }
+
+# Middles at 1280 x 720. The places: head 555,74; top 555,157; side 793,240; hands 674,426. A cell (x, y) of the jeans' grid:
+# 861+34x, 69+34y; of the daypack's: 861+34x, 167+34y. A key k of the hotbar (1 to 9): 430+42k, 655.
+# The start (demo "carry"): a pistol in hand, a bat on the side; beans (two cans), bandages (3) and rounds (45) in the jeans, two
+# water bottles in a daypack. Keys: 1 pistol, 2 beans, 3 water, 4 bandages. The player is hungry, thirsty and hurt ("low").
+
+begin; go 861 69; twice; go 861 201; drag 963 269; press $X; shut
+run mouse low,carry "$S"
+expect mouse "layout cell 34 panel 190,6,900,623 .* in-legs@0,0=844,52 in-back@0,0=844,150" "the layout is the one this check aims at"
 expect mouse "event used: Canned beans" "a double click eats the beans"
-expect mouse "bag .* 2:beansx2 " "one can fewer"
-expect mouse "bag .* 8:waterx2 .*mark 8" "a drag moves the water to pocket 8"
-expect mouse "event dropped: Water bottle" "X drops the marked stack"
-expect mouse "open 0 \| ground" "I closes, and it lies on the ground"
-# the same with keys only: right twice to the beans, E eats; right, down: pocket 8; up to 3, M picks the water up, down, M puts it down; X drops it
-run keys low,carry "[$open,[1,$RIGHT],[2,0],[1,$RIGHT],[2,0],[1,$E],[3,0],[1,$RIGHT],[2,0],[1,$M],[2,0],[1,$DOWN],[2,0],[1,$M],[3,0],[1,$X],[3,0],[1,$I],[5,0]]"
+expect mouse "bag .*in-back@3,2:waterx1 .*mark in-back@3,2" "a drag moves the water, held by its middle"
+expect mouse "event dropped: Water bottle" "X drops the marked thing"
+last mouse "open 0 \| ground" "I closes, and it lies on the ground"
+
+# keys only: up to the legs, right into the daypack, up to the water, up again to the beans in the jeans, E eats; down to the water,
+# M picks it up, right twice, M puts it down; X drops it
+begin; press $UP; press $RIGHT; press $UP; press $UP; press $UP; press $E; press $DOWN; press $M; press $RIGHT; press $RIGHT; press $M; press $X; shut
+run keys low,carry "$S"
 expect keys "event used: Canned beans" "E eats the beans"
-expect keys "bag .* 8:waterx2 .*mark 8" "M, down, M moves the water"
+expect keys "bag .*in-back@2,[0-9]:waterx1 .*mark in-back@2" "M, right, right, M moves the water"
 expect keys "event dropped: Water bottle" "X drops it"
-expect keys "open 0 \| ground" "I closes"
-# the mark goes with the pointer: resting on the beans (pocket 2) E eats them, without a click
-run hover low,carry "[$open,[1,0,140,0],[3,0],[1,$E],[3,0],[1,$I],[5,0]]"
-expect hover "mark 2 open 1" "the mark goes with the pointer"
+last keys "open 0 \| ground" "I closes"
+
+# the mark goes with the pointer: resting on the beans E eats them, without a click
+begin; go 861 69; press $E; shut
+run hover low,carry "$S"
+expect hover "mark in-legs@0,0 open 1" "the mark goes with the pointer"
 expect hover "event used: Canned beans" "E uses what the pointer is on"
-# double click on the pistol takes it in hand; on the bat likewise
-run hold carry "[$open,[1,0,70,0],[2,0],[2,0,0,0,1],[2,0],[2,0,0,0,1],[3,0],[1,$I],[5,0]]"
-expect hold "hand 1 mark 1 open 1" "a double click takes the bat in hand"
-# a searched container: click the first thing, then what moved into its place; a click on the "take all" line (116 pixels under
-# the first thing) takes the rest
-run found found "[[10,0],[2,0,0,0,1],[3,0],[2,0,0,0,1],[3,0],[1,0,0,116],[2,0],[2,0,0,0,1],[5,0],[1,$I],[5,0]]"
+
+# a double click on the bat takes it in hand, and the pistol goes where there is room
+begin; go 793 240; twice; shut
+run hold carry "$S"
+expect hold "bag .*hands:batx1.*mark side open 1" "a double click takes the bat in hand"
+expect hold "bag .*in-back@[0-9],[0-9]:pistolx1.*hands:batx1|bag .*hands:batx1.*in-back@[0-9],[0-9]:pistolx1" "the pistol goes into the pack"
+
+# R turns what is dragged; Ctrl takes half a stack; a drag onto a key of the hotbar binds it
+begin
+go 861 167; S+=",[2,0,0,0,1],[1,$R,0,0,1],[2,0,0,0,1],[1,0,34,102,1],[2,0,0,0,1],[3,0]"; CX=895; CY=269
+go 997 103; drag 861 303 $CTRL
+go 895 201; drag 640 655
+shut
+run turn carry "$S"
+expect turn "bag .*in-back@1,3:waterx1 turned" "R turns what is dragged"
+expect turn "bag .*in-legs@4,1:ammo9x22 .*in-back@0,4:ammo9x23" "Ctrl takes half a stack"
+expect turn "keys 1:pistol 2:beans 4:bandage 5:water" "a drag onto a key of the hotbar binds it"
+
+# a drop that cannot be, then from the ground into a cell, onto a key, and from one's own to the ground and out of the window (demo
+# "litter": a jacket, a full hiking pack that opens, and loose things at one's feet: two cans of beans, six bandages)
+begin; go 402 410; drag 861 69; shut     # the beans onto beans in the jeans: there is no room
+run refused carry,litter "$S"
+expect refused "event no room" "a drop that cannot be says so"
+refuse refused "event picked up" "... and takes nothing"
+last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 .*\| ground .* [0-9]+:beansx2 " "... and everything is where it was, on the body and on the ground"
+
+begin
+go 402 410; drag 963 167
+go 487 393; drag 640 655
+go 861 167; drag 420 560
+go 963 69; drag 100 300
+shut
+run ground carry,litter "$S"
+expect ground "bag .*in-back@3,0:beansx1 .*\| ground .* [0-9]+:beansx1 " "one can is dragged from the ground into the cell, the other stays lying"
+expect ground "keys .*5:bandage" "what is dragged from the ground onto a key is taken and bound"
+expect ground "event dropped: Water bottle" "a thing dragged onto the vicinity falls"
+expect ground "event dropped: Bandage" "and one dragged out of the window"
+
+# a jacket with beans and two bandages lies at one's feet: I opens it beside the bag; its things are dragged and taken out; the empty
+# jacket is picked up and worn, and the T-shirt goes into the hands
+begin; go 215 69; drag 861 69; go 350 199; click; go 674 426; press $I; press $E; press $I; twice; shut
+run jacket jacket "$S"
+expect jacket "open 1 \| lying jacket 0,0:beansx1 2,0:bandagex2" "the jacket is open beside the bag"
+expect jacket "bag .*in-legs@0,0:beansx1.*lying jacket 2,0:bandagex2" "a drag takes the beans out of it"
+expect jacket "event picked up: Bandage" "a click on take all takes the rest"
+expect jacket "event picked up: Jacket" "E picks the empty jacket up"
+expect jacket "bag .*top:jacketx1.*hands:teex1|bag .*hands:teex1.*top:jacketx1" "a double click puts it on, and the T-shirt is in the hands"
+
+# changing a garment that is worn (demo "dressed": the largest clothes, all full): the jacket that lies there, dragged onto the top,
+# takes the place of the worn one, which falls with its things, for the hands are full
+begin; go 368 427; drag 555 157; shut
+run wear dressed,litter "$S"
+expect wear "bag .*top:jacketx1.*in-top@0,0:beansx1" "the new jacket is on, with what was in it"
+expect wear "\| ground .* [0-9]+:jacketx1\+([3-9]|1[0-9])" "the old one lies there with all it held"
+
+# the columns that are too long scroll, by the wheel and as the mark moves
+begin; go 963 500; wheel -20; go 300 500; wheel -20; wheel 40; S+="]"
+run scroll dressed,litter "$S"
+expect scroll "scroll 0,[1-9]" "the wheel scrolls what is worn"
+expect scroll "scroll [1-9][0-9]*,[1-9]" "and the vicinity, by itself"
+refuse scroll "event (picked up|used)" "and takes nothing"
+last scroll "\| ground 14 " "nor lets anything fall"
+begin; for k in 1 2 3 4 5; do press $RIGHT; done; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do press $DOWN; done; S+="]"
+run scrollkeys dressed,litter "$S"
+expect scrollkeys "at in-back@[0-9],[5-8] scroll 0,[1-9]" "the arrows bring the pack's lower rows into view"
+
+# a searched container: click the first thing, then what moved into its place; a click on "take all" takes the rest
+found; click; go 215 86; click; go 350 131; click; shut
+run found found "$S"
 expect found "event picked up: Canned beans" "a click takes a found thing"
 expect found "found waterx1 ammo9x15 bandagex3" "... and it leaves the container"
 expect found "found ammo9x15 bandagex3 " "the next click takes what moved into that place"
 expect found "event picked up: Bandage" "a click on take all takes the rest"
-expect found "bag 0:beansx2 1:waterx1 2:bandagex3 3:ammo9x15 .*\| found \|" "everything is in the bag"
-expect found "open 0 \| ground" "I closes"
+last found "open 0 \| ground" "I closes"
+
 # keys: Enter takes the marked thing, right and Enter another; E takes all that is left, E again closes the empty container
-run foundkeys found "[[10,0],[1,$ENTER],[3,0],[1,$RIGHT],[2,0],[1,$ENTER],[3,0],[1,$E],[5,0],[1,$E],[5,0]]"
+found; press $ENTER; press $RIGHT; press $ENTER; press $E; press $E; S+="]"
+run foundkeys found "$S"
 expect foundkeys "event picked up: Canned beans" "Enter takes the marked thing"
 expect foundkeys "event picked up: 9mm rounds" "right, Enter takes the second of the rest"
 expect foundkeys "\| found \| ground" "E takes all"
-expect foundkeys "open 0 \| ground" "E closes the empty container, and the bag with it"
-# from the container an arrow goes over into the bag (pocket 4, the bandage), Enter uses it, right goes back and Enter takes;
-# then left again, X drops the marked pocket
-run across low,carry,found "[[10,0],[1,$LEFT],[2,0],[1,$ENTER],[3,0],[1,$RIGHT],[2,0],[1,$ENTER],[3,0],[1,$LEFT],[2,0],[1,$X],[5,0]]"
-expect across "event used: Bandage" "left into the bag, Enter uses the bandage"
-expect across "event picked up: Canned beans" "right into the container again, Enter takes"
-expect across "event dropped" "X drops the marked pocket beside a container"
-# a narrow frame has the container under the bag: up into the bag (pocket 5), Enter takes it in hand, down again, Enter takes
-run stacked carry,found "[[10,0],[1,$UP],[2,0],[1,$ENTER],[3,0],[1,$DOWN],[2,0],[1,$ENTER],[5,0]]" 500x900
-expect stacked "hand 5 mark 5 open 1" "up into the bag, Enter"
-expect stacked "event picked up: Canned beans" "down into the container, Enter takes"
-# with only the bag open E is the bag's and leaves the floor alone: drop the beans, mark the water, E drinks, the beans stay
-run floor low,carry "[$open,[1,$RIGHT],[2,0],[1,$RIGHT],[2,0],[1,$X],[3,0],[1,$RIGHT],[2,0],[1,$E],[5,0]]"
+last foundkeys "open 0 \| ground" "E closes the empty container, and the bag with it"
+
+# from the container an arrow goes over into the bag, X drops what is marked there; left again and Enter takes
+S="[[10,0],[3,0]"
+for k in 1 2 3 4 5 6; do press $RIGHT; done; press $X
+for k in 1 2 3 4 5; do press $LEFT; done; press $ENTER; S+="]"
+run across carry,found "$S"
+expect across "mark in-legs@" "right, over the things found, goes into the bag"
+expect across "event dropped" "X drops what is marked beside a container"
+expect across "event picked up" "left goes back into the container, Enter takes"
+
+# a narrow, high frame: the same window, the places above the columns
+S="[[10,0],[3,0]"; press $ENTER; S+="]"
+run narrow carry,found "$S" 500x900
+expect narrow "event picked up: Canned beans" "Enter takes in a narrow frame"
+
+# with only the bag open E is the bag's and leaves the floor alone: drop the beans, go to the water, E drinks, the beans stay
+begin; go 861 69; press $X; go 861 167; press $E; S+=",[5,0]]"
+run floor low,carry "$S"
 expect floor "event used: Water bottle" "E drinks"
 expect floor "event dropped: Canned beans" "... with the dropped beans on the floor"
-if grep -q "event picked up" build/survhud/floor.txt; then echo "FAIL  floor: E picked something up"; failed=1; else echo "PASS  floor: E leaves the floor alone"; fi
+refuse floor "event picked up" "E leaves the floor alone"
+
+# pictures of the window, to look at, in three frames: the bag; a container; a full pack opened, the largest clothes worn; and a
+# thing on its way over a cell that takes it (green) and one that does not (red)
+for size in 1280x720 1920x1080 500x900; do
+  begin; S+=",[5,0]]"
+  run look-bag-$size low,carry "$S" $size
+  S="[[10,0],[8,0]]"
+  run look-found-$size found,dressed "$S" $size
+  S="[[10,0],[1,$I],[8,0]]"
+  run look-pack-$size dressed,litter "$S" $size
+done
+# (the pointer's way in each frame, from the hands to the daypack's bottle, and on to a free cell of the pack or onto the jeans)
+drags() { # SIZE HX HY BX BY FX FY RX RY
+  begin; CX=$2; CY=$3; go $4 $5; hold $6 $7; S+="]"; run green-$1 low,carry "$S" $1
+  begin; CX=$2; CY=$3; go $4 $5; hold $8 $9; S+="]"; run red-$1 low,carry "$S" $1
+}
+drags 1280x720 674 426 861 167 963 167 861 69
+drags 1920x1080 1010 650 1290 252 1443 252 1290 104
+drags 500x900 372 82 300 459 387 459 300 374
+for size in 1280x720 1920x1080 500x900; do
+  last green-$size "bag .*in-back@0,0:waterx1.*at in-back@0,0" "a bottle is on its way and not yet put down ($size)"
+done
+echo "pictures: build/survhud/{look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png"
 exit $failed

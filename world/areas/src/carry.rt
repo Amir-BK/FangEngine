@@ -1,0 +1,250 @@
+//! What somebody wears and carries is gamerules' list, and a garment that lies on the ground with its things in it is one too: the garment first,
+//! in the hands, its things behind it in place INSIDE (a thing that lies there without any is such a list of one). Here is what comes into a
+//! list from outside, what goes from one list into another, and what a player of the pockets has from now on. Nothing is made or lost.
+
+use gamerules::pack::{add, at, filled, join, loose, neat, part, shift, spot, take, Entry};
+use gamerules::things::{slot, stack, BACK, HANDS, HEAD, INSIDE, LEGS, TOP};
+
+/// The place of the cells of the garment that is open where it lies, in what is asked for. In its own list they are place INSIDE.
+pub const LYING: u8 = 24;
+
+/// The clothes of one who is new: a T-shirt and jeans; and the pack that one of the old pockets gets.
+pub const TEE: u8 = 54;
+pub const JEANS: u8 = 55;
+pub const TACTICAL_PACK: u8 = 44;
+
+/// The most entries of a list, far more than the cells of any clothes, and the most that somebody may still be owed.
+pub const LIST_MOST: u16 = 250;
+pub const OWED_MOST: u8 = 64;
+
+#[derive(Clone, Copy)]
+pub struct Cell {
+    pub place: u8,
+    pub x: u8,
+    pub y: u8,
+}
+
+/// So many of an item, in no cell: what somebody is still to be given, and a pocket of the old files.
+#[derive(Clone, Copy)]
+pub struct Owed {
+    pub item: u8,
+    pub count: u16,
+}
+
+/// A list again.
+pub fn copy(list: &[Entry]) -> Vec<Entry>
+    ensures { result ≡ list.now }
+{
+    let mut v: Vec<Entry> = Vec::new();
+    v.extend_from_slice(list);
+    v
+}
+
+/// What somebody has who has nothing yet.
+pub fn dressed() -> Vec<Entry>
+    ensures is { result ≡ specs.dressed }
+    ensures neat { specs.Neat result }
+{
+    let mut list: Vec<Entry> = Vec::new();
+    list.push(Entry { item: TEE, count: 1, place: TOP, x: 0, y: 0, turned: false });
+    list.push(Entry { item: JEANS, count: 1, place: LEGS, x: 0, y: 0, turned: false });
+    list
+}
+
+/// Is it put on rather than put away?
+pub fn worn_thing(item: u8) -> bool {
+    let place = slot(item);
+    place >= HEAD && place <= BACK
+}
+
+/// Up to `n` of an item come into a list: a garment is put on where its place is free, the rest goes where new things go. Answers how many
+/// went in.
+pub fn give(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
+    ensures most { result ≤ n }
+    ensures counted { specs.count_in item list.new ≡ specs.count_in item list.old + result }
+    ensures others { (x : ℕ) → (x ≡ item → ⊥) → specs.count_in x list.new ≡ specs.count_in x list.old }
+    ensures none { result ≡ 0 → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
+    ensures within { specs.Within item list.old list.new }
+    ensures full { result < n → specs.Full list.new item × specs.NoSpot list.new item }
+{
+    let mut got: u16 = 0;
+    if n > 0 && worn_thing(item) {
+        let mut one: Vec<Entry> = Vec::new();
+        one.push(Entry { item, count: 1, place: HANDS, x: 0, y: 0, turned: false });
+        if join(list, &one, slot(item), 0, 0, false) {
+            got = 1;
+        }
+    }
+    got + add(list, item, n - got)
+}
+
+/// A thing with all that is in it, a list that begins with it, comes into a list: a garment onto its place if that is free, else into free
+/// cells, else into the hands; one with things in it goes on the body only. False: there is no room, and nothing was done.
+pub fn receive(list: &mut Vec<Entry>, parted: &[Entry]) -> bool
+    ensures counted { result ≡ true → (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old + specs.count_in k parted.now }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Loose parted.now → specs.Neat list.new }
+{
+    if parted.len() == 0 {
+        return false;
+    }
+    let item = parted[0].item;
+    if worn_thing(item) && join(list, parted, slot(item), 0, 0, false) {
+        return true;
+    }
+    if let Some(s) = spot(list, item) {
+        if join(list, parted, s.place, s.x, s.y, s.turned) {
+            return true;
+        }
+    }
+    join(list, parted, HANDS, 0, 0, false)
+}
+
+/// A garment, a list that begins with it, which is in no list yet, changes with the one worn on its place: that one goes into the hands if they
+/// are free, else it is left in `off` with its things, to lie on the ground (empty: nothing has to). False, and nothing was done: it is no
+/// garment of that place, the place is free, or the new one does not go there.
+pub fn change(list: &mut Vec<Entry>, parted: &[Entry], place: u8, off: &mut Vec<Entry>) -> bool
+    ensures counted {
+        result ≡ true → (k : ℕ) → specs.count_in k list.new + specs.count_in k off.new ≡ specs.count_in k list.old + specs.count_in k parted.now
+    }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+{
+    if parted.len() == 0 || !worn_thing(parted[0].item) || slot(parted[0].item) != place {
+        return false;
+    }
+    let mut with = copy(list);
+    let j = match at(&with, place, 0, 0) {
+        Some(j) => j,
+        None => return false,
+    };
+    let mut old = part(&mut with, j);
+    if !join(&mut with, parted, place, 0, 0, false) {
+        return false;
+    }
+    if join(&mut with, &old, HANDS, 0, 0, false) {
+        old = Vec::new();
+    }
+    *list = with;
+    *off = old;
+    true
+}
+
+/// What is dragged from one cell of a list to another of the same. False: nothing was done.
+pub fn rearrange(list: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16) -> bool
+    ensures counted { (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+    ensures neat { specs.Neat list.old → specs.Neat list.new }
+{
+    match at(list, from.place, from.x, from.y) {
+        Some(i) => shift(list, i, n, to.place, to.x, to.y, turned),
+        None => false,
+    }
+}
+
+/// `n` of the entry at `i` of one list go into a cell of another: onto a stack of the item there as many as fit, else into those cells, which
+/// have to be free; a garment with things in it goes whole. False: what the two hold now is to be thrown away.
+fn over(src: &mut Vec<Entry>, i: usize, n: u16, dst: &mut Vec<Entry>, to: Cell, turned: bool) -> bool
+    ensures counted {
+        result ≡ true → (k : ℕ) → specs.count_in k src.new + specs.count_in k dst.new ≡ specs.count_in k src.old + specs.count_in k dst.old
+    }
+{
+    if i >= src.len() {
+        return false;
+    }
+    let e = src[i];
+    if n == 0 || n > e.count {
+        return false;
+    }
+    if filled(src, e.place) {
+        if n != e.count {
+            return false;
+        }
+        let parted = part(src, i);
+        return join(dst, &parted, to.place, to.x, to.y, turned);
+    }
+    if let Some(j) = at(dst, to.place, to.x, to.y) {
+        let b = dst[j];
+        let most = stack(e.item);
+        if b.item == e.item && b.count < most {
+            let k = if n < most - b.count { n } else { most - b.count };
+            // (the stack leaves and comes back bigger: the list changes by the rules alone, which is what their proofs are about)
+            if take(dst, j, b.count) != b.count {
+                return false;
+            }
+            let mut more: Vec<Entry> = Vec::new();
+            more.push(Entry { item: e.item, count: b.count + k, place: HANDS, x: 0, y: 0, turned: false });
+            if !join(dst, &more, b.place, b.x, b.y, b.turned) {
+                return false;
+            }
+            return take(src, i, k) == k;
+        }
+    }
+    let mut one: Vec<Entry> = Vec::new();
+    one.push(Entry { item: e.item, count: n, place: HANDS, x: 0, y: 0, turned: false });
+    if !join(dst, &one, to.place, to.x, to.y, turned) {
+        return false;
+    }
+    take(src, i, n) == n
+}
+
+/// A drag of which one end or both are cells of place LYING: cells of `other`, the list of a garment that lies on the ground. False: nothing was
+/// done. Both lists are looked through before the drag counts, so that neither is ever left out of order.
+pub fn across(bag: &mut Vec<Entry>, other: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16) -> bool
+    ensures together {
+        (k : ℕ) → specs.count_in k bag.new + specs.count_in k other.new ≡ specs.count_in k bag.old + specs.count_in k other.old
+    }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (other.new ≡ other.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+    ensures loose { specs.Loose other.old → specs.Loose other.new }
+    ensures there { result ≡ true → 0 < length other.new }
+{
+    let mut b = copy(bag);
+    let mut o = copy(other);
+    let done = if from.place == LYING && to.place == LYING {
+        match at(&o, INSIDE, from.x, from.y) {
+            Some(i) => shift(&mut o, i, n, INSIDE, to.x, to.y, turned),
+            None => false,
+        }
+    } else if to.place == LYING {
+        match at(&b, from.place, from.x, from.y) {
+            Some(i) => over(&mut b, i, n, &mut o, Cell { place: INSIDE, x: to.x, y: to.y }, turned),
+            None => false,
+        }
+    } else if from.place == LYING {
+        match at(&o, INSIDE, from.x, from.y) {
+            Some(i) => over(&mut o, i, n, &mut b, to, turned),
+            None => false,
+        }
+    } else {
+        false
+    };
+    if !done || o.len() == 0 || !neat(&b) || !loose(&o) {
+        return false;
+    }
+    *bag = b;
+    *other = o;
+    true
+}
+
+/// What a player of the old pockets has from now on: T-shirt, jeans and a tactical pack on, his things put in; what has no room he is owed.
+pub fn outfit(pockets: &[Owed]) -> (Vec<Entry>, Vec<Owed>)
+    ensures together {
+        (k : ℕ) → specs.count_in k result.0 + specs.owed_in k result.1 ≡ specs.owed_in k pockets.now + specs.starter k
+    }
+    ensures neat { specs.Neat result.0 }
+    ensures short { length result.1 ≤ length pockets.now + 1 }
+{
+    let mut list = dressed();
+    let mut owed: Vec<Owed> = Vec::new();
+    if give(&mut list, TACTICAL_PACK, 1) == 0 {
+        owed.push(Owed { item: TACTICAL_PACK, count: 1 });
+    }
+    for p in pockets {
+        let got = give(&mut list, p.item, p.count);
+        if got < p.count {
+            owed.push(Owed { item: p.item, count: p.count - got });
+        }
+    }
+    (list, owed)
+}

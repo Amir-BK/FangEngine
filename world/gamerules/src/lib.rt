@@ -1,0 +1,6 @@
+//! The rules of survival that the server and the games share (docs/design/inventory.md). The games use world/gamerules_rs, which tools/strip.sh makes of this.
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod pack;
+pub mod things;

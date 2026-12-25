@@ -561,7 +561,7 @@ impl Settings {
                 }
             } else if key == "outfit_top" {
                 if let Ok(n) = val.parse::<u8>() {
-                    self.outfit.top = n;
+                    self.outfit.top = n % worldlib::people::TOP_CHOICES; // the launcher has no "None"
                     self.outfit = self.outfit.clamped();
                 }
             } else if key == "outfit_color" {
@@ -571,7 +571,7 @@ impl Settings {
                 }
             } else if key == "outfit_pants" {
                 if let Ok(n) = val.parse::<u8>() {
-                    self.outfit.pants = n;
+                    self.outfit.pants = n % worldlib::people::PANTS_CHOICES;
                     self.outfit = self.outfit.clamped();
                 }
             } else if key == "outfit_pack" {

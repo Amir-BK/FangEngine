@@ -1,11 +1,15 @@
 //! Saves with made-up content, written, read back and compared, then spoilt in three ways. The proof says that `read` gives what `write`
-//! was given; this sees that the program which runs does it, and through a file on the disk.
+//! was given; this sees that the program which runs does it, and through a file on the disk. The lists in them are made by the rules of the
+//! inventory, for a save with a list that is not in order is refused.
 
+use areas::carry::{self, Owed};
 use areas::goods::House;
 use areas::ground::Thing;
-use areas::save::{self, Bagged, Door, Folk, Kept, Save};
+use areas::save::{self, Bagged, Door, Dropped, Folk, Kept, Old, Pocketed, Save};
+use gamerules::pack::{self, Entry};
+use gamerules::things::HANDS;
 use std::fs;
-use wire::tell::{Mark, Own, Pocket};
+use wire::tell::{Mark, Own};
 
 /// Made-up numbers, always the same ones (xorshift).
 #[derive(Drop)]
@@ -93,16 +97,57 @@ impl Dice {
         Save { stamp, at, word, given, folk, doors }
     }
 
-    fn pockets(&mut self) -> Vec<Pocket>
+    /// Things of an old world: up to 20 pockets of them.
+    fn pockets(&mut self) -> Vec<Owed>
         ensures { length result ≤ 20 }
     {
         let n = self.below(21) as usize;
-        let mut v: Vec<Pocket> = Vec::new();
+        let mut v: Vec<Owed> = Vec::new();
         'more: while v.len() < n {
             let (item, count) = (self.u8(), self.u16());
-            v.push(Pocket { item, count });
+            v.push(Owed { item, count });
         }
         v
+    }
+
+    /// Up to 8 kinds of things come into `list` by the rules.
+    fn fill(&mut self, list: &mut Vec<Entry>) {
+        let n = self.below(9);
+        let mut i = 0;
+        'more: while i < n {
+            let item = (self.below(56)) as u8;
+            let count = 1 + self.below(8) as u16;
+            let _ = carry::give(list, item, count);
+            i += 1;
+        }
+    }
+
+    /// What a player might wear and carry.
+    fn list(&mut self) -> Vec<Entry>
+        ensures { length result ≤ 250 }
+    {
+        let mut all = carry::dressed();
+        self.fill(&mut all);
+        first_of(&all)
+    }
+
+    /// A stack, or a garment with what is in it.
+    fn lying(&mut self) -> Vec<Entry>
+        ensures { length result ≤ 250 }
+    {
+        if self.below(2) == 0 {
+            let mut one: Vec<Entry> = Vec::new();
+            let item = (self.below(56)) as u8;
+            let count = 1 + self.below(8) as u16;
+            one.push(Entry { item, count, place: HANDS, x: 0, y: 0, turned: false });
+            return one;
+        }
+        // (a tactical pack is put on, things go into it, and it is taken off with what is in it)
+        let mut all: Vec<Entry> = Vec::new();
+        let _ = carry::give(&mut all, carry::TACTICAL_PACK, 1);
+        self.fill(&mut all);
+        let parted = pack::part(&mut all, 0);
+        first_of(&parted)
     }
 
     /// Few of them mostly, and now and then as many as there may be.
@@ -127,10 +172,19 @@ impl Dice {
         House { lot_x, lot_y, area_x, area_y, round, touched, marks }
     }
 
-    fn thing(&mut self) -> Thing {
+    fn thing(&mut self) -> Thing
+        ensures { specs.placed_short result }
+    {
+        let (id, area_x, area_y) = (self.u32(), self.u16(), self.u16());
+        let (x, y, z, touched) = (self.u32(), self.u32(), self.u32(), self.next());
+        Thing { id, list: self.lying(), area_x, area_y, x, y, z, touched }
+    }
+
+    /// A thing as a save of format 3 has it.
+    fn dropped(&mut self) -> Dropped {
         let (id, item, count, area_x, area_y) = (self.u32(), self.u8(), self.u16(), self.u16(), self.u16());
         let (x, y, z, touched) = (self.u32(), self.u32(), self.u32(), self.next());
-        Thing { id, item, count, area_x, area_y, x, y, z, touched }
+        Dropped { id, item, count, area_x, area_y, x, y, z, touched }
     }
 
     /// The same with up to 20 bags, 30 houses and 40 things on the ground.
@@ -141,8 +195,13 @@ impl Dice {
         let have = self.below(21) as usize;
         let mut bags: Vec<Bagged> = Vec::new();
         'bags: while bags.len() < have {
-            let (who, pockets) = (self.u16(), self.pockets());
-            bags.push(Bagged { who, pockets });
+            let (who, list) = (self.u16(), self.list());
+            let mut owed: Vec<Owed> = Vec::new();
+            if self.below(4) == 0 {
+                let (item, count) = (self.u8(), self.u16());
+                owed.push(Owed { item, count });
+            }
+            bags.push(Bagged { who, list, owed });
         }
         let touched = self.below(31) as usize;
         let mut houses: Vec<House> = Vec::new();
@@ -158,6 +217,45 @@ impl Dice {
         }
         Kept { save, secret, rules, bags, houses, things }
     }
+
+    /// The same of before the grid inventory: pockets, and things that are a stack each.
+    fn old(&mut self) -> Old
+        ensures { specs.second_short result }
+    {
+        let (save, secret, rules) = (self.save(), self.bytes(32), self.u32());
+        let have = self.below(21) as usize;
+        let mut bags: Vec<Pocketed> = Vec::new();
+        'bags: while bags.len() < have {
+            let (who, pockets) = (self.u16(), self.pockets());
+            bags.push(Pocketed { who, pockets });
+        }
+        let touched = self.below(31) as usize;
+        let mut houses: Vec<House> = Vec::new();
+        'houses: while houses.len() < touched {
+            let h = self.house();
+            houses.push(h);
+        }
+        let lie = self.below(41) as usize;
+        let mut things: Vec<Dropped> = Vec::new();
+        'things: while things.len() < lie {
+            let t = self.dropped();
+            things.push(t);
+        }
+        Old { save, secret, rules, bags, houses, things }
+    }
+}
+
+/// No more of a list than a save may have. (The made ones are far shorter.)
+fn first_of(list: &[Entry]) -> Vec<Entry>
+    ensures { length result ≤ 250 }
+{
+    let mut v: Vec<Entry> = Vec::new();
+    for e in list {
+        if v.len() < 250 {
+            v.push(*e);
+        }
+    }
+    v
 }
 
 fn same_feet(a: &Own, b: &Own) -> bool {
@@ -199,13 +297,31 @@ fn same(a: &Save, b: &Save) -> bool {
     true
 }
 
-fn same_pockets(a: &[Pocket], b: &[Pocket]) -> bool {
+fn same_owed(a: &[Owed], b: &[Owed]) -> bool {
     if a.len() != b.len() {
         return false;
     }
     let mut i = 0;
     while i < a.len() {
         if i >= b.len() || a[i].item != b[i].item || a[i].count != b[i].count {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_list(a: &[Entry], b: &[Entry]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        let (e, f) = (a[i], b[i]);
+        if e.item != f.item || e.count != f.count || e.place != f.place || e.x != f.x || e.y != f.y || e.turned != f.turned {
             return false;
         }
         i += 1;
@@ -237,7 +353,7 @@ fn same_things(a: &[Thing], b: &[Thing]) -> bool {
             return false;
         }
         let (s, t) = (&a[i], &b[i]);
-        if s.id != t.id || s.item != t.item || s.count != t.count || s.area_x != t.area_x || s.area_y != t.area_y {
+        if s.id != t.id || !same_list(&s.list, &t.list) || s.area_x != t.area_x || s.area_y != t.area_y {
             return false;
         }
         if s.x != t.x || s.y != t.y || s.z != t.z || s.touched != t.touched {
@@ -248,24 +364,16 @@ fn same_things(a: &[Thing], b: &[Thing]) -> bool {
     true
 }
 
-/// All that a file of format 2 holds: everything but the things on the ground.
-fn same_second(a: &Kept, b: &Kept) -> bool {
-    if !same(&a.save, &b.save) || a.secret != b.secret || a.rules != b.rules || a.bags.len() != b.bags.len() || a.houses.len() != b.houses.len() {
+fn same_houses(a: &[House], b: &[House]) -> bool {
+    if a.len() != b.len() {
         return false;
     }
-    let mut i = 0;
-    'bags: while i < a.bags.len() {
-        if i >= b.bags.len() || a.bags[i].who != b.bags[i].who || !same_pockets(&a.bags[i].pockets, &b.bags[i].pockets) {
-            return false;
-        }
-        i += 1;
-    }
     let mut j = 0;
-    'houses: while j < a.houses.len() {
-        if j >= b.houses.len() {
+    'houses: while j < a.len() {
+        if j >= b.len() {
             return false;
         }
-        let (g, h) = (&a.houses[j], &b.houses[j]);
+        let (g, h) = (&a[j], &b[j]);
         if g.lot_x != h.lot_x || g.lot_y != h.lot_y || g.area_x != h.area_x || g.area_y != h.area_y || g.round != h.round || g.touched != h.touched {
             return false;
         }
@@ -277,8 +385,37 @@ fn same_second(a: &Kept, b: &Kept) -> bool {
     true
 }
 
+/// All that a file of format 2 holds: everything but the things on the ground.
+fn same_second(a: &Old, b: &Old) -> bool {
+    if !same(&a.save, &b.save) || a.secret != b.secret || a.rules != b.rules || a.bags.len() != b.bags.len() {
+        return false;
+    }
+    let mut i = 0;
+    'bags: while i < a.bags.len() {
+        if i >= b.bags.len() || a.bags[i].who != b.bags[i].who || !same_owed(&a.bags[i].pockets, &b.bags[i].pockets) {
+            return false;
+        }
+        i += 1;
+    }
+    same_houses(&a.houses, &b.houses)
+}
+
 fn same_all(a: &Kept, b: &Kept) -> bool {
-    same_second(a, b) && same_things(&a.things, &b.things)
+    if !same(&a.save, &b.save) || a.secret != b.secret || a.rules != b.rules || a.bags.len() != b.bags.len() {
+        return false;
+    }
+    let mut i = 0;
+    'bags: while i < a.bags.len() {
+        if i >= b.bags.len() {
+            return false;
+        }
+        let (c, d) = (&a.bags[i], &b.bags[i]);
+        if c.who != d.who || !same_list(&c.list, &d.list) || !same_owed(&c.owed, &d.owed) {
+            return false;
+        }
+        i += 1;
+    }
+    same_houses(&a.houses, &b.houses) && same_things(&a.things, &b.things)
 }
 
 /// A save of the first format, without bags and houses, in FILE: for a server that has to read it.
@@ -290,7 +427,7 @@ pub fn first(file: &String) -> bool {
         return false;
     }
     match fs::read(file) {
-        Ok(bytes) => match save::read_all(&bytes) {
+        Ok(bytes) => match save::read_old(&bytes) {
             Some(k) => same(&s, &k.save) && k.secret.len() == 0 && k.rules == 0 && k.bags.len() == 0 && k.houses.len() == 0 && k.things.len() == 0,
             None => false,
         },
@@ -302,12 +439,12 @@ pub fn first(file: &String) -> bool {
 #[unconfined]
 pub fn second(file: &String) -> bool {
     let mut d = Dice { x: 0x9e3779b97f4a7c15 };
-    let s = d.kept();
+    let s = d.old();
     if fs::write(file, save::write_second(&s)).is_err() {
         return false;
     }
     match fs::read(file) {
-        Ok(bytes) => match save::read_all(&bytes) {
+        Ok(bytes) => match save::read_old(&bytes) {
             Some(k) => same_second(&s, &k) && k.things.len() == 0,
             None => false,
         },
@@ -356,4 +493,31 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
         i += 1;
     }
     (back, refused)
+}
+
+/// A save that is whole to the byte but whose lists are not in order, in FILE, for a server that has to refuse it: two things in one cell of a
+/// player's list (`what` 1), or a garment on the ground with a garment with something in it inside (2).
+#[unconfined]
+pub fn crossed(what: u32, file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let (save, secret) = (d.save(), d.bytes(32));
+    let mut list: Vec<Entry> = Vec::new();
+    let mut things: Vec<Thing> = Vec::new();
+    if what == 1 {
+        list.push(Entry { item: 0, count: 1, place: HANDS, x: 0, y: 0, turned: false });
+        list.push(Entry { item: 1, count: 1, place: HANDS, x: 0, y: 0, turned: false });
+    } else {
+        let mut inside: Vec<Entry> = Vec::new();
+        inside.push(Entry { item: carry::TACTICAL_PACK, count: 1, place: HANDS, x: 0, y: 0, turned: false });
+        inside.push(Entry { item: carry::JEANS, count: 1, place: 16, x: 0, y: 0, turned: false });
+        inside.push(Entry { item: 0, count: 1, place: 20, x: 0, y: 0, turned: false });
+        things.push(Thing { id: 1, list: inside, area_x: 0, area_y: 0, x: 0, y: 0, z: 0, touched: 0 });
+    }
+    let mut bags: Vec<Bagged> = Vec::new();
+    bags.push(Bagged { who: 1, list, owed: Vec::new() });
+    let k = Kept { save, secret, rules: 0, bags, houses: Vec::new(), things };
+    fs::write(file, save::write_all(&k)).is_ok() && match fs::read(file) {
+        Ok(bytes) => save::read_all(&bytes).is_none() && save::why_all(&bytes) == 6,
+        Err(_) => false,
+    }
 }

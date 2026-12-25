@@ -6,17 +6,18 @@ pub mod clock;
 pub mod line;
 pub mod probe;
 
-use survival::bag::Stack;
+use survival::bag::{Cell, Entry};
+use survival::item;
 use wire_rs::ask::{self, Ask};
-use wire_rs::tell::{self, Tell};
+use wire_rs::tell::{self, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
-use worldlib::led::{Led, Wish};
+use worldlib::led::{Cargo, Led, Wish};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 6;
+pub const PROTOCOL: u16 = 7;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -135,12 +136,16 @@ impl Session {
             }
             Tell::Mark { lot_x, lot_y, id, count } => led.shelves.mark(lot_x, lot_y, id, count),
             Tell::Lies { id, item, count, x, y, z } => led.shelves.lies(id, item, count, [x, y, z]),
-            Tell::Bag { pockets } => {
-                led.bag.clear();
-                led.bag.resize(pockets.len());
-                for i in 0..pockets.len().min(led.bag.slots.len()) {
-                    if pockets[i].count > 0 {
-                        led.bag.slots[i] = Some(Stack { item: pockets[i].item, count: pockets[i].count });
+            Tell::Bag { pieces } => {
+                led.bag.list = listed(&pieces);
+                led.told = true;
+            }
+            Tell::Cargo { id, there, pieces } => {
+                // (an answer about a garment that one has turned from since is let be)
+                if id == led.looking {
+                    led.cargo = if there == 1 { Some(Cargo { id: id, list: listed(&pieces) }) } else { None };
+                    if there != 1 {
+                        led.looking = 0;
                     }
                 }
             }
@@ -176,9 +181,13 @@ impl Session {
             self.out.push(ask::write(&match w {
                 Wish::Door { name, open } => Ask::Door { lot_x: name.lot_x, lot_y: name.lot_y, n: name.n, opens: open as u8 },
                 Wish::Take { lot_x, lot_y, id, want } => Ask::Take { lot_x: lot_x, lot_y: lot_y, id: id, want: want },
-                Wish::Move { from, to } => Ask::Move { from: from, to: to },
-                Wish::Drop { from } => Ask::Drop { from: from },
-                Wish::Pick { id } => Ask::Pick { id: id },
+                Wish::Move { id, from, to, turned, n } => Ask::Move { id: id, from_place: from.place, from_x: from.x, from_y: from.y, to_place: to.place, to_x: to.x, to_y: to.y, turned: turned as u8, count: n },
+                Wish::Drop { from } => Ask::Drop { place: from.place, x: from.x, y: from.y },
+                Wish::Pick { id, to } => {
+                    let (cell, turned) = to.unwrap_or((Cell::new(ANYWHERE, 0, 0), false));
+                    Ask::Pick { id: id, place: cell.place, x: cell.x, y: cell.y, turned: turned as u8 }
+                }
+                Wish::Open { id } => Ask::Open { id: id },
             }));
         }
         for (lot_x, lot_y) in led.shelves.ask.drain(..) {
@@ -190,6 +199,13 @@ impl Session {
     pub fn post(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.out)
     }
+}
+
+const ANYWHERE: u8 = 255; // Ask::Pick's place for "wherever there is room"
+
+// A list as the server says it. (What no game knows is left out, so that nothing here has to ask.)
+fn listed(pieces: &[Piece]) -> Vec<Entry> {
+    pieces.iter().filter(|p| (p.item as usize) < item::COUNT).map(|p| Entry { item: p.item, count: p.count, place: p.place, x: p.x, y: p.y, turned: p.turned == 1 }).collect()
 }
 
 // An input that asks for nothing, looking the way of `yaw` and `pitch`.

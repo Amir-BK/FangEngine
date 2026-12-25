@@ -11,7 +11,7 @@ use crate::character::wrap_angle;
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_TRUNK};
 use crate::survive::Player;
-use crate::survive_loot::{Ground, Loot};
+use crate::survive_loot::Loot;
 use crate::world::World;
 
 pub const DEER: u8 = 0;
@@ -159,7 +159,7 @@ impl Wildlife {
             if patch {
                 let shade = slot.obs.iter().any(|o| o.kind == KIND_TRUNK && dist(x - o.x, y - o.y) < 230.0);
                 let food = if shade { item::MUSHROOMS } else { item::BERRIES };
-                loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: food, count: 1 } });
+                let _ = loot.lay(x, y, z, Stack { item: food, count: 1 }, Vec::new());
                 self.forage.push((cx, cy));
                 patch = false;
             }

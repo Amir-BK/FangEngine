@@ -20,6 +20,7 @@ pub mod cars;
 pub mod character;
 pub mod chunk;
 pub mod clock;
+pub mod clothes; // what the figure of single player wears
 pub mod collide;
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
@@ -66,6 +67,8 @@ pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;
 pub mod interior;
+pub mod invwin; // survival's inventory window, without its drawing
+pub mod invshared; // and what it asks of a shared world's server
 pub mod shared; // the game in a world shared with others
 pub mod led; // the own figure when a server decides where it is
 pub mod markers; // the places marked on the map
@@ -98,6 +101,7 @@ pub mod wildlife;
 mod animal;
 pub mod strikes; // the poses of blows
 pub mod survive;
+mod survive_bag;
 pub mod survive_doors;
 pub mod survive_fight;
 pub mod survive_foes;

@@ -36,7 +36,7 @@ fn give(g: &mut Game, what: &str) {
 pub fn arm(g: &mut Game, w: u8) {
     let s = survival_mut(g);
     s.bag.clear();
-    s.hand = 0;
+    s.hand_from = None;
     s.needs = Needs::new();
     s.fight = Fight::new(1);
     s.foes.list.clear();
@@ -201,6 +201,7 @@ fn tapping(c: &mut Check) {
 fn lowers(c: &mut Check, name: &str, what: &dyn Fn(&mut Game)) {
     let mut g = fresh(weapon::PISTOL);
     give(&mut g, "rifle");
+    survival_mut(&mut g).bag.bind(1, survival::item::RIFLE); // (only the first weapon takes a key by itself)
     raise(&mut g);
     let was = up(&g);
     what(&mut g);

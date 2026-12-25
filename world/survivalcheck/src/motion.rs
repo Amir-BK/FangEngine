@@ -7,7 +7,7 @@ use worldgen::island;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
-use crate::harness::{frame, input, new_game, seen, survival_mut, Check};
+use crate::harness::{frame, input, new_game, seen, survival_mut, Check, take_in_hand};
 
 const BONES: usize = 22;
 const HEAD: usize = 5;
@@ -589,14 +589,7 @@ fn give_hand(g: &mut Game, what: &str) {
         Some(id) => id,
         None => return,
     };
-    let s = survival_mut(g);
-    for i in 0..s.bag.slots.len() {
-        if let Some(k) = s.bag.slot(i) {
-            if k.item == id {
-                s.hand = i;
-            }
-        }
-    }
+    let _ = take_in_hand(survival_mut(g), id);
 }
 
 // Walking: the figure at its walking pace, held there.

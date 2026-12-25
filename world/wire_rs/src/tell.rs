@@ -13,8 +13,8 @@ pub const TITLE_MOST: u8 = 32;
 pub const OTHERS_MOST: usize = 63;
 /// The most marks one house has.
 pub const MARKS_MOST: u16 = 1024;
-/// The most pockets a bag has.
-pub const POCKETS_MOST: u8 = 20;
+/// The most entries of a list in one message: what somebody wears and carries, or what is in a garment that lies on the ground.
+pub const PIECES_MOST: u8 = 250;
 
 /// A client's own figure, to the bit: the client walks on from exactly here. The bits of the f64 and f32 of worldlib's Feet.
 #[derive(Clone, Copy)]
@@ -51,11 +51,15 @@ pub struct Mark {
     pub count: u16,
 }
 
-/// A pocket of a bag. With a count of 0 it is empty, and its item is 0.
+/// One entry of a list, as gamerules' Entry is: `turned` is 1 or 0. It takes 7 bytes.
 #[derive(Clone, Copy)]
-pub struct Pocket {
+pub struct Piece {
     pub item: u8,
     pub count: u16,
+    pub place: u8,
+    pub x: u8,
+    pub y: u8,
+    pub turned: u8,
 }
 
 pub enum Tell {
@@ -81,10 +85,13 @@ pub enum Tell {
     House { lot_x: u64, lot_y: u64, seed: u32, marks: Vec<Mark> },
     /// One mark of a house is so from now on. A count of 0: as the seed has it.
     Mark { lot_x: u64, lot_y: u64, id: u64, count: u16 },
-    /// What is in one's own bag now.
-    Bag { pockets: Vec<Pocket> },
+    /// What one wears and carries now, the whole of it.
+    Bag { pieces: Vec<Piece> },
     /// So a thing lies on the ground from now on, at a place as Other has it. A count of 0: it is gone.
     Lies { id: u32, item: u8, count: u16, x: u32, y: u32, z: u32 },
+    /// What is in the garment one has open where it lies, the garment first (`there` 1); or it is closed now (`there` 0, no entries): it is gone,
+    /// out of reach, or nothing that can be looked into. (A look that the client itself ends, with `Open` 0, is not answered.)
+    Cargo { id: u32, there: u8, pieces: Vec<Piece> },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -148,15 +155,23 @@ fn mark(r: &mut Rest) -> Option<Mark> {
     Some(Mark { id, count })
 }
 
-fn put_pocket(out: &mut Vec<u8>, p: &Pocket) {
+fn put_piece(out: &mut Vec<u8>, p: &Piece) {
     out.push(p.item);
     put_u16(out, p.count);
+    out.push(p.place);
+    out.push(p.x);
+    out.push(p.y);
+    out.push(p.turned);
 }
 
-fn pocket(r: &mut Rest) -> Option<Pocket> {
+fn piece(r: &mut Rest) -> Option<Piece> {
     let item = r.u8()?;
     let count = r.u16()?;
-    Some(Pocket { item, count })
+    let place = r.u8()?;
+    let x = r.u8()?;
+    let y = r.u8()?;
+    let turned = r.u8()?;
+    Some(Piece { item, count, place, x, y, turned })
 }
 
 pub fn write(tell: &Tell) -> Vec<u8> {
@@ -235,10 +250,10 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_u64(&mut out, *id);
             put_u16(&mut out, *count);
         }
-        Tell::Bag { pockets } => {
+        Tell::Bag { pieces } => {
             out.push(12);
-            out.push(pockets.len() as u8);
-            put_pockets(&mut out, pockets);
+            out.push(pieces.len() as u8);
+            put_pieces(&mut out, pieces);
         }
         Tell::Lies { id, item, count, x, y, z } => {
             out.push(13);
@@ -248,6 +263,13 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_u32(&mut out, *x);
             put_u32(&mut out, *y);
             put_u32(&mut out, *z);
+        }
+        Tell::Cargo { id, there, pieces } => {
+            out.push(14);
+            put_u32(&mut out, *id);
+            out.push(*there);
+            out.push(pieces.len() as u8);
+            put_pieces(&mut out, pieces);
         }
     }
     out
@@ -259,9 +281,9 @@ fn put_marks(out: &mut Vec<u8>, marks: &[Mark]) {
     }
 }
 
-fn put_pockets(out: &mut Vec<u8>, pockets: &[Pocket]) {
-    for p in pockets {
-        put_pocket(out, p);
+fn put_pieces(out: &mut Vec<u8>, pieces: &[Piece]) {
+    for p in pieces {
+        put_piece(out, p);
     }
 }
 
@@ -280,12 +302,12 @@ fn marks(mut r: Rest, n: u16) -> Option<Vec<Mark>> {
     Some(out)
 }
 
-/// Exactly n pockets, and nothing after them.
-fn pockets(mut r: Rest, n: u8) -> Option<Vec<Pocket>> {
-    let mut out: Vec<Pocket> = Vec::new();
+/// Exactly n pieces, and nothing after them.
+fn pieces(mut r: Rest, n: u8) -> Option<Vec<Piece>> {
+    let mut out: Vec<Piece> = Vec::new();
     let mut left = n;
     while left > 0 {
-        let p = pocket(&mut r)?;
+        let p = piece(&mut r)?;
         out.push(p);
         left -= 1;
     }
@@ -388,11 +410,22 @@ fn one_mark(mut r: Rest) -> Option<Tell> {
 
 fn bag(mut r: Rest) -> Option<Tell> {
     let n = r.u8()?;
-    if n > POCKETS_MOST {
+    if n > PIECES_MOST {
         return None;
     }
-    let them = pockets(r, n)?;
-    Some(Tell::Bag { pockets: them })
+    let them = pieces(r, n)?;
+    Some(Tell::Bag { pieces: them })
+}
+
+fn cargo(mut r: Rest) -> Option<Tell> {
+    let id = r.u32()?;
+    let there = r.u8()?;
+    let n = r.u8()?;
+    if n > PIECES_MOST {
+        return None;
+    }
+    let them = pieces(r, n)?;
+    Some(Tell::Cargo { id, there, pieces: them })
 }
 
 fn lies(mut r: Rest) -> Option<Tell> {
@@ -425,6 +458,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         11 => return one_mark(r),
         12 => return bag(r),
         13 => return lies(r),
+        14 => return cargo(r),
         _ => return None,
     }
 }
