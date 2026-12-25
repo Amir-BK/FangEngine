@@ -594,6 +594,16 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 - **Not there:** damage, fuel and the other vehicles of the original. Zombies can still reach a driver, and the driven car
   does them no harm. Cars are kept and drawn within 7 chunks (210 m) of the camera.
 
+### Bicycles
+
+Where the full game has cars (`FANG_BIKES=0` takes the bicycles away again; `FANG_PLAIN=1 FANG_CARS=1` and the software `world` have none), a bicycle leans here and there against the front of a house: about one house in seven in
+towns and one in four in villages and at farms, and a few at a school, a police station and the ferry's landing. **F** beside one gets on,
+**F** below walking speed gets off and leaves it standing. **W** pedals, **S** brakes and then walks it back, **A**/**D** steer,
+**Shift** pedals hard, the mouse looks round. 6.5 m/s on a road (9.5 hard), slower on grass and sand, and it stops at water. Riding into
+something faster than 5 m/s throws the rider off. Nothing can be shot, struck or used while riding; **E** and the bag work when it stands.
+In survival hard pedalling costs breath, coming off costs health, and a bicycle is heard much less far than steps. The console word `bike`
+puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [docs/design/vehicles.md](docs/design/vehicles.md), V2.
+
 ### Survival
 
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
@@ -658,18 +668,18 @@ Windows only, for Xbox pads and others that work through XInput; it needs no set
 A pad presses the keyboard's keys and moves the mouse, so every rule and replay stays as it is. Looking and flying are analog;
 walking and steering a car are on or off, as with keys.
 
-| Control | On foot (survival) | Bag open | Car | Plane, helicopter | Menu |
-|---|---|---|---|---|---|
-| Left stick | walk; press it to run | choose | steer | fly | choose |
-| Right stick | look | | look | press: view | |
-| RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn | | rudder right / left | next page / - |
-| A | use | take or use | handbrake | wheel brakes | select |
-| X | reload | take all | radio | flaps | |
-| Y | get in | pick up, put down | get out | get out | |
-| B | sneak | close | | assist | back |
-| Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |
-| Back | bag | close | | | |
+| Control | On foot (survival) | Bag open | Bicycle | Car | Plane, helicopter | Menu |
+|---|---|---|---|---|---|---|
+| Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
+| Right stick | look | | look | look | press: view | |
+| RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
+| RB / LB | next / previous weapon | drop / turn |  | | rudder right / left | next page / - |
+| A | use | take or use | use (standing) | handbrake | wheel brakes | select |
+| X | reload | take all |  | radio | flaps | |
+| Y | get in | pick up, put down | get off | get out | get out | |
+| B | sneak | close |  | | assist | back |
+| Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |
+| Back | bag | close | bag (standing) | | | |
 
 Start opens the settings menu. After death A begins again. Outside survival A (or the left stick pressed) runs and Back switches to
 the free camera, where RT and LT go up and down. `FANG_PAD=0` turns pads off. The prompts on the screen still name the keyboard's keys.

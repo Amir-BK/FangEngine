@@ -4,6 +4,8 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod bikemodel;
+pub mod bikes;
 pub mod landing;
 pub mod landmarks;
 pub mod lodge;

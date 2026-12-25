@@ -114,13 +114,13 @@ F beside one gets on, F below walking speed gets off and leaves it standing ther
 |---|---|
 | Cruising, on a road | 6.5 m/s; hard 9.5. (Running is 5.6, the slowest car about 14) |
 | Off the road | 0.7 of that on grass, 0.55 on sand; none in water deeper than a hand: it stops |
-| Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself, up to 14 m/s |
+| Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself (on a road at 1 in 10 up to about 7.5 m/s), and never faster than 14 m/s |
 | Coasting and braking | from 6.5 m/s it rolls about 40 m; the brakes stop it in 4 m |
 | Turning | leans into the turn; the radius is 2 m at walking speed and grows with the speed, so that it never leans more than 35 degrees |
 | Footprint | 1.75 m by 0.5 m. Doors are too narrow for it with a rider; gaps between trees are not |
 | Running into something | below 5 m/s it stops. Faster one comes off: the bicycle lies there, the figure is on its feet a moment later; survival: 4 of 100 health, 10 above 9 m/s |
 | Heard | survival: a fifth as far as walking on the same ground at cruising speed, as far as walking when pedalled hard |
-| Zombies | reach a rider as one on foot; a rider goes past a walker and outruns a feral only downhill or pedalling hard |
+| Zombies | reach a rider as one on foot; a rider goes past a walker. A feral (5.2 m/s) is outrun on a road at any speed above that; off the road it takes pedalling hard or a slope |
 
 One cannot shoot, strike or use things while riding. E and the bag work when it stands.
 
@@ -141,6 +141,24 @@ The tick of the freewheel when coasting, the chain when pedalling, tyres on grav
 ### Files
 
 New: `world/worldlib/src/bikes.rs` (where they stand, the step, getting on and off, what is drawn), `bikemodel.rs`, `world/worldvk/src/bikedraw.rs`, `world/bikecheck`, `tools/check-bikes.sh`. Changed: `game.rs`, `character.rs` (the seat with pedals), `screen.rs`, `sound.rs`, `main.rs`, the noise and the reach in the `survive*.rs`.
+
+### As built: V2a
+
+Bicycles stand, are ridden and are seen; the finer looks and every sound (the bell too) are V2b.
+
+- **A switch of its own**, `FANG_BIKES`, on wherever the cars are in the full game, so that a tape recorded before them plays without them.
+- **Downhill** by the step: on a road a slope of 1 in 10 ends at about 7.5 m/s, and 14 m/s takes about 1 in 4. Grass rolls much slower.
+- **"A station"** is the police station; the ferry's landing is the terminal.
+- **Where they stand:** a bicycle's end may reach a quarter of its length past a house's corner; in the checked worlds a town's share is 0.12 (grid) and 0.16 (organic), a village's 0.27.
+- **One list for the game and a server:** `bikes::bikes_in` takes a world whose chunk and the eight round it are built, and leaves out what
+  something built there stands in; the keeper uses it, and a server must. A server has every chunk with its detail, a game may ask while the
+  next chunk has none yet (a trunk there may reach over the edge): online the server's list counts. `standing_bikes` under it is a pure function of the seed and the chunk.
+- **Cost:** most chunks have no bicycle, so `standing_bikes` first asks every lot there may be (`terrain::lots_round`) and only then makes a
+  context, without the ground's nodes (`Ctx::plan`).
+- **Houses** stay solid to a rider, open door or not.
+- **Turning:** the radius is 2 m up to about 3.5 m/s and then what a lean of 35 degrees allows: 6 m at 6.5 m/s, 13 m at 9.5.
+- **Gamepad:** a table of its own (README.md, "Gamepad").
+- `world/bikecheck` and `tools/check-bikes.sh` hold the numbers above.
 
 ## V3. The same bits
 

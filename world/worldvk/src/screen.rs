@@ -23,7 +23,8 @@ const FLY: i32 = 1;
 const CAR: i32 = 2;
 const PLANE: i32 = 3;
 const BOAT: i32 = 4;
-const DIVE: i32 = 5;
+const BIKE: i32 = 5;
+const DIVE: i32 = 6;
 const SAY_PARACHUTE: f64 = 300.0; // metres above the ground: from here down the screen says how it opens
 
 // Plain on purpose: white and light grey, and red for what has gone wrong.
@@ -71,6 +72,8 @@ impl Screen {
             DIVE
         } else if game.driving() {
             CAR
+        } else if game.riding() {
+            BIKE
         } else if game.boating() {
             BOAT
         } else if game.char_mode {
@@ -148,7 +151,7 @@ impl Screen {
                     }
                 }
             }
-        } else if (self.mode == CAR && !dashed) || self.mode == BOAT {
+        } else if (self.mode == CAR && !dashed) || self.mode == BOAT || self.mode == BIKE {
             // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if let Some(d) = &game.dive {
@@ -171,6 +174,8 @@ impl Screen {
             if open {
             } else if let Some(word) = game.boat_prompt() {
                 prompt(gpu, foot, u, "F", if word == "ROW" { "row" } else { "drive boat" });
+            } else if game.bike_in_reach().is_some() {
+                prompt(gpu, foot, u, "F", "ride");
             } else if game.car_in_reach().is_some() {
                 prompt(gpu, foot, u, "F", "drive");
             } else if game.plane_in_reach() {
@@ -197,6 +202,8 @@ impl Screen {
             }
         } else if self.mode == BOAT {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
+        } else if self.mode == BIKE {
+            keys(gpu, u, shown, &["W S", "pedal and brake", "A D", "steer", "Shift", "pedal hard", "F", "get off", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR && game.survival.is_some() {
             // survival has a radio in every car
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "T", "radio", "F", "get out", ".", "time", "Tab", "info"]);

@@ -705,7 +705,7 @@ impl Once {
             Some(s) => s.dead,
             None => false,
         };
-        if !game.char_mode || game.aboard() || game.driving() || game.boating() || dead {
+        if !game.char_mode || game.aboard() || game.driving() || game.boating() || game.riding() || dead {
             return;
         }
         let c = &game.ch;
