@@ -732,7 +732,7 @@ fn put_back(world: &mut World, (were, list): Doors) {
 
 // In words, to compare: a bag, and what is known of a house.
 fn bag_of(c: &Client) -> String {
-    c.led.bag.slots.iter().enumerate().filter_map(|(i, p)| p.map(|p| format!("{}:{}x{}", i, p.item, p.count))).collect::<Vec<_>>().join(" ")
+    c.led.bag.list.iter().map(|e| format!("{}.{}.{}:{}x{}", e.place, e.x, e.y, e.item, e.count)).collect::<Vec<_>>().join(" ")
 }
 
 fn house_of(c: &Client, lot: loot::Lot) -> String {

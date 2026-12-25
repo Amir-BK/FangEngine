@@ -4,12 +4,13 @@
 // figure starts from the server's place and walks the rest again, and what is seen of the difference is eased away.
 
 use fang::math::exp2;
-use survival::pockets::Pockets;
+use survival::bag::{self, Bag, Cell, Entry};
+use survival::loot;
 
 use crate::character::{wrap_angle, Character};
 use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
-use crate::shelves::{Shelves, Target};
+use crate::shelves::{distance_to, Shelves, Target};
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
 
@@ -32,9 +33,19 @@ struct Kept {
 pub enum Wish {
     Door { name: DoorName, open: bool },
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 }, // a thing of a house, or a front of one (shelves.rs, FRONT_ID): 1 opens it, 0 shuts it
-    Move { from: u8, to: u8 }, // a stack of the bag
-    Drop { from: u8 }, // a pocket's stack, to lie on the ground
-    Pick { id: u32 }, // a thing on the ground
+    // `n` of what is in a cell go to another one. A cell of place bag::LYING is one of the garment `id` that is open where it lies (else 0).
+    Move { id: u32, from: Cell, to: Cell, turned: bool, n: u16 },
+    Drop { from: Cell }, // what is in a cell of one's own, to lie on the ground with all that is in it
+    Pick { id: u32, to: Option<(Cell, bool)> }, // a thing on the ground: into that cell (turned or not), or wherever there is room
+    Open { id: u32 }, // what is in a garment on the ground is to be told; 0: no more
+}
+
+// What is in the garment that one looks into where it lies, as the server says: first the garment, in the hands, then its things, each in
+// its cell of the grid INSIDE + HANDS. (bag::LYING names those cells in a Wish.)
+#[derive(Clone)]
+pub struct Cargo {
+    pub id: u32,
+    pub list: Vec<Entry>,
 }
 
 // Where to draw the figure.
@@ -69,7 +80,10 @@ pub struct Led {
     pub target: Option<Target>, // what else E would do: a thing of a house, or a front
     pub wishes: Vec<Wish>, // for the server to do; whoever sends them empties it
     pub shelves: Shelves, // what lies in the houses, as the server says
-    pub bag: Pockets, // and what the player has
+    pub bag: Bag, // and what the player wears and carries, as the server says (the keys of `hot` are not used)
+    pub told: bool, // it has said so since the line is open
+    pub looking: u32, // the garment on the ground that one has asked to look into (0: none),
+    pub cargo: Option<Cargo>, // and what the server says is in it
     pub bag_open: bool, // its window is: E does nothing then
     pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
@@ -85,7 +99,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Pockets::new(), bag_open: false, pressed: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -98,9 +112,46 @@ impl Led {
         self.door = None;
         self.target = None;
         self.shelves.forget_all();
-        self.bag.clear();
+        self.bag = Bag::empty();
+        self.told = false;
+        self.looking = 0;
+        self.cargo = None;
         self.slow = false;
         self.queue = 0;
+    }
+
+    // ---- what one asks to have done with one's things (the server does it, and tells what is so then)
+
+    // What is in one cell goes to another: a move, a stack onto its like, onto the body (worn) or into the hands (held). Cells of place
+    // bag::LYING are those of the garment that is open where it lies.
+    pub fn drag(&mut self, from: Cell, to: Cell, turned: bool, n: u16) {
+        let id = if from.place == bag::LYING || to.place == bag::LYING { self.looking } else { 0 };
+        self.wishes.push(Wish::Move { id: id, from: from, to: to, turned: turned, n: n });
+    }
+
+    // Looks into the garment `id` that lies on the ground; 0: no more.
+    pub fn look_into(&mut self, id: u32) {
+        if id != self.looking {
+            self.cargo = None;
+        }
+        if id != 0 || self.looking != 0 {
+            self.wishes.push(Wish::Open { id: id });
+        }
+        self.looking = id;
+    }
+
+    // The nearest thing with room inside that lies within reach of (x, y, z); 0: there is none.
+    pub fn garment_near(&self, x: f64, y: f64, z: f64) -> u32 {
+        let mut near = loot::GROUND_REACH;
+        let mut found = 0;
+        for l in self.shelves.lying.iter() {
+            let d = distance_to(l.x, l.y, x, y);
+            if bag::grid(l.stack.item) != (0, 0) && d <= near && (l.z - z).abs() < loot::GROUND_REACH {
+                near = d;
+                found = l.id;
+            }
+        }
+        found
     }
 
     // How many inputs waited at the server when it last answered.

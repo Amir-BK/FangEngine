@@ -35,6 +35,14 @@ function outfit(top, color, pants, pack, hat, hair, hairColor, skin) {
   };
 }
 const WEARS = { Ann: outfit(1, 6, 4, 3, 2, 1, 2, 1), Bob: outfit(2, 7, 2, 0, 3, 4, 1, 4), Cid: outfit(3, 3, 5, 1, 0, 2, 3, 2) };
+// What is seen of a choice on the server: the colours, hair and skin and the trousers chosen; the top, pack and hat are what is worn, at the start a T-shirt
+// and jeans and no more (jeans are drawn as the trousers chosen, unless those are cargo trousers or none).
+const SEEN = { Ann: outfit(3, 6, 4, 0, 0, 1, 2, 1), Bob: outfit(3, 7, 2, 0, 0, 4, 1, 4), Cid: outfit(3, 3, 5, 0, 0, 2, 3, 2) };
+// (something found on the way may be worn on the head, the chest or the back)
+const dressed = (words) => (words ?? '').split('  ').filter((w) => !/^(pack|hat|vest):/.test(w)).join('  ');
+// The bag as the log has it, without the clothes of the start: what the checks mean by having something. Each thing is place.x.y:item x count.
+const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.0.0:54x1', '4.0.0:55x1'].includes(p)));
+const what = (thing) => thing.split(':')[1];
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const here = process.cwd().replace(/\\/g, '/');
@@ -303,10 +311,9 @@ try {
     while (hands()[0].startsWith('Take_') && taps++ < 9) await tap(ann, 'KeyE');
     await sleep(300);
     const [x, y] = pages.map((p) => last(p.log));
-    check('the first takes it all, and it is gone for the second', x.bag !== 'empty' && y.bag === 'empty' && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
+    check('the first takes it all, and it is gone for the second', held(x.bag).length > 0 && held(y.bag).length === 0 && hands().every((h) => h.startsWith('Close_')), [taps, x.bag, y.bag, hands()]);
     console.log(`     ${looked} cupboards looked at; in the bag now: ${x.bag}`);
-    // the bag's window: a stack goes into another pocket, by keys
-    const was = x.bag.split(',')[0];
+    // the bag's window: the thing the mark starts on goes into another cell, by keys
     const map = () => /map open (\w+)/.exec(ann.log.findLast((l) => l.includes('map open ')) ?? '')?.[1];
     await tap(ann, 'KeyM');
     const shown = map();
@@ -321,16 +328,19 @@ try {
     await tap(ann, 'KeyI');
     const now = last(ann.log).bag;
     check('M shows the map, the bag takes its place, and there M is not for the map', maps.join() === 'true,false,false', maps);
-    check('in the window of the bag a stack goes into another pocket', was.startsWith('0:') && now.split(',').includes(was.replace('0:', '9:')) && !now.startsWith('0:'), [x.bag, now]);
+    const sorted = (bag) => held(bag).sort().join();
+    const things = (bag) => held(bag).map(what).sort().join();
+    check('in the window of the bag a thing goes into another cell', sorted(now) !== sorted(x.bag) && things(now) === things(x.bag), [x.bag, now]);
 
-    // ---- what one drops (X, on the marked pocket), the other sees lie there and picks up
-    const dropped = now.split(',').find((p) => p.startsWith('9:'))?.slice(2);
+    // ---- what one drops (X, on the marked thing), the other sees lie there and picks up
     await tap(ann, 'KeyI');
     await tap(ann, 'KeyX');
     await tap(ann, 'KeyI');
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     const lies = pages.map((p) => last(p.log));
-    check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
+    const gone = held(now).filter((p) => !held(lies[0].bag).includes(p));
+    const dropped = gone.length === 1 ? what(gone[0]) : null;
+    check('one drops a thing, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && held(lies[1].bag).length === 0, lies.map((s) => [s.ground, s.bag]));
     // (pictures of it: the first steps back from it and looks past it on either side, or its own back would hide it)
     await ann.evaluate("fang.input.keyDown('KeyS')");
     await sleep(700);
@@ -368,14 +378,14 @@ try {
     await tap(bob, 'KeyE');
     await until('it to be picked up', 5, () => pages.every((p) => last(p.log).ground === 0)).catch(() => {});
     const [x2, y2] = pages.map((p) => last(p.log));
-    const picked = x2.ground === 0 && y2.ground === 0 && y2.bag === `0:${dropped}`;
+    const picked = x2.ground === 0 && y2.ground === 0 && held(y2.bag).map(what).join() === dropped;
     check('the other picks it up, and it is gone for both', picked, [turns, before, x2.ground, y2.ground, y2.bag, dropped, hands()]);
     // the second drops it again, for when the server is started again
     await tap(bob, 'KeyI');
     await tap(bob, 'KeyX');
     await tap(bob, 'KeyI');
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
-    check('and drops it again', picked && last(bob.log).ground === 1 && last(bob.log).bag === 'empty', last(bob.log).bag);
+    check('and drops it again', picked && last(bob.log).ground === 1 && held(last(bob.log).bag).length === 0, last(bob.log).bag);
   }
   [a1, b1] = pages.map((p) => last(p.log));
 
@@ -405,7 +415,8 @@ try {
   // ---- what they wear is what each has chosen
   const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
   const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
-  check('each is seen in the clothes it has chosen', seenWearing.every(([who, log]) => sees(log, who) === WEARS[who].words), seenWearing.map(([who, log]) => [WEARS[who].words, sees(log, who)]));
+  check('each is seen dressed: in the colours, trousers, hair and skin it has chosen, and in a T-shirt', seenWearing.every(([who, log]) => dressed(sees(log, who)) === dressed(SEEN[who].words)), seenWearing.map(([who, log]) => [SEEN[who].words, sees(log, who)]));
+  check('and one who has found nothing, with no pack and nothing on the head', sees(ann.log, 'Cid') === SEEN.Cid.words, [sees(ann.log, 'Cid'), SEEN.Cid.words]);
 
   // ---- the exe and a page again, without name and word: these and the key are kept
   const again = play({ FANG_VK_SECONDS: '12' });

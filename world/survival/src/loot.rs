@@ -10,7 +10,6 @@
 use fang::rng::Rng;
 
 use crate::bag::Stack;
-use crate::pockets;
 use crate::foe;
 use crate::item;
 
@@ -285,9 +284,29 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
     }
 }
 
+// How much of an item lies together in one pile of what a body or a container gives. (Not the stacks of an inventory, gamerules_rs::things:
+// what is taken up is divided by those.)
+fn pile(what: item::ItemId) -> u16 {
+    match what {
+        item::MRE => 5,
+        item::BANDAGE => 30,
+        item::MEDKIT => 2,
+        item::BAT | item::KNIFE | item::HATCHET | item::PISTOL | item::SHOTGUN | item::RIFLE | item::MOSIN | item::GARAND | item::WINCHESTER | item::SMG => 1,
+        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE => 1,
+        item::JACKET | item::HOODIE | item::VEST | item::CARGO_PANTS | item::TEE | item::JEANS => 1,
+        item::FIRE_BOTTLE => 6,
+        item::AMMO_9 => 60,
+        item::SHELLS => 24,
+        item::AMMO_308 => 20,
+        item::BREAD | item::CHEESE | item::PEAR | item::JAM | item::BERRIES | item::MUSHROOMS => 6,
+        item::NAILS => 50,
+        _ => 10,
+    }
+}
+
 fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
     for i in 0..out.len() {
-        if out[i].item == what && out[i].count + count <= pockets::stack(what) {
+        if out[i].item == what && out[i].count + count <= pile(what) {
             out[i].count += count;
             return;
         }

@@ -1,4 +1,4 @@
-// What check.mjs and bags.mjs say to a running server and understand of it: the messages written by hand from docs/design/multiplayer.md's
+// What check.mjs and bags.mjs say to a running server and understand of it: the messages written by hand from world/worldserver/README.md's
 // layout, so that a mistake in both ends of `wire` shows, and a client through node's own WebSocket (an implementation that is not ours).
 export const wait = ms => new Promise(r => setTimeout(r, ms));
 export const text = s => { const b = Buffer.isBuffer(s) ? s : Buffer.from(s, 'utf8'); return Buffer.concat([Buffer.from([b.length]), b]); };

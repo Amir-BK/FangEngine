@@ -15,7 +15,6 @@ use survival::bag::{self, Entry, Stack};
 use survival::foe::FoeKind;
 use survival::item;
 use survival::loot::{self, Rolled};
-use survival::pockets;
 use survival::weapon;
 use worldgen::furnish::front_of;
 use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
@@ -533,8 +532,8 @@ pub fn shape(out: &mut Batch, x: f64, y: f64, z: f64, turn: f32, id: item::ItemI
     }
 }
 
-// What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, how many of an item go into a
-// pocket, and what the seeds of a few houses lay out in the open ones round the chunk (cx, cy).
+// What a client and the server have to have alike beside the world itself, as a sum: what is rolled in every kind of room, what every item is to an
+// inventory (gamerules' tables), and what the seeds of a few houses lay out in the open ones round the chunk (cx, cy).
 pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
     let mut sum = 0u32;
     let mut out: Vec<Rolled> = Vec::new();
@@ -547,10 +546,12 @@ pub fn rules(world: &World, cx: i32, cy: i32) -> u32 {
             }
         }
     }
-    // (the items and pocket sizes of the server's bag, survival::pockets)
-    for id in 0..pockets::ITEMS {
+    for id in 0..item::COUNT {
         let d = item::def(id as u8);
-        sum = mix(sum, ((pockets::stack(id as u8) as u32) << 16) | d.pickup as u32);
+        let ((wide, high), (across, down)) = (bag::shape(id as u8, false), bag::grid(id as u8));
+        sum = mix(sum, ((d.stack as u32) << 16) | d.pickup as u32);
+        sum = mix(sum, ((wide as u32) << 24) | ((high as u32) << 16) | ((across as u32) << 8) | down as u32);
+        sum = mix(sum, bag::slot(id as u8) as u32);
     }
     let (_, bounds) = item_meshes();
     let mut things: Vec<Thing> = Vec::new();
