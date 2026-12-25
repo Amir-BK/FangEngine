@@ -452,7 +452,7 @@ fn report(guests: &mut Vec<Guest>, isle: &Island, step: u32) {
             continue;
         }
         if let Some(i) = index_of(&isle.players, g.who) {
-            if i < isle.players.len() && isle.players[i].placed {
+            if i < isle.players.len() && isle.players[i].is_ready() {
                 let p = &isle.players[i];
                 g.tell(&Tell::Now { step, answered: p.answered, waiting: p.waits(), own: own(&p.feet), others: others(&isle.players, i) });
                 let c = p.feet.chunk();
@@ -489,7 +489,7 @@ fn tell_near(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
             g.hears_thing(t);
         }
         if let Some(i) = index_of(&isle.players, g.who) {
-            if i < isle.players.len() && isle.players[i].placed {
+            if i < isle.players.len() && isle.players[i].is_ready() {
                 let c = isle.players[i].feet.chunk();
                 g.stands(shifted(c[0]), shifted(c[1]), &isle.book, &isle.ground.things);
             }

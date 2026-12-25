@@ -130,6 +130,11 @@ impl Player {
         Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
     }
 
+    /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
+    pub fn is_ready(&self) -> bool {
+        self.placed && self.set
+    }
+
     /// Its player is there (again), with a new line: what the old one still had to say is void.
     pub fn joins(&mut self) {
         if !self.here {
@@ -471,6 +476,8 @@ impl Island {
             }
             if at < self.players.len() {
                 self.players[at].set = true;
+                // (the time in which no zombie notices it begins only now)
+                self.players[at].since = 0;
             }
         }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
