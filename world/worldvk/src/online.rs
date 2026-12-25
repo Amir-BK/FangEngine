@@ -328,6 +328,10 @@ impl Online {
         if let Some(led) = game.led.as_mut() {
             self.line.say(&mut self.session, led);
         }
+        // the server's zombies, as they are now (the throng has gone on in the line's `say`)
+        if let Some(mob) = game.mob.as_mut() {
+            mob.follow(&self.session.throng, dt, &game.onslaught, (game.ch.x, game.ch.y), &game.cam);
+        }
         self.write_log(game, dt);
         self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
         let company = &mut self.session.company;
@@ -395,7 +399,9 @@ impl Online {
             Stage::Here => "here",
             Stage::Refused(_) => "refused",
         };
-        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, led.shelves.lying.len(), self.line.trouble);
+        // (how many zombies are drawn, and the nearest three)
+        let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
+        eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
     }
 
     // The others' figures, the nearest first, as far as there is room for them.
