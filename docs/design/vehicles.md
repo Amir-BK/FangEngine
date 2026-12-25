@@ -432,7 +432,12 @@ impl Convoy {
 
 `Game::convoy: Option<Convoy>`, there in a shared world only. A vehicle in use is drawn between two `Rolls`, at the same moment in the past as the other players; before the second one has come, where its record says. One in use that no `Rolls` has named for a second is too far off and is not drawn. Its height and tilt are the server's.
 
-**Piece one: going ahead** (`led.rs`, `shared.rs`, `netplay`, `netwalk`).
+**Whose frame it is.** In a shared world `Led` has every frame, also aboard. `Game::update` asks for `driving` and `riding` before it asks for `led`, and `press_board` for both: there `led` comes first from now on, or the game for one would drive the car by itself (`Cars::step` with the frame's time, `go_through`, `work_free`, `abandon_bike`) and no input would go out.
+`Cars` and `Bikes` have in a shared world one way in for one's own vehicle, `show(..)`: it sets `driven` or `ridden` with its pose, the turn of its wheels and the engine for the ear and the dials, and moves nothing. The chase cameras (`chase`, `camera`) stay as they are and go by it. `enable_shared` makes both keepers with `shared` set (`enable_bikes` goes on refusing there).
+
+**Who has which file**, since three go on at once. First, on `fleet`, by the lead: `convoy.rs`, `Game::convoy`, the empty `show` of both keepers and `World::fleet_in`, `Session::heard`, and an arm in `Session::hear` for each message, so that nobody has to add one. Then piece one has `led.rs`, `shared.rs`, `game.rs`, `netplay` and `netwalk`; piece two the keepers, `fleet_in`, `worldvk` and the sounds, and never `game.rs`; the server's last part has `worldserver`, `areas`, `wire` and `netcheck`.
+
+**Piece one: going ahead** (`led.rs`, `shared.rs`, `game.rs`, `netplay`, `netwalk`).
 
 - `Led` gets the turn, the ride and the fall, as `netwalk/src/rides.rs` has them now: an input that is not answered is kept with its turn and with where it left the feet or the ride; one of another turn, or of the 24 after a fall, counts as nothing pressed. At the wheel the `Now` says nothing about where one is (the `Ride` behind it does): the ride's bits are compared, and taken again from the server's if they differ.
   What is seen of the difference is eased away as on foot. **The scripted drivers use `Led` after that**, so the gate tests the game's own code; what they had of their own goes.
@@ -452,7 +457,7 @@ impl Convoy {
 - **Sounds:** the engine, tyres and freewheel of the nearest three others (`Emitter`, with their own movement, so that a car that goes by is heard to), the engine's speed worked out from how fast it goes and gathers speed. The bell, the clatter and the crash from `Session::heard`.
 - `FANG_ONLINE_LOG` says what one sits in and where it is, and the vehicles that are drawn, for the checks.
 
-**Checks:** `check-together` with `Led` at the wheel. `check-online`: the first browser drives off, the second sits beside, the Windows exe looks on; all three have the car in one place, and the exe has a picture of it. `check-cars`, `check-bikes`, `check-frames`: the game for one is as it was, to the picture. By eye: a parked street, a car that goes by, a cyclist, two in a car, by day and at night.
+**Checks:** `check-together` with `Led` at the wheel: the lines of the lane stay word for word as they are, and a deliberate break in `Led` is shown to be caught, since the test and what it tests change together here. `check-online`: the first browser drives off, the second sits beside, the Windows exe looks on; all three have the car in one place, and the exe has a picture of it. `check-cars`, `check-bikes`, `check-frames`: the game for one is as it was, to the picture. By eye: a parked street, a car that goes by, a cyclist, two in a car, by day and at night.
 
 ### In steps
 
