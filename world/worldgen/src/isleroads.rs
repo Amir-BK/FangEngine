@@ -112,6 +112,7 @@ pub struct IsleRoads {
     pub lift: Option<crate::skilift::Skilift>, // the dead cable car behind the lodge, which is the last lot
     piece_at: Shelf,
     node_at: Shelf,
+    lot_at: Shelf,
 }
 
 // Things by the tile their middle is in, so that a chunk finds those near it.
@@ -796,6 +797,19 @@ impl IsleRoads {
         }
     }
 
+    // Adds the lots whose pad box can come within `reach` of [x0, y0, x1, y1], in ascending index order.
+    pub fn lots_near(&self, x0: f64, y0: f64, x1: f64, y1: f64, reach: f64, out: &mut Vec<OLot>) {
+        let m = reach + 1.0;
+        let mut near = self.lot_at.near(x0 - m, y0 - m, x1 + m, y1 + m);
+        near.sort();
+        for i in 0..near.len() {
+            let l = self.lots[near[i] as usize];
+            if crate::organic::lot_near(&l, x0, y0, x1, y1, reach) {
+                out.push(l);
+            }
+        }
+    }
+
     pub fn build(seed: &Seed, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let all = isles(seed);
         let mut out = IsleRoads::net_of(seed, all[0], water, towns, fields, sites);
@@ -842,13 +856,18 @@ impl IsleRoads {
                 out.lift = Some(lift);
             }
         }
+        let mut lot_middles: Vec<[f64; 2]> = Vec::new();
+        for i in 0..out.lots.len() {
+            lot_middles.push([out.lots[i].px, out.lots[i].py]);
+        }
+        out.lot_at = Shelf::new(&lot_middles);
         out
     }
 
     // The roads and the ways into town of one piece of land, and nothing else yet.
     fn net_of(seed: &Seed, isle: Isle, water: &IsleRivers, towns: &Vec<Town>, fields: &Vec<Airfield>, sites: &Vec<Site>) -> IsleRoads {
         let none = Vec::new();
-        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, piece_at: Shelf::new(&none), node_at: Shelf::new(&none) };
+        let mut out = IsleRoads { sh: seed.sh, island: seed.island, organic: true, air: true, roads: Vec::new(), entries: Vec::new(), cut_off: Vec::new(), joined: 0, fields: Vec::new(), sites: Vec::new(), pieces: Vec::new(), nodes: Vec::new(), lots: Vec::new(), civic: seed.civic, lift: None, piece_at: Shelf::new(&none), node_at: Shelf::new(&none), lot_at: Shelf::new(&none) };
         let mut net = Net::new(seed, isle);
         // what no road goes through
         let mut p: Vec<Place> = Vec::new();
