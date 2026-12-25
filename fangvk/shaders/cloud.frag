@@ -80,6 +80,7 @@ float g_high;       // out: how high up its own column
 float g_level;      // out: how high above its own base, 0 to 1 at the highest top
 bool g_soft = false; // in: for the way to the sun, a softer edge, so that the shadows on a cloud have no hard rims
 float g_field;      // out: the cloud's shape before it is cut off at 0: how close to one a point outside is (at most 0 there)
+float g_gap;        // out: how far above or below all that a cloud could reach over this place the point is, units (0: not outside)
 bool g_near;        // out: the point is in or close to a cloud's smooth shape: where the march takes short steps
 
 vec4 weather4(vec2 share) {
@@ -106,9 +107,16 @@ vec3 noise3(vec3 q) {
 // The height of the clouds' base over a place (w: moving with the wind). Air of one kind makes its clouds at one height, but no two miles are quite
 // alike: it drifts by 150 m either way over some kilometres (whole numbers of waves in a PERIOD), tall clouds hang lower than their neighbours and
 // small ones, which are dissolving, higher; `tall` is the map's green.
-float base_at(vec2 w, float tall) {
+float drift_at(vec2 w) {
     vec2 a = w * (6.2831853 / PERIOD);
-    return c.v[8].x + 28.0 * sin(a.x + a.y + 0.8) + 22.0 * sin(2.0 * a.x - 3.0 * a.y + 2.1) + 36.0 * (0.35 - tall);
+    return c.v[8].x + 28.0 * sin(a.x + a.y + 0.8) + 22.0 * sin(2.0 * a.x - 3.0 * a.y + 2.1);
+}
+
+const float DRIFT_SLOPE = 0.10;     // how fast that rises or falls at most, units a unit
+const float TALL_LOWERS = 36.0;
+
+float base_at(vec2 w, float tall) {
+    return drift_at(w) + TALL_LOWERS * (0.35 - tall);
 }
 
 // The density of the cloud, 0 to 1, at a point of the world (x east, y up, z south; x and z may be off by whole multiples of PERIOD)
@@ -118,14 +126,20 @@ float cloud_density(vec3 world_pos, float time) {
     g_near = false;
     g_field = -1.0;
     vec2 w = world_pos.xz - WIND * time;
+    float span = c.v[8].y - c.v[8].x;
+    float drift = drift_at(w);
+    // (the lowest and the highest a base can be here, the sag of the underside, and the highest top)
+    g_gap = max(drift - 0.65 * TALL_LOWERS - 10.0 - world_pos.y, world_pos.y - (drift + 0.35 * TALL_LOWERS + span));
+    if (g_gap > 0.0) {
+        return 0.0;
+    }
     float threshold = 1.0 - c.v[4].z;
     vec3 here = weather(w);
     if (here.b <= threshold) {
         g_clear = true;
         return 0.0;
     }
-    float base = base_at(w, here.g);
-    float span = c.v[8].y - c.v[8].x;
+    float base = drift + TALL_LOWERS * (0.35 - here.g);
     float h = (world_pos.y - base) / span;
     if (h <= -0.05 || h >= 1.0) {
         return 0.0;
@@ -212,18 +226,21 @@ float cloud_density(vec3 world_pos, float time) {
 const float EXTINCTION = 0.075;     // per unit at density 1, for the eye
 const float SHADING = 0.12;         // and for the light on its way in: a little more, or the thinner clouds have no form
 const float T_MAX = 9000.0;         // 27 km: the clouds fade out before it
+// The half-size rays are twice as far apart, and their steps longer: about a quarter fewer. On a frame whose sky is marched at half size the
+// few pixels marched at full size, where a surface stands in the layer, take the same ones: the cloud beside them has them too.
 #ifdef LOW
-const float STEP_BASE = 8.0;        // the half-size rays are twice as far apart, and their steps longer: about a quarter fewer
+const float STEP_BASE = 8.0;
 const float STEP_GROW = 0.030;
 #else
-const float STEP_BASE = 6.0;
-const float STEP_GROW = 0.022;
+#define STEP_BASE (c.v[5].w > 0.5 ? 8.0 : 6.0)
+#define STEP_GROW (c.v[5].w > 0.5 ? 0.030 : 0.022)
 #endif
 const float REFINE = 0.5;           // inside and at the edge of a cloud the steps are this much shorter
 const float STEP_LONG = 36.0;       // no step is longer: far away they jumped over whole small clouds, in one pixel and not the next
 const int MAX_STEPS = 480;          // (only rays along the layer come near it; with 200 they ended inside a bank, and it had holes)
 const int BISECT = 6;               // (with 3 the skin still lay by the jitter, and a cloud near by had a weave)
-const int PEAK = 5;               // rounds of the search for a sliver of cloud between two of the short steps' places
+const int PEAK = 6;                 // looks for a sliver of cloud between two of the short steps' places
+const int MAX_LOOKS = 2400;         // steps and looks together
 const int LIGHT_STEPS = 7;
 const float THIN_NEAR = 0.07;       // of the density, at the eye: in a cloud one still sees its folds go by, and the aeroplane
 const float THIN_FAR = 170.0;       // units: from here on a cloud is as dense as it looks from outside
@@ -237,28 +254,6 @@ float henyey(float mu, float g) {
     return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5);
 }
 
-// The optical depth from p (a world position) towards the sun, in a few growing steps.
-float light_depth(vec3 p, vec3 light, float time) {
-    float sum = 0.0;
-    float s = 0.0;
-    float len = 8.0;
-    float dist = g_dist;
-    g_soft = true;
-    for (int i = 0; i < LIGHT_STEPS; i++) {
-        vec3 q = p + light * (s + 0.5 * len);
-        if (q.y >= c.v[8].y + SWING) {
-            break;
-        }
-        g_dist = max(dist, i < 2 ? DETAIL_FAR : LUMP_FAR); // the shadows need less detail than the outlines
-        sum += cloud_density(q, time) * len;
-        s += len;
-        len *= 1.35; // (growing faster, every step's end showed as a band on a low sun's side)
-    }
-    g_soft = false;
-    g_dist = dist;
-    return sum * SHADING;
-}
-
 float extinction(float t) {
     return EXTINCTION * mix(THIN_NEAR, 1.0, smoothstep(0.0, THIN_FAR, t));
 }
@@ -266,7 +261,7 @@ float extinction(float t) {
 // The next of the short steps' fixed places after t: every ray has them where steps of REFINE * (STEP_BASE + STEP_GROW * t) from the
 // eye would fall, whatever its jitter, so that neighbouring pixels look for a cloud's surface in the same places.
 float next_place(float t) {
-    const float even = (STEP_LONG - STEP_BASE) / STEP_GROW; // from here on they are all as long
+    float even = (STEP_LONG - STEP_BASE) / STEP_GROW; // from here on they are all as long
     if (t >= even) {
         return even + (floor((t - even) / (STEP_LONG * REFINE) + 0.01) + 1.0) * (STEP_LONG * REFINE);
     }
@@ -333,162 +328,262 @@ vec4 march(vec3 eye, vec3 ray, float t_near, float t_far, out vec4 near_sum) {
         int empty = 0;
         float tau = 0.0;
         int lit_age = 0; // samples since the ray came into this cloud
-        for (int i = 0; i < MAX_STEPS; i++) {
-            if (t >= t_end) {
-                break;
+        // One loop with one look at the field, whatever the look is for: a step, the search for a sliver or the way back to the surface. (As
+        // loops of their own inside the step's they cost half the pass: all the pixels of a group wait for the one that is searching.)
+        const int STEP = 0;
+        const int SLIVER = 1;
+        const int SURFACE = 2;
+        const int SUN = 3;  // the way to the sun, in a few growing steps
+        int mode = STEP;
+        int steps = 0;
+        int looks = 0;      // of this search
+        float probe = 0.0;  // where the search looks next
+        float lo = 0.0;     // what it has narrowed down to
+        float hi = 0.0;
+        float other = 0.0;  // the sliver's: the look before that still counts, and the field there
+        float other_field = 0.0;
+        float field = 0.0;
+        float sum = 0.0;    // of the way to the sun
+        float sun_at = 0.0;
+        float sun_len = 0.0;
+        float d = 0.0;      // the step's own look
+        float deep = 0.0;
+        float high = 0.0;
+        float level = 0.0;
+        float fold = 0.0;
+        float dt = 0.0;
+        float seg = 0.0;
+        float at = 0.0;
+        for (int i = 0; i < MAX_LOOKS; i++) {
+            if (mode == STEP) {
+                if (t >= t_end || steps >= MAX_STEPS) {
+                    break;
+                }
+                steps++;
+                dt = min(STEP_BASE + STEP_GROW * t, STEP_LONG);
+                float next = !fine ? t + dt : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.25) * mix(2.0, 1.0, smoothstep(0.0, THIN_FAR, t)) : // (short at the skin: a thin rim is not stepped over; long close to the eye, where the cloud is thin)
+                    next_place(t);
+                seg = min(next, t_end) - t;
+                at = t + seg * 0.5;
+                probe = at;
             }
-            float dt = min(STEP_BASE + STEP_GROW * t, STEP_LONG);
-            float next = !fine ? t + dt : inside ? t + dt * REFINE * min(0.25 * float(lit_age + 1), 1.25) * mix(2.0, 1.0, smoothstep(0.0, THIN_FAR, t)) : // (short at the skin: a thin rim is not stepped over; long close to the eye, where the cloud is thin)
-                next_place(t);
-            float seg = min(next, t_end) - t;
-            float at = t + seg * 0.5;
-            vec3 p = eye + ray * at;
-            g_dist = at;
-            float d = cloud_density(p, time) * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
-            float deep = g_deep;
-            float high = g_high;
-            float level = g_level;
-            float fold = 0.62 + 0.38 * smoothstep(0.25, 0.75, g_crease);
-            if (g_clear) {
-                // nothing for some way round: step over it
-                seg = max(dt, CLEAR_REACH / horiz);
-                fine = false;
-                inside = false;
-            } else if (d > 0.0 || g_near) {
-                if (!fine) {
-                    fine = true;
-                    empty = 0;
-                    inside = false;
-                    t = max(at - dt, 0.0);
-                    t = max(next_place(max(t - 1.5 * REFINE * dt, 0.0)), done); // (on one of the fixed places: from a jittered one the first look differs from pixel to pixel)
-                    air = t;
-                    air2 = t;
-                    air_field = -1.0;
-                    air2_field = -1.0;
+            vec3 p = eye + ray * (mode == SUN ? at : probe);
+            g_soft = mode == SUN;
+            g_dist = probe;
+            if (g_soft) {
+                p += light * (sun_at + 0.5 * sun_len);
+                g_dist = max(at, looks < 2 ? DETAIL_FAR : LUMP_FAR); // the shadows need less detail than the outlines
+            }
+            float look = cloud_density(p, time);
+            if (mode == SUN) {
+                sum += look * sun_len;
+                sun_at += sun_len;
+                sun_len *= 1.35; // (growing faster, every step's end showed as a band on a low sun's side)
+                looks++;
+                if (looks < LIGHT_STEPS && p.y + light.y * 0.87 * sun_len < c.v[8].y + SWING) {
                     continue;
                 }
-                empty = 0;
-                float in_it = at;
-                float field = g_field;
-                bool found = d > 0.0;
-                if (!found && !inside && air_field > -0.45 && air_field >= air2_field && air_field >= field) {
-                    // the ray came nearest to a cloud round the last place and is going away from it: does it cut a sliver off in between?
-                    // (without this look slivers thinner than a step came and went, and the rim was a stack of shells)
-                    float a = air2;
-                    float b = at;
-                    for (int k = 0; k < PEAK; k++) {
-                        float u = mix(a, b, 0.4);
-                        float v = mix(a, b, 0.6);
-                        g_dist = u;
-                        float du = cloud_density(eye + ray * u, time);
-                        float fu = g_field;
-                        g_dist = v;
-                        float dv = cloud_density(eye + ray * v, time);
-                        float fv = g_field;
-                        if (du > 0.0 || dv > 0.0) {
-                            found = true;
-                            in_it = du > 0.0 ? u : v;
-                            air = air2;
-                            break;
-                        }
-                        if (fu > fv) {
-                            b = v;
-                        } else {
-                            a = u;
-                        }
-                    }
+                tau = sum * SHADING;
+            }
+            if (mode == SURFACE) {
+                // halving: hi is in the cloud and lo is not
+                if (look > 0.0) {
+                    hi = probe;
+                } else {
+                    lo = probe;
                 }
-                if (found && !inside) {
-                    float out_of = air;
-                    for (int k = 0; k < BISECT; k++) {
-                        float mid = 0.5 * (out_of + in_it);
-                        g_dist = mid;
-                        if (cloud_density(eye + ray * mid, time) > 0.0) {
-                            in_it = mid;
-                        } else {
-                            out_of = mid;
-                        }
-                    }
+                looks++;
+                probe = 0.5 * (lo + hi);
+                if (looks == BISECT) {
+                    mode = STEP;
                     inside = true;
                     lit_age = 0;
-                    t = out_of; // (what lies between it and the last step's end was found empty)
+                    t = lo; // (what lies between it and the last step's end was found empty)
+                }
+                continue;
+            }
+            if (mode == SLIVER) {
+                if (look > 0.0) {
+                    mode = SURFACE;
+                    looks = 0;
+                    lo = air2;
+                    hi = probe;
+                    probe = 0.5 * (lo + hi);
                     continue;
                 }
+                // the golden section: of the two looks in the stretch one is also a look of the next, shorter one
+                looks++;
+                if (looks == 1) {
+                    other = probe;
+                    other_field = g_field;
+                    probe = lo + hi - other;
+                    continue;
+                }
+                if (looks < PEAK) {
+                    if ((g_field > other_field) == (probe > other)) {
+                        lo = min(probe, other);
+                    } else {
+                        hi = max(probe, other);
+                    }
+                    if (g_field > other_field) {
+                        other = probe;
+                        other_field = g_field;
+                    }
+                    probe = lo + hi - other;
+                    continue;
+                }
+                // there is none: on, as after a step through air
+                mode = STEP;
                 done = t + seg;
-                if (d <= 0.0) {
-                    air2 = inside ? at : air;
-                    air2_field = inside ? -1.0 : air_field;
-                    air = at;
-                    air_field = field;
+                air2 = air;
+                air2_field = air_field;
+                air = at;
+                air_field = field;
+                if (!passed && done >= t_near) {
+                    near_sum = vec4(col, through);
+                    passed = true;
+                }
+                t = done;
+                continue;
+            }
+            if (mode == STEP) {
+                d = look * (1.0 - smoothstep(0.7 * T_MAX, T_MAX, at));
+                deep = g_deep;
+                high = g_high;
+                level = g_level;
+                fold = 0.62 + 0.38 * smoothstep(0.25, 0.75, g_crease);
+                if (g_gap > 0.0 && !fine) {
+                    // no cloud reaches here, and none can before the ray is this much farther (not from the short steps: they would end and begin again for ever)
+                    seg = max(dt, g_gap / (abs(ray.y) + DRIFT_SLOPE * horiz));
+                    fine = false;
                     inside = false;
-                    if (!passed && done >= t_near) {
+                } else if (g_clear) {
+                    // nothing for some way round: step over it
+                    seg = max(dt, CLEAR_REACH / horiz);
+                    fine = false;
+                    inside = false;
+                } else if (d > 0.0 || g_near) {
+                    if (!fine) {
+                        fine = true;
+                        empty = 0;
+                        inside = false;
+                        t = max(at - dt, 0.0);
+                        t = max(next_place(max(t - 1.5 * REFINE * dt, 0.0)), done); // (on one of the fixed places: from a jittered one the first look differs from pixel to pixel)
+                        air = t;
+                        air2 = t;
+                        air_field = -1.0;
+                        air2_field = -1.0;
+                        continue;
+                    }
+                    empty = 0;
+                    field = g_field;
+                    if (d > 0.0 && !inside) {
+                        mode = SURFACE;
+                        looks = 0;
+                        lo = air;
+                        hi = at;
+                        probe = 0.5 * (lo + hi);
+                        continue;
+                    }
+                    if (d <= 0.0 && !inside && air_field > -0.45 && air_field >= air2_field && air_field >= field) {
+                        // the ray came nearest to a cloud round the last place and is going away from it: does it cut a sliver off in between?
+                        // (without this look slivers thinner than a step came and went, and the rim was a stack of shells)
+                        mode = SLIVER;
+                        looks = 0;
+                        lo = air2;
+                        hi = at;
+                        probe = mix(lo, hi, 0.382);
+                        continue;
+                    }
+                    done = t + seg;
+                    if (d <= 0.0) {
+                        air2 = inside ? at : air;
+                        air2_field = inside ? -1.0 : air_field;
+                        air = at;
+                        air_field = field;
+                        inside = false;
+                        if (!passed && done >= t_near) {
+                            near_sum = vec4(col, through);
+                            passed = true;
+                        }
+                        t = done;
+                        continue;
+                    }
+                    // the way to the sun is found at every sample of the skin, and at every third one farther in
+                    if (lit_age < 3 || lit_age % 3 == 2) {
+                        mode = SUN;
+                        looks = 0;
+                        sum = 0.0;
+                        sun_at = 0.0;
+                        sun_len = 8.0;
+                        lit_age++;
+                        continue;
+                    }
+                    lit_age++;
+                } else if (fine) {
+                    done = t + seg;
+                    inside = false;
+                    air2 = at;
+                    air = at;
+                    air_field = -1.0;
+                    air2_field = -1.0;
+                    empty++;
+                    if (empty > 4) {
+                        fine = false;
+                    }
+                }
+                if (!(d > 0.0 && inside)) {
+                    if (!passed && t + seg >= t_near) {
                         near_sum = vec4(col, through);
                         passed = true;
                     }
-                    t = done;
+                    t += seg;
                     continue;
                 }
-                // the way to the sun is found at every sample of the skin, and at every third one farther in
-                if (lit_age < 3 || lit_age % 3 == 2) {
-                    tau = light_depth(p, light, time);
-                }
-                lit_age++;
-                // the light straight from the sun, and what has been scattered a few, some and many times: each reaches deeper than the last
-                // (and turns a little blue on the way, as shade under an open sky does)
-                vec3 e = vec3(0.52 * phase * exp(-tau) + 0.36 * exp(-0.38 * tau)) + vec3(0.70, 0.96, 1.55) * (0.18 * exp(-0.10 * tau) + 0.05 * exp(-0.034 * tau));
-                e *= fold;
-                float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
-                float h = level;
+            }
+            // a sample inside a cloud: its light
+            mode = STEP;
+            // the light straight from the sun, and what has been scattered a few, some and many times: each reaches deeper than the last
+            // (and turns a little blue on the way, as shade under an open sky does)
+            vec3 e = vec3(0.52 * phase * exp(-tau) + 0.36 * exp(-0.38 * tau)) + vec3(0.70, 0.96, 1.55) * (0.18 * exp(-0.10 * tau) + 0.05 * exp(-0.034 * tau));
+            e *= fold;
+            float open = mix(exp(-2.2 * deep * (1.0 - high)), 1.0, 0.30); // how much of the sky this place sees
+            float h = level;
 #ifdef LOOK
-                vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
+            vec3 ambient = mix(under, over, smoothstep(0.0, 0.55, h));
 #else
-                vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
+            vec3 ambient = mix(c.v[11].rgb, c.v[12].rgb, smoothstep(0.0, 0.55, h));
 #endif
-                // thin stuff glows, thick is grey: what gives the flat base its form
-                ambient *= (1.1 - 0.2 * d) * open * fold;
+            // thin stuff glows, thick is grey: what gives the flat base its form
+            ambient *= (1.1 - 0.2 * d) * open * fold;
 #ifdef LOOK
 #ifdef LK_TIME
-                float far_off = lk_haze_share(at, c.v[6].w, c.v[7].w);
-                if (day.haze.x > 0.0) {
-                    far_off += (1.0 - far_off) * wx_haze(ray, at);
-                }
-                vec3 lit = mix(ambient + sun * e, veil, far_off);
-#else
-                vec3 lit = mix(ambient + sun * e, veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
-#endif
-#else
-                vec3 lit = ambient + c.v[10].rgb * (e * 0.50);
-                lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
-#endif
-                float keep = exp(-d * extinction(at) * seg);
-                if (!passed && t + seg >= t_near) {
-                    float part = exp(-d * extinction(at) * max(t_near - t, 0.0));
-                    near_sum = vec4(col + lit * (through * (1.0 - part)), through * part);
-                    passed = true;
-                }
-                col += lit * (through * (1.0 - keep));
-                through *= keep;
-                if (through < OPAQUE) {
-                    break;
-                }
-            } else if (fine) {
-                done = t + seg;
-                inside = false;
-                air2 = at;
-                air = at;
-                air_field = -1.0;
-                air2_field = -1.0;
-                empty++;
-                if (empty > 4) {
-                    fine = false;
-                }
+            float far_off = lk_haze_share(at, c.v[6].w, c.v[7].w);
+            if (day.haze.x > 0.0) {
+                far_off += (1.0 - far_off) * wx_haze(ray, at);
             }
+            vec3 lit = mix(ambient + sun * e, veil, far_off);
+#else
+            vec3 lit = mix(ambient + sun * e, veil, lk_haze_share(at, c.v[6].w, c.v[7].w));
+#endif
+#else
+            vec3 lit = ambient + c.v[10].rgb * (e * 0.50);
+            lit = mix(lit, c.v[6].rgb, 0.92 * haze(at, c.v[6].w, c.v[7].w));
+#endif
+            float keep = exp(-d * extinction(at) * seg);
             if (!passed && t + seg >= t_near) {
-                near_sum = vec4(col, through);
+                float part = exp(-d * extinction(at) * max(t_near - t, 0.0));
+                near_sum = vec4(col + lit * (through * (1.0 - part)), through * part);
                 passed = true;
+            }
+            col += lit * (through * (1.0 - keep));
+            through *= keep;
+            if (through < OPAQUE) {
+                break;
             }
             t += seg;
         }
+        g_soft = false;
     }
 #ifdef LOOK
     // the light so far belongs to the share 1 - through: encoded as a colour of its own and weighed again below
@@ -629,6 +724,18 @@ vec2 all_bands(vec3 eye, vec3 ray) {
         band = vec2(min(band.x, b - 1.0), max(band.y, b));
     }
     return band;
+}
+
+// Whether no heap lies behind the surface at t either, so that what the whole ray meets lies before it: it goes down there, under the lowest
+// base over that place, and the bases cannot come down to it before the ray leaves the layer.
+bool under_all(vec3 eye, vec3 ray, float t) {
+    if (ray.y > -1.0e-3 || t > 1.0e8) {
+        return false;
+    }
+    vec3 p = eye + ray * t;
+    float gap = drift_at(p.xz - WIND * c.v[8].w) - 0.65 * TALL_LOWERS - 10.0 - p.y;
+    float left = max(p.y - (c.v[8].x - SWING), 0.0) / -ray.y; // to the end of the layer
+    return gap > left * max(DRIFT_SLOPE * length(ray.xz) + ray.y, 0.0);
 }
 
 // All the layers along the ray, as march() gives the heaps alone.
@@ -805,13 +912,27 @@ void main() {
     vec4 far_sum;
     vec2 band = all_bands(eye + origin, ray);
     // is there a surface within the cloud band of this ray?
-    bool within = (t_far > band.x && t_far < band.y) || (edge && t_near > band.x && t_near < band.y);
-    if (c.v[5].w > 0.5 && !within) {
+    bool far_past = t_far >= band.y || under_all(eye + origin, ray, t_far);
+    bool near_past = t_near >= band.y || (edge && under_all(eye + origin, ray, t_near));
+    bool within = (t_far > band.x && !far_past) || (edge && t_near > band.x && !near_past);
+    // The half-size march went all the way along this ray and its neighbours: if it met nothing there is nothing before the surface either
+    // (a mountain that stands in the layer fills the frame with such pixels).
+    bool none = false;
+    if (c.v[5].w > 0.5 && within) {
+        vec2 mid = gl_FragCoord.xy / low_scale();
+        float a = min(textureLod(u_low, (mid + vec2(-0.75, -0.75)) / c.v[13].zw, 0.0).a, textureLod(u_low, (mid + vec2(0.75, -0.75)) / c.v[13].zw, 0.0).a);
+        a = min(a, min(textureLod(u_low, (mid + vec2(-0.75, 0.75)) / c.v[13].zw, 0.0).a, textureLod(u_low, (mid + vec2(0.75, 0.75)) / c.v[13].zw, 0.0).a));
+        none = a > 0.999;
+    }
+    if (none) {
+        far_sum = vec4(0.0, 0.0, 0.0, 1.0);
+        near_sum = far_sum;
+    } else if (c.v[5].w > 0.5 && !within) {
         // each sum is the whole band (from the half-size march) or nothing
         vec4 low = textureLod(u_low, gl_FragCoord.xy / (low_scale() * c.v[13].zw), 0.0);
         bool some = band.x < band.y;
-        far_sum = some && t_far >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
-        near_sum = !edge ? far_sum : some && t_near >= band.y ? low : vec4(0.0, 0.0, 0.0, 1.0);
+        far_sum = some && far_past ? low : vec4(0.0, 0.0, 0.0, 1.0);
+        near_sum = !edge ? far_sum : some && near_past ? low : vec4(0.0, 0.0, 0.0, 1.0);
     } else {
         far_sum = march_all(eye + origin, ray, edge ? t_near : 1.0e9, t_far, near_sum);
     }
