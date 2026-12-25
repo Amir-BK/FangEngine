@@ -328,6 +328,19 @@ pub fn clear(world: &World, feet: &Feet, near) -> Option<Feet>;      // it is in
 
 **`worldserver`**: a file of its own, `rides.rt`, with what `Island` calls: the works `Board` and `Leave`, the step of a driver in place of `walk`, the step of what rolls alone, seats, resets, and what is to be told.
 
+**As built, `fleet.rs`** (checked by `tools/check-step.sh`, `stepcheck/src/fleet.rs`). One signature differs: `seeded` takes `&mut World`, since the generator keeps a cache.
+
+- `Home::n` is 16 bits, so a police car's number and a ferry's are 1000 and on, as far above 1000 as `Parked::n` is above `STATION_N`. A car that an edit file places has no number: a shared world has none.
+- `settle` puts vehicles into the chunks within `near` - 1 (those whose ring it has made), `stream_many` into the 3 x 3 round every eye, so a server that waits for `settled` needs nothing new. `walker::stamp` leaves vehicles out of the obstacles it mixes.
+- The order of calls: `settle` round the vehicle, `starts`, `fleet_put` with `ROLLS`, then `step`.
+- `beside` answers None also when the vehicle is too fast to get off, and where there is no room (the game for one then leaves the rider where the vehicle is).
+- A bicycle without a rider stands if it is slower than one gets off at and nearly upright; else it loses 3 m/s², goes over and lies.
+- `Rolled`: heading in 65536ths of a turn, pitch and roll in 256ths, the wheel 128 ± 127, the speed 32768 + 8 x game units a second.
+- A bicycle that something built stands in is named by `seeded` but is in no list, and `reaches` refuses it.
+- Not solved (V4e): a car that comes to rest inside another, having gone through it while both rolled, is stuck.
+
+Cost (x86-64, rustc, busy machine): a `settle` with nothing to do takes 0.13 us instead of 0.09; a chunk near a town gets its vehicles in about 0.35 ms, once, where building it takes 6 ms.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play.

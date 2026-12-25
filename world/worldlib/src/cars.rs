@@ -37,6 +37,7 @@ const ENTER_RANGE: f64 = 60.0; // F takes a car from this near its outline,
 const DOOR_RANGE: f64 = 40.0; // or this near the driver's door
 const DOOR_X: f64 = 20.0;
 const DOOR_Y: f64 = 70.0;
+pub(crate) const BUMP_FROM: f64 = 80.0; // a car that loses all of more than this speed in a step has run into something
 pub const EXIT_SPEED: f64 = 80.0; // F gets out below this speed (about 9 km/h)
 const STEER_LOCK: f32 = 0.5; // how far the front wheels are drawn turned, radians at full lock
 const CAM_BACK: f64 = 460.0; // the chase camera: its distance from a point above the car
@@ -181,6 +182,72 @@ pub(crate) fn wrap64(a: f64) -> f64 {
 fn model_matrix(state: &CarState, z: f64, pitch: f64, roll: f64, ox: f64, oy: f64) -> Mat4 {
     let t = Vec3::new(((state.x - ox) * 0.01) as f32, (z * 0.01) as f32, ((state.y - oy) * 0.01) as f32);
     Mat4::translation(t).mul(&Mat4::rotation_y(-(state.angle as f32))).mul(&Mat4::rotation_z(pitch as f32)).mul(&Mat4::rotation_x(roll as f32))
+}
+
+// Would F take a car that stands so from (x, y)? Then how far (x, y) is from its outline.
+pub(crate) fn in_reach_of(s: &CarState, x: f64, y: f64) -> Option<f64> {
+    let door = world_point(s, DOOR_X, DOOR_Y);
+    let at_door = (x - door.0) * (x - door.0) + (y - door.1) * (y - door.1) <= DOOR_RANGE * DOOR_RANGE;
+    let c = world_point(s, 1.0, 0.0);
+    let ux = c.0 - s.x;
+    let uy = c.1 - s.y;
+    let a = (((x - s.x) * ux + (y - s.y) * uy).abs() - HALF_LENGTH).max(0.0);
+    let b = (((y - s.y) * ux - (x - s.x) * uy).abs() - HALF_WIDTH).max(0.0);
+    let d = (a * a + b * b).sqrt();
+    if at_door || d <= ENTER_RANGE { Some(d) } else { None }
+}
+
+// May a walker stand at (x, y) beside a car?
+fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
+    let z = world.footing(x, y);
+    if z < world.water(x, y) {
+        return false;
+    }
+    let mut px = x;
+    let mut py = y;
+    if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, near) {
+        return false;
+    }
+    if let Some(f) = plane {
+        if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
+            return false;
+        }
+    }
+    true
+}
+
+// Where one steps out of a car: beside the doors, the side `first` (+1 the driver's) before the other, else past an end.
+pub(crate) fn exit_spot(world: &World, s: &CarState, first: f64, plane: Option<&Flight>, near: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+    let along = [20.0, -35.0, 60.0, -60.0, 0.0];
+    let out = HALF_WIDTH + BODY_RADIUS + 8.0;
+    for side in 0..2 {
+        for k in 0..along.len() {
+            let p = world_point(s, along[k], (if side == 0 { out } else { -out }) * first);
+            if free_spot(world, plane, p.0, p.1, near) {
+                return Some(p);
+            }
+        }
+    }
+    for end in 0..2 {
+        let reach = HALF_LENGTH + BODY_RADIUS + 8.0;
+        let p = world_point(s, if end == 0 { -reach } else { reach }, 0.0);
+        if free_spot(world, plane, p.0, p.1, near) {
+            return Some(p);
+        }
+    }
+    // wedged in: anywhere round it under the open sky
+    for ring in 0..4 {
+        for k in 0..12 {
+            let a = (k as f32) * TWO_PI / 12.0;
+            let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
+            let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
+            let z = world.footing(p.0, p.1);
+            if free_spot(world, plane, p.0, p.1, near) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, near) {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 // Adds a standing car to a chunk's batch, in the chunk's coordinates.
@@ -597,18 +664,11 @@ impl Cars {
                     None => continue,
                 };
                 for k in 0..self.groups[i].cars.len() {
-                    let s = self.groups[i].cars[k].state;
-                    let door = world_point(&s, DOOR_X, DOOR_Y);
-                    let at_door = (x - door.0) * (x - door.0) + (y - door.1) * (y - door.1) <= DOOR_RANGE * DOOR_RANGE;
-                    let c = world_point(&s, 1.0, 0.0);
-                    let ux = c.0 - s.x;
-                    let uy = c.1 - s.y;
-                    let a = (((x - s.x) * ux + (y - s.y) * uy).abs() - HALF_LENGTH).max(0.0);
-                    let b = (((y - s.y) * ux - (x - s.x) * uy).abs() - HALF_WIDTH).max(0.0);
-                    let d = (a * a + b * b).sqrt();
-                    if (at_door || d <= ENTER_RANGE) && d < bd {
-                        bd = d;
-                        best = Some((d, i, k));
+                    if let Some(d) = in_reach_of(&self.groups[i].cars[k].state, x, y) {
+                        if d < bd {
+                            bd = d;
+                            best = Some((d, i, k));
+                        }
                     }
                 }
             }
@@ -659,61 +719,13 @@ impl Cars {
         self.seen = 1.0;
     }
 
-    // May a walker stand at (x, y) beside the car?
-    fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
-        let z = world.footing(x, y);
-        if z < world.water(x, y) {
-            return false;
-        }
-        let mut px = x;
-        let mut py = y;
-        if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, &mut self.scratch) {
-            return false;
-        }
-        if let Some(f) = plane {
-            if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
-                return false;
-            }
-        }
-        true
-    }
-
-    // Where the driver steps out: beside the doors, the driver's side first, else past an end.
+    // Where the driver steps out: the driver's side first.
     fn exit_point(&mut self, world: &World, plane: Option<&Flight>) -> Option<(f64, f64)> {
         let s = match &self.driven {
             Some(d) => d.state,
             None => return None,
         };
-        let along = [20.0, -35.0, 60.0, -60.0, 0.0];
-        let out = HALF_WIDTH + BODY_RADIUS + 8.0;
-        for side in 0..2 {
-            for k in 0..along.len() {
-                let p = world_point(&s, along[k], if side == 0 { out } else { -out });
-                if self.free_spot(world, plane, p.0, p.1) {
-                    return Some(p);
-                }
-            }
-        }
-        for end in 0..2 {
-            let reach = HALF_LENGTH + BODY_RADIUS + 8.0;
-            let p = world_point(&s, if end == 0 { -reach } else { reach }, 0.0);
-            if self.free_spot(world, plane, p.0, p.1) {
-                return Some(p);
-            }
-        }
-        // wedged in: anywhere round it under the open sky
-        for ring in 0..4 {
-            for k in 0..12 {
-                let a = (k as f32) * TWO_PI / 12.0;
-                let far = HALF_LENGTH + 20.0 + 30.0 * ring as f64;
-                let p = (s.x + (cos(a) as f64) * far, s.y + (sin(a) as f64) * far);
-                let z = world.footing(p.0, p.1);
-                if self.free_spot(world, plane, p.0, p.1) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, &mut self.scratch) {
-                    return Some(p);
-                }
-            }
-        }
-        None
+        exit_spot(world, &s, 1.0, plane, &mut self.scratch)
     }
 
     // The car that stands at (x, y) has been taken apart (survive_break.rs): it is gone from there. False if there is none.
@@ -917,7 +929,7 @@ impl Cars {
         d.state.angle = wrap64(d.state.angle);
         // (held by its own handbrake it is not stuck)
         self.work_free(world, plane, &mut d.state, &before, if input.fire() { 0.0 } else { throttle }, dt);
-        d.bump = if before.speed.abs() > 80.0 && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
+        d.bump = if before.speed.abs() > BUMP_FROM && before.speed * d.state.speed <= 0.0 { before.speed.abs() } else { 0.0 };
         d.braking = cardrive::braking(&before, throttle, input.fire());
         // the handbrake is a brake to the engine too, whichever way the car goes
         let pedal = if input.fire() { -(before.speed.max(-1.0).min(1.0)) } else { throttle };

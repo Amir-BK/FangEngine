@@ -69,8 +69,8 @@ const GEAR: f64 = 2.6; // turns of the wheels for one of the cranks
 const DT: f64 = 1.0 / 30.0;
 const AROUND: f64 = 120.0; // obstacles are looked for this far round
 
-const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
-const LYING: f64 = 1.42; // radians over, of one that was fallen off
+pub(crate) const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
+pub(crate) const LYING: f64 = 1.42; // radians over, of one that was fallen off
 pub const DOWN: f32 = 0.8; // seconds before the rider who came off is on their feet
 pub const BELL_AGAIN: f32 = 0.4; // seconds: the bell rings no oftener
 pub const HEIGHT: f64 = 1.05 * U; // the obstacle of one that stands,
@@ -690,17 +690,63 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Bike, ox: f64, oy: f64) {
 }
 
 // The obstacle of a bicycle.
-fn bike_obstacle(c: &Bike) -> Obstacle {
+pub(crate) fn bike_box(x: f64, y: f64, z: f64, angle: f64, lies: bool) -> Obstacle {
     let mut o = Obstacle::new(KIND_BIKE);
-    o.x = c.x;
-    o.y = c.y;
-    o.ux = js_cos(c.angle);
-    o.uy = js_sin(c.angle);
+    o.x = x;
+    o.y = y;
+    o.ux = js_cos(angle);
+    o.uy = js_sin(angle);
     o.hu = HALF_LENGTH;
     o.hv = HALF_WIDTH;
-    o.z0 = c.z - 5.0;
-    o.top = c.z + if c.lies() { FLAT } else { HEIGHT };
+    o.z0 = z - 5.0;
+    o.top = z + if lies { FLAT } else { HEIGHT };
     o
+}
+
+fn bike_obstacle(c: &Bike) -> Obstacle {
+    bike_box(c.x, c.y, c.z, c.angle, c.lies())
+}
+
+// How far (px, py) is from the outline of a bicycle at (x, y) heading `angle`.
+pub(crate) fn outline(x: f64, y: f64, angle: f64, px: f64, py: f64) -> f64 {
+    let (ux, uy) = (js_cos(angle), js_sin(angle));
+    let a = (((px - x) * ux + (py - y) * uy).abs() - HALF_LENGTH).max(0.0);
+    let b = (((py - y) * ux - (px - x) * uy).abs() - HALF_WIDTH).max(0.0);
+    js_hypot(a, b)
+}
+
+// May a walker stand at (x, y) beside a bicycle?
+fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
+    let z = world.footing(x, y);
+    if world.water_over(x, y) > HAND {
+        return false;
+    }
+    let mut px = x;
+    let mut py = y;
+    if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, near) {
+        return false;
+    }
+    if let Some(f) = plane {
+        if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
+            return false;
+        }
+    }
+    true
+}
+
+// Where the rider stands who gets off a bicycle: beside it, the left first (`first` -1: the right), else past an end. The third of the
+// answer: how far to the right of the bicycle that is.
+pub(crate) fn exit_spot(world: &World, x: f64, y: f64, angle: f64, first: f64, plane: Option<&Flight>, near: &mut Vec<Obstacle>) -> Option<(f64, f64, f64)> {
+    let car = CarState::at(x, y, angle);
+    let out = HALF_WIDTH + BODY_RADIUS + 4.0;
+    let end = HALF_LENGTH + BODY_RADIUS + 4.0;
+    for p in [(0.0, -out), (0.0, out), (20.0, -out), (-20.0, -out), (20.0, out), (-20.0, out), (-end, 0.0), (end, 0.0)] {
+        let q = cardrive::world_point(&car, p.0, p.1 * first);
+        if free_spot(world, plane, q.0, q.1, near) {
+            return Some((q.0, q.1, p.1 * first));
+        }
+    }
+    None
 }
 
 // Is something solid where one would stand (a porch, a wall of a public building, a fence)? Other vehicles do not count: a parked car
@@ -948,10 +994,7 @@ impl Bikes {
                 };
                 for k in 0..self.groups[i].bikes.len() {
                     let c = &self.groups[i].bikes[k];
-                    let (ux, uy) = (js_cos(c.angle), js_sin(c.angle));
-                    let a = (((x - c.x) * ux + (y - c.y) * uy).abs() - HALF_LENGTH).max(0.0);
-                    let b = (((y - c.y) * ux - (x - c.x) * uy).abs() - HALF_WIDTH).max(0.0);
-                    let d = js_hypot(a, b);
+                    let d = outline(c.x, c.y, c.angle, x, y);
                     if d <= ENTER_RANGE && d < bd {
                         bd = d;
                         best = Some((d, i, k));
@@ -1023,41 +1066,19 @@ impl Bikes {
         }
     }
 
-    fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
-        let z = world.footing(x, y);
-        if world.water_over(x, y) > HAND {
-            return false;
-        }
-        let mut px = x;
-        let mut py = y;
-        if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, &mut self.near) {
-            return false;
-        }
-        if let Some(f) = plane {
-            if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
-                return false;
-            }
-        }
-        true
-    }
-
-    // Where the rider stands who gets off: beside it, the left first, else past an end, else (there is always somewhere) where it is.
+    // Where the rider stands who gets off: the left first, else (there is always somewhere) where it is.
     pub fn beside(&mut self, world: &World, plane: Option<&Flight>) -> (f64, f64) {
         let r = match &self.ridden {
             Some(r) => r.state,
             None => return (0.0, 0.0),
         };
-        let car = CarState::at(r.x, r.y, r.angle);
-        let out = HALF_WIDTH + BODY_RADIUS + 4.0;
-        let end = HALF_LENGTH + BODY_RADIUS + 4.0;
-        for p in [(0.0, -out), (0.0, out), (20.0, -out), (-20.0, -out), (20.0, out), (-20.0, out), (-end, 0.0), (end, 0.0)] {
-            let q = cardrive::world_point(&car, p.0, p.1);
-            if self.free_spot(world, plane, q.0, q.1) {
-                self.falls_left = p.1 > 0.0;
-                return q;
+        match exit_spot(world, r.x, r.y, r.angle, 1.0, plane, &mut self.near) {
+            Some(q) => {
+                self.falls_left = q.2 > 0.0;
+                (q.0, q.1)
             }
+            None => (r.x, r.y),
         }
-        (r.x, r.y)
     }
 
     // ---------------------------------------------------------------- riding
