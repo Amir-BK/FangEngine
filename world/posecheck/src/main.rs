@@ -766,6 +766,30 @@ fn fitted_check(only: &str) -> u32 {
     bad
 }
 
+// The hand that works the Mosin's bolt passes the scope: how near its middle comes to it, through a whole turn of the bolt, in units.
+fn bolt_check(only: &str) -> u32 {
+    if only != "" && only != "mosin" {
+        return 0;
+    }
+    let mut on = [None; SLOTS];
+    on[fit::SIGHT] = Some(item::SCOPE);
+    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    let mut b = Batch::new();
+    survive_held::build_parts(&mut b, weapon::MOSIN, Vec3::ZERO, x, y, on, false, 100.0);
+    let mut near = 1.0e9f32;
+    for i in 0..101 {
+        let h = Holding { weapon: weapon::MOSIN, aim: x, raised: true, reload: -1.0, swung: 10.0, swings: 0, met: false, shot: weapon::def(weapon::MOSIN).cooldown as f32 * i as f32 / 100.0, upm: 1.0, speed: 0.0, sprint: false, crouch: 0.0, phase: 0.0, time: 0.0, on: on };
+        let hand = survive_held::hand_motion(h, x, y);
+        for t in 0..b.triangle_count() {
+            let p = [b.positions[b.indices[3 * t] as usize], b.positions[b.indices[3 * t + 1] as usize], b.positions[b.indices[3 * t + 2] as usize]];
+            near = near.min((p[0] - hand).length()).min(((p[0] + p[1] + p[2]) * (1.0 / 3.0) - hand).length());
+        }
+    }
+    let ok = near >= 1.0;
+    println!("{}  mosin with scope: the bolt's hand stays {:.1} units clear of it", if ok { "PASS" } else { "FAIL" }, near);
+    if ok { 0 } else { 1 }
+}
+
 fn wrapped(a: f32) -> f32 {
     worldlib::character::wrap_angle(a)
 }
@@ -1116,7 +1140,7 @@ fn main() {
         std::process::exit(2);
     }
     let only = if args.len() > 1 { &args[1] } else { "" };
-    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only);
+    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only) + bolt_check(only);
     if bad > 0 {
         println!("{} FAILED", bad);
         std::process::exit(1);

@@ -1273,8 +1273,8 @@ fn parts(b: &mut Batch, s: Space, w: u8, reload: f32, on: [Option<ItemId>; SLOTS
             let y = -SMG_DROP * drop;
             match w {
                 weapon::PISTOL => {
-                    block(b, s, -1.45, -0.05, -3.2, -1.7, -3.2, -1.7, 0.4, -0.45, steel);
-                    slab(b, s, -2.05, -0.35, -3.45, -3.2, 0.5, black);
+                    block(b, s, -1.45, -0.05, -3.9, -1.7, -3.9, -1.7, 0.4, -0.6, steel);
+                    slab(b, s, -2.2, -0.5, -4.25, -3.9, 0.52, black);
                 }
                 weapon::SMG => block(b, s, SMG_WELL - 0.2, SMG_WELL + 1.2, y - 7.6, y - 5.2, y - 7.6, y - 5.2, 0.36, 0.25, steel),
                 weapon::AK => {
