@@ -12,7 +12,7 @@ use worldgen::places::HALL;
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 use worldlib::survive_crate::Crate;
-use worldlib::survive_signal::{self, AT_TOWER, CAR_RADIO, SILENT};
+use worldlib::survive_signal::{self, Station, AT_TOWER, CAR_RADIO, SILENT};
 use worldlib::transmitter::SWITCH;
 
 use crate::harness::{frame, new_game, set_all_doors, survival, survival_mut, Check};
@@ -118,30 +118,27 @@ fn night_with<F: Fn(&mut Game, usize)>(g: &mut Game, from: (f64, f64), then: F) 
     (came, dawns)
 }
 
-// Hardcore: nobody is sent by night and nothing falls from the sky, unless the player calls them with the tower.
+// Hardcore: the tower hums and sends as ever, but its switch is dead: nobody is sent by night and nothing falls from the sky.
 fn hardcore(c: &mut Check) {
     let mut g = island(HARDCORE);
-    let at = match survival(&g).signal.station {
+    let at = match to_switch(c, &mut g) {
         Some(a) => a,
         None => return,
     };
+    let s = survival(&g);
+    c.line(s.signal.at_switch && s.signal.source == AT_TOWER && s.use_prompt().unwrap_or_default() == "The switch is dead", "hardcore: the loudspeaker plays, and the switch says that it is dead");
+    step(&mut g, KEY_E);
+    let thrown = survival(&g).events.iter().any(|e| e.kind == EventKind::FullPower);
+    let said = survival_mut(&mut g).command("tower", "on").unwrap_or_default();
+    step(&mut g, 0);
+    c.line(!thrown && !survival(&g).signal.full() && said == "not in hardcore survival", "neither E nor the console gives it full power");
+    if let Some(s) = g.survival.as_mut() {
+        s.find_note(&g.world);
+    }
+    c.line(!survival(&g).signal.note_found, "and no note in the hall speaks of it");
     survival_mut(&mut g).set_clock(Some("19:00".to_string()), Some("3".to_string()));
-    let near = (at.tower.0 + 1100.0, at.tower.1);
-    let (came, dawns) = night_at(&mut g, near);
-    c.line(dawns == 1 && came == 0 && survival(&g).drops.answer.is_none(), "hardcore, the tower humming: nobody comes and nothing answers");
-    survival_mut(&mut g).command("tower", "on");
-    let (came, dawns) = night_at(&mut g, near);
-    let n = survival(&g).night.nights;
-    c.line(dawns == 1 && came == night::horde_size(n) && survival(&g).drops.answer.is_some(), &format!("hardcore, at full power: they hear it, all {} of them, and somebody answers", came));
-    survival_mut(&mut g).drops.answer = None;
-    survival_mut(&mut g).command("tower", "off");
-    let (came, dawns) = night_with(&mut g, near, |g, k| {
-        if k == 2 {
-            survival_mut(g).command("tower", "on");
-        }
-    });
-    let n = survival(&g).night.nights;
-    c.line(dawns == 1 && came == night::full_pulse(n, 2) && survival(&g).drops.answer.is_none(), "hardcore, called late: only those still to come, and no answer");
+    let (came, dawns) = night_at(&mut g, (at.tower.0 + 1100.0, at.tower.1));
+    c.line(dawns == 1 && came == 0 && survival(&g).drops.answer.is_none(), "a night under it: nobody comes and nothing answers");
 }
 
 fn pure(c: &mut Check) {
@@ -173,15 +170,10 @@ fn pure(c: &mut Check) {
     c.line(gaps.0 >= 60.0 && gaps.1 <= 90.0, "a minute to a minute and a half of hum between them");
 }
 
-fn hall(c: &mut Check, g: &mut Game) {
-    let at = match survival(g).signal.station {
-        Some(a) => a,
-        None => return,
-    };
-    let yard = match g.world.cache.laid(&g.world.seed).and_then(|r| r.places.tower.as_ref().map(|t| t.at)) {
-        Some(a) => a,
-        None => return,
-    };
+// In from the yard to the switch, on foot; where the tower and the switch are.
+fn to_switch(c: &mut Check, g: &mut Game) -> Option<Station> {
+    let at = survival(g).signal.station?;
+    let yard = g.world.cache.laid(&g.world.seed).and_then(|r| r.places.tower.as_ref().map(|t| t.at))?;
     // the plan's x and y (worldlib's transmitter.rs) in the world, as in place_tower.rs
     let plan = |x: f64, y: f64| yard.at(HALL[0] - HALL[2] * 0.5 + x, HALL[1] + HALL[3] * 0.5 - y);
     put(g, plan(240.0, 560.0));
@@ -207,6 +199,14 @@ fn hall(c: &mut Check, g: &mut Game) {
     for _f in 0..5 {
         step(g, 0);
     }
+    Some(at)
+}
+
+fn hall(c: &mut Check, g: &mut Game) {
+    let at = match to_switch(c, g) {
+        Some(a) => a,
+        None => return,
+    };
     let prompt = survival(g).use_prompt().unwrap_or_default();
     println!("      at the switch: {} ({:.0} off)", prompt, ((g.ch.x - at.switch.0) * (g.ch.x - at.switch.0) + (g.ch.y - at.switch.1) * (g.ch.y - at.switch.1)).sqrt());
     c.line(prompt == "Switch the tower to full power" && survival(g).signal.in_hall && survival(g).signal.source == AT_TOWER, "from the door to the switch on foot, and the loudspeaker plays");

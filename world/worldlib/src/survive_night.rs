@@ -169,7 +169,7 @@ impl Survival {
 
     // The pulses that fall due, and their arrival. While the plane flies they wait; round a car or a parked plane they come.
     fn night_pack(&mut self, dt: f64, aim: &Aim, world: &World, flying: bool) {
-        if !self.night.out {
+        if !self.night.out || !self.mode.hunts {
             return;
         }
         if self.night.waiting == 0 && self.night.pulses < night::PULSES {
@@ -178,13 +178,11 @@ impl Survival {
             let gone = hours_from(self.night.fell_at, self.clock.hour);
             let share = if gone < whole { gone / whole } else { 0.0 };
             if share >= night::PULSE_AT[self.night.pulses] {
-                // near the radio tower at full power all of it comes, in every mode: the player has called them
+                // near the radio tower at full power all of it comes: the player has called them
                 self.night.waiting = if self.signal_pulse() {
                     night::full_pulse(self.night.nights, self.night.pulses)
-                } else if self.mode.hunts {
-                    night::pulse_size(self.night.nights, self.night.pulses)
                 } else {
-                    0
+                    night::pulse_size(self.night.nights, self.night.pulses)
                 };
                 self.night.pulses += 1;
                 self.night.came = 0;
@@ -330,7 +328,7 @@ impl Survival {
             return if food { "Hungry: eat something" } else { "Find something to eat" }.to_string();
         }
         if self.clock.is_night() {
-            let mut line = if self.mode.hunts || self.signal.full() { "Hold out until dawn, " } else { "Dark until dawn, " }.to_string();
+            let mut line = if self.mode.hunts { "Hold out until dawn, " } else { "Dark until dawn, " }.to_string();
             line.push_str(&minutes(self.clock.seconds_until(night::NIGHT_UNTIL)));
             return line;
         }

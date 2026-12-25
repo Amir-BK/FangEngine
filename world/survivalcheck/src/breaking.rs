@@ -355,8 +355,13 @@ fn walls(c: &mut Check, g: &mut Game) {
         }
     }
     c.line(done > 0 && right == done, &format!("a hatchet breaks a piece out of the walls of {} homes in as many blows as the rules say", done));
-    // and a shotgun's pellets do, fired from the hip a step away
-    if let Some(s) = list.iter().find(|s| s.stuff == breaking::SIDING) {
+    // and a shotgun's pellets do, fired from the hip a step away; those that fly there (survive_rounds.rs) too
+    for flying in [false, true] {
+        let s = match list.iter().find(|s| s.stuff == breaking::SIDING) {
+            Some(s) => s,
+            None => break,
+        };
+        g.set_ballistics(Some(flying));
         g.world.mend_walls();
         calm(g, 0, 0, 3);
         arm(g, item::SHOTGUN);
@@ -370,8 +375,9 @@ fn walls(c: &mut Check, g: &mut Game) {
             shots += 1;
         }
         // (five pellets that spread over two or three pieces)
-        c.line(broke > 0 && shots >= 3 && shots <= 10, &format!("{} shots of a shotgun make a hole in a wooden wall", shots));
+        c.line(broke > 0 && shots >= 3 && shots <= 10, &format!("{} shots of a shotgun make a hole in a wooden wall{}", shots, if flying { ", with ballistics" } else { "" }));
     }
+    g.set_ballistics(None);
     g.world.mend_walls();
     calm(g, 0, 0, 3);
 

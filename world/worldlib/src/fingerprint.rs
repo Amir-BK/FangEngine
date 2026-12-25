@@ -202,6 +202,37 @@ impl Game {
             m.int(f.reloading as i64);
             m.int(f.swings as i64);
             m.word(f.rng.state as u64);
+            if s.ballistics {
+                // (only then, so that older tapes agree)
+                m.int(f.rounds.len() as i64);
+                for r in f.rounds.iter() {
+                    m.int(r.round.weapon as i64);
+                    for k in 0..3 {
+                        m.long(r.round.at[k]);
+                        m.long(r.round.v[k]);
+                    }
+                }
+                for z in f.zero.iter() {
+                    m.int(*z as i64);
+                }
+                m.long(s.steady.breath);
+                m.long(s.steady.held);
+                m.flag(s.steady.gasps);
+                m.flag(s.steady.key);
+                let b = &self.boom;
+                for v in [b.sway.0, b.sway.1, b.kick[0], b.kick[1], b.back[0], b.back[1]] {
+                    m.real(v);
+                }
+            }
+            // (only with the sights on, so that older tapes agree)
+            if self.sights_on {
+                m.flag(s.sights.up);
+                m.long(s.sights.pressed);
+                m.int(s.sights.zoom as i64);
+                m.real(self.boom.sights);
+                m.real(self.boom.owe_yaw);
+                m.real(self.boom.owe_tilt);
+            }
             out[4] = m.get();
 
             let mut m = Mix::new();

@@ -131,7 +131,7 @@ fi
 
 # Case 2: Pause menu in --window with FANG_VK_MENU=1 loads saved settings, ESC opens menu (does not quit), adjusts volume & saves
 # Pause Menu tab rows: 0 Resume, 1 Res, 2 Display, 3 VSync, 4 Volume, 5 Sensitivity, 6 ViewDist, 7 ToLauncher, 8 Quit
-SCRIPT2="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0],[1,$ESC],[4,0]]"
+SCRIPT2="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$LEFT],[1,0],[1,$TAB],[1,0],[1,$TAB],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0],[1,$ESC],[4,0]]"
 FANG_PLAIN=1 FANG_VK_HEADLESS=1 FANG_VK_MENU=1 FANG_MENU_LOG=1 FANG_SETTINGS="$SET" FANG_VK_SCRIPT="$SCRIPT2" FANG_VK_FRAMES=60 FANG_VK_CAPTURE="$D/pause.ppm" \
   timeout 180 "$BIN" --window > "$D/case2.log" 2>&1
 c2=$?
@@ -165,10 +165,10 @@ keys() {
   for k in "$@"; do out="$out,[1,$k],[1,0]"; done
   echo "$out,[2,0]]"
 }
-# Pause menu: DOWN to "Master Volume" on the first tab; TAB twice is Audio & HUD, whose rows 5 and 6 are Save and Reset.
+# Pause menu: DOWN to "Master Volume" on the first tab; TAB twice is Audio & HUD, whose rows 5, 6 and 7 are Ballistics, Save and Reset.
 VOL="$DOWN $DOWN $DOWN $DOWN"
 AUDIO="$TAB $TAB"
-SAVE="$DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
+SAVE="$DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER"
 MORE=4096
 
 # A settings file as the launcher writes it: the arguments replace lines of the defaults.
@@ -176,7 +176,7 @@ write_settings() {
   local f=$1 kv
   shift
   printf '%s\n' '# FangEngine settings' mode=survival resolution=1280x720 fullscreen=0 vsync=1 msaa=4 sound=1 volume=80 sensitivity=100 \
-    view_distance=24 clouds=1 ao=1 bloom=1 grade=1 dash=1 debug_hud=0 time_preset=0 \
+    view_distance=24 clouds=1 ao=1 bloom=1 grade=1 dash=1 debug_hud=0 time_preset=0 ballistics=mode \
     outfit_top=0 outfit_color=0 outfit_pants=0 outfit_pack=1 outfit_hat=0 outfit_hair=0 outfit_hair_color=0 outfit_skin=0 > "$f"
   for kv in "$@"; do sed -i "s/^${kv%%=*}=.*/$kv/" "$f"; done
 }
@@ -248,13 +248,13 @@ check envchange "env override: a value changed in the menu is written"
 # Case 8: reset defaults, then save, writes the default of every key
 write_settings "$D/reset.txt" $OWN msaa=2 sensitivity=150
 write_settings "$D/reset.want"
-run reset "$(keys $ESC $AUDIO $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER $UP $ENTER)" -- --window
+run reset "$(keys $ESC $AUDIO $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER $UP $ENTER)" -- --window
 check reset "reset defaults then save: writes the defaults"
 
-# Case 9: change, save, change back, save: the last value is in the file. Volume row 1 of the audio tab, Save row 5.
+# Case 9: change, save, change back, save: the last value is in the file. Volume row 1 of the audio tab, Save row 6.
 write_settings "$D/back.txt" $OWN
 write_settings "$D/back.want" $OWN
-run back "$(keys $ESC $AUDIO $DOWN $LEFT $DOWN $DOWN $DOWN $DOWN $ENTER $UP $UP $UP $UP $RIGHT $DOWN $DOWN $DOWN $DOWN $ENTER)" -- --window
+run back "$(keys $ESC $AUDIO $DOWN $LEFT $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER $UP $UP $UP $UP $UP $RIGHT $DOWN $DOWN $DOWN $DOWN $DOWN $ENTER)" -- --window
 logged back "saved .* vol=75 " "change and save: saved"
 check back "change back and save: the final value is written"
 
@@ -279,19 +279,26 @@ run on "$(keys $LAUNCH)" -- --launcher
 logged on "session open .* look=1 .* far=1 .* cars=1 houses=1 relief=1" "launcher session: flight has all of it too"
 
 # Case 11b: survival is two modes: one step to the right of arcade is hardcore, kept under a name of its own; which one a session plays is what was
-# picked, whatever FANG_HARDCORE says, and without the launcher that switch decides (three sessions side by side)
+# picked, whatever FANG_HARDCORE says, and without the launcher that switch decides (three sessions side by side).
+# Bullets fly in hardcore only, unless the setting says otherwise, and FANG_BALLISTICS wins over both (two more)
 write_settings "$D/hard.txt"
 write_settings "$D/hard.want" mode=hardcore
 write_settings "$D/arcade.txt"
 run hard "$(keys $RIGHT $LAUNCH)" -- --launcher & one=$!
 run arcade "$(keys $LAUNCH)" FANG_HARDCORE=1 -- --launcher & two=$!
 run hardenv "$(keys)" FANG_SURVIVAL=1 FANG_HARDCORE=1 -- --window & three=$!
-wait $one $two $three
+write_settings "$D/flies.txt" ballistics=on
+run flies "$(keys $LAUNCH)" -- --launcher & four=$!
+write_settings "$D/flat.txt" mode=hardcore ballistics=on
+run flat "$(keys $LAUNCH)" FANG_BALLISTICS=0 -- --launcher & five=$!
+wait $one $two $three $four $five
+logged flies "session open mode=survival .* survival=arcade ballistics=1" "launcher session: arcade with Advanced Ballistics on"
+logged flat "session open mode=hardcore .* survival=hardcore ballistics=0" "launcher session: FANG_BALLISTICS=0 wins over the mode and the setting"
 logged hard "changed Game Mode -> Hardcore Survival" "launcher: hardcore survival is beside arcade"
-logged hard "session open mode=hardcore .* survival=hardcore" "launcher session: hardcore"
+logged hard "session open mode=hardcore .* survival=hardcore ballistics=1" "launcher session: hardcore, where bullets fly"
 check hard "launcher: hardcore is kept"
-logged arcade "session open mode=survival .* survival=arcade" "launcher session: a kept mode=survival is arcade, whatever the switch says"
-logged hardenv "session open .* survival=hardcore" "window: FANG_HARDCORE=1 is hardcore"
+logged arcade "session open mode=survival .* survival=arcade ballistics=0" "launcher session: a kept mode=survival is arcade, whatever the switch says"
+logged hardenv "session open .* survival=hardcore ballistics=1" "window: FANG_HARDCORE=1 is hardcore"
 
 # Case 12: from a session back to the launcher (row 7 of the pause menu), and out of it with ESC: the script starts again on each screen
 SCRIPT4="[[3,0],[1,$ESC],[2,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$DOWN],[1,0],[1,$ENTER],[2,0]]"

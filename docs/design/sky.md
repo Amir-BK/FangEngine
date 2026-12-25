@@ -52,14 +52,43 @@ too much, `STEP_LONG` and `LIGHT_STEPS` in the half-size variant (`LOW`) are the
 Of the open sky, 0.003% of the pixels flicker by more than 4 of 255 from frame to frame on the take-off run; before, 0.18%.
 Frames of more than 1280x720 pixels now march at half size (before: more than 2560x1440). The night sky is a few lookups a pixel of open sky.
 
+The table is of the first version. The thinner clouds need more samples; frames of more than 2560x1440 pixels therefore march at a third of the size
+(`THIRD_ABOVE`). At 3840x2160 (Windows, best runs on a very busy machine) the first version took 13 to 14 ms a frame and the thinner clouds, still at half
+size, 16 to 17; at a third, and with bases at different heights, they took 17 to 18 ms at cloud height where the first version took 14 to 18 in the same
+minutes: up to about 3 ms more, and often less than the noise. The price of the third is a crawling line, a few pixels high, where a near cloud's base
+passes in front of a bright far one.
+
 ## What the march needs
 
 Found by breaking them; each showed as a torn or stepped rim:
 
+- **The same places for every ray.** With a random start in each pixel a thin rim was found in one pixel and not in the next: dots that crawled in flight.
+- **A look for slivers** (`PEAK`): where a ray comes close to a cloud between two steps and goes away again, it searches the stretch in between. Without
+  it slivers thinner than a step came and went, and a rim was a stack of see-through shells.
+- **No cliffs in the weather map** (`soften` in clouds.rs). Spread evenly, a small cloud's cover rose from nothing to all in one texel; the billows
+  could not shape it, and it was a smooth lump.
 - **Short steps at the skin.** The first steps inside a cloud are a quarter, a half and three quarters of a full one. A full one is sampled beyond a thin rim's far side.
 - **No step over 36 units** (`STEP_LONG`), and the first short one on the fixed places too. Far away longer ones jumped over small clouds in every other pixel.
 - **Steps to the sun that grow slowly** (by 1.35). With 1.75 each step's end was a band on a cloud lit from low down.
 - **The weather map read twice**, half a texel apart, or its texels show as flat faces.
+
+## How thick a cloud is
+
+The first version let one see about 20 m into a cloud: a hard skin, nothing wispy, and a white screen for an aeroplane inside. Now:
+
+- `EXTINCTION` is about half of what it was, and the density rises slowly from the rim inwards; light on its way in still meets more (`SHADING`), for form.
+- The rim is frayed by a noise drawn out along the wind, and small clouds and the outskirts of large ones are thin all through.
+- Close to the eye a cloud is thinner still (`THIN_NEAR`, up to `THIN_FAR`), so that inside one the aeroplane and the folds going by can be seen.
+
+## How high, and how many
+
+- **No common floor** (`base_at` in cloud.frag). Real fair-weather clouds do share a height, because the air under them is alike, but not to the metre. The base
+  drifts by up to 150 m either way over some kilometres, tall clouds hang lower than their neighbours and small ones higher, and undersides sag. `SWING`
+  is the most all of that can add up to: the march and the steps to the sun look that much beyond the layer. The waves fit a whole number of times into `PERIOD`.
+- The ground's shadows start at each cloud's own base; water mirrors them all at the common one.
+- **Fewer** (`fair_cover` in worldvk's weather.rs): on a fair day 7 to 23% of the map has clouds, changing over 25 minutes; in a wind 24%; before, always 27%. `weather clear`
+  leaves 3%, in practice none, and thin high streaks. Bad weather closes the sky as before. With few clouds the high sheets are fewer too (`few`).
+- Smaller shreds close to the eye were tried and taken out: they drew hard-edged scraps inside a cloud, for more time.
 
 ## Limits
 

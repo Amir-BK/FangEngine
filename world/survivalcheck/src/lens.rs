@@ -11,14 +11,14 @@ use worldlib::housewalk::{to_local, to_world, Block, HouseWalk};
 
 use crate::harness::{frame, input, new_game, set_all_doors, survival, survival_mut, Check};
 
-const BODY: f64 = 12.0;
+pub const BODY: f64 = 12.0;
 const GRID: f64 = 28.0; // game units between the places tried
 const NEAR: f64 = 5.0; // the near plane's distance, and half its width and height at 16 to 9
 const WIDE: f64 = 5.2;
 const HIGH: f64 = 2.9;
 
 // How far a point is from a box, 0 in it.
-fn gap(b: &Block, a: f64, f: f64, z: f64) -> f64 {
+pub fn gap(b: &Block, a: f64, f: f64, z: f64) -> f64 {
     let ea = a - a.max(b.a0).min(b.a1);
     let ef = f - f.max(b.f0).min(b.f1);
     let ez = z - z.max(b.z0).min(b.z1);
@@ -26,7 +26,7 @@ fn gap(b: &Block, a: f64, f: f64, z: f64) -> f64 {
 }
 
 // The nearest thing of the house to a point: how far, and what.
-fn nearest(h: &HouseWalk, a: f64, f: f64, z: f64) -> (f64, usize) {
+pub fn nearest(h: &HouseWalk, a: f64, f: f64, z: f64) -> (f64, usize) {
     let mut best = (1.0e9, 0);
     let mut take = |b: &Block, what: usize| {
         let d = gap(b, a, f, z);

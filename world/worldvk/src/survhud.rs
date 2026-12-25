@@ -22,6 +22,7 @@ use survival::senses::Mind;
 use fang::math::{cos, sin};
 use survival::bag::{self, Cell, Stack, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
 use survival::item::{self, ItemId};
+use survival::weapon;
 use worldlib::game::Game;
 use worldlib::survive::{Action, EventKind, Survival};
 use worldlib::survive_loot::{Container, Search};
@@ -31,6 +32,8 @@ pub const HIT: f32 = 0.18; // seconds of the mark after a hit
 pub const KILL: f32 = 1.6; // and of the word after a kill
 pub const MESSAGE: f32 = 4.0; // seconds a line about dusk, night or dawn stays ...
 pub const KEYS_SECONDS: f32 = 10.0; // the keys, after a new life
+const AIM_KEYS: f32 = 5.0; // the keys of aiming, as one aims,
+const AIM_TOLD: u8 = 3; // the first times
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
 const SEEN: &str = "They have seen you";
 const TAKE_BAT: &str = "They have seen you. Take the bat"; // until it is taken
@@ -264,6 +267,9 @@ pub struct SurvHud {
     pub message_left: f32,
     pub big: f32, // seconds the screen still says that a brute is coming
     pub keys_left: f32,
+    pub aim_keys: f32, // seconds the keys of aiming are still shown,
+    aim_was: usize,    // what is aimed with: 0 nothing, 1 over the shoulder, 2 down the sights,
+    aim_told: [u8; 3], // and how often the keys of each have been shown
     pub hotbar_awake: f32,
     pub time: f32, // of this life, for blinking
     // the windows
@@ -369,6 +375,9 @@ impl SurvHud {
             message_left: 0.0,
             big: 0.0,
             keys_left: KEYS_SECONDS,
+            aim_keys: 0.0,
+            aim_was: 0,
+            aim_told: [0; 3],
             hotbar_awake: HOTBAR_AWAKE,
             time: 0.0,
             open: false,
@@ -445,6 +454,17 @@ impl SurvHud {
         self.big = (self.big - dt).max(0.0);
         self.keys_left = (self.keys_left - dt).max(0.0);
         self.hotbar_awake = (self.hotbar_awake - dt).max(0.0);
+        self.aim_keys = (self.aim_keys - dt).max(0.0);
+        // (a button that has just gone down may still be a tap: that is not aiming over the shoulder yet)
+        let aims = if s.sights.up { 2 } else if s.sights.allowed && s.player.aiming && s.sights.pressed < 0.0 && weapon::def(s.weapon()).gun { 1 } else { 0 };
+        if aims != self.aim_was {
+            self.aim_was = aims;
+            self.aim_keys = 0.0;
+            if aims > 0 && self.aim_told[aims] < AIM_TOLD {
+                self.aim_told[aims] += 1;
+                self.aim_keys = AIM_KEYS;
+            }
+        }
         self.since_click += dt;
         for i in 0..s.events.len() {
             let e = s.events[i];

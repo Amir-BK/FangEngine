@@ -1079,6 +1079,9 @@ impl Survival {
             return None;
         }
         if self.signal.at_switch {
+            if !self.mode.beacon {
+                return Some("The switch is dead".to_string());
+            }
             return Some(if self.signal.full() { "Switch the tower back to its hum" } else { "Switch the tower to full power" }.to_string());
         }
         if let Some(u) = &self.door {

@@ -16,6 +16,7 @@ use fang::math::{atan2, cos, sin, Mat4, Quat, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
+use crate::survive_sights;
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
 use crate::body;
@@ -952,6 +953,15 @@ const HIDE_NEAR: f32 = 28.0; // the camera nearer the pivot than this: the figur
 const SHOW_FAR: f32 = 36.0; // until it is this far again
 const SIDES: [f32; 4] = [1.0, 0.5, 0.0, -0.5]; // how far to the right the indoor camera may stand, in IN_RIGHTs, best first
 const CAM_TURN: f32 = 2.0; // radians per second
+// Down a gun's sights (survive_sights.rs): the camera goes to the eye, and one may look farther up and down than the boom can.
+const SIGHTS_EASE: f32 = 0.18; // seconds from the boom to the eye
+const EYE_UP: f64 = 54.0; // the eye over the feet,
+const EYE_LOW: f64 = 11.0; // and so much lower crouched
+const SIGHT_UP: f32 = 1.05; // radians one may look up
+const SIGHT_DOWN: f32 = 1.4; // and down
+// A shot with advanced ballistics: how fast the camera is thrown up, and how fast it comes back (shares a second of what is left).
+const KICK_OUT: f32 = 26.0;
+const KICK_HOME: f32 = 5.0;
 // The mouse tilts the boom: the camera's angle above the pivot's height (0 = level with it, up positive) is the default one (the
 // atan of BOOM_UP over BOOM_BACK, 0.1853) plus `tilt`, kept between these limits so that the camera neither goes below the figure's
 // feet nor over the top. `tilt` is 0 until the mouse moves, and while it is 0 nothing below differs from the keyboard-only camera.
@@ -998,6 +1008,17 @@ pub struct Boom {
     // freelook: the camera's turn and tilt on top of yaw and tilt, 0 but while it is held and on the way back
     pub free_yaw: f32,
     pub free_tilt: f32,
+    // down the sights: `raise` asks for it (Gait::sights), `sights` is how far of the way the camera is, and what is left of the
+    // turn that keeps the cross-hair on its mark is taken on the way
+    pub raise: bool,
+    pub sights: f32,
+    pub owe_yaw: f32,
+    pub owe_tilt: f32,
+    // advanced ballistics (survive_steady.rs): how far the muzzle has wandered off, yaw and pitch, seen down the sights only; and what a shot
+    // still has to throw the camera up and aside, and what of it is still to come back
+    pub sway: (f32, f32),
+    pub kick: [f32; 2],
+    pub back: [f32; 2],
 }
 
 // Is (x, y, z) in a parked car, or too near one for the camera?
@@ -1054,13 +1075,85 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0 }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2] }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
     pub fn look(&mut self, dyaw: f32, dtilt: f32) {
         self.yaw = wrap_angle(self.yaw + dyaw);
-        self.tilt = clampf(self.tilt + dtilt, TILT_MIN, TILT_MAX);
+        let (low, high) = if self.sights > 0.0 || self.raise { (-SIGHT_UP - TILT_DEFAULT_ANGLE, SIGHT_DOWN - TILT_DEFAULT_ANGLE) } else { (TILT_MIN, TILT_MAX) };
+        self.tilt = clampf(self.tilt + dtilt, low, high);
+    }
+
+    // Where the eye of somebody who looks down sights is, kept off walls as the boom's pivot is.
+    pub fn eye(world: &World, ch: &Character) -> [f64; 3] {
+        let p = [ch.x, ch.y, ch.z + EYE_UP - EYE_LOW * (ch.crouch as f64)];
+        if world.houses { world.stand_off(p, WALL_GAP + 0.1) } else { p }
+    }
+
+    // The view goes up: the camera is to look along `yaw` and `pitch` when it is at the eye.
+    pub fn turn_for_sights(&mut self, yaw: f32, pitch: f32) {
+        self.owe_yaw = wrap_angle(yaw - self.yaw);
+        self.owe_tilt = -clampf(pitch, -SIGHT_DOWN, SIGHT_UP) - TILT_DEFAULT_ANGLE - self.tilt;
+    }
+
+    // Nothing is left of the view at once: the camera is somebody else's.
+    pub fn drop_sights(&mut self) {
+        if self.sights > 0.0 {
+            self.tilt = clampf(self.tilt, TILT_MIN, TILT_MAX);
+        }
+        self.raise = false;
+        self.sights = 0.0;
+        self.owe_yaw = 0.0;
+        self.owe_tilt = 0.0;
+    }
+
+    // A shot: the camera is thrown `up` and `aside` (left positive), radians, and `share` of that comes back.
+    pub fn kicked(&mut self, up: f32, aside: f32, share: f32) {
+        self.kick[0] += up;
+        self.kick[1] += aside;
+        self.back[0] += up * share;
+        self.back[1] += aside * share;
+    }
+
+    fn kick_way(&mut self, dt: f32) {
+        let (out, home) = ((KICK_OUT * dt).min(1.0), (KICK_HOME * dt).min(1.0));
+        let up = self.kick[0] * out - self.back[0] * home;
+        let aside = self.kick[1] * out - self.back[1] * home;
+        for k in 0..2 {
+            self.kick[k] -= self.kick[k] * out;
+            self.back[k] -= self.back[k] * home;
+            if self.kick[k].abs() < 1.0e-6 {
+                self.kick[k] = 0.0;
+            }
+            if self.back[k].abs() < 1.0e-6 {
+                self.back[k] = 0.0;
+            }
+        }
+        self.look(aside, -up);
+    }
+
+    // On the way to the eye or back.
+    fn sights_way(&mut self, dt: f32) {
+        let before = self.sights;
+        if !self.raise {
+            self.owe_yaw = 0.0;
+            self.owe_tilt = 0.0;
+            self.sights = (before - dt / SIGHTS_EASE).max(0.0);
+            if self.sights <= 0.0 {
+                // back within what the boom can do (it has been drawn so all along: the direction does not jump)
+                self.tilt = clampf(self.tilt, TILT_MIN, TILT_MAX);
+            }
+            return;
+        }
+        self.sights = (before + dt / SIGHTS_EASE).min(1.0);
+        if self.owe_yaw != 0.0 || self.owe_tilt != 0.0 {
+            let share = if before < 1.0 { (self.sights - before) / (1.0 - before) } else { 1.0 };
+            self.yaw = wrap_angle(self.yaw + self.owe_yaw * share);
+            self.tilt += self.owe_tilt * share;
+            self.owe_yaw -= self.owe_yaw * share;
+            self.owe_tilt -= self.owe_tilt * share;
+        }
     }
 
     // The mouse while freelook is held: moves the camera as `look` does, but `yaw` (where the figure runs, aims and strikes) stays.
@@ -1079,6 +1172,12 @@ impl Boom {
     // camera is and which way it looks. `snap` puts the boom at full length at once.
     pub fn update(&mut self, world: &World, ch: &Character, turn: f32, inspect: bool, dt: f32, snap: bool, scratch: &mut Vec<Obstacle>) -> View {
         self.yaw = wrap_angle(self.yaw + turn * CAM_TURN * dt);
+        if self.raise || self.sights > 0.0 {
+            self.sights_way(dt);
+        }
+        if self.kick != [0.0; 2] || self.back != [0.0; 2] {
+            self.kick_way(dt);
+        }
         let goal = if inspect { 1.0 } else { 0.0 };
         self.zoom += (goal - self.zoom) * (7.0 * dt).min(1.0);
         let z = self.zoom;
@@ -1240,6 +1339,25 @@ impl Boom {
                 let dx = px - cx;
                 let dy = py - cy;
                 pitch = atan2((pa - ca) as f32, ((dx * dx + dy * dy) as f32).sqrt().max(1.0));
+            }
+        }
+        let (mut x, mut y, mut yaw) = (x, y, yaw);
+        if !world.houses {
+            self.close = false; // (nothing else sets it there)
+        }
+        if self.sights > 0.0 {
+            let e = (self.sights * self.sights * (3.0 - 2.0 * self.sights)) as f64;
+            let eye = Boom::eye(world, ch);
+            x += (eye[0] - x) * e;
+            y += (eye[1] - y) * e;
+            alt += (eye[2] - alt) * e;
+            let sighted = clampf(-(TILT_DEFAULT_ANGLE + self.tilt), -SIGHT_DOWN, SIGHT_UP);
+            pitch += (sighted - pitch) * (e as f32) + self.sway.1 * (e as f32);
+            if self.sway.0 != 0.0 {
+                yaw = wrap_angle(yaw + self.sway.0 * (e as f32));
+            }
+            if self.sights >= survive_sights::SWAP {
+                self.close = true; // the camera is in the figure
             }
         }
         View { x: x, y: y, alt: alt, yaw: yaw, pitch: pitch }
