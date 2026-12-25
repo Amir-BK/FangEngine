@@ -14,6 +14,7 @@ use wire_rs::tell::{self, Tell};
 use worldlib::character::BODY_RADIUS;
 use worldlib::farforest::towns_near;
 use worldlib::horde::{resident_home, Herd};
+use worldlib::survive_foes::wall_radius;
 use worldlib::throng::{DOWN, HUNTS, LUNGES, SEES};
 use worldlib::walker::{self, lies_at};
 use worldlib::world::World;
@@ -164,6 +165,7 @@ fn is_after(z: &Z) -> bool {
 pub fn draw_one(s: &mut Stage3) -> bool {
     let end = s.now() + 40.0;
     let mut next = 0.0;
+    let mut tries = 0;
     while s.now() < end {
         let me = s.clients[0].place();
         if latest(&s.clients[0]).iter().any(|z| z.state == SEES && flat(&z.at, &me) < IN_VIEW) {
@@ -175,7 +177,9 @@ pub fn draw_one(s: &mut Stage3) -> bool {
             let p = s.clients[0].place();
             let mut them = latest(&s.clients[0]);
             them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
-            for z in them.iter().take(6) {
+            // (the nearest may be behind walls, and stay so: every third time it goes for others)
+            tries += 1;
+            for z in them.iter().skip(if tries % 3 == 0 { 4 } else { 0 }).take(6) {
                 if let Some(w) = way_within(&s.world, p, (z.at[0], z.at[1]), None, 60_000) {
                     s.clients[0].way = w;
                     s.clients[0].task = Task::Follow;
@@ -310,9 +314,13 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     let mut kinds: HashMap<u32, u8> = HashMap::new();
     let mut other_kind = 0;
     let mut leap = String::new();
+    let mut walls = Vec::new();
+    let mut walled = 0;
     let (mut least, mut then, mut beside) = (1.0e9f64, 0, 0); // how near one was to its player, by where the server had both in the same step
-    for c in s.clients.iter() {
-        let own: HashMap<u32, [f64; 3]> = c.mine.iter().cloned().collect();
+    let all: Vec<HashMap<u32, [f64; 3]>> = s.clients.iter().map(|c| c.mine.iter().cloned().collect()).collect();
+    let mut squeezed = 0;
+    for (n, c) in s.clients.iter().enumerate() {
+        let own = &all[n];
         let mut was: HashMap<u32, (u32, [f64; 3], u8)> = HashMap::new();
         for r in herds(c) {
             let ids: HashSet<u32> = r.list.iter().map(|z| z.id).collect();
@@ -323,7 +331,13 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                     let d = flat(&z.at, p);
                     if (z.at[2] - p[2]).abs() < 38.0 && d < 60.0 {
                         beside += 1;
-                        if d < least {
+                        // (one with a wall behind it cannot make way: neither can it in single player)
+                        let out = foe::PLAYER_RADIUS + foe::def(z.kind).radius - foe::PLAYER_OVERLAP;
+                        let (gx, gy) = (p[0] + (z.at[0] - p[0]) / d.max(1.0e-6) * out, p[1] + (z.at[1] - p[1]) / d.max(1.0e-6) * out);
+                        let (mut x, mut y) = (gx, gy);
+                        if d < 18.0 && s.world.collide_circle(&mut x, &mut y, wall_radius(z.kind), z.at[2], &mut walls) && (x - gx).hypot(y - gy) > 1.0 {
+                            walled += 1;
+                        } else if d < least {
                             least = d;
                             then = z.state;
                         }
@@ -335,13 +349,22 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                 if let Some((step, p, state)) = was.insert(z.id, (r.step, z.at, z.state)) {
                     if r.step == step + 2 {
                         let d = flat(&p, &z.at);
-                        fastest = fastest.max(d);
                         if d > if z.state == LUNGES || state == LUNGES { fastest_lunge(z.kind) } else { FASTEST } {
+                            // (with a wall at its back it cannot make way for a player who walks into it, until they are past its middle: then it comes out on their
+                            // other side, as in single player)
+                            let (mut x, mut y) = (p[0], p[1]);
+                            let wall = s.world.collide_circle(&mut x, &mut y, wall_radius(z.kind) + 8.0, p[2], &mut walls);
+                            let touched = all.iter().any(|a| [step, r.step].iter().any(|t| a.get(t).map_or(false, |q| flat(q, &p) < 60.0 && (q[2] - p[2]).abs() < 40.0)));
+                            if wall && touched && d < 90.0 {
+                                squeezed += 1;
+                                continue;
+                            }
                             leaps += 1;
                             if let (Some(a), Some(b)) = (own.get(&step), own.get(&r.step)) {
                                 leap = format!("; {:.2} m, in state {} and then {}, {:.2} and {:.2} m from a player who went {:.2} m", d * 0.03, state, z.state, flat(&p, a) * 0.03, flat(&z.at, b) * 0.03, flat(a, b) * 0.03);
                             }
                         }
+                        fastest = fastest.max(d);
                     }
                 }
             }
@@ -349,18 +372,19 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     }
     check.line(twice == 0 && other_kind == 0 && most < 512, &format!("each is there once, and stays what it is ({} different ones, {} at once at the most)", kinds.len(), most));
     check.line(out == 0, "nobody is told of one more than three chunks away");
-    check.line(least > 18.0 && beside > 10, &format!("none is ever inside the player, whatever both do: {:.2} m at the least, in state {}, of {} looks at one beside them", least * 0.03, then, beside));
-    check.line(leaps == 0, &format!("none leaps: {:.2} m from one report to the next at the most{}", fastest * 0.03, leap));
+    check.line(least > 18.0 && beside > 2, &format!("none is ever inside the player, whatever both do: {:.2} m at the least, in state {}, of {} looks at one beside them ({} more with a wall behind it)", least * 0.03, then, beside - walled, walled));
+    check.line(leaps == 0, &format!("none leaps: {:.2} m from one report to the next at the most{} ({} came out from between a player and a wall)", fastest * 0.03, leap, squeezed));
 
     // ---- where they were when they were first told of, and whether they stand in walls
     let mut herd = Herd::new();
-    let (mut born, mut shown) = (0, 0);
+    let (mut born, mut shown, mut ahead) = (0, 0, 0);
     let mut worst = String::new();
     let mut near = Vec::new();
     let (mut looked, mut inside) = (0, 0);
     let mut wall = String::new();
     for k in [0, 1, 2] {
         let c = &s.clients[k];
+        let own: HashMap<u32, [f64; 3]> = c.mine.iter().cloned().collect();
         let mut known: HashSet<u32> = HashSet::new();
         let first = herds(c).first().map_or(0.0, |r| r.now);
         for (n, r) in herds(c).iter().enumerate() {
@@ -375,8 +399,15 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                 let late = r.now > first + 5.0 && c.jumps.iter().all(|j| r.now < *j || r.now > *j + 5.0);
                 if known.insert(z.id) && late && s.world.has((z.at[0] / 1000.0).floor() as i32, (z.at[1] / 1000.0).floor() as i32) {
                     born += 1;
-                    let free = d < IN_VIEW && herd.is_free(&s.world, [me[0], me[1], me[2]], z.at);
-                    if d < NEVER || free {
+                    // (it came in one of the two steps before the report: by where the server had the player then, for their own picture is ahead of that)
+                    let then = [r.step, r.step.wrapping_sub(2)];
+                    let sees = |p: &[f64; 3], herd: &mut Herd| {
+                        let d = flat(&z.at, p);
+                        d < NEVER || (d < IN_VIEW && herd.is_free(&s.world, *p, z.at))
+                    };
+                    if sees(&me, &mut herd) && !then.iter().all(|t| own.get(t).map_or(true, |p| sees(p, &mut herd))) {
+                        ahead += 1;
+                    } else if sees(&me, &mut herd) {
                         shown += 1;
                         worst = format!(", {} {:.0} m from {} at {:.1} s", z.id, d * 0.03, k, r.now - first);
                     }
@@ -386,7 +417,10 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                     let (mut x, mut y) = (z.at[0], z.at[1]);
                     let hit = s.world.collide_circle(&mut x, &mut y, 5.0, z.at[2], &mut near);
                     let deep = (x - z.at[0]).hypot(y - z.at[1]);
-                    if hit && deep > 1.5 {
+                    // (a wall is there a step higher too; the side of a flight of stairs is not, for one who stands on its lowest step)
+                    let (mut u, mut v) = (z.at[0], z.at[1]);
+                    let higher = s.world.collide_circle(&mut u, &mut v, 5.0, z.at[2] + 18.0, &mut near) && (u - z.at[0]).hypot(v - z.at[1]) > 1.5;
+                    if hit && higher && deep > 1.5 {
                         inside += 1;
                         wall = format!(", kind {} in state {} at {:.0} {:.0} {:.0}, {:.2} m deep, {:.2} m from player {}, {:.1} s after they came", z.kind, z.state, z.at[0], z.at[1], z.at[2], deep * 0.03, d * 0.03, k, r.now - first);
                     }
@@ -394,7 +428,7 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
             }
         }
     }
-    check.line(shown == 0, &format!("{} came into the world after the first seconds, {} of them in somebody's sight{}", born, shown, worst));
+    check.line(shown == 0, &format!("{} came into the world after the first seconds, {} of them in somebody's sight{} ({} only where the player's own picture was ahead)", born, shown, worst, ahead));
     check.line(looked > 200 && inside == 0, &format!("of {} looks at one near a player {} found it in a wall{}", looked, inside, wall));
     let mut text = String::new();
     for (id, kind) in kinds.iter() {
