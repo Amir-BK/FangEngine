@@ -300,7 +300,7 @@ impl Survival {
             return Err("Recipe not known");
         }
         let r = craft::def(recipe_id);
-        let (have, mut at, yaw) = self.craft_spot(world);
+        let (have, mut at, mut yaw) = self.craft_spot(world);
         self.craft.surface = have;
         if !craft::surface_ok(have, r.surface) {
             let msg = if r.surface == SURFACE_BENCH { "Needs a workbench" } else { "Needs a table or bench" };
@@ -316,6 +316,7 @@ impl Survival {
                     return Err(msg);
                 }
             };
+            yaw = self.gaze; // (across the way that is looked, also with a bench near by)
         }
         if self.craft.blueprints.len() >= craft::MAX_BLUEPRINTS {
             self.craft.say("Too many blueprints");

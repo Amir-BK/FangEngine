@@ -214,6 +214,7 @@ fn placing(c: &mut Check) {
     let r = g.survival.as_mut().unwrap().craft_place(&g.world, id);
     let b = survival(&g).craft.blueprints.first().copied();
     c.line(r.is_ok() && b.map_or(false, |b| (b.z - g.world.stand(b.x, b.y, g.ch.z)).abs() < 1.0), "with the bench behind one it goes on the ground");
+    c.line(b.map_or(false, |b| (b.yaw - survival(&g).gaze).abs() < 0.01), "and it is turned as the player looks, not as the bench is");
     // full
     let mut g = start();
     for k in 0..(craft::MAX_PROPS + 5) {
