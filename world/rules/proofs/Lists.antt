@@ -9,7 +9,9 @@ from RattleGenerated.Prelude use
 from native.List use get_elem?, set
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.rules.specs use Every, all_to, count_in, held, moved, others, placed, relabelled, relabelled_to, share, those
+from Rattle.rules.specs use
+    Cell, Every, Misses, Nowhere, all_to, count_in, garment, grid_size, held, moved, others, placed, relabelled, relabelled_to, room_in, share,
+    those
 from Rattle.rules.types use pack-Entry as Entry
 
 pub cond_elim : (so : List Entry → Type 0) (c : Bool) (a b : List Entry) → so a → so b → so (cond c a b)
@@ -244,3 +246,45 @@ pub others_out : (inside : ℕ) (e : Entry) (rest : List Entry) → (e.place ≡
 others_out inside e rest other =
   let differs : e.place ≢ inside = other in
   grind (differs)
+
+-- The garment of a place on the body is the first entry at its first cell.
+
+pub garment_skip : (r : Entry) (rest : List Entry) (p : ℕ) → (Cell r p 0 0 → ⊥) → garment (r ∷ rest) p ≡ garment rest p
+garment_skip r rest p not = elim (ℕ_discrete r.place p) [
+  | yes place ↦ elim (ℕ_discrete r.x 0) [
+      | yes left ↦ elim (ℕ_discrete r.y 0) [
+          | yes top ↦ absurd (not (place, left, top))
+          | no low ↦
+              let differs : r.y ≢ 0 = low in
+              grind (differs)
+        ]
+      | no right ↦
+          let differs : r.x ≢ 0 = right in
+          grind (differs)
+    ]
+  | no elsewhere ↦
+      let differs : r.place ≢ p = elsewhere in
+      grind (differs)
+]
+
+pub garment_found : (list : List Entry) (i p : ℕ) (e : Entry) → get_elem? list i ≡ Some e → Cell e p 0 0 → Nowhere list i p 0 0 →
+  garment list p ≡ grid_size e.item
+garment_found [] i p e found cell before = absurd (grind (found))
+garment_found (r ∷ rest) zero p e found cell before =
+  let same : r ≡ e = grind (found) in
+  let here : Cell r p 0 0 = subst (λ a. Cell a p 0 0) (sym same) cell in
+  grind (here.0, here.1, here.2, ap (λ a. grid_size a.item) same)
+garment_found (r ∷ rest) (suc i) p e found cell before =
+  let skip = garment_skip r rest p (before zero r (omega) refl) in
+  let further : Nowhere rest i p 0 0 = λ j a less there. before (suc j) a (omega (less)) (grind (there)) in
+  skip ∙ garment_found rest i p e (grind (found)) cell further
+
+pub garment_none : (list : List Entry) (p : ℕ) → Nowhere list (length list) p 0 0 → garment list p ≡ (0, 0)
+garment_none [] p none = refl
+garment_none (r ∷ rest) p none =
+  let skip = garment_skip r rest p (none zero r (grind) refl) in
+  let further : Nowhere rest (length rest) p 0 0 = λ j a less there. none (suc j) a (grind (less)) (grind (there)) in
+  skip ∙ garment_none rest p further
+
+pub room_of : (list : List Entry) (place : ℕ) → 16 ≤ place → place < 24 → room_in list place ≡ garment list (place - 16)
+room_of list place low high = grind (low, high)

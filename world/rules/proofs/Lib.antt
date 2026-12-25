@@ -10,20 +10,22 @@ from native.List use elements, get_elem?, lengths, set
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from Rattle.rules.specs use
-    Every, all_to, count_in, held, inside_of, laid, lifted, moved, others, placed, relabelled, relabelled_to, share, taken, those
+    AtCell, Cell, Clear, Every, Misses, Nowhere, all_to, count_in, garment, grid_size, held, high, inside_of, room_in, wide, laid, lifted,
+    moved, others, placed, relabelled, relabelled_to, share, taken, those
 from Rattle.rules.types use pack-Entry as Entry
 from Rattle.rules.crate.proofs.Lists use
     Adding, adding_push, adding_set, but, but_is, count_all_to, count_append, count_but, count_from, count_relabelled, count_set,
     count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
-    set_same, shared, those_in, those_out
-from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, drop_next
+    set_same, shared, those_in, those_out, every_intro, garment_found, garment_none, room_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next
 from Rattle.rules.crate.needs use
     pack-add-free-preserved-goal, pack-add-onto-preserved-goal, pack-count-loop-i-preserved-goal,
     pack-take-returns-clause-counted-goal, pack-take-returns-then-n-count-clause-counted-goal,
     pack-shift-returns-then-count-most-clause-counted-goal, pack-shift-returns-then-n-count-2-clause-counted-goal,
     pack-shift-returns-clause-counted-goal, pack-relabel-loop-i-preserved-goal, pack-relabel-returns-clause-all-goal,
     pack-part-loop-j-preserved-goal, pack-part-returns-clause-counted-goal, pack-join-loop-i-preserved-goal,
-    pack-join-returns-clause-counted-goal
+    pack-join-returns-clause-counted-goal, pack-grid_of-returns-clause-of-goal, pack-filled-returns-clause-empty-goal,
+    pack-room-loop-i-preserved-goal, pack-room-returns-clause-clear-goal
 
 pub mod Lists
 
@@ -440,3 +442,99 @@ pack-join-returns-clause-counted known _ k =
   let first : count_in k parted ≡ held k e + count_in k (drop 1 parted) = ap (count_in k) (head_split parted e known.element-parted.is) in
   let same : held k head ≡ held k e = refl in
   omega (now, sum, apart, all, first, same)
+
+-- The room of a place, and what is in the way of a thing.
+
+pub pack-grid_of-returns-clause-of {𝓁} : pack-grid_of-returns-clause-of-goal {𝓁}
+pack-grid_of-returns-clause-of known =
+  let list = known.args.list.now in
+  let place = known.args.place in
+  let room = room_of list place known.if-place-lt16.is (omega (known.if-place.is)) in
+  elim known.match-at.branch [
+    | inl way ↦
+        let i = way.in-Some.field-0 in
+        let e = way.element-list.value in
+        let first : AtCell list (place - 16) 0 0 (Some i) =
+          subst (λ o. AtCell list (place - 16) 0 0 o) way.in-Some.is known.at.ensures.first in
+        let same : first.0.0 ≡ e = grind (first.0.1, way.element-list.is) in
+        let cell = subst (λ a. Cell a (place - 16) 0 0) same first.0.2 in
+        let garment-is = garment_found list i (place - 16) e way.element-list.is cell first.1 in
+        way.value-is ∙ way.grid.ensures.table ∙ sym garment-is ∙ sym room
+    | inr way ↦
+        let none : AtCell list (place - 16) 0 0 None =
+          subst (λ o. AtCell list (place - 16) 0 0 o) way.in-None.is known.at.ensures.first in
+        way.value-is ∙ sym (garment_none list (place - 16) none) ∙ sym room
+  ]
+
+pub pack-filled-returns-clause-empty {𝓁} : pack-filled-returns-clause-empty-goal {𝓁}
+pack-filled-returns-clause-empty known _ small =
+  let list = known.args.list.now in
+  let place = known.args.place in
+  let i = known.loop-i.i in
+  let past : known.len.result ≤ i = known.loop-i-test.is in
+  let seen : known.len.result ≡ length list = grind (known.len.ensures.value) in
+  every_intro (λ e. e.place ≡ place + 16 → ⊥) list
+    (λ j e found. known.loop-i.invariant j e (omega (past, seen, at_bound list j found)) found)
+
+pub pack-room-loop-i-preserved {𝓁} : pack-room-loop-i-preserved-goal {𝓁}
+pack-room-loop-i-preserved known =
+  let list = known.args.list.now in
+  let item = known.args.item in
+  let place = known.args.place in
+  let x = known.args.x in
+  let y = known.args.y in
+  let turned = known.args.turned in
+  let i = known.loop-i.i in
+  let skip = known.match-but.skip in
+  let next : known.i.result ≡ i + 1 = known.i.is in
+  λ j e less found other.
+    let cases : (j < i) ⊎ (j ≡ i) = omega (less, next) in
+    elim cases [
+      | inl before ↦ known.loop-i.invariant j e before found other
+      | inr here ↦
+          let found-i : get_elem? list i ≡ Some e = subst (λ k. get_elem? list k ≡ Some e) here found in
+          let t = known.element-list.value in
+          let same : e ≡ t = grind (found-i, known.element-list.is) in
+          subst (λ a. Misses item place x y turned a) (sym same) (elim known.after-if-i-skip.branch [
+            | inl way ↦ λ _.
+                let w : known.shape-w.result.0 ≡ wide item turned = ap (λ s. s.0) known.shape-w.ensures.cells in
+                let h : known.shape-w.result.1 ≡ high item turned = ap (λ s. s.1) known.shape-w.ensures.cells in
+                let ew : way.shape-ew.result.0 ≡ wide t.item t.turned = ap (λ s. s.0) way.shape-ew.ensures.cells in
+                let eh : way.shape-ew.result.1 ≡ high t.item t.turned = ap (λ s. s.1) way.shape-ew.ensures.cells in
+                ( way.if-place-lt16-then-place-place.is
+                , elim way.not-then-meet.branch [
+                    | inl m ↦
+                        elim (way.meet.ensures.apart m.if-meet.is) [
+                          | inl a ↦ inl (omega (a, w))
+                          | inr b ↦ inr (inl (omega (b, ew)))
+                        ]
+                    | inr m ↦
+                        elim (m.meet-then-meet.ensures.apart m.if-meet-then-meet.is) [
+                          | inl a ↦ inr (inr (inl (omega (a, h))))
+                          | inr b ↦ inr (inr (inr (omega (b, eh))))
+                        ]
+                  ] )
+            | inr way ↦
+                elim way.not-then-i-skip.branch [
+                  | inl w ↦ absurd (other (here ∙ w.if-i-skip.is))
+                  | inr w ↦ λ there. absurd (w.if-place-place.is there)
+                ]
+          ])
+    ]
+
+pub pack-room-returns-clause-clear {𝓁} : pack-room-returns-clause-clear-goal {𝓁}
+pack-room-returns-clause-clear known _ j e found other =
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let past : known.len.result ≤ i = known.loop-i-test.is in
+  let seen : known.len.result ≡ length list = grind (known.len.ensures.value) in
+  let inside : j < length list = at_bound list j found in
+  let apart : j ≡ known.match-but.skip → ⊥ = λ same. elim known.match-but.branch [
+    | inl way ↦
+        let is : known.args.but ≡ Some j = way.in-Some.is ∙ ap (λ k. Some k) (sym (same ∙ way.skip-is)) in
+        other is
+    | inr way ↦
+        let all : way.len-skip.result ≡ length list = grind (way.len-skip.ensures.value) in
+        absurd (omega (same, way.skip-is, all, inside))
+  ] in
+  known.loop-i.invariant j e (omega (past, seen, inside)) found apart

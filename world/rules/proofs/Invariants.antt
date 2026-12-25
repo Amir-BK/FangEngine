@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
 from native.List use get_elem?
-from Rattle.rules.specs use all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.rules.specs use Misses, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
 from Rattle.rules.types use pack-Entry as Entry
 from Rattle.rules.crate.proofs.Lists use Adding
 from Rattle.rules.crate.given use
@@ -14,19 +14,20 @@ from Rattle.rules.crate.given use
 
 abbrev pub pack-at {𝓁} : pack-at-given {𝓁, _}
 pack-at = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. Nowhere now.list.now now.i now.place now.x now.y;
   loop-i-measure = λ now. length now.list - now.i;
 }
 
 abbrev pub pack-filled {𝓁} : pack-filled-given {𝓁, _}
 pack-filled = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (j : ℕ) (e : Entry) → j < now.i → get_elem? now.list.now j ≡ Some e → e.place ≡ now.place + 16 → ⊥;
   loop-i-measure = λ now. length now.list - now.i;
 }
 
 abbrev pub pack-room {𝓁} : pack-room-given {𝓁, _}
 pack-room = record {
-  loop-i = λ now. ⊤;
+  loop-i = λ now. (j : ℕ) (e : Entry) → j < now.i → get_elem? now.list.now j ≡ Some e → (j ≡ now.skip → ⊥) →
+    Misses now.args.item now.place now.x now.y now.turned e;
   loop-i-measure = λ now. length now.list - now.i;
 }
 

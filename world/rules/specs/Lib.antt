@@ -171,3 +171,31 @@ laid place x y turned e = record { item = e.item; count = e.count; place = place
 -- Where the things inside a garment lie that is laid at `place`.
 abbrev pub inside_of : ℕ → ℕ
 inside_of place = cond (ltb place 8) (place + 16) 16
+
+-- What `at` answers: the first entry whose upper left cell that is, or none.
+abbrev pub Cell : Entry → ℕ → ℕ → ℕ → Type 0
+Cell e place x y = (e.place ≡ place) × (e.x ≡ x) × (e.y ≡ y)
+
+abbrev pub Nowhere : List Entry → ℕ → ℕ → ℕ → ℕ → Type 0
+Nowhere list k place x y = (j : ℕ) (e : Entry) → j < k → get_elem? list j ≡ Some e → Cell e place x y → ⊥
+
+abbrev pub AtCell : List Entry → ℕ → ℕ → ℕ → Option ℕ → Type 0
+AtCell list place x y None = Nowhere list (length list) place x y
+AtCell list place x y (Some i) = ((e : Entry) × (get_elem? list i ≡ Some e) × Cell e place x y) × Nowhere list i place x y
+
+-- No entry but the one at place `but` of the list is in the way of such a thing there.
+abbrev pub Clear : List Entry → ℕ → ℕ → ℕ → ℕ → Bool → Option ℕ → Type 0
+Clear list item place x y turned but =
+  (j : ℕ) (e : Entry) → get_elem? list j ≡ Some e → (but ≡ Some j → ⊥) → Misses item place x y turned e
+
+-- A thing may be laid there as the list is.
+abbrev pub Free : List Entry → ℕ → ℕ → ℕ → ℕ → Bool → Type 0
+Free list item place x y turned = Fits list item place x y turned × Clear list item place x y turned None
+
+abbrev pub SpotIn : List Entry → ℕ → ℕ → Option (ℕ × ℕ × Bool) → Type 0
+SpotIn list item place None = ⊤
+SpotIn list item place (Some s) = Free list item place s.0 s.1 s.2
+
+abbrev pub SpotFound : List Entry → ℕ → Option Entry → Type 0
+SpotFound list item None = ⊤
+SpotFound list item (Some e) = (e.item ≡ item) × Free list e.item e.place e.x e.y e.turned
