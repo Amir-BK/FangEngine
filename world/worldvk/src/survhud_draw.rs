@@ -7,7 +7,6 @@ use fang::math::{cos, sin, tan};
 use fangvk::gpu::Gpu;
 use survival::bag::{self, Bag, BACK, HEAD, VEST};
 use survival::ballistics;
-use survival::breaking;
 use survival::building;
 use survival::item::{self, ItemId, Kind};
 use survival::needs::End;
@@ -295,19 +294,31 @@ impl SurvHud {
             // (its own lines are there)
         } else if s.hide_at.is_some() {
             prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", "hide in it");
-        } else if let Some(w) = s.leap_at {
-            prompt(gpu, base - (30.0 * l.u) as i32, l.u, "B", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
-        } else if s.build_hint() && s.use_prompt().is_none() && s.search_progress().is_none() && !s.beset {
+        } else if s.leap_at.is_some() {
+            // (below)
+        } else if s.build_hint() && s.use_prompt().is_none() && s.bar_progress().is_none() && s.search_progress().is_none() && !s.beset {
             prompt(gpu, base, l.u, "T", "build with your wood");
         }
+        let mut shove = 60.0;
+        if let (Some(w), false) = (s.leap_at, s.building.on) {
+            // over what else E and B do here
+            let up = if s.use_prompt().is_none() && s.hide_at.is_none() { 0.0 } else if s.hide_at.is_none() && !s.bar_prompt() { 30.0 } else { 60.0 };
+            prompt(gpu, base - (up * l.u) as i32, l.u, "Hold E", if w.high() > 70.0 { "jump out of the window" } else { "climb out of the window" });
+            if let Some(done) = s.leap_progress() {
+                strip(gpu, &l, base + (30.0 * l.u) as i32, done, WHITE);
+            }
+            if up > 30.0 {
+                shove = 90.0;
+            }
+        }
         if s.beset && s.needs.stamina >= 22.0 {
-            prompt(gpu, base - (60.0 * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
+            prompt(gpu, base - (shove * l.u) as i32, l.u, "V", if behind(game, s) { "shove them off, behind you" } else { "shove them off" });
         }
         if s.breaking.told > 0.0 && s.door_told <= 0.0 && !s.dead {
             // what the player is breaking
             let y = base - (108.0 * l.u) as i32;
-            let mut told = breaking::name(s.breaking.what).to_string();
-            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
+            let mut told = s.breaking.named.to_string();
+            told.push_str(if s.breaking.hard { ": too hard for this" } else if s.breaking.left <= 0.0 && s.breaking.low { ": broken, but too small to get through" } else if s.breaking.left <= 0.0 { ": broken" } else { "" });
             word(gpu, &l, l.w / 2, y - 10 * l.text, &told, if s.breaking.hard { GREY } else { WHITE }, 1.0);
             if !s.breaking.hard {
                 strip(gpu, &l, y, s.breaking.left, WHITE);
@@ -784,7 +795,6 @@ fn behind(game: &Game, s: &Survival) -> bool {
 const DOOR_NEAR: f64 = 62.0; // game units: at a door one sees it
 const DOOR_FAR: f64 = 620.0;
 
-// The front door nearest to the player that still stands.
 // What is being built with, what is against it, and the keys.
 fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     let d = building::def(s.building.kind);
@@ -820,6 +830,7 @@ fn build_line(gpu: &mut Gpu, s: &Survival, l: &Layout, base: i32) {
     crate::screen::keys_at(gpu, base, l.u, 1.0, &line);
 }
 
+// The front door nearest to the player that still stands.
 fn front_door(game: &Game, s: &Survival) -> Option<(f64, f64)> {
     let mut near = DOOR_FAR;
     let mut best = None;

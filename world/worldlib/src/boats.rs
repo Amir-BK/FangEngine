@@ -1667,13 +1667,7 @@ impl Boats {
         let pz = level_at(world, d.kind, px, py, d.state.angle) + cam_up(d.kind);
         let mut t = 1.0f64;
         if world.collide {
-            for i in 1..13 {
-                let f = (i as f64) / 12.0;
-                if world.inside_building(px + self.off[0] * f, py + self.off[1] * f, pz + self.off[2] * f, &mut self.scratch) {
-                    t = (((i - 1) as f64) / 12.0).max(0.25);
-                    break;
-                }
-            }
+            t = world.clear_way([px, py, pz], self.off, crate::collide::CHASE_ROOM, true, &mut self.scratch).max(crate::collide::CHASE_MIN);
         }
         let x = px + self.off[0] * t;
         let y = py + self.off[1] * t;

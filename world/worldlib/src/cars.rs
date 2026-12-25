@@ -20,6 +20,7 @@ use crate::carbody;
 use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
+use crate::collide::{CHASE_MIN, CHASE_ROOM};
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
@@ -163,6 +164,8 @@ pub struct Cars {
     idle: f32,
     pub cam_yaw: f32,
     pub cam_pitch: f32,
+    unseen: f64, // how far out it may be for signs and awnings,
+    seen: f64,   // and how far it is let: on the way there
     scratch: Vec<Obstacle>,
 }
 
@@ -273,6 +276,8 @@ impl Cars {
             idle: 0.0,
             cam_yaw: 0.0,
             cam_pitch: 0.0,
+            unseen: 1.0,
+            seen: 1.0,
             scratch: Vec::new(),
         }
     }
@@ -638,16 +643,7 @@ impl Cars {
         if self.rich {
             self.ensure(c.look, c.paint);
         }
-        if c.parked >= 0 {
-            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
-        } else {
-            for n in 0..self.left.len() {
-                if self.left[n].id == c.left {
-                    self.left.swap_remove(n);
-                    break;
-                }
-            }
-        }
+        self.leave_place(i, &c);
         self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
@@ -658,6 +654,8 @@ impl Cars {
         self.idle = LOOK_HOLD;
         self.cam_yaw = yaw;
         self.cam_pitch = CAM_PITCH;
+        self.unseen = 1.0;
+        self.seen = 1.0;
     }
 
     // May a walker stand at (x, y) beside the car?
@@ -715,6 +713,39 @@ impl Cars {
             }
         }
         None
+    }
+
+    // The car that stands at (x, y) has been taken apart (survive_break.rs): it is gone from there. False if there is none.
+    pub fn scrap(&mut self, world: &mut World, x: f64, y: f64) -> bool {
+        let i = match self.group_at((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            Some(i) => i,
+            None => return false,
+        };
+        for k in 0..self.groups[i].cars.len() {
+            let c = self.groups[i].cars[k];
+            if (c.state.x - x).abs() > 0.01 || (c.state.y - y).abs() > 0.01 {
+                continue;
+            }
+            self.leave_place(i, &c);
+            self.rebuild(i, world);
+            self.sync(i, world);
+            return true;
+        }
+        false
+    }
+
+    // A standing car of group i stands there no more.
+    fn leave_place(&mut self, i: usize, c: &Car) {
+        if c.parked >= 0 {
+            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
+            return;
+        }
+        for n in 0..self.left.len() {
+            if self.left[n].id == c.left {
+                self.left.swap_remove(n);
+                break;
+            }
+        }
     }
 
     // The car stays where it is from now on.
@@ -944,6 +975,7 @@ impl Cars {
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;
         }
+        self.seen += (self.unseen - self.seen) * if self.unseen < self.seen { k } else { k * 0.4 };
     }
 
     // The camera in game units (x, y, altitude), pulled in where a building is in the way and kept above the ground and water. Call
@@ -958,13 +990,10 @@ impl Cars {
         let pz = d.z + CAM_UP;
         let mut t = 1.0f64;
         if world.collide {
-            for i in 1..13 {
-                let f = (i as f64) / 12.0;
-                if world.inside_building(px + self.off[0] * f, py + self.off[1] * f, pz + self.off[2] * f, &mut self.scratch) {
-                    t = (((i - 1) as f64) / 12.0).max(0.25);
-                    break;
-                }
-            }
+            t = world.clear_way([px, py, pz], self.off, CHASE_ROOM, true, &mut self.scratch).max(CHASE_MIN);
+            // (a sign one drives past does not make the camera leap: it goes there, in `step`)
+            self.unseen = world.screened([px, py, pz], [px + self.off[0], py + self.off[1], pz + self.off[2]]).max(CHASE_MIN);
+            t = t.min(self.seen);
         }
         let x = px + self.off[0] * t;
         let y = py + self.off[1] * t;

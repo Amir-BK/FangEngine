@@ -17,7 +17,7 @@ use survival::item;
 use survival::loot::{self, Rolled};
 use survival::weapon;
 use worldgen::furnish::front_of;
-use worldgen::furnish::{Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
+use worldgen::furnish::{stands_on, Piece, NO_ROOM, PLACED, REMOVED, TABLE_LAMP};
 use worldgen::houseplan::{HousePlan, ROOM_HALL};
 
 use crate::doorways::Seeker;
@@ -35,6 +35,7 @@ use crate::survive_foes::Body;
 use crate::town::HouseSpec;
 use crate::world::World;
 
+const START_ROUND: f64 = 400.0; // of the things that lie about a new life's start
 pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
 pub struct Ground {
@@ -797,6 +798,10 @@ impl Survival {
             let z = world.footing(x, y);
             world.collide_circle(&mut x, &mut y, 8.0, z, &mut self.scratch);
             let z = world.stand(x, y, self.player.z);
+            // (beside a base the last life's may still lie there)
+            if self.loot.ground.iter().any(|g| g.stack.item == what[i] && (g.x - x).abs().max((g.y - y).abs()) < START_ROUND) {
+                continue;
+            }
             let _ = self.loot.lay(x, y, z, Stack { item: what[i], count: item::def(what[i]).pickup }, Vec::new());
         }
     }
@@ -1067,6 +1072,23 @@ impl Survival {
         }
         if self.bag.hand().map(|e| e.item) != before {
             self.hand_from = None;
+        }
+    }
+
+    // What lay on or in piece `n` of the house at `spec`, and on what stands on it, falls to the floor (at height `floor`) where the piece
+    // was: it is broken.
+    pub fn spill(&mut self, spec: &HouseSpec, pieces: &Vec<Piece>, n: usize, floor: f64) {
+        let (hx, hy) = house_key(spec);
+        let mut keys: Vec<u32> = Vec::new();
+        keys.push(piece_key(n, &pieces[n]));
+        for k in 0..pieces.len() {
+            if pieces[k].state != REMOVED && stands_on(&pieces[k], &pieces[n]) {
+                keys.push(piece_key(k, &pieces[k]));
+            }
+        }
+        for t in self.loot.shelves.things_on(hx, hy, &keys) {
+            self.loot.shelves.took(hx, hy, t.id, t.stack.count);
+            let _ = self.loot.lay(t.x, t.y, floor, t.stack, Vec::new());
         }
     }
 

@@ -834,7 +834,9 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     }
     walk.tris = (b.colors.len() - before) as u32;
     if s.civic != 0 {
+        let first = b.colors.len();
         crate::civic::exterior(b, &fr, pal, s, true);
+        crate::breakwall::cut_out(b, first, &fr, &walk.holes);
         crate::ladders::exterior(b, ctx, &fr, pal, s);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
@@ -978,9 +980,20 @@ fn draw_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, spec: &Hous
         }
     }
     let front = Front { working: doors.worked, open: doors.worked && doors.front_open(spec) };
+    let first = b.colors.len();
     add_house(b, ctx, pal, ox, oy, spec, true, detail, front); // doors and windows at any distance: a far chunk's house would grow them on approach
     // what is broken out of its walls is dark from there
     let fr = Frame { x: spec.lcx - ox, y: spec.lcy - oy, fx: spec.fx, fy: spec.fy };
+    if spec.civic != 0 {
+        let mut holes: Vec<housewalk::Cut> = Vec::new();
+        for n in 0..doors.holes.len() {
+            let h = &doors.holes[n];
+            if h.left <= 0.0 && h.lot_x == spec.lcx && h.lot_y == spec.lcy {
+                holes.push(h.cut);
+            }
+        }
+        crate::breakwall::cut_out(b, first, &fr, &holes);
+    }
     for n in 0..doors.holes.len() {
         let h = &doors.holes[n];
         let c = h.cut;
@@ -1114,7 +1127,7 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
 
 // The houses of a chunk: the lots whose centre is in it are drawn (and every house within reach of the chunk becomes an obstacle,
 // so the collision of a chunk knows the houses that overhang it from the next one).
-pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>) {
+pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle>, cx: i32, cy: i32, detail: bool, inner: bool, plans: &Vec<PlanSlot>, doors: &Doors, open: &mut Vec<HouseWalk>, screens: &mut Vec<crate::screens::Screen>) {
     let x_lo = (cx as f64) * 1000.0;
     let y_lo = (cy as f64) * 1000.0;
     let x_hi = x_lo + 1000.0;
@@ -1124,7 +1137,11 @@ pub fn add_buildings(b: &mut Batch, ctx: &Ctx, pal: &Pal, obs: &mut Vec<Obstacle
     for k in 0..list.len() {
         let (spec, px, py) = list[k];
         if px >= x_lo && px < x_hi && py >= y_lo && py < y_hi {
+            let first = b.colors.len();
             draw_house(b, ctx, pal, x_lo, y_lo, &spec, detail, inner, plans, doors, open);
+            if detail {
+                crate::screens::collect(b, first, x_lo, y_lo, Some(&spec), screens);
+            }
         }
         crate::civic::rooftop_collision(&spec, obs);
         crate::premises::forecourt_collision(&spec, obs);

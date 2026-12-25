@@ -444,7 +444,7 @@ impl Game {
 
     // Survival from the beginning, where the figure stands.
     fn new_life(&mut self) {
-        self.world.reset_doors();
+        self.world.renew();
         if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
             self.life += 1;
         }
@@ -457,6 +457,12 @@ impl Game {
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
             s.story = old.story;
+            // what lies about a base stays there (keep.rs)
+            for g in old.loot.ground.iter() {
+                if self.world.is_kept(g.x, g.y) {
+                    let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
+                }
+            }
             if old.dead && self.mode.mercy {
                 // who has died once knows the start: something to fight with, and the dark is close
                 s.bag.add(survival::item::PISTOL, 1);
@@ -539,7 +545,7 @@ impl Game {
                         _ => continue,
                     };
                     for p in self.world.plans[at].pieces.iter() {
-                        if p.kind != worldgen::furnish::WARDROBE || p.floor >= h.storeys {
+                        if p.kind != worldgen::furnish::WARDROBE || p.state == worldgen::furnish::REMOVED || p.floor >= h.storeys {
                             continue;
                         }
                         let f = worldgen::furnish::front_of(p.turn);
@@ -1820,6 +1826,11 @@ impl Game {
                 if let Some(d) = c.driven.as_mut() {
                     d.state.speed *= s.foes.car_drag;
                 }
+                for k in 0..s.breaking.scrapped.len() {
+                    let (x, y) = s.breaking.scrapped[k];
+                    c.scrap(&mut self.world, x, y);
+                }
+                s.breaking.scrapped.clear();
             }
             return;
         }

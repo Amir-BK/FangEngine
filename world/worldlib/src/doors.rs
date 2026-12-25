@@ -17,6 +17,7 @@ use crate::shapes::quad_pts;
 use crate::sites;
 use crate::town::{Frame, HouseSpec};
 use crate::world::World;
+use crate::wreck::Wreck;
 
 pub const FRONT_HALF: f64 = 21.0; // half the width of a front door that works; the planner's double one is wider than any door drawn from afar
 pub const BRASS: u32 = 0xb59a5c; // of the knobs
@@ -43,23 +44,26 @@ pub struct Doors {
     pub worked: bool, // doors are shut at first and can be worked; off: they all stand open for good
     pub full: f64,    // what a door bears
     pub list: Vec<DoorRecord>,
+    pub wrecks: Vec<Wreck>,   // the furniture that was struck or broken (wreck.rs),
     pub holes: Vec<WallHole>, // and the pieces of the houses' walls that were struck or broken (breakwall.rs)
 }
 
 impl Doors {
     pub fn none() -> Doors {
-        Doors { worked: false, full: 1.0, list: Vec::new(), holes: Vec::new() }
+        Doors { worked: false, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new() }
     }
 
     // Every house as it was made.
     pub fn clear(&mut self) {
         self.list.clear();
+        self.wrecks.clear();
         self.holes.clear();
     }
 
     // What is kept of the house of this lot goes.
     pub fn forget(&mut self, lot_x: f64, lot_y: f64) {
         self.list.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
+        self.wrecks.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
         self.holes.retain(|r| r.lot_x != lot_x || r.lot_y != lot_y);
     }
 
@@ -361,9 +365,24 @@ impl World {
         broken
     }
 
+    // The player's blow on a door, shut or open, that takes `part` of the strength of an unbarred one. True if it breaks it down.
+    pub fn hack_door(&mut self, at: DoorAt, part: f64) -> bool {
+        let damage = self.doors.full * part;
+        let d = &mut self.slots[at.slot].open[at.house].doors[at.n];
+        if d.hp <= 0.0 {
+            return false;
+        }
+        d.hp = if d.hp - damage < 1.0e-6 { 0.0 } else { d.hp - damage };
+        d.jolt = JOLT_TIME;
+        let broken = d.hp <= 0.0;
+        self.note_door(at);
+        broken
+    }
+
     // Every door as it was made (a new life). A closed house that shows an open front door is built again.
     pub fn reset_doors(&mut self) {
         self.mend_walls();
+        self.mend_furniture();
         self.blocks.clear();
         self.doors.list.clear();
         for i in 0..self.slots.len() {

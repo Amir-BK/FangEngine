@@ -2342,7 +2342,7 @@ impl Survival {
             z.moved += intended;
             // ---- the bite
             let near = flat(z.x, z.y, prey.x, prey.y);
-            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foes.bite_wait <= 0.0 && self.foes_clear(world, &z, prey) {
+            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foes.bite_wait <= 0.0 && !(self.fight.coming > 0.0 && self.fight.warded == z.id) && self.foes_clear(world, &z, prey) {
                 z.bitten = true;
                 z.act = Move::Recover;
                 z.act_t = 0.0;

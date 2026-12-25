@@ -2243,7 +2243,7 @@ fn open_shed(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
 // away, where a fence is a pixel high): only the sheds, plainly, so that nothing big turns up on the way there.
 pub fn add_props(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, cx: i32, cy: i32, detail: bool) {
     let mut moved = Moved::new();
-    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), &mut moved, cx, cy, detail, &Ask { houses: false, inner: false, plans: &Vec::new(), doors: &Doors::none() }, &mut Vec::new());
+    add_props_lit(b, ctx, pal, hn, obs, keep, &mut Vec::new(), &mut moved, cx, cy, detail, &Ask { houses: false, inner: false, plans: &Vec::new(), doors: &Doors::none() }, &mut Vec::new(), &mut Vec::new());
     for i in 0..moved.placed.len() {
         obs.push(moved.placed[i]);
     }
@@ -2266,7 +2266,7 @@ impl Moved {
 
 // As add_props, and the lamps of the chunk listed: the street lamps and, by the front doors, the porch lamps. The far variant lists them
 // too, so that a town twinkles from the air.
-pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, moved: &mut Moved, cx: i32, cy: i32, detail: bool, ask: &Ask, open: &mut Vec<HouseWalk>) {
+pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &mut Vec<Obstacle>, keep: &mut Vec<[f64; 6]>, lamps: &mut Vec<Lamp>, moved: &mut Moved, cx: i32, cy: i32, detail: bool, ask: &Ask, open: &mut Vec<HouseWalk>, screens: &mut Vec<crate::screens::Screen>) {
     let mut props: Vec<Prop> = Vec::new();
     let mut gone: Vec<Prop> = Vec::new();
     let first_placed = list_edited(ctx, cx, cy, &mut props, &mut gone);
@@ -2312,7 +2312,11 @@ pub fn add_props_lit(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: 
             q.uy = p.uy * way;
             shed = open_shed(b, pal, hn, &Local { x: l.x, y: l.y, ux: q.ux, uy: q.uy }, &q, g, ask, moved, open);
         } else {
+            let first = b.colors.len();
             draw_prop(b, pal, hn, &l, &p, g);
+            if p.kind == PROP_SIGN || p.kind == PROP_WELL || p.kind == PROP_WASHING {
+                crate::screens::collect(b, first, ox, oy, None, screens);
+            }
         }
         let list = if i < first_placed { &mut *obs } else { &mut moved.placed };
         let from = list.len();

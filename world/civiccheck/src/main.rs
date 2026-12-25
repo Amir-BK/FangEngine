@@ -226,7 +226,7 @@ fn layouts(seed: &Seed) -> bool {
                     // the bales and posts, in the plan's places
                     walls.extend(barn::standing(&s).iter().map(|q| rect(q.a0 + w * 0.5, q.f0 + d * 0.5, q.a1 + w * 0.5, q.f1 + d * 0.5)));
                 }
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), holes: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new() });
                 let mut wrong = holes(&walk, &slot.plan);
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
@@ -303,7 +303,7 @@ fn flat_layouts(seed: &Seed) -> bool {
                 lots += 1;
                 fewest = fewest.min(slot.pieces.len());
                 most = most.max(slot.pieces.len());
-                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), holes: Vec::new() });
+                let walk = HouseWalk::new(&ctx, &s, &slot.plan, s.base, true, &Doors { worked: true, full: 1.0, list: Vec::new(), wrecks: Vec::new(), holes: Vec::new() });
                 let mut wrong = holes(&walk, &slot.plan);
                 if !fits(&s, &slot.plan) || walk.stairs.len() != 3 || walk.stairs.iter().filter(|f| f.hung).count() != 2 {
                     wrong = format!("{} flights, or the plan does not fit", walk.stairs.len());

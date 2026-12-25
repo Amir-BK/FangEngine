@@ -9,6 +9,8 @@ mod boats;
 mod breaking;
 mod building;
 mod clothes_report;
+mod keep;
+mod wreck;
 mod doors;
 mod edits;
 mod ferry;
@@ -44,6 +46,7 @@ mod thrill;
 mod sites;
 mod steady;
 mod swim;
+mod view;
 mod wildlife;
 
 // `survivalcheck foes loot`: only those parts (they do not depend on each other).
@@ -65,6 +68,7 @@ fn main() {
     if roads::all_asked(&mut c) {
         std::process::exit(if c.failures == 0 { 0 } else { 1 });
     }
+    if part("view") { view::run(&mut c); }
     if part("sight") { sight::run(&mut c); }
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
@@ -80,6 +84,8 @@ fn main() {
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("building") { building::run(&mut c); }
+    if part("wreck") { wreck::run(&mut c); }
+    if part("keep") { keep::run(&mut c); }
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
