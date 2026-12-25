@@ -68,7 +68,7 @@ What you run depends on the compiler that built it:
   trained fixed-point neural network (`world/worldgen/src/townname.rs`,
   `tools/train-townname-nn.py`). With the richer look, towns get 3D vector-stroke Cyrillic
   entrance/exit signs (`world/worldlib/src/townsign.rs`, red diagonal slash on the back) and an
-  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them. They are kept in `fang-markers.txt`, each for its own world.
+  map with the real roads, houses, lakes and runways on it (`M`, or console `map`; also `towns`, `tp town <name>`). The mouse has a pointer on it: drag with the left button, set a marker with the right one (again on it: gone), click a marker to name it; `tp marker NAME` goes there, `markers` lists them; `tp port`, `tower`, `memorial`, `village`, `ferry` or `lodge` goes to an island's own places. They are kept in `fang-markers.txt`, each for its own world.
 - **A long view:** real geometry to 720 m, then ray-marched terrain to 42 km with stand-in forests to
   24 km, houses to 12 km, roads and runways ([Flying](#flying-an-an-2-airfields-and-a-far-view)).
 - **A look without texture files:** sun shadows, surface patterns computed in shaders, forests of six East European species with real
@@ -599,7 +599,8 @@ stand along the streets of the towns, grid and organic. Walk up to one, press `F
 Where the full game has cars (`FANG_BIKES=0` takes the bicycles away again; `FANG_PLAIN=1 FANG_CARS=1` and the software `world` have none), a bicycle leans here and there against the front of a house: about one house in seven in
 towns and one in four in villages and at farms, and a few at a school, a police station and the ferry's landing. **F** beside one gets on,
 **F** below walking speed gets off and leaves it standing. **W** pedals, **S** brakes and then walks it back, **A**/**D** steer,
-**Shift** pedals hard, the mouse looks round. 6.5 m/s on a road (9.5 hard), slower on grass and sand, and it stops at water. Riding into
+**Shift** pedals hard, the mouse looks round, the **left mouse button** rings the bell (standing too; in survival zombies hear it as far as one
+of their own cries). 6.5 m/s on a road (9.5 hard), slower on grass and sand, and it stops at water. Riding into
 something faster than 5 m/s throws the rider off. Nothing can be shot, struck or used while riding; **E** and the bag work when it stands.
 In survival hard pedalling costs breath, coming off costs health, and a bicycle is heard much less far than steps. The console word `bike`
 puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [docs/design/vehicles.md](docs/design/vehicles.md), V2.
@@ -673,7 +674,7 @@ walking and steering a car are on or off, as with keys.
 | Left stick | walk; press it to run | choose | pedal, brake, steer; press: hard | steer | fly | choose |
 | Right stick | look | | look | look | press: view | |
 | RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | pedal / brake | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / turn |  | | rudder right / left | next page / - |
+| RB / LB | next / previous weapon | drop / turn | RB: bell | | rudder right / left | next page / - |
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |

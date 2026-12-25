@@ -15,30 +15,29 @@ use worldlib::carbody::{BODY_AMBULANCE, BODY_ESTATE, BODY_HATCH, BODY_PICKUP, BO
 use worldlib::carmodel::{AMBULANCE, PAINTS, PICKUP, POLICE, SEDAN, SPORTS, SUV, TRUCK};
 use worldlib::editor;
 use worldlib::game::Game;
+use worldlib::landmarks::named;
 use worldlib::survive_signal;
 use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 14; // of what was said, over the line being typed
+const LINES: usize = 14; // of what was said, over the line being typed: more would cover the middle, which `what` looks at
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
-const HELP: [&str; 15] = [
+const HELP: [&str; 13] = [
     "tp town        the nearest town (tp town 2: the second nearest ...)",
     "tp airfield    nearest field    heli / plane    beside that one there",
-    "tp car         beside the nearest parked car, tp boat: beside the nearest boat at a shore (F gets in)",
+    "tp car         beside the nearest parked car    tp boat: the nearest boat at a shore (F gets in)",
     "car TYPE 3     drive a sedan hatch estate pickup van police sports suv truck ambulance (paint 0-7)",
-    "bike           a bicycle beside you (F gets on and off)",
+    "bike           a bicycle beside you    jump 600: skydiving, from so many metres up (space opens)",
     "tp spawn       where the world starts (tp coast: beach; tp back: last tp)",
     "tp X Y         a place, in the units that where shows    tp marker NAME: a marker of the map",
     "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
-    "map            the map, open or closed (as M does)",
-    "where          where you are",
+    "map            the map, open or closed (as M does)    where: where you are",
     "time 21:30     the time of day (with the richer look)",
     "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
     "onslaught      the zombie horde begins (as O does)",
-    "settings       open the settings menu (or press Esc)",
-    "help edit      changing the world; edit (F2): aim and click",
+    "settings       the settings menu (or Esc)    help edit: changing the world; edit (F2): aim and click",
 ];
 
 const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambulance";
@@ -47,24 +46,39 @@ const CARS: &str = "sedan hatch estate pickup van police sports suv truck ambula
 // survival_run() or the editor goes in here too.
 fn commands(game: &Game, look: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}back or X Y   heli  plane  towns  markers  where  map", if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
-    out.push(format!("DRIVE  car {} (and a paint, 0 to 7){}", CARS, if game.bikes.is_some() { "   bike" } else { "" }));
+    // (an island's own places, which HELP leaves out)
+    let mut own = String::new();
+    if let Some(net) = game.world.cache.laid(&game.world.seed) {
+        for n in named(net) {
+            if !own.contains(n.word) {
+                own.push_str(n.word);
+                own.push_str(", ");
+            }
+        }
+    }
+    out.push(format!("GO     tp town, town 2, airfield, car, spawn, marker NAME, {}{}back or X Y   heli  plane  jump 600  towns  markers  where  map", own, if game.world.island == 0 { "" } else if game.boats.is_some() { "coast, boat, " } else { "coast, " }));
+    out.push(format!("DRIVE  car {} (paint 0 to 7){}", CARS, if game.bikes.is_some() { "   bike" } else { "" }));
     if look {
         out.push(format!("SKY    time 21:30   weather {} auto off", worldgen::weather::WORDS.join(" ")));
     } else if game.survival.is_some() {
         out.push("SKY    time 21:30".to_string());
     }
     if game.survival.is_some() {
-        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5, the items:".to_string());
+        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5:".to_string());
         out.push(item::WORDS.join(" "));
     } else {
         out.push("FIGHT  onslaught".to_string());
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
-    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
-    out.push("AIR    jump 600   (out in the air so many metres up: skydiving; W S A D, space opens)".to_string());
+    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]  pack NAME  hat NAME".to_string());
     out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
     out
+}
+
+// Where one arrives at an island's own place (worldlib's landmarks.rs), if it has it.
+fn landmark(game: &Game, word: &str) -> Option<(f64, f64, f32)> {
+    let net = game.world.cache.laid(&game.world.seed)?;
+    named(net).iter().find(|n| n.word.eq_ignore_ascii_case(word)).map(|n| n.before)
 }
 
 pub struct Console {
@@ -578,12 +592,14 @@ impl Console {
             if let Some(p) = self.back {
                 done = game.teleport(p.0, p.1, p.2);
             }
+        } else if let Some(at) = landmark(game, arg) {
+            done = game.teleport(at.0, at.1, at.2);
         } else if let (Ok(x), Ok(y)) = (arg.parse::<f64>(), arg2.parse::<f64>()) {
             if x.abs() < 1.0e8 && y.abs() < 1.0e8 {
                 done = game.teleport(x, y, 0.0);
             }
         } else {
-            self.say("tp town, airfield, car, boat, spawn, coast, marker NAME, back or X Y");
+            self.say("tp town, airfield, car, boat, spawn, coast, marker NAME, back or X Y; on an island tower, memorial, port, village, ferry, lodge");
             return false;
         }
         if done {

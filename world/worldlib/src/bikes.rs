@@ -72,6 +72,7 @@ const AROUND: f64 = 120.0; // obstacles are looked for this far round
 const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
 const LYING: f64 = 1.42; // radians over, of one that was fallen off
 pub const DOWN: f32 = 0.8; // seconds before the rider who came off is on their feet
+pub const BELL_AGAIN: f32 = 0.4; // seconds: the bell rings no oftener
 pub const HEIGHT: f64 = 1.05 * U; // the obstacle of one that stands,
 const FLAT: f64 = 0.35 * U; // and of one that lies
 
@@ -636,6 +637,14 @@ pub struct Bikes {
     next_left: u32,
     fell: f64,
     pub down: f32, // the rider is getting up, this many seconds more
+    // what is heard once: how often the bell has rung and a rider has come off, and where the last one did
+    pub rings: u32,
+    pub spills: u32,
+    pub spill_at: (f64, f64, f64),
+    bell_held: bool, // its button was down a frame ago
+    bell_wait: f32,
+    bell_now: bool,  // it rang in this frame
+    falls_left: bool, // the rider who is off stands on its right: it falls the other way, not on to him
     // the chase camera
     off: [f64; 3],
     follow_yaw: f32,
@@ -734,7 +743,7 @@ impl Bikes {
         for _i in 0..(RING * RING) {
             groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
         }
-        Bikes { meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, near: Vec::new() }
+        Bikes { meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, near: Vec::new() }
     }
 
     // For Game::fingerprint.
@@ -998,7 +1007,8 @@ impl Bikes {
     pub fn leave_at(&mut self, world: &mut World, x: f64, y: f64, angle: f64, lies: bool, kind: u8, paint: u8) {
         self.retag(world);
         self.next_left = self.next_left.wrapping_add(1);
-        let lean = if lies { LYING as f32 } else { -0.14 };
+        let lean = if !lies { -0.14 } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
+        self.falls_left = false;
         self.left.push(LeftBike { tag: self.tag, id: self.next_left, x: x, y: y, angle: angle, lean: lean, kind: kind, paint: paint });
         if let Some(i) = self.group_at(chunk_of(x), chunk_of(y)) {
             self.rebuild(i, world);
@@ -1043,6 +1053,7 @@ impl Bikes {
         for p in [(0.0, -out), (0.0, out), (20.0, -out), (-20.0, -out), (20.0, out), (-20.0, out), (-end, 0.0), (end, 0.0)] {
             let q = cardrive::world_point(&car, p.0, p.1);
             if self.free_spot(world, plane, q.0, q.1) {
+                self.falls_left = p.1 > 0.0;
                 return q;
             }
         }
@@ -1074,6 +1085,31 @@ impl Bikes {
             }
         }
         self.ridden = Some(r);
+    }
+
+    // Once a frame, dt seconds after the last: the bell rings on a press of its button, from the saddle, when nothing else has the
+    // buttons (`free`). Not part of the step: nothing of the ride goes by it.
+    pub fn bell(&mut self, held: bool, free: bool, dt: f32) {
+        self.bell_wait = (self.bell_wait - dt).max(0.0);
+        self.bell_now = held && !self.bell_held && free && self.ridden.is_some() && self.bell_wait <= 0.0;
+        if self.bell_now {
+            self.rings = self.rings.wrapping_add(1);
+            self.bell_wait = BELL_AGAIN - 0.001; // (a hair under, as the steps)
+        }
+        self.bell_held = held;
+    }
+
+    pub fn bell_now(&self) -> bool {
+        self.bell_now
+    }
+
+    // The rider comes off: down for a moment, and it is heard. Call it while still on.
+    pub fn spill(&mut self) {
+        self.down = DOWN;
+        self.spills = self.spills.wrapping_add(1);
+        if let Some(r) = &self.ridden {
+            self.spill_at = (r.state.x, r.state.y, r.state.z);
+        }
     }
 
     // The speed at which the rider came off in this frame's steps, else 0.

@@ -1732,11 +1732,14 @@ impl Game {
                 // off it, on one's feet a moment later
                 self.thrown = fell;
                 if let Some(b) = self.bikes.as_mut() {
-                    b.down = bikes::DOWN;
+                    b.spill();
                 }
             }
             if fell > 0.0 || dead {
                 self.abandon_bike(true);
+                if fell > 0.0 && !dead {
+                    self.ch.rising = Some(0.0); // seen going down (bikepose.rs); placing the figure cleared it
+                }
             }
         } else if self.dive.is_some() {
             speed_now = self.dive_frame(&hands);
@@ -1756,7 +1759,10 @@ impl Game {
                     b.down -= dt;
                     gait.halt = true;
                     gait.sneak = true;
+                    gait.face_camera = false;
                 }
+                // how far the getting up has come, for the picture alone
+                self.ch.rising = if b.down > 0.0 && !dead { Some(1.0 - b.down / bikes::DOWN) } else { None };
             }
             // Freelook: not while survival aims or strikes. Its shots follow the camera (survive.rs, `aim`), so the camera is
             // back behind the figure at once then.
@@ -1810,6 +1816,9 @@ impl Game {
             let mut dx = fx * fwd + rx * strafe;
             let mut dy = fy * fwd + ry * strafe;
             let len = (dx * dx + dy * dy).sqrt();
+            if self.ch.rising.is_some() {
+                fwd = 0.0; // (nor up a ladder)
+            }
             let mut dir = None;
             if len > 0.001 {
                 dx /= len;
@@ -2074,9 +2083,11 @@ impl Game {
         if let Some(c) = self.cars.as_mut() {
             c.stream(&mut self.world, ccx, ccy);
         }
-        // and the bicycles
+        // and the bicycles, and the bell of the one ridden
+        let free = !self.pointer.console && !self.survival.as_ref().map_or(false, |s| s.ui_open() || s.dead);
         if let Some(b) = self.bikes.as_mut() {
             b.stream(&mut self.world, ccx, ccy);
+            b.bell(input.buttons & BUTTON_LEFT != 0, free, input.dt);
         }
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water
@@ -2171,6 +2182,7 @@ impl Game {
             s.sights.allowed = self.sights_on;
             s.sights.blocked = self.pointer.console || self.bikes.as_ref().map_or(false, |b| b.riding()); // the console or the map is open, or one rides
             s.ride = self.bikes.as_ref().and_then(|b| b.riding_now());
+            s.bell = self.bikes.as_ref().map_or(false, |b| b.bell_now());
             s.thrown = self.thrown;
             self.thrown = 0.0;
             s.step(input, &mut self.world, self.cars.as_ref(), self.boats.as_ref(), self.flight.as_ref(), &self.onslaught, &mut self.ch, &mut self.boom, &self.cam);
@@ -2305,7 +2317,7 @@ impl Game {
         } else if boating {
             push_label(out, 8 * s, height - 12 * s, s, "W/S AHEAD AND ASTERN  A/D STEER  MOUSE LOOK  F GET OUT");
         } else if riding {
-            push_label(out, 8 * s, height - 12 * s, s, "W PEDAL  S BRAKE AND WALK BACK  A/D STEER  SHIFT PEDAL HARD  MOUSE LOOK  F GET OFF");
+            push_label(out, 8 * s, height - 12 * s, s, "W PEDAL  S BRAKE AND WALK BACK  A/D STEER  SHIFT PEDAL HARD  CLICK BELL  MOUSE LOOK  F GET OFF");
         } else if driving {
             push_label(out, 8 * s, height - 12 * s, s, "W/S DRIVE AND BRAKE  A/D STEER  SPACE HANDBRAKE  MOUSE LOOK  F GET OUT");
         } else if diving {

@@ -78,7 +78,7 @@ fn car() -> [Bind; 12] {
     ]
 }
 // On a bicycle: the stick or the right trigger pedals, its press pedals hard.
-fn bike() -> [Bind; 15] {
+fn bike() -> [Bind; 16] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
@@ -90,6 +90,7 @@ fn bike() -> [Bind; 15] {
         latch(PAD_L3, KEY_THRUST),
         key(PAD_NORTH, KEY_F),
         key(PAD_SOUTH, KEY_E), // standing: use
+        mouse(PAD_RB, BUTTON_LEFT), // the bell
         key(PAD_BACK, KEY_I),
         key(PAD_UP, KEY_1), // in survival: eat and drink
         key(PAD_RIGHT, KEY_2),

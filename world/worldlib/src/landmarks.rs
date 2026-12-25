@@ -3,8 +3,11 @@
 // Each place has a file of its own; this one hands a chunk to those that are near it, and makes the same geometry for the view from afar.
 
 use fang::batch::Batch;
+use fang::math::atan2;
+use worldgen::civic::LODGE;
+use worldgen::isleroads::IsleRoads;
 use worldgen::outposts::Site;
-use worldgen::places::{Places, FERRY, FERRY_ISLE, FISHERS, PARK, PORT, TOWER, TOWER_FOOT};
+use worldgen::places::{Places, FERRY, FERRY_ISLE, FISHERS, PARK, PORT, TOWER, TOWER_FOOT, TOWER_YARD};
 
 use crate::chunk::{surf, LIFT_N};
 use crate::gfx::Pal;
@@ -14,6 +17,47 @@ use crate::outposts::Piece;
 // Where the walls and piles of a far piece end: just under the still water. The far sea (far.frag) is drawn behind everything and has no bed, so
 // what went deeper would show on top of the water, and on the beach.
 pub const FAR_FOOT: f64 = -4.0;
+
+// One of them, and the ski lodge (worldgen::skilift), as the map names it and the console's `tp` finds it.
+pub struct Named {
+    pub name: &'static str,
+    pub word: &'static str, // tp's
+    pub x: f64,
+    pub y: f64,
+    pub before: (f64, f64, f32), // where one arrives, and the way one looks: at it
+}
+
+// All that this island has.
+pub fn named(net: &IsleRoads) -> Vec<Named> {
+    let mut out: Vec<Named> = Vec::new();
+    if !net.civic {
+        return out; // nothing stands on them
+    }
+    let mut add = |name: &'static str, word: &'static str, x: f64, y: f64, at: (f64, f64), lx: f64, ly: f64| {
+        out.push(Named { name: name, word: word, x: x, y: y, before: (at.0, at.1, atan2(-lx as f32, -ly as f32)) });
+    };
+    if let Some(t) = &net.places.tower {
+        let s = &t.at;
+        add("Radio tower", "tower", s.x, s.y, s.at(TOWER_YARD[1] + 150.0, 0.0), -s.ux, -s.uy);
+    }
+    if let Some(p) = &net.places.park {
+        let s = &p.at;
+        add("Memorial", "memorial", s.x, s.y, s.at(p.terraces[4].a1 + 100.0, 0.0), -s.ux, -s.uy);
+    }
+    for q in net.places.quays.iter() {
+        let (name, word) = match q.kind {
+            PORT => ("Port", "port"),
+            FISHERS => ("Fishing village", "village"),
+            _ => ("Ferry", "ferry"),
+        };
+        let s = &q.at;
+        add(name, word, s.x, s.y, s.at(150.0 - q.back, 0.0), s.ux, s.uy);
+    }
+    if let Some(l) = net.lots.iter().find(|l| l.civic == LODGE) {
+        add("Ski lodge", "lodge", l.px, l.py, (l.px + l.fx * 700.0, l.py + l.fy * 700.0), -l.fx, -l.fy);
+    }
+    out
+}
 
 // One chunk's share of a place: where its geometry goes, and what stops and carries there. A maker adds only what belongs to this chunk: a thing to the
 // chunk its middle is in (`holds`), a surface cut to the chunk (town::clip_chunk).
