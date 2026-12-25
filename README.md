@@ -603,6 +603,10 @@ container or garment, **I** closes. With a gamepad: the table under [Gamepad](#g
 
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
+In the full game there are nine more weapons with rounds of their own: an AK-47 and a service rifle that fire while the button is held (army
+bases), a revolver, a sawn-off shotgun and a crossbow that nobody hears, whose bolts mostly lie there again, and a machete, a fire axe, a crowbar
+and a sledgehammer. Police stations, barns, sheds, the fire station, watch posts and other places have them now and then
+([docs/design/arms.md](docs/design/arms.md)); `FANG_ARMS=0` takes them away. In the console: `give ak`, `give ammo762 90`, `give crossbow`, `give bolts 12`.
 With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks
 down the gun's sights, and stays there without a button until the next press; running, another weapon, a window, water, a vehicle, a
 wardrobe and death lower the sights too, and a reload lowers them while it lasts. In them one walks, and **C** still crouches. The hunting

@@ -139,3 +139,21 @@ Items 60 to 79 and weapons 13 to 21 have their ids, sizes, stacks and places on 
 ## Not there
 
 Lying down and fitted parts in a shared world; parts that wear out; a gun found with parts on it; a bow; a sights' distance on the pad.
+
+## As built: the weapons
+
+What differs from the plan above, and what was settled on the way.
+
+- **Found:** one draw for a room (`mix(seed, 1200)`, the piece `mix(seed, 1201)`) over the room's whole list, not one for each thing: the only way both "never more than one in a room" and every
+  share of 1000 hold. A room without a piece that holds things has it on the floor. The ski lodge's are in its hall (not on the landing or among the skis), the police's in a station's rooms. A piece
+  that an edit file placed gets none.
+- **Bodies:** the rounds of the two rifles do not count against the pocket (`loot::in_pocket`), so that a body carries all it did before.
+- **Sawn-off:** its load is the table's (380 m/s, 0.009, pattern 0.10) with a shell's 9 pellets as in the shotgun, whose own speed is 400. `weapon.rs` gives it 7 pellets and a fan of 0.42 without Advanced Ballistics.
+- **Blows:** the heavy ones are the bat's swing, the fire axe's 1.3 times and the sledgehammer's 1.6 times as long (`strikes::pace`); the crowbar chops with the hatchet's, the machete only cuts. Wind-up: crowbar 0.1,
+  fire axe 0.18, sledgehammer 0.25 s. Against things the fire axe needs about a third fewer blows than the hatchet, rounded up where the sledgehammer would else be no better on a wall
+  (`breaking.rs`).
+- **Held:** the revolver as the pistol is; it and the sawn-off sway as short guns do. The carbine has a carrying handle, the AK and the carbine change magazines, the revolver swings its cylinder out, the
+  sawn-off breaks open, the crossbow is drawn and a bolt laid in (a sound of its own, `cock`).
+- **A shared world** has them in its houses, on the server and the clients alike (`rules()` rolls them).
+- **For the fitted parts:** where each gun's parts sit is its `muzzle`, its sights' line (`survive_sights::gun`) and its well (`survive_held::magazine_of`); the carbine's sight has to go over or in place of the handle.
+  The parts have only their shapes on the ground and in the bag, and their places in the table.
