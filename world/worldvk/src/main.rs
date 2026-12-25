@@ -1001,6 +1001,7 @@ impl Scene {
             fail("cannot make the light of the hour", e);
         }
         gpu.look_rest(self.range > 0); // distances are read from the plain picture
+        gpu.skip_sky(self.far_on && self.far.is_some());
         let t = Instant::now();
         if let Err(e) = gpu.begin_frame(&self.camera, &env) {
             fail("begin_frame", e);
@@ -2165,6 +2166,7 @@ fn open_launcher_screen(window: &mut Window, settings: &settings::Settings, head
         };
         let leaving = act == menu::MenuAction::Launch || act == menu::MenuAction::Quit || limit_hit;
         let capturing = leaving && capture_path.is_some();
+        gpu.skip_sky(false);
         if let Err(e) = gpu.begin_frame(&cam, &env) {
             fail("begin_frame", e);
         }
