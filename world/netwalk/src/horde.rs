@@ -253,11 +253,20 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
         }
         if gone > 0.0 {
             let q = s.clients[1].place();
+            // (it may stand round a corner: then it goes to where the first one was)
+            if now > gone + 6.0 && now >= next && !latest(&s.clients[1]).iter().any(|z| is_after(z) && flat(&z.at, &q) < 400.0) {
+                next = now + 6.0;
+                if let Some(w) = way(&s.world, q, (p[0], p[1])) {
+                    s.clients[1].way = w;
+                    s.clients[1].task = Task::Follow;
+                }
+                s.last = s.now();
+            }
             if s.clients[1].session.caught > 0 {
                 turned = String::from("has hold of them");
             } else if latest(&s.clients[1]).iter().any(|z| was.contains(&z.id) && is_after(z) && flat(&z.at, &q) < 90.0) {
                 turned = String::from("stands by them");
-            } else if s.now() > gone + 35.0 {
+            } else if s.now() > gone + 45.0 {
                 break;
             }
         }

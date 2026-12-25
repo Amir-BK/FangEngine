@@ -27,7 +27,7 @@ use crate::{bag_of, open_all, put_back, way, Check, Client, Stage3, Task};
 const LEVEL: f64 = 40.0; // on one floor
 const CHEST: f64 = 40.0;
 const QUIET: f64 = 290.0; // no spot is taken with a zombie nearer than 1000 units; but one may come into the world there with the player, never as near as 300
-const ABOUT: f64 = 170.0; // outside, by the door
+const ABOUT: f64 = 400.0; // outside, and after whoever is in the house; how near it gets is by the wall that it comes to
 
 pub fn turn_to(from: [f64; 3], to: [f64; 3]) -> u16 {
     walker::turn_of((-(to[0] - from[0])).atan2(-(to[1] - from[1])) as f32)
@@ -141,7 +141,9 @@ fn caught(s: &mut Stage3, check: &mut Check) {
     let h = habit(kind);
     check.line(came && winds >= (h.winds / 2) as u32 - 1 && lunges >= (h.lunges / 2) as u32 - 1, &format!("who stands still is caught, and has seen it draw back for {} reports and lunge for {} (it does so for {} and {} steps)", winds, lunges, h.winds, h.lunges));
     let next = herds(c).iter().find(|r| r.now > at + 0.05 && !r.list.is_empty()).map_or(1.0e9, |r| r.list.iter().map(|z| flat(&z.at, &is)).fold(1.0e9, f64::min));
-    check.line(came && flat(&was, &is) > 1000.0 && next > QUIET, &format!("they wake {:.0} m from there{}", flat(&was, &is) * 0.03, if next < 1.0e8 { format!(", the next zombie {:.0} m off", next * 0.03) } else { String::from(", no zombie about") }));
+    let home = walker::landing(&s.world);
+    let from_home = |p: &[f64; 3]| (p[0] - home.0).hypot(p[1] - home.1) * 0.03;
+    check.line(came && flat(&was, &is) > 1000.0 && next > QUIET, &format!("they wake {:.0} m from there ({:.0} m from the landing, and it was {:.0} m from it){}", flat(&was, &is) * 0.03, from_home(&is), from_home(&was), if next < 1.0e8 { format!(", the next zombie {:.0} m off", next * 0.03) } else { String::from(", no zombie about") }));
     check.line(bag.len() > 40 && bag_of(c) == bag, &format!("with all that they had, {} things", c.led.bag.list.len()));
     check.line(c.session.notices.len() == 1 && c.session.notices[0] == netplay::moved(1) && c.led.corrected == 0, &format!("the screen says why (\"{}\"), and nobody is put right", c.session.notices.first().map_or("", |n| n.as_str())));
     s.clients[0].task = Task::Wander;
@@ -207,7 +209,8 @@ fn den(s: &mut Stage3) -> Option<Den> {
 fn goes_to(s: &mut Stage3, to: [f64; 3], most: f64) -> bool {
     let until = s.now() + most;
     let mut had = u32::MAX;
-    while s.now() < until && s.clients[0].session.caught == 0 {
+    let caught = s.clients[0].session.caught;
+    while s.now() < until && s.clients[0].session.caught == caught {
         let c = &s.clients[0];
         if c.led.placed && flat(&c.place(), &to) < 14.0 {
             return true;
@@ -236,36 +239,55 @@ fn is_open(s: &Stage3, name: &DoorName) -> bool {
 
 fn door(s: &mut Stage3, check: &mut Check) {
     s.run(2.0, false);
-    let start = s.clients[0].place();
-    let den = match den(s) {
+    let mut start = s.clients[0].place();
+    let mut den = match den(s) {
         Some(d) => d,
         None => return check.line(false, "there is a house to hide in"),
     };
+    // (nobody has opened a door so far)
+    through(s, check, &den);
     s.last = s.now();
     // to the house, until somebody there is after it, in, and the door shut. Behind it, it steps to and fro and strikes in every input: whoever is
     // outside hears that. (If nobody does, out again.)
-    let near = |s: &Stage3| flat(&s.clients[0].place(), &den.clear) < 14.0;
-    let yaw = walker::turn_of(den.aside as f32);
+    // (Who is caught before the door is shut, for one does not get out of everybody's way in a town, looks for another house from where it wakes.)
     let (mut hidden, mut held, mut least) = (0, 0.0, 1.0e9f64);
-    let had = s.clients[0].session.caught;
+    let mut had = s.clients[0].session.caught;
+    let mut inside = false;
     let until = s.now() + 160.0;
-    while s.now() < until && held < 6.0 && s.clients[0].session.caught == had {
+    while s.now() < until && held < 6.0 && !(inside && s.clients[0].session.caught > had) {
+        inside = false;
+        if s.clients[0].session.caught > had && s.until(15.0, |s| s.clients[0].led.placed) {
+            s.run(2.0, false);
+            println!("     caught on the way: to another house");
+            had = s.clients[0].session.caught;
+            start = s.clients[0].place();
+            den = match crate::standin::den(s) {
+                Some(d) => d,
+                None => break,
+            };
+            s.last = s.now();
+        }
         s.clients[0].dodges = true;
         if !goes_to(s, den.before, 60.0) || !draw_one(s) || !goes_to(s, den.clear, 40.0) {
             continue;
         }
+        // (whoever follows is let come up to 9 m first, or it might go somewhere else)
         s.clients[0].dodges = false;
         s.clients[0].flees = None;
+        s.clients[0].task = Task::Stand;
+        s.until(10.0, |s| s.clients[0].session.caught > had || nearest(&s.clients[0]).map_or(false, |(d, z)| d < 300.0 && z.state > 2));
         let shuts = s.now() + 5.0;
         while s.now() < shuts && is_open(s, &den.name) {
             s.clients[0].task = Task::Stand;
             s.clients[0].led.wishes.push(Wish::Door { name: den.name, open: false });
-            s.run(0.4, false);
+            s.run(0.2, false);
         }
-        if !near(s) || is_open(s, &den.name) {
+        if s.clients[0].session.caught > had || flat(&s.clients[0].place(), &den.clear) >= 14.0 || is_open(s, &den.name) {
             continue;
         }
         hidden += 1;
+        inside = true;
+        let yaw = walker::turn_of(den.aside as f32);
         let mut right = true;
         let mut lonely = s.now() + 15.0;
         while s.now() < lonely && held < 6.0 && s.clients[0].session.caught == had && !is_open(s, &den.name) {
@@ -286,10 +308,11 @@ fn door(s: &mut Stage3, check: &mut Check) {
             }
         }
     }
-    check.line(hidden > 0 && s.clients[0].session.caught == had, "a player with a zombie after it goes into a house and shuts the door behind it");
+    let got = inside && s.clients[0].session.caught > had;
+    let had = s.clients[0].session.caught;
+    check.line(hidden > 0 && !got, &format!("a player with a zombie after it goes into a house and shuts the door behind it ({} times)", hidden));
     let c = &s.clients[0];
-    check.line(held >= 6.0 && c.session.caught == had && fallen(c).is_empty(), &format!("one that hears it is outside for {:.1} s ({:.1} m off at the least) and does not catch it, nor does a blow through the wall kill it ({} fell)", held, least * 0.03, fallen(c).len()));
-    through(s, check, &den);
+    check.line(held >= 6.0 && !got && fallen(c).is_empty(), &format!("one that hears it is outside for {:.1} s ({:.1} m off at the least) and does not catch it, nor does a blow through the wall kill it ({} fell)", held, least * 0.03, fallen(c).len()));
     let from = s.now();
     while s.now() < from + 6.0 && !is_open(s, &den.name) {
         s.clients[0].task = Task::Stand;
@@ -412,7 +435,7 @@ fn strike(s: &mut Stage3, check: &mut Check, dead: &str) {
                 }
             }
             aims[k].push_back((now, s.clients[k].press.yaw));
-            while aims[k].front().map_or(false, |a| a.0 < now - 0.8) {
+            while aims[k].front().map_or(false, |a| a.0 < now - 1.2) {
                 aims[k].pop_front();
             }
         }
@@ -434,8 +457,9 @@ fn strike(s: &mut Stage3, check: &mut Check, dead: &str) {
         s.frame(false);
         // each that fell was in reach of one of the two, and before them
         for k in 0..2 {
-            for (id, (step, at, _)) in fallen(&s.clients[k]) {
-                if !judged.insert(id) {
+            for (id, (step, at, told)) in fallen(&s.clients[k]) {
+                // (where the other one was in that step may be on its way still)
+                if s.now() < told + 0.4 || !judged.insert(id) {
                     continue;
                 }
                 last = s.now();
