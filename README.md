@@ -593,6 +593,14 @@ Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you b
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
 
+**The inventory** (**I**; a searched container opens it too): left what lies near (the open container or a garment opened where it lies, and the
+things on the ground within reach), in the middle your figure with the places on the body and the hands, right the grids of all you wear.
+**Mouse:** a click takes what lies near (on a garment with room inside it opens it); a double click uses, wears or takes in hand; a drag moves a
+thing to a cell, a place, a key of the hotbar or, outside the window or onto the vicinity, to the ground; green, yellow and red say whether it
+fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** takes half a stack; the wheel scrolls a long column. **Keys:**
+the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
+container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
+
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
 With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks
@@ -646,8 +654,8 @@ walking and steering a car are on or off, as with keys.
 |---|---|---|---|---|---|
 | Left stick | walk; press it to run | choose | steer | fly | choose |
 | Right stick | look | | look | press: view | |
-| RT / LT | attack / LT held: aim, tapped: down the sights | | drive / brake, reverse | power up / down | |
-| RB / LB | next / previous weapon | drop / - | | rudder right / left | next page / - |
+| RT / LT | attack / LT held: aim, tapped: down the sights | - / LT held: half a stack | drive / brake, reverse | power up / down | |
+| RB / LB | next / previous weapon | drop / turn | | rudder right / left | next page / - |
 | A | use | take or use | handbrake | wheel brakes | select |
 | X | reload | take all | radio | flaps | |
 | Y | get in | pick up, put down | get out | get out | |

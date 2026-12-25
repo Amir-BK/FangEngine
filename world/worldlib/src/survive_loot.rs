@@ -946,7 +946,7 @@ impl Survival {
 
     // Thing `i` of the ground into one's things: a garment with all that is in it (onto the body where its place is free), anything else as
     // much as goes.
-    fn take_ground(&mut self, i: usize) {
+    pub(crate) fn take_ground(&mut self, i: usize) {
         let g = &self.loot.ground[i];
         let (x, y, z) = (g.x, g.y, g.z);
         let (what, count) = (g.stack.item, g.stack.count);
@@ -972,7 +972,10 @@ impl Survival {
         }
         self.event(EventKind::PickedUp, x, y, z, what as f64);
         if gone {
-            self.loot.ground.remove(i);
+            let taken = self.loot.ground.remove(i);
+            if self.loot.opened == Some(taken.id) {
+                self.loot.opened = None;
+            }
         } else {
             self.loot.ground[i].stack.count -= got;
         }
@@ -1028,7 +1031,7 @@ impl Survival {
             let (far, empty) = match at {
                 Some(i) => {
                     let g = &self.loot.ground[i];
-                    (distance_to(g.x, g.y, self.player.x, self.player.y) > loot::GROUND_REACH, g.cargo.len() == 0)
+                    (!self.reaches(g), g.cargo.len() == 0)
                 }
                 None => (true, true),
             };
@@ -1145,6 +1148,20 @@ impl Survival {
         }
     }
 
+    // Thing `i` of the open container is down to `rest` (0: gone).
+    pub(crate) fn container_keeps(&mut self, i: usize, rest: u16) {
+        if let Some(c) = self.loot.container.as_mut() {
+            if i < c.items.len() {
+                if rest == 0 {
+                    c.items.remove(i);
+                } else {
+                    c.items[i].count = rest;
+                }
+            }
+        }
+        self.keep_window();
+    }
+
     // Thing `i` of the open container into the bag (as much as goes).
     pub fn take_from_container(&mut self, i: usize) {
         let s = match &self.loot.container {
@@ -1162,14 +1179,7 @@ impl Survival {
             self.event(EventKind::NoRoom, x, y, z, s.item as f64);
             return;
         }
-        if let Some(c) = self.loot.container.as_mut() {
-            if got == s.count {
-                c.items.remove(i);
-            } else {
-                c.items[i] = Stack { item: s.item, count: s.count - got };
-            }
-        }
-        self.keep_window();
+        self.container_keeps(i, s.count - got);
         let (x, y, z) = match &self.loot.source {
             Some(t) => (t.x, t.y, t.z),
             None => (self.player.x, self.player.y, self.player.z),

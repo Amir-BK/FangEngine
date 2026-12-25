@@ -40,7 +40,7 @@ fn dead() -> [Bind; 2] {
     [key(PAD_SOUTH, KEY_RESTART), key(PAD_START, KEY_ESCAPE)]
 }
 // In survival (and in a shared world) with the bag or a container open.
-fn bag() -> [Bind; 16] {
+fn bag() -> [Bind; 17] {
     [
         key(PAD_START, KEY_ESCAPE),
         key(PAD_STICK_UP, KEY_UP),
@@ -56,6 +56,7 @@ fn bag() -> [Bind; 16] {
         key(PAD_NORTH, KEY_M),       // pick up, put down
         key(PAD_RB, KEY_BRAKE),      // drop
         key(PAD_LB, KEY_R),          // turn what is on its way
+        key(PAD_LT, KEY_CTRL),       // (held) half a stack of it
         key(PAD_EAST, KEY_I),        // close
         key(PAD_BACK, KEY_I),
     ]

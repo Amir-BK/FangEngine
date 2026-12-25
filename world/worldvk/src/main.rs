@@ -83,6 +83,8 @@ mod perf; // what the frames of a session cost, second by second (FANG_REPORT, F
 mod report; // F8: what is wrong, said from inside the session (FANG_REPORT)
 mod tape; // a session written down and played again (FANG_TAPE, FANG_TAPE_PLAY)
 mod held; // survival: what is drawn in the hand and on the ground
+mod invdraw; // survival: the inventory window on the screen (worldlib's invwin),
+mod invpics; // and the pictures of things and figure in it
 mod survhud; // survival: its words on the screen
 mod survhud_draw;
 mod survhud_icons;

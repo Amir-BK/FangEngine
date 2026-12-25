@@ -1,0 +1,533 @@
+// invpics - pictures of the things themselves, for the inventory window and the hotbar: each item's mesh (survive_loot::item_meshes,
+// what lies on the ground) seen from a side that shows what it is, and the player's figure as he is dressed. A picture is worked
+// out once, on the CPU: projected, the faces turned away left out, shaded, sorted back to front. A frame only places it: the
+// triangles go to the overlay (Gpu::hud_triangle), with a rim one pixel wide round the outline that fades out. No image, texture
+// or shader of its own, so it is the same on every backend. Without the richer look the overlay takes no triangles.
+// Clothes are drawn here as flat shapes in the colours their bundles on the ground have: two folded slabs say nothing.
+
+use fang::batch::Batch;
+use fang::math::{cos, sin, Mat4, Vec3};
+use fangvk::gpu::Gpu;
+use fangvk::mesh::{push_soft, Vertex};
+use survival::bag;
+use survival::item::{self, ItemId, Kind};
+use survival::weapon;
+use worldlib::character::Character;
+use worldlib::invwin::Rect;
+use worldlib::people::Outfit;
+use worldlib::survive_held::build_weapon;
+use worldlib::survive_loot::item_meshes;
+
+const DEG: f32 = 0.017453292;
+// (the light of the pictures: from the upper left, in front)
+const LIGHT: (f32, f32, f32) = (-0.42, 0.70, 0.58);
+
+#[derive(Clone, Copy)]
+struct Tri {
+    p: [[f32; 2]; 3], // in the picture's own box: 0 to its wide and high
+    c: [[u8; 3]; 3],
+    rim: u8, // bit k: the edge from corner k to the next is on the outline
+}
+
+pub struct Picture {
+    tris: Vec<Tri>,
+    wide: f32,
+    high: f32,
+    upright: bool, // (clothes) not laid along the box, only when the thing is turned
+}
+
+// A triangle before it is ordered: screen places (y down), how near, colours, and the corners in space (for the outline).
+struct Face {
+    p: [[f32; 2]; 3],
+    near: f32,
+    c: [[u8; 3]; 3],
+    at: [[f32; 3]; 3],
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    cy: f32, // the turn about the upright
+    sy: f32,
+    ce: f32, // and how far above one looks from
+    se: f32,
+}
+
+impl View {
+    fn new(turn: f32, above: f32) -> View {
+        let (a, e) = (turn * DEG, above * DEG);
+        View { cy: cos(a), sy: sin(a), ce: cos(e), se: sin(e) }
+    }
+
+    fn turned(&self, p: [f32; 3]) -> [f32; 3] {
+        [p[0] * self.cy - p[2] * self.sy, p[1], p[0] * self.sy + p[2] * self.cy]
+    }
+
+    // Where a point lands (x right, y down), and how near it is.
+    fn project(&self, p: [f32; 3]) -> ([f32; 2], f32) {
+        let q = self.turned(p);
+        ([q[0], q[2] * self.se - q[1] * self.ce], q[1] * self.se + q[2] * self.ce)
+    }
+
+    // How much a face with this normal looks at the eye (0 or less: not at all), and how bright it is.
+    fn lit(&self, n: [f32; 3]) -> (f32, f32) {
+        let q = self.turned(n);
+        let (right, up, out) = (q[0], q[1] * self.ce - q[2] * self.se, q[1] * self.se + q[2] * self.ce);
+        let l = (right * LIGHT.0 + up * LIGHT.1 + out * LIGHT.2).max(0.0);
+        (out, 0.58 + 0.56 * l)
+    }
+}
+
+// A colour in the light, lifted a little so that dark things stand off the dark window.
+fn shade(c: [u8; 3], light: f32) -> [u8; 3] {
+    let one = |v: u8| (42.0 + (v as f32) * light * 0.93).min(255.0).max(0.0) as u8;
+    [one(c[0]), one(c[1]), one(c[2])]
+}
+
+// A corner as a number: two corners at one place give the same one.
+fn corner_key(p: [f32; 3]) -> u64 {
+    let mut n = 0u64;
+    for k in 0..3 {
+        let q = (p[k] * 20000.0).round() as i64;
+        n = n.wrapping_mul(1000003).wrapping_add(q as u64);
+    }
+    n
+}
+
+// Faces become a picture: ordered back to front, the outline marked, moved into a box from (0, 0).
+fn finish(faces: Vec<Face>) -> Picture {
+    let mut faces = faces;
+    faces.sort_by(|a, b| a.near.total_cmp(&b.near));
+    // an edge that only one face has is on the outline
+    let mut edges: Vec<(u64, usize)> = Vec::new();
+    for i in 0..faces.len() {
+        for k in 0..3 {
+            let (a, b) = (corner_key(faces[i].at[k]), corner_key(faces[i].at[(k + 1) % 3]));
+            let key = a.min(b).wrapping_mul(0x9E3779B97F4A7C15) ^ a.max(b);
+            edges.push((key, i * 3 + k));
+        }
+    }
+    edges.sort_by_key(|e| e.0);
+    let mut rims: Vec<u8> = vec![0; faces.len()];
+    for i in 0..edges.len() {
+        let alone = (i == 0 || edges[i - 1].0 != edges[i].0) && (i + 1 == edges.len() || edges[i + 1].0 != edges[i].0);
+        if alone {
+            rims[edges[i].1 / 3] |= 1u8 << (edges[i].1 % 3);
+        }
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32);
+    for f in faces.iter() {
+        for k in 0..3 {
+            x0 = x0.min(f.p[k][0]);
+            x1 = x1.max(f.p[k][0]);
+            y0 = y0.min(f.p[k][1]);
+            y1 = y1.max(f.p[k][1]);
+        }
+    }
+    let mut tris: Vec<Tri> = Vec::new();
+    for i in 0..faces.len() {
+        let mut p = faces[i].p;
+        for k in 0..3 {
+            p[k] = [p[k][0] - x0, p[k][1] - y0];
+        }
+        tris.push(Tri { p: p, c: faces[i].c, rim: rims[i] });
+    }
+    Picture { tris: tris, wide: (x1 - x0).max(1.0e-6), high: (y1 - y0).max(1.0e-6), upright: false }
+}
+
+// From how a thing is turned and how far above it is seen.
+fn view_of(id: ItemId) -> (f32, f32) {
+    if id == item::BEANS || id == item::SOUP || id == item::SODA || id == item::PEANUT_BUTTER || id == item::APPLE {
+        (0.0, 26.0)
+    } else if id == item::WATER || id == item::FIRE_BOTTLE {
+        (0.0, 12.0)
+    } else if id == item::BANDAGE {
+        (0.0, 40.0)
+    } else if id == item::MEDKIT {
+        (0.0, 68.0)
+    } else if id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308 {
+        (25.0, 48.0)
+    } else if id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK {
+        (68.0, 16.0)
+    } else if id == item::CAP || id == item::BEANIE || id == item::BOONIE {
+        (55.0, 30.0)
+    } else if id >= item::BREAD && id <= item::SOAP {
+        (20.0, 38.0)
+    } else {
+        (0.0, 72.0)
+    }
+}
+
+// A weapon as one holds it (the model in the hands tells more than the one on the ground), for a look from the side.
+fn weapon_mesh(id: ItemId) -> Option<Batch> {
+    let d = item::def(id);
+    if d.kind != Kind::Weapon || d.weapon == weapon::FISTS {
+        return None;
+    }
+    let mut b = Batch::new();
+    build_weapon(&mut b, d.weapon, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    if b.indices.len() == 0 {
+        None
+    } else {
+        Some(b)
+    }
+}
+
+// ---- clothes: flat shapes -------------------------------------------------------------------------------------------
+
+// A quad of a shape on a board of 100 x 100, y down.
+#[derive(Clone, Copy)]
+struct Patch {
+    p: [[f32; 2]; 4],
+    tone: f32, // of the garment's colour
+}
+
+fn patch(p: [[f32; 2]; 4], tone: f32) -> Patch {
+    Patch { p: p, tone: tone }
+}
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32, tone: f32) -> Patch {
+    patch([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], tone)
+}
+
+// The same on the other side of the middle.
+fn mirrored(p: Patch) -> Patch {
+    let m = |q: [f32; 2]| [100.0 - q[0], q[1]];
+    patch([m(p.p[1]), m(p.p[0]), m(p.p[3]), m(p.p[2])], p.tone)
+}
+
+fn garment_shape(id: ItemId) -> Option<(Vec<Patch>, [u8; 3])> {
+    let mut s: Vec<Patch> = Vec::new();
+    let colour: [u8; 3];
+    if id == item::TEE || id == item::HOODIE || id == item::JACKET {
+        colour = if id == item::JACKET { [38, 128, 112] } else if id == item::HOODIE { [156, 72, 48] } else { [198, 194, 182] };
+        // the trunk, then a sleeve each side: short on a T-shirt
+        s.push(patch([[28.0, 16.0], [72.0, 16.0], [70.0, 92.0], [30.0, 92.0]], 1.0));
+        let sleeve = if id == item::TEE { patch([[8.0, 36.0], [29.0, 16.0], [31.0, 40.0], [19.0, 50.0]], 0.92) } else { patch([[5.0, 80.0], [28.0, 16.0], [32.0, 42.0], [18.0, 84.0]], 0.9) };
+        s.push(sleeve);
+        s.push(mirrored(sleeve));
+        if id == item::TEE {
+            s.push(patch([[40.0, 16.0], [60.0, 16.0], [55.0, 23.0], [45.0, 23.0]], 0.62));
+        } else if id == item::HOODIE {
+            s.push(patch([[34.0, 18.0], [42.0, 3.0], [58.0, 3.0], [66.0, 18.0]], 0.82));
+            s.push(patch([[40.0, 16.0], [60.0, 16.0], [52.0, 28.0], [48.0, 28.0]], 0.45));
+            s.push(patch([[38.0, 58.0], [62.0, 58.0], [68.0, 80.0], [32.0, 80.0]], 0.76));
+            s.push(rect(30.0, 86.0, 70.0, 92.0, 0.68));
+        } else {
+            let lapel = patch([[38.0, 12.0], [50.0, 30.0], [44.0, 34.0], [34.0, 18.0]], 1.25);
+            s.push(patch([[38.0, 14.0], [62.0, 14.0], [52.0, 30.0], [48.0, 30.0]], 0.4));
+            s.push(lapel);
+            s.push(mirrored(lapel));
+            s.push(rect(48.6, 30.0, 51.4, 90.0, 0.35));
+            let pocket = rect(34.0, 62.0, 45.0, 66.0, 0.55);
+            s.push(pocket);
+            s.push(mirrored(pocket));
+        }
+    } else if id == item::VEST {
+        colour = [82, 98, 62];
+        let side = patch([[22.0, 10.0], [40.0, 10.0], [47.0, 88.0], [20.0, 88.0]], 1.0);
+        let neck = patch([[40.0, 10.0], [42.0, 26.0], [50.0, 42.0], [47.0, 88.0]], 1.0);
+        let pocket = rect(25.0, 56.0, 43.0, 74.0, 0.68);
+        let top = rect(27.0, 36.0, 41.0, 48.0, 0.74);
+        for p in [side, neck, pocket, top] {
+            s.push(p);
+            s.push(mirrored(p));
+        }
+        s.push(rect(47.0, 56.0, 53.0, 88.0, 0.8));
+    } else if id == item::JEANS || id == item::CARGO_PANTS {
+        colour = if id == item::JEANS { [62, 86, 122] } else { [96, 106, 68] };
+        s.push(rect(27.0, 6.0, 73.0, 16.0, 0.7));
+        s.push(patch([[27.0, 16.0], [73.0, 16.0], [72.0, 36.0], [28.0, 36.0]], 1.0));
+        let leg = patch([[28.0, 36.0], [50.0, 34.0], [44.0, 96.0], [26.0, 96.0]], 0.94);
+        s.push(leg);
+        s.push(mirrored(leg));
+        s.push(rect(49.2, 16.0, 50.8, 36.0, 0.6));
+        if id == item::CARGO_PANTS {
+            let pocket = rect(25.0, 50.0, 39.0, 68.0, 0.72);
+            s.push(pocket);
+            s.push(mirrored(pocket));
+            let flap = rect(24.0, 48.0, 40.0, 53.0, 1.2);
+            s.push(flap);
+            s.push(mirrored(flap));
+        }
+    } else {
+        return None;
+    }
+    if id == item::JEANS || id == item::CARGO_PANTS {
+        // (their cells are wider than high: drawn broad, as folded once)
+        for i in 0..s.len() {
+            for k in 0..4 {
+                s[i].p[k][0] = 50.0 + (s[i].p[k][0] - 50.0) * 1.7;
+            }
+        }
+    }
+    Some((s, colour))
+}
+
+fn garment_picture(shape: &Vec<Patch>, colour: [u8; 3]) -> Picture {
+    let mut faces: Vec<Face> = Vec::new();
+    for i in 0..shape.len() {
+        let q = shape[i];
+        let c = shade(colour, 1.02 * q.tone);
+        for half in [[0usize, 1, 2], [0, 2, 3]] {
+            let mut p = [[0.0f32; 2]; 3];
+            let mut at = [[0.0f32; 3]; 3];
+            for k in 0..3 {
+                p[k] = q.p[half[k]];
+                // (only the trunk and the sleeves make the outline: what is sewn on lies inside it, on another level)
+                at[k] = [q.p[half[k]][0] / 100.0, q.p[half[k]][1] / 100.0, 0.0];
+            }
+            faces.push(Face { p: p, near: i as f32, c: [c, c, c], at: at });
+        }
+    }
+    let mut picture = finish(faces);
+    picture.upright = true;
+    picture
+}
+
+fn item_picture(id: ItemId, mesh: &Batch) -> Picture {
+    if let Some((shape, colour)) = garment_shape(id) {
+        return garment_picture(&shape, colour);
+    }
+    let held = weapon_mesh(id);
+    let (mesh, (turn, above)) = match &held {
+        Some(b) => (b, (0.0, 0.0)),
+        None => (mesh, view_of(id)),
+    };
+    let view = View::new(turn, above);
+    let mut faces: Vec<Face> = Vec::new();
+    for t in 0..mesh.indices.len() / 3 {
+        let n = mesh.normals[t];
+        let (out, light) = view.lit([n.x, n.y, n.z]);
+        if out <= 0.01 {
+            continue;
+        }
+        let col = mesh.colors[t];
+        let c = shade([col.r, col.g, col.b], light);
+        let mut p = [[0.0f32; 2]; 3];
+        let mut at = [[0.0f32; 3]; 3];
+        let mut near = 0.0;
+        for k in 0..3 {
+            let v = mesh.positions[mesh.indices[t * 3 + k] as usize];
+            at[k] = [v.x, v.y, v.z];
+            let (s, d) = view.project(at[k]);
+            p[k] = s;
+            near += d / 3.0;
+        }
+        faces.push(Face { p: p, near: near, c: [c, c, c], at: at });
+    }
+    finish(faces)
+}
+
+// The figure as it stands, dressed in `outfit`, seen from in front and a little to the side.
+fn figure_picture(outfit: Outfit) -> Picture {
+    let mut who = Character::new();
+    who.set_rich(true);
+    who.wear(outfit);
+    who.animate(0.1); // (into its standing clip: before that it has its arms out)
+    let _ = who.pose(0.0, 0.0);
+    let mut verts: Vec<Vertex> = Vec::new();
+    if let Some(mesh) = who.dressed() {
+        let mut mats: Vec<Mat4> = Vec::new();
+        let mut posed: Vec<Vertex> = Vec::new();
+        push_soft(mesh, who.bones(), &Mat4::IDENTITY, &mut mats, &mut posed, &mut verts);
+    }
+    let view = View::new(-22.0, 6.0);
+    let mut faces: Vec<Face> = Vec::new();
+    for t in 0..verts.len() / 3 {
+        let mut p = [[0.0f32; 2]; 3];
+        let mut at = [[0.0f32; 3]; 3];
+        let mut c = [[0u8; 3]; 3];
+        let mut near = 0.0;
+        let mut out = 0.0;
+        for k in 0..3 {
+            let v = verts[t * 3 + k];
+            let n = Vec3::new(v.normal[0] as f32, v.normal[1] as f32, v.normal[2] as f32).normalized();
+            let (o, light) = view.lit([n.x, n.y, n.z]);
+            out += o / 3.0;
+            c[k] = shade([v.color[0], v.color[1], v.color[2]], light);
+            at[k] = v.pos;
+            let (s, d) = view.project(v.pos);
+            p[k] = s;
+            near += d / 3.0;
+        }
+        if out <= -0.05 {
+            continue;
+        }
+        faces.push(Face { p: p, near: near, c: c, at: at });
+    }
+    finish(faces)
+}
+
+// A corner of a triangle on its way to the frame.
+#[derive(Clone, Copy)]
+struct Spot {
+    at: [f32; 2],
+    c: [u8; 4],
+}
+
+fn between(a: Spot, b: Spot, y: f32) -> Spot {
+    let d = b.at[1] - a.at[1];
+    let t = if d.abs() < 1.0e-6 { 0.0 } else { (y - a.at[1]) / d };
+    let mix = |p: u8, q: u8| ((p as f32) + ((q as f32) - (p as f32)) * t).max(0.0).min(255.0) as u8;
+    Spot { at: [a.at[0] + (b.at[0] - a.at[0]) * t, y], c: [mix(a.c[0], b.c[0]), mix(a.c[1], b.c[1]), mix(a.c[2], b.c[2]), mix(a.c[3], b.c[3])] }
+}
+
+// Keeps what of a polygon lies on one side of the line y: below it (`below`) or above it. Answers how many corners are left.
+fn cut(from: &[Spot; 6], n: usize, y: f32, below: bool, to: &mut [Spot; 6]) -> usize {
+    let inside = |s: Spot| if below { s.at[1] >= y } else { s.at[1] <= y };
+    let mut m = 0;
+    for i in 0..n {
+        let (a, b) = (from[i], from[(i + 1) % n]);
+        if inside(a) && m < 6 {
+            to[m] = a;
+            m += 1;
+        }
+        if inside(a) != inside(b) && m < 6 {
+            to[m] = between(a, b, y);
+            m += 1;
+        }
+    }
+    m
+}
+
+// A polygon into the overlay, only its part between two lines of the frame.
+fn put(gpu: &mut Gpu, corners: &[Spot], clip: (i32, i32)) {
+    let mut a = [Spot { at: [0.0; 2], c: [0; 4] }; 6];
+    let mut b = a;
+    let mut n = corners.len().min(4);
+    let (mut lo, mut hi) = (1.0e9f32, -1.0e9f32);
+    for i in 0..n {
+        a[i] = corners[i];
+        lo = lo.min(corners[i].at[1]);
+        hi = hi.max(corners[i].at[1]);
+    }
+    if hi <= clip.0 as f32 || lo >= clip.1 as f32 {
+        return;
+    }
+    if lo < clip.0 as f32 || hi > clip.1 as f32 {
+        n = cut(&a, n, clip.0 as f32, true, &mut b);
+        n = cut(&b, n, clip.1 as f32, false, &mut a);
+    }
+    if n < 3 {
+        return;
+    }
+    for i in 1..n - 1 {
+        gpu.hud_triangle([a[0].at, a[i].at, a[i + 1].at], [a[0].c, a[i].c, a[i + 1].c]);
+    }
+}
+
+impl Picture {
+    // Into the box `r`, as large as it goes without being drawn out of shape by more than `give` (1: not at all). `quarters`: turned
+    // that many quarter turns, clockwise on the screen.
+    fn draw(&self, gpu: &mut Gpu, r: Rect, quarters: u8, give: f32, alpha: f32, clip: (i32, i32)) {
+        if r.w < 2 || r.h < 2 || self.tris.is_empty() || gpu.hud_room() < self.tris.len() * 3 * 7 {
+            return;
+        }
+        let odd = quarters % 2 == 1;
+        let (wide, high) = if odd { (self.high, self.wide) } else { (self.wide, self.high) };
+        let fit = ((r.w as f32) / wide).min((r.h as f32) / high);
+        let sx = ((r.w as f32) / wide).min(fit * give);
+        let sy = ((r.h as f32) / high).min(fit * give);
+        let x0 = (r.x as f32) + 0.5 * ((r.w as f32) - wide * sx);
+        let y0 = (r.y as f32) + 0.5 * ((r.h as f32) - high * sy);
+        let a = (alpha.max(0.0).min(1.0) * 255.0) as u8;
+        let place = |p: [f32; 2]| -> [f32; 2] {
+            let q = match quarters % 4 {
+                1 => [self.high - p[1], p[0]],
+                2 => [self.wide - p[0], self.high - p[1]],
+                3 => [p[1], self.wide - p[0]],
+                _ => p,
+            };
+            [x0 + q[0] * sx, y0 + q[1] * sy]
+        };
+        for t in self.tris.iter() {
+            let mut s = [Spot { at: [0.0; 2], c: [0; 4] }; 3];
+            for k in 0..3 {
+                s[k] = Spot { at: place(t.p[k]), c: [t.c[k][0], t.c[k][1], t.c[k][2], a] };
+            }
+            put(gpu, &s, clip);
+            for k in 0..3 {
+                if t.rim & (1u8 << k) == 0 {
+                    continue;
+                }
+                let (p, q, other) = (s[k], s[(k + 1) % 3], s[(k + 2) % 3]);
+                let (ex, ey) = (q.at[0] - p.at[0], q.at[1] - p.at[1]);
+                let long = (ex * ex + ey * ey).sqrt();
+                if long < 0.5 {
+                    continue;
+                }
+                let (mut nx, mut ny) = (-ey / long, ex / long);
+                if nx * (other.at[0] - p.at[0]) + ny * (other.at[1] - p.at[1]) > 0.0 {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                let out = |v: Spot| Spot { at: [v.at[0] + nx, v.at[1] + ny], c: [v.c[0], v.c[1], v.c[2], 0] };
+                put(gpu, &[p, q, out(q), out(p)], clip);
+            }
+        }
+    }
+}
+
+pub struct Pictures {
+    items: Vec<Picture>,
+    figure: Picture,
+    dressed: Option<Outfit>,
+}
+
+impl Pictures {
+    // All items' pictures, once.
+    pub fn new() -> Pictures {
+        let (meshes, _bounds) = item_meshes();
+        let mut items: Vec<Picture> = Vec::new();
+        for id in 0..meshes.len() {
+            items.push(item_picture(id as ItemId, &meshes[id]));
+        }
+        Pictures { items: items, figure: Picture { tris: Vec::new(), wide: 1.0, high: 1.0, upright: true }, dressed: None }
+    }
+
+    // The figure is worked out again only when what it wears has changed.
+    pub fn dress(&mut self, outfit: Outfit) {
+        if self.dressed == Some(outfit) {
+            return;
+        }
+        self.dressed = Some(outfit);
+        self.figure = figure_picture(outfit);
+    }
+
+    // A thing into the box `r` (that of its cells, less a margin): along the box's long side, and `turned` a quarter further.
+    pub fn item(&self, gpu: &mut Gpu, id: ItemId, r: Rect, turned: bool, alpha: f32, clip: (i32, i32)) {
+        let i = id as usize;
+        if i >= self.items.len() {
+            return;
+        }
+        let p = &self.items[i];
+        let (w, h) = bag::shape(id, false);
+        let (of, is) = ((w as f32) / (h as f32), p.wide / p.high);
+        let mut quarters = if p.upright {
+            0
+        } else if (of < 0.87 && is > 1.15) || (of > 1.15 && is < 0.87) {
+            3
+        } else {
+            0
+        };
+        if turned {
+            quarters = (quarters + 1) % 4;
+        }
+        p.draw(gpu, r, quarters, 1.25, alpha, clip);
+    }
+
+    // The same in the middle of a box that is not its cells (a place on the body, a key of the hotbar): no larger than `cell` a cell.
+    pub fn item_within(&self, gpu: &mut Gpu, id: ItemId, r: Rect, cell: i32, alpha: f32) {
+        let (w, h) = bag::shape(id, false);
+        let (w, h) = (w as i32 * cell, h as i32 * cell);
+        // (shrunk to the box as a whole, so that its shape stays)
+        let part = 1.0f32.min((r.w as f32) / (w.max(1) as f32)).min((r.h as f32) / (h.max(1) as f32));
+        let (w, h) = (((w as f32) * part) as i32, ((h as f32) * part) as i32);
+        let inner = Rect { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w: w, h: h };
+        self.item(gpu, id, inner, false, alpha, (r.y, r.y + r.h));
+    }
+
+    pub fn figure(&self, gpu: &mut Gpu, r: Rect) {
+        self.figure.draw(gpu, r, 0, 1.0, 1.0, (r.y, r.y + r.h));
+    }
+}
