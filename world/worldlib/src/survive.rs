@@ -30,6 +30,7 @@ use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
 use crate::survive_build::Building;
+use crate::survive_craft::Craft;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
 use crate::survive_haunt::Haunt;
@@ -120,6 +121,11 @@ pub enum EventKind {
     Breaks,       // and that gave way
     Placed,       // the player put a block there: its kind (survival::building)
     TakenBack,    // and took one away again
+    CraftPlaced,  // placed a crafting blueprint: recipe id
+    CraftPart,    // fed a component into a blueprint: item id
+    CraftTick,    // assembly hammer/noise pulse: recipe id
+    CraftDone,    // finished assembling a recipe: recipe id
+    CraftRefund,  // cleared/refunded a blueprint: recipe id
     Smash,        // the car went through a fence; `amount` is its speed
     Stirs,        // the one that waited in the house knocks something over and comes
     Torch,        // the player's torch, on or off
@@ -173,6 +179,12 @@ pub enum Action {
     TakeFound { index: usize, to: Cell, turned: bool, count: u16 },
     KeyFound { index: usize, key: usize },
     DropPart(Cell, u16), // so many of a stack (all of it: as Drop)
+    CraftPlace(u8),      // place a crafting blueprint (recipe id) on the best nearby surface
+    CraftFeedCell(u32, Cell), // move matching items from a bag/lying cell into blueprint id
+    CraftFeedLoose(u32), // pull matching loose ground items into blueprint id
+    CraftAssemble(u32),  // start assembling a filled blueprint
+    CraftRefund(u32),    // clear blueprint and return all deposited items
+    CraftFocus(Option<u32>), // focus/unfocus an active blueprint in the HUD
 }
 
 // The player as the rules see it this step.
@@ -309,6 +321,7 @@ pub struct Survival {
     pub debris: Debris,
     pub breaking: Breaking,
     pub building: Building,
+    pub craft: Craft,
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -418,6 +431,7 @@ impl Survival {
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
             building: Building::new(),
+            craft: Craft::new(),
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -671,6 +685,9 @@ impl Survival {
                     self.build_step(world, &s.aim, s.flight, ch, input, clicked, dt);
                 }
                 self.loot_step(&s, world, ch, boom);
+                if !busy && self.hide.is_none() {
+                    self.craft_step(&s, world);
+                }
             } else if driving {
                 self.drive_fight(&s, world);
             }
@@ -695,6 +712,8 @@ impl Survival {
                 self.dead = true;
                 self.bag_open = false;
                 self.close_container();
+                self.craft.assembling = None;
+                self.craft.by_key = false;
                 let (x, y, z) = (self.player.x, self.player.y, self.player.z);
                 let kills = self.kills as f64;
                 self.event(EventKind::PlayerDied, x, y, z, kills);
@@ -1053,6 +1072,7 @@ impl Survival {
         self.debris_props(ox, oy, out);
         self.fire_props(ox, oy, out);
         self.build_props(ox, oy, out);
+        self.craft_solid_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------
@@ -1082,6 +1102,9 @@ impl Survival {
             said.push(' ');
             said.push_str(item::def(what).name);
             return Some(said);
+        }
+        if word == "craft" {
+            return Some(self.craft_command(arg));
         }
         if word == "heal" {
             self.needs = Needs::new();

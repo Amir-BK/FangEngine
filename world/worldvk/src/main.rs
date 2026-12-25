@@ -72,6 +72,7 @@ mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
 mod dash; // the instruments of the car and the plane, in the richer look
 mod figures; // the dressed player and crowd of the richer look
 mod groves;
+mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
 mod map; // the map on M
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
@@ -1137,6 +1138,7 @@ impl Scene {
             self.weather.draw(gpu, game);
         }
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
+        craftdraw::ghost(gpu, game, &mut self.skin_verts);
         self.split.dynamic = micros(t);
     }
 

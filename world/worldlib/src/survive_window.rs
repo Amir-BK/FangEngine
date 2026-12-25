@@ -149,7 +149,8 @@ impl Survival {
         if self.hid || self.ui_open() || self.loot.search.is_some() || self.barring.is_some() || self.slip.is_some() {
             return;
         }
-        self.leap_at = self.window_ahead(world);
+        // (E held puts a filled blueprint in reach together: survive_craft.rs)
+        self.leap_at = if self.craft_ready() { None } else { self.window_ahead(world) };
         let hold = if pressed && self.leap_at.is_some() { Some(0.0) } else { hold };
         let done = match hold {
             Some(h) => h + dt,

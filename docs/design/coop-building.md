@@ -88,7 +88,7 @@ stateDiagram-v2
     Built --> Damaged : Zombie attack / Breach
     Damaged --> Built : Repair (materials + hammer)
     Built --> Dismantled : Owner/Officer dismantle (mode refund %)
-    Built --> Abandoned : No squad near > upkeep window (e.g. 3 days)
+    Built --> Abandoned : No squad activity > decay window (default 7 days)
     Expired --> [*]
     Refunded --> [*]
     Dismantled --> [*]
@@ -98,8 +98,8 @@ stateDiagram-v2
 | State | Who sees it | Collision | Items inside | Timed Reset (`areas::resets`) | Expiry / Cancel |
 |---|---|---|---|---|---|
 | **Draft** | **Squad only** | None (`0`) | `0` | Does **not** block resets | Auto-expires after idle TTL (e.g. `15 min`); instant free cancel |
-| **Committed** | **All players** in chunk range | Soft frame (no surprise wall-trapping) | `>= 1` | Exempts own record | Cannot auto-expire silently; squad cancel refunds **100%** to Pallet (overflow -> Ground `ground.rt`) |
-| **Built** | **All players** in chunk range | **Solid** (blocks walkers/sight per stage) | Locked into structure | Marks enclosing chunk/claim **exempt** from `HOUSES_AFTER`/`DOORS_AFTER` while upkeep active | Dismantle by permitted rank; refund % by mode (`Arcade` 100%, `Hardcore` 50%) |
+| **Committed** | **All players** in chunk range | Soft frame (no surprise wall-trapping) | `>= 1` | Exempts own record | Abandoned after `24 h` untouched (salvage pile -> `THINGS_AFTER`); squad cancel refunds **100%** to Pallet (overflow -> Ground `ground.rt`) |
+| **Built** | **All players** in chunk range | **Solid** (blocks walkers/sight per stage) | Locked into structure | Marks enclosing chunk/claim **exempt** from `HOUSES_AFTER`/`DOORS_AFTER` while anchor is active | Dismantle by permitted rank; refund % by mode (`Arcade` 100%, `Hardcore` 50%) |
 
 **Anti-grief guardrails:** Squad-only Draft visibility; per-squad (`24`) and per-chunk (`12`) Draft caps; auto-expiry of empty Drafts; no trapping a player inside a solid wall on `Committed -> Built` (mirrors Slice 3a's door rule); fail-closed refunds when Pallet + Ground are full (zero silent item deletion).
 
@@ -139,6 +139,34 @@ $$\sum_{p \in \text{bags}} \text{count}(p, item) + \text{lying}(\text{ground}, i
 
 ---
 
+## Permanence & Multiplayer Decay (Decided)
+
+- **Single-player:** Constructions are **permanent forever** — they never decay over time and only degrade from zombie attacks or player dismantling.
+- **Multiplayer:** Uses **Presence + Diegetic Base Anchor ("Homestead Flag / Claim Bench", DayZ-style)** with **zero daily resource tax**. Routine presence refreshes the whole claim automatically, respecting players who take a busy week off while keeping abandoned bases and stray clutter from filling the island.
+
+### Decay Timers & Caps
+
+| Structure / State | Untouched TTL | Refresh / Anchor Rule |
+|---|---|---|
+| Empty **`Draft`** blueprint | **15 min** | Idle auto-expiry; instant free cancel |
+| Abandoned **`Committed`** (half-built) blueprint | **24 h** | Auto-dismantles; drops salvage pile (`THINGS_AFTER = 30 min`) or clears if unanchored |
+| **Unanchored lone clutter** (campfire, spikes, stray wall, loose crate outside an anchor) | **48–72 h** | Refreshed if used/opened; otherwise decays and drops exposed contents |
+| **Anchored base** (Homestead Flag / Claim Bench: **1 per squad or solo**, **40–60 m** radius, soft cap **~120–150 pieces/anchor**) | **7 real-world days** *(default)* | Passively refreshed whenever any squadmate opens a base door, uses the workbench, transfers from a pallet/crate, or hoists the flag |
+
+### Diegetic Decay Stages (No Floating HUD Timers)
+
+| Elapsed Time (Unvisited) | Visual & World State | `areas::resets` Exemption |
+|---|---|---|
+| **Days 0–5 — Active** | Clean wood/metal, flag raised at full mast | `protected = true` (structures, doors, pallets, and enclosed house loot exempt) |
+| **Days 5–7 — Abandoned / Weathered** | Flag droops to half-mast, planks tint weathered grey | `protected = false` (town loot resumes spawning; outsiders may claim or dismantle) |
+| **Days 7–9 — Crumbling** | Roofs and outer cladding peel away first, exposing pallets/crates to scavengers before disappearing completely at Day 9 | `protected = false` |
+
+- **Optional Weathering Flavor (D3):** Unroofed exterior wooden pieces can weather slightly faster during rain (`weather.rs`), rewarding real roofs visually and mechanically without punishing offline hours unfairly.
+- **Server Integration (`world/areas/src/resets.rt`):** Reuses `resets.rt`'s existing proved wall-clock `touched: u64` pattern (`now - anchor.touched >= DECAY_AFTER`), fully testable with `--sooner`.
+- **Server CLI Flags:** `--decay-days N` (default `7`) and `--no-decay` (for private friends-only servers where bases should stay forever).
+
+---
+
 ## 3. Recommended Rollout
 
 | Milestone | Crate / Files | `.rt` vs `.rs` | Depends on |
@@ -158,5 +186,6 @@ $$\sum_{p \in \text{bags}} \text{count}(p, item) + \text{lying}(\text{ground}, i
 - [ ] **Last-Nail Concurrency Test (`check-together.sh`):** 2–8 scripted clients race `PlanFeed` for the last remaining `Nail` and race `Feed` vs `Cancel` on the exact same tick; assert total item count stays invariant on every tick.
 - [ ] **Outsider Visibility & Lock Test:** Non-squad client stands inside the yard during `Draft`; verify no `Tell::Plan` arrives until `Committed`, and outsiders cannot edit/cancel/steal from squad pallets.
 - [ ] **Reset Exemption Test (`--sooner 540`):** Leave a `Built` base empty past `HOUSES_AFTER` and `DOORS_AFTER`; verify base structures, doors, pallets, and house loot stay untouched while distant unbuilt chunks reset normally.
+- [ ] **Decay Progression & `--no-decay` Test (`--sooner`):** Advance clock across Active (Days 0–5) → Abandoned / Weathered (Days 5–7, `protected = false`) → Crumbling (Days 7–9, outer pieces peel first, salvage exposed), and verify `--no-decay` keeps anchored bases permanently active.
 - [ ] **SIGKILL Save Test (`check-saves.sh`):** Kill server 100 times mid-save with active `Draft`, `Committed`, `Built`, and `Pallet` records; verify zero torn state and exact conservation after reload.
 - [ ] **Noise Tension Check:** Measure `foes.noise` radius with 1, 2, and 3 hammerers and verify Slice 4 zombies respond to the escalated radius.
