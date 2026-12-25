@@ -289,6 +289,9 @@ Flaps and hover are sent as the wanted setting, not as a press, so a lost line c
 Plain Rattle, new `areas/fleet.rt`: a player has at most one place and a place at most one player, through getting in, out, moving over, being let go and coming back from a save; no number is there twice; nothing but a reset that is due takes a record away, and none that has somebody in it is ever due. `wire`: the messages, both ways. `save`: the format, both
 ways, and the older ones. Not proved: the physics, and that the client draws the right thing. A state that is not sound is not taken (`ride::*` say so), and the vehicle stands.
 
+How somebody else sits or rides is not in `Other.state`, whose eight bits are all used until slice 5 takes the stand-in out: a client knows it from the seats in `Tell::Stands`, and draws the figure in that seat of that vehicle. On foot `held` has 1, 2, 4 and the stand-in's 8; in a vehicle its bits are `ride.rs`'s, and the turn says which are meant.
+The bicycle's bell is 16 there. Nobody aboard strikes, and nobody in a car is caught.
+
 ### V4a: the pieces and what is between them
 
 **`worldlib/src/fleet.rs`** (`.rs`, new; server, client and checks) and a field `World::fleet`, off unless switched on. It keeps what is not as the seed has it, as `World::doors` does for doors.
