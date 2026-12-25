@@ -50,6 +50,10 @@ cannot row under them. They lie 34 to 40 units above the water, because a boat l
 | `fishers.rs`, `sheds.rs` | nets, racks, boats; smokehouse and boat sheds | 54, 55, 90–94 |
 | `landing.rs`, `terminal.rs`, `boats.rs`, `boatmodel.rs` | the landings; the terminals; the ferry | 56, 95–99 |
 
+**Finding them.** The map (M) names all of them and the ski lodge, over every town's name, but shows no more than 2 km each way when it is opened: the wheel zooms out.
+On the first seed the port is 8 km from the start. `landmarks::named` is the one list, for the map and for the console: `tp tower`, `memorial`,
+`port`, `village`, `ferry`, `lodge`.
+
 ## The radio tower
 
 **The tower** (`tower.rs`). 150 m of steel lattice after Shukhov's in Moscow: six stacked sections, each a hyperboloid of straight members leaning both ways between
@@ -75,8 +79,8 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
 - **What is on the air.** A hum, day and night: a low buzz of a second and a pause, over and over, as if somebody had to know that it is still there. Every
   minute or so it stops, and a message comes in Morse. Then the hum again. All of it from the synthesiser (`sounds/radio.patch`): no recordings, no voice.
 - **Hearing it.** In a car, one key turns the radio on and off. Far from the tower there is noise with the hum under it, near it the hum is clear. As good as
-  the reception is, so much of the message can be read: it is written on the screen letter by letter, in step with the Morse, and letters that were lost
-  in the noise are dots. Under the open tower one hears the hum without a radio. In the hall the loudspeaker plays it.
+  the reception is, so much of the message can be read, by one who knows Morse: **no text says what is sent** (the owner, 25 December 2026: the Morse is
+  there to be found; until then the letters stood on the screen). Under the open tower one hears the hum without a radio. In the hall the loudspeaker plays it.
 - **What it says.** In this order, one after another, the last ones over and over:
   1. `ANYONE. THIS IS THE TOWER.`
   2. `DO NOT ANSWER THE DOOR.`
@@ -99,7 +103,7 @@ and a store. Supplies: batteries, tape, scrap, tins, crackers, water (there is n
 
 - T in a car is the radio (pad: X), for R reloads the gun one shoots out of the window with; on is kept from car to car, not into a new life. Without a tower (continent, no public buildings) it gives noise alone.
 - Morse at 12 words a minute; the longest message takes 49 s, so the 60 to 90 s are the hum *between* messages. The tower's own come in order as they
-  are listened to (a message counts when half its letters could be read), then the last three over and over. The line stands under the notes' place.
+  are listened to (a message counts when half its letters could be read), then the last three over and over.
 - Under the tower (42 m from its middle) and in the hall it is heard without a radio, clean; at full power within 200 m, as far as the long night
   reaches, so that whoever held out there hears the answer.
 - The answer starts at dawn and is repeated until somebody has heard it or been at the crate. There is one such crate at a time: a later answer
