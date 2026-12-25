@@ -115,14 +115,17 @@ expect ground "event dropped: Water bottle" "a thing dragged onto the vicinity f
 expect ground "event dropped: Bandage" "and one dragged out of the window"
 
 # a jacket with beans and two bandages lies at one's feet: I opens it beside the bag; its things are dragged and taken out; the empty
-# jacket is picked up and worn, and the T-shirt goes into the hands
-begin; go 215 69; drag 861 69; go 350 199; click; go 674 426; press $I; press $E; press $I; twice; shut
+# jacket is picked up, which puts it on, and the empty T-shirt lies there in its place. The T-shirt is then dragged into the hands, and a
+# double click changes the two
+begin; go 215 69; drag 861 69; go 350 199; click; go 674 426; press $I; press $E; press $I; go 215 101; drag 674 426; twice; shut
 run jacket jacket "$S"
 expect jacket "open 1 \| lying jacket 0,0:beansx1 2,0:bandagex2" "the jacket is open beside the bag"
 expect jacket "bag .*in-legs@0,0:beansx1.*lying jacket 2,0:bandagex2" "a drag takes the beans out of it"
 expect jacket "event picked up: Bandage" "a click on take all takes the rest"
 expect jacket "event picked up: Jacket" "E picks the empty jacket up"
-expect jacket "bag .*top:jacketx1.*hands:teex1|bag .*hands:teex1.*top:jacketx1" "a double click puts it on, and the T-shirt is in the hands"
+expect jacket "bag .*top:jacketx1.*\| ground .*[0-9]+:teex1" "... and puts it on, and the T-shirt lies on the ground"
+expect jacket "bag .*top:jacketx1.*hands:teex1|bag .*hands:teex1.*top:jacketx1" "the T-shirt is dragged into the hands"
+expect jacket "bag .*top:teex1.*hands:jacketx1|bag .*hands:jacketx1.*top:teex1" "a double click puts it on, and the jacket is in the hands"
 
 # changing a garment that is worn (demo "dressed": the largest clothes, all full): the jacket that lies there, dragged onto the top,
 # takes the place of the worn one, which falls with its things, for the hands are full
@@ -137,7 +140,7 @@ run scroll dressed,litter "$S"
 expect scroll "scroll 0,[1-9]" "the wheel scrolls what is worn"
 expect scroll "scroll [1-9][0-9]*,[1-9]" "and the vicinity, by itself"
 refuse scroll "event (picked up|used)" "and takes nothing"
-last scroll "\| ground 14 " "nor lets anything fall"
+last scroll "\| ground 12 " "nor lets anything fall"
 begin; for k in 1 2 3 4 5; do press $RIGHT; done; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do press $DOWN; done; S+="]"
 run scrollkeys dressed,litter "$S"
 expect scrollkeys "at in-back@[0-9],[5-8] scroll 0,[1-9]" "the arrows bring the pack's lower rows into view"

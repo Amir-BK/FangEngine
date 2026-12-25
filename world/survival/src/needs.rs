@@ -66,6 +66,7 @@ pub struct Needs {
     pub hurt_at: f64,  // the clock at the last damage (lastHurtAt)
     pub drown_tick: f64, // seconds spent swimming with no stamina, less those paid for as damage
     pub end: End,
+    pub pace: f64, // how fast food and water run down, 1 as in the original (mode.rs: appetite)
 }
 
 // What the player did during a step.
@@ -104,6 +105,7 @@ impl Needs {
             hurt_at: NEVER,
             drown_tick: 0.0,
             end: End::Alive,
+            pace: 1.0,
         }
     }
 
@@ -115,9 +117,10 @@ impl Needs {
             return 0.0;
         }
         // food and water run down. The starving time counts from the moment the first of them ran out inside this step.
-        let until_empty = (self.food * FOOD_SECONDS).min(self.water * WATER_SECONDS);
-        self.food = (self.food - dt / FOOD_SECONDS).min(MAX).max(0.0);
-        self.water = (self.water - dt / WATER_SECONDS).min(MAX).max(0.0);
+        let (food_seconds, water_seconds) = (FOOD_SECONDS / self.pace, WATER_SECONDS / self.pace);
+        let until_empty = (self.food * food_seconds).min(self.water * water_seconds);
+        self.food = (self.food - dt / food_seconds).min(MAX).max(0.0);
+        self.water = (self.water - dt / water_seconds).min(MAX).max(0.0);
         let mut damage = 0.0;
         if self.food <= 0.0 || self.water <= 0.0 {
             let lost = dt - dt.min(until_empty);

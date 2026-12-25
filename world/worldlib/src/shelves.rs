@@ -657,6 +657,18 @@ impl Shelves {
         }
     }
 
+    // The things of the houses that somebody could take from where they stand, whichever way they face.
+    pub fn takeable(&self, world: &World, who: &Seeker, out: &mut Vec<Key>, near_by: &mut Vec<Obstacle>) {
+        let mut near: Vec<(Target, f64)> = Vec::new();
+        self.near_things(who, &mut near);
+        for i in 0..near.len() {
+            let (t, tall) = near[i];
+            if t.key.what == IN_HOUSE && reaches(world, who, IN_HOUSE, t.rx, t.ry, t.z, (tall * 0.6).max(4.0), near_by) {
+                out.push(t.key);
+            }
+        }
+    }
+
     // The piece that opens whose front one looks at, or else (`aim` None) the one before the player with the best score under `best`.
     fn find_front(&self, world: &World, who: &Seeker, aim: Option<&Aim>, best: f64, near_by: &mut Vec<Obstacle>) -> Option<(Target, f64)> {
         let (px, py, pz) = (who.x, who.y, who.z);

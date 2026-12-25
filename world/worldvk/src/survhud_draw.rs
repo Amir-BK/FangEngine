@@ -417,7 +417,7 @@ impl SurvHud {
             let (first, second) = s.note_text();
             let a = (s.note_left as f32).min(1.0);
             let y = (150.0 * l.u) as i32;
-            word(gpu, l, l.w / 2, y, "a note", GREY, a);
+            word(gpu, l, l.w / 2, y, &s.note_place(), GREY, a);
             word(gpu, l, l.w / 2, y + 11 * l.text, first, WHITE, a);
             word(gpu, l, l.w / 2, y + 21 * l.text, second, WHITE, a);
         }

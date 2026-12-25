@@ -353,7 +353,8 @@ pub struct Survival {
     pub note: u32,       // the note last found, from 1 (survive_notes.rs)
     pub drawers: u32,    // pieces of furniture searched,
     pub drawers_seen: Vec<(i64, i64, u32)>, // which (by house and piece),
-    pub drawer_new: bool, // and whether the one opened in this step is new
+    pub drawer_new: bool, // and whether the one opened in this step is new,
+    pub drawer_kind: u8,  // and what the last new one is
     pub note_left: f64,  // and seconds the screen still shows it
     pub note_read: bool, // with the window of what was found open
     pub heard: f64,      // how far off the player was just heard, game units,
@@ -472,6 +473,7 @@ impl Survival {
             drawers: 0,
             drawers_seen: Vec::new(),
             drawer_new: false,
+            drawer_kind: 0,
             note_left: 0.0,
             note_read: false,
             heard: 0.0,
@@ -688,6 +690,7 @@ impl Survival {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, water);
             }
             let e = Exertion { sprinting: self.player.sprinting && !swimming, moving: self.player.moving };
+            self.needs.pace = self.mode.appetite;
             let damage = self.needs.tick(dt, e);
             if damage > 0.0 {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);

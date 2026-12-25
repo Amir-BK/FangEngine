@@ -406,6 +406,34 @@ impl Bag {
         took
     }
 
+    // A garment that comes in from outside, with all that is in it, changes with the one that is worn in its place, if that is empty and has
+    // less room: else whoever has something in the hands could not take a jacket for the T-shirt they wear. What was worn is answered, to lie
+    // on the ground. None: nothing was done.
+    pub fn change(&mut self, parted: &[Entry]) -> Option<Vec<Entry>> {
+        if parted.len() == 0 || !is_clothing(parted[0].item) {
+            return None;
+        }
+        let place = things::slot(parted[0].item);
+        let i = pack::at(&self.list, place, 0, 0)?;
+        let room = |id: ItemId| {
+            let (across, down) = things::grid(id);
+            across as u32 * down as u32
+        };
+        if pack::filled(&self.list, place) || room(self.list[i].item) >= room(parted[0].item) {
+            return None;
+        }
+        let mut with = self.list.clone();
+        let old = pack::part(&mut with, i);
+        if !pack::join(&mut with, parted, place, 0, 0, false) {
+            return None;
+        }
+        self.list = with;
+        for i in 0..parted.len() {
+            self.bind_first(parted[i].item);
+        }
+        Some(old)
+    }
+
     // Takes up to `n` out of one cell (not a garment with things in it: `lift` takes that).
     pub fn take(&mut self, cell: Cell, n: u16) -> u16 {
         match index_in(&self.list, cell) {

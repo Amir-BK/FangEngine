@@ -16,8 +16,9 @@ use worldlib::survive_sounds::{shot_name, swing_name};
 use crate::harness::{survival, survival_mut, Check};
 use crate::sights::fresh;
 
-// What `rooms` and `bodies` gave before there were any of these.
-const ROOMS_BEFORE: u64 = 0x05f884f3c6d8c407;
+// What `rooms` and `bodies` give on a tree without any of these. (The rooms' is that of 926e0908, with more packs in homes and places. Whoever changes
+// what rooms hold has it printed below, and takes it once the same comes out with the change alone.)
+const ROOMS_BEFORE: u64 = 0xe76ea7a704afbf59;
 const BODIES_BEFORE: u64 = 0xb82f22771715818d;
 
 fn fold(h: u64, v: u64) -> u64 {

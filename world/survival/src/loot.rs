@@ -161,10 +161,10 @@ pub type Chances = &'static [(item::ItemId, u32)];
 // What a room of a home may hold: wardrobes and drawers in the bedroom, the coats and packs by the front door, the washing.
 pub fn home_clothes(room: u8) -> Chances {
     match room {
-        BEDROOM => &[(item::TEE, 22), (item::JEANS, 14), (item::CARGO_PANTS, 40), (item::HOODIE, 30), (item::JACKET, 20), (item::VEST, 8), (item::HIKING_PACK, 10)],
-        HALL => &[(item::JACKET, 32), (item::HOODIE, 18), (item::VEST, 22), (item::CAP, 8), (item::BEANIE, 8), (item::HIKING_PACK, 10)],
+        BEDROOM => &[(item::TEE, 22), (item::JEANS, 14), (item::CARGO_PANTS, 40), (item::HOODIE, 30), (item::JACKET, 20), (item::VEST, 8), (item::DAYPACK, 40), (item::HIKING_PACK, 16)],
+        HALL => &[(item::JACKET, 32), (item::HOODIE, 18), (item::VEST, 22), (item::CAP, 8), (item::BEANIE, 8), (item::DAYPACK, 70), (item::HIKING_PACK, 16)],
         BATHROOM => &[(item::TEE, 18), (item::JEANS, 12), (item::HOODIE, 8)],
-        LIVING => &[(item::HOODIE, 15), (item::JACKET, 10), (item::VEST, 7), (item::DAYPACK, 10)],
+        LIVING => &[(item::HOODIE, 15), (item::JACKET, 10), (item::VEST, 7), (item::DAYPACK, 25)],
         _ => &[],
     }
 }
