@@ -5,11 +5,11 @@ from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use drop, min, take, ◌++◌, ◌∷◌, ◌≢◌
 from native.List use get_elem?
-from Rattle.gamerules.specs use Misses, Neat, Nowhere, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
+from Rattle.gamerules.specs use Clear, Misses, Neat, Nowhere, Stands, all_to, count_in, inside_of, laid, lifted, others, relabelled_to, those
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.gamerules.crate.proofs.Lists use Adding
 from Rattle.gamerules.crate.given use
-    pack-add-given, pack-at-given, pack-count-given, pack-filled-given, pack-join-given, pack-part-given, pack-relabel-given,
+    pack-add-given, pack-at-given, pack-count-given, pack-filled-given, pack-join-given, pack-loose-given, pack-neat-given, pack-part-given, pack-relabel-given,
     pack-room-given, pack-spend-given, pack-spot-given, pack-spot_in-given
 
 abbrev pub pack-at {𝓁} : pack-at-given {𝓁, _}
@@ -91,4 +91,17 @@ pack-part = record {
     (now.out ++ all_to 16 (those now.inside (drop now.j now.list.old)) ≡ lifted now.e ∷ all_to 16 (those now.inside now.list.old))
       × (now.kept ++ others now.inside (drop now.j now.list.old) ≡ others now.inside now.list.old);
   loop-j-measure = λ now. length now.list - now.j;
+}
+
+abbrev pub pack-neat {𝓁} : pack-neat-given {𝓁, _}
+pack-neat = record {
+  loop-i = λ now. (j : ℕ) (e : Entry) → j < now.i → get_elem? now.list.now j ≡ Some e →
+    Stands now.list.now e × Clear now.list.now e.item e.place e.x e.y e.turned (Some j);
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-loose {𝓁} : pack-loose-given {𝓁, _}
+pack-loose = record {
+  loop-i = λ now. (1 ≤ now.i) × ((j : ℕ) (e : Entry) → 1 ≤ j → j < now.i → get_elem? now.list.now j ≡ Some e → e.place ≡ 16);
+  loop-i-measure = λ now. length now.list - now.i;
 }

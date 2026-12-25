@@ -101,6 +101,39 @@ pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but
     true
 }
 
+/// Is the list in order: is every entry something that lies where it may, and no two in each other's way? (What comes from a save or over a line
+/// is not known to be.)
+pub fn neat(list: &[Entry]) -> bool {
+    let mut i = 0;
+    while i < list.len() {
+        let e = list[i];
+        if e.count == 0 || !room(list, e.item, e.place, e.x, e.y, e.turned, Some(i)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Is it what a garment with things in it is, as `part` gives it: the garment first, in the hands, its things behind it in place INSIDE, and all of
+/// it in order?
+pub fn loose(list: &[Entry]) -> bool {
+    if list.len() == 0 {
+        return true;
+    }
+    if list[0].place != HANDS {
+        return false;
+    }
+    let mut i = 1;
+    while i < list.len() {
+        if list[i].place != INSIDE {
+            return false;
+        }
+        i += 1;
+    }
+    neat(list)
+}
+
 /// The first free cells of a place for it, as it is or turned: (x, y, turned).
 pub fn spot_in(list: &[Entry], item: u8, place: u8) -> Option<(u8, u8, bool)> {
     if place < INSIDE {

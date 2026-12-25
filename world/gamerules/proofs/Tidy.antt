@@ -634,3 +634,44 @@ neat_join list h (r ∷ more) place x y turned neat loose fits clear worn =
           (every_intro (λ z. Apart a (placed to z)) rest (λ k z _ same.
             absurd (every_get (λ w. w.place ≡ to → ⊥) list j a free at (sym same)))) )) in
   (all, pairs_append list (head ∷ inner) neat.1 head-pairs cross)
+
+-- The two ways of saying that no two are in each other's way: by pairs, and as `room` asks it of one entry after another.
+
+pub pairs_clear : (list : List Entry) →
+  ((i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → Clear list e.item e.place e.x e.y e.turned (Some i)) → Pairs list
+pairs_clear [] all = tt
+pairs_clear (h ∷ rest) all =
+  ( every_intro (Apart h) rest (λ j x found. all zero h refl (suc j) x found (λ is. absurd (grind (is))))
+  , pairs_clear rest (λ i e found j x at other. all (suc i) e found (suc j) x at (λ is. other (grind (is)))) )
+
+pub clear_of_pairs : (list : List Entry) → Pairs list → (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
+  Clear list e.item e.place e.x e.y e.turned (Some i)
+clear_of_pairs [] pairs i e found = absurd (grind (found))
+clear_of_pairs (h ∷ rest) pairs zero e found =
+  let same : h ≡ e = grind (found) in
+  let after : Every (Apart e) rest = subst (λ a. Every (Apart a) rest) same pairs.0 in
+  λ j x at other. elim j as (λ k. get_elem? (h ∷ rest) k ≡ Some x → (Some zero ≡ Some k → ⊥) → Misses e.item e.place e.x e.y e.turned x) [
+    | zero ↦ λ _ not. absurd (not refl)
+    | suc k ↦ λ there _. every_get (Apart e) rest k x after there
+  ] at other
+clear_of_pairs (h ∷ rest) pairs (suc i) e found =
+  let first : Apart h e = every_get (Apart h) rest i e pairs.0 found in
+  let other-way : Apart e h = apart_sym h e first in
+  let later = clear_of_pairs rest pairs.1 i e found in
+  λ j x at other. elim j as (λ k. get_elem? (h ∷ rest) k ≡ Some x → (Some (suc i) ≡ Some k → ⊥) → Misses e.item e.place e.x e.y e.turned x) [
+    | zero ↦ λ there _. let here : h ≡ x = grind (there) in subst (λ a. Apart e a) here other-way
+    | suc k ↦ λ there not. later k x there (λ is. not (grind (is)))
+  ] at other
+
+-- What `loose` looks at, one entry after another.
+
+pub loose_at : (list : List Entry) → Loose list → (i : ℕ) (e : Entry) → 1 ≤ i → get_elem? list i ≡ Some e → e.place ≡ 16
+loose_at [] loose i e one found = absurd (grind (found))
+loose_at (h ∷ rest) loose zero e one found = absurd (omega (one))
+loose_at (h ∷ rest) loose (suc k) e one found = every_get (λ t. t.place ≡ 16) rest k e loose.1 (grind (found))
+
+pub loose_intro : (list : List Entry) → ((e : Entry) → get_elem? list 0 ≡ Some e → e.place ≡ 0) →
+  ((i : ℕ) (e : Entry) → 1 ≤ i → get_elem? list i ≡ Some e → e.place ≡ 16) → Neat list → Loose list
+loose_intro [] head others neat = tt
+loose_intro (h ∷ rest) head others neat =
+  (head h refl, every_intro (λ t. t.place ≡ 16) rest (λ j e found. others (suc j) e omega found), neat)

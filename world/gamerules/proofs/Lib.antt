@@ -19,7 +19,7 @@ from Rattle.gamerules.crate.proofs.Lists use
     count_split, drop_all, head_split, held_take, others_in, others_out, relabel_done, relabel_here, relabel_length, relabel_step,
     set_same, shared, those_in, those_out, every_get, every_intro, every_set, garment_found, garment_none, room_of
 from Rattle.gamerules.crate.proofs.Tidy use
-    clear_apart, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
+    clear_apart, clear_of_pairs, pairs_clear, loose_at, loose_intro, wide_pos, high_pos, garment_recount, loose_all, loose_one, neat_but, neat_carry, neat_join, neat_move, neat_others, neat_push,
     neat_recount, recounted, stands_garment
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, drop_next
 from Rattle.gamerules.crate.needs use
@@ -32,7 +32,11 @@ from Rattle.gamerules.crate.needs use
     pack-room-loop-i-preserved-goal, pack-room-returns-clause-clear-goal, pack-take-returns-then-n-count-clause-neat-goal,
     pack-take-returns-clause-neat-goal, pack-shift-returns-then-count-most-clause-neat-goal,
     pack-shift-returns-then-n-count-2-clause-neat-goal, pack-shift-returns-clause-neat-goal,
-    pack-part-returns-clause-neat-goal, pack-join-returns-clause-neat-goal
+    pack-part-returns-clause-neat-goal, pack-join-returns-clause-neat-goal, pack-room-returns-then-meet-clause-refused-goal,
+    pack-neat-loop-i-preserved-goal, pack-neat-returns-then-not-room-clause-all-goal, pack-neat-returns-clause-right-goal,
+    pack-loose-loop-i-preserved-goal, pack-loose-returns-then-len-eq0-clause-right-goal, pack-loose-returns-then-len-eq0-clause-all-goal,
+    pack-loose-returns-then-place-ne0-clause-all-goal, pack-loose-returns-then-place-ne16-clause-all-goal,
+    pack-loose-returns-clause-right-goal, pack-loose-returns-clause-all-goal
 
 pub mod Lists
 pub mod Tidy
@@ -797,3 +801,109 @@ pack-join-returns-clause-neat known neat loose =
   let new : known.args.list.new ≡ start ++ head ∷ all_to (place + 16) rest =
     known.end-list ∙ whole ∙ ap (λ l. start ++ head ∷ l) shape.1 in
   subst Neat (sym new) (neat_join start e rest place x y turned neat holds fits clear shape.0)
+
+-- Whether a list is in order: what `room` refuses does not fit or is in another's way.
+
+pub pack-room-returns-then-meet-clause-refused {𝓁} : pack-room-returns-then-meet-clause-refused-goal {𝓁}
+pack-room-returns-then-meet-clause-refused known = λ _ fits clear.
+  let i = known.loop-i.i in
+  let e = known.element-list.value in
+  let item = known.args.item in
+  let turned = known.args.turned in
+  let not-but : known.args.but ≡ Some i → ⊥ = λ is. elim known.match-but.branch [
+    | inl way ↦ absurd (known.if-i-skip.is (grind (is, way.in-Some.is, way.skip-is)))
+    | inr way ↦ absurd (grind (is, way.in-None.is))
+  ] in
+  let misses = clear i e known.element-list.is not-but known.if-place-place.is in
+  let w = wide_pos item turned in
+  let h = high_pos item turned in
+  let ew = wide_pos e.item e.turned in
+  let eh = high_pos e.item e.turned in
+  let one = known.meet.ensures.over known.if-meet.is (grind (w, known.shape-w.ensures.cells))
+    (grind (ew, known.shape-ew.ensures.cells)) in
+  let two = known.meet-then-meet.ensures.over known.if-meet-then-meet.is (grind (h, known.shape-w.ensures.cells))
+    (grind (eh, known.shape-ew.ensures.cells)) in
+  absurd (grind (misses.1, one, two, known.shape-w.ensures.cells, known.shape-ew.ensures.cells))
+
+pub pack-neat-loop-i-preserved {𝓁} : pack-neat-loop-i-preserved-goal {𝓁}
+pack-neat-loop-i-preserved known =
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let x = known.element-list.value in
+  let next : known.i.result ≡ i + 1 = known.i.is in
+  λ j e small found.
+    let cases : (j < i) ⊎ (j ≡ i) = omega (small, next) in
+    elim cases [
+      | inl before ↦ known.loop-i.invariant j e before found
+      | inr here ↦
+          let at-j : get_elem? list j ≡ Some x = subst (λ k. get_elem? list k ≡ Some x) (sym here) known.element-list.is in
+          let same : x ≡ e = grind (at-j, found) in
+          let fits = known.room.ensures.takes known.if-not-room.is in
+          let clear = known.room.ensures.clear known.if-not-room.is in
+          let positive : 0 < x.count = omega (known.if-count-eq0.is) in
+          let but-j : Clear list x.item x.place x.x x.y x.turned (Some j) =
+            subst (λ k. Clear list x.item x.place x.x x.y x.turned (Some k)) (sym here) clear in
+          let both : Stands list x × Clear list x.item x.place x.x x.y x.turned (Some j) = ((positive, fits), but-j) in
+          subst (λ a. Stands list a × Clear list a.item a.place a.x a.y a.turned (Some j)) same both
+    ]
+
+pub pack-neat-returns-then-not-room-clause-all {𝓁} : pack-neat-returns-then-not-room-clause-all-goal {𝓁}
+pack-neat-returns-then-not-room-clause-all known = λ _ neat.
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let x = known.element-list.value in
+  let stands : Stands list x = every_get (Stands list) list i x neat.0 known.element-list.is in
+  elim known.after-if-count-eq0-2.branch [
+    | inl way ↦ absurd (omega (way.if-count-eq0.is, stands.0))
+    | inr way ↦
+        absurd (way.room.ensures.refused way.if-not-room.is stands.1 (clear_of_pairs list neat.1 i x known.element-list.is))
+  ]
+
+pub pack-neat-returns-clause-right {𝓁} : pack-neat-returns-clause-right-goal {𝓁}
+pack-neat-returns-clause-right known = λ _.
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let past : known.len.result ≤ i = known.loop-i-test.is in
+  let seen : known.len.result ≡ length list = grind (known.len.ensures.value) in
+  let all : (j : ℕ) (e : Entry) → get_elem? list j ≡ Some e → Stands list e × Clear list e.item e.place e.x e.y e.turned (Some j) =
+    λ j e found. known.loop-i.invariant j e (omega (past, seen, at_bound list j found)) found in
+  (every_intro (Stands list) list (λ j e found. (all j e found).0), pairs_clear list (λ j e found. (all j e found).1))
+
+pub pack-loose-loop-i-preserved {𝓁} : pack-loose-loop-i-preserved-goal {𝓁}
+pack-loose-loop-i-preserved known =
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let x = known.element-list-2.value in
+  let next : known.i.result ≡ i + 1 = known.i.is in
+  ( omega (next, known.loop-i.invariant.0)
+  , λ j e one small found.
+      let cases : (j < i) ⊎ (j ≡ i) = omega (small, next) in
+      elim cases [
+        | inl before ↦ known.loop-i.invariant.1 j e one before found
+        | inr here ↦
+            let at-j : get_elem? list j ≡ Some x = subst (λ k. get_elem? list k ≡ Some x) (sym here) known.element-list-2.is in
+            let same : x ≡ e = grind (at-j, found) in
+            let is16 : x.place ≡ 16 = grind (known.if-place-ne16.is) in
+            sym (ap (λ a. a.place) same) ∙ is16
+      ] )
+
+pub pack-loose-returns-then-place-ne16-clause-all {𝓁} : pack-loose-returns-then-place-ne16-clause-all-goal {𝓁}
+pack-loose-returns-then-place-ne16-clause-all known = λ _ loose.
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let x = known.element-list-2.value in
+  let one : 1 ≤ i = known.loop-i.invariant.0 in
+  absurd (known.if-place-ne16.is (loose_at list loose i x one known.element-list-2.is))
+
+pub pack-loose-returns-clause-right {𝓁} : pack-loose-returns-clause-right-goal {𝓁}
+pack-loose-returns-clause-right known = λ yes.
+  let list = known.args.list.now in
+  let i = known.loop-i.i in
+  let past : known.len-2.result ≤ i = known.loop-i-test.is in
+  let seen : known.len-2.result ≡ length list = grind (known.len-2.ensures.value) in
+  loose_intro list
+    (λ e found.
+      let same : known.element-list.value ≡ e = grind (known.element-list.is, found) in
+      sym (ap (λ a. a.place) same) ∙ grind (known.if-place-ne0.is))
+    (λ j e one found. known.loop-i.invariant.1 j e one (omega (past, seen, at_bound list j found)) found)
+    (known.neat.ensures.right yes)

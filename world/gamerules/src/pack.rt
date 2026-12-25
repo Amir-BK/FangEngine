@@ -73,6 +73,7 @@ pub fn filled(list: &[Entry], place: u8) -> bool
 /// Do a and b, each from a cell on and that long, have a cell in common?
 fn meet(a: u8, a_long: u8, b: u8, b_long: u8) -> bool
     ensures apart { result ≡ false → (a + a_long ≤ b) ⊎ (b + b_long ≤ a) }
+    ensures over { result ≡ true → 0 < a_long → 0 < b_long → (b < a + a_long) × (a < b + b_long) }
 {
     if a <= b { b - a < a_long } else { a - b < b_long }
 }
@@ -81,6 +82,7 @@ fn meet(a: u8, a_long: u8, b: u8, b_long: u8) -> bool
 pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but: Option<usize>) -> bool
     ensures takes { result ≡ true → specs.Fits list.now item place x y turned }
     ensures clear { result ≡ true → specs.Clear list.now item place x y turned but }
+    ensures refused { result ≡ false → specs.Fits list.now item place x y turned → specs.Clear list.now item place x y turned but → ⊥ }
 {
     let (w, h) = shape(item, turned);
     if place < INSIDE {
@@ -112,6 +114,45 @@ pub fn room(list: &[Entry], item: u8, place: u8, x: u8, y: u8, turned: bool, but
         i += 1;
     }
     true
+}
+
+/// Is the list in order: is every entry something that lies where it may, and no two in each other's way? (What comes from a save or over a line
+/// is not known to be.)
+pub fn neat(list: &[Entry]) -> bool
+    ensures right { result ≡ true → specs.Neat list.now }
+    ensures all { result ≡ false → specs.Neat list.now → ⊥ }
+{
+    let mut i = 0;
+    while i < list.len() {
+        let e = list[i];
+        if e.count == 0 || !room(list, e.item, e.place, e.x, e.y, e.turned, Some(i)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Is it what a garment with things in it is, as `part` gives it: the garment first, in the hands, its things behind it in place INSIDE, and all of
+/// it in order?
+pub fn loose(list: &[Entry]) -> bool
+    ensures right { result ≡ true → specs.Loose list.now }
+    ensures all { result ≡ false → specs.Loose list.now → ⊥ }
+{
+    if list.len() == 0 {
+        return true;
+    }
+    if list[0].place != HANDS {
+        return false;
+    }
+    let mut i = 1;
+    while i < list.len() {
+        if list[i].place != INSIDE {
+            return false;
+        }
+        i += 1;
+    }
+    neat(list)
 }
 
 /// The first free cells of a place for it, as it is or turned: (x, y, turned).
