@@ -21,6 +21,8 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
   drag splits a stack. All of it also by keys and by gamepad, as the window has now.
 - **Changing clothes:** a garment dropped on a place that is taken changes with what is there: the old one goes into free hands, else on the ground, with its things. One that is picked up (E, a click, a double click) changes by itself with a worn one that is empty and has less room, which then lies on the ground: a jacket for the T-shirt (`Bag::change`; single player).
 
+- **Parts for a gun** (with the arms switch, [arms.md](arms.md)): under what the hands hold, a row of the gun's four places (`bag::Cell` place `FITTED`, x = the place; what is there is in no list). A part is dragged there or onto the gun, or used; what is there is clicked, used, dragged off or dropped.
+
 ## Sizes
 
 One table, in `gamerules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.

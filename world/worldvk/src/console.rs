@@ -64,14 +64,18 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
         out.push("SKY    time 21:30".to_string());
     }
     if game.survival.is_some() {
-        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   give ITEM 5:".to_string());
-        out.push(item::WORDS.join(" "));
+        out.push("FIGHT  heal   night   zombies 6   band   brute   horde   crate   stalker   fly   fit PART".to_string());
     } else {
         out.push("FIGHT  onslaught".to_string());
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
     out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]  pack NAME  hat NAME".to_string());
-    out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
+    if game.survival.is_some() {
+        // (the items' words go on in the same row, or there would be one too many)
+        out.push(format!("OTHER  help   settings   crash, crash later   give ITEM 5: {}", item::WORDS.join(" ")));
+    } else {
+        out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
+    }
     out
 }
 
@@ -266,7 +270,7 @@ impl Console {
                 let survival = game.survival.is_some();
                 for i in 0..HELP.len() {
                     if survival && HELP[i].starts_with("onslaught") {
-                        self.say("give beans 5   heal   night (it falls)   zombies 6   fly (up from the ground, and back)");
+                        self.say("give beans 5   fit red_dot (to the gun)   heal   night (it falls)   zombies 6   fly (up, and back)");
                         self.say("band   brute   horde   crate   stalker: each comes now   tp wardrobe   tower on|off");
                     } else {
                         self.say(HELP[i]);

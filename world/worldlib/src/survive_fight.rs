@@ -9,14 +9,17 @@ use fang::batch::{Batch, MAT_PLAIN};
 use fang::color::Color;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI, TWO_PI};
 use fang::rng::Rng;
-use survival::bag::Cell;
+use survival::bag::{Cell, Stack};
 use survival::ballistics;
+use survival::fit;
 use survival::foe;
 use survival::item;
 use survival::needs::SWING_COST;
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
+use survival::item::ItemId;
 use survival::weapon;
 
+use crate::lying;
 use crate::character::{LEVEL_TILT, wrap_angle, Boom, Character};
 use crate::onslaught::Tracer;
 use crate::strikes;
@@ -57,12 +60,13 @@ pub struct InHand {
     pub at: [f64; 3],
     pub forward: Vec3,
     pub up: Vec3,
+    pub on: [Option<ItemId>; fit::SLOTS], // what is fitted to it
 }
 
 impl InHand {
     // The muzzle of a gun, in game units.
     pub fn muzzle(&self) -> [f64; 3] {
-        let (x, y) = survive_held::muzzle(self.weapon);
+        let (x, y) = survive_held::muzzle_fitted(self.weapon, self.on);
         let f = self.forward.normalized();
         let u = (self.up - f * self.up.dot(f)).normalized();
         let d = f * x + u * y;
@@ -98,12 +102,16 @@ pub struct Fight {
 impl Fight {
     // The picture's knock when a blow meets something, (up, clockwise) in radians: for the drawn camera only, nothing aims by it.
     pub fn jolt(&self) -> (f32, f32) {
-        let t = self.swung as f32 - strikes::land(self.last) - strikes::MEET;
+        let t = self.swung as f32 - strikes::land(self.last) - strikes::MEET * strikes::pace(self.last);
         if !self.met || t < 0.0 || t > JOLT {
             return (0.0, 0.0);
         }
         let size = match self.last {
             weapon::BAT | weapon::NAIL_BAT => 1.0,
+            weapon::FIRE_AXE => 1.1,
+            weapon::SLEDGE => 1.35,
+            weapon::CROWBAR => 0.75,
+            weapon::MACHETE => 0.45,
             weapon::SPEAR => 0.9,
             weapon::HATCHET => 0.8,
             weapon::KNIFE => 0.35,
@@ -164,7 +172,8 @@ impl Fight {
 }
 
 // Where a shot starts and goes: the cross-hair's ray from abreast of the figure, else from the eye towards what it meets.
-fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, scratch: &mut Vec<crate::obstacle::Obstacle>) -> ([f64; 3], [f64; 3]) {
+// `eye`: the height the eye is at.
+fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, eye: f64, scratch: &mut Vec<crate::obstacle::Obstacle>) -> ([f64; 3], [f64; 3]) {
     let c = aim.chest;
     let along = ((c[0] - aim.eye[0]) * aim.look[0] + (c[1] - aim.eye[1]) * aim.look[1] + (c[2] - aim.eye[2]) * aim.look[2]).max(0.0);
     let from = [aim.eye[0] + aim.look[0] * along, aim.eye[1] + aim.look[1] * along, aim.eye[2] + aim.look[2] * along];
@@ -174,8 +183,10 @@ fn shot_ray(world: &World, aim: Aim, x: f64, y: f64, z: f64, scratch: &mut Vec<c
     if (dx * dx + dy * dy).sqrt() <= weapon::AIM_FROM_REACH && h >= 0.0 && h <= weapon::AIM_FROM_TOP && world.sight_blocked(c, from, scratch).is_none() {
         return (from, aim.look);
     }
-    ([x, y, z + weapon::EYE_HEIGHT], aim.dir)
+    ([x, y, eye], aim.dir)
 }
+
+const BOLT_BACK: f32 = 0.6; // of the bolts that hit a zombie or the ground, so many lie there to be taken again
 
 const SHOVE_COST: f64 = 22.0; // stamina
 const SHOVE_WAIT: f64 = 0.9; // seconds between two
@@ -235,7 +246,7 @@ impl Survival {
     }
 
     fn start_reload(&mut self, w: u8) {
-        self.fight.reload_left = weapon::def(w).reload;
+        self.fight.reload_left = self.tuned(w).reload;
         self.fight.reloading = w;
         let (x, y, z) = (self.player.x, self.player.y, self.player.z);
         self.event(EventKind::Reload, x, y, z, w as f64);
@@ -252,7 +263,7 @@ impl Survival {
                 self.fight.reload_left -= dt;
                 if self.fight.reload_left <= 1.0e-9 {
                     self.fight.reload_left = 0.0;
-                    let n = weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo));
+                    let n = fit::reload_amount(self.tuned(w).magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo));
                     self.bag.spend(def.ammo, n as u32);
                     self.fight.loaded[w as usize] += n;
                     self.event(EventKind::Reloaded, px, py, pz, n as f64);
@@ -313,10 +324,11 @@ impl Survival {
             }
         }
         self.window_at = at;
-        if s.keys.reload && self.fight.reload_left <= 0.0 && weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+        let tuned = self.tuned(w);
+        if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
             self.start_reload(w);
         }
-        let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
+        let pull = s.keys.attack_now || (s.keys.attack && !weapon::one_pull(w));
         if !pull || self.fight.cooldown > 1.0e-9 || self.fight.reload_left > 0.0 {
             return;
         }
@@ -333,14 +345,14 @@ impl Survival {
         self.fight.cooldown = def.cooldown;
         self.fight.shot = 0.0;
         self.event(EventKind::Shot, px, py, pz, w as f64);
-        self.loud(NOISE_SHOT * def.noise);
+        self.loud(NOISE_SHOT * tuned.noise);
         let d = match at {
             Some(p) => [p[0] - from[0], p[1] - from[1], p[2] - from[2]],
             None => [lx, ly, 0.0],
         };
         let yaw = atan2(d[1] as f32, d[0] as f32) as f64;
         let slope = d[2] / (d[0] * d[0] + d[1] * d[1]).sqrt().max(1.0);
-        let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * WINDOW_SHAKE;
+        let off = (self.fight.rng.next_f32() as f64 * 2.0 - 1.0) * (WINDOW_SHAKE + tuned.stray);
         // out of the window on that side
         let muzzle = [px + (cos(yaw as f32) as f64) * 48.0, py + (sin(yaw as f32) as f64) * 48.0, from[2] - 8.0];
         if self.ballistics {
@@ -410,12 +422,13 @@ impl Survival {
         // the recoil comes back from when the gun is ready again (recoil.js counts from the shot; at these guns' cooldowns
         // nothing would ever be left of it)
         let bloom = weapon::bloom_recovered(self.fight.bloom, (self.fight.shot - def.cooldown).max(0.0));
-        let pull = s.keys.attack_now || (s.keys.attack && !weapon::classic(w));
+        let tuned = self.tuned(w);
+        let pull = s.keys.attack_now || (s.keys.attack && !weapon::one_pull(w));
         let free = self.fight.cooldown <= 1.0e-9;
         let mut fire = false;
         let mut blow = false;
         if def.gun {
-            if s.keys.reload && self.fight.reload_left <= 0.0 && weapon::reload_amount(w, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
+            if s.keys.reload && self.fight.reload_left <= 0.0 && fit::reload_amount(tuned.magazine, self.fight.loaded[w as usize], self.bag.count(def.ammo)) > 0 {
                 self.start_reload(w);
             }
             if pull && free && self.fight.reload_left <= 0.0 {
@@ -424,7 +437,7 @@ impl Survival {
                     self.fight.loaded[w as usize] -= 1;
                     self.fight.cooldown += def.cooldown;
                     self.fight.shot = 0.0;
-                    self.fight.ready = if weapon::classic(w) { GUN_READY.max(def.cooldown) } else { GUN_READY };
+                    self.fight.ready = if weapon::one_pull(w) { GUN_READY.max(def.cooldown) } else { GUN_READY };
                     self.event(EventKind::Shot, px, py, pz, w as f64);
                 } else if self.bag.count(def.ammo) > 0 {
                     self.start_reload(w);
@@ -452,7 +465,7 @@ impl Survival {
             self.needs.spend(SWING_COST * def.stamina);
             self.event(EventKind::Swing, px, py, pz, w as f64);
         }
-        if fire || blow {
+        if (fire || blow) && ch.prone <= 0.0 {
             // the figure turns at once to where it strikes; its legs keep going the way they were
             if ch.speed > 0.0 {
                 ch.aside = wrap_angle(ch.yaw + ch.aside - boom.yaw);
@@ -460,18 +473,18 @@ impl Survival {
             ch.yaw = boom.yaw;
             self.player.yaw = ch.yaw;
         }
-        let bloom_left = if fire { weapon::bloom_after_shot(bloom) } else { bloom };
+        let bloom_left = if fire { fit::bloom_after(bloom, tuned.bloom) } else { bloom };
         // down the sights what is left of the shaking counts half
         let sighted = boom.sights >= survive_sights::SWAP;
         let steady = if sighted { 0.5 } else { 1.0 };
         // with ballistics only the sights are exact (where there are any: FANG_SIGHTS)
         let rough = if self.ballistics && self.sights.allowed && self.player.aiming && !sighted { survive_steady::UNSIGHTED } else { 0.0 };
         let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom_left);
-        self.fight.spread = if def.gun { cone + def.spread } else { 0.0 };
+        self.fight.spread = if def.gun { cone + tuned.stray + def.spread } else { 0.0 };
         self.pose_hands(s, world, ch, boom, w, fire);
         if fire {
             // the first shot of a burst leaves with the bloom as it was, not as it leaves it
-            let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom);
+            let cone = rough + steady * weapon::cone(w, self.player.aiming, self.player.moving, self.player.sprinting, bloom) + tuned.stray;
             self.fight.bloom = bloom_left;
             self.shoot(s, world, ch, w, cone);
             if self.ballistics {
@@ -487,13 +500,17 @@ impl Survival {
     // The arms for what the figure is doing, and the weapon where the posed hand then is.
     fn pose_hands(&mut self, s: &Step, world: &mut World, ch: &mut Character, boom: &Boom, w: u8, snap: bool) {
         let def = weapon::def(w);
-        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, &mut self.scratch);
+        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
         // the arms point from about the shoulder at what the cross-hair is on (far enough for a wall at arm's length)
         let tx = s.aim.target[0] - origin[0];
         let ty = s.aim.target[1] - origin[1];
         let tz = s.aim.target[2] - origin[2];
         let far = (tx * tx + ty * ty + tz * tz).sqrt().max(150.0);
-        let at = Vec3::new((origin[0] + dir[0] * far - ch.x) as f32, (origin[2] + dir[2] * far - ch.z - 48.0) as f32, (origin[1] + dir[1] * far - ch.y) as f32);
+        let mut over = origin[2] + dir[2] * far - ch.z - 48.0;
+        if ch.prone > 0.0 {
+            over = origin[2] + dir[2] * far - ch.lowered(ch.z + 48.0, lying::CHEST_UP);
+        }
+        let at = Vec3::new((origin[0] + dir[0] * far - ch.x) as f32, over as f32, (origin[1] + dir[1] * far - ch.y) as f32);
         let turned = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), ch.yaw + PI);
         let local = turned.conjugate().rotate(at.normalized());
         let swung_at = turned.conjugate().rotate(Vec3::new(-sin(boom.yaw), 0.0, -cos(boom.yaw)));
@@ -508,7 +525,7 @@ impl Survival {
             weapon: w,
             aim: Vec3::new(0.0, 0.0, 1.0),
             raised: def.gun && (self.player.aiming || self.fight.ready > 0.0),
-            reload: if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / def.reload) as f32 } else { -1.0 },
+            reload: if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / self.tuned(w).reload) as f32 } else { -1.0 },
             swung: self.fight.swung as f32,
             swings: self.fight.swings,
             met: self.fight.met,
@@ -519,10 +536,13 @@ impl Survival {
             crouch: ch.crouch,
             phase: phase,
             time: self.seconds as f32,
+            on: self.fitted.on(w),
         };
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
+        // and what of it a figure that lies holds (lying.rs)
+        ch.lie.grip = lying::LieGrip { kind: lying::kind(w), aside: aside, rise: survive_held::lie_rise(rise + ch.lie.tip, holding.on), reload: holding.reload, shot: holding.shot, dead: false };
         ch.invalidate_pose();
         self.fight.held = None;
         if def.gun && boom.sights >= survive_sights::SWAP {
@@ -540,22 +560,30 @@ impl Survival {
         let wrist = bones[HAND_R].transform_point(Vec3::ZERO);
         let along = bones[HAND_R].transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
         let grip = model.transform_point(wrist + along * PALM);
-        let (forward, up) = match ch.held {
+        let (mut forward, mut up) = match ch.held {
             Some(h) if !def.gun => (model.transform_dir(h.haft).normalized(), model.transform_dir(h.top).normalized()),
             _ => (turned.rotate(stance.forward), turned.rotate(stance.up)),
         };
+        let lain = ch.lain();
+        if lain > 0.0 && def.gun {
+            // lying, the gun points where the hands do
+            let along = model.transform_dir(ch.lie_ahead()).normalized();
+            forward = (forward * (1.0 - lain) + along * lain).normalized();
+            let flat = Vec3::new(0.0, 1.0, 0.0);
+            up = (up * (1.0 - lain) + (flat - forward * flat.dot(forward)) * lain).normalized();
+        }
         // While the right hand cycles a rifle the left hand still holds the fore-end steady.
-        let grip = grip - model.transform_dir(survive_held::hand_motion(holding, stance.forward, stance.up));
+        let grip = grip - model.transform_dir(survive_held::hand_motion(holding, stance.forward, stance.up)) * (1.0 - lain);
         let place = [ch.x + (grip.x as f64) * 100.0, ch.y + (grip.z as f64) * 100.0, (grip.y as f64) * 100.0];
-        self.fight.held = Some(InHand { weapon: w, at: place, forward: forward, up: up });
+        self.fight.held = Some(InHand { weapon: w, at: place, forward: forward, up: up, on: holding.on });
     }
 
     // The trigger pull: the noise, then each pellet, all off the same hand by the same error (attack-rules.js shotAngles).
     fn shoot(&mut self, s: &Step, world: &mut World, ch: &Character, w: u8, cone: f64) {
         let def = weapon::def(w);
         let (px, py) = (self.player.x, self.player.y);
-        self.loud(NOISE_SHOT * def.noise);
-        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, &mut self.scratch);
+        self.loud(NOISE_SHOT * self.tuned(w).noise);
+        let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
             None => s.aim.chest,
@@ -593,6 +621,7 @@ impl Survival {
             None => 1.0,
         };
         // the ground, which sight_blocked does not know
+        let mut ground = false;
         let steps = ((reach * t / GROUND_STEP).ceil() as i32).max(1);
         for i in 1..(steps + 1) {
             let f = t * (i as f64) / (steps as f64);
@@ -601,13 +630,14 @@ impl Survival {
             let z = from[2] + d[2] * reach * f;
             if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z < world.footing(x, y) {
                 t = f;
+                ground = true;
                 break;
             }
         }
         // the zombies it could meet
         let mut targets: Vec<weapon::Target> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
-        let chest = [b.px, b.py, self.player.z + CHEST];
+        let chest = [b.px, b.py, self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)];
         for i in 0..self.foes.list.len() {
             let z = self.foes.list[i];
             if !z.alive() {
@@ -639,6 +669,9 @@ impl Survival {
                 let near = (along - kind.radius * 0.6).max(0.0);
                 let at = [from[0] + b.ux * near, from[1] + b.uy * near, from[2] + b.slope * near];
                 self.fight.mark(at, true);
+                if w == weapon::CROSSBOW {
+                    self.bolt_back(world, [z.x, z.y, z.z + 8.0]);
+                }
                 at
             }
             None => {
@@ -646,11 +679,26 @@ impl Survival {
                 if t < 1.0 {
                     self.fight.mark(at, false);
                     self.chip(world, at, d, w);
+                    if w == weapon::CROSSBOW && ground {
+                        self.bolt_back(world, at);
+                    }
                 }
                 at
             }
         };
-        self.fight.tracers.push(Tracer { ax: muzzle[0], ay: muzzle[1], az: muzzle[2] as f32, bx: end[0], by: end[1], bz: end[2] as f32, ttl: TRACER_LIFE });
+        // a bolt draws no streak
+        if w != weapon::CROSSBOW {
+            self.fight.tracers.push(Tracer { ax: muzzle[0], ay: muzzle[1], az: muzzle[2] as f32, bx: end[0], by: end[1], bz: end[2] as f32, ttl: TRACER_LIFE });
+        }
+    }
+
+    // A bolt that has come down at `at`: in 6 cases of 10 it lies there to be taken again. (The draw is made for a bolt only, so that no other
+    // gun's shots move.)
+    pub(crate) fn bolt_back(&mut self, world: &World, at: [f64; 3]) {
+        if self.fight.rng.next_f32() < BOLT_BACK {
+            let z = world.stand(at[0], at[1], at[2]);
+            let _ = self.loot.lay(at[0], at[1], z, Stack { item: item::BOLTS, count: 1 }, Vec::new());
+        }
     }
 
     // A blow goes where the camera looks: the nearest zombie in the weapon's arc, with no wall between.
@@ -689,7 +737,7 @@ impl Survival {
             let dx = z.x - px;
             let dy = z.y - py;
             let d = dx * dx + dy * dy;
-            if d < near && weapon::blow_reaches(w, dx, dy, fx, fy) && world.sight_blocked([px, py, pz + CHEST], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_none() {
+            if d < near && weapon::blow_reaches(w, dx, dy, fx, fy) && world.sight_blocked([px, py, self.player.lowered(pz + CHEST, lying::CHEST_UP)], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_none() {
                 near = d;
                 best = Some(i);
             }
@@ -719,7 +767,7 @@ impl Survival {
             if !z.alive() || z.knock > 0.0 || (z.z - pz).abs() >= 40.0 || d > SHOVE_REACH || (d > SHOVE_TOUCH && dx * fx + dy * fy < SHOVE_COS * d) {
                 continue;
             }
-            if world.sight_blocked([px, py, pz + CHEST], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_some() {
+            if world.sight_blocked([px, py, self.player.lowered(pz + CHEST, lying::CHEST_UP)], [z.x, z.y, z.z + CHEST], &mut self.scratch).is_some() {
                 continue;
             }
             count += 1;
@@ -743,17 +791,22 @@ impl Survival {
     pub fn fight_props(&self, ox: f64, oy: f64, out: &mut Batch) {
         let place = |p: [f64; 3]| Vec3::new(((p[0] - ox) * 0.01) as f32, (p[2] * 0.01) as f32, ((p[1] - oy) * 0.01) as f32);
         if let Some(h) = self.fight.held.filter(|_h| !self.fight.unseen) {
-            let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / weapon::def(h.weapon).reload) as f32 } else { -1.0 };
+            let tuned = self.tuned(h.weapon);
+            let reload = if self.fight.reload_left > 0.0 { (1.0 - self.fight.reload_left / tuned.reload) as f32 } else { -1.0 };
             if self.sights.scoped() {
                 // through the scope there is no gun, no hand and no flash
                 self.scope_props(ox, oy, out);
             } else {
-                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0);
+                let from = out.mats.len();
+                survive_held::draw_action(out, h.weapon, place(h.at), h.forward, h.up, self.fight.shot as f32, reload, self.fight.loaded[h.weapon as usize] == 0, h.on, self.player.lying);
+                if !self.player.indoors {
+                    survive_held::keep_whole(out, from);
+                }
                 if self.sights.view {
                     self.sights_props(h, place(h.at), out);
                 }
-                if weapon::def(h.weapon).gun && self.fight.shot < FLASH_LIFE {
-                    let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG { 2.3 } else { 3.2 };
+                if weapon::def(h.weapon).gun && tuned.flash && self.fight.shot < FLASH_LIFE {
+                    let size = if h.weapon == weapon::PISTOL { 2.0 } else if h.weapon == weapon::SMG || h.weapon == weapon::REVOLVER { 2.3 } else if h.weapon == weapon::SAWN_OFF { 4.0 } else { 3.2 };
                     survive_held::build_flash(out, place(h.muzzle()), h.forward, size);
                 }
             }

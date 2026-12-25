@@ -125,6 +125,31 @@ fn on_foot(c: &mut Check) {
     c.line(a.keys == KEY_C && sneaks && !survival(&g).sneaking, "pad: B sneaks, on and off");
     play(&mut g, &mut h, &Pad::idle());
 
+    // with arms: B held half a second lies down, tapped it sneaks still (on letting go)
+    g.arms_on = true;
+    play(&mut g, &mut h, &Pad::idle());
+    let mut when = 0;
+    for n in 0..60 {
+        play(&mut g, &mut h, &held(PAD_EAST));
+        if when == 0 && survival(&g).lying {
+            when = n + 1;
+        }
+    }
+    play(&mut g, &mut h, &Pad::idle());
+    let lay = survival(&g).lying && !survival(&g).sneaking;
+    play(&mut g, &mut h, &held(PAD_EAST));
+    play(&mut g, &mut h, &Pad::idle());
+    let crouches = !survival(&g).lying && survival(&g).sneaking;
+    for _n in 0..90 {
+        play(&mut g, &mut h, &Pad::idle());
+    }
+    play(&mut g, &mut h, &held(PAD_EAST));
+    let early = survival(&g).sneaking;
+    play(&mut g, &mut h, &Pad::idle());
+    c.line(when >= 29 && when <= 32 && lay && crouches && early && !survival(&g).sneaking, "pad: with arms B held lies down, and tapped it gets up to a crouch and sneaks on letting go");
+    g.arms_on = false;
+    play(&mut g, &mut h, &Pad::idle());
+
     // the bag: Back opens it, held on it does not shut again, the stick marks a pocket, B shuts it and does not sneak
     play(&mut g, &mut h, &held(PAD_BACK));
     let mut open = survival(&g).bag_open;

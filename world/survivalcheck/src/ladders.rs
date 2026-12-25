@@ -3,7 +3,7 @@
 // over it; one shot off falls to the foot; who climbs has no hand for a weapon, so a gun's sights come down; and one shoots down from there. On a shop (`ladders`),
 // and to a barn's loft (`loft`). And what the player builds: never in a ladder's way, and who falls off it falls past the ladder.
 
-use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP};
+use fang::host::{BUTTON_LEFT, BUTTON_RIGHT, KEY_T, KEY_UP, KEY_Z};
 use survival::building::{self, SIDE};
 use survival::item;
 use survival::needs::Needs;
@@ -275,6 +275,39 @@ pub fn run(c: &mut Check, kind: u8) {
     let lies = find(&g, id).map_or(1.0e9, |z| z.z - hold.foot);
     c.line(killed && high > 25.0 && lies.abs() < 25.0, &format!("{}: shot {:.0} up the ladder it falls, and lies {:.0} over the foot", what, high, lies));
     aiming(c, &mut g, &hold, what);
+    crawled(c, &mut g, &hold, what);
+}
+
+// Lying before the ladder (docs/design/arms.md) and crawling at it: nobody climbs on his belly. On his feet again he climbs.
+fn crawled(c: &mut Check, g: &mut Game, hold: &Hold, what: &str) {
+    g.arms_on = true;
+    put(g, hold, 60.0, hold.foot);
+    let alone = |g: &mut Game, keys: u64| {
+        survival_mut(g).foes.list.clear();
+        play(g, keys, 0);
+        g.ch.climbing && (g.ch.prone > 0.0 || survival(g).lying)
+    };
+    alone(g, 0);
+    alone(g, KEY_Z);
+    for _n in 0..60 {
+        alone(g, 0);
+    }
+    let lay = g.ch.prone >= 1.0;
+    let (mut bad, mut n) = (false, 0);
+    while n < 300 && !g.ch.climbing {
+        bad = alone(g, KEY_UP) || bad;
+        n += 1;
+    }
+    let straight = g.ch.climbing;
+    if !straight {
+        bad = alone(g, KEY_Z) || bad;
+        for _n in 0..90 {
+            bad = alone(g, KEY_UP) || bad;
+        }
+    }
+    c.line(lay && !bad && g.ch.climbing && g.ch.prone == 0.0, &format!("{}: nobody climbs on his belly ({})", what, if straight { "at the ladder he is on his feet" } else { "he gets up first" }));
+    g.arms_on = false;
+    alone(g, 0);
 }
 
 // Down a gun's sights to the ladder and onto it; and from up there at somebody on the ground, with bullets that fly and without.

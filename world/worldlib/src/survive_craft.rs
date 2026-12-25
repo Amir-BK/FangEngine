@@ -268,7 +268,7 @@ impl Survival {
 
     // Places a zero-cost translucent blueprint on the best nearby surface.
     pub fn craft_place(&mut self, world: &World, recipe_id: u8) -> Result<u32, &'static str> {
-        if (recipe_id as usize) >= craft::COUNT {
+        if (recipe_id as usize) >= craft::count(self.arms) {
             return Err("unknown recipe");
         }
         if !self.craft_unlocked(recipe_id) {
@@ -887,7 +887,7 @@ impl Survival {
         let trimmed = arg.trim();
         if trimmed.is_empty() || trimmed == "list" {
             let mut out = String::from("craft:");
-            for i in 0..craft::COUNT {
+            for i in 0..craft::count(self.arms) {
                 let r = craft::def(i as u8);
                 out.push_str(&format!(" {} ({})", r.key, craft::surface_name(r.surface)));
             }

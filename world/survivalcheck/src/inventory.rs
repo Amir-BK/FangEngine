@@ -19,7 +19,7 @@ use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check
 const KEYS: [u64; 9] = [KEY_1, KEY_1 << 1, KEY_1 << 2, KEY_1 << 3, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
 
 // A game with nobody about and nothing lying, and one's things as `bag` says.
-fn game(bag: Bag) -> Game {
+pub(crate) fn game(bag: Bag) -> Game {
     let mut g = new_game();
     frame(&mut g, &input(0, 0));
     let s = survival_mut(&mut g);
@@ -30,11 +30,11 @@ fn game(bag: Bag) -> Game {
     g
 }
 
-fn give(g: &mut Game, what: ItemId, n: u16) {
+pub(crate) fn give(g: &mut Game, what: ItemId, n: u16) {
     survival_mut(g).bag.add(what, n);
 }
 
-fn act(g: &mut Game, a: Action) {
+pub(crate) fn act(g: &mut Game, a: Action) {
     survival_mut(g).act(a);
     frame(g, &input(0, 0));
 }
@@ -334,9 +334,9 @@ fn taking(c: &mut Check) {
 
 // ---- the window (invwin.rs), by keys, mouse and pad -------------------------------------------------------------------
 
-const FRAME: (i32, i32) = (1280, 720);
+pub(crate) const FRAME: (i32, i32) = (1280, 720);
 
-fn hot_keys() -> [Rect; 9] {
+pub(crate) fn hot_keys() -> [Rect; 9] {
     let mut keys = [Rect::new(0, 0, 0, 0); 9];
     for i in 0..9 {
         keys[i] = Rect::new(453 + i as i32 * 42, 636, 38, 38);
@@ -345,7 +345,7 @@ fn hot_keys() -> [Rect; 9] {
 }
 
 // One frame of the window and the game with this input, as worldvk does it.
-fn drive(g: &mut Game, win: &mut Window, i: &Input) {
+pub(crate) fn drive(g: &mut Game, win: &mut Window, i: &Input) {
     frame(g, i);
     let mut asks: Vec<Action> = Vec::new();
     {
@@ -362,14 +362,14 @@ fn drive(g: &mut Game, win: &mut Window, i: &Input) {
     }
 }
 
-fn press(g: &mut Game, win: &mut Window, key: u64) {
+pub(crate) fn press(g: &mut Game, win: &mut Window, key: u64) {
     drive(g, win, &input(key, 0));
     drive(g, win, &input(0, 0));
     drive(g, win, &input(0, 0));
 }
 
 // The pointer to the middle of a spot, with the button as `buttons` says.
-fn point(g: &mut Game, win: &mut Window, spot: Spot, buttons: u8) {
+pub(crate) fn point(g: &mut Game, win: &mut Window, spot: Spot, buttons: u8) {
     let to = {
         let s = survival(g);
         let view = s.window_view(people::Outfit::default());
@@ -390,7 +390,7 @@ fn point(g: &mut Game, win: &mut Window, spot: Spot, buttons: u8) {
     drive(g, win, &i);
 }
 
-fn drag(g: &mut Game, win: &mut Window, from: Spot, to: Spot, key: u64) {
+pub(crate) fn drag(g: &mut Game, win: &mut Window, from: Spot, to: Spot, key: u64) {
     point(g, win, from, 0);
     point(g, win, from, BUTTON_LEFT);
     let mut i = input(key, 0);

@@ -5,6 +5,7 @@
 #   Every part of the program (part("..") in its main.rs) runs as a process of its own, JOBS at once (12, or the machine's cores if fewer).
 [ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
+mkdir -p build
 rm -f build/survivalcheck build/survivalcheck-o3 build/survivalcheck-rustc   # a build that fails must not pass on the last binary
 export EXAMPLES=survivalcheck
 (bash tools/build-rustc.sh && bash tools/build.sh && OUT_SUFFIX=-o3 bash tools/build.sh -O3) > build/survival-build.txt 2>&1 || { tail -20 build/survival-build.txt; echo "FAIL build"; exit 1; }

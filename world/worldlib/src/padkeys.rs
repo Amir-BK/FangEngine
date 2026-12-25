@@ -163,19 +163,24 @@ fn menu() -> [Bind; 12] {
     ]
 }
 
+const HELD: f32 = 0.5; // seconds B is held to lie down (arms)
+
 // What the pad holds from one frame to the next.
 pub struct Hands {
     keys: PadKeys,
     flying: bool, // the plane's stick is where the pad put it
+    b: f32,       // arms: how long B has been held on foot; negative: it has done its lying down
 }
 
 impl Hands {
     pub fn new() -> Hands {
-        Hands { keys: PadKeys::new(), flying: false }
+        Hands { keys: PadKeys::new(), flying: false, b: 0.0 }
     }
 
     // The frame's keys, buttons, wheel and mouse motion of the pad, for what the player is doing now.
     pub fn step(&mut self, pad: &Pad, game: &Game, dt: f32) -> Added {
+        let b = self.b;
+        self.b = 0.0;
         // the look is mouse motion, and a pixel of that turns by mouse_sens
         let look = LOOK / game.mouse_sens.max(1e-5);
         if let Some(s) = &game.survival {
@@ -206,12 +211,34 @@ impl Hands {
             return self.keys.step(pad, 5, &car(), look, dt);
         }
         if let Some(s) = &game.survival {
-            return self.keys.step(pad, 6, &walk(), if s.player.aiming { look * LOOK_AIMING / LOOK } else { look }, dt);
+            let mut a = self.keys.step(pad, 6, &walk(), if s.player.aiming { look * LOOK_AIMING / LOOK } else { look }, dt);
+            if s.arms {
+                self.lie(&mut a, b, dt);
+            }
+            return a;
         }
         if game.char_mode {
             return self.keys.step(pad, 7, &roam(), look, dt);
         }
         self.keys.step(pad, 8, &fly(), look, dt)
+    }
+
+    // B with arms: tapped it is C as ever, on letting go; held for half a second it is Z, lie down.
+    fn lie(&mut self, a: &mut Added, was: f32, dt: f32) {
+        let held = a.keys & KEY_C != 0;
+        a.keys &= !KEY_C;
+        if !held {
+            if was > 0.0 {
+                a.keys |= KEY_C;
+            }
+        } else if was < 0.0 {
+            self.b = was;
+        } else if was + dt >= HELD {
+            a.keys |= KEY_Z;
+            self.b = -1.0;
+        } else {
+            self.b = was + dt;
+        }
     }
 
     // The keys of the pad while a menu is open.

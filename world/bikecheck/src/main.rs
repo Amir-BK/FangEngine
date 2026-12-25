@@ -5,7 +5,7 @@
 // text is the same from every build; tools/check-bikes.sh compares them. Exit status 1 if anything fails.
 
 use fang::math::Vec3;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_DOWN, KEY_E, KEY_F, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_DOWN, KEY_E, KEY_F, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP, KEY_Z};
 use survival::bag::Stack;
 use survival::senses::Mind;
 use survival::{foe, item, weapon};
@@ -1310,6 +1310,26 @@ fn check_rising(rep: &mut Report) {
     let last = if head.len() > 0 { head[head.len() - 1] } else { 0.0 };
     let t = (frames as f64) / 60.0;
     rep.check("s.rise", fell && start == Some(0.0) && stayed && t > 0.7 && t < 0.9 && low < 20.0 && last > 35.0, "coming off, the figure goes down and gets up again, and its place does not change for any key", &format!("{} s, stayed {}, the head {} units up at the lowest and {} at the end", fx(t, 1), stayed, fx(low, 0), fx(last, 0)));
+    // Z (docs/design/arms.md) does nothing until one is up again, then it lies down; and who gets on a bicycle lying is up at once
+    let mut g = rider_game(None);
+    g.arms_on = true;
+    hold(&mut g, 0, 2);
+    if let Some(b) = g.bikes.as_mut() {
+        b.spill();
+        b.abandon(&mut g.world, true);
+    }
+    step(&mut g, 0);
+    let getting_up = g.ch.rising().is_some();
+    hold(&mut g, KEY_Z, 10);
+    let refused = g.ch.rising().is_some() && !surv(&g).lying && g.ch.prone == 0.0;
+    hold(&mut g, 0, 60);
+    hold(&mut g, KEY_Z, 2);
+    hold(&mut g, 0, 120);
+    let lies = surv(&g).player.lying;
+    step(&mut g, KEY_F);
+    step(&mut g, 0);
+    let on = g.riding() && !surv(&g).player.lying && g.ch.prone == 0.0;
+    rep.check("s.lie", getting_up && refused && lies && on, "Z waits until one is up again after coming off; and one who lies gets on to a bicycle at once", &format!("getting up {}, stays so with Z {}, lies a moment later {}, on the bicycle {}", getting_up, refused, lies, on));
     // with a car in reach: F takes nothing until one is up again, and then the nearest, which is the bicycle that lies there
     let mut g = rider_game(None);
     g.enable_cars();

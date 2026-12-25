@@ -7,6 +7,7 @@ use survival::ballistics::{self, Round, METRE};
 use survival::foe;
 use survival::weapon;
 
+use crate::lying;
 use crate::onslaught::Tracer;
 use crate::survive::{EventKind, Survival, CHEST};
 use crate::world::World;
@@ -38,9 +39,15 @@ impl Survival {
         }
     }
 
-    // The distance in metres that the sights of gun `w` are set to.
+    // The distances in metres that the sights on gun `w` can be set to: its own, and through a fitted scope the hunting rifle's. (One on a
+    // crossbow is marked for bolts.)
+    pub fn distances(&self, w: u8) -> &'static [f64] {
+        ballistics::zeros(if self.tuned(w).scope && w != weapon::CROSSBOW { weapon::RIFLE } else { w })
+    }
+
+    // The one they are set to.
     pub fn zero_of(&self, w: u8) -> f64 {
-        let all = ballistics::zeros(w);
+        let all = self.distances(w);
         all[(self.fight.zero[w as usize] as usize).min(all.len() - 1)]
     }
 
@@ -91,7 +98,10 @@ impl Survival {
         };
         let to = [a[0] + d[0] * end, a[1] + d[1] * end, a[2] + d[2] * end];
         let seen = if f.fresh { f.muzzle } else { a };
-        self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
+        // a bolt draws no streak
+        if f.round.weapon != weapon::CROSSBOW {
+            self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
+        }
         if let Some((i, zone, _)) = hit {
             let w = f.round.weapon;
             let z = self.foes.list[i];
@@ -104,10 +114,16 @@ impl Survival {
                 self.event(EventKind::Headshot, z.x, z.y, z.z, z.kind as f64);
             }
             self.fight.mark(to, true);
+            if w == weapon::CROSSBOW {
+                self.bolt_back(world, [z.x, z.y, z.z + 8.0]);
+            }
             return true;
         }
         if stopped {
             self.fight.mark(to, false);
+            if ground && f.round.weapon == weapon::CROSSBOW {
+                self.bolt_back(world, to);
+            }
             if !ground && long > 0.0 {
                 // a wall or a tree wears by what force it has left
                 self.chip_by(world, to, [d[0] / long, d[1] / long, d[2] / long], ballistics::damage(&f.round));
@@ -142,7 +158,7 @@ impl Survival {
             return None;
         }
         let (ux, uy) = (d[0] / flat, d[1] / flat);
-        let chest = [f.from[0], f.from[1], self.player.z + CHEST];
+        let chest = [f.from[0], f.from[1], self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)];
         let mut near = 1.0e9;
         let mut which = None;
         for i in 0..self.foes.list.len() {

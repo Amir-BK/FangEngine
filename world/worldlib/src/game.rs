@@ -163,6 +163,7 @@ pub struct Game {
     pub ballistics: Option<bool>, // whether its rounds fly, whatever the mode says (set_ballistics)
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
+    pub arms_on: bool, // lying down, guns that wander, the newer weapons and what is fitted to them (docs/design/arms.md; FANG_ARMS): set it before enable_survival
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub mob: Option<Mob>, // ... and the server's zombies there, to be drawn and heard (mob.rs)
     pub flight: Option<Flight>, // the aeroplane (flight.rs); present when the world has airfields
@@ -242,6 +243,7 @@ impl Game {
             ballistics: None,
             survival: None,
             sights_on: false,
+            arms_on: false,
             led: None,
             mob: None,
             flight: flight,
@@ -573,6 +575,7 @@ impl Game {
         s.newcomer = self.life == 0 && self.newcomers;
         s.set_mode(self.mode);
         s.ballistics = self.ballistics.unwrap_or(self.mode.ballistics);
+        s.arms = self.arms_on;
         if let Some(old) = &self.survival {
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
@@ -1865,15 +1868,20 @@ impl Game {
                     self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
                 }
             }
-            if !climbed {
+            let turned = self.ch.yaw;
+            if !climbed && self.ch.prone > 0.0 {
+                let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
+                self.ch.crawl(dt, dir, look, fwd < 0.0);
+            } else if !climbed {
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
-            if gait.face_camera && dir.is_none() && !climbed {
+            if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {
                 // standing still and aiming: the figure turns on the spot
                 self.ch.turn_to(self.boom.yaw, dt);
             }
             if self.world.collide && !held && !climbed {
                 self.ch.collide(ox, oy, &self.world, &mut self.obs_scratch);
+                self.ch.lie_clear(ox, oy, turned, &self.world, &mut self.obs_scratch);
                 if let Some(f) = &self.flight {
                     f.push_walker(&mut self.ch.x, &mut self.ch.y, BODY_RADIUS);
                 }
@@ -1923,7 +1931,11 @@ impl Game {
                 self.cam.pitch = -0.04;
             }
             if let Some(s) = self.survival.as_mut() {
-                let (dx, dy, dz) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y, self.cam.alt - self.ch.z - CHEST);
+                let mut dz = self.cam.alt - self.ch.z - CHEST;
+                if self.ch.prone > 0.0 {
+                    dz = self.cam.alt - self.ch.lowered(self.ch.z + CHEST, crate::lying::CHEST_UP);
+                }
+                let (dx, dy) = (self.cam.x - self.ch.x, self.cam.y - self.ch.y);
                 s.fight.unseen = self.boom.sights < survive_sights::SWAP && s.player.indoors && dx * dx + dy * dy + dz * dz < SQUEEZED * SQUEEZED;
             }
             ground = self.ch.z;
@@ -2192,6 +2204,7 @@ impl Game {
         if let Some(s) = self.survival.as_mut() {
             s.diving = self.dive.is_some();
             s.sights.allowed = self.sights_on;
+            s.arms = self.arms_on;
             s.sights.blocked = self.pointer.console || self.bikes.as_ref().map_or(false, |b| b.riding()); // the console or the map is open, or one rides
             s.ride = self.bikes.as_ref().and_then(|b| b.riding_now());
             s.bell = self.bikes.as_ref().map_or(false, |b| b.bell_now());

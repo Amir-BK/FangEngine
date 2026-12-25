@@ -11,6 +11,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `mercy`: softer bites in the first minute and when nearly dead; a bandage and a fire bottle at the start; a pistol, a bat and an evening start after a death | yes | no: every life begins at 08:00 with a bat, food and water on the ground ahead |
 | `guides`: the screen points to the nearest door, car, crate and crowd | yes | no |
 | `ballistics`: bullets take time, drop, lose speed and drift ([aiming.md](aiming.md)); the setting "Advanced Ballistics" can say otherwise | no | yes |
+| `sway`: how much a gun wanders in the hands, Shift holds the breath ([arms.md](arms.md)) | six tenths | in full |
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
 | `beacon`: the radio tower's switch works: full power calls the whole night's pack there, and who holds out gets an answer and its crate ([landmarks.md](landmarks.md), "The signal") | yes | no: the tower hums and sends as ever, its switch is dead |
 | `appetite`: how fast food and water run down, beside ZombieGame's | 1: water lasts half a day of the clock (15 minutes), food two thirds | 0.5: water lasts a whole day (30 minutes), food a day and a third |

@@ -619,17 +619,36 @@ fits, changes places or cannot go there. **R** turns what you drag, **Ctrl** tak
 the arrows (or WASD) move the mark, **Enter** takes or uses it, **M** picks it up and puts it down, **X** drops it, **E** takes all of an open
 container or garment, **I** closes. With a gamepad: the table under [Gamepad](#gamepad).
 
+**Parts for guns** (on in the full game; `FANG_ARMS=0` turns them off): with a gun in your hands, a row under it has its places: muzzle, sight, rail, magazine. Drag a
+part there or onto the gun, or double click it; click what is fitted, or drag it off, to take it off. A suppressor, one of scrap (made at a
+bench from 2 scrap and 1 tape), a red dot, a rifle scope, a foregrip, a bipod and an extended magazine; which gun takes which is in
+[docs/design/arms.md](docs/design/arms.md). A part belongs to the kind of gun: every pistol you carry has what one has. What is fitted is seen,
+on the gun in your hands and down the sights (a red dot shows its dot, a scope on an AK or a Mosin works as the hunting rifle's). Testers: `fit red_dot`
+in the console puts a new part on the gun in the hands, `fit none` takes them all off into the bag.
+
 The **submachine gun** fires as long as the button is held: 30 rounds, on the pistol's 9 mm. Some police stations and
 army bases have one, and so does the first supply crate. In the console (F1): `give smg` and `give ammo9 60`.
+In the full game there are nine more weapons with rounds of their own: an AK-47 and a service rifle that fire while the button is held (army
+bases), a revolver, a sawn-off shotgun, an all but silent crossbow whose bolts mostly lie there again, and a machete, a fire axe, a crowbar
+and a sledgehammer. Police stations, barns, sheds, the fire station, watch posts and other places have them now and then
+([docs/design/arms.md](docs/design/arms.md)); `FANG_ARMS=0` takes them away. In the console: `give ak`, `give ammo762 90`, `give crossbow`, `give bolts 12`.
 With a gun in hand the **right mouse button** has two uses. **Held**, it aims over the shoulder. **Tapped** (let go within 0.2 s), it looks
 down the gun's sights, and stays there without a button until the next press; running, another weapon, a window, water, a vehicle, a
 wardrobe and death lower the sights too, and a reload lowers them while it lasts. In them one walks, and **C** still crouches. The hunting
 rifle's **scope** magnifies 4, 6 or 8 times, chosen with the wheel. In the window it is `FANG_SIGHTS` (on; `0` turns it off).
 
 **Advanced ballistics**, on in Hardcore Survival and off in Arcade, make bullets take time, drop, lose force and drift in the wind (three times as
-much as real ones, since nobody is farther than about 100 m). Then a gun wanders a little down its sights and climbs with every shot, and one aims better
-through them than over the shoulder. Standing in the sights, **Shift** holds the breath for up to four seconds, which costs stamina; **Z** sets the sights to the
-next distance, which the screen shows beside the weapon. "Advanced Ballistics" in the menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+much as real ones, since nobody is farther than about 100 m). Then a gun climbs with every shot, and one aims better through its sights than over the shoulder.
+**Page Up** and **Page Down** set the sights to the next farther and nearer distance, which the screen shows beside the weapon. "Advanced Ballistics" in the
+menu (Audio & HUD) or `FANG_BALLISTICS=0|1` turns them on or off in either mode.
+
+**A gun that is aimed wanders**, with ballistics or without: a little down the sights, two and a half times as much over the shoulder, less crouched or in
+Arcade, more walking or tired. **Shift** held while aiming and standing still holds the breath for up to four seconds, which costs stamina.
+
+**Z** lies down, and gets up again; **C** gets up to a crouch and **Space** stands up (on a gamepad: hold **B**). Lying one is hard to see and to hear, a gun wanders
+a quarter as much, and one crawls, slowly. There is no lying down against a wall, on a steep slope or in deep water; a click with anything that is no gun, a blow,
+a ladder or a car gets one up. (`FANG_ARMS=0` takes all this back: then a gun wanders only with ballistics and only down the sights, and **Z** sets the sights'
+distance.)
 
 **Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
@@ -678,7 +697,7 @@ walking and steering a car are on or off, as with keys.
 | A | use | take or use | use (standing) | handbrake | wheel brakes | select |
 | X | reload | take all |  | radio | flaps | |
 | Y | get in | pick up, put down | get off | get out | get out | |
-| B | sneak | close |  | | assist | back |
+| B | sneak; held: lie down | close |  | | assist | back |
 | Cross | hotbar 1 to 4 | choose | eat, drink 1 to 4 | eat, drink 1 to 4 | eat, drink 1 to 4 | choose |
 | Back | bag | close | bag (standing) | | | |
 

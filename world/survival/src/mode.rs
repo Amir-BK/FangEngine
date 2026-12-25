@@ -15,12 +15,13 @@ pub struct Mode {
     pub guides: bool,  // the screen says where the nearest door, car and crowd are
     pub ballistics: bool, // bullets take time, drop and drift (ballistics.rs); a player may choose otherwise
     pub fast: bool,    // zombies are faster than ZombieGame's, and more of them are ferals (foe.rs)
+    pub sway: f64,     // how much a gun wanders in the hands (survive_steady.rs), times ballistics::sway's
     pub appetite: f64, // how fast food and water run down, beside ZombieGame's (needs.rs): at 1 water lasts half a day, at a half a whole one
     pub voxel_build: bool, // Voxel Build Mode: the player can build with cubes (building.rs); the switch FANG_VOXEL_BUILD=0 or 1 says otherwise
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, appetite: 1.0, voxel_build: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, appetite: 0.5, voxel_build: false };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {

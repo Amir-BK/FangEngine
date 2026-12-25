@@ -13,6 +13,8 @@ pub use gamerules_rs::things::{grid, slot, stack, BACK, HANDS, HEAD, INSIDE, LEG
 
 // Cell::place of the grid of the garment that is open where it lies on the ground: no place of one's own.
 pub const LYING: u8 = INSIDE + PLACES;
+// Cell::place of the places of the gun in the hands, x the place (fit.rs): what is there is in no list.
+pub const FITTED: u8 = LYING + 1;
 pub const KEYS: usize = 9;
 
 // A thing by itself: on the ground, on a shelf, in a searched container.

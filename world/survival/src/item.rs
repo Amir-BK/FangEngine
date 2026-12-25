@@ -72,7 +72,27 @@ pub const NAIL_BAT: ItemId = 56; // crafted: survival::craft
 pub const SPEAR: ItemId = 57;
 pub const JAM_BREAD: ItemId = 58;
 pub const CHEESE_BREAD: ItemId = 59;
-pub const COUNT: usize = 60;
+pub const AK: ItemId = 60; // the ids from here to 79: docs/design/arms.md
+pub const CARBINE: ItemId = 61;
+pub const REVOLVER: ItemId = 62;
+pub const SAWN_OFF: ItemId = 63;
+pub const CROSSBOW: ItemId = 64;
+pub const MACHETE: ItemId = 65;
+pub const FIRE_AXE: ItemId = 66;
+pub const CROWBAR: ItemId = 67;
+pub const SLEDGE: ItemId = 68;
+pub const AMMO_762: ItemId = 69;
+pub const AMMO_556: ItemId = 70;
+pub const AMMO_44: ItemId = 71;
+pub const BOLTS: ItemId = 72;
+pub const SUPPRESSOR: ItemId = 73; // what is fitted to a gun
+pub const MUFFLER: ItemId = 74;
+pub const RED_DOT: ItemId = 75;
+pub const SCOPE: ItemId = 76;
+pub const FOREGRIP: ItemId = 77;
+pub const BIPOD: ItemId = 78;
+pub const BIG_MAGAZINE: ItemId = 79;
+pub const COUNT: usize = 80;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
@@ -83,6 +103,7 @@ pub enum Kind {
     Ammo,
     Material,
     Gear,
+    Part, // fitted to a gun
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +191,26 @@ fn table(id: ItemId) -> ItemDef {
         CARGO_PANTS => row("Cargo pants", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         TEE => row("T-shirt", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         JEANS => row("Jeans", Kind::Gear, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        AK => row("AK-47", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::AK),
+        CARBINE => row("Service rifle", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::CARBINE),
+        REVOLVER => row("Revolver", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::REVOLVER),
+        SAWN_OFF => row("Sawn-off shotgun", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SAWN_OFF),
+        CROSSBOW => row("Crossbow", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::CROSSBOW),
+        MACHETE => row("Machete", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::MACHETE),
+        FIRE_AXE => row("Fire axe", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::FIRE_AXE),
+        CROWBAR => row("Crowbar", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::CROWBAR),
+        SLEDGE => row("Sledgehammer", Kind::Weapon, 1, 0.0, 0.0, 0.0, false, weapon::SLEDGE),
+        AMMO_762 => row("7.62mm rounds", Kind::Ammo, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        AMMO_556 => row("5.56mm rounds", Kind::Ammo, 15, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        AMMO_44 => row(".44 rounds", Kind::Ammo, 6, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BOLTS => row("Crossbow bolts", Kind::Ammo, 3, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SUPPRESSOR => row("Suppressor", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        MUFFLER => row("Scrap suppressor", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        RED_DOT => row("Red dot sight", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        SCOPE => row("Rifle scope", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        FOREGRIP => row("Foregrip", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BIPOD => row("Bipod", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
+        BIG_MAGAZINE => row("Extended magazine", Kind::Part, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
         _ => row("Dirty clothes", Kind::Material, 1, 0.0, 0.0, 0.0, false, weapon::FISTS),
     }
 }
@@ -184,7 +225,7 @@ fn lower(text: &str) -> String {
 }
 
 // The short word for each item, in the order of the ids.
-pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread"];
+pub const WORDS: [&str; COUNT] = ["beans", "soup", "ration_bar", "chips", "chocolate", "crackers", "apple", "peanut_butter", "soda", "cereal", "mre", "water", "bandage", "medkit", "bat", "knife", "hatchet", "pistol", "shotgun", "rifle", "ammo9", "shells", "ammo308", "wood", "nails", "cloth", "scrap", "dirty_clothes", "mosin", "garand", "winchester", "bread", "cheese", "pear", "jam", "berries", "mushrooms", "twine", "tape", "batteries", "soap", "daypack", "field_pack", "hiking_pack", "tactical_pack", "cap", "beanie", "boonie", "jacket", "hoodie", "vest", "cargo_pants", "smg", "fire_bottle", "tee", "jeans", "nail_bat", "spear", "jam_bread", "cheese_bread", "ak", "carbine", "revolver", "sawn_off", "crossbow", "machete", "fire_axe", "crowbar", "sledgehammer", "ammo762", "ammo556", "ammo44", "bolts", "suppressor", "muffler", "red_dot", "scope", "foregrip", "bipod", "big_magazine"];
 
 // The item of a short word, of a name or of a number: case does not matter and `_` stands for a space ("water", "canned_beans",
 // "9mm_rounds", "17").

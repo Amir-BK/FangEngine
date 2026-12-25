@@ -6,6 +6,7 @@ use survival::bag::Stack;
 use survival::item;
 use worldgen::hash::mix;
 
+use survival::senses;
 use crate::animal;
 use crate::character::wrap_angle;
 use crate::housechange::{self, Raised};
@@ -211,7 +212,9 @@ impl Wildlife {
                 continue;
             }
             let mut range = if a.kind == DEER { 430.0 } else { 260.0 };
-            if player.sneaking {
+            if player.lying {
+                range *= senses::SIGHT_LYING / senses::SIGHT;
+            } else if player.sneaking {
                 range *= 0.44;
             } else if player.sprinting || !player.on_foot {
                 range *= 1.65;

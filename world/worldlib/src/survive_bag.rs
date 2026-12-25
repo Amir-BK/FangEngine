@@ -1,14 +1,15 @@
 // survive_bag - what is done with one's things in single player (docs/design/inventory.md): the keys 1 to 9, what the window asks for, and
 // a garment that is open where it lies on the ground. The inventory and its moves are survival::bag's, what lies on the ground survive_loot's.
 
-use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LYING};
+use survival::bag::{self, Cell, Entry, Stack, FITTED, HANDS, INSIDE, LYING};
+use survival::fit::{self, Dest};
 use survival::item::{self, ItemId, Kind};
 use survival::loot;
 use survival::needs::Consumed;
 use survival::weapon;
 
 use crate::character::Character;
-use crate::invwin::{Found, Near, Opened, View};
+use crate::invwin::{Found, Gunsmith, Near, Opened, View};
 use crate::people::Outfit;
 use crate::shelves::distance_to;
 use crate::survive::{Action, EventKind, Survival};
@@ -149,8 +150,12 @@ impl Survival {
             None => return,
         };
         let what = e.item;
-        if cell.place == LYING {
+        if cell.place == FITTED {
+            self.fit_off(cell, Dest::Room);
+        } else if cell.place == LYING {
             self.use_lying(cell, what);
+        } else if self.is_for_the_gun(cell) {
+            self.fit_on(cell);
         } else if self.rag(what) {
             self.bind_with(cell);
         } else if bag::is_clothing(what) {
@@ -171,6 +176,9 @@ impl Survival {
 
     // What is named by a cell, one's own or of the opened garment.
     pub fn thing_in(&self, cell: Cell) -> Option<Entry> {
+        if cell.place == FITTED {
+            return self.fitted_at(cell);
+        }
         if cell.place != LYING {
             return self.bag.get(cell);
         }
@@ -183,6 +191,10 @@ impl Survival {
 
     // What has (x, y) of a place among its cells, by the cell it is named by; place LYING: of the opened garment.
     pub fn covering(&self, place: u8, x: u8, y: u8) -> Option<Cell> {
+        if place == FITTED {
+            let cell = Cell::new(FITTED, x, y);
+            return self.fitted_at(cell).map(|_e| cell);
+        }
         if place != LYING {
             return bag::covering(&self.bag.list, place, x, y);
         }
@@ -203,6 +215,10 @@ impl Survival {
 
     // Takes in hand; what was there goes back to where it came from, else into any room, else nothing happens and the player is told.
     fn hold_cell(&mut self, cell: Cell) {
+        // (the hands are where the gun is)
+        if cell.place == FITTED {
+            return;
+        }
         let what = match self.thing_in(cell) {
             Some(e) => e.item,
             None => return,
@@ -251,6 +267,8 @@ impl Survival {
             if self.bag.use_at(cell, &mut self.needs) != Consumed::Nothing {
                 self.used(what);
             }
+        } else if !aboard && self.is_for_the_gun(cell) {
+            self.fit_on(cell);
         } else if aboard {
             if weapon::def(item::def(what).weapon).gun {
                 self.hold_cell(cell);
@@ -281,6 +299,24 @@ impl Survival {
             Some(e) => e,
             None => return,
         };
+        // what is on a gun comes off into a cell of one's own, and nowhere else; onto a place of the gun, or onto the gun, goes a part
+        // of the bag
+        if from.place == FITTED {
+            if to.place != FITTED && to.place != LYING {
+                self.fit_off(from, Dest::Cell(to, turned));
+            }
+            return;
+        }
+        if to.place == FITTED {
+            if from.place != LYING && self.is_for_the_gun(from) && fit::slot_of(e.item) == Some(to.x as usize) {
+                self.fit_on(from);
+            }
+            return;
+        }
+        if to.place == HANDS && from.place != LYING && self.is_for_the_gun(from) {
+            self.fit_on(from);
+            return;
+        }
         if from.place != LYING && to.place != LYING {
             match bag::move_across(&mut self.bag, None, from, None, to, turned, count, &mut self.hand_from) {
                 Some(left) => self.lay_left(left),
@@ -317,6 +353,10 @@ impl Survival {
 
     // Lets fall what is in a cell, with all that is in it.
     pub(crate) fn drop_cell(&mut self, cell: Cell) {
+        if cell.place == FITTED {
+            self.fit_off(cell, Dest::Ground);
+            return;
+        }
         let parted = if cell.place == LYING {
             let mut list = match self.lying_list() {
                 Some(l) => l,
@@ -388,7 +428,8 @@ impl Survival {
         for w in self.loot.within.iter() {
             near.push(Near { id: w.id, item: w.stack.item, count: w.stack.count, cargo: &[] });
         }
-        View { list: &self.bag.list, hot: self.bag.hot, home: self.hand_from, bag_open: self.bag_open, found: found, opened: opened, near: near, outfit: outfit, mark: self.selected, shared: None }
+        let gun = if self.arms { Some(Gunsmith { fitted: self.fitted, loaded: self.fight.loaded }) } else { None };
+        View { gun: gun, list: &self.bag.list, hot: self.bag.hot, home: self.hand_from, bag_open: self.bag_open, found: found, opened: opened, near: near, outfit: outfit, mark: self.selected, shared: None }
     }
 
     // Can a thing on the ground be reached from where the player stands?
@@ -438,6 +479,10 @@ impl Survival {
     }
 
     fn take_ground_to(&mut self, id: u32, to: Cell, turned: bool, count: u16) {
+        // (onto a gun goes only what is in the bag)
+        if to.place == FITTED {
+            return;
+        }
         if id & OF_HOUSE != 0 {
             self.take_within_to(id, to, turned, count);
             return;
@@ -508,7 +553,7 @@ impl Survival {
         list.push(bag::loose(st.item, st.count));
         let from = Cell::on(HANDS);
         // (a container and an opened garment are never open at once)
-        if to.place == LYING {
+        if to.place == LYING || to.place == FITTED {
             return;
         }
         match bag::move_across(&mut self.bag, Some(&mut list), from, None, to, turned, count, &mut self.hand_from) {
@@ -540,6 +585,9 @@ impl Survival {
 
     // A thing dragged onto a key.
     fn bind_cell(&mut self, key: usize, cell: Cell) {
+        if cell.place == FITTED {
+            return;
+        }
         if let Some(e) = self.thing_in(cell) {
             self.bag.bind(key, e.item);
         }

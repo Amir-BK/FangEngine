@@ -5,6 +5,7 @@
 use fang::rng::Rng;
 use survival::breaking;
 use survival::building;
+use survival::fit;
 use survival::foe;
 use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
@@ -90,19 +91,41 @@ fn half(phase: f32) -> bool {
 }
 
 fn shot_of(w: u8) -> &'static str {
-    match w {
+    shot_name(w).unwrap_or("rifle")
+}
+
+// The shot a gun has of its own: a preset of sounds/gun.presets (survivalcheck walks them all).
+pub fn shot_name(w: u8) -> Option<&'static str> {
+    Some(match w {
         weapon::PISTOL => "pistol",
         weapon::SHOTGUN => "shotgun",
         weapon::SMG => "smg",
         weapon::MOSIN => "mosin",
         weapon::GARAND => "garand",
         weapon::WINCHESTER => "winchester",
-        _ => "rifle",
-    }
+        weapon::RIFLE => "rifle",
+        weapon::AK => "ak",
+        weapon::CARBINE => "carbine",
+        weapon::REVOLVER => "revolver",
+        weapon::SAWN_OFF => "sawn_off",
+        weapon::CROSSBOW => "crossbow",
+        _ => return None,
+    })
+}
+
+// And the swing of what one strikes with: a preset of sounds/blow.presets.
+pub fn swing_name(w: u8) -> Option<&'static str> {
+    Some(match w {
+        weapon::FISTS | weapon::NAIL_BAT | weapon::SPEAR => "swing_fists",
+        weapon::BAT => "swing_bat",
+        weapon::KNIFE | weapon::HATCHET | weapon::MACHETE => "swing_blade",
+        weapon::FIRE_AXE | weapon::CROWBAR | weapon::SLEDGE => "swing_heavy",
+        _ => return None,
+    })
 }
 
 fn blade(w: u8) -> bool {
-    w == weapon::KNIFE || w == weapon::HATCHET
+    w == weapon::KNIFE || w == weapon::HATCHET || w == weapon::MACHETE || w == weapon::FIRE_AXE
 }
 
 fn flat(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
@@ -203,6 +226,9 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::Used => "used",
         EventKind::Dropped => "dropped",
         EventKind::NoRoom => "no room",
+        EventKind::PartOn => "part on",
+        EventKind::PartOff => "part off",
+        EventKind::NoFit => "no fit",
         EventKind::NightWarning => "night warning",
         EventKind::NightFalls => "night falls",
         EventKind::Pack => "pack",
@@ -405,13 +431,16 @@ impl Once {
         }
         match e.kind {
             EventKind::Shot => {
-                let i = self.ring(game, "gun", shot_of(e.amount as u8), chest, 8.0, 1.0);
+                // through a suppressor: duller, quieter, and heard less far
+                let w = e.amount as u8;
+                let hushed = s.fitted.on(w)[fit::MUZZLE].is_some();
+                let i = if hushed { self.ring(game, "gun", "hushed", chest, 4.0, 0.6) } else { self.ring(game, "gun", shot_of(w), chest, 8.0, 1.0) };
                 let inside = if self.rings[i].inside == Some(true) { 1.0 } else { 0.0 };
                 self.rings[i].inputs.push(("indoors", inside));
             }
             EventKind::Swing => {
                 let w = e.amount as u8;
-                let preset = if w == weapon::BAT { "swing_bat" } else if blade(w) { "swing_blade" } else { "swing_fists" };
+                let preset = swing_name(w).unwrap_or("swing_fists");
                 self.ring(game, "blow", preset, chest, 5.0, 1.0);
             }
             EventKind::Dry => {
@@ -419,8 +448,9 @@ impl Once {
             }
             EventKind::Reload => {
                 let w = e.amount as u8;
-                let one_by_one = w == weapon::SHOTGUN || w == weapon::WINCHESTER || w == weapon::MOSIN;
-                let i = self.ring(game, "handling", if one_by_one { "rounds" } else { "magazine" }, chest, 5.0, 1.0);
+                let one_by_one = w == weapon::SHOTGUN || w == weapon::WINCHESTER || w == weapon::MOSIN || w == weapon::REVOLVER || w == weapon::SAWN_OFF;
+                let preset = if w == weapon::CROSSBOW { "cock" } else if one_by_one { "rounds" } else { "magazine" };
+                let i = self.ring(game, "handling", preset, chest, 5.0, 1.0);
                 self.rings[i].until = Until::ReloadStops;
             }
             EventKind::Reloaded => {
@@ -533,7 +563,10 @@ impl Once {
             EventKind::Lands => {
                 self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
             }
-            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils | EventKind::NoRoom => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::PartOn | EventKind::PartOff => {
+                self.ring(game, "handling", "ready", chest, 5.0, 1.0);
+            }
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils | EventKind::NoRoom | EventKind::NoFit => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
                 self.rings[i].inside = None;
@@ -788,7 +821,7 @@ impl Once {
         }
         self.since = 0.0;
         let sneaks = match &game.survival {
-            Some(s) => s.sneaking,
+            Some(s) => s.sneaking || s.player.lying,
             None => false,
         };
         let force = if sneaks { 0.15 } else { (0.25 + c.speed / 380.0).min(1.0) };

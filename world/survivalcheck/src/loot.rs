@@ -10,7 +10,7 @@ use fang::math::{atan2, cos, sin, PI};
 use fang::rng::Rng;
 use survival::foe;
 use survival::bag::Stack;
-use survival::item;
+use survival::{fit, item, weapon};
 use survival::loot::{self, Rolled};
 use survival::senses::Mind;
 use worldgen::edits::chunk_of;
@@ -30,10 +30,10 @@ use worldlib::survive::{Action, Aim, EventKind};
 use worldlib::doorways::Seeker;
 use worldlib::shelves::{place_vertex, Shelves, Thing, NO_KEY, ON_GROUND};
 use worldlib::walker;
-use worldlib::survive_loot::{item_meshes, lay_house, roll_for, things_in, BodyRef};
+use worldlib::survive_loot::{item_meshes, lay_house, lay_house_with, roll_for, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
-use survival::bag::{Cell, BACK, HANDS, TOP};
+use survival::bag::{Cell, BACK, FITTED, HANDS, TOP};
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 const HOUSES: usize = 200;
@@ -699,6 +699,51 @@ fn clothes_from_the_window(c: &mut Check, dragged: bool) {
     let shirt = if dragged { on(HANDS) == Some(item::TEE) && shirts == 0 } else { on(HANDS) == Some(item::BAT) && shirts == 1 && s.bag.count(item::TEE) == 0 };
     println!("      on the body {:?} and {:?}, in the hands {:?}, left in it {}, T-shirts on the ground {}", on(TOP).map(|i| item::def(i).name), on(BACK).map(|i| item::def(i).name), on(HANDS).map(|i| item::def(i).name), still, shirts);
     c.line(asked == 2 && on(TOP) == Some(item::JACKET) && on(BACK) == Some(item::DAYPACK) && once && shirt, if dragged { "a jacket and a pack are dragged out of an open wardrobe onto the body, the T-shirt into the hands" } else { "with a bat in hand a click on each puts them on, and the T-shirt lies on the ground" });
+}
+
+// A suppressor in a wardrobe that stands open, and a pistol in the hands: the gun's row takes it once it is in the bag and not before
+// (docs/design/arms.md), as with things on the ground.
+fn a_part_from_the_window(c: &mut Check) {
+    let mut g = new_game();
+    g.arms_on = true;
+    let t = match before_a_front(&mut g) {
+        Some(v) => v.1,
+        None => {
+            c.line(false, "a house with two things behind a shut front");
+            return;
+        }
+    };
+    press_e(&mut g);
+    quiet(&mut g, 0, 30);
+    let mut put = None;
+    for h in survival_mut(&mut g).loot.shelves.houses.iter_mut() {
+        for o in h.things.iter_mut() {
+            if put.is_none() && o.piece == t.piece && o.inside && (o.x - t.x).abs().max((o.y - t.y).abs()) < 200.0 {
+                o.stack = Stack { item: item::SUPPRESSOR, count: 1 };
+                put = Some(o.id);
+            }
+        }
+    }
+    survival_mut(&mut g).bag = survival::bag::Bag::new();
+    survival_mut(&mut g).bag.add(item::PISTOL, 1);
+    quiet(&mut g, KEY_I, 1);
+    quiet(&mut g, 0, 2);
+    let id = survival(&g).loot.within.iter().find(|w| Some(w.n) == put).map_or(0, |w| w.id);
+    let on = |g: &Game| survival(g).fitted.on(weapon::PISTOL)[fit::MUZZLE];
+    survival_mut(&mut g).act(Action::TakeGround { id: id, to: Cell::new(FITTED, fit::MUZZLE as u8, 0), turned: false, count: 1 });
+    quiet(&mut g, 0, 1);
+    let s = survival(&g);
+    let stays = s.gun_in_hands() == Some(weapon::PISTOL) && s.loot.within.iter().any(|w| w.id == id) && on(&g).is_none() && s.bag.count(item::SUPPRESSOR) == 0 && !s.events.iter().any(|e| e.kind == EventKind::NoRoom);
+    survival_mut(&mut g).act(Action::PickUp(id));
+    quiet(&mut g, 0, 2);
+    let cell = survival(&g).bag.find(item::SUPPRESSOR);
+    if let Some(at) = cell {
+        survival_mut(&mut g).act(Action::Use(at));
+    }
+    quiet(&mut g, 0, 2);
+    let s = survival(&g);
+    println!("      in the window {}, stays where it is {}, in the bag {}, on the gun {}", id != 0, stays, cell.is_some(), on(&g) == Some(item::SUPPRESSOR));
+    c.line(id != 0 && stays && cell.is_some() && on(&g) == Some(item::SUPPRESSOR) && s.bag.count(item::SUPPRESSOR) == 0 && !s.loot.within.iter().any(|w| w.id == id), "a part in an open wardrobe goes onto the gun in the hands once it is in the bag, not before");
 }
 
 // The things of a house in the bag's window: those behind a front are in its list while that stands open, and can be taken from it.
@@ -1439,6 +1484,7 @@ fn census(c: &mut Check) {
     let mut lost = 0;
     let mut things: Vec<Thing> = Vec::new();
     let (mut openable, mut empty) = (0u32, 0u32);
+    let (mut newer, mut stirred) = (0u32, 0u32);
     let mut laying = 0.0;
     for h in 0..specs.len() {
         let s = specs[h];
@@ -1482,6 +1528,13 @@ fn census(c: &mut Check) {
         let start = Instant::now();
         lay_house(house, &walk, &slot.plan, &slot.pieces, &sizes, &mut things);
         laying += start.elapsed().as_secs_f64() * 1000.0;
+        // with the newer weapons about, everything lies where it lay
+        let mut armed: Vec<Thing> = Vec::new();
+        lay_house_with(house, &walk, &slot.plan, &slot.pieces, &sizes, true, &mut armed);
+        newer += armed.len() as u32 - things.len() as u32;
+        for t in things.iter() {
+            stirred += !armed.iter().any(|a| a.id == t.id && a.x == t.x && a.y == t.y && a.z == t.z && a.stack.item == t.stack.item && a.turn == t.turn) as u32;
+        }
         let mut want = [0i32; item::COUNT];
         for floor in 0..(s.storeys as usize) {
             for room in 0..slot.plan.floors[floor].rooms.len() {
@@ -1504,6 +1557,7 @@ fn census(c: &mut Check) {
         }
         examine(&walk, &slot.pieces, &g.world.pal, &meshes, &sizes, &things, h, &mut faults);
     }
+    c.line(stirred == 0 && newer > 0, "in those houses the newer weapons come beside what lies there, and nothing moves");
     let n = specs.len().max(1) as f64;
     println!("      {} houses, {:.2} rooms each, {:.2} things rolled onto the floor each", specs.len(), rooms as f64 / n, floor_things as f64 / n);
     println!("      item              per house   original's tables (pieces of loot)");
@@ -1626,6 +1680,7 @@ pub fn run(c: &mut Check) {
     from_the_window(c);
     clothes_from_the_window(c, true);
     clothes_from_the_window(c, false);
+    a_part_from_the_window(c);
     emptied_then_shut(c);
     if let Some(case) = house(c) {
         order(c, &case);

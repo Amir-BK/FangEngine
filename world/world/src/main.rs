@@ -124,6 +124,7 @@ fn main() {
         game.mode = game.mode.with_voxel_build(if env_on("FANG_VOXEL_BUILD") { Some(true) } else if env_off("FANG_VOXEL_BUILD") { Some(false) } else { None });
         game.newcomers = true;
         game.sights_on = env_on("FANG_SIGHTS");
+        game.arms_on = env_on("FANG_ARMS");
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());
