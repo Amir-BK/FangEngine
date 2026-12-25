@@ -88,6 +88,13 @@ impl Around {
         found
     }
 
+    // The open garment shuts when it can no longer be reached, when somebody takes it, and with the window.
+    pub fn keep(&self, led: &mut Led) {
+        if led.looking != 0 && (!led.bag_open || !self.near.iter().any(|t| t.id == led.looking)) {
+            led.look_into(0);
+        }
+    }
+
     // What the window shows, of one's own bag.
     pub fn view<'a>(&'a self, bag: &'a Bag, swims: bool, outfit: Outfit, home: Option<Cell>, mark: Cell) -> View<'a> {
         let mut near: Vec<Near> = Vec::new();
@@ -134,7 +141,8 @@ pub struct Step {
     lying: Option<Vec<Entry>>, // the open garment's list, if the wish is about it
     thing: Option<(u32, u16)>, // a thing picked up: done when it is another than it was (its id and count)
     unseen: u8,                // the grid of a garment picked up whose things were not known (0: none)
-    any: bool,                 // and where it goes is the server's to find
+    any: bool,                 // and where it goes is the server's to find,
+    maybe: bool,               // if it will do it at all: that hangs on what is in a garment that has not been looked into
     bind: Option<(usize, ItemId)>,
 }
 
@@ -172,7 +180,7 @@ impl State {
     }
 
     fn step(&self, wish: Wish) -> Step {
-        Step { wish: wish, bag: copy_of(&self.bag.list), lying: None, thing: None, unseen: 0, any: false, bind: None }
+        Step { wish: wish, bag: copy_of(&self.bag.list), lying: None, thing: None, unseen: 0, any: false, maybe: false, bind: None }
     }
 
     // A garment changes with the one worn on a taken place (ground.rt `dress`): from a cell of one's own, of the open garment, or
@@ -303,6 +311,7 @@ impl State {
         let parted = bag::held_list(thing.item, thing.count, &self.near[at].1)?;
         let mut unseen = 0;
         let mut any = false;
+        let mut maybe = false;
         match to {
             Some((cell, turned)) => {
                 let changed = on_body(cell.place) && self.change(id, None, cell.place);
@@ -319,6 +328,8 @@ impl State {
             }
             None => {
                 if parted.len() > 1 || bag::is_clothing(thing.item) {
+                    // (with things in it a garment goes only onto the body or into the hands)
+                    maybe = !known && self.bag.get(Cell::on(bag::slot(thing.item))).is_some() && self.bag.hand().is_some();
                     let mut mine = self.bag.copy();
                     if !mine.receive(&parted) {
                         return None;
@@ -344,6 +355,7 @@ impl State {
         step.thing = Some((id, thing.count));
         step.unseen = unseen;
         step.any = any;
+        step.maybe = maybe;
         Some(step)
     }
 }
@@ -709,7 +721,8 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
 pub fn key_verdict(view: &View, held: &Held) -> Verdict {
     match held.from {
         Spot::Near(id) => {
-            if plan(view, Action::PickUp(id)).no {
+            let plan = plan(view, Action::PickUp(id));
+            if plan.no || plan.steps.iter().any(|s| s.maybe) {
                 Verdict::No
             } else {
                 Verdict::Fits
@@ -936,6 +949,10 @@ impl Asking {
                         _ => true,
                     };
                 self.waited += dt;
+                // (the server's answer to what it will not do is none)
+                if self.waited > PATIENCE && step.maybe {
+                    self.said = SAID;
+                }
                 if other_bag || other_lying || self.waited > PATIENCE {
                     self.given_up += 1;
                     self.drop_all();

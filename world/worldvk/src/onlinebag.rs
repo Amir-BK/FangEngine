@@ -71,10 +71,8 @@ impl BagView {
             let near = if led.bag_open { self.around.garment_near(led) } else { 0 };
             led.look_into(near);
         }
-        // the open garment shuts with the window (also when Escape shut that), when it is out of reach, and when somebody takes it
-        if led.looking != 0 && (!led.bag_open || !self.around.near.iter().any(|t| t.id == led.looking)) {
-            led.look_into(0);
-        }
+        // (also when Escape has shut the window)
+        self.around.keep(led);
         // (a copy: what is asked for changes the led)
         let mine = led.bag.copy();
         let view = self.around.view(&mine, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);

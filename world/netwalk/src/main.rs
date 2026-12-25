@@ -7,11 +7,13 @@
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
+//   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
 //   netwalk come URL WORD KEPT, carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 
 mod ground;
 mod ladder;
 mod loot;
+mod window;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -805,6 +807,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
     let mut check = Check { failures: 0 };
+    if args[1] == "window-save" {
+        return window::save(&args[2], &args[3]);
+    }
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
@@ -818,6 +823,9 @@ fn main() {
     let stamp = walker::sign(stamp, walker::rules(&world));
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
+    }
+    if args[1] == "window" {
+        return window::run_check(world, stamp, &args[2], &args[3], number(4, 500.0) as u32);
     }
     if args[1] == "again" {
         return ground::again(world, stamp, &args[2], &args[3]);
