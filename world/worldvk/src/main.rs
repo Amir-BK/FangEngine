@@ -638,6 +638,7 @@ struct Scene {
     camera: Camera,
     // the crowd (onslaught mode)
     horde_ready: bool,
+    horde_kept: Vec<u32>, // stamp of each plain-mode pose region (matches figures.rs)
     figs: Vec<Figure>, // survival: its zombies, listed for the crowd's drawing
     held: held::Held,
     bones: Vec<Mat4>,
@@ -699,6 +700,7 @@ impl Scene {
             skin_posed: Vec::new(),
             camera: camera,
             horde_ready: false,
+            horde_kept: Vec::new(),
             figs: Vec::new(),
             held: held::Held::new(),
             bones: Vec::new(),
@@ -1073,7 +1075,8 @@ impl Scene {
             let model = game.ch.pose(game.ox, game.oy);
             self.figures.player(gpu, &game.ch, &model, &mut self.skin_posed);
         }
-        for v in game.plane_views().iter() {
+        let planes = game.plane_views();
+        for v in planes.iter() {
             if let Some(f) = &game.flight {
                 let parts = f.parts(v);
                 for p in parts.iter() {
@@ -1110,7 +1113,7 @@ impl Scene {
             }
         }
         // the see-through propeller disc goes over everything opaque (zombies and tracers included)
-        for v in game.plane_views().iter() {
+        for v in planes.iter() {
             if let Some(f) = &game.flight {
                 if let Some(p) = f.disc_part(v) {
                     self.skin_verts.clear();
@@ -1155,18 +1158,20 @@ impl Scene {
                 if let Err(e) = gpu.horde_reserve(on.buckets(), most, on.horde_cap + 256) {
                     fail("cannot reserve the instancing buffer", e);
                 }
+                self.horde_kept = vec![0; on.buckets()];
                 self.horde_ready = true;
             }
             let t = Instant::now();
             for b in 0..on.buckets() {
                 let (a, e) = on.bucket_range(b);
-                if a == e {
+                let stamp = on.bucket_stamp(b);
+                if a == e || self.horde_kept[b] == stamp {
                     continue;
                 }
                 on.bucket_bones(b, &mut self.bones);
                 self.skin_verts.clear();
                 push_skinned(on.mesh(on.bucket_lod(b)), &self.bones, &Mat4::IDENTITY, &mut self.skin_mats, &mut self.skin_posed, &mut self.skin_verts);
-                gpu.horde_set_pose(b, &self.skin_verts);
+                self.horde_kept[b] = if gpu.horde_set_pose(b, &self.skin_verts) { stamp } else { 0 };
             }
             self.t_pose = micros(t);
             let t = Instant::now();
@@ -2943,8 +2948,26 @@ fn open_session(
             scene.air_placed = game.world.prefetch_airfields(game.ccx, game.ccy);
             air_us = micros(ta);
         }
+        let budget_us = (if script_started { stream_ms } else { 20.0 }) * 1000.0;
+        let mut near_missing = false;
+        if play.is_none() && air_us >= 1000 && (t.elapsed().as_micros() as f64) >= budget_us {
+            for dy in -1..2 {
+                for dx in -1..2 {
+                    if !game.world.has(game.ccx + dx, game.ccy + dy) {
+                        near_missing = true;
+                        break;
+                    }
+                }
+                if near_missing {
+                    break;
+                }
+            }
+        }
         loop {
             if play.is_some() && built_now >= step.built {
+                break;
+            }
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= budget_us && (built_now > 0 || (air_us >= 1000 && !near_missing)) {
                 break;
             }
             let tb = Instant::now();
@@ -2953,7 +2976,7 @@ fn open_session(
             }
             build_us = build_us.max(micros(tb));
             built_now += 1;
-            if play.is_none() && (t.elapsed().as_micros() as f64) >= (if script_started { stream_ms } else { 20.0 }) * 1000.0 {
+            if play.is_none() && (t.elapsed().as_micros() as f64) >= budget_us {
                 break;
             }
         }
