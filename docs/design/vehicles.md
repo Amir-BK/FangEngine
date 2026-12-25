@@ -15,7 +15,7 @@ Written on 25 December 2026, before any of it. The owner asked for all vehicles 
 | V1 | Out of the door: free fall, parachute, landing; the aircraft left alone in the air | `skydive` | `check-air` flies, jumps, opens and lands by script; a picture of each |
 | V2 | Bicycles | `bicycles` | `bikecheck` passes; a picture of a rider |
 | V3 | Is a vehicle's step the same bits on four builds? | `ride-step` | `check-step.sh` says yes or says where not |
-| V4 | Every vehicle online, with seats for others, and the jump | after slice 4's merge | see "Together" |
+| V4 | Every vehicle online, with seats for others, and the jump | after slice 4's merge | "V4. Together", in five steps |
 
 **One rule for V1 and V2, for the sake of V4:** what moves is a small struct of plain numbers and a function that takes it one step of 1/30 s on (`walker::STEP`), from what is pressed and from the world, and from nothing else: no frame time, no camera, no
 clock, no dice. `Game` keeps the time that is left over and draws between the last two steps, as `led.rs` does for the figure online. Sine, cosine and roots are `fang::math`'s or `organic_rng`'s, never `f64::sin`. Then the server can take the same step.
@@ -200,16 +200,81 @@ is**, roll and pull, each an i16. The client keeps the stick itself (sensitivity
 - Vehicles as obstacles to one another: a car or boat that stands is in the chunk's list, as here. Parked aircraft are not: `ride` runs no car and no aircraft into another aircraft.
 - To give one vehicle's step the others' places in a fixed order, and to say who is stepped first: a vehicle that moves is in nobody's way within a step.
 
-## Together (V4): an outline
+## V4. Together
 
-To be worked out when slice 4 is merged and V3 has answered. What is settled:
+Written on 25 December 2026 against slice 4 as it stood on its branch (protocol 8, save format 5), not yet merged: numbers of messages, state bits and formats are to be read there again before the first line. V3 has answered the
+question it hung on: every vehicle, a bicycle and somebody under a parachute too, steps to the same bits on the server and on every client.
 
-- **The server drives.** A client says what is pressed, as on foot; the server takes the vehicle's step, and the driver's own game goes ahead by the same step and corrects itself. Others see a vehicle as they see a figure: a moment ago, between two reports.
-- **Seats.** A car has its driver and up to three more, a rowing boat one more, the motorboat three, the ferry all who stand on her, the An-2 and the helicopter as many as they have seats for. F takes the nearest free seat, the driver's first. Whoever is not the driver looks round freely, and may jump out by
-  himself: that is what the parachute at every seat is for.
-- **When the driver goes** (or his line does) a car and a boat roll out and stand; an aircraft flies on as in V1 until somebody aboard takes the stick with F, or it comes down.
-- **What the server keeps:** a vehicle is nothing as long as nobody has touched it: where it stands follows from the seed. From the first touch it is a record (what it is, where, who sits in it, since when nobody has), in the save. Two hours after the last use, with nobody within 5 chunks, the record goes and it stands where the
-  seed has it: the rule of `resets.rt`, proved as for doors.
-- **Proved:** a seat has one player at most and a player one seat; no record is lost or doubled by getting in, out or being reset.
-- **Another number for the protocol and the save**, taken from slice 4's as merged.
-- **Open:** whether standing vehicles stop walkers online in the first cut. If they do, each that comes or goes is like a door: told right after the report, and the steps since are walked again.
+### How it goes together
+
+- **The server drives.** A client says what is pressed, one `Step` a step, as on foot (`Ask::Step` keeps its shape; "What V3 showed" says how a vehicle reads it). The server takes the vehicle's step with it (`ride::drive`, `sail`, `fly`, `pedal`, `dive`). The driver's own game goes ahead by the same step, keeps what is not answered, and
+  takes it again from the server's state when that differs: `Led`, with a ride in place of `Feet`.
+- **Everybody is one of four:** on foot (`Feet`), driving, sitting beside the driver, or in the air (`DiveRide`). `Player::feet` stays for all of them and is set to the seat's place after each step, so everything that asks where somebody is (what is near, zombies, resets, saving) goes on working.
+- **Getting in and out is a work**, like a door: done after everybody has moved, told with the report. It is not guessed ahead by the client: a tenth of a second for a car door is what one expects.
+- **Order of a step:** players in their order, each on foot, in the air, or as a driver with his vehicle; then the vehicles that move with nobody at the wheel, by number; then seats are carried along; then works; then zombies.
+
+### Seats
+
+| | Places |
+|---|---|
+| Bicycle | 1 |
+| Car | 4 (the sports car 2) |
+| Rowing boat, motorboat | 2, 4 |
+| Ferry | 8, fixed places at her rail. Walking about on a moving deck is not in V4 |
+| An-2, helicopter | 8, 4 |
+
+F takes the nearest vehicle's first free place, the driver's first. F again gets out: at walking speed or below on land and water; in the air held as in V1, a jump, from every seat. Whoever is not the driver looks round freely. F in the air is the jump, so moving over to an empty driver's place is another key: **R**, which a passenger has no other use for, puts one at the
+wheel. When a driver goes, or his line does (after the 15 s a figure stands on), a car, a boat and a bicycle roll out and stand; an aircraft flies on as in V1.
+
+### What the server keeps
+
+- **Nothing for what nobody has touched.** Which cars, bicycles, boats and aircraft there are follows from the seed (`parked_cars`, `bikes_in`, the berths, an An-2 and a helicopter on every airfield's spots), and both kinds of world name the same ones (checked for bicycles in stepcheck; to be added for the others).
+- **From the first touch a record**: a number, what it is and which of the seed's it was, its ride's bits, its places, since when nobody has been in it. In the save (next format; those before are still read). A client is told of a record when it comes near, and of every change, as for doors.
+- **Back again:** two hours after the last use with nobody within 5 chunks (`resets.rt`, `is_due`), a wreck after 10 minutes. Then the record goes, and the seed's stands there again.
+- **At most 256 records.** One more: the longest unused that is_due allows goes first; if there is none, the vehicle cannot be taken.
+
+### What is solid
+
+Standing cars, bicycles and boats are in the chunk's obstacle list from the start, on both sides, by one function of the chunk, the seed's list and the records (`worldlib::fleet`, new; the keepers `Cars` and `Bikes` use it for solo as well). Walking through a parked car would look broken, and a change is told exactly as a door is: right after the report,
+and the client walks the steps since again (`rewalk`). They are put in after `walker::stamp` is taken, so staging keeps its saved doors and houses. One that moves is solid to other vehicles' drivers but not to walkers: it pushes them aside on the server, which is a small correction for them.
+
+### What it does to people and zombies
+
+Fights and wounds are slice 5's. Until then, as the stand-in has it: a zombie that is hit by a car at more than 4 m/s falls (`horde.falls`); a player is pushed, not hurt. Who sits in a car, a boat that is not a rowing boat or an aircraft cannot be caught; on a bicycle one can. A crash one would not survive carries off (`Moved`, a new `why`), and so does
+a landing without a parachute.
+
+### Messages
+
+| | |
+|---|---|
+| `Ask::Board { id, place }` | the vehicle by its number (a record's, or the seed's: kind, chunk, which), 255 for the first free place |
+| `Ask::Leave` | out, or a jump in the air |
+| `Tell::Ride { step, answered, what, id, bits }` | after a `Now` for whoever drives or dives: the ride's bits (65 a car, 81 a bicycle, 85 a boat, 86 a dive, 184 an aircraft), which only worldlib reads. 15 a second: 1 to 3 KB/s for a driver |
+| `Tell::Rolls { step, list }` | every vehicle that moves or has somebody in it, and everybody in the air, within 1 km (aircraft 3 km): number, kind, place, three angles, two numbers for its looks (wheels or rotor, flaps or canopy), who sits where. About 30 bytes each |
+| `Tell::Stands { ... }` | a record that stands: number, which of the seed's it was, place, angle, style and paint; or that it is gone |
+| `Tell::Broke { ... }` | a fence or post that a car went through, named as in the generator, until it stands again after 2 h |
+
+Flaps and hover are sent as the wanted setting, not as a press, so a lost line cannot leave them the other way round.
+
+### Proved, and not
+
+Plain Rattle, new `areas/fleet.rt`: a player has at most one place and a place at most one player, through getting in, out, moving over, being let go and coming back from a save; no number is there twice; nothing but a reset that is due takes a record away, and none that has somebody in it is ever due. `wire`: the messages, both ways. `save`: the format, both
+ways, and the older ones. Not proved: the physics, and that the client draws the right thing. A state that is not sound is not taken (`ride::*` say so), and the vehicle stands.
+
+### In steps
+
+Each is merged by itself and leaves a game one can play.
+
+| | What | Who sees what | Check |
+|---|---|---|---|
+| V4a | Records, places, the save, resets; cars and bicycles on the server; `fleet` | nothing yet in the game | `check-server`, `check-saves`; `netwalk` rides through a town with a bad line |
+| V4b | The client: driving ahead and being corrected, others in and on them, their sounds | cars and bicycles together | `check-together` with two in one car; `check-online` |
+| V4c | Boats and the ferry; whoever drives into the sea | | the same, in the surf |
+| V4d | Aircraft, passengers, jumps, parachutes; vehicles with nobody at the wheel | everything | the same: one flies, three jump |
+| V4e | Fences, freeing a stuck car, zombies under the wheels, the console's words | | `check-horde` with a car |
+
+Each protocol number is a new one for staging, so staging gets V4b, V4d or V4e as the owner says, not each step.
+
+**What to measure in V4a:** steps with 16 driving through 16 towns (rooms are made round an eye: a car needs walls and not rooms, so an eye in a vehicle should ask for none), and with 4 aircraft (V3: 3 % of a core each).
+
+**For the owner to change:** players are not hurt by other players' cars; 2 h until a vehicle goes home; every airfield has its own An-2 and helicopter, so there are many of them on the island.
