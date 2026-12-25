@@ -357,6 +357,7 @@ impl Survival {
     pub fn fight_rest(&mut self, ch: &mut Character) {
         ch.arms = Overlay::none();
         ch.motion.arms_at(weapon::FISTS, 10.0, 0, 10.0);
+        ch.invalidate_pose();
         self.fight.held = None;
         self.fight.reload_left = 0.0;
         self.fight.ready = 0.0;
@@ -521,6 +522,7 @@ impl Survival {
         let (holding, stance) = survive_held::arms_now(&mut self.fight.blend, holding, aside, rise, s.dt as f32, snap);
         ch.motion.arms_at(w, holding.swung, holding.swings, holding.shot);
         ch.arms = stance.arms;
+        ch.invalidate_pose();
         self.fight.held = None;
         if def.gun && boom.sights >= survive_sights::SWAP {
             self.fight.held = Some(self.sights_held(s.aim, ch, boom, holding));

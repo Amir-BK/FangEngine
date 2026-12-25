@@ -1,7 +1,7 @@
 // How much of the sun reaches the point: the finest shadow map it is inside, nine taps of the hardware's 2 x 2 filter; `outside` beyond them all.
 float sun_shadow(vec3 pos, vec3 n, float nl, float outside) {
     float bias_k = 1.0 + 2.0 * (1.0 - nl);
-    const float t = 1.0 / 4096.0;
+    float t = (lk.join.z > 0.0) ? lk.join.z : (1.0 / 4096.0);
     for (int i = 0; i < 4; i++) {
         vec3 p = pos + n * (lk.texel[i] * bias_k);
         vec3 s = (lk.cascade[i] * vec4(p, 1.0)).xyz;

@@ -15,6 +15,7 @@
 // FANG_SURVHUD_LOG=1 writes what it shows to stderr when that changes (tools/check-map.sh).
 
 use fang::color::Color;
+use fang::font;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_LESS, KEY_M, KEY_MORE};
 use fang::math::{cos, sin};
 use fangvk::gpu::Gpu;
@@ -81,6 +82,179 @@ pub fn save_markers(game: &mut Game, settings: Option<&str>) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct CachedTri {
+    at: [[f32; 2]; 3],
+    color: [[u8; 4]; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct MapCacheKey {
+    x_bits: u64,
+    y_bits: u64,
+    zoom: usize,
+    fw: i32,
+    fh: i32,
+    x0: i32,
+    y0: i32,
+    side: i32,
+    sheet_zoom: usize,
+    sheet_cx: u64,
+    sheet_cy: u64,
+    sheet_half: u64,
+    sheet_cell: u64,
+    sheet_gx: u64,
+    sheet_gy: u64,
+    sheet_n: i32,
+    len_ground: usize,
+    len_water: usize,
+    len_discs: usize,
+    len_streams: usize,
+    len_roads: usize,
+    len_houses: usize,
+    len_placed: usize,
+    len_places: usize,
+    edits_stamp: u32,
+    seed_sh: u32,
+    seed_relief: bool,
+    seed_island: u32,
+    seed_rivers: bool,
+    organic: bool,
+    laid: bool,
+}
+
+fn cache_key(x: f64, y: f64, zoom: usize, fw: i32, fh: i32, x0: i32, y0: i32, side: i32, sheet: &Sheet, game: &Game) -> MapCacheKey {
+    let seed = &game.world.seed;
+    MapCacheKey {
+        x_bits: x.to_bits(),
+        y_bits: y.to_bits(),
+        zoom: zoom,
+        fw: fw,
+        fh: fh,
+        x0: x0,
+        y0: y0,
+        side: side,
+        sheet_zoom: sheet.zoom,
+        sheet_cx: sheet.cx.to_bits(),
+        sheet_cy: sheet.cy.to_bits(),
+        sheet_half: sheet.half.to_bits(),
+        sheet_cell: sheet.cell.to_bits(),
+        sheet_gx: sheet.gx.to_bits(),
+        sheet_gy: sheet.gy.to_bits(),
+        sheet_n: sheet.n,
+        len_ground: sheet.ground.len(),
+        len_water: sheet.water.len(),
+        len_discs: sheet.discs.len(),
+        len_streams: sheet.streams.len(),
+        len_roads: sheet.roads.len(),
+        len_houses: sheet.houses.len(),
+        len_placed: sheet.placed.len(),
+        len_places: sheet.places.len(),
+        edits_stamp: game.world.edits_stamp,
+        seed_sh: seed.sh,
+        seed_relief: seed.relief,
+        seed_island: seed.island,
+        seed_rivers: seed.rivers,
+        organic: game.world.organic,
+        laid: seed.laid(),
+    }
+}
+
+fn same_rects(a: &[[i32; 4]], b: &[[i32; 4]]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    true
+}
+
+struct TriBuf<'a> {
+    verts: &'a mut Vec<CachedTri>,
+    room: usize,
+    truncated: bool,
+}
+
+impl<'a> TriBuf<'a> {
+    fn room_left(&self) -> usize {
+        self.room.saturating_sub(self.verts.len() * 3)
+    }
+
+    fn tri(&mut self, at: [[f32; 2]; 3], color: [[u8; 4]; 3]) {
+        if self.verts.len() * 3 + 3 > self.room {
+            self.truncated = true;
+            return;
+        }
+        self.verts.push(CachedTri { at: at, color: color });
+    }
+
+    fn panel(&mut self, x: i32, y: i32, w: i32, h: i32, c: Color, alpha: f32) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        if self.verts.len() * 3 + 6 > self.room {
+            self.truncated = true;
+            return;
+        }
+        let a = (alpha.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
+        let k = [c.r, c.g, c.b, a];
+        let x0 = x as f32;
+        let y0 = y as f32;
+        let x1 = (x + w) as f32;
+        let y1 = (y + h) as f32;
+        self.verts.push(CachedTri { at: [[x0, y0], [x1, y0], [x1, y1]], color: [k, k, k] });
+        self.verts.push(CachedTri { at: [[x0, y0], [x1, y1], [x0, y1]], color: [k, k, k] });
+    }
+
+    // Same 5 x 7 font rasterizer with 1-px rim as fangvk::gpu::post::hud_label, buffered for reuse.
+    fn label(&mut self, x: i32, y: i32, scale: i32, c: Color, alpha: f32, text: &str) {
+        if alpha <= 0.0 || text.is_empty() {
+            return;
+        }
+        let bytes = text.as_bytes();
+        let w = bytes.len() * 6 + 1;
+        let mut ink: Vec<bool> = vec![false; w * 9];
+        for i in 0..bytes.len() {
+            let rows = font::glyph_rows(bytes[i]);
+            for row in 0..7 {
+                for col in 0..5 {
+                    ink[(row + 1) * w + i * 6 + col + 1] = (rows[row] >> (4 - col)) & 1 != 0;
+                }
+            }
+        }
+        for row in 0..9 {
+            let mut start = 0usize;
+            let mut kind = 0;
+            for col in 0..(w + 1) {
+                let mut k = 0;
+                if col < w && ink[row * w + col] {
+                    k = 1;
+                } else if col < w {
+                    for r in (row.max(1) - 1)..(row + 2).min(9) {
+                        for q in (col.max(1) - 1)..(col + 2).min(w) {
+                            if ink[r * w + q] {
+                                k = 2;
+                            }
+                        }
+                    }
+                }
+                if k != kind {
+                    let color = if kind == 1 { c } else { Color::rgb(16, 16, 16) };
+                    let cover = if kind == 1 { alpha } else { 0.6 * alpha };
+                    if kind != 0 {
+                        self.panel(x + ((start as i32) - 1) * scale, y + ((row as i32) - 1) * scale, ((col - start) as i32) * scale, scale, color, cover);
+                    }
+                    start = col;
+                    kind = k;
+                }
+            }
+        }
+    }
+}
+
 pub struct MapView {
     pub open: bool,
     pub can_draw: bool, // the richer look is on: without it there is no map
@@ -103,11 +277,51 @@ pub struct MapView {
     prev_buttons: u8,
     log: bool,
     logged: String,
+    cached_key: Option<MapCacheKey>,
+    cached_tris: Vec<CachedTri>,
+    cached_tris_room: usize,
+    cached_tris_truncated: bool,
+    cached_labels_key: Option<MapCacheKey>,
+    cached_marks: Vec<[i32; 4]>,
+    cached_label_tris: Vec<CachedTri>,
+    cached_labels_room: usize,
+    cached_labels_truncated: bool,
 }
 
 impl MapView {
     pub fn new() -> MapView {
-        MapView { open: false, can_draw: true, zoom: FIRST_ZOOM, x: 0.0, y: 0.0, placed: false, dragged: false, gps: true, at: (0.0, 0.0), system: false, held: false, press: None, moved: 0, naming: None, baker: Baker::new(), size: (1280, 720), full: false, prev_keys: 0, prev_buttons: 0, log: std::env::var("FANG_SURVHUD_LOG").is_ok(), logged: String::new() }
+        MapView {
+            open: false,
+            can_draw: true,
+            zoom: FIRST_ZOOM,
+            x: 0.0,
+            y: 0.0,
+            placed: false,
+            dragged: false,
+            gps: true,
+            at: (0.0, 0.0),
+            system: false,
+            held: false,
+            press: None,
+            moved: 0,
+            naming: None,
+            baker: Baker::new(),
+            size: (1280, 720),
+            full: false,
+            prev_keys: 0,
+            prev_buttons: 0,
+            log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
+            logged: String::new(),
+            cached_key: None,
+            cached_tris: Vec::new(),
+            cached_tris_room: 0,
+            cached_tris_truncated: false,
+            cached_labels_key: None,
+            cached_marks: Vec::new(),
+            cached_label_tris: Vec::new(),
+            cached_labels_room: 0,
+            cached_labels_truncated: false,
+        }
     }
 
     pub fn toggle(&mut self) {
@@ -328,39 +542,77 @@ impl MapView {
             Some(s) => s,
             None => return,
         };
-        ground(gpu, &v, sheet);
-        for i in 0..sheet.water.len() {
-            let r = sheet.water[i];
-            // a little over its edge, or the rows of a lake show gaps where they are rounded apart
-            v.fill(gpu, v.sx(r[0]), v.sy(r[1]), v.sx(r[2]) + 0.6, v.sy(r[3]) + 0.6, WATER);
-        }
-        for i in 0..sheet.discs.len() {
-            disc(gpu, &v, sheet.discs[i]);
-        }
-        for i in 0..sheet.streams.len() {
-            strip(gpu, &v, &sheet.streams[i], 1.3 * u, WATER);
-        }
-        // the narrowest a road is drawn, pixels
-        let thin = if self.zoom <= 1 { 2.2 } else { 1.5 } * u;
-        for i in 0..sheet.houses.len() {
-            if !sheet.houses[i].gone {
-                strip(gpu, &v, &sheet.houses[i].body, 1.2 * u, HOUSE);
+        let key = cache_key(self.x, self.y, self.zoom, fw, fh, v.x0, v.y0, side, sheet, game);
+        let room_static = gpu.hud_room();
+        let need_static = match self.cached_key {
+            Some(k) => k != key || (self.cached_tris_truncated && room_static != self.cached_tris_room),
+            None => true,
+        };
+        if need_static {
+            self.cached_tris.clear();
+            let mut buf = TriBuf { verts: &mut self.cached_tris, room: room_static, truncated: false };
+            ground(&mut buf, &v, sheet);
+            for i in 0..sheet.water.len() {
+                let r = sheet.water[i];
+                // a little over its edge, or the rows of a lake show gaps where they are rounded apart
+                v.fill(&mut buf, v.sx(r[0]), v.sy(r[1]), v.sx(r[2]) + 0.6, v.sy(r[3]) + 0.6, WATER);
             }
+            for i in 0..sheet.discs.len() {
+                disc(&mut buf, &v, sheet.discs[i]);
+            }
+            for i in 0..sheet.streams.len() {
+                strip(&mut buf, &v, &sheet.streams[i], 1.3 * u, WATER);
+            }
+            // the narrowest a road is drawn, pixels
+            let thin = if self.zoom <= 1 { 2.2 } else { 1.5 } * u;
+            for i in 0..sheet.houses.len() {
+                if !sheet.houses[i].gone {
+                    strip(&mut buf, &v, &sheet.houses[i].body, 1.2 * u, HOUSE);
+                }
+            }
+            for i in 0..sheet.placed.len() {
+                strip(&mut buf, &v, &sheet.placed[i], 1.2 * u, HOUSE);
+            }
+            for i in 0..sheet.roads.len() {
+                let r = &sheet.roads[i];
+                let (least, colour) = if r.kind == COAST { (1.6 * u, SHORE) } else if r.kind == ROAD_RUNWAY { (2.2 * u, RUNWAY) } else if r.kind == ROAD_STREET { (thin * 0.8, STREET) } else if r.kind == ROAD_MAJOR { (thin * 1.5, MAJOR) } else if r.kind == ROAD_GRAVEL { (thin * 0.8, GRAVEL) } else if r.kind == ROAD_TRACK { (thin * 0.6, TRACK) } else if r.kind == FENCE { (thin * 0.4, WIRE) } else { (thin, COUNTRY) };
+                strip(&mut buf, &v, r, least, colour);
+            }
+            for i in 1..4 {
+                buf.panel(v.x0 + side * i / 4, v.y0, 1, side, LINE, 0.18);
+                buf.panel(v.x0, v.y0 + side * i / 4, side, 1, LINE, 0.18);
+            }
+            self.cached_tris_truncated = buf.truncated;
+            self.cached_tris_room = room_static;
+            self.cached_key = Some(key);
         }
-        for i in 0..sheet.placed.len() {
-            strip(gpu, &v, &sheet.placed[i], 1.2 * u, HOUSE);
-        }
-        for i in 0..sheet.roads.len() {
-            let r = &sheet.roads[i];
-            let (least, colour) = if r.kind == COAST { (1.6 * u, SHORE) } else if r.kind == ROAD_RUNWAY { (2.2 * u, RUNWAY) } else if r.kind == ROAD_STREET { (thin * 0.8, STREET) } else if r.kind == ROAD_MAJOR { (thin * 1.5, MAJOR) } else if r.kind == ROAD_GRAVEL { (thin * 0.8, GRAVEL) } else if r.kind == ROAD_TRACK { (thin * 0.6, TRACK) } else if r.kind == FENCE { (thin * 0.4, WIRE) } else { (thin, COUNTRY) };
-            strip(gpu, &v, r, least, colour);
-        }
-        for i in 1..4 {
-            gpu.hud_panel(v.x0 + side * i / 4, v.y0, 1, side, LINE, 0.18);
-            gpu.hud_panel(v.x0, v.y0 + side * i / 4, side, 1, LINE, 0.18);
+        for i in 0..self.cached_tris.len() {
+            let t = self.cached_tris[i];
+            gpu.hud_triangle(t.at, t.color);
         }
         let marks = self.marks(gpu, &v, game);
-        self.names(gpu, &v, sheet, marks);
+        let room_labels = gpu.hud_room();
+        let need_labels = match self.cached_labels_key {
+            Some(k) => {
+                k != key
+                    || !same_rects(&self.cached_marks, &marks)
+                    || (room_labels != self.cached_labels_room && (self.cached_labels_truncated || room_labels < self.cached_label_tris.len() * 3 + KEEP))
+            }
+            None => true,
+        };
+        if need_labels {
+            self.cached_label_tris.clear();
+            let mut buf = TriBuf { verts: &mut self.cached_label_tris, room: room_labels, truncated: false };
+            names(self.zoom, &mut buf, &v, sheet, &marks);
+            self.cached_labels_truncated = buf.truncated;
+            self.cached_labels_room = room_labels;
+            self.cached_labels_key = Some(key);
+            self.cached_marks = marks;
+        }
+        for i in 0..self.cached_label_tris.len() {
+            let t = self.cached_label_tris[i];
+            gpu.hud_triangle(t.at, t.color);
+        }
         if let Some(b) = &game.boats {
             if let Some(at) = b.left_at {
                 boat_mark(gpu, &v, at);
@@ -371,9 +623,14 @@ impl MapView {
             if !c.open {
                 let (x, y) = (v.sx(c.x), v.sy(c.y));
                 let r = 5.0 * u;
-                v.fill(gpu, x - r - u, y - r - u, x + r + u, y + r + u, BACK);
-                v.fill(gpu, x - r, y - r, x + r, y + r, CRATE);
-                v.fill(gpu, x - r, y - 0.8 * u, x + r, y + 0.8 * u, BACK);
+                let mut tris: Vec<CachedTri> = Vec::new();
+                let mut buf = TriBuf { verts: &mut tris, room: gpu.hud_room(), truncated: false };
+                v.fill(&mut buf, x - r - u, y - r - u, x + r + u, y + r + u, BACK);
+                v.fill(&mut buf, x - r, y - r, x + r, y + r, CRATE);
+                v.fill(&mut buf, x - r, y - 0.8 * u, x + r, y + 0.8 * u, BACK);
+                for i in 0..tris.len() {
+                    gpu.hud_triangle(tris[i].at, tris[i].color);
+                }
             }
         }
         if self.gps {
@@ -453,58 +710,65 @@ impl MapView {
         taken
     }
 
-    // The towns' marks and names, the largest first: a name that would lie over another, or over `marks`, is left out.
-    fn names(&self, gpu: &mut Gpu, v: &View, sheet: &Sheet, marks: Vec<[i32; 4]>) {
-        // the corners with the scale and the north
-        let (left, foot, right) = (v.x0, v.y0 + v.side, v.x0 + v.side);
-        let corner = (28.0 * v.u) as i32;
-        let mut taken: Vec<[i32; 4]> = vec![[left, foot - corner, left + v.side / 4 + corner, foot], [right - corner, v.y0, right, v.y0 + corner]];
-        taken.extend(marks);
-        let mut seen: Vec<[i32; 4]> = Vec::new(); // the place, where it is and its mark's half width
-        for i in 0..sheet.places.len() {
-            let p = &sheet.places[i];
-            let x = v.sx(p.x) as i32;
-            let y = v.sy(p.y) as i32;
-            if x < v.x0 + 4 || x >= v.x0 + v.side - 4 || y < v.y0 + 4 || y >= v.y0 + v.side - 4 || (p.class == HAMLET && self.zoom > VILLAGES_TO) {
-                continue;
-            }
-            let mut r = 0;
-            if self.zoom >= 2 {
-                // near by the streets are the mark
-                r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
-                gpu.hud_panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
-                gpu.hud_panel(x - r, y - r, 2 * r, 2 * r, name_colour(p.class), 1.0);
-            }
-            seen.push([i as i32, x, y, r]);
+}
+
+// The towns' marks and names, the largest first: a name that would lie over another, or over `marks`, is left out.
+fn names(zoom: usize, buf: &mut TriBuf, v: &View, sheet: &Sheet, marks: &[[i32; 4]]) {
+    // the corners with the scale and the north
+    let (left, foot, right) = (v.x0, v.y0 + v.side, v.x0 + v.side);
+    let corner = (28.0 * v.u) as i32;
+    let mut taken: Vec<[i32; 4]> = vec![[left, foot - corner, left + v.side / 4 + corner, foot], [right - corner, v.y0, right, v.y0 + corner]];
+    for m in 0..marks.len() {
+        taken.push(marks[m]);
+    }
+    let mut seen: Vec<[i32; 4]> = Vec::new(); // the place, where it is and its mark's half width
+    for i in 0..sheet.places.len() {
+        let p = &sheet.places[i];
+        let x = v.sx(p.x) as i32;
+        let y = v.sy(p.y) as i32;
+        if x < v.x0 + 4 || x >= v.x0 + v.side - 4 || y < v.y0 + 4 || y >= v.y0 + v.side - 4 || (p.class == HAMLET && zoom > VILLAGES_TO) {
+            continue;
         }
-        // over all the marks; the few landmarks before the towns, whose names may use up what room there is
-        seen.sort_by_key(|q| sheet.places[q[0] as usize].class != LANDMARK);
-        for n in 0..seen.len() {
-            let q = seen[n];
-            let (i, x, y, r) = (q[0], q[1], q[2], q[3]);
-            let p = &sheet.places[i as usize];
-            let colour = name_colour(p.class);
-            let unnamed = (p.class == HAMLET && self.zoom > HAMLETS_TO) || (p.class == VILLAGE && self.zoom > VILLAGES_TO);
-            if unnamed || gpu.hud_room() < if p.class == LANDMARK { KEEP - MARKS } else { KEEP } {
-                continue;
+        let mut r = 0;
+        if zoom >= 2 {
+            // near by the streets are the mark
+            r = ((if p.class >= TOWN { 4.5 } else if p.class == VILLAGE { 3.2 } else { 2.2 }) * v.u) as i32;
+            buf.panel(x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2, BACK, 1.0);
+            buf.panel(x - r, y - r, 2 * r, 2 * r, name_colour(p.class), 1.0);
+        }
+        seen.push([i as i32, x, y, r]);
+    }
+    // over all the marks; the few landmarks before the towns, whose names may use up what room there is
+    seen.sort_by_key(|q| sheet.places[q[0] as usize].class != LANDMARK);
+    for n in 0..seen.len() {
+        let q = seen[n];
+        let (i, x, y, r) = (q[0], q[1], q[2], q[3]);
+        let p = &sheet.places[i as usize];
+        let colour = name_colour(p.class);
+        let unnamed = (p.class == HAMLET && zoom > HAMLETS_TO) || (p.class == VILLAGE && zoom > VILLAGES_TO);
+        if unnamed {
+            continue;
+        }
+        if buf.room_left() < if p.class == LANDMARK { KEEP - MARKS } else { KEEP } {
+            buf.truncated = true;
+            continue;
+        }
+        let w = font::text_width(&p.name, v.text);
+        let h = 7 * v.text;
+        let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
+        // (a landmark's under its mark, for a town's is often over the same spot)
+        let ly = if p.class == LANDMARK { (y + r + 4).min(v.y0 + v.side - h - 3) } else { (y - r - h - 4).max(v.y0 + 3) };
+        let mut free = true;
+        for k in 0..taken.len() {
+            let t = taken[k];
+            if lx - 3 < t[2] && lx + w + 3 > t[0] && ly - 2 < t[3] && ly + h + 2 > t[1] {
+                free = false;
             }
-            let w = gpu.hud_label_width(v.text, &p.name);
-            let h = 7 * v.text;
-            let lx = (x - w / 2).max(v.x0 + 3).min(v.x0 + v.side - w - 3);
-            // (a landmark's under its mark, for a town's is often over the same spot)
-            let ly = if p.class == LANDMARK { (y + r + 4).min(v.y0 + v.side - h - 3) } else { (y - r - h - 4).max(v.y0 + 3) };
-            let mut free = true;
-            for k in 0..taken.len() {
-                let t = taken[k];
-                if lx - 3 < t[2] && lx + w + 3 > t[0] && ly - 2 < t[3] && ly + h + 2 > t[1] {
-                    free = false;
-                }
-            }
-            if free {
-                gpu.hud_panel(lx - 2, ly - 1, w + 4, h + 2, BACK, 0.72);
-                gpu.hud_label(lx, ly, v.text, colour, 1.0, &p.name);
-                taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
-            }
+        }
+        if free {
+            buf.panel(lx - 2, ly - 1, w + 4, h + 2, BACK, 0.72);
+            buf.label(lx, ly, v.text, colour, 1.0, &p.name);
+            taken.push([lx - 3, ly - 2, lx + w + 3, ly + h + 2]);
         }
     }
 }
@@ -534,15 +798,15 @@ impl View {
     }
 
     // A rectangle (corners in pixels), cut at the edges.
-    fn fill(&self, gpu: &mut Gpu, x0: f32, y0: f32, x1: f32, y1: f32, c: Color) {
+    fn fill(&self, buf: &mut TriBuf, x0: f32, y0: f32, x1: f32, y1: f32, c: Color) {
         let e = self.edges();
         let (a, b, d, f) = (x0.max(e[0]), y0.max(e[1]), x1.min(e[2]), y1.min(e[3]));
         if a >= d || b >= f {
             return;
         }
         let k = [c.r, c.g, c.b, 255];
-        gpu.hud_triangle([[a, b], [d, b], [d, f]], [k, k, k]);
-        gpu.hud_triangle([[a, b], [d, f], [a, f]], [k, k, k]);
+        buf.tri([[a, b], [d, b], [d, f]], [k, k, k]);
+        buf.tri([[a, b], [d, f], [a, f]], [k, k, k]);
     }
 }
 
@@ -574,7 +838,7 @@ fn side_of(fw: i32, fh: i32, game: &Game) -> i32 {
 
 // The ground: the cells of the sheet that are in view, each shaded from corner to corner. Of a finer sheet (while a wider one is made)
 // every second or fourth corner does.
-fn ground(gpu: &mut Gpu, v: &View, s: &Sheet) {
+fn ground(buf: &mut TriBuf, v: &View, s: &Sheet) {
     let e = v.edges();
     let wide = s.n + 1;
     let across = (v.side as f64) / (s.cell * v.per); // cells in view
@@ -597,7 +861,7 @@ fn ground(gpu: &mut Gpu, v: &View, s: &Sheet) {
                     let k = (j * wide + i) as usize;
                     let below = ((j + skip) * wide + i) as usize;
                     let corners = [s.ground[k], s.ground[k + (skip as usize)], s.ground[below], s.ground[last]];
-                    shade(gpu, &e, [x0, y0, x1, y1], &corners);
+                    shade(buf, &e, [x0, y0, x1, y1], &corners);
                 }
                 i += skip;
             }
@@ -607,7 +871,7 @@ fn ground(gpu: &mut Gpu, v: &View, s: &Sheet) {
 }
 
 // One cell with a colour at each corner (top left, top right, bottom left, bottom right), cut at the edges.
-fn shade(gpu: &mut Gpu, e: &[f32; 4], r: [f32; 4], c: &[Color; 4]) {
+fn shade(buf: &mut TriBuf, e: &[f32; 4], r: [f32; 4], c: &[Color; 4]) {
     let a = [r[0].max(e[0]), r[1].max(e[1]), r[2].min(e[2]), r[3].min(e[3])];
     let at = [[a[0], a[1]], [a[2], a[1]], [a[0], a[3]], [a[2], a[3]]];
     let mut k = [[0u8; 4]; 4];
@@ -618,12 +882,12 @@ fn shade(gpu: &mut Gpu, e: &[f32; 4], r: [f32; 4], c: &[Color; 4]) {
         let foot = blend(c[2], c[3], tx);
         k[i] = [(top[0] + (foot[0] - top[0]) * ty) as u8, (top[1] + (foot[1] - top[1]) * ty) as u8, (top[2] + (foot[2] - top[2]) * ty) as u8, 255];
     }
-    gpu.hud_triangle([at[0], at[1], at[3]], [k[0], k[1], k[3]]);
-    gpu.hud_triangle([at[0], at[3], at[2]], [k[0], k[3], k[2]]);
+    buf.tri([at[0], at[1], at[3]], [k[0], k[1], k[3]]);
+    buf.tri([at[0], at[3], at[2]], [k[0], k[3], k[2]]);
 }
 
 // A far lake: an octagon, a square when it is tiny; left out when it is not wholly in view.
-fn disc(gpu: &mut Gpu, v: &View, d: [f64; 3]) {
+fn disc(buf: &mut TriBuf, v: &View, d: [f64; 3]) {
     let e = v.edges();
     let (x, y) = (v.sx(d[0]), v.sy(d[1]));
     let r = ((d[2] * v.per) as f32).max(1.2);
@@ -631,19 +895,19 @@ fn disc(gpu: &mut Gpu, v: &View, d: [f64; 3]) {
         return;
     }
     if r < 3.0 {
-        v.fill(gpu, x - 0.9 * r, y - 0.9 * r, x + 0.9 * r, y + 0.9 * r, WATER);
+        v.fill(buf, x - 0.9 * r, y - 0.9 * r, x + 0.9 * r, y + 0.9 * r, WATER);
         return;
     }
     let k = [WATER.r, WATER.g, WATER.b, 255];
     let q = 0.7071 * r;
     let rim = [[x + r, y], [x + q, y + q], [x, y + r], [x - q, y + q], [x - r, y], [x - q, y - q], [x, y - r], [x + q, y - q]];
     for i in 1..7 {
-        gpu.hud_triangle([rim[0], rim[i], rim[i + 1]], [k, k, k]);
+        buf.tri([rim[0], rim[i], rim[i + 1]], [k, k, k]);
     }
 }
 
 // A strip at least `least` pixels wide, its middle line cut at the edges.
-fn strip(gpu: &mut Gpu, v: &View, s: &Strip, least: f32, c: Color) {
+fn strip(buf: &mut TriBuf, v: &View, s: &Strip, least: f32, c: Color) {
     let (ax, ay, bx, by) = (v.sx(s.x0), v.sy(s.y0), v.sx(s.x1), v.sy(s.y1));
     let hw = ((s.hw * v.per) as f32).max(0.5 * least);
     let e = v.edges();
@@ -651,7 +915,7 @@ fn strip(gpu: &mut Gpu, v: &View, s: &Strip, least: f32, c: Color) {
         // along the axes: a rectangle, and at a road's ends half its width more, so that corners are whole
         let more = if s.kind >= ROAD_RUNWAY { 0.0 } else { hw };
         let (ex, ey) = if s.y0 == s.y1 { (more, hw) } else { (hw, more) };
-        v.fill(gpu, ax.min(bx) - ex, ay.min(by) - ey, ax.max(bx) + ex, ay.max(by) + ey, c);
+        v.fill(buf, ax.min(bx) - ex, ay.min(by) - ey, ax.max(bx) + ex, ay.max(by) + ey, c);
         return;
     }
     // Liang and Barsky
@@ -675,8 +939,8 @@ fn strip(gpu: &mut Gpu, v: &View, s: &Strip, least: f32, c: Color) {
     let (nx, ny) = (-dy / long * hw, dx / long * hw);
     let (x0, y0, x1, y1) = (ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy);
     let k = [c.r, c.g, c.b, 255];
-    gpu.hud_triangle([[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny]], [k, k, k]);
-    gpu.hud_triangle([[x0 - nx, y0 - ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]], [k, k, k]);
+    buf.tri([[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny]], [k, k, k]);
+    buf.tri([[x0 - nx, y0 - ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]], [k, k, k]);
 }
 
 // A marker: a pin with its point at (x, y), `z` pixels wide.

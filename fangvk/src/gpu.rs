@@ -48,12 +48,14 @@ pub fn validation_counts() -> (u32, u32) {
     (VALIDATION_ERRORS.load(Ordering::SeqCst), VALIDATION_WARNINGS.load(Ordering::SeqCst))
 }
 
+const FRAMES: usize = 2; // frames in flight in native windowed mode (offscreen and wasm32 keep 1 active slot)
 const FRAME_PUSH_BYTES: u32 = 128;
 const SKY_PUSH_BYTES: u32 = 96;
 const DYNAMIC_BYTES: usize = 8 << 20;
+const DYNAMIC_MAX_BYTES: usize = 32 << 20;
 const POOL_BLOCK_BYTES: u64 = 16 << 20; // a block of the mesh memory pool (a request larger than this gets a block of its own)
 const POOL_RESERVE_BLOCKS: usize = 10; // a window run gets this many blocks at the start: one made during a flight costs that frame 3 to 7 ms
-const POOL_ALIGN: u64 = 64; // every mesh starts at a multiple of this inside its block
+const POOL_ALIGN: u64 = 320; // LCM(64, 20): every mesh starts at a multiple of both 64 bytes and VERTEX_BYTES (20)
 const STAGING_BYTES: usize = 16 << 20; // the persistent staging buffer that uploads to device-local blocks go through
 const MAX_FRAME_DIM: i32 = 8192; // the largest frame side (the largest a window-sized frame is drawn at)
 const HUD_VERTEX_BYTES: usize = 12;
@@ -174,7 +176,7 @@ struct TextureSlot {
     rows_ptr: *mut u8,
     rows_filled: i32, // rows of the buffer that hold the content being collected
     rows_due: bool,   // all of them do: the next begin_frame copies the buffer to the image
-    rows_sent: bool,  // that copy is in a frame whose fence has not been waited for
+    rows_sent_mask: u8, // bit `slot`: that copy is in a frame whose fence has not been waited for
 }
 
 // One big buffer with its memory that meshes are carved out of: `free` is the list of unused ranges (offset, length), sorted by offset and
@@ -247,9 +249,11 @@ pub struct Gpu {
     staging: bool, // new mesh blocks are filled through the staging buffer (blocks already made keep how they are written: Block::ptr)
     bar_limit: u64, // FANG_VK_BAR_MB in bytes: no more direct mesh blocks than this
     cmd_pool: u64,
-    cmd: VkCommandBuffer,
-    xfer_cmd: VkCommandBuffer,
-    fence: u64,
+    frame_slot: usize, // 0 or 1 in native windowed mode; always 0 otherwise
+    cmd: VkCommandBuffer, // active slot mirror (= cmds[frame_slot]) for post.rs / sprite.rs
+    cmds: [VkCommandBuffer; FRAMES],
+    xfer_cmd: [VkCommandBuffer; FRAMES],
+    fence: [u64; FRAMES],
     xfer_fence: u64,
     color_image: u64,
     color_mem: u64,
@@ -265,9 +269,15 @@ pub struct Gpu {
     readback_buf: u64,
     readback_mem: u64,
     readback_ptr: *mut u8,
-    dyn_buf: u64,
-    dyn_mem: u64,
-    dyn_ptr: *mut u8,
+    dyn_buf: u64, // active slot mirror (= dyn_bufs[frame_slot]) for post.rs / sprite.rs
+    dyn_mem: u64, // active slot mirror
+    dyn_ptr: *mut u8, // active slot mirror
+    dyn_bufs: [u64; FRAMES],
+    dyn_mems: [u64; FRAMES],
+    dyn_ptrs: [*mut u8; FRAMES],
+    dyn_size: [usize; FRAMES],
+    dyn_target: usize,
+    dyn_needed: usize,
     dyn_cursor: usize,
     modules: [u64; MODULES],
     layout: u64,
@@ -289,32 +299,39 @@ pub struct Gpu {
     set_layout: u64,
     far_layout: u64,
     desc_pool: u64,
-    desc_set: u64,
+    desc_set: [u64; FRAMES],
     pipe_far: u64,
-    far_buf: u64,
-    far_mem: u64,
-    far_ptr: *mut u8,
+    far_buf: [u64; FRAMES],
+    far_mem: [u64; FRAMES],
+    far_ptr: [*mut u8; FRAMES],
     far_color: usize,
     far_height: usize,
     far_lakes: usize,
     far_fine: usize,
-    far_bound: bool, // far_set has been called: the descriptor set holds the four textures, or will at the next begin_frame
-    far_rebind: bool, // far_set's textures are not in the descriptor set yet
+    far_bound: bool, // far_set has been called: the descriptor sets hold the four textures, or will at their next begin_frame
+    far_dirty: [bool; FRAMES], // far_set's textures are not in slot s's descriptor set yet
     far_drawn: bool, // draw_far has been called in this frame
+    skip_sky: bool,  // skip sky.frag in begin_frame when far.frag will overwrite 100% of pixels
     textures: Vec<TextureSlot>,
     tex_free: Vec<usize>,
     grove: grove::GroveBuffer, // the frame's records of the branching trees
     horde_buf: u64,
     horde_mem: u64,
     horde_ptr: *mut u8,
-    horde_poses: usize,      // pose regions in the horde buffer
+    horde_poses: usize,      // pose regions in the horde buffer (per frame slot when 2 frames in flight)
     horde_pose_bytes: usize, // size of one region
+    horde_pose_stride: usize, // distance between slot 0 and slot 1 pose sections (0 when 1 active frame)
     horde_inst_base: usize,  // where the instances start in the buffer
-    horde_inst_cap: usize,   // how many instances fit
+    horde_inst_cap: usize,   // how many instances fit per frame slot
     horde_inst_used: usize,  // instances written this frame
     horde_verts: Vec<u32>,   // vertices in each pose region
+    horde_pose_radius: Vec<f32>, // bounding radius of each pose region
+    horde_pose_gen: Vec<u64>,
+    horde_pose_slot_gen: [Vec<u64>; FRAMES],
+    horde_pose_cache: Vec<Vec<u8>>,
     cloud: CloudPass,        // the cloud layer (clouds.rs), off unless FANG_VK_CLOUDS=1
     bound_pipe: u32,         // which of the scenery pipelines is bound (BOUND_WORLD, BOUND_HORDE, BOUND_BLEND)
+    bound_vb_block: usize,   // pool block currently bound at binding 0 offset 0 (usize::MAX if none)
     hud_verts: Vec<HudVertex>,
     // windowed mode (all zero offscreen)
     windowed: bool,
@@ -329,23 +346,25 @@ pub struct Gpu {
     present_mode: u32,
     present_fallback: bool,
     blit_linear: bool,
-    acquire_sem: u64,
+    acquire_sem: [u64; FRAMES],
     render_sems: Vec<u64>,
     marks: Marks,
-    submitted: bool, // a frame is on the queue and its fence not yet waited for
+    submitted: [bool; FRAMES], // slot s is on the queue and fence[s] not yet waited for
     rebuild: bool,   // the swapchain no longer fits the window (or does not exist yet)
     minimized: bool, // the window has no area: nothing to present to
     recreations: u32,
     frame_resizes: u32,
     meshes: Vec<MeshSlot>,
     free_slots: Vec<usize>,
-    pending_free: Vec<(usize, u64, u64)>, // ranges released while a frame that may draw them is in flight: (block, offset, bytes)
+    pending_free: [Vec<(usize, u64, u64)>; FRAMES], // ranges released while slot s may draw them: (block, offset, bytes)
     blocks: Vec<Block>,
     pool_used: u64,
     staging_buf: [u64; 2],
     staging_mem: [u64; 2],
     staging_ptr: [*mut u8; 2],
     staging_size: [usize; 2],
+    staging_in_flight: [bool; 2],
+    staging_slot_for_frame: [Option<usize>; FRAMES],
     staging_cur: usize,
     staging_used: usize,
     copies: Vec<StagedCopy>,
@@ -490,9 +509,11 @@ impl Gpu {
             staging: false,
             bar_limit: u64::MAX,
             cmd_pool: 0,
+            frame_slot: 0,
             cmd: 0,
-            xfer_cmd: 0,
-            fence: 0,
+            cmds: [0usize; FRAMES],
+            xfer_cmd: [0usize; FRAMES],
+            fence: [0; FRAMES],
             xfer_fence: 0,
             color_image: 0,
             color_mem: 0,
@@ -511,6 +532,12 @@ impl Gpu {
             dyn_buf: 0,
             dyn_mem: 0,
             dyn_ptr: std::ptr::null_mut(),
+            dyn_bufs: [0; FRAMES],
+            dyn_mems: [0; FRAMES],
+            dyn_ptrs: [std::ptr::null_mut(); FRAMES],
+            dyn_size: [0; FRAMES],
+            dyn_target: DYNAMIC_BYTES,
+            dyn_needed: 0,
             dyn_cursor: 0,
             modules: [0u64; MODULES],
             layout: 0,
@@ -531,18 +558,19 @@ impl Gpu {
             set_layout: 0,
             far_layout: 0,
             desc_pool: 0,
-            desc_set: 0,
+            desc_set: [0; FRAMES],
             pipe_far: 0,
-            far_buf: 0,
-            far_mem: 0,
-            far_ptr: std::ptr::null_mut(),
+            far_buf: [0; FRAMES],
+            far_mem: [0; FRAMES],
+            far_ptr: [std::ptr::null_mut(); FRAMES],
             far_color: 0,
             far_height: 0,
             far_lakes: 0,
             far_fine: 0,
             far_bound: false,
-            far_rebind: false,
+            far_dirty: [false; FRAMES],
             far_drawn: false,
+            skip_sky: false,
             textures: Vec::new(),
             tex_free: Vec::new(),
             grove: grove::GroveBuffer::off(),
@@ -551,11 +579,17 @@ impl Gpu {
             horde_ptr: std::ptr::null_mut(),
             horde_poses: 0,
             horde_pose_bytes: 0,
+            horde_pose_stride: 0,
             horde_inst_base: 0,
             horde_inst_cap: 0,
             horde_inst_used: 0,
             horde_verts: Vec::new(),
+            horde_pose_radius: Vec::new(),
+            horde_pose_gen: Vec::new(),
+            horde_pose_slot_gen: [Vec::new(), Vec::new()],
+            horde_pose_cache: Vec::new(),
             bound_pipe: BOUND_WORLD,
+            bound_vb_block: usize::MAX,
             hud_verts: Vec::new(),
             windowed: false,
             vsync: true,
@@ -569,23 +603,25 @@ impl Gpu {
             present_mode: PRESENT_MODE_FIFO_KHR,
             present_fallback: false,
             blit_linear: false,
-            acquire_sem: 0,
+            acquire_sem: [0; FRAMES],
             render_sems: Vec::new(),
             marks: Marks::off(),
-            submitted: false,
+            submitted: [false; FRAMES],
             rebuild: false,
             minimized: false,
             recreations: 0,
             frame_resizes: 0,
             meshes: Vec::new(),
             free_slots: Vec::new(),
-            pending_free: Vec::new(),
+            pending_free: [Vec::new(), Vec::new()],
             blocks: Vec::new(),
             pool_used: 0,
             staging_buf: [0u64; 2],
             staging_mem: [0u64; 2],
             staging_ptr: [std::ptr::null_mut(); 2],
             staging_size: [0usize; 2],
+            staging_in_flight: [false; 2],
+            staging_slot_for_frame: [None; FRAMES],
             staging_cur: 0,
             staging_used: 0,
             copies: Vec::new(),
@@ -661,6 +697,27 @@ impl Gpu {
             }
         }
         Ok(())
+    }
+
+    fn active_frames(&self) -> usize {
+        if self.windowed && !cfg!(target_arch = "wasm32") {
+            FRAMES
+        } else {
+            1
+        }
+    }
+
+    fn sync_slot_mirrors(&mut self) {
+        let s = self.frame_slot;
+        self.cmd = self.cmds[s];
+        self.dyn_buf = self.dyn_bufs[s];
+        self.dyn_mem = self.dyn_mems[s];
+        self.dyn_ptr = self.dyn_ptrs[s];
+    }
+
+    // Skips the full-screen sky.frag pass in begin_frame() when the caller knows far.frag (COMPARE_OP_ALWAYS) will overwrite 100% of pixels.
+    pub fn skip_sky(&mut self, skip: bool) {
+        self.skip_sky = skip;
     }
 
     pub fn device_name(&self) -> &str {
@@ -772,12 +829,7 @@ impl Gpu {
         }
         let mut waited = false;
         if self.rebuild {
-            if self.submitted {
-                let f = self.fence;
-                self.wait_fence(f)?;
-                self.submitted = false;
-                self.free_pending();
-            }
+            self.settle()?;
             self.create_swapchain()?;
             waited = !self.minimized;
         }
@@ -806,12 +858,7 @@ impl Gpu {
         if wait_idle {
             // SAFETY: valid device
             unsafe { vkDeviceWaitIdle(self.device) };
-            if self.submitted {
-                let f = self.fence;
-                self.wait_fence(f)?;
-                self.submitted = false;
-            }
-            self.free_pending();
+            self.settle()?;
         }
         self.destroy_frame_targets();
         self.width = width;
@@ -1221,24 +1268,31 @@ impl Gpu {
         let r = unsafe { vkCreateCommandPool(self.device, &pinfo, null(), &mut pool) };
         vk("vkCreateCommandPool", r)?;
         self.cmd_pool = pool;
-        let ainfo = VkCommandBufferAllocateInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, p_next: null(), command_pool: pool, level: COMMAND_BUFFER_LEVEL_PRIMARY, command_buffer_count: 2 };
-        let mut cmds: [VkCommandBuffer; 2] = [0usize; 2];
-        // SAFETY: `cmds` has room for the 2 requested buffers
+        let frames = self.active_frames();
+        let count = (frames * 2) as u32;
+        let ainfo = VkCommandBufferAllocateInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, p_next: null(), command_pool: pool, level: COMMAND_BUFFER_LEVEL_PRIMARY, command_buffer_count: count };
+        let mut cmds: [VkCommandBuffer; FRAMES * 2] = [0usize; FRAMES * 2];
+        // SAFETY: `cmds` has room for up to FRAMES * 2 buffers
         let r = unsafe { vkAllocateCommandBuffers(self.device, &ainfo, cmds.as_mut_ptr()) };
         vk("vkAllocateCommandBuffers", r)?;
-        self.cmd = cmds[0];
-        self.xfer_cmd = cmds[1];
+        for s in 0..frames {
+            self.cmds[s] = cmds[s * 2];
+            self.xfer_cmd[s] = cmds[s * 2 + 1];
+        }
         let finfo = VkFenceCreateInfo { s_type: STRUCTURE_TYPE_FENCE_CREATE_INFO, p_next: null(), flags: 0 };
-        let mut f: u64 = 0;
-        // SAFETY: valid device and info
-        let r = unsafe { vkCreateFence(self.device, &finfo, null(), &mut f) };
-        vk("vkCreateFence", r)?;
-        self.fence = f;
+        for s in 0..frames {
+            let mut f: u64 = 0;
+            // SAFETY: valid device and info
+            let r = unsafe { vkCreateFence(self.device, &finfo, null(), &mut f) };
+            vk("vkCreateFence", r)?;
+            self.fence[s] = f;
+        }
         let mut f2: u64 = 0;
         // SAFETY: valid device and info
         let r = unsafe { vkCreateFence(self.device, &finfo, null(), &mut f2) };
         vk("vkCreateFence", r)?;
         self.xfer_fence = f2;
+        self.sync_slot_mirrors();
         Ok(())
     }
 
@@ -2131,32 +2185,112 @@ impl Gpu {
     }
 
     fn create_dynamic_buffer(&mut self) -> Result<(), String> {
-        let (b, m, _f) = self.create_buffer(DYNAMIC_BYTES as u64, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.dyn_buf = b;
-        self.dyn_mem = m;
-        self.dyn_ptr = self.map(m)?;
+        let frames = self.active_frames();
+        let size = self.dyn_target.max(DYNAMIC_BYTES);
+        for s in 0..frames {
+            let (b, m, _f) = self.create_buffer(size as u64, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            let p = match self.map(m) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.destroy_buffer(b, m);
+                    return Err(e);
+                }
+            };
+            self.dyn_bufs[s] = b;
+            self.dyn_mems[s] = m;
+            self.dyn_ptrs[s] = p;
+            self.dyn_size[s] = size;
+        }
+        self.sync_slot_mirrors();
+        Ok(())
+    }
+
+    // Ensures `bytes` fits in the current slot's dynamic vertex buffer; schedules growth for the next frame when past capacity or high-water mark.
+    fn dyn_ensure_room(&mut self, bytes: usize) -> bool {
+        let slot = self.frame_slot;
+        let cap = self.dyn_size[slot];
+        let need = self.dyn_cursor + bytes;
+        if need > self.dyn_needed {
+            self.dyn_needed = need;
+        }
+        // Proactive high-water bump at 75% so the next frame grows smoothly without dropping draws.
+        if need > cap * 3 / 4 && cap < DYNAMIC_MAX_BYTES {
+            let mut next = cap.max(DYNAMIC_BYTES) * 2;
+            while next < need && next < DYNAMIC_MAX_BYTES {
+                next *= 2;
+            }
+            if next > DYNAMIC_MAX_BYTES {
+                next = DYNAMIC_MAX_BYTES;
+            }
+            if next > self.dyn_target {
+                self.dyn_target = next;
+            }
+        }
+        if need <= cap {
+            return true;
+        }
+        let mut next = cap.max(DYNAMIC_BYTES);
+        while next < need && next < DYNAMIC_MAX_BYTES {
+            next *= 2;
+        }
+        if next > DYNAMIC_MAX_BYTES {
+            next = DYNAMIC_MAX_BYTES;
+        }
+        if next > self.dyn_target {
+            self.dyn_target = next;
+        }
+        if cap >= DYNAMIC_MAX_BYTES {
+            self.dynamic_overflow = true;
+        }
+        false
+    }
+
+    // Grows slot `s`'s dynamic buffer (fence[s] has just been waited, so the old buffer is idle).
+    fn grow_dynamic_slot(&mut self, s: usize) -> Result<(), String> {
+        let target = self.dyn_target.min(DYNAMIC_MAX_BYTES);
+        if self.dyn_size[s] >= target {
+            return Ok(());
+        }
+        let (b, m, _f) = self.create_buffer(target as u64, BUFFER_USAGE_VERTEX_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+        let p = match self.map(m) {
+            Ok(p) => p,
+            Err(e) => {
+                self.destroy_buffer(b, m);
+                return Err(e);
+            }
+        };
+        let (old_b, old_m) = (self.dyn_bufs[s], self.dyn_mems[s]);
+        self.destroy_buffer(old_b, old_m);
+        self.dyn_bufs[s] = b;
+        self.dyn_mems[s] = m;
+        self.dyn_ptrs[s] = p;
+        self.dyn_size[s] = target;
+        self.sync_slot_mirrors();
         Ok(())
     }
 
     // ---- clouds (clouds.rs) ----------------------------------------------------------------------------------------
 
-    // With FANG_VK_CLOUDS=1: the two noise textures, the parameter buffer and the pass itself.
+    // With FANG_VK_CLOUDS=1: the two noise textures, the parameter buffers and the pass itself.
     fn create_clouds(&mut self) -> Result<(), String> {
         if !self.cloud.on {
             return Ok(());
         }
+        let frames = self.active_frames();
         let n = (clouds::WEATHER_N + 2) as i32;
         let weather = self.texture_create(n, n, FORMAT_R8G8B8A8_UNORM)?;
         self.texture_upload(weather, &clouds::weather_map())?;
         let a = clouds::ATLAS_SIZE as i32;
         let atlas = self.texture_create(a, a, FORMAT_R8G8B8A8_UNORM)?;
         self.texture_upload(atlas, &clouds::noise_atlas())?;
-        let (b, m, _f) = self.create_buffer(clouds::PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.cloud.ubo = b;
-        self.cloud.ubo_mem = m;
-        self.cloud.ubo_ptr = self.map(m)?;
+        for s in 0..frames {
+            let (b, m, _f) = self.create_buffer(clouds::PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.cloud.ubo[s] = b;
+            self.cloud.ubo_mem[s] = m;
+            self.cloud.ubo_ptr[s] = self.map(m)?;
+        }
         let (wv, av) = (self.textures[weather].view, self.textures[atlas].view);
-        self.cloud.create(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av)?;
+        self.cloud.create(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], self.sampler, wv, av, frames)?;
         self.cloud.frame_targets(self.device, self.depth_view)?;
         if self.look.on {
             let n = clouds::SHADE_SIDE;
@@ -2164,8 +2298,8 @@ impl Gpu {
             self.cloud.shade_image = i;
             self.cloud.shade_mem = m;
             self.cloud.shade_view = v;
-            let (layout, set) = self.look_set();
-            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, set)?;
+            let (layout, sets) = self.look_set();
+            self.cloud.create_look(self.device, self.pipeline_cache, self.render_pass, self.samples, self.modules[2], layout, sets)?;
             self.look_shade(v);
         }
         Ok(())
@@ -2194,8 +2328,9 @@ impl Gpu {
             self.marks.mark(self.cmd, marks::SCENE);
         }
         if self.cloud.on && !self.cloud.done && self.in_frame {
-            self.cloud.record(self.cmd);
+            self.cloud.record(self.cmd, self.frame_slot);
             self.bound_pipe = BOUND_FAR; // not a scenery pipeline: the next one binds its own
+            self.bound_vb_block = usize::MAX;
             self.look_set_bound = false;
         }
     }
@@ -2342,46 +2477,51 @@ impl Gpu {
         vk("vkCreatePipelineLayout", r)?;
         self.far_layout = layout;
 
-        // the pool and the one set
+        // the pool and the sets (one per active frame slot)
+        let frames = self.active_frames();
+        let fc = frames as u32;
         let sizes: [VkDescriptorPoolSize; 2] = [
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 },
-            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: 1 },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptor_count: 4 * fc },
+            VkDescriptorPoolSize { type_: DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptor_count: fc },
         ];
-        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: 1, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
+        let pinfo = VkDescriptorPoolCreateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, p_next: null(), flags: 0, max_sets: fc, pool_size_count: 2, p_pool_sizes: sizes.as_ptr() };
         let mut pool: u64 = 0;
         // SAFETY: valid device; `pinfo` and `sizes` outlive the call
         let r = unsafe { vkCreateDescriptorPool(self.device, &pinfo, null(), &mut pool) };
         vk("vkCreateDescriptorPool", r)?;
         self.desc_pool = pool;
-        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: 1, p_set_layouts: sets.as_ptr() };
-        let mut set: u64 = 0;
-        // SAFETY: valid device; the pool has room for the one set, `sets` outlives the call
-        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, &mut set) };
+        let set_layouts: [u64; FRAMES] = [set_layout; FRAMES];
+        let ainfo = VkDescriptorSetAllocateInfo { s_type: STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, p_next: null(), descriptor_pool: pool, descriptor_set_count: fc, p_set_layouts: set_layouts.as_ptr() };
+        let mut alloc_sets: [u64; FRAMES] = [0; FRAMES];
+        // SAFETY: valid device; the pool has room for `fc` sets, `set_layouts` outlives the call
+        let r = unsafe { vkAllocateDescriptorSets(self.device, &ainfo, alloc_sets.as_mut_ptr()) };
         vk("vkAllocateDescriptorSets", r)?;
-        self.desc_set = set;
+        self.desc_set = alloc_sets;
 
-        // the parameter block (binding 2 never changes: only its content does), zeroed
-        let (b, m, _f) = self.create_buffer(FAR_PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
-        self.far_buf = b;
-        self.far_mem = m;
-        self.far_ptr = self.map(m)?;
-        // SAFETY: the buffer is mapped whole and holds FAR_PARAM_BYTES bytes
-        unsafe { std::ptr::write_bytes(self.far_ptr, 0u8, FAR_PARAM_BYTES) };
-        let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: FAR_PARAM_BYTES as u64 };
-        let write = VkWriteDescriptorSet {
-            s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            p_next: null(),
-            dst_set: set,
-            dst_binding: 2,
-            dst_array_element: 0,
-            descriptor_count: 1,
-            descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-            p_image_info: null(),
-            p_buffer_info: &binfo,
-            p_texel_buffer_view: null(),
-        };
-        // SAFETY: valid device; the set is not in use (nothing was recorded yet); `write` and `binfo` outlive the call
-        unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        // the parameter blocks (binding 2 never changes: only its content does), zeroed
+        for s in 0..frames {
+            let (b, m, _f) = self.create_buffer(FAR_PARAM_BYTES as u64, BUFFER_USAGE_UNIFORM_BUFFER_BIT, MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)?;
+            self.far_buf[s] = b;
+            self.far_mem[s] = m;
+            self.far_ptr[s] = self.map(m)?;
+            // SAFETY: the buffer is mapped whole and holds FAR_PARAM_BYTES bytes
+            unsafe { std::ptr::write_bytes(self.far_ptr[s], 0u8, FAR_PARAM_BYTES) };
+            let binfo = VkDescriptorBufferInfo { buffer: b, offset: 0, range: FAR_PARAM_BYTES as u64 };
+            let write = VkWriteDescriptorSet {
+                s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: null(),
+                dst_set: alloc_sets[s],
+                dst_binding: 2,
+                dst_array_element: 0,
+                descriptor_count: 1,
+                descriptor_type: DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                p_image_info: null(),
+                p_buffer_info: &binfo,
+                p_texel_buffer_view: null(),
+            };
+            // SAFETY: valid device; the set is not in use (nothing was recorded yet); `write` and `binfo` outlive the call
+            unsafe { vkUpdateDescriptorSets(self.device, 1, &write, 0, null()) };
+        }
 
         self.create_far_pipeline()
     }
@@ -2501,14 +2641,33 @@ impl Gpu {
         vk("vkCreateGraphicsPipelines", r)
     }
 
-    // Waits for a frame that was submitted without being waited for (windowed mode), so that what it used can be changed.
-    fn settle(&mut self) -> Result<(), String> {
-        if self.submitted {
-            let f = self.fence;
-            self.wait_fence(f)?;
-            self.submitted = false;
-            self.free_pending();
+    // Waits for a specific frame slot if it is currently submitted on the queue.
+    fn wait_slot(&mut self, slot: usize) -> Result<u64, String> {
+        if !self.submitted[slot] {
+            return Ok(0);
         }
+        let tw = Instant::now();
+        let f = self.fence[slot];
+        self.wait_fence(f)?;
+        self.submitted[slot] = false;
+        let waited_us = tw.elapsed().as_micros() as u64;
+        if let Some(st) = self.staging_slot_for_frame[slot].take() {
+            self.staging_in_flight[st] = false;
+        }
+        let bit = !(1u8 << (slot as u8));
+        for k in 0..self.textures.len() {
+            self.textures[k].rows_sent_mask &= bit;
+        }
+        self.free_pending(slot);
+        Ok(waited_us)
+    }
+
+    // Waits for all frames submitted without being waited for (windowed mode), so that what they used can be changed.
+    fn settle(&mut self) -> Result<(), String> {
+        for s in 0..FRAMES {
+            self.wait_slot(s)?;
+        }
+        self.free_pending_all();
         Ok(())
     }
 
@@ -2557,7 +2716,7 @@ impl Gpu {
             return Err(format!("{} cannot sample texture format {} with linear filtering", self.device_name, format));
         }
         let (image, mem, view) = self.create_image_sized(format, SAMPLE_COUNT_1_BIT, IMAGE_USAGE_SAMPLED_BIT | IMAGE_USAGE_TRANSFER_DST_BIT, IMAGE_ASPECT_COLOR_BIT, width, height)?;
-        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb, rows_buf: 0, rows_mem: 0, rows_ptr: std::ptr::null_mut(), rows_filled: 0, rows_due: false, rows_sent: false };
+        let slot = TextureSlot { live: true, ready: false, image: image, mem: mem, view: view, width: width, height: height, format: format, bytes: (width as usize) * (height as usize) * tb, rows_buf: 0, rows_mem: 0, rows_ptr: std::ptr::null_mut(), rows_filled: 0, rows_due: false, rows_sent_mask: 0 };
         let id = match self.tex_free.pop() {
             Some(i) => {
                 self.textures[i] = slot;
@@ -2683,22 +2842,23 @@ impl Gpu {
             image_offset: VkOffset3D { x: 0, y: 0, z: 0 },
             image_extent: extent3(self.textures[id].width, self.textures[id].height),
         };
+        let xfer = self.xfer_cmd[self.frame_slot];
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
-        // SAFETY: the transfer command buffer is idle (every use waits for its fence)
-        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        // SAFETY: the transfer command buffer is idle (settle() waited for all frames and every use waits for xfer_fence)
+        let r = unsafe { vkBeginCommandBuffer(xfer, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         let src_stage = if first { PIPELINE_STAGE_TOP_OF_PIPE_BIT } else { PIPELINE_STAGE_FRAGMENT_SHADER_BIT };
         // SAFETY: recording; the image is in the old layout of the first barrier (nothing uses it: the queue is idle); the copy
         // region is inside both the staging buffer (it holds `bytes` bytes) and the image
         unsafe {
-            vkCmdPipelineBarrier(self.xfer_cmd, src_stage, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
-            vkCmdCopyBufferToImage(self.xfer_cmd, self.staging_buf[cur], image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            vkCmdPipelineBarrier(self.xfer_cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
+            vkCmdPipelineBarrier(xfer, src_stage, PIPELINE_STAGE_TRANSFER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_dst);
+            vkCmdCopyBufferToImage(xfer, self.staging_buf[cur], image, IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            vkCmdPipelineBarrier(xfer, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, std::ptr::null(), 0, std::ptr::null(), 1, &to_read);
         }
         // SAFETY: the command buffer is recording
-        let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
+        let r = unsafe { vkEndCommandBuffer(xfer) };
         vk("vkEndCommandBuffer", r)?;
-        let cmds: [VkCommandBuffer; 1] = [self.xfer_cmd];
+        let cmds: [VkCommandBuffer; 1] = [xfer];
         let submit = VkSubmitInfo {
             s_type: STRUCTURE_TYPE_SUBMIT_INFO,
             p_next: null(),
@@ -2737,9 +2897,9 @@ impl Gpu {
         if data.is_empty() || data.len() % row != 0 || (y != 0 && y != self.textures[id].rows_filled) || y < 0 || (y as usize) + data.len() / row > (height as usize) {
             return Err(format!("texture_upload_rows: {} bytes at row {} of a texture of {} rows of {} bytes with {} rows collected", data.len(), y, height, row, self.textures[id].rows_filled));
         }
-        if self.textures[id].rows_sent {
+        if self.textures[id].rows_sent_mask != 0 {
             self.settle()?;
-            self.textures[id].rows_sent = false;
+            self.textures[id].rows_sent_mask = 0;
         }
         if self.textures[id].rows_buf == 0 {
             let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -2812,7 +2972,7 @@ impl Gpu {
             }
             self.textures[id].rows_due = false;
             self.textures[id].rows_filled = 0;
-            self.textures[id].rows_sent = true;
+            self.textures[id].rows_sent_mask |= 1u8 << (self.frame_slot as u8);
         }
     }
 
@@ -2831,12 +2991,12 @@ impl Gpu {
         self.far_lakes = lakes;
         self.far_fine = fine;
         self.far_bound = true;
-        self.far_rebind = true;
+        self.far_dirty = [true; FRAMES];
         Ok(())
     }
 
-    // Writes far_set's textures into the far pass's descriptor set. No submitted or recording frame may be using it (begin_frame).
-    fn write_far_set(&mut self) {
+    // Writes far_set's textures into slot `slot`'s far descriptor set. No submitted or recording frame may be using that slot (begin_frame).
+    fn write_far_set(&mut self, slot: usize) {
         let (color, height, lakes, fine) = (self.far_color, self.far_height, self.far_lakes, self.far_fine);
         let infos: [VkDescriptorImageInfo; 4] = [
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[color].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
@@ -2844,11 +3004,12 @@ impl Gpu {
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[lakes].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
             VkDescriptorImageInfo { sampler: self.sampler, image_view: self.textures[fine].view, image_layout: IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
         ];
+        let dst = self.desc_set[slot];
         let writes: [VkWriteDescriptorSet; 4] = [
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
-                dst_set: self.desc_set,
+                dst_set: dst,
                 dst_binding: 0,
                 dst_array_element: 0,
                 descriptor_count: 1,
@@ -2860,7 +3021,7 @@ impl Gpu {
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
-                dst_set: self.desc_set,
+                dst_set: dst,
                 dst_binding: 1,
                 dst_array_element: 0,
                 descriptor_count: 1,
@@ -2872,7 +3033,7 @@ impl Gpu {
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
-                dst_set: self.desc_set,
+                dst_set: dst,
                 dst_binding: 3,
                 dst_array_element: 0,
                 descriptor_count: 1,
@@ -2884,7 +3045,7 @@ impl Gpu {
             VkWriteDescriptorSet {
                 s_type: STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 p_next: null(),
-                dst_set: self.desc_set,
+                dst_set: dst,
                 dst_binding: 4,
                 dst_array_element: 0,
                 descriptor_count: 1,
@@ -2894,9 +3055,9 @@ impl Gpu {
                 p_texel_buffer_view: null(),
             },
         ];
-        // SAFETY: valid device; the set is not in use (no frame is recording or on the queue); `writes` and `infos` outlive the call
+        // SAFETY: valid device; the set is not in use (slot's fence was waited in begin_frame); `writes` and `infos` outlive the call
         unsafe { vkUpdateDescriptorSets(self.device, 4, writes.as_ptr(), 0, null()) };
-        self.far_rebind = false;
+        self.far_dirty[slot] = false;
     }
 
     // Draws the far pass: one screen-covering triangle that the far shader fills, no depth test or write (what is drawn after it,
@@ -2907,20 +3068,20 @@ impl Gpu {
         if !self.in_frame || !self.far_bound || self.far_drawn || params.len() > FAR_PARAM_BYTES {
             return false;
         }
-        // SAFETY: far_ptr maps FAR_PARAM_BYTES bytes, `params` is no longer than that, and the previous frame that read the block is done
-        // (begin_frame waited for it)
+        let slot = self.frame_slot;
+        // SAFETY: far_ptr[slot] maps FAR_PARAM_BYTES bytes, `params` is no longer than that, and the previous frame that read this slot is done
         unsafe {
-            std::ptr::write_bytes(self.far_ptr, 0u8, FAR_PARAM_BYTES);
-            std::ptr::copy_nonoverlapping(params.as_ptr(), self.far_ptr, params.len());
+            std::ptr::write_bytes(self.far_ptr[slot], 0u8, FAR_PARAM_BYTES);
+            std::ptr::copy_nonoverlapping(params.as_ptr(), self.far_ptr[slot], params.len());
         }
         let mut pipe = self.pipe_far;
         if self.look.on {
             pipe = self.look_far_pipe();
             let e = self.look_eye();
             // SAFETY: v[13] of the block (far.frag) is inside its FAR_PARAM_BYTES bytes; its w stays the stand-in trees' radius
-            unsafe { std::ptr::copy_nonoverlapping(e.as_ptr() as *const u8, self.far_ptr.add(13 * 16), 12) };
+            unsafe { std::ptr::copy_nonoverlapping(e.as_ptr() as *const u8, self.far_ptr[slot].add(13 * 16), 12) };
         }
-        let sets: [u64; 1] = [self.desc_set];
+        let sets: [u64; 1] = [self.desc_set[slot]];
         // SAFETY: recording inside the render pass; the pipeline belongs to it and its layout to the set, which holds its textures
         // (far_set) in SHADER_READ_ONLY_OPTIMAL and the uniform buffer
         unsafe {
@@ -2937,6 +3098,7 @@ impl Gpu {
         self.far_drawn = true;
         // the next scenery draw binds its own pipeline again
         self.bound_pipe = BOUND_FAR;
+        self.bound_vb_block = usize::MAX;
         self.look_set_bound = false;
         true
     }
@@ -3139,6 +3301,14 @@ impl Gpu {
     fn stage(&mut self, src: *const u8, bytes: usize, block: usize, offset: u64) -> Result<(), String> {
         let visible = MEMORY_PROPERTY_HOST_VISIBLE_BIT | MEMORY_PROPERTY_HOST_COHERENT_BIT;
         let cur = self.staging_cur;
+        if self.staging_in_flight[cur] {
+            for s in 0..FRAMES {
+                if self.staging_slot_for_frame[s] == Some(cur) {
+                    self.wait_slot(s)?;
+                    break;
+                }
+            }
+        }
         if self.staging_buf[cur] != 0 && bytes > self.staging_size[cur] {
             // a mesh bigger than the staging buffer: send what is queued, settle the GPU, and make a staging buffer that fits
             self.flush_uploads()?;
@@ -3199,27 +3369,31 @@ impl Gpu {
         compute::barrier(cmd, PIPELINE_STAGE_TRANSFER_BIT, PIPELINE_STAGE_VERTEX_INPUT_BIT, ACCESS_TRANSFER_WRITE_BIT, ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
     }
 
-    // Records queued staging copies into xfer_cmd without waiting, to be submitted ahead of shadows and the frame command buffer
-    // under self.fence. Flips the ping-pong staging slot on native targets (WebGPU has no GPU wait so keeps slot 0).
+    // Records queued staging copies into xfer_cmd[frame_slot] without waiting, to be submitted ahead of shadows and the frame command buffer
+    // under fence[frame_slot]. Flips the ping-pong staging slot on native targets (WebGPU has no GPU wait so keeps slot 0).
     fn record_staged_uploads(&mut self) -> Result<VkCommandBuffer, String> {
         if self.copies.is_empty() {
             return Ok(0);
         }
+        let slot = self.frame_slot;
+        let xfer = self.xfer_cmd[slot];
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
-        // SAFETY: xfer_cmd is idle (the previous frame's self.fence was waited in begin_frame, and any mid-frame flush waited xfer_fence)
-        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        // SAFETY: xfer_cmd[slot] is idle (this slot's fence was waited in begin_frame, and any mid-frame flush waited xfer_fence)
+        let r = unsafe { vkBeginCommandBuffer(xfer, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         let cur = self.staging_cur;
-        self.record_copies(self.xfer_cmd, self.staging_buf[cur]);
+        self.record_copies(xfer, self.staging_buf[cur]);
         // SAFETY: the command buffer is recording
-        let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
+        let r = unsafe { vkEndCommandBuffer(xfer) };
         vk("vkEndCommandBuffer", r)?;
         self.copies.clear();
         self.staging_used = 0;
         if !cfg!(target_arch = "wasm32") {
+            self.staging_slot_for_frame[slot] = Some(cur);
+            self.staging_in_flight[cur] = true;
             self.staging_cur = 1 - cur;
         }
-        Ok(self.xfer_cmd)
+        Ok(xfer)
     }
 
     // Fallback: sends the queued staging copies to the queue (one submission) and waits for them. Nothing queued: nothing happens.
@@ -3227,19 +3401,20 @@ impl Gpu {
         if self.copies.is_empty() {
             return Ok(());
         }
-        // xfer_cmd may still belong to the previous frame's submitted batch until self.fence is waited
+        // xfer_cmd may still belong to a previous frame's submitted batch until settled
         self.settle()?;
         let t = Instant::now();
+        let xfer = self.xfer_cmd[self.frame_slot];
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
         // SAFETY: the transfer command buffer is idle (settled above; every flush waits for xfer_fence)
-        let r = unsafe { vkBeginCommandBuffer(self.xfer_cmd, &begin) };
+        let r = unsafe { vkBeginCommandBuffer(xfer, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         let cur = self.staging_cur;
-        self.record_copies(self.xfer_cmd, self.staging_buf[cur]);
+        self.record_copies(xfer, self.staging_buf[cur]);
         // SAFETY: the command buffer is recording
-        let r = unsafe { vkEndCommandBuffer(self.xfer_cmd) };
+        let r = unsafe { vkEndCommandBuffer(xfer) };
         vk("vkEndCommandBuffer", r)?;
-        let cmds: [VkCommandBuffer; 1] = [self.xfer_cmd];
+        let cmds: [VkCommandBuffer; 1] = [xfer];
         let submit = VkSubmitInfo {
             s_type: STRUCTURE_TYPE_SUBMIT_INFO,
             p_next: null(),
@@ -3292,9 +3467,13 @@ impl Gpu {
         if bytes == 0 {
             return;
         }
-        if self.in_frame || self.submitted {
-            // the command buffer being recorded, or a frame still on the queue, may draw it: the range is reused when that frame is done
-            self.pending_free.push((block, offset, bytes));
+        if self.in_frame {
+            self.pending_free[self.frame_slot].push((block, offset, bytes));
+        } else if self.active_frames() == FRAMES && self.submitted[1 - self.frame_slot] {
+            // The frame most recently submitted may still reference this mesh; free it once that slot's fence completes.
+            self.pending_free[1 - self.frame_slot].push((block, offset, bytes));
+        } else if self.submitted[self.frame_slot] {
+            self.pending_free[self.frame_slot].push((block, offset, bytes));
         } else {
             self.pool_free(block, offset, bytes);
         }
@@ -3313,17 +3492,15 @@ impl Gpu {
             return Err("begin_frame called twice without end_frame".to_string());
         }
         self.sync_window()?;
-        // windowed frames are not waited for when they are submitted: the command buffer, the previous frame's staging slot,
-        // the dynamic vertex buffer and any mesh released since then are free again only now
-        let mut waited_us: u64 = 0;
-        if self.submitted {
-            let tw = Instant::now();
-            let f = self.fence;
-            self.wait_fence(f)?;
-            self.submitted = false;
-            waited_us = tw.elapsed().as_micros() as u64;
-            self.free_pending();
+        let slot = self.frame_slot;
+        self.sync_slot_mirrors();
+        // windowed frames are not waited for when they are submitted: this slot's command buffer, its staging slot,
+        // its dynamic vertex buffer and any mesh released for it are free again only now
+        let waited_us = self.wait_slot(slot)?;
+        if self.dyn_size[slot] < self.dyn_target.min(DYNAMIC_MAX_BYTES) {
+            self.grow_dynamic_slot(slot)?;
         }
+        self.marks.set_slot(slot);
         self.marks.read(self.device);
         let aspect = (self.width as f32) / (self.height as f32);
         let view = camera.view_matrix();
@@ -3419,14 +3596,11 @@ impl Gpu {
         self.cloud.look([fwd.x, fwd.y, fwd.z], [right.x, right.y, right.z], [up.x, up.y, up.z], [tan_x, tan_y], [eye.x, eye.y, eye.z], near, far,
             [l.x, l.y, l.z], clouds::SUN_COLOUR, env.ambient, [sky[4], sky[5], sky[6]], env.fog_start, env.fog_end, [sky[0], sky[1], sky[2]], self.samples);
 
-        for k in 0..self.textures.len() {
-            self.textures[k].rows_sent = false; // the frame before is done
-        }
-        if self.far_rebind {
-            self.write_far_set();
+        if self.far_dirty[slot] {
+            self.write_far_set(slot);
         }
         let begin = VkCommandBufferBeginInfo { s_type: STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, p_next: null(), flags: COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, p_inheritance_info: null() };
-        // SAFETY: the command buffer is idle: the last frame waited for its fence
+        // SAFETY: the command buffer is idle: this slot's last frame waited for its fence
         let r = unsafe { vkBeginCommandBuffer(self.cmd, &begin) };
         vk("vkBeginCommandBuffer", r)?;
         self.in_frame = true;
@@ -3436,7 +3610,7 @@ impl Gpu {
         // the queued compute dispatches go before the render pass (nothing queued: nothing recorded)
         self.compute.record(self.cmd);
         if self.cloud.on {
-            self.cloud.record_low(self.cmd); // a render pass of its own
+            self.cloud.record_low(self.cmd, slot); // a render pass of its own
         }
         let clears: [VkClearValue; 3] = [
             VkClearValue { v: [self.frame_pc[28], self.frame_pc[29], self.frame_pc[30], 1.0] },
@@ -3468,20 +3642,24 @@ impl Gpu {
         if self.look.on {
             self.look_bind_set(); // its sky reads its blocks
         }
-        // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
-        unsafe {
-            vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe_sky);
-            vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, SKY_PUSH_BYTES, sky.as_ptr() as *const u8);
-            vkCmdDraw(self.cmd, 3, 1, 0, 0);
-            if !self.look.on {
-                vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world);
+        if !self.skip_sky {
+            // SAFETY: recording; the pipeline belongs to this render pass; the constants are SKY_PUSH_BYTES long
+            unsafe {
+                vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, pipe_sky);
+                vkCmdPushConstants(self.cmd, self.layout, SHADER_STAGE_VERTEX_BIT | SHADER_STAGE_FRAGMENT_BIT, 0, SKY_PUSH_BYTES, sky.as_ptr() as *const u8);
+                vkCmdDraw(self.cmd, 3, 1, 0, 0);
             }
+        }
+        if !self.look.on {
+            // SAFETY: recording; the pipeline belongs to this render pass
+            unsafe { vkCmdBindPipeline(self.cmd, PIPELINE_BIND_POINT_GRAPHICS, self.pipe_world) };
         }
         self.dyn_cursor = 0;
         self.horde_inst_used = 0;
         self.grove.used = 0;
         // (with the look on, the first draw binds its own pipeline and set)
         self.bound_pipe = if self.look.on { u32::MAX } else { BOUND_WORLD };
+        self.bound_vb_block = usize::MAX;
         self.dynamic_overflow = false;
         self.far_drawn = false;
         self.stats = Stats { triangles: 0, draws: 0, culled: 0, submit_us: 0, wait_us: 0, readback_us: 0, acquire_us: 0, present_us: 0 };
@@ -3489,11 +3667,17 @@ impl Gpu {
         Ok(())
     }
 
-    // Frees the meshes that were released while a frame that might draw them was in flight.
-    fn free_pending(&mut self) {
-        let pending: Vec<(usize, u64, u64)> = std::mem::take(&mut self.pending_free);
+    // Frees the meshes that were released while slot `slot` might draw them.
+    fn free_pending(&mut self, slot: usize) {
+        let pending: Vec<(usize, u64, u64)> = std::mem::take(&mut self.pending_free[slot]);
         for (b, o, n) in pending {
             self.pool_free(b, o, n);
+        }
+    }
+
+    fn free_pending_all(&mut self) {
+        for s in 0..FRAMES {
+            self.free_pending(s);
         }
     }
 
@@ -3571,12 +3755,11 @@ impl Gpu {
             return;
         }
         let bytes = self.hud_verts.len() * HUD_VERTEX_BYTES;
-        if self.dyn_cursor + bytes > DYNAMIC_BYTES {
-            self.dynamic_overflow = true;
+        if !self.dyn_ensure_room(bytes) {
             self.hud_verts.clear();
             return;
         }
-        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        // SAFETY: dyn_ptr maps at least dyn_size[slot] bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(self.hud_verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
         let offs: [u64; 1] = [self.dyn_cursor as u64];
         let bufs: [u64; 1] = [self.dyn_buf];
@@ -3586,6 +3769,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, self.hud_verts.len() as u32, 1, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.dyn_cursor += (bytes + 15) & !15usize;
         self.hud_verts.clear();
     }
@@ -3615,45 +3799,48 @@ impl Gpu {
             return false;
         }
         let center = self.meshes[id].center + offset;
-        self.look_cast(self.meshes[id].buffer, self.meshes[id].offset, self.meshes[id].vertices, offset, center, self.meshes[id].radius);
+        let blk = self.meshes[id].block;
+        self.look_cast(self.meshes[id].buffer, blk, self.meshes[id].offset, self.meshes[id].vertices, offset, center, self.meshes[id].radius);
         if !self.visible(center, self.meshes[id].radius) {
             self.stats.culled += 1;
             return false;
         }
         let buf = self.meshes[id].buffer;
         let n = self.meshes[id].vertices;
+        let first_vert = (self.meshes[id].offset / (VERTEX_BYTES as u64)) as u32;
         self.use_world_pipeline();
         self.push_frame(offset);
-        let offs: [u64; 1] = [self.meshes[id].offset];
-        let bufs: [u64; 1] = [buf];
-        // SAFETY: recording with the scenery pipeline bound; the buffer holds `n` vertices
-        unsafe {
-            vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
-            vkCmdDraw(self.cmd, n, 1, 0, 0);
+        if self.bound_vb_block != blk {
+            let offs: [u64; 1] = [0];
+            let bufs: [u64; 1] = [buf];
+            // SAFETY: recording with the scenery pipeline bound; binding the 16 MiB pool block at offset 0
+            unsafe { vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr()) };
+            self.bound_vb_block = blk;
         }
+        // SAFETY: POOL_ALIGN is a multiple of VERTEX_BYTES (20), so `first_vert` starts the mesh's `n` vertices
+        unsafe { vkCmdDraw(self.cmd, n, 1, first_vert, 0) };
         self.stats.draws += 1;
         self.stats.triangles += n / 3;
         true
     }
 
-    // The bytes of the dynamic vertex buffer not yet used in this frame. A draw that does not fit makes the frame end in an error, so
-    // what can be left out asks first.
+    // The bytes of the dynamic vertex buffer not yet used in this frame.
     pub fn dynamic_free(&self) -> usize {
-        DYNAMIC_BYTES - self.dyn_cursor.min(DYNAMIC_BYTES)
+        let cap = self.dyn_size[self.frame_slot];
+        cap - self.dyn_cursor.min(cap)
     }
 
     // Draws vertices that exist for this frame only (they are copied into the dynamic buffer), already in the renderer's
-    // space. Returns false if they did not fit.
+    // space. Returns false if they did not fit (the buffer grows automatically on the next frame).
     pub fn draw_dynamic(&mut self, verts: &[Vertex]) -> bool {
         if !self.in_frame || verts.is_empty() {
             return false;
         }
         let bytes = verts.len() * VERTEX_BYTES;
-        if self.dyn_cursor + bytes > DYNAMIC_BYTES {
-            self.dynamic_overflow = true;
+        if !self.dyn_ensure_room(bytes) {
             return false;
         }
-        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        // SAFETY: dyn_ptr maps at least dyn_size[slot] bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
         let (center, radius) = if self.look.on {
             let mut lo = Vec3::new(verts[0].pos[0], verts[0].pos[1], verts[0].pos[2]);
@@ -3667,7 +3854,7 @@ impl Gpu {
         } else {
             (Vec3::ZERO, 0.0)
         };
-        self.look_cast(self.dyn_buf, self.dyn_cursor as u64, verts.len() as u32, Vec3::ZERO, center, radius);
+        self.look_cast(self.dyn_buf, usize::MAX, self.dyn_cursor as u64, verts.len() as u32, Vec3::ZERO, center, radius);
         self.use_world_pipeline();
         self.push_frame(Vec3::ZERO);
         let offs: [u64; 1] = [self.dyn_cursor as u64];
@@ -3677,6 +3864,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts.len() as u32, 1, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.dyn_cursor += (bytes + 15) & !15usize;
         self.stats.draws += 1;
         self.stats.triangles += (verts.len() / 3) as u32;
@@ -3690,11 +3878,10 @@ impl Gpu {
             return false;
         }
         let bytes = verts.len() * VERTEX_BYTES;
-        if self.dyn_cursor + bytes > DYNAMIC_BYTES {
-            self.dynamic_overflow = true;
+        if !self.dyn_ensure_room(bytes) {
             return false;
         }
-        // SAFETY: dyn_ptr maps DYNAMIC_BYTES bytes and the range [cursor, cursor + bytes) is inside them
+        // SAFETY: dyn_ptr maps at least dyn_size[slot] bytes and the range [cursor, cursor + bytes) is inside them
         unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.dyn_ptr.add(self.dyn_cursor), bytes) };
         self.cloud_pass();
         self.use_pipeline(BOUND_BLEND);
@@ -3709,6 +3896,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 1, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts.len() as u32, 1, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.dyn_cursor += (bytes + 15) & !15usize;
         self.stats.draws += 1;
         self.stats.triangles += (verts.len() / 3) as u32;
@@ -3770,9 +3958,11 @@ impl Gpu {
             }
             return Err("the instancing buffer is already reserved, with less room than asked for".to_string());
         }
+        let frames = self.active_frames();
         let pose_bytes = (verts_per_pose * VERTEX_BYTES + 15) & !15usize;
-        let base = poses * pose_bytes;
-        let total = base + instances * INSTANCE_BYTES;
+        let pose_stride = poses * pose_bytes;
+        let base = frames * pose_stride;
+        let total = base + frames * instances * INSTANCE_BYTES;
         if total == 0 {
             return Ok(());
         }
@@ -3782,25 +3972,62 @@ impl Gpu {
         self.horde_ptr = self.map(m)?;
         self.horde_poses = poses;
         self.horde_pose_bytes = pose_bytes;
+        self.horde_pose_stride = if frames == FRAMES { pose_stride } else { 0 };
         self.horde_inst_base = base;
         self.horde_inst_cap = instances;
         self.horde_verts = vec![0u32; poses];
+        self.horde_pose_radius = vec![0.0f32; poses];
+        self.horde_pose_gen = vec![0u64; poses];
+        self.horde_pose_slot_gen = [vec![0u64; poses], vec![0u64; poses]];
+        self.horde_pose_cache = vec![Vec::new(); poses];
         Ok(())
     }
 
     // Writes the vertices of one posed mesh (flat-shaded triangles in the mesh's own space, as mesh::push_skinned makes them with
-    // an identity model) into pose region `slot`, where horde_draw finds them. Call after begin_frame (the previous frame, which
-    // may be reading the buffer, has been waited for by then). False if the vertices do not fit the region.
+    // an identity model) into pose region `slot`, where horde_draw finds them. Call after begin_frame (the current frame slot, which
+    // may be reading its buffer, has been waited for by then). False if the vertices do not fit the region.
     pub fn horde_set_pose(&mut self, slot: usize, verts: &[Vertex]) -> bool {
         let bytes = verts.len() * VERTEX_BYTES;
         if self.horde_buf == 0 || slot >= self.horde_poses || bytes > self.horde_pose_bytes {
             return false;
         }
+        let fslot = self.frame_slot;
+        let mut r2: f32 = 0.0;
         if !verts.is_empty() {
-            // SAFETY: the region [slot * pose_bytes, + bytes) is inside the mapping and `verts` has `bytes` bytes
-            unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(slot * self.horde_pose_bytes), bytes) };
+            for v in verts.iter() {
+                let d = v.pos[0] * v.pos[0] + v.pos[1] * v.pos[1] + v.pos[2] * v.pos[2];
+                if d > r2 {
+                    r2 = d;
+                }
+            }
+            let dst = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+            // SAFETY: the region [dst, dst + bytes) is inside the mapping and `verts` has `bytes` bytes
+            unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
         }
         self.horde_verts[slot] = verts.len() as u32;
+        self.horde_pose_radius[slot] = r2.sqrt();
+        if self.active_frames() == FRAMES {
+            let gen = self.horde_pose_gen[slot].wrapping_add(1);
+            self.horde_pose_gen[slot] = gen;
+            self.horde_pose_slot_gen[fslot][slot] = gen;
+            let other = 1 - fslot;
+            if !self.submitted[other] {
+                if !verts.is_empty() {
+                    let dst = other * self.horde_pose_stride + slot * self.horde_pose_bytes;
+                    // SAFETY: the other slot is idle and inside the mapping
+                    unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, self.horde_ptr.add(dst), bytes) };
+                }
+                self.horde_pose_slot_gen[other][slot] = gen;
+            } else {
+                // Keep a copy so the other slot picks up the updated pose once its fence finishes.
+                let cache = &mut self.horde_pose_cache[slot];
+                cache.resize(bytes, 0);
+                if bytes > 0 {
+                    // SAFETY: `verts` has `bytes` bytes and `cache` has `bytes` bytes
+                    unsafe { std::ptr::copy_nonoverlapping(verts.as_ptr() as *const u8, cache.as_mut_ptr(), bytes) };
+                }
+            }
+        }
         true
     }
 
@@ -3824,13 +4051,43 @@ impl Gpu {
             self.dynamic_overflow = true;
             return false;
         }
-        let at = self.horde_inst_base + self.horde_inst_used * INSTANCE_BYTES;
-        // SAFETY: the instances [used, used + len) are inside the mapped instance part of the buffer
+        let fslot = self.frame_slot;
+        let pose_off = fslot * self.horde_pose_stride + slot * self.horde_pose_bytes;
+        if self.active_frames() == FRAMES && self.horde_pose_slot_gen[fslot][slot] != self.horde_pose_gen[slot] {
+            let cache = &self.horde_pose_cache[slot];
+            if !cache.is_empty() {
+                // SAFETY: fence[fslot] was waited in begin_frame and `cache` fits inside the pose region
+                unsafe { std::ptr::copy_nonoverlapping(cache.as_ptr(), self.horde_ptr.add(pose_off), cache.len()) };
+            }
+            self.horde_pose_slot_gen[fslot][slot] = self.horde_pose_gen[slot];
+        }
+        let inst_base = self.horde_inst_base + fslot * self.horde_inst_cap * INSTANCE_BYTES;
+        let at = inst_base + self.horde_inst_used * INSTANCE_BYTES;
+        // SAFETY: the instances [used, used + len) are inside this frame slot's slice of the mapped instance buffer
         unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr() as *const u8, self.horde_ptr.add(at), inst.len() * INSTANCE_BYTES) };
-        self.look_cast_crowd(self.horde_buf, (slot * self.horde_pose_bytes) as u64, verts, at as u64, inst.len() as u32, which == BOUND_PEOPLE);
+        let bounds = if self.look.on && which != BOUND_PEOPLE {
+            let mut lo = Vec3::new(inst[0].row0[3], inst[0].row1[3], inst[0].row2[3]);
+            let mut hi = lo;
+            let mut max_s2: f32 = 0.0;
+            for h in inst.iter() {
+                let p = Vec3::new(h.row0[3], h.row1[3], h.row2[3]);
+                lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+                let s0 = h.row0[0] * h.row0[0] + h.row0[1] * h.row0[1] + h.row0[2] * h.row0[2];
+                let s1 = h.row1[0] * h.row1[0] + h.row1[1] * h.row1[1] + h.row1[2] * h.row1[2];
+                let s2 = h.row2[0] * h.row2[0] + h.row2[1] * h.row2[1] + h.row2[2] * h.row2[2];
+                max_s2 = max_s2.max(s0.max(s1.max(s2)));
+            }
+            let c = (lo + hi) * 0.5;
+            let pad = self.horde_pose_radius[slot] * max_s2.sqrt();
+            Some((c, (hi - c).length() + pad))
+        } else {
+            None
+        };
+        self.look_cast_crowd(self.horde_buf, pose_off as u64, verts, at as u64, inst.len() as u32, which == BOUND_PEOPLE, bounds);
         self.push_frame(Vec3::ZERO);
         self.use_pipeline(which);
-        let offs: [u64; 2] = [(slot * self.horde_pose_bytes) as u64, at as u64];
+        let offs: [u64; 2] = [pose_off as u64, at as u64];
         let bufs: [u64; 2] = [self.horde_buf, self.horde_buf];
         // SAFETY: recording with the horde pipeline bound; binding 0 holds `verts` vertices at the pose region, binding 1 one instance
         // per drawn instance at `at`
@@ -3838,6 +4095,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts, inst.len() as u32, 0, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.horde_inst_used += inst.len();
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * (inst.len() as u32);
@@ -3928,7 +4186,7 @@ impl Gpu {
         }
         let center = self.meshes[mesh].center + offset;
         let radius = self.meshes[mesh].radius;
-        self.look_cast(self.meshes[mesh].buffer, self.meshes[mesh].offset, self.meshes[mesh].vertices, offset, center, radius);
+        self.look_cast(self.meshes[mesh].buffer, self.meshes[mesh].block, self.meshes[mesh].offset, self.meshes[mesh].vertices, offset, center, radius);
         if !self.visible(center, radius) {
             self.stats.culled += 1;
             return false;
@@ -3972,6 +4230,7 @@ impl Gpu {
             vkCmdBindVertexBuffers(self.cmd, 0, 2, bufs.as_ptr(), offs.as_ptr());
             vkCmdDraw(self.cmd, verts, instances, first, 0);
         }
+        self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;
         self.stats.triangles += (verts / 3) * instances;
     }
@@ -4017,6 +4276,7 @@ impl Gpu {
         }
         // some other pipeline is bound now: the next scenery draw binds its own again
         self.bound_pipe = BOUND_FAR;
+        self.bound_vb_block = usize::MAX;
         self.stats.draws += 1;
         self.stats.triangles += (vertices / 3) * count;
         true
@@ -4076,6 +4336,7 @@ impl Gpu {
         }
         cmds[cmd_count as usize] = self.cmd;
         cmd_count += 1;
+        let slot = self.frame_slot;
         let submit = VkSubmitInfo {
             s_type: STRUCTURE_TYPE_SUBMIT_INFO,
             p_next: null(),
@@ -4088,10 +4349,17 @@ impl Gpu {
             p_signal_semaphores: null(),
         };
         // SAFETY: the submit info points at live locals; the fence is unsignaled
-        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.fence) };
+        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.fence[slot]) };
         vk("vkQueueSubmit", r)?;
         let t1 = Instant::now();
-        self.wait_fence(self.fence)?;
+        self.wait_fence(self.fence[slot])?;
+        if let Some(st) = self.staging_slot_for_frame[slot].take() {
+            self.staging_in_flight[st] = false;
+        }
+        let bit = !(1u8 << (slot as u8));
+        for k in 0..self.textures.len() {
+            self.textures[k].rows_sent_mask &= bit;
+        }
         let t2 = Instant::now();
         let n = (self.width as usize) * (self.height as usize) * 4;
         if fb.color.len() != n {
@@ -4105,9 +4373,9 @@ impl Gpu {
         self.stats.wait_us = t2.duration_since(t1).as_micros() as u64;
         self.stats.readback_us = t3.duration_since(t2).as_micros() as u64;
         // meshes released during the frame can go now
-        self.free_pending();
+        self.free_pending(slot);
         if self.dynamic_overflow {
-            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", DYNAMIC_BYTES));
+            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", self.dyn_size[slot]));
         }
         Ok(())
     }
@@ -4137,6 +4405,7 @@ impl Gpu {
             self.ensure_readback()?;
             self.record_readback();
         }
+        let slot = self.frame_slot;
         // the next swapchain image; a swapchain that no longer fits is rebuilt first (and again if the driver says out of date)
         let ta = Instant::now();
         let mut index: u32 = 0;
@@ -4150,8 +4419,8 @@ impl Gpu {
             if self.minimized {
                 break;
             }
-            // SAFETY: valid device, swapchain and semaphore (unsignaled: the last use was waited for); `index` is a valid out pointer
-            let r = unsafe { vkAcquireNextImageKHR(self.device, self.swapchain, u64::MAX, self.acquire_sem, 0, &mut index) };
+            // SAFETY: valid device, swapchain and semaphore (unsignaled: this slot's last use was waited for in begin_frame); `index` is a valid out pointer
+            let r = unsafe { vkAcquireNextImageKHR(self.device, self.swapchain, u64::MAX, self.acquire_sem[slot], 0, &mut index) };
             if r == SUCCESS || r == SUBOPTIMAL_KHR {
                 have = true;
                 break;
@@ -4188,7 +4457,7 @@ impl Gpu {
         }
         cmds[cmd_count as usize] = self.cmd;
         cmd_count += 1;
-        let wait_sems: [u64; 1] = [self.acquire_sem];
+        let wait_sems: [u64; 1] = [self.acquire_sem[slot]];
         let wait_stage: [u32; 1] = [PIPELINE_STAGE_TRANSFER_BIT];
         let signal_sems: [u64; 1] = [if have { self.render_sems[index as usize] } else { 0 }];
         let submit = VkSubmitInfo {
@@ -4203,9 +4472,9 @@ impl Gpu {
             p_signal_semaphores: signal_sems.as_ptr(),
         };
         // SAFETY: the submit info points at live locals; the fence is unsignaled
-        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.fence) };
+        let r = unsafe { vkQueueSubmit(self.queue, 1, &submit, self.fence[slot]) };
         vk("vkQueueSubmit", r)?;
-        self.submitted = true;
+        self.submitted[slot] = true;
         let t1 = Instant::now();
         self.stats.acquire_us = acquire_us;
         let whole_us = t1.duration_since(t0).as_micros() as u64;
@@ -4237,18 +4506,21 @@ impl Gpu {
             self.stats.present_us = t1.elapsed().as_micros() as u64;
         }
         if capturing {
-            let f = self.fence;
-            self.wait_fence(f)?;
-            self.submitted = false;
-            self.free_pending();
+            self.wait_slot(slot)?;
             let n = (self.width as usize) * (self.height as usize) * 4;
             if let Some(fb) = capture {
                 // SAFETY: the readback buffer is mapped, holds n bytes, and the fence says the GPU is done with it; fb.color has n bytes
                 unsafe { memcpy(fb.color.as_mut_ptr() as *mut std::ffi::c_void, self.readback_ptr as *const std::ffi::c_void, n) };
             }
         }
-        if self.dynamic_overflow {
-            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", DYNAMIC_BYTES));
+        let overflowed = self.dynamic_overflow;
+        let last_dyn_size = self.dyn_size[slot];
+        if self.active_frames() == FRAMES {
+            self.frame_slot = 1 - self.frame_slot;
+            self.sync_slot_mirrors();
+        }
+        if overflowed {
+            return Err(format!("the dynamic vertex buffer ({} bytes) or the instance space overflowed", last_dyn_size));
         }
         Ok(())
     }
@@ -4382,12 +4654,15 @@ impl Gpu {
     }
 
     fn create_sync(&mut self) -> Result<(), String> {
+        let frames = self.active_frames();
         let info = VkSemaphoreCreateInfo { s_type: STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, p_next: null(), flags: 0 };
-        let mut sem: u64 = 0;
-        // SAFETY: valid device and info
-        let r = unsafe { vkCreateSemaphore(self.device, &info, null(), &mut sem) };
-        vk("vkCreateSemaphore", r)?;
-        self.acquire_sem = sem;
+        for s in 0..frames {
+            let mut sem: u64 = 0;
+            // SAFETY: valid device and info
+            let r = unsafe { vkCreateSemaphore(self.device, &info, null(), &mut sem) };
+            vk("vkCreateSemaphore", r)?;
+            self.acquire_sem[s] = sem;
+        }
         Ok(())
     }
 
@@ -4510,13 +4785,7 @@ impl Gpu {
         // everything that uses the old swapchain (and its semaphores) has to be over
         // SAFETY: valid device
         unsafe { vkDeviceWaitIdle(self.device) };
-        if self.submitted {
-            // a frame is on the queue (it is done now): its fence is signaled and has to be reset before the next submit
-            let f = self.fence;
-            self.wait_fence(f)?;
-            self.submitted = false;
-        }
-        self.free_pending();
+        self.settle()?;
         let mut sc: u64 = 0;
         // SAFETY: `info` and what it points to outlive the call; the old swapchain is retired by it
         let r = unsafe { vkCreateSwapchainKHR(self.device, &info, null(), &mut sc) };
@@ -4574,7 +4843,7 @@ impl Drop for Gpu {
         if self.device != 0 {
             // SAFETY: valid device; nothing can still be using what is destroyed below once the queue is idle
             unsafe { vkDeviceWaitIdle(self.device) };
-            self.free_pending();
+            self.free_pending_all();
             self.marks.destroy(self.device);
             self.save_and_destroy_pipeline_cache();
             self.destroy_post();
@@ -4590,14 +4859,20 @@ impl Drop for Gpu {
                 let (b, m) = (self.staging_buf[i], self.staging_mem[i]);
                 self.destroy_buffer(b, m);
             }
-            let (b, m) = (self.dyn_buf, self.dyn_mem);
-            self.destroy_buffer(b, m);
+            for i in 0..FRAMES {
+                let (b, m) = (self.dyn_bufs[i], self.dyn_mems[i]);
+                self.destroy_buffer(b, m);
+            }
             let (b, m) = (self.horde_buf, self.horde_mem);
             self.destroy_buffer(b, m);
-            let (b, m) = (self.far_buf, self.far_mem);
-            self.destroy_buffer(b, m);
-            let (b, m) = (self.cloud.ubo, self.cloud.ubo_mem);
-            self.destroy_buffer(b, m);
+            for i in 0..FRAMES {
+                let (b, m) = (self.far_buf[i], self.far_mem[i]);
+                self.destroy_buffer(b, m);
+            }
+            for i in 0..2 {
+                let (b, m) = (self.cloud.ubo[i], self.cloud.ubo_mem[i]);
+                self.destroy_buffer(b, m);
+            }
             self.destroy_cloud_target();
             self.cloud.destroy(self.device);
             let (i, m, v) = (self.cloud.shade_image, self.cloud.shade_mem, self.cloud.shade_view);
@@ -4616,9 +4891,11 @@ impl Drop for Gpu {
             self.destroy_buffer(b, m);
             self.destroy_render_sems();
             let d = self.device;
-            if self.acquire_sem != 0 {
-                // SAFETY: made from this device; the queue is idle
-                unsafe { vkDestroySemaphore(d, self.acquire_sem, null()) };
+            for i in 0..FRAMES {
+                if self.acquire_sem[i] != 0 {
+                    // SAFETY: made from this device; the queue is idle
+                    unsafe { vkDestroySemaphore(d, self.acquire_sem[i], null()) };
+                }
             }
             if self.swapchain != 0 {
                 // a swapchain exists only if the device was made with VK_KHR_swapchain (its function is not loaded otherwise)
@@ -4651,7 +4928,9 @@ impl Drop for Gpu {
                 vkDestroyImage(d, self.msaa_image, null());
                 vkDestroyImageView(d, self.color_view, null());
                 vkDestroyImage(d, self.color_image, null());
-                vkDestroyFence(d, self.fence, null());
+                for i in 0..FRAMES {
+                    vkDestroyFence(d, self.fence[i], null());
+                }
                 vkDestroyFence(d, self.xfer_fence, null());
                 vkDestroyCommandPool(d, self.cmd_pool, null());
             }

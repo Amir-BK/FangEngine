@@ -13,10 +13,10 @@
 
 This resolves the Hardcore Survival note in [`docs/design/modes.md`](modes.md) (*"cubes of 1.2 m clash with the look of the game and are not the building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both."*).
 
-### Alignment with C1 Crafting & the New Grid Inventory
+### Alignment with C1 Crafting & the Grid Inventory
 
-- **Shared Blueprint Loop (C1 Crafting):** Branch `crafting` (commit `a45ce0d` in worktree `D:\Rattlesnake-wt\crafting`, **not yet merged into `master`**) already implements the matching diegetic crafting loop — place a zero-cost translucent 3D blueprint on `Ground`, `Table`, or `Bench`, drag or feed components so sub-parts snap from cyan ghost to solid 3D geometry, then hold `E` / click `Assemble` with zombie-alerting noise pulses. Player building reuses the exact same interaction vocabulary.
-- **Rebase / Inventory Integration Note (`master` baseline `1aef6533`):** `master` merged the DayZ-style grid inventory (`docs/design/inventory.md`, commit `ccae12ff`): `world/gamerules/src/pack.rt` + `things.rt`, `world/worldlib/src/invwin.rs`, and `world/worldvk/src/invdraw.rs` replaced the old 10-pocket bag. Both the unmerged `crafting` branch and the building slices below should feed/drag materials by **`bag::Cell` / `gamerules_rs::pack`** through `invwin` / `invdraw` (not the retired pocket array).
+- **Shared Blueprint Loop (C1 Crafting — merged on `master`):** C1 diegetic world-blueprint crafting (`world/survival/src/craft.rs`, `world/worldlib/src/survive_craft.rs`, `world/worldvk/src/craftdraw.rs`, rebased as `6ffecf1b`) is merged on `master`. It places zero-cost translucent 3D blueprints on `Ground`, `Table`, or `Bench`, feeds components so sub-parts snap from cyan ghost to solid 3D geometry, and holds `E` / clicks `Assemble` with zombie-alerting noise pulses. Player building reuses the exact same interaction vocabulary.
+- **Grid Inventory Integration (`bag::Cell` / `gamerules` / `invpics`):** Both C1 crafting and the building slices below feed/drag materials by **`bag::Cell`** through `world/gamerules` (`things.rt` / `pack.rt`), `invwin` / `invdraw`, and `invpics`. Crafting displays a compact `CRAFT (<surface>)` sidebar in the right margin beside the DayZ grid inventory and switches to a focused 3D blueprint overlay with a bottom-docked `invpics` strip while placing/feeding a blueprint.
 
 ---
 
@@ -124,6 +124,7 @@ Targets geometry that already exists in every open building (`breakwall.rs` and 
 | **Wooden Storage Crate** | T2 | `3 WOOD` (23), `6 NAILS` (24) | 14.0 | 14 / 5 | 210 | Ghost → Frame → Crate | Persistent container; co-op pallet foundation |
 | **Field Workbench** | T2 | `4 WOOD` (23), `6 NAILS` (24), `2 SCRAP` (26) | 16.0 | 16 / 6 | 240 | Ghost → Legs → Bench | Unlocks `Bench`-tier C1 crafting anywhere |
 | **Battery Work Light** | T2 | `2 SCRAP` (26), `1 TAPE` (38), `2 BATTERIES` (39) | 5.0 | 5 / 2 | 90 | Ghost → Tripod → Lamp | Steady `night.glsl` `lamp[]` (no fire smoke) |
+| **Homestead Flag / Base Anchor** | T2 (MP) | `2 WOOD` (23), `2 CLOTH` (25), `1 TWINE` (37) | 12.0 | 12 / 4 | 140 | Ghost → Pole → Flag | MP territory anchor (40–60 m, 7-day rolling presence decay) |
 
 *All material recipes use existing `world/survival/src/item.rs` IDs — zero new item IDs required for v1.*
 
@@ -141,6 +142,13 @@ Targets geometry that already exists in every open building (`breakwall.rs` and 
 4. **Indoors, Roofs & Weather (`weather.md`):** Player Roof Panels register roof boxes so `world.indoors(x, y, z)` and rain/snow particle occlusion treat enclosed cabins as real interiors; Rain Barrels check the same roof test to require open sky.
 5. **Ladders & Clearances (`ladders.md`):** Blueprints overlapping a ladder's foot zone, rail column, or parapet step-over deck are rejected at placement time.
 6. **Inventory & Conservation:** Building consumes items solely through `gamerules_rs::pack` (`invwin`/`invdraw`), keeping strict item conservation on feed, interrupt, and refund (`WHOLE = 0.5` refund threshold on damaged dismantles; 100% refund on unfinished blueprints).
+
+---
+
+## Permanence & Decay
+
+- **Single-Player:** Player-built structures and crafted props are **permanent forever** — they never decay over time and only change through zombie damage or explicit player dismantling.
+- **Multiplayer:** Uses **Presence + Diegetic Base Anchor decay** (zero daily resource tax), with full timers, soft piece cap, diegetic visual stages, optional rain weathering, and server flags specified in [`docs/design/coop-building.md`](coop-building.md#permanence--multiplayer-decay-decided). Unanchored lone clutter decays after 48–72 h untouched; anchored bases stay fresh for 7 real-world days via passive squad activity before visibly weathering (drooping flag, weathered grey planks) and crumbling outer-first.
 
 ---
 

@@ -701,6 +701,22 @@ pub struct VkClearValue {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct VkClearAttachment {
+    pub aspect_mask: u32,
+    pub color_attachment: u32,
+    pub clear_value: VkClearValue,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkClearRect {
+    pub rect: VkRect2D,
+    pub base_array_layer: u32,
+    pub layer_count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct VkRenderPassBeginInfo {
     pub s_type: u32,
     pub p_next: *const u8,
@@ -1364,6 +1380,7 @@ unsafe extern "C" {
     pub fn vkCmdBlitImage(cmd: VkCommandBuffer, src: u64, src_layout: u32, dst: u64, dst_layout: u32, count: u32, regions: *const VkImageBlit, filter: u32);
     // the colour is a VkClearColorValue (a union of four floats, ints or uints) in C; four floats are all that is used
     pub fn vkCmdClearColorImage(cmd: VkCommandBuffer, image: u64, layout: u32, color: *const VkClearValue, range_count: u32, ranges: *const VkImageSubresourceRange);
+    pub fn vkCmdClearAttachments(cmd: VkCommandBuffer, attachment_count: u32, attachments: *const VkClearAttachment, rect_count: u32, rects: *const VkClearRect);
 
     // window system integration; the loader exports these (VK_KHR_surface and VK_KHR_xcb_surface are instance extensions,
     // VK_KHR_swapchain a device one)
