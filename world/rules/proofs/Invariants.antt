@@ -1,0 +1,77 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, ℕ, length, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
+from Rattle.rules.crate.given use
+    pack-add-given, pack-at-given, pack-count-given, pack-filled-given, pack-join-given, pack-part-given, pack-relabel-given,
+    pack-room-given, pack-spend-given, pack-spot-given, pack-spot_in-given
+
+abbrev pub pack-at {𝓁} : pack-at-given {𝓁, _}
+pack-at = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-filled {𝓁} : pack-filled-given {𝓁, _}
+pack-filled = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-room {𝓁} : pack-room-given {𝓁, _}
+pack-room = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-spot_in {𝓁} : pack-spot_in-given {𝓁, _}
+pack-spot_in = record {
+  loop-y = λ now. ⊤;
+  loop-y-measure = λ now. now.high - now.y;
+  loop-x = λ now. ⊤;
+  loop-x-measure = λ now. now.wide - now.x;
+}
+
+abbrev pub pack-spot {𝓁} : pack-spot-given {𝓁, _}
+pack-spot = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. 7 - now.i;
+}
+
+abbrev pub pack-count {𝓁} : pack-count-given {𝓁, _}
+pack-count = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-add {𝓁} : pack-add-given {𝓁, _}
+pack-add = record {
+  onto = λ now. now.left ≤ now.n;
+  onto-measure = λ now. length now.list - now.i;
+  free = λ now. now.left ≤ now.n;
+  free-measure = λ now. now.left;
+}
+
+abbrev pub pack-spend {𝓁} : pack-spend-given {𝓁, _}
+pack-spend = record {
+  loop-i = λ now. (now.left ≤ now.n) × (now.i ≤ length now.list.old);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub pack-relabel {𝓁} : pack-relabel-given {𝓁, _}
+pack-relabel = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub pack-join {𝓁} : pack-join-given {𝓁, _}
+pack-join = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.parted - now.i;
+}
+
+abbrev pub pack-part {𝓁} : pack-part-given {𝓁, _}
+pack-part = record {
+  loop-j = λ now. ⊤;
+  loop-j-measure = λ now. length now.list - now.j;
+}

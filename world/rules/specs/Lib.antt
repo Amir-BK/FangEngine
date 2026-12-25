@@ -1,0 +1,146 @@
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌++◌, ◌⊎◌, ◌≢◌
+from native.List use get_elem?
+from Rattle.rules.types use pack-Entry as Entry
+
+-- The tables of things.rt again, since a clause cannot call a function. things.rt proves that they are the same.
+
+abbrev pub size_of : ℕ → ℕ × ℕ
+size_of i =
+  cond (eqb i 0 || eqb i 1 || eqb i 3 || eqb i 7) (2, 2)
+    (cond (eqb i 2 || eqb i 4 || eqb i 5 || eqb i 8) (1, 2)
+    (cond (eqb i 9 || eqb i 10) (2, 3)
+    (cond (eqb i 11 || eqb i 53) (1, 3)
+    (cond (eqb i 13) (3, 3)
+    (cond (eqb i 14) (1, 5)
+    (cond (eqb i 15) (1, 2)
+    (cond (eqb i 16) (2, 4)
+    (cond (eqb i 17) (3, 2)
+    (cond (eqb i 18 || eqb i 30) (7, 2)
+    (cond (eqb i 19 || eqb i 29) (8, 2)
+    (cond (eqb i 28) (9, 2)
+    (cond (eqb i 52) (5, 3)
+    (cond (eqb i 23) (1, 4)
+    (cond (eqb i 26 || eqb i 27) (2, 2)
+    (cond (eqb i 31 || eqb i 34) (2, 2)
+    (cond (eqb i 32) (2, 1)
+    (cond (eqb i 41) (4, 4)
+    (cond (eqb i 42) (5, 5)
+    (cond (eqb i 43 || eqb i 44) (6, 6)
+    (cond (eqb i 45) (2, 2)
+    (cond (eqb i 46) (2, 1)
+    (cond (eqb i 47) (3, 2)
+    (cond (eqb i 48) (4, 3)
+    (cond (eqb i 49 || eqb i 50) (3, 3)
+    (cond (eqb i 51) (3, 3)
+    (cond (eqb i 54) (2, 2)
+    (cond (eqb i 55) (3, 2)
+    (1, 1))))))))))))))))))))))))))))
+
+abbrev pub slot_of : ℕ → ℕ
+slot_of i =
+  cond (eqb i 45 || eqb i 46 || eqb i 47) 1
+    (cond (eqb i 48 || eqb i 49 || eqb i 54) 2
+    (cond (eqb i 50) 3
+    (cond (eqb i 51 || eqb i 55) 4
+    (cond (eqb i 41 || eqb i 42 || eqb i 43 || eqb i 44) 5
+    (cond (eqb i 18 || eqb i 19 || eqb i 28 || eqb i 29 || eqb i 30) 6
+    (cond (eqb i 14 || eqb i 16) 7
+    0))))))
+
+abbrev pub grid_size : ℕ → ℕ × ℕ
+grid_size i =
+  cond (eqb i 48) (6, 4)
+    (cond (eqb i 49) (4, 3)
+    (cond (eqb i 50) (5, 3)
+    (cond (eqb i 51) (6, 3)
+    (cond (eqb i 55) (5, 2)
+    (cond (eqb i 41) (6, 5)
+    (cond (eqb i 42) (6, 7)
+    (cond (eqb i 43) (7, 8)
+    (cond (eqb i 44) (7, 9)
+    (0, 0)))))))))
+
+-- The cells it takes, wide and high.
+abbrev pub wide : ℕ → Bool → ℕ
+wide item turned = cond turned (size_of item).1 (size_of item).0
+
+abbrev pub high : ℕ → Bool → ℕ
+high item turned = cond turned (size_of item).0 (size_of item).1
+
+-- How many of an item the entries hold together.
+abbrev pub held : ℕ → Entry → ℕ
+held item e = cond (eqb e.item item) e.count 0
+
+abbrev pub count_in : ℕ → List Entry → ℕ
+count_in _ [] = 0
+count_in item (e ∷ rest) = held item e + count_in item rest
+
+-- The room of a place: of the first garment at that place on the body. A place below 16, or of 24 and more, has none.
+abbrev pub garment : List Entry → ℕ → ℕ × ℕ
+garment [] _ = (0, 0)
+garment (e ∷ rest) p = cond (eqb e.place p && eqb e.x 0 && eqb e.y 0) (grid_size e.item) (garment rest p)
+
+abbrev pub room_in : List Entry → ℕ → ℕ × ℕ
+room_in list place = cond (leb 16 place && ltb place 24) (garment list (place - 16)) (0, 0)
+
+-- The list takes such a thing there, as far as the place and its size go: on the body where it belongs (or in the hands), in a grid inside it.
+abbrev pub Fits : List Entry → ℕ → ℕ → ℕ → ℕ → Bool → Type 0
+Fits list item place x y turned =
+  (place < 16 → (place < 8) × (x ≡ 0) × (y ≡ 0) × (turned ≡ false) × (0 < place → slot_of item ≡ place))
+    × (16 ≤ place → (x + wide item turned ≤ (room_in list place).0) × (y + high item turned ≤ (room_in list place).1))
+
+-- The entry `e` has no cell in common with a thing of that size at that cell, and it is not in the same place on the body.
+abbrev pub Misses : ℕ → ℕ → ℕ → ℕ → Bool → Entry → Type 0
+Misses item place x y turned e =
+  e.place ≡ place →
+    (16 ≤ place)
+      × ((x + wide item turned ≤ e.x) ⊎ (e.x + wide e.item e.turned ≤ x) ⊎ (y + high item turned ≤ e.y) ⊎ (e.y + high e.item e.turned ≤ y))
+
+abbrev pub Apart : Entry → Entry → Type 0
+Apart a b = Misses a.item a.place a.x a.y a.turned b
+
+abbrev pub Every : (Entry → Type 0) → List Entry → Type 0
+Every _ [] = ⊤
+Every so (e ∷ rest) = so e × Every so rest
+
+abbrev pub Pairs : List Entry → Type 0
+Pairs [] = ⊤
+Pairs (e ∷ rest) = Every (Apart e) rest × Pairs rest
+
+abbrev pub Stands : List Entry → Entry → Type 0
+Stands list e = (0 < e.count) × Fits list e.item e.place e.x e.y e.turned
+
+-- An inventory in order: every entry is something and lies where it may, inside its grid, and no two are in each other's way.
+abbrev pub Neat : List Entry → Type 0
+Neat list = Every (Stands list) list × Pairs list
+
+-- What `part` gives and `join` takes: a neat list of its own, one thing in the hands first and what is inside it behind.
+abbrev pub Loose : List Entry → Type 0
+Loose [] = ⊤
+Loose (h ∷ rest) = (h.place ≡ 0) × Every (λ t. t.place ≡ 16) rest × Neat (h ∷ rest)
+
+-- All that is in place `from` is in `to`.
+abbrev pub moved : ℕ → ℕ → Entry → Entry
+moved from to e =
+  cond (eqb e.place from) (record { item = e.item; count = e.count; place = to; x = e.x; y = e.y; turned = e.turned; }) e
+
+abbrev pub relabelled : ℕ → ℕ → List Entry → List Entry
+relabelled _ _ [] = []
+relabelled from to (e ∷ rest) = moved from to e ∷ relabelled from to rest
+
+-- What is in place `inside`, and what is not.
+abbrev pub those : ℕ → List Entry → List Entry
+those _ [] = []
+those inside (e ∷ rest) = cond (eqb e.place inside) [ e ] [] ++ those inside rest
+
+abbrev pub others : ℕ → List Entry → List Entry
+others _ [] = []
+others inside (e ∷ rest) = cond (eqb e.place inside) [] [ e ] ++ others inside rest
+
+abbrev pub placed : ℕ → Entry → Entry
+placed to e = record { item = e.item; count = e.count; place = to; x = e.x; y = e.y; turned = e.turned; }
+
+abbrev pub all_to : ℕ → List Entry → List Entry
+all_to _ [] = []
+all_to to (e ∷ rest) = placed to e ∷ all_to to rest

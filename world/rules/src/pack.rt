@@ -24,6 +24,7 @@ pub fn shape(item: u8, turned: bool) -> (u8, u8)
 
 /// The entry whose upper left cell that is.
 pub fn at(list: &[Entry], place: u8, x: u8, y: u8) -> Option<usize>
+    ensures below { (i : ℕ) → result ≡ Some i → i < length list.now }
 {
     let mut i = 0;
     while i < list.len() {
@@ -50,6 +51,7 @@ pub fn grid_of(list: &[Entry], place: u8) -> (u8, u8)
 
 /// Is there anything inside what is in this place on the body?
 pub fn filled(list: &[Entry], place: u8) -> bool
+    ensures body { result ≡ true → place < 8 }
 {
     if place >= PLACES {
         return false;
@@ -187,6 +189,8 @@ pub fn add(list: &mut Vec<Entry>, item: u8, n: u16) -> u16
 
 /// Takes up to `n` out of one entry. Answers how many. One that is empty then is gone; a garment with things in it is left alone (`part` takes it).
 pub fn take(list: &mut Vec<Entry>, i: usize, n: u16) -> u16
+    ensures most { result ≤ n }
+    ensures long { length list.old ≤ length list.new + 1 }
 {
     if i >= list.len() {
         return 0;
