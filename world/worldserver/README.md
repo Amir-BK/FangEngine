@@ -133,7 +133,7 @@ within reach (25 units more than the game allows, since it walks on meanwhile) w
 the player of the list. Two who reach for the same thing get it once: the claim is proved in [`areas`](../areas) (`goods.rt`).
 
 Moving, dropping and picking up are wishes of the same line; the client says cells and a count and nothing else, and the server looks for itself: is there a thing in that cell, does it go there, is the thing on the ground there and
-within reach. After a drop or a pick the next wish waits 6 steps. A look into a garment (`open`) is no wish: it is answered in the next step.
+within reach. A move, or a pick, onto a place of the body that is taken is a change of clothes (`areas`' `dress`): what was worn goes into free hands, else onto the ground. After a drop, a pick or a change the next wish waits 6 steps. A look into a garment (`open`) is no wish: it is answered in the next step.
 
 **What the others see** of a player's clothes is worked out by the server from the list (`worldlib`'s `clothes::worn`, as in single player) over the looks that the player chose, once a second when it has changed.
 

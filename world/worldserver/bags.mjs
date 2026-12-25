@@ -148,10 +148,15 @@ if (what === 'first') {
   check(inside[0]?.item === TACTICAL_PACK && listed(inside.slice(1)) === listed(relabelled), 'looks into the one that lies there, and sees what was in it, each thing where it was');
   const e = inside[1];
   if (e) {
+    a.ws.send(open(id));
+    await wait(300);
     n = c.all('cargo').length;
+    const seenByA = a.all('cargo').length;
     await ask(c, move([LYING, e.x, e.y], [HANDS, 0, 0], e.count, id));
     const after = c.all('cargo').slice(n).at(-1)?.pieces ?? [];
     check(at(c, HANDS)?.item === e.item && after.length === inside.length - 1, 'takes one thing out of it, and is told how it is now');
+    check(listed(a.all('cargo').slice(seenByA).at(-1)?.pieces ?? []) === listed(after), 'and so is the other one who has it open');
+    a.ws.send(open(0));
     await ask(c, move([HANDS, 0, 0], [LYING, e.x, e.y], e.count, id, e.turned));
     check(!at(c, HANDS) && listed(c.last('cargo').pieces) === listed(inside), 'puts it back where it was');
     await ask(c, move([LYING, e.x, e.y], [HANDS, 0, 0], e.count, id));
@@ -166,6 +171,42 @@ if (what === 'first') {
     'puts the pack on with all that is in it, and it lies there no more');
   check(c.all('cargo').slice(n).at(-1)?.there === 0, 'and the look into it is over');
   check(await a.until(x => x.all('came').filter(m => m.name === 'P2').at(-1)?.looks[3] === 4) && await census(clients) === first, 'the other sees the pack on the figure, and the counts add up');
+
+  // ---- a change of clothes: a garment onto a place of the body that is taken
+  const tees = () => [...lying(a).values()].filter(t => t.item === TEE);
+  const x = (await ask(a, drop(TOP))).find(t => t.item === TEE);
+  await freeHands(c);
+  await ask(c, pick(x?.id, [TOP, 0, 0]));
+  check(x && at(c, TOP)?.item === TEE && at(c, HANDS)?.item === TEE && !lying(a).has(x.id),
+    'one puts on a T-shirt off the ground: the one worn before goes into the free hands');
+  const spare = bag(c).find(p => p.item === TEE && p.place >= INSIDE);
+  const y = spare && (await ask(c, drop(spare.place, spare.x, spare.y))).find(t => t.item === TEE);
+  const had = new Set(tees().map(t => t.id));
+  await ask(c, pick(y?.id, [TOP, 0, 0]));
+  check(y && at(c, TOP)?.item === TEE && at(c, HANDS)?.item === TEE && !lying(a).has(y.id) && tees().filter(t => !had.has(t.id)).length === 1,
+    'and with the hands full, the one worn before lies at its feet');
+  const before = listed(bag(c));
+  const about = tees().length;
+  await ask(c, move([HANDS, 0, 0], [TOP, 0, 0], 1));
+  check(listed(bag(c)) === before && tees().length === about, 'the one in the hands dragged onto the body changes with the one there');
+  // and out of an open pack
+  const open2 = (await ask(c, drop(BACK))).find(t => t.item === TACTICAL_PACK)?.id;
+  let put = null;
+  for (let cy = 0; cy < 6 && !put; cy++) {
+    for (let cx = 0; cx < 8 && !put; cx++) {
+      c.ws.send(move([HANDS, 0, 0], [LYING, cx, cy], 1, open2));
+      await wait(150);
+      if (!at(c, HANDS)) put = [cx, cy];
+    }
+  }
+  const teesIn = async () => ((await look(c, open2)) ?? []).filter(p => p.item === TEE).length;
+  const inIt = await teesIn();
+  if (put) await ask(c, move([LYING, put[0], put[1]], [TOP, 0, 0], 1, open2));
+  check(put && inIt === 1 && at(c, TOP)?.item === TEE && at(c, HANDS)?.item === TEE && await teesIn() === 0,
+    'and so does one dragged out of an open pack onto the body');
+  await ask(c, pick(open2, [BACK, 0, 0]));
+  await freeHands(c);
+  check(await census(clients) === first, 'and the counts add up');
 
   // ---- two reach for one garment in the same step
   let once = 0, rounds = 0;
@@ -210,9 +251,14 @@ if (what === 'first') {
 
   // ---- what no game of ours would ask
   await freeHands(c);
-  const state = () => [listed(bag(a)), listed(bag(c)), listed(bag(far)), [...lying(a).values()].map(t => `${t.id}:${t.item}x${t.count}`).sort().join(' ')].join(' | ');
-  const was = state();
-  const e1 = bag(a).find(p => p.place >= INSIDE) ?? at(a, TOP);
+  const state = async () => [listed(bag(a)), listed(bag(c)), listed(bag(far)), listed((await look(c, box)) ?? []),
+    [...lying(a).values()].map(t => `${t.id}:${t.item}x${t.count}`).sort().join(' ')].join(' | ');
+  const was = await state();
+  const e1 = bag(a).find(p => p.place >= INSIDE) ?? at(a, LEGS) ?? at(c, LEGS);
+  // (one thing onto the cells of another, in what lies open)
+  const there = ((await look(c, box)) ?? []).slice(1);
+  const q = there[0], o = there.find(p => p.item !== q?.item);
+  check(q && o && e1 && e1.item !== q.item, 'there are two things in the open pack to lay one onto the other');
   const own = [e1.place, e1.x, e1.y];
   const bad = [
     move(own, [200, 0, 0], e1.count), move(own, [INSIDE + 7, 255, 255], e1.count), move(own, [HANDS, 9, 9], e1.count), move([255, 255, 255], [HANDS, 0, 0], 1),
@@ -220,19 +266,26 @@ if (what === 'first') {
     move([TOP, 0, 0], [INSIDE + TOP, 0, 0], 1), move([LEGS, 0, 0], [INSIDE + LEGS, 0, 0], 1),
     move([LYING, 0, 0], [HANDS, 0, 0], 1, 999999), move([LYING, 200, 200], [HANDS, 0, 0], 1, box), move(own, [LYING, 0, 0], e1.count, 999999),
     move([LYING, 0, 0], [LYING, 0, 0], 65535, box), drop(200, 200, 200), drop(HANDS), drop(LYING), pick(999999), pick(box, [200, 0, 0]),
+    move([LYING, o?.x, o?.y], [LYING, q?.x, q?.y], o?.count, box), move(own, [LYING, q?.x, q?.y], e1.count, box),
     // (a full pack into a grid: into the pocket of one's own jeans, and into the hands of nobody who has no room)
     pick(box, [INSIDE + LEGS, 0, 0]), pick(box, [INSIDE + BACK, 0, 0]), open(999999),
   ];
   for (const m of bad) await ask(a, m, 120);
   for (const m of bad) await ask(c, m, 120);
   await ask(far, pick(box));
-  check(state() === was, `${bad.length} things that cannot be, from two who are there, and one out of reach: nothing changes`);
+  check(await state() === was, `${bad.length} things that cannot be, from two who are there, and one out of reach: nothing changes`);
   // a pack with things in it into its own room
   await ask(c, pick(box, [BACK, 0, 0]));
-  const full = state();
+  // (and in one's own room, one thing onto the cells of another)
+  const stowed = bag(c).filter(p => p.place === INSIDE + BACK);
+  const w = stowed[0], v = stowed.find(p => p.item !== w?.item);
+  const neat = listed(bag(c));
+  await ask(c, move([INSIDE + BACK, v?.x, v?.y], [INSIDE + BACK, w?.x, w?.y], v?.count));
+  check(w && v && listed(bag(c)) === neat, 'one thing does not go onto the cells of another');
+  const full = await state();
   await ask(c, move([BACK, 0, 0], [INSIDE + BACK, 0, 0], 1));
   await ask(c, move([BACK, 0, 0], [INSIDE + LEGS, 0, 0], 1));
-  check(at(c, BACK)?.item === TACTICAL_PACK && state() === full, 'a full pack does not go into itself, nor into a pocket');
+  check(at(c, BACK)?.item === TACTICAL_PACK && await state() === full, 'a full pack does not go into itself, nor into a pocket');
   check(clients.every(x => !x.closed && !x.error), 'and all eight are still there');
   const end = await census(clients);
   check(end === first, `in the end there is what there was in the beginning`);

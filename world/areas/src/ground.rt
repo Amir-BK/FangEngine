@@ -1,9 +1,9 @@
 //! What lies on the ground: a record for everything that somebody has let go of. With what is in the lists it always adds up: a thing goes
 //! from a list to the ground with all that is in it and from there into a list, and is never in both or in neither.
 
-use crate::carry::{across, copy, receive, rearrange, worn_thing, Cell, Owed, LYING};
-use gamerules::pack::{add, at, join, loose, part, Entry};
-use gamerules::things::{stack, HANDS};
+use crate::carry::{across, change, copy, receive, rearrange, worn_thing, Cell, Owed, LYING};
+use gamerules::pack::{add, at, join, loose, neat, part, Entry};
+use gamerules::things::{stack, HANDS, INSIDE};
 
 ghost { from native.List use get_elem?, set };
 
@@ -206,6 +206,116 @@ fn within(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, from: Cell, to
     let after = Thing { id: t.id, list, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
     things[i] = after;
     true
+}
+
+/// Is there somewhere for what comes off the body to lie, if anything does?
+fn has_room(things: &[Thing], off: &[Entry], spot: Option<Spot>) -> bool
+    ensures spot_free { result ≡ true → 0 < length off.now → (s : types.ground-Spot) × (spot ≡ Some s) }
+{
+    if off.len() == 0 {
+        return true;
+    }
+    match spot {
+        Some(s) => loose(off) && free(things, s),
+        None => false,
+    }
+}
+
+/// What came off the body lies at the spot, if anything did.
+fn lay_down(things: &mut Vec<Thing>, off: Vec<Entry>, spot: Option<Spot>)
+    ensures more {
+        (0 < length off → (s : types.ground-Spot) × (spot ≡ Some s))
+        → (x : ℕ) → specs.lying x things.new ≡ specs.lying x things.old + specs.count_in x off
+    }
+{
+    if off.len() == 0 {
+        return;
+    }
+    if let Some(s) = spot {
+        things.push(Thing { id: s.id, list: off, area_x: s.area_x, area_y: s.area_y, x: s.x, y: s.y, z: s.z, touched: s.touched });
+    }
+}
+
+/// A garment from a cell of one's own onto a taken place of the body.
+fn dress_own(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, from: Cell, place: u8, spot: Option<Spot>) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+{
+    if from.place == place {
+        return false;
+    }
+    let mut b = copy(bag);
+    let i = match at(&b, from.place, from.x, from.y) {
+        Some(i) => i,
+        None => return false,
+    };
+    let parted = part(&mut b, i);
+    let mut off: Vec<Entry> = Vec::new();
+    if !change(&mut b, &parted, place, &mut off) || !neat(&b) || !has_room(things, &off, spot) {
+        return false;
+    }
+    lay_down(things, off, spot);
+    *bag = b;
+    true
+}
+
+/// A garment onto a taken place of the body from the garment `id` that lies on the ground (a cell of it), or `id` itself with all that is in it.
+fn dress_lying(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, from: Option<Cell>, place: u8, spot: Option<Spot>, now: u64) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+{
+    let i = match find(things, id) {
+        Some(i) => i,
+        None => return false,
+    };
+    let mut list = copy(&things[i].list);
+    let parted = match from {
+        Some(cell) => {
+            let j = match at(&list, INSIDE, cell.x, cell.y) {
+                Some(j) => j,
+                None => return false,
+            };
+            part(&mut list, j)
+        }
+        None => copy(&things[i].list),
+    };
+    let mut b = copy(bag);
+    let mut off: Vec<Entry> = Vec::new();
+    if !change(&mut b, &parted, place, &mut off) || !neat(&b) || !loose(&list) || !has_room(things, &off, spot) {
+        return false;
+    }
+    if from.is_some() {
+        let t = &things[i];
+        let after = Thing { id: t.id, list, area_x: t.area_x, area_y: t.area_y, x: t.x, y: t.y, z: t.z, touched: now };
+        things[i] = after;
+    } else {
+        let _ = things.remove(i);
+    }
+    lay_down(things, off, spot);
+    *bag = b;
+    true
+}
+
+/// A garment that goes onto a place of the body that is taken changes with the one worn there, which goes into free hands, else to the ground
+/// at `spot`, with its things. `from`: a cell of one's own, or of place LYING in the garment `id` that lies open; None: the thing `id` itself,
+/// off the ground. False, and nothing changed: the place is free, that is no garment of the place, or the old one has nowhere to go.
+pub fn dress(bag: &mut Vec<Entry>, things: &mut Vec<Thing>, id: u32, from: Option<Cell>, place: u8, spot: Option<Spot>, now: u64) -> bool
+    ensures together { (x : ℕ) → specs.count_in x bag.new + specs.lying x things.new ≡ specs.count_in x bag.old + specs.lying x things.old }
+    ensures nothing { result ≡ false → (bag.new ≡ bag.old) × (things.new ≡ things.old) }
+    ensures neat { specs.Neat bag.old → specs.Neat bag.new }
+{
+    match from {
+        Some(cell) => {
+            if cell.place == LYING {
+                dress_lying(bag, things, id, from, place, spot, now)
+            } else {
+                dress_own(bag, things, cell, place, spot)
+            }
+        }
+        None => dress_lying(bag, things, id, from, place, spot, now),
+    }
 }
 
 /// What is dragged from one cell to another, of one's own list or of the garment of that id on the ground. False, and nothing changed.

@@ -101,6 +101,35 @@ pub fn receive(list: &mut Vec<Entry>, parted: &[Entry]) -> bool
     join(list, parted, HANDS, 0, 0, false)
 }
 
+/// A garment, a list that begins with it, which is in no list yet, changes with the one worn on its place: that one goes into the hands if they
+/// are free, else it is left in `off` with its things, to lie on the ground (empty: nothing has to). False, and nothing was done: it is no
+/// garment of that place, the place is free, or the new one does not go there.
+pub fn change(list: &mut Vec<Entry>, parted: &[Entry], place: u8, off: &mut Vec<Entry>) -> bool
+    ensures counted {
+        result ≡ true → (k : ℕ) → specs.count_in k list.new + specs.count_in k off.new ≡ specs.count_in k list.old + specs.count_in k parted.now
+    }
+    ensures nothing { result ≡ false → list.new ≡ list.old }
+{
+    if parted.len() == 0 || !worn_thing(parted[0].item) || slot(parted[0].item) != place {
+        return false;
+    }
+    let mut with = copy(list);
+    let j = match at(&with, place, 0, 0) {
+        Some(j) => j,
+        None => return false,
+    };
+    let mut old = part(&mut with, j);
+    if !join(&mut with, parted, place, 0, 0, false) {
+        return false;
+    }
+    if join(&mut with, &old, HANDS, 0, 0, false) {
+        old = Vec::new();
+    }
+    *list = with;
+    *off = old;
+    true
+}
+
 /// What is dragged from one cell of a list to another of the same. False: nothing was done.
 pub fn rearrange(list: &mut Vec<Entry>, from: Cell, to: Cell, turned: bool, n: u16) -> bool
     ensures counted { (k : ℕ) → specs.count_in k list.new ≡ specs.count_in k list.old }

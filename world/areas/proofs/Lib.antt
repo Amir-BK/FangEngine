@@ -60,7 +60,7 @@ from Rattle.areas.crate.needs use
     ground-put-returns-clause-together-goal, ground-put-returns-clause-crowd-goal,
     ground-lay-returns-then-count-eq0-clause-together-goal, ground-lay-returns-clause-together-goal, ground-lay-returns-clause-crowd-goal,
     ground-pick-returns-then-got-count-clause-together-goal, ground-pick-returns-clause-together-goal,
-    ground-within-returns-clause-together-goal,
+    ground-within-returns-clause-together-goal, ground-lay_down-returns-clause-more-goal, ground-dress_lying-returns-clause-together-goal,
     save-entries-each-preserved-goal,
     save-entries-returns-in_err-e-clause-whole-goal,
     save-holders-each-preserved-goal,
@@ -97,7 +97,7 @@ from Rattle.areas.specs use
     count_in, owed_in, owes, starter,
     Loose, after, before, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, house_fits, kept_bytes, kept_fits, lying, loose_thing, neat_holder,
     placed_bytes, placed_fits
-from Rattle.areas.types use ground-Thing as Thing, save-Framed as Framed, save-Old as Old, carry-Owed as Owed, save-Bagged as Bagged, save-Kept as Kept
+from Rattle.areas.types use ground-Spot as Spot, ground-Thing as Thing, save-Framed as Framed, save-Old as Old, carry-Owed as Owed, save-Bagged as Bagged, save-Kept as Kept
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
 from native.List use get_elem?, set
@@ -1063,6 +1063,80 @@ ground-within-returns-clause-together known x =
   let was : count_in x known.copy-list.result ≡ lies x t = ap (count_in x) copied in
   let is : lies x after ≡ count_in x known.borrow-across.new = refl in
   omega (set-so, now, both, was, is)
+
+-- A garment changed for another: what was taken off lies on the ground if the hands were not free.
+
+pub ground-lay_down-returns-clause-more {𝓁} : ground-lay_down-returns-clause-more-goal {𝓁}
+ground-lay_down-returns-clause-more known some x =
+  let things = known.args.things.old in
+  elim known.after-match-spot.branch [
+    | inl way ↦
+        let s = way.in-Some.field-0 in
+        let t : Thing = record { id = s.id; list = known.args.off; area_x = s.area_x; area_y = s.area_y; x = s.x; y = s.y; z = s.z; touched = s.touched; } in
+        let more : lying x (things ++ [ t ]) ≡ lying x things + lies x t = lying-append x things t in
+        let new : lying x known.args.things.new ≡ lying x (things ++ [ t ]) = ap (lying x) way.push.ensures.value in
+        let same : lies x t ≡ count_in x known.args.off = refl in
+        omega (more, new, same)
+    | inr way ↦
+        let long : 0 < length known.args.off = omega (known.if-len-eq0.is, known.len.ensures.value) in
+        let found = some long in
+        absurd (grind (found.1, way.in-None.is))
+  ]
+
+pub ground-dress_lying-returns-clause-together {𝓁} : ground-dress_lying-returns-clause-together-goal {𝓁}
+ground-dress_lying-returns-clause-together known x =
+  let things = known.args.things.old in
+  let i = known.in-Some.field-0 in
+  let t = known.element-value.value in
+  let there : get_elem? things i ≡ Some t = grind (known.element-value.is, known.deref-2.ensures.value) in
+  let copied : known.copy-list.result ≡ t.list =
+    grind (known.copy-list.ensures.value, known.deref-3.ensures.value, there) in
+  let changed = known.change.ensures.counted known.if-not-change.is x in
+  let was : count_in x known.copy-b.result ≡ count_in x known.args.bag.old =
+    ap (count_in x) (grind (known.copy-b.ensures.value, known.deref-4.ensures.value)) in
+  let given : count_in x known.deref-5.result.now ≡ count_in x known.match-from.parted =
+    ap (count_in x) (grind (known.deref-5.ensures.value)) in
+  let held : count_in x known.args.bag.new ≡ count_in x known.borrow-change.new = ap (count_in x) known.end-bag in
+  let long : 0 < length known.borrow-change-2.new → (s : Spot) × (known.args.spot ≡ Some s) =
+    λ some. known.has_room.ensures.spot_free known.if-not-has_room.is
+      (subst (λ l. 0 < length l) (sym (grind (known.deref-else-not-loose-2.ensures.value))) some) in
+  let laid = known.lay_down.ensures.more long x in
+  let moved : lying x known.if-is_some.things + count_in x known.match-from.parted ≡ lying x things =
+    elim known.match-from.branch [
+      | inl cell ↦ elim known.if-is_some.branch [
+          | inl way ↦
+              let u = way.element-value-2.value in
+              let there-2 : get_elem? things i ≡ Some u = grind (way.element-value-2.is, way.deref-t.ensures.value) in
+              let after : Thing =
+                record { id = u.id; list = known.match-from.list; area_x = u.area_x; area_y = u.area_y; x = u.x; y = u.y; z = u.z; touched = known.args.now } in
+              let new : known.if-is_some.things ≡ set things i after =
+                grind (way.deref_mut.ensures.before, way.deref_mut.ensures.after, way.end-value, way.things-is) in
+              let set-so : lying x (set things i after) + lies x u ≡ lying x things + lies x after = lying-set x things i u after there-2 in
+              let now : lying x known.if-is_some.things ≡ lying x (set things i after) = ap (lying x) new in
+              let one : u ≡ t = grind (there, there-2) in
+              let same : lies x u ≡ count_in x t.list = ap (lies x) one in
+              let parts = cell.part-parted.ensures.counted x in
+              let left : lies x after ≡ count_in x cell.borrow-part.new = ap (count_in x) cell.list-is in
+              let taken : count_in x known.match-from.parted ≡ count_in x cell.part-parted.result = ap (count_in x) cell.parted-is in
+              let whole : count_in x known.copy-list.result ≡ count_in x t.list = ap (count_in x) copied in
+              omega (set-so, now, same, parts, left, taken, whole)
+          | inr way ↦ absurd (grind (known.is_some.ensures.value, cell.in-Some-from.is, way.if-is_some.is))
+        ]
+      | inr all ↦ elim known.if-is_some.branch [
+          | inl way ↦ absurd (grind (known.is_some.ensures.value, all.in-None-from.is, way.if-is_some.is))
+          | inr way ↦
+              let out : known.if-is_some.things ≡ but things i = grind (way.remove.ensures.rest, way.things-is) in
+              let gone : lying x known.if-is_some.things + lies x t ≡ lying x things =
+                ap (λ l. lying x l + lies x t) out ∙ lying-but x things i t there in
+              let parted : known.match-from.parted ≡ t.list =
+                grind (all.copy-parted.ensures.value, all.deref-in-None-2.ensures.value, all.element-value-2.is, all.deref-in-None.ensures.value,
+                  there, all.parted-is) in
+              let taken : count_in x known.match-from.parted ≡ count_in x t.list = ap (count_in x) parted in
+              let same : lies x t ≡ count_in x t.list = refl in
+              omega (gone, taken, same)
+        ]
+    ] in
+  omega (changed, was, given, held, laid, moved)
 
 -- Format 4: entries, bags and things.
 

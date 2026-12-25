@@ -96,7 +96,11 @@ fn fits(led: &Led, from: Cell, to: Cell, turned: bool) -> Option<bool> {
         if to == from && t == e.turned {
             continue;
         }
-        let goes = if from.place != LYING && to.place != LYING {
+        // (a garment goes onto its place even when that is taken: the two change)
+        let change = to.place >= HEAD && to.place <= BACK && to != from && bag::slot(e.item) == to.place;
+        let goes = if change {
+            true
+        } else if from.place != LYING && to.place != LYING {
             let mut list = led.bag.list.clone();
             match bag::index_in(&list, from) {
                 Some(i) => bag::shift(&mut list, i, e.count, to.place, to.x, to.y, t),

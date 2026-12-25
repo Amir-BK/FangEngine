@@ -217,6 +217,11 @@ pub struct Island {
     pub renewed: bool,
 }
 
+/// A place where something is worn.
+fn on_body(place: u8) -> bool {
+    place >= things::HEAD && place <= things::BACK
+}
+
 /// Has it anything but the clothes that everybody starts with?
 fn carries(bag: &[Entry], owed: &[Owed]) -> bool {
     if owed.len() > 0 {
@@ -618,7 +623,7 @@ impl Island {
     }
 
     /// The player at `at` drags something: in its own list, or out of, into or within the garment of that id that lies on the ground, which it
-    /// has to reach. (areas says what may be done.)
+    /// has to reach. Onto a taken place of the body it is a change of clothes. (areas says what may be done.)
     #[unconfined]
     fn drag(&mut self, at: usize, id: u32, from: Cell, to: Cell, turned: bool, n: u16, now: u64) {
         if from.place == carry::LYING || to.place == carry::LYING {
@@ -634,6 +639,9 @@ impl Island {
                 return;
             }
         }
+        if n == 1 && on_body(to.place) && self.change_clothes(at, id, Some(from), to.place, now) {
+            return;
+        }
         if at >= self.players.len() {
             return;
         }
@@ -641,6 +649,49 @@ impl Island {
         if ground::drag(&mut p.bag, &mut self.ground.things, id, from, to, turned, n, now) {
             p.rebagged = true;
         }
+    }
+
+    /// A garment goes onto a taken place of the body of the player at `at`: from a cell, or (`from` None) it is the thing `id` itself, off the
+    /// ground. What was worn there goes into free hands, else it lies at the player's feet. False: nothing was done.
+    #[unconfined]
+    fn change_clothes(&mut self, at: usize, id: u32, from: Option<Cell>, place: u8, now: u64) -> bool {
+        if at >= self.players.len() {
+            return false;
+        }
+        let spot = self.spot(at, now);
+        let before = match ground::find(&self.ground.things, id) {
+            Some(i) => {
+                if i < self.ground.things.len() {
+                    Some(seen(&self.ground.things[i]))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        if at >= self.players.len() {
+            return false;
+        }
+        let p = &mut self.players[at];
+        if !ground::dress(&mut p.bag, &mut self.ground.things, id, from, place, spot, now) {
+            return false;
+        }
+        p.rebagged = true;
+        p.busy = HANDS;
+        if from.is_none() {
+            if let Some(before) = before {
+                self.ground.lies_now(before);
+            }
+        }
+        // (what came off lies last, under the id of the spot)
+        if let Some(s) = spot {
+            let n = self.ground.things.len();
+            if n > 0 && self.ground.things[n - 1].id == s.id {
+                self.ground.lies_last();
+                self.ground.next = after(s.id);
+            }
+        }
+        true
     }
 
     /// The player at `at` lets go of what is in a cell.
@@ -712,6 +763,15 @@ impl Island {
         }
         let before = seen(&self.ground.things[i]);
         if !self.reaches(at, before.x, before.y, before.z) || at >= self.players.len() {
+            return;
+        }
+        // (onto a taken place of the body: a change of clothes)
+        if let Some((cell, _)) = to {
+            if on_body(cell.place) && self.change_clothes(at, id, None, cell.place, now) {
+                return;
+            }
+        }
+        if at >= self.players.len() {
             return;
         }
         let p = &mut self.players[at];
