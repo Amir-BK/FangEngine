@@ -149,6 +149,18 @@ fn garments(c: &mut Check) {
     let stayed = on(&g, BACK) == Some(item::DAYPACK) && place_of(&g, item::BEANS) == Some(INSIDE + BACK) && survival(&g).bag.count(item::DAYPACK) == 1;
     c.line(ready && stayed, "a pack with things in it does not go into another");
 
+    // a bigger pack holds more, and changing packs keeps what was in the old one
+    let cans_in = |g: &Game, place: u8| survival(g).bag.list.iter().filter(|e| e.item == item::BEANS && e.place == place).count();
+    let mut g = game(Bag::empty());
+    give(&mut g, item::DAYPACK, 1);
+    give(&mut g, item::BEANS, 6);
+    give(&mut g, item::TACTICAL_PACK, 1);
+    let small = cans_in(&g, INSIDE + BACK) == 6 && on(&g, HANDS) == Some(item::TACTICAL_PACK);
+    act(&mut g, Action::Use(Cell::on(HANDS)));
+    let swapped = on(&g, BACK) == Some(item::TACTICAL_PACK) && on(&g, HANDS) == Some(item::DAYPACK) && cans_in(&g, INSIDE + HANDS) == 6;
+    give(&mut g, item::BEANS, 40);
+    c.line(small && swapped && cans_in(&g, INSIDE + BACK) == 12, "a tactical pack holds twice the daypack's cans, and the daypack goes into the hands with its own");
+
     // the clothes are the figure's looks
     let mut g = game(Bag::empty());
     let o = g.ch.outfit;
