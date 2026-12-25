@@ -86,7 +86,7 @@ ladder() {
   return $rc
 }
 # (3: something was not judged, because the machine was held up: once more)
-{ ladder "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; ladder "${1:-100}" "${2:-40}"; }; } > "$O/climb.txt" 2>&1 &
+{ ladder "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; ladder "${1:-100}" "${2:-40}"; rc=$?; }; exit $rc; } > "$O/climb.txt" 2>&1 &
 climb=$!
 # (and a fourth: cars and bicycles, a port and a save of its own. Four come, are put beside a car and a bicycle of a town, and drive them)
 rides() {
