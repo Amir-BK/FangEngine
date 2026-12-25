@@ -8,15 +8,21 @@ use worldgen::edits::{self, Place};
 use worldgen::outposts;
 use worldgen::roads::floor_div;
 use worldgen::terrain::Ctx;
+use worldgen::zones::{zone_for_chunk, Lobes, ZONE_FOREST};
 
 use crate::airfield;
-use crate::chunk::{self, surf};
+use crate::chunk::{surf, LIFT_N, NODES, WATER_Y};
+use crate::doors::Doors;
 use crate::grove::Grove;
+use crate::housewalk::{HouseWalk, PlanSlot};
+use crate::nightlights::Lamp;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_ROCK, KIND_TRUNK};
 use crate::parkedcars::parked_cars;
 use crate::scatter;
+use crate::sites::Ask;
 use crate::town;
 use crate::townprops;
+use crate::townsign;
 use crate::world::World;
 
 // A thing: its kind and place, and the upright cylinder that stands for it to whoever looks at it.
@@ -91,13 +97,69 @@ pub struct Info {
 
 pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
     let seed = w.seed;
-    let ch = chunk::build(&seed, &mut w.cache, &w.look, &w.pal, cx, cy, true);
+    let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
     let (ox, oy) = ((cx as f64) * 1000.0, (cy as f64) * 1000.0);
-    let ground = |x: f64, y: f64| surf(&ch.hn, x - ox, y - oy);
+    let mut hn = [0.0f32; 121];
+    let mut wn = [WATER_Y as f32; 121];
+    let mut rn = [0.0f32; 121];
+    for j in 0..NODES {
+        for i in 0..NODES {
+            let x = ox + (i as f64) * 100.0;
+            let y = oy + (j as f64) * 100.0;
+            let h = ctx.ground(x, y) + ctx.bed(x, y);
+            hn[j * NODES + i] = h as f32;
+            wn[j * NODES + i] = ctx.water_node(j * NODES + i, h) as f32;
+            rn[j * NODES + i] = (h + ctx.fresh.deck[j * NODES + i]) as f32;
+        }
+    }
+    let mut forest = false;
+    if w.pal.rich {
+        let mut lobes = Lobes::new();
+        forest = zone_for_chunk(&seed, &ctx.lakes, &mut lobes, cx, cy) == ZONE_FOREST;
+    }
+    let mut b = Batch::new();
+    let mut lift = vec![0u8; LIFT_N * LIFT_N];
+    town::add_roads(&mut b, &ctx, &w.pal, &rn, &mut lift, cx, cy, true);
+    town::add_organic_roads(&mut b, &ctx, &w.pal, &rn, &mut lift, cx, cy, true);
+    let mut obs: Vec<Obstacle> = Vec::new();
+    if !ctx.fresh.none {
+        crate::bridge::add(&mut b, &ctx, &w.pal, &hn, &rn, &mut lift, &mut obs, ox, oy, true);
+    }
+    let plans: Vec<PlanSlot> = Vec::new();
+    let doors = Doors::none();
+    let ask = Ask { houses: false, inner: false, plans: &plans, doors: &doors };
+    let mut open: Vec<HouseWalk> = Vec::new();
+    let mut lamps: Vec<Lamp> = Vec::new();
+    let mut keep: Vec<[f64; 6]> = Vec::new();
+    airfield::add_airfields(&mut b, &ctx, &w.pal, &hn, &mut lift, &mut obs, cx, cy, &ask, &mut open);
+    crate::airbase::add(&mut b, &ctx, &w.pal, &hn, &mut lift, &mut obs, &mut lamps, cx, cy, true, &ask, &mut open);
+    if let Some(site) = ctx.site {
+        crate::outposts::add(&mut b, &mut obs, &mut lift, site, &w.pal, cx, cy);
+    }
+    if let Some(net) = w.cache.laid(&seed) {
+        if let Some(sl) = &net.lift {
+            crate::skilift::add(&mut b, &mut obs, &mut keep, &seed, sl, &w.pal, cx, cy);
+        }
+    }
+    if seed.civic {
+        crate::parks::add(&mut b, &ctx, &w.pal, &mut obs, &mut keep, cx, cy, true);
+    }
+    town::add_buildings(&mut b, &ctx, &w.pal, &mut obs, cx, cy, true, false, &plans, &doors, &mut open);
+    let mut empty: Vec<(i32, i32)> = Vec::new();
+    scatter::add_scatter(&mut b, &ctx, &w.pal, &hn, &mut obs, cx, cy, true, &mut empty, &mut Grove::empty());
+    if w.pal.rich {
+        let mut moved = townprops::Moved::new();
+        townprops::add_props_lit(&mut b, &ctx, &w.pal, &hn, &mut obs, &mut keep, &mut lamps, &mut moved, cx, cy, true, &ask, &mut open);
+        townsign::add_signs(&mut b, &ctx, &w.pal, &hn, &mut obs, &mut keep, cx, cy);
+        for i in 0..moved.placed.len() {
+            obs.push(moved.placed[i]);
+        }
+    }
+    let ground = |x: f64, y: f64| surf(&hn, x - ox, y - oy);
     let mut things: Vec<Thing> = Vec::new();
     let mut houses: Vec<Obstacle> = Vec::new();
     let of = |kind: u8, x: f64, y: f64, r: f64, z0: f64, top: f64| Thing { kind: kind, x: x, y: y, cx: cx, cy: cy, n: 0, r: r, z0: z0, top: top };
-    for o in ch.obs.iter() {
+    for o in obs.iter() {
         if o.kind == KIND_BOX {
             houses.push(*o);
         }
@@ -113,12 +175,8 @@ pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
         }
     }
     // the bushes: the cells the scatter leaves empty, by the rules the chunk's bushes follow
-    let ctx = Ctx::new(&seed, &mut w.cache, cx, cy);
-    let mut empty: Vec<(i32, i32)> = Vec::new();
-    let mut unused: Vec<Obstacle> = Vec::new();
-    scatter::add_scatter(&mut Batch::new(), &ctx, &w.pal, &ch.hn, &mut unused, cx, cy, true, &mut empty, &mut Grove::empty());
     for i in 0..empty.len() {
-        if let Some((x, y, _h)) = scatter::bush_spot(&ctx, &ch.hn, &ch.obs, &ch.keep, empty[i].0, empty[i].1, ox, oy, ch.forest) {
+        if let Some((x, y, _h)) = scatter::bush_spot(&ctx, &hn, &obs, &keep, empty[i].0, empty[i].1, ox, oy, forest) {
             let g = ground(x, y);
             things.push(of(edits::BUSH, x, y, 25.0, g, g + 30.0));
         }
@@ -141,7 +199,7 @@ pub fn info(w: &mut World, cx: i32, cy: i32) -> Info {
         t.n = c.n;
         things.push(t);
     }
-    Info { cx: cx, cy: cy, things: things, lift: ch.lift, hn: ch.hn, rn: ch.rn, wn: ch.wn, houses: houses, stamp: w.edits_stamp }
+    Info { cx: cx, cy: cy, things: things, lift: lift, hn: hn, rn: rn, wn: wn, houses: houses, stamp: w.edits_stamp }
 }
 
 const KEPT: usize = 48; // listings that stay from one look to the next

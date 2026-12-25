@@ -217,14 +217,13 @@ fn huts(af: &Airfield, air: &Vec<Airfield>, layer: &Layer, pal: &Pal, out: &mut 
 }
 
 // The lakes whose discs can lower the altitude in tile (tx, ty) (a tile is a region wide, so the regions round it are all that count).
-fn lakes_round(seed: &Seed, tx: i32, ty: i32) -> Vec<Lake> {
+fn lakes_round(seed: &Seed, towns: &mut TownCache, tx: i32, ty: i32) -> Vec<Lake> {
     let rx = ((tx as f64) * TILE_GU / REGION).floor() as i32;
     let ry = ((ty as f64) * TILE_GU / REGION).floor() as i32;
     let mut out = Vec::new();
-    let mut towns = TownCache::new();
     for j in (ry - 1)..(ry + 2) {
         for i in (rx - 1)..(rx + 2) {
-            if let Some(l) = lake_with(seed, &mut towns, i, j) {
+            if let Some(l) = lake_with(seed, towns, i, j) {
                 out.push(l);
             }
         }
@@ -300,7 +299,7 @@ pub fn build_tile(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: 
             }
         }
     }
-    let lakes = lakes_round(seed, tx, ty);
+    let lakes = lakes_round(seed, &mut cache.towns, tx, ty);
     let ix0 = floor_div(ox as i32, OMT);
     let iy0 = floor_div(oy as i32, OMT);
     let lat = build_lattice(seed, &mut cache.towns, ix0 - 1, iy0 - 1);
