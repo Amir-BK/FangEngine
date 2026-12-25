@@ -45,6 +45,7 @@ things up in its docs instead of guessing.
 | Frame times in flight | `bash tools/wsl.sh tools/flight-timing.sh NAME` | 1 min, queued |
 | Windows exe | `bash tools/wsl.sh tools/build-vk-win.sh` | 1 min |
 | A session in the window, exactly again (`FANG_TAPE=FILE` records it) | `bash tools/tape.sh play FILE --frame N --picture OUT.png`; `bash tools/check-tape.sh`, after the Windows build | 10 s; 90 s |
+| Why a session was slow: stages, GPU passes, the machine's load | `bash tools/report.sh perf` (the newest; `perf S12`, `perf list`); any window run writes one with `FANG_PERF=FILE` | 1 s |
 | What testers reported with F8, and crashes | `bash tools/report.sh list`, `show R3`, `check R3` (does it replay?); `bash tools/check-report.sh`, after the Windows build | 10 s; 60 s |
 | A rattlib program's own checks; its sessions and reports | `bash tools/check-rattlib.sh` (`--vk --rattle`); `bash tools/check-rattlib-report.sh`, after the builds it names | 1 min (3 min); 40 s |
 | Which commit broke it, what of a session matters, before and after | `bash tools/report.sh search R3`, `shorten R3`, `clip R3` (`--help`); checks: `bash tools/wsl.sh tools/check-search.sh`, `bash tools/check-clip.sh` | 1 to 5 min; 30 s, 15 s |

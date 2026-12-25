@@ -268,6 +268,12 @@ pub const DESCRIPTOR_TYPE_STORAGE_BUFFER: u32 = 7;
 pub const LIMITS_COMPUTE_WORK_GROUP_COUNT_AT: usize = 220; // no-c
 pub const LIMITS_COMPUTE_WORK_GROUP_INVOCATIONS_AT: usize = 232; // no-c
 pub const LIMITS_COMPUTE_WORK_GROUP_SIZE_AT: usize = 236; // no-c
+pub const LIMITS_TIMESTAMP_PERIOD_AT: usize = 424; // no-c
+
+// ---- timestamps (marks.rs) ---------------------------------------------------------------------------------------------
+pub const STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO: u32 = 11;
+pub const QUERY_TYPE_TIMESTAMP: u32 = 2;
+pub const QUERY_RESULT_64_BIT: u32 = 1;
 
 // ---- window system integration (VK_KHR_surface, VK_KHR_xcb_surface, VK_KHR_swapchain) -----------------------------------
 pub const COLOR_SPACE_SRGB_NONLINEAR_KHR: u32 = 0;
@@ -1232,6 +1238,17 @@ pub struct VkMemoryBarrier {
     pub dst_access_mask: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VkQueryPoolCreateInfo {
+    pub s_type: u32,
+    pub p_next: *const u8,
+    pub flags: u32,
+    pub query_type: u32,
+    pub query_count: u32,
+    pub pipeline_statistics: u32,
+}
+
 // ---- functions -----------------------------------------------------------------------------------------------------
 // Every one of these is called through the loader (libvulkan.so.1); the allocator argument is always null.
 unsafe extern "C" {
@@ -1334,6 +1351,12 @@ unsafe extern "C" {
         image_barrier_count: u32,
         image_barriers: *const VkImageMemoryBarrier,
     );
+
+    pub fn vkCreateQueryPool(device: VkDevice, info: *const VkQueryPoolCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
+    pub fn vkDestroyQueryPool(device: VkDevice, pool: u64, alloc: *const u8);
+    pub fn vkGetQueryPoolResults(device: VkDevice, pool: u64, first: u32, count: u32, bytes: usize, out: *mut u64, stride: u64, flags: u32) -> i32;
+    pub fn vkCmdResetQueryPool(cmd: VkCommandBuffer, pool: u64, first: u32, count: u32);
+    pub fn vkCmdWriteTimestamp(cmd: VkCommandBuffer, stage: u32, pool: u64, query: u32);
 
     pub fn vkCreateSemaphore(device: VkDevice, info: *const VkSemaphoreCreateInfo, alloc: *const u8, out: *mut u64) -> i32;
     pub fn vkDestroySemaphore(device: VkDevice, semaphore: u64, alloc: *const u8);
