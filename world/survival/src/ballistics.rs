@@ -254,6 +254,8 @@ pub struct Hold {
     pub stamina: f64, // 0..100
     pub breath: f64,  // 0 breathing .. 1 held
     pub heavy: bool,  // a long gun
+    pub prone: f64,   // 0 up .. 1 lying flat (docs/design/arms.md)
+    pub factor: f64,  // times all of it: the way to play and what is fitted; 1: as above
 }
 
 // Each of yaw and pitch at most, for a long gun held standing, rested and breathing: together they stay within 0.0035 rad.
@@ -263,6 +265,7 @@ const SWAY_LIGHT: f64 = 1.4;
 const SWAY_MOVING: f64 = 3.0;
 const SWAY_TIRED: f64 = 2.2;
 const SWAY_HELD: f64 = 0.12;
+const SWAY_PRONE: f64 = 0.25;
 
 // A sine of the given period in seconds. The turns are taken off in f64, so that it stays smooth late in a long game.
 fn wave(t: f64, period: f64, offset: f32) -> f64 {
@@ -282,6 +285,8 @@ pub fn sway(t: f64, h: Hold) -> (f64, f64) {
     if h.moving {
         size *= SWAY_MOVING;
     }
+    size *= 1.0 - (1.0 - SWAY_PRONE) * h.prone.max(0.0).min(1.0);
+    size *= h.factor;
     let yaw = 0.6 * wave(t, 3.7, 0.0) + 0.4 * wave(t, 1.9, 1.3);
     let pitch = 0.6 * wave(t, 2.9, 0.7) + 0.4 * wave(t, 4.7, 2.1);
     (size * yaw, size * pitch)

@@ -7,7 +7,7 @@
 // foes, fight, loot, night, and death. `events` holds what happened in that step, for the screen, sound and checks.
 
 use fang::batch::Batch;
-use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V, KEY_Z};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_A, KEY_B, KEY_BRAKE, KEY_C, KEY_CTRL, KEY_D, KEY_DOWN, KEY_E, KEY_F, KEY_G, KEY_I, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_Q, KEY_R, KEY_THRUST, KEY_UP, KEY_V, KEY_Z};
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Cell};
 use survival::item;
@@ -591,9 +591,21 @@ impl Survival {
         }
         self.build_keys(pressed, input.wheel, on_foot && !busy && !self.hid);
         let zooming = self.sights_step(input, clicked, world, cam, ch, boom, dt);
-        self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, boom, dt);
-        if on_foot && !self.dead && !busy && !self.ui_open() && pressed & KEY_Z != 0 {
-            self.next_zero();
+        self.steady_step(input.keys & KEY_THRUST != 0, ch.crouch as f64, 0.0, boom, dt);
+        if on_foot && !self.dead && !busy && !self.ui_open() {
+            // with arms Z lies down and the page keys set the sights
+            if !self.arms {
+                if pressed & KEY_Z != 0 {
+                    self.next_zero();
+                }
+            } else {
+                if pressed & KEY_PAGE_UP != 0 {
+                    self.step_zero(1);
+                }
+                if pressed & KEY_PAGE_DOWN != 0 {
+                    self.step_zero(-1);
+                }
+            }
         }
         let held = self.gait(input);
         self.player.sneaking = self.sneaking && !busy;
@@ -1006,7 +1018,8 @@ impl Survival {
             let fast = input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
             return Gait { walk: false, sprint: fast, sneak: false, strafe_keys: false, look: free, inspect: false, face_camera: false, halt: !free, sights: false };
         }
-        let sprint = !up && !self.sneaking && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
+        // (arms: a step with the key held since one stood aiming does not run)
+        let sprint = !up && !self.sneaking && !(self.arms && self.steady.key) && input.keys & KEY_THRUST != 0 && self.needs.can_sprint();
         Gait { walk: self.sneaking || up, sprint: sprint, sneak: self.sneaking, strafe_keys: false, look: free, inspect: aim, face_camera: aim || attack || (self.fight.ready > 0.0 && !sprint), halt: !free, sights: up && self.fight.reload_left <= 0.0 }
     }
 

@@ -46,6 +46,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | M | map (in the bag: move a stack) | Enter | after death: start again |
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
+| Page Up, Page Down | the sights to the next farther, nearer distance ([arms.md](arms.md); with advanced ballistics) | Shift, aiming and still | hold the breath |
 
 At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and, on foot, T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 

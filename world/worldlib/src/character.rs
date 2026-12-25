@@ -1017,6 +1017,7 @@ pub struct Boom {
     // advanced ballistics (survive_steady.rs): how far the muzzle has wandered off, yaw and pitch, seen down the sights only; and what a shot
     // still has to throw the camera up and aside, and what of it is still to come back
     pub sway: (f32, f32),
+    pub loose: (f32, f32), // arms: and how far the whole view has wandered over the shoulder, all the way out of the sights
     pub kick: [f32; 2],
     pub back: [f32; 2],
 }
@@ -1075,7 +1076,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2] }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), loose: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2] }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -1359,6 +1360,12 @@ impl Boom {
             if self.sights >= survive_sights::SWAP {
                 self.close = true; // the camera is in the figure
             }
+        }
+        if self.loose != (0.0, 0.0) {
+            // over the shoulder the view itself wanders too, so that a shot goes where the cross-hair is; in the sights `sway` has it
+            let out = 1.0 - self.sights * self.sights * (3.0 - 2.0 * self.sights);
+            pitch += self.loose.1 * out;
+            yaw = wrap_angle(yaw + self.loose.0 * out);
         }
         View { x: x, y: y, alt: alt, yaw: yaw, pitch: pitch }
     }

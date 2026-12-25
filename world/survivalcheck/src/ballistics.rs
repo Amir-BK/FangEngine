@@ -229,7 +229,7 @@ fn wander(h: Hold) -> (f64, f64) {
 }
 
 fn swaying(c: &mut Check) {
-    let stand = Hold { crouch: 0.0, moving: false, stamina: 100.0, breath: 0.0, heavy: true };
+    let stand = Hold { crouch: 0.0, moving: false, stamina: 100.0, breath: 0.0, heavy: true, prone: 0.0, factor: 1.0 };
     let (most, jump) = wander(stand);
     c.line(most > 0.0015 && most <= 0.0035 && jump < 0.0002, &format!("standing, the aim wanders smoothly by {:.4} rad at most", most));
     let mut h = stand;

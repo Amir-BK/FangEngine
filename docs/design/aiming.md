@@ -74,6 +74,7 @@ falls with the share of that speed left to the power 1.3, never under 0.35. The 
   tracer of its last step. Out of a car window as well.
 - Wind comes from `Skies` as `senses` does: full strength is 18 m/s.
 - `Z` sets the sights to the next distance; the screen says "sights 50 m". Shift held while standing in the sights holds the breath, for 4 s at most, and it costs stamina.
+  (With `FANG_ARMS` it is Page Up and Page Down that set it, and a gun wanders whether there is ballistics or not, over the shoulder too: [arms.md](arms.md).)
 - The muzzle climbs with a shot: the camera goes up and a little aside, and two thirds of it come back.
 
 ## As built
@@ -98,7 +99,8 @@ The join (`survive_rounds.rs`: rounds in the world; `survive_steady.rs`: what it
 
 - Rounds are stepped at the end of the step they were fired in, after the zombies have moved. Each looks for walls and the ground along its way of that step, then for the first zombie before
   them. One that is pressed against the shooter gets a round at once, as without ballistics: the round starts abreast of the figure and would pass it.
-- Without ballistics nothing of it runs: the old ray, no more random numbers than before, nothing in the fingerprint.
+- Without ballistics nothing of it runs: the old ray, no more random numbers than before, nothing in the fingerprint. (`FANG_ARMS` brings the wander and
+  the breath without it; the shot is still the old one.)
 - Aimed over the shoulder, standing, a shot was exact, so the sights would have been the worse way to aim. With ballistics it strays by 0.010 there (8 units at 25 m), which the cross-hair
   shows; down the sights only the wander, the load and a burst's bloom count.
 - The view itself wanders (`Boom::sway`), so that a shot always goes where the sights are: at 50 m 3.8 units to each side standing, half that crouched, 12 walking, 0.5 with the breath held, up to

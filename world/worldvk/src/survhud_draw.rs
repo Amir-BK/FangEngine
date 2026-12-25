@@ -346,16 +346,19 @@ impl SurvHud {
             };
             if !s.sights.up {
                 tell("Tap Right", "look down the sights");
+                if s.arms {
+                    tell("Shift", "hold breath");
+                }
             } else {
                 tell("Right", "lower the gun");
                 if s.sights.scoped() {
                     tell("Wheel", "magnify");
                 }
-                if s.ballistics {
+                if s.ballistics || s.arms {
                     tell("Shift", "hold breath");
                 }
                 if s.ballistics && ballistics::zeros(s.weapon()).len() > 1 {
-                    tell("Z", "sight distance");
+                    tell(if s.arms { "PgUp PgDn" } else { "Z" }, "sight distance");
                 }
             }
             keys(gpu, l.u, alpha, &told);
