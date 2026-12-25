@@ -61,7 +61,10 @@ const LIFT_EARTH: f64 = 4.0;
 const LOW_GRAVEL: f64 = 1.7; // and elsewhere nearly on the ground, which shows between their stones and ruts
 const LOW_EARTH: f64 = 1.2;
 const PATCH_DROP: f64 = 0.2; // the patch under a loose junction lies this far below the roads on it
-const ARM_STEP: f64 = 0.12; // where loose roads meet, each lies this far above the next
+const ARM_STEP: f64 = 0.20; // where loose roads meet, each lies this far above the next,
+const HOLD: f64 = 450.0; // for this far along the road, as two that part at a sharp angle long lie over each other (260 as a rule, 425 at most)
+const LET_GO: f64 = 150.0; // and comes back over this far
+const HAND_OVER: f64 = 150.0; // between two junctions nearer than that the step goes over from the one to the other in twice this
 const RAMP: f64 = 80.0; // they come up to it over this far
 const LOOSE_EDGE: f64 = 22.0; // a loose road starts to fall to the ground this far inside its half width
 const TAPER: f64 = 220.0; // a road comes to the street's width over this far before a town's gate
@@ -652,6 +655,21 @@ fn gate_cuts(n: &ONode, x1: f64, y1: f64, x2: f64, y2: f64, len: f64, reach: f64
     out
 }
 
+// The cuts without those that lie in a mitred end, whose slant reaches along the piece for as far as it does at `w` from the middle. A
+// stretch between such a cut and the end would fold over itself, one of its sides running back, and paving.rs could not cut it.
+fn clear_cuts(cuts: &Vec<f64>, m0: Option<(f64, f64)>, m1: Option<(f64, f64)>, ux: f64, uy: f64, len: f64, w: f64) -> Vec<f64> {
+    let lo = slide(m0, ux, uy, w, len * 0.5).abs() + 1.0;
+    let hi = len - slide(m1, ux, uy, w, len * 0.5).abs() - 1.0;
+    let mut out = vec![0.0];
+    for k in 0..cuts.len() {
+        if cuts[k] > lo && cuts[k] < hi {
+            out.push(cuts[k]);
+        }
+    }
+    out.push(len);
+    out
+}
+
 // How much a road stands on a bridge's deck at (lx, ly) of the chunk: 1 there, 0 where it lies on the ground.
 fn on_deck(ctx: &Ctx, lx: f64, ly: f64) -> f64 {
     if ctx.fresh.none {
@@ -782,7 +800,8 @@ fn paved_piece(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32; 
     if m1.is_none() {
         m1 = gate_mitre(ctx, p.x2, p.y2, -ux, -uy);
     }
-    let cuts = gate_cuts(&n, p.x1, p.y1, p.x2, p.y2, len, TAPER);
+    let widest = p.hw.max(n.hwb) + band_of(p.road);
+    let cuts = clear_cuts(&gate_cuts(&n, p.x1, p.y1, p.x2, p.y2, len, TAPER), m0, m1, ux, uy, len, widest);
     let width = |t: f64| n.hwb + (p.hw - n.hwb) * (from_gate(&n, p.x1 + ux * t, p.y1 + uy * t) / TAPER).min(1.0);
     for c in 1..cuts.len() {
         let t0 = cuts[c - 1];
@@ -815,23 +834,69 @@ fn sunk(asphalt: &Vec<[f64; 3]>, x: f64, y: f64, road: u8) -> f64 {
 }
 
 // Loose roads that meet lie over each other, as what the shader leaves out of one shows the other. So that no two share a plane, each
-// arm of a junction lies a step above the one before it. How far piece p is raised at its end (x, y): by where the arms lie in the
-// world, so that every chunk says the same. Where a road only carries on it is 0.
+// arm of a junction lies a step above the one before it: by where the arms lie in the world, so that every chunk says the same. How
+// far piece p is raised at the junction (x, y) it ends at. A track that comes to a gravel road's patch lies under that, and goes down.
 fn arm_step(ctx: &Ctx, p: &OPiece, x: f64, y: f64) -> f64 {
-    let mut arms = 0;
     let mut under = 0;
+    let mut patch = p.road;
     for k in 0..ctx.opieces.len() {
         let o = ctx.opieces[k];
-        let here = (o.x1 - x).abs() < 1.5 && (o.y1 - y).abs() < 1.5 || (o.x2 - x).abs() < 1.5 && (o.y2 - y).abs() < 1.5;
-        if !here {
+        if o.road <= PAVED || !ends_at(&o, x, y) {
             continue;
         }
-        arms += 1;
+        patch = patch.min(o.road);
         if o.road == p.road && rank_of(p).over(&rank_of(&o)) {
             under += 1;
         }
     }
-    if arms < 3 { 0.0 } else { (under as f64) * ARM_STEP }
+    (under as f64) * if patch < p.road { -ARM_STEP } else { ARM_STEP }
+}
+
+fn ends_at(o: &OPiece, x: f64, y: f64) -> bool {
+    (o.x1 - x).abs() < 1.5 && (o.y1 - y).abs() < 1.5 || (o.x2 - x).abs() < 1.5 && (o.y2 - y).abs() < 1.5
+}
+
+// From the end (x, y) of piece k on along the loose road, round its bends, to the next junction: how far away it is and how far the arm
+// that comes to it from here is raised there. Where none is near, or the road ends or becomes asphalt before it: no step, out of reach.
+fn next_step(ctx: &Ctx, k: usize, x: f64, y: f64) -> (f64, f64) {
+    let mut at = k;
+    let mut ex = x;
+    let mut ey = y;
+    let mut away = 0.0;
+    while away < HOLD + LET_GO {
+        let mut arms = 0;
+        let mut on = at;
+        for m in 0..ctx.opieces.len() {
+            if ends_at(&ctx.opieces[m], ex, ey) {
+                arms += 1;
+                if m != at {
+                    on = m;
+                }
+            }
+        }
+        if arms > 2 {
+            return (away, arm_step(ctx, &ctx.opieces[at], ex, ey));
+        }
+        let o = ctx.opieces[on];
+        if on == at || o.road <= PAVED {
+            break;
+        }
+        away += ((o.x2 - o.x1) * (o.x2 - o.x1) + (o.y2 - o.y1) * (o.y2 - o.y1)).sqrt();
+        let first = (o.x1 - ex).abs() < 1.5 && (o.y1 - ey).abs() < 1.5;
+        ex = if first { o.x2 } else { o.x1 };
+        ey = if first { o.y2 } else { o.y1 };
+        at = on;
+    }
+    (HOLD + LET_GO, 0.0)
+}
+
+// How far a loose road is raised where the junctions on its two sides are `a.0` and `b.0` away and raise it by `a.1` and `b.1`.
+fn raised(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let end = HOLD + LET_GO;
+    let (da, db) = (a.0.min(end), b.0.min(end));
+    let over = (0.5 + (da - db) / (2.0 * HAND_OVER)).max(0.0).min(1.0);
+    let held = |d: f64| ((end - d) / LET_GO).min(1.0);
+    a.1 * held(da) * (1.0 - over) + b.1 * held(db) * over
 }
 
 // A gravel road or a dirt track: flat in the middle, its sides falling to the ground at the outer edge of its band. The shader leaves
@@ -855,8 +920,8 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
     }
     let lim = len * 0.5;
     let lift = if p.road == GRAVEL { LIFT_GRAVEL } else { LIFT_EARTH };
-    let step0 = arm_step(ctx, &p, p.x1, p.y1);
-    let step1 = arm_step(ctx, &p, p.x2, p.y2);
+    let step0 = next_step(ctx, k, p.x1, p.y1);
+    let step1 = next_step(ctx, k, p.x2, p.y2);
     let band = band_of(p.road);
     let run = Run::new(p.x1, p.y1, ux, uy, p.hw);
     let mut none: Vec<u8> = Vec::new();
@@ -867,7 +932,7 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
         None => None,
     };
     let cuts = match mouth {
-        Some(n) => gate_cuts(&n, p.x1, p.y1, p.x2, p.y2, len, FLARE),
+        Some(n) => clear_cuts(&gate_cuts(&n, p.x1, p.y1, p.x2, p.y2, len, FLARE), m0, m1, ux, uy, len, p.hw.max(n.hwb) + band),
         None => vec![0.0, len],
     };
     let width = |t: f64| match mouth {
@@ -914,9 +979,8 @@ fn loose_piece(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy
                     let along = (((x - p.x1) * ux + (y - p.y1) * uy - t0) / run_t).max(0.0).min(1.0);
                     let across = ((x - p.x1) * nx + (y - p.y1) * ny).abs() - (h0 + lean * along - LOOSE_EDGE);
                     let level = 1.0 - (across / (LOOSE_EDGE + band)).max(0.0).min(1.0);
-                    // (each end keeps its step over a third of the piece, and between them the one goes over into the other)
-                    let far = ((((x - p.x1) * ux + (y - p.y1) * uy) / len - 0.33) * 3.0).max(0.0).min(1.0);
-                    let step = step0 + (step1 - step0) * far;
+                    let t = ((x - p.x1) * ux + (y - p.y1) * uy).max(0.0).min(len);
+                    let step = raised((step0.0 + t, step0.1), (step1.0 + len - t, step1.1));
                     b.positions[i].y += ((step - sunk(&asphalt, x, y, p.road) * level) * 0.01) as f32;
                     let q = b.positions[i];
                     let deck = on_deck(ctx, (q.x as f64) * 100.0, (q.z as f64) * 100.0);
@@ -956,6 +1020,15 @@ fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64,
             }
             reach = n.hw / sine.max(0.7);
         }
+        // (what two roads spill at one place lies over each other too)
+        let mut under = 0;
+        for q in 0..ctx.opieces.len() {
+            let o = ctx.opieces[q];
+            if o.road > PAVED && ends_at(&o, x, y) && rank_of(&p).over(&rank_of(&o)) {
+                under += 1;
+            }
+        }
+        let lift = LIFT_O_ASPHALT + 0.3 + (under as f64) * ARM_STEP;
         let near = reach - SPILL;
         let far = reach + 14.0;
         // (at a town's gate the loose road has come to the street's width)
@@ -971,7 +1044,7 @@ fn spill(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], ox: f64, oy: f64,
         let mut none: Vec<u8> = Vec::new();
         let at = start(b);
         b.mat = MAT_STREET;
-        road_slope(b, hn, &mut none, &poly, LIFT_O_ASPHALT + 0.3, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, p.road), false);
+        road_slope(b, hn, &mut none, &poly, lift, 0.0, 0.0, 0.0, 0.0, surface_colour(pal, p.road), false);
         // (the same junctions as the road beneath, so that its wheel tracks are as worn and no edge of this shows in them)
         data_road(b, at, ox, oy, &Run::new(x, y, gx, gy, hw), junctions);
         if whole(b) {
@@ -1043,6 +1116,7 @@ fn shaped_street(b: &mut Batch, pv: &mut Paving, ctx: &Ctx, pal: &Pal, hn: &[f32
             j -= 1;
         }
     }
+    let cuts = clear_cuts(&cuts, m0, m1, ux, uy, len, p.hw + band_of(STREET) + VERGE_W_ORG);
     // how much of the pavement's width there is at t, and half the asphalt's there
     let share = |t: f64| match gate {
         Some(n) => (from_gate(&n, p.x1 + ux * t, p.y1 + uy * t) / NOSE).min(1.0),
