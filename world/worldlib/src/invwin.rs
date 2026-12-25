@@ -375,17 +375,20 @@ impl Layout {
         }
         let figure = Rect::new(mid_x + 2 * c + c / 4, body_top, middle - 4 * c - c / 2, places_high);
         // the places of a gun in the hands that takes parts, in a row under it
-        let slot = c * 3 / 2;
+        // (in a small frame the hands give them some of their height)
+        let small_frame = c < 24;
         let row_of_parts = view.gun_in_hands().map_or(false, |w| fit::takes_parts(w));
+        let slot = if small_frame { c } else { c * 3 / 2 };
         let under = if row_of_parts { slot + c / 6 } else { 0 };
+        let hands_high = if row_of_parts && small_frame { 2 * c } else { 3 * c };
         let (hands, info, status);
         if wide {
-            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, 3 * c);
+            hands = Rect::new(mid_x + (middle - 5 * c) / 2, body_top + places_high + c / 4 + label, 5 * c, hands_high);
             let y = hands.y + hands.h + c / 4 + under;
             info = Rect::new(mid_x, y, middle, (body_bottom - y).max(0));
             status = Rect::new(mid_x, top, middle, title);
         } else {
-            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, 3 * c);
+            hands = Rect::new(side_x + c / 2, body_top + label, 5 * c, hands_high);
             let y = hands.y + hands.h + c / 4 + under;
             info = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
             status = Rect::new(x0 + pad, top, total - 2 * pad, title);

@@ -15,6 +15,7 @@ mod edits;
 mod ferry;
 mod flow;
 mod fight;
+mod fit;
 mod foes;
 mod hardcore;
 mod harness;
@@ -85,6 +86,7 @@ fn main() {
     if part("motion") { motion::run(&mut c); }
     if part("needs") { needs::run(&mut c); }
     if part("inventory") { inventory::run(&mut c); }
+    if part("fit") { fit::run(&mut c); }
     if part("loot") { loot::run(&mut c); }
     if part("wildlife") { wildlife::run(&mut c); }
     if part("night") { night::run(&mut c); }
