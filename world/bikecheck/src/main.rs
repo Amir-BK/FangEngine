@@ -115,6 +115,7 @@ fn check_placed(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool
     w.set_rich(true);
     if island {
         // as survival has it: the sea round it, its rivers and its roads
+        w.set_relief(true);
         w.set_island(worldgen::island::DEFAULT_RADIUS);
         w.set_sea(true);
         w.set_roads(true);
@@ -130,6 +131,7 @@ fn check_placed(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool
     let mut cache = Cache::new();
     cache.towns.organic = w.cache.towns.organic;
     cache.air.on = w.cache.air.on;
+    cache.ready_isle(&w.seed); // (a laid island: its rivers and roads are in the cache)
     let mut most = 0;
     for cy in mid.1 - AREA..mid.1 + AREA {
         for cx in mid.0 - AREA..mid.0 + AREA {
@@ -259,9 +261,13 @@ fn check_where(rep: &mut Report, seed_idx: usize, organic: bool, civic_on: bool,
     w.set_organic(organic);
     w.set_rich(true);
     if island {
+        w.set_relief(true); // (without it there are no rivers and no roads of its own)
         w.set_island(worldgen::island::DEFAULT_RADIUS);
         w.set_sea(true);
         w.set_roads(true);
+    }
+    if island {
+        rep.check("w.laid", w.seed.laid(), "the island of the next line has its rivers and roads", "");
     }
     let mut some: Vec<Placed> = Vec::new();
     let mut hash = 0xcbf29ce484222325u64;

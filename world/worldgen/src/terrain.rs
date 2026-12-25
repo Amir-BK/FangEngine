@@ -561,8 +561,13 @@ impl Ctx {
     }
 
     // The context without its ground: the lots, roads, water and edits, and not the heights of the nodes (nor the pads of placed houses, which only
-    // shape them). For who asks where things are and not how high the ground is (worldlib's bikes.rs); nothing that reads `nodes` or `road_nodes` may get one.
+    // shape them). For who asks where things are and not how high the ground is (worldlib's bikes.rs): nothing that reads `nodes`, `road_nodes` or `ground`
+    // may get one, and `depth` only where there are no rivers of a network, which this sees to.
     pub fn plan(seed: &Seed, cache: &mut Cache, cx: i32, cy: i32) -> Ctx {
+        // (the water of an island's rivers is told from the ground's height, so there the whole context is made)
+        if cache.network(seed).is_some() {
+            return Ctx::new(seed, cache, cx, cy);
+        }
         Ctx::bare(seed, cache, cx, cy, false)
     }
 
