@@ -11,7 +11,7 @@
 
 use fang::batch::{Batch, MAT_BARK, MAT_FOLIAGE, MAT_PLAIN, MAT_ROCK};
 use fang::color::Color;
-use fang::math::{cos, sin};
+use fang::math::{cos, sin, Vec3};
 use worldgen::biome::{DESERT, SWAMP};
 use worldgen::edits::{self, chunk_of, Place};
 use worldgen::hash::{js_round, roll, Seed};
@@ -26,7 +26,7 @@ use crate::foliage;
 use crate::gfx::Pal;
 use crate::grove::{self, Grove};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
-use crate::shapes::{blob, boulder, cone, jit, prism};
+use crate::shapes::{blob, boulder, cone, jit, link, prism, pt};
 
 fn scaled_blob(i: usize, k: f64) -> [f64; 5] {
     [LEAFY_BLOBS[i][0] * k, LEAFY_BLOBS[i][1] * k, LEAFY_BLOBS[i][2] * k, LEAFY_BLOBS[i][3] * k, LEAFY_BLOBS[i][4]]
@@ -144,12 +144,8 @@ fn far_broadleaf(b: &mut Batch, lx: f64, ly: f64, h: f64, height: f64, radius: f
 }
 
 // Where the bush of cell (gx, gy) stands, if the cell has one: (x, y, ground height), game units.
-pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) -> Option<(f64, f64, f64)> {
-    let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
-    let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
-    let bi = spot_biome(&ctx.seed, x, y);
-    let p = if bi == DESERT { 0.06 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
-    if roll(gx, gy, 51) >= p || !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
+fn clear_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], x: f64, y: f64, ox: f64, oy: f64) -> Option<f64> {
+    if !may_stand(ctx.road_near(x, y), ctx.on_pad(x, y), ctx.air_clear(x, y, AIR_CLEAR)) {
         return None;
     }
     let lx = x - ox;
@@ -177,11 +173,22 @@ pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]]
     if on_kept(keep, x, y, 24.0) {
         return None;
     }
-    Some((x, y, h))
+    Some(h)
+}
+
+pub fn bush_spot(ctx: &Ctx, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) -> Option<(f64, f64, f64)> {
+    let x = ((gx as f64) + 0.15 + 0.7 * roll(gx, gy, 52)) * 200.0;
+    let y = ((gy as f64) + 0.15 + 0.7 * roll(gx, gy, 53)) * 200.0;
+    let bi = spot_biome(&ctx.seed, x, y);
+    let p = if bi == DESERT { 0.06 } else if forest { 0.26 } else if bi == SWAMP { 0.16 } else { 0.09 };
+    if roll(gx, gy, 51) >= p {
+        return None;
+    }
+    clear_spot(ctx, hn, obs, keep, x, y, ox, oy).map(|h| (x, y, h))
 }
 
 // The odd bush of the richer look, in a cell that holds nothing else: more of them in a forest and a swamp. Nothing collides with one.
-fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool) {
+fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], gx: i32, gy: i32, ox: f64, oy: f64, forest: bool, wood: &mut Grove) {
     let (x, y, h) = match bush_spot(ctx, hn, obs, keep, gx, gy, ox, oy, forest) {
         Some(s) => s,
         None => return,
@@ -192,6 +199,10 @@ fn add_bush(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacl
     let lx = x - ox;
     let ly = y - oy;
     let bi = spot_biome(&ctx.seed, x, y);
+    if pal.forest && bi != DESERT {
+        wood.add_under(grove::lone_bush(pal, x, y, lx, ly, h - 1.0, gx, gy));
+        return;
+    }
     let col = if bi == DESERT {
         Color::rgb(148, 136, 92)
     } else if bi == SWAMP {
@@ -219,11 +230,92 @@ pub fn on_kept(keep: &[[f64; 6]], x: f64, y: f64, gap: f64) -> bool {
 }
 
 // The bushes of the richer look, after the towns' dressing so that they keep off it: `empty` lists the cells add_scatter left empty.
-pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], empty: &[(i32, i32)], cx: i32, cy: i32, forest: bool) {
+pub fn add_bushes(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], empty: &[(i32, i32)], cx: i32, cy: i32, forest: bool, wood: &mut Grove) {
     for i in 0..empty.len() {
-        add_bush(b, ctx, pal, hn, obs, keep, empty[i].0, empty[i].1, (cx as f64) * 1000.0, (cy as f64) * 1000.0, forest);
+        add_bush(b, ctx, pal, hn, obs, keep, empty[i].0, empty[i].1, (cx as f64) * 1000.0, (cy as f64) * 1000.0, forest, wood);
     }
     b.mat = MAT_PLAIN;
+}
+
+// The undergrowth of a wood, in thickets with open floor between them, and here and there a fallen trunk. Nothing collides with either.
+pub fn add_undergrowth(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &[Obstacle], keep: &[[f64; 6]], cx: i32, cy: i32, wood: &mut Grove) {
+    let ox = (cx as f64) * 1000.0;
+    let oy = (cy as f64) * 1000.0;
+    for jj in 0..8 {
+        for ii in 0..8 {
+            let gx = cx * 8 + ii;
+            let gy = cy * 8 + jj;
+            let x = ((gx as f64) + 0.1 + 0.8 * roll(gx, gy, 121)) * 125.0;
+            let y = ((gy as f64) + 0.1 + 0.8 * roll(gx, gy, 122)) * 125.0;
+            let thick = smooth(((vnoise2(x / 640.0, y / 640.0, 95) - 0.44) / 0.24).max(0.0).min(1.0));
+            if roll(gx, gy, 120) >= 0.03 + 0.34 * thick * (1.0 - 0.3 * grove::high_wood(x, y)) {
+                continue;
+            }
+            let bi = spot_biome(&ctx.seed, x, y);
+            if bi == DESERT || !clear_of_trunks(obs, x, y, x, y, 28.0) {
+                continue;
+            }
+            if let Some(h) = clear_spot(ctx, hn, obs, keep, x, y, ox, oy) {
+                wood.add_under(grove::undergrowth(pal, bi == SWAMP, x, y, x - ox, y - oy, h - 1.0, gx, gy));
+            }
+        }
+    }
+    for n in 0..3 {
+        let q = 125 + n * 9;
+        if roll(cx, cy, q) >= 0.34 {
+            continue;
+        }
+        let long = 230.0 + 420.0 * roll(cx, cy, q + 1);
+        let a = (6.2831853 * roll(cx, cy, q + 2)) as f32;
+        let (ux, uy) = (cos(a) as f64, sin(a) as f64);
+        // both ends in the chunk, whose ground is all that is known here
+        let (sx, sy) = (long * ux.abs() * 0.5 + 20.0, long * uy.abs() * 0.5 + 20.0);
+        let mx = ox + sx + (1000.0 - 2.0 * sx) * roll(cx, cy, q + 3);
+        let my = oy + sy + (1000.0 - 2.0 * sy) * roll(cx, cy, q + 4);
+        let (x0, y0) = (mx - ux * long * 0.5, my - uy * long * 0.5);
+        let (x1, y1) = (mx + ux * long * 0.5, my + uy * long * 0.5);
+        if spot_biome(&ctx.seed, mx, my) == DESERT || !clear_of_trunks(obs, x0, y0, x1, y1, 20.0) {
+            continue;
+        }
+        let ends = (clear_spot(ctx, hn, obs, keep, x0, y0, ox, oy), clear_spot(ctx, hn, obs, keep, mx, my, ox, oy), clear_spot(ctx, hn, obs, keep, x1, y1, ox, oy));
+        if let (Some(h0), Some(hm), Some(h1)) = ends {
+            let r = 7.0 + 5.0 * roll(cx, cy, q + 5);
+            // it lies on the highest of the three
+            let up = (hm - (h0 + h1) * 0.5).max(0.0) + r * 0.7;
+            let p = pt(x0 - ox, h0 + up, y0 - oy);
+            let e = pt(x1 - ox, h1 + up - r * 0.3, y1 - oy);
+            let col = foliage::mixed(Color::rgb(112, 100, 84), Color::rgb(92, 104, 62), 0.65 * roll(cx, cy, q + 6));
+            b.mat = MAT_BARK;
+            link(b, p, e, r as f32, (r * 0.45) as f32, col);
+            for k in 0..7 {
+                let t = 0.30 + 0.09 * (k as f32) + 0.05 * (roll(cx + k, cy, q + 7) as f32);
+                let at = p.lerp(e, t);
+                let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let rise = 0.15 + 0.9 * (roll(cx, cy + k, q + 7) as f32);
+                let l = (0.35 + 0.55 * (roll(cx + k, cy + k, q + 8) as f32)) * (1.2 - t);
+                let d = Vec3::new(-(uy as f32) * side + 0.5 * (ux as f32), rise, (ux as f32) * side + 0.5 * (uy as f32)).normalized();
+                link(b, at, at + d * l, 1.6, 0.5, col);
+            }
+        }
+    }
+    b.mat = MAT_PLAIN;
+}
+
+// Is the line from (x0, y0) to (x1, y1) farther than `gap` from every trunk and rock?
+fn clear_of_trunks(obs: &[Obstacle], x0: f64, y0: f64, x1: f64, y1: f64, gap: f64) -> bool {
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let long = (dx * dx + dy * dy).max(1.0);
+    for i in 0..obs.len() {
+        let o = &obs[i];
+        if o.kind == KIND_TRUNK || o.kind == KIND_ROCK {
+            let t = (((o.x - x0) * dx + (o.y - y0) * dy) / long).max(0.0).min(1.0);
+            let (ex, ey) = (x0 + dx * t - o.x, y0 + dy * t - o.y);
+            if (ex * ex + ey * ey).sqrt() < o.hu + gap {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 // The two numbers the shape of a placed thing is hashed from, as a generated one's is from its cell: its place to the nearest unit,
@@ -449,7 +541,7 @@ pub fn add_scatter(b: &mut Batch, ctx: &Ctx, pal: &Pal, hn: &[f32; 121], obs: &m
             let rt = roll(gx, gy, 21);
             let (x, y) = spot_of(gx, gy);
             let bi = spot_biome(&ctx.seed, x, y);
-            let tree_p = grove::chance(pal, forest, bi);
+            let tree_p = grove::chance(pal, forest, bi, x, y);
             let mut rock_p = 0.05;
             let cactus_p = cactus_chance(bi, x, y);
             if bi == DESERT {

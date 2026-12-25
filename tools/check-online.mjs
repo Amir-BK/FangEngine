@@ -134,7 +134,7 @@ const started = Date.now();
 try {
   const builder = wsl('bash tools/check-together.sh --build');
   const serve = () => {
-    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${180 * 30}`));
+    servers.push(wsl(`bash tools/server-parts.sh ${OUT} ${PORT} ${WORD} ${360 * 30}`)); // (stopped at the end: many cupboards may be empty before one is not)
     return servers.at(-1);
   };
   let server = serve();

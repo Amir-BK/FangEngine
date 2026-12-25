@@ -811,6 +811,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     crate::barn::fit(&mut walk);
     crate::lodge::fit(&mut walk);
     crate::wharf::fit(&mut walk);
+    crate::ladders::fit(&mut walk, ctx);
     if pal.rich {
         light_doors(&mut walk, &slot.plan);
     }
@@ -832,6 +833,7 @@ fn add_open_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &Hou
     walk.tris = (b.colors.len() - before) as u32;
     if s.civic != 0 {
         crate::civic::exterior(b, &fr, pal, s, true);
+        crate::ladders::exterior(b, ctx, &fr, pal, s);
     } else if pal.rich {
         rich_roof(b, pal, ox, oy, s, wall_mat);
     } else {
@@ -1039,6 +1041,9 @@ fn add_house(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseSpe
         let ajar = front.open || !front.working && crate::barn::is(s.civic);
         crate::civic::closed(b, &fr, pal, s, near, ajar);
         crate::civic::exterior(b, &fr, pal, s, near);
+        if near {
+            crate::ladders::exterior(b, ctx, &fr, pal, s);
+        }
         b.mat = MAT_PLAIN;
         return;
     }

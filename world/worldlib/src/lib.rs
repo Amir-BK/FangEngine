@@ -115,6 +115,7 @@ pub mod survive_signal;
 pub mod survive_sounds;
 pub mod things;
 mod civic;
+pub mod ladders; // climbed on foot, and the roofs they lead to
 pub mod sites;
 pub mod outposts;
 mod memorial;

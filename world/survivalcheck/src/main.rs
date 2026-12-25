@@ -13,6 +13,7 @@ mod foes;
 mod hardcore;
 mod harness;
 mod island;
+mod ladders;
 mod lens;
 mod life;
 mod loot;
@@ -58,6 +59,8 @@ fn main() {
     if part("doors") { doors::run(&mut c); }
     if part("sites") { sites::run(&mut c); }
     if part("lodge") { sites::run_lodge(&mut c); }
+    if part("ladders") { ladders::run(&mut c, worldgen::civic::SHOP); }
+    if part("loft") { ladders::run(&mut c, worldgen::civic::BARN); }
     if part("edits") { edits::run(&mut c); }
     if part("foes") { foes::run(&mut c); }
     if part("fight") { fight::run(&mut c); }

@@ -1,7 +1,7 @@
 // barn - the barn beside a farmhouse of the island's roads (docs/design/buildings.md): a lot of its own (worldgen's isleroads.rs puts
 // it there), one hall of timber boards open to a pitched roof whose ridge runs from front to back. In the front a double door whose
 // two leaves slide apart along the outside of the wall, as the hangar's do (sites.rs), and in the back an ordinary door. A hay loft's
-// edge stands over the back of the hall, and bales and two posts stop walkers. Its code is worldgen's (civic.rs); worldlib's civic.rs
+// edge stands over the back of the hall, with a ladder up to it (ladders.rs), and bales and two posts stop walkers. Its code is worldgen's (civic.rs); worldlib's civic.rs
 // hands it on to here.
 //
 // Places are the plan's, in units: x along the front from the end at `a` = shift - w/2, y from the back wall to the front.
@@ -25,7 +25,8 @@ pub const GATE_HALF: f64 = 55.0; // half the way in at the front
 pub const GATE_HIGH: f64 = 130.0; // the doorway above the floor
 const LEAF_W: f64 = 60.0; // each of its two leaves
 pub const LOFT_UP: f64 = 136.0; // the underside of the hay loft above the floor
-const LOFT_T: f64 = 8.0;
+pub const LOFT_T: f64 = 8.0;
+pub const LADDER_A: f64 = 46.0; // the ladder to it, beside the way from door to door
 pub const POST_A: f64 = 80.0; // the loft's posts, as far to either side of the middle
 pub const BALE: (f64, f64, f64) = (72.0, 44.0, 30.0); // a stack in a back corner: along the back wall, out from it, and one bale's height
 
@@ -122,6 +123,28 @@ pub fn standing(s: &HouseSpec) -> [Block; 4] {
     ]
 }
 
+// The hay on the loft, with room left where the ladder comes up.
+pub fn loft_bales(s: &HouseSpec) -> Vec<Block> {
+    let edge = s.front_b - s.d + loft_deep(s);
+    let (a0, a1) = (s.shift - s.w * 0.5 + OUTER_T, s.shift + s.w * 0.5 - OUTER_T);
+    let z = s.base + GROUND_UP + LOFT_UP + LOFT_T;
+    let seed = mix(s.lcx.floor() as i32 as u32, s.lcy.floor() as i32 as u32);
+    let count = ((a1 - a0) / 66.0) as u32;
+    let mut out = Vec::new();
+    for k in 0..count {
+        let roll = mix(seed, 40 + k);
+        let u = a0 + (a1 - a0) * (k as f64 + 0.5) / (count as f64);
+        if roll % 4 == 0 || (u - s.shift - LADDER_A).abs() < 58.0 {
+            continue;
+        }
+        out.push(Block::new(u - 29.0, u + 29.0, edge - 52.0, edge - 12.0, z, z + 28.0));
+        if roll % 3 == 0 {
+            out.push(Block::new(u - 26.0, u + 26.0, edge - 88.0, edge - 54.0, z, z + 26.0));
+        }
+    }
+    out
+}
+
 // What of the hall stops walkers beside its furniture, and the loft, which stops the camera.
 pub fn fit(h: &mut HouseWalk) {
     if !is(h.spec.civic) {
@@ -191,8 +214,9 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, h: &HouseWalk, worked
     // tie beams with a king post each, and the ridge
     b.mat = MAT_WOOD | MAT_INDOOR;
     let beams = 3;
+    let open = back + loft_deep(s) + 6.0; // none over the loft, where a head would meet it
     for k in 0..beams {
-        let f = f0 + (f1 - f0) * (k as f64 + 0.75) / (beams as f64 + 0.5);
+        let f = open + (f1 - open) * (k as f64 + 0.5) / (beams as f64);
         fr.cuboid(b, mid - half + OUTER_T, mid + half - OUTER_T, f - 4.0, f + 4.0, top - 9.0, top, timber);
         fr.cuboid(b, mid - 3.5, mid + 3.5, f - 3.5, f + 3.5, top, top + rise - 4.0, timber);
     }
@@ -202,20 +226,10 @@ pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, h: &HouseWalk, worked
     let (a0, a1) = (mid - half + OUTER_T, mid + half - OUTER_T);
     fr.cuboid(b, a0, a1, f0, edge, floor + LOFT_UP, floor + LOFT_UP + LOFT_T, boards);
     fr.cuboid(b, a0, a1, edge - 6.0, edge + 2.0, floor + LOFT_UP - 7.0, floor + LOFT_UP + LOFT_T + 1.0, timber);
-    let seed = mix(s.lcx.floor() as i32 as u32, s.lcy.floor() as i32 as u32);
-    let count = ((a1 - a0) / 66.0) as u32;
-    for k in 0..count {
-        let roll = mix(seed, 40 + k);
-        if roll % 4 == 0 {
-            continue;
-        }
-        let u = a0 + (a1 - a0) * (k as f64 + 0.5) / (count as f64);
-        let z = floor + LOFT_UP + LOFT_T;
-        bale(b, fr, pal, u - 29.0, u + 29.0, edge - 52.0, edge - 12.0, z, z + 28.0);
-        if roll % 3 == 0 {
-            bale(b, fr, pal, u - 26.0, u + 26.0, edge - 88.0, edge - 54.0, z, z + 26.0);
-        }
+    for q in loft_bales(s) {
+        bale(b, fr, pal, q.a0, q.a1, q.f0, q.f1, q.z0, q.z1);
     }
+    crate::ladders::inside_barn(b, fr, s, timber);
     let at = standing(s);
     for n in 0..2 {
         let q = at[n];
