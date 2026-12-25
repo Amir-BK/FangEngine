@@ -48,7 +48,7 @@ use crate::chunk::{surf, WATER_Y};
 use crate::farmap::Layer;
 use crate::gfx::Pal;
 use crate::grove::{self, GroveTree};
-use crate::scatter::{cactus_chance, cactus_height, CACTUS_MOST, far_colour, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_line, ROAD_CLEAR, STAND_IN_LIFT};
+use crate::scatter::{cactus_chance, cactus_height, CACTUS_MOST, far_colour, grows, may_stand, placed_cell, placed_tree, spot_of, steep_at, too_wet, tree_line, ROAD_CLEAR, STAND_IN_LIFT};
 
 pub const TILE_CHUNKS: i32 = 8;
 pub const TILE_GU: f64 = 8000.0; // a tile's side, game units
@@ -446,6 +446,10 @@ fn generated(seed: &Seed, cache: &mut Cache, layer: &Layer, pal: &Pal, tx: i32, 
             // a tree, or in the desert a saguaro (one of the two is 0)
             let p = grove::chance(pal, in_forest, bi) + cactus_chance(bi, x, y);
             if rt >= p * keep_b {
+                continue;
+            }
+            // (its rank below stays rt / p, the whole share: the bands and tree.vert thin by that)
+            if bi != DESERT && !grows(seed, in_forest, rt, p, x, y) {
                 continue;
             }
             // off the roads and the pads, and (with `clear_air`, as the chunks keep) away from a runway, an apron and the airfield's track

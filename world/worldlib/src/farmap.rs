@@ -1194,6 +1194,8 @@ impl FarBaker {
             }
             let s = ((h + HZERO) / HSPAN * 65535.0 + 0.5).max(0.0).min(65535.0);
             self.back.height[jj * N + i] = s as u16;
+            // (the clearings have no trees to tint for, but their ground is as high as the forest's)
+            fo *= 1.0 - worldgen::clearings::open(&seed, x, y);
             self.back.color[(jj * N + i) * 4 + 3] = (fo * 255.0 + 0.5) as u8;
         }
     }
