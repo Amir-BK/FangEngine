@@ -13,7 +13,8 @@ use worldlib::game::Game;
 use worldlib::housewalk;
 use worldlib::survive::{Action, EventKind};
 
-use crate::harness::{frame, input, new_game, seen, survival, survival_mut, DT};
+use survival::bag::Cell;
+use crate::harness::{frame, input, new_game, seen, survival, survival_mut, DT, take_in_hand};
 
 const PLACES: [(f64, f64); 8] = [(0.0, 0.0), (1500.0, 600.0), (-1700.0, 1300.0), (900.0, -2300.0), (2600.0, 2100.0), (-2500.0, -900.0), (3400.0, -700.0), (-600.0, 3300.0)];
 const WAYS: [&str; 6] = ["idle outside", "idle indoors", "bat outside", "bat indoors", "pistol outside", "in a parked car"];
@@ -62,16 +63,8 @@ fn go_inside(g: &mut Game) -> bool {
     false
 }
 
-fn pocket(g: &Game, what: item::ItemId) -> Option<usize> {
-    let s = survival(g);
-    for i in 0..s.bag.slots.len() {
-        if let Some(k) = s.bag.slot(i) {
-            if k.item == what {
-                return Some(i);
-            }
-        }
-    }
-    None
+fn pocket(g: &Game, what: item::ItemId) -> Option<Cell> {
+    survival(g).bag.find(what)
 }
 
 // The keys and buttons of the next frame; turns the camera itself.
@@ -98,12 +91,11 @@ pub fn play(g: &mut Game, p: &mut Player, inside: bool) -> (u64, u8) {
         }
         // the pistol while it has rounds, then the bat
         let gun = match pocket(g, item::PISTOL) {
-            Some(i) if survival(g).fight.loaded[weapon::PISTOL as usize] > 0 || survival(g).bag.count(item::AMMO_9) > 0 => Some(i),
-            _ => None,
+            Some(_) => survival(g).fight.loaded[weapon::PISTOL as usize] > 0 || survival(g).bag.count(item::AMMO_9) > 0,
+            None => false,
         };
-        if let Some(i) = if gun.is_some() { gun } else { pocket(g, item::BAT) } {
-            survival_mut(g).hand = i;
-        }
+        let held = if gun { item::PISTOL } else { item::BAT };
+        let _ = take_in_hand(survival_mut(g), held);
     }
     let id = match p.target {
         Some(id) => id,

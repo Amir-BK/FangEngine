@@ -26,7 +26,7 @@ if [ "${1:-}" = parts ]; then # the Linux half, called by this script
         windows) F="$F --target x86_64-pc-windows-gnu -C target-feature=+crt-static"; out="$O/stepcheck.exe" ;;
       esac
       E=""
-      for c in fang worldgen flightlib survival worldlib; do
+      for c in fang worldgen flightlib gamerules_rs survival worldlib; do
         src=$(crate_dir $c)/src; [ $c = fang ] && src=fang/src
         rustc $F -A dead_code --crate-type rlib --crate-name $c $E -o "$T/lib$c.rlib" $src/lib.rs || exit 1
         E="$E --extern $c=$T/lib$c.rlib"

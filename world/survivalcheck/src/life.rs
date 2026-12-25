@@ -5,24 +5,23 @@
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_E, KEY_RESTART, KEY_UP};
 use fang::math::{atan2, sin, cos, PI};
+use survival::bag::Cell;
 use survival::foe;
 use survival::item::{self, Kind};
 use survival::senses::Mind;
 use worldlib::game::Game;
-use worldlib::survive::EventKind;
+use worldlib::survive::{Action, EventKind};
 
 use crate::balance::{play, Player};
-use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check};
+use crate::harness::{frame, input, new_game, report, seen, survival, survival_mut, Check, take_in_hand};
 use crate::loot::{open_specs, take, things_of};
 
 // How many things of a kind are in the bag.
 fn stores(g: &Game, kind: Kind) -> u32 {
     let mut n = 0;
-    for i in 0..survival(g).bag.slots.len() {
-        if let Some(k) = survival(g).bag.slot(i) {
-            if item::def(k.item).kind == kind {
-                n += k.count as u32;
-            }
+    for e in survival(g).bag.list.iter() {
+        if item::def(e.item).kind == kind {
+            n += e.count as u32;
         }
     }
     n
@@ -56,20 +55,26 @@ fn walk_to(g: &mut Game, x: f64, y: f64) -> bool {
     false
 }
 
-// Eats, drinks or dresses with the first pocket of that kind, by its number key.
+// Eats or drinks by the number key of that kind of thing. When what the key named is eaten up, another of the sort is dragged onto the
+// last key.
 fn use_one(g: &mut Game, kind: Kind) -> bool {
-    for i in 0..9 {
-        if let Some(k) = survival(g).bag.slot(i) {
-            if item::def(k.item).kind == kind {
-                let keys = [KEY_1, KEY_1 << 1, KEY_1 << 2, KEY_1 << 3, fang::host::KEY_5, fang::host::KEY_6, fang::host::KEY_7, fang::host::KEY_8, fang::host::KEY_9];
-                frame(g, &input(keys[i], 0));
-                let used = seen(g, EventKind::Used) > 0;
-                frame(g, &input(0, 0));
-                return used;
-            }
+    let n = match survival(g).key_of(kind) {
+        Some(n) => n,
+        None => {
+            let cell = match survival(g).bag.list.iter().find(|e| item::def(e.item).kind == kind) {
+                Some(e) => Cell::of(e),
+                None => return false,
+            };
+            survival_mut(g).act(Action::Bind(8, cell));
+            frame(g, &input(0, 0));
+            9
         }
-    }
-    false
+    };
+    let keys = [KEY_1, KEY_1 << 1, KEY_1 << 2, KEY_1 << 3, fang::host::KEY_5, fang::host::KEY_6, fang::host::KEY_7, fang::host::KEY_8, fang::host::KEY_9];
+    frame(g, &input(keys[n - 1], 0));
+    let used = seen(g, EventKind::Used) > 0;
+    frame(g, &input(0, 0));
+    used
 }
 
 pub fn run(c: &mut Check) {
@@ -78,11 +83,13 @@ pub fn run(c: &mut Check) {
     for _i in 0..300 {
         frame(&mut g, &input(0, 0));
     }
+    // (a day's food and drink take a pack: a T-shirt and jeans hold little)
+    survival_mut(&mut g).bag.add(item::TACTICAL_PACK, 1);
     // what lies near the start
-    let things = survival(&g).loot.ground.clone();
+    let things: Vec<(f64, f64)> = survival(&g).loot.ground.iter().map(|t| (t.x, t.y)).collect();
     for i in 0..things.len() {
-        let far = ((things[i].x - g.ch.x) * (things[i].x - g.ch.x) + (things[i].y - g.ch.y) * (things[i].y - g.ch.y)).sqrt();
-        if far < 400.0 && walk_to(&mut g, things[i].x, things[i].y) {
+        let far = ((things[i].0 - g.ch.x) * (things[i].0 - g.ch.x) + (things[i].1 - g.ch.y) * (things[i].1 - g.ch.y)).sqrt();
+        if far < 400.0 && walk_to(&mut g, things[i].0, things[i].1) {
             tap(&mut g, KEY_E);
         }
     }
@@ -120,14 +127,16 @@ pub fn run(c: &mut Check) {
     c.line(!survival(&g).dead && food < 60.0 && water < 60.0 && ate && drank && survival(&g).needs.food > food && survival(&g).needs.water > water, "by evening it is hungry and thirsty, eats and drinks");
 
     // a shot is heard: a walker that looks the other way, first left alone, then with a real shot
-    let last = survival(&g).bag.slots.len() - 1;
-    survival_mut(&mut g).bag.take(last); // (the houses may have filled it: the rounds need a slot)
+    // (the houses have filled the pack: the bat goes to the side, so that the pistol has the hands, and a can makes room for rounds)
+    let mut home = None;
+    let _ = survival_mut(&mut g).bag.put_away(&mut home);
+    let can = survival(&g).bag.list.iter().find(|e| item::def(e.item).kind == Kind::Food).map(|e| Cell::of(e));
+    if let Some(cell) = can {
+        let _ = survival_mut(&mut g).bag.take(cell, 1);
+    }
     survival_mut(&mut g).command("give", "pistol");
     survival_mut(&mut g).command("give", "ammo9 30");
-    let hand = (0..survival(&g).bag.slots.len()).find(|i| survival(&g).bag.slot(*i).map(|s| s.item) == Some(item::PISTOL));
-    if let Some(i) = hand {
-        survival_mut(&mut g).hand = i;
-    }
+    let _ = take_in_hand(survival_mut(&mut g), item::PISTOL);
     frame(&mut g, &input(fang::host::KEY_R, 0));
     for _i in 0..120 {
         frame(&mut g, &input(0, 0));

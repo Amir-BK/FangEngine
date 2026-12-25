@@ -30,9 +30,10 @@ use worldlib::survive::{Action, Aim, EventKind};
 use worldlib::doorways::Seeker;
 use worldlib::shelves::{place_vertex, Shelves, Thing, NO_KEY, ON_GROUND};
 use worldlib::walker;
-use worldlib::survive_loot::{item_meshes, lay_house, things_in, BodyRef, Ground};
+use worldlib::survive_loot::{item_meshes, lay_house, roll_for, things_in, BodyRef};
 use worldlib::town::HouseSpec;
 
+use survival::bag::{Cell, HANDS};
 use crate::harness::{frame, input, new_game, report, seen, set_all_doors, survival, survival_mut, Check, DT};
 
 const HOUSES: usize = 200;
@@ -63,11 +64,12 @@ fn dropped(c: &mut Check) {
     quiet(&mut g, 0, 1);
     survival_mut(&mut g).loot.ground.clear(); // the things near the start
     if let Some(s) = g.survival.as_mut() {
-        s.command("give", "water 3");
+        s.command("give", "water 1");
     }
     quiet(&mut g, KEY_I, 1);
     c.line(survival(&g).bag_open && survival(&g).ui_open(), "I opens the bag");
-    survival_mut(&mut g).act(Action::Select(0));
+    let cell = survival(&g).bag.find(item::WATER).unwrap_or(Cell::on(HANDS));
+    survival_mut(&mut g).act(Action::Select(cell));
     quiet(&mut g, 0, 1);
     quiet(&mut g, KEY_BRAKE, 1);
     c.line(survival(&g).bag.count(item::WATER) == 0 && survival(&g).loot.ground.len() == 1, "X drops what is selected");
@@ -75,7 +77,7 @@ fn dropped(c: &mut Check) {
     quiet(&mut g, 0, 1);
     c.line(!survival(&g).bag_open && prompt(&g) == "Take water", "I closes it, and E would pick the thing up");
     frame(&mut g, &input(KEY_E, 0));
-    c.line(survival(&g).bag.count(item::WATER) == 3 && survival(&g).loot.ground.is_empty() && seen(&g, EventKind::PickedUp) == 1, "E picks it up");
+    c.line(survival(&g).bag.count(item::WATER) == 1 && survival(&g).loot.ground.is_empty() && seen(&g, EventKind::PickedUp) == 1, "E picks it up");
     report(&g);
 }
 
@@ -115,7 +117,7 @@ fn start(c: &mut Check) {
     let mut bat = 0;
     let mut near = true;
     for i in 0..s.loot.ground.len() {
-        let t = s.loot.ground[i];
+        let t = &s.loot.ground[i];
         let dx = t.x - g.ch.x;
         let dy = t.y - g.ch.y;
         let d = (dx * dx + dy * dy).sqrt();
@@ -563,7 +565,7 @@ fn house(c: &mut Check) -> Option<Case> {
 
     // a full bag: the thing stays
     survival_mut(&mut g).bag.clear(); // (or rounds would still go onto those of their kind)
-    survival_mut(&mut g).bag.add(item::BAT, 40);
+    survival_mut(&mut g).bag.add(item::NAILS, 60000);
     let second = case.second;
     let can = stand_to_take(&mut g, &spec, &second);
     let had = survival(&g).bag.count(second.stack.item);
@@ -606,6 +608,7 @@ fn emptied_then_shut(c: &mut Check) {
             }
             tried += 1;
             survival_mut(&mut g).bag.clear();
+            survival_mut(&mut g).bag.add(item::TACTICAL_PACK, 1);
             let count = list.iter().filter(|t| t.inside && t.piece == key).count();
             most = most.max(count);
             press_e(&mut g);
@@ -858,7 +861,7 @@ fn lies(c: &mut Check) {
 
     survival_mut(&mut g).loot.shelves.houses.clear();
     survival_mut(&mut g).loot.ground.clear();
-    survival_mut(&mut g).loot.ground.push(Ground { x: x, y: y, z: z, stack: Stack { item: item::WATER, count: 3 } });
+    let _ = survival_mut(&mut g).loot.lay(x, y, z, Stack { item: item::WATER, count: 3 }, Vec::new());
     let (mut one, mut many) = (Batch::new(), Batch::new());
     survival(&g).loot_props(px, py, &mut one);
     let s = &survival(&g).player;
@@ -1247,14 +1250,12 @@ fn examine(walk: &HouseWalk, pieces: &Vec<Piece>, pal: &Pal, meshes: &Vec<Batch>
     }
 }
 
-// 200 houses of the world's towns, through the same rolls as the game's.
-fn census(c: &mut Check) {
-    let mut g = new_game();
-    quiet(&mut g, 0, 5);
+// The first `count` houses that may be walked into, of the world's towns round where a life begins.
+pub(crate) fn town_houses(g: &mut Game, count: usize) -> Vec<HouseSpec> {
     let mut specs: Vec<HouseSpec> = Vec::new();
     let home = (g.ch.x, g.ch.y);
     let mut hop = 0;
-    while specs.len() < HOUSES && hop < 100 {
+    while specs.len() < count && hop < 100 {
         for i in 0..g.world.slots.len() {
             let chunk = &g.world.slots[i];
             if !chunk.live {
@@ -1262,7 +1263,7 @@ fn census(c: &mut Check) {
             }
             for k in 0..chunk.lots.len() {
                 let s = chunk.lots[k];
-                if specs.len() < HOUSES && housewalk::may_open(&s) && !specs.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
+                if specs.len() < count && housewalk::may_open(&s) && !specs.iter().any(|o| o.lcx == s.lcx && o.lcy == s.lcy) {
                     specs.push(s);
                 }
             }
@@ -1271,12 +1272,38 @@ fn census(c: &mut Check) {
         g.teleport(home.0 + 13000.0 * ((hop % 10) as f64), home.1 + 13000.0 * ((hop / 10) as f64), 0.0);
         g.world.stream((g.ch.x / 1000.0).floor() as i32, (g.ch.y / 1000.0).floor() as i32, 6, 0);
     }
+    specs
+}
+
+// Whatever one can wear is rolled in some kind of room, of a home or of a place.
+fn wardrobes(c: &mut Check) {
+    let mut found = [false; item::COUNT];
+    let kinds: Vec<u8> = vec![loot::WARDROBE, loot::DRESSER, loot::DESK, loot::TABLE];
+    let mut rolled: Vec<Rolled> = Vec::new();
+    for kind in 0..128u8 {
+        for n in 0..1000u32 {
+            roll_for(n.wrapping_mul(0x9E3779B1) ^ 0x41ace, kind, &kinds, &mut rolled);
+            for r in rolled.iter() {
+                found[r.stack.item as usize] = true;
+            }
+        }
+    }
+    let missing: Vec<&str> = crate::clothes_report::GARMENTS.iter().filter(|id| !found[**id as usize] && **id != item::DIRTY_CLOTHES).map(|id| item::def(*id).name).collect();
+    c.line(missing.is_empty(), &format!("every garment can be found somewhere ({})", missing.join(", ")));
+}
+
+// 200 houses of the world's towns, through the same rolls as the game's.
+fn census(c: &mut Check) {
+    let mut g = new_game();
+    quiet(&mut g, 0, 5);
+    let specs = town_houses(&mut g, HOUSES);
     let names = ["food", "water", "bandage", "medkit", "bat", "knife", "shotgun", "rifle", "ammo9", "shells", "ammo308", "cloth"];
     let mut pieces_of = [0.0f64; item::COUNT]; // loot pieces (one stack) by item
     let mut hoped = [0.0f64; 12];
     let mut rooms = 0;
     let mut floor_things = 0;
     let mut has: Vec<(bool, bool)> = Vec::new(); // a pistol or bat, and rounds
+    let mut packs: Vec<bool> = Vec::new(); // a pack of any size
     let mut rolled: Vec<Rolled> = Vec::new();
     let (meshes, sizes) = item_meshes();
     let mut faults = Faults { hanging: 0, in_furniture: 0, in_walls: 0, in_things: 0, out_of_reach: 0, things: 0, on_furniture: 0, inside: 0, said: String::new() };
@@ -1293,6 +1320,7 @@ fn census(c: &mut Check) {
         let house = survival(&g).house_loot_seed(&g.world, &s);
         let mut weapon = false;
         let mut rounds = false;
+        let mut pack = false;
         for floor in 0..(s.storeys as usize) {
             for room in 0..slot.plan.floors[floor].rooms.len() {
                 let kind = slot.plan.floors[floor].rooms[room].kind;
@@ -1308,11 +1336,13 @@ fn census(c: &mut Check) {
                         floor_things += 1;
                     }
                     weapon = weapon || id == item::BAT || id == item::PISTOL;
+                    pack = pack || id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK;
                     rounds = rounds || id == item::AMMO_9 || id == item::SHELLS || id == item::AMMO_308;
                 }
             }
         }
         has.push((weapon, rounds));
+        packs.push(pack);
         // and where they lie
         let seed = g.world.seed;
         let ctx = Ctx::new(&seed, &mut g.world.cache, chunk_of(s.lcx), chunk_of(s.lcy));
@@ -1383,6 +1413,13 @@ fn census(c: &mut Check) {
     }
     println!("      a pistol or bat in {} of {} houses; with rounds too in {} of {} streets of five", pistols, has.len(), good, groups);
     c.line(specs.len() == HOUSES && groups > 0 && good * 10 >= groups * 9, "nine streets of five houses in ten have a pistol or bat and rounds");
+    // the longest walk from house to house, round the list, on which no pack turns up
+    let (mut run, mut longest) = (0, 0);
+    for h in 0..2 * packs.len() {
+        run = if packs[h % packs.len()] { 0 } else { run + 1 };
+        longest = longest.max(run);
+    }
+    c.line(packs.contains(&true) && longest < 40, &format!("whoever goes from house to house has a pack before the fortieth ({} without one at most)", longest));
     println!("      {} things laid out, {} of them on or in furniture, {} behind fronts{}", faults.things, faults.on_furniture, faults.inside, faults.said);
     c.line(lost == 0 && faults.things > 0, &format!("every thing a room holds lies somewhere, by item ({} missing or extra)", lost));
     c.line(faults.on_furniture * 2 > faults.things, "more than half of them lie on furniture");
@@ -1463,6 +1500,7 @@ pub fn run(c: &mut Check) {
     }
     stops(c);
     census(c);
+    wardrobes(c);
     costs(c);
 }
 

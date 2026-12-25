@@ -3,12 +3,23 @@
 #   server-parts.sh OUT                     messages, digests, frames and saves by the proved netcheck, and messages by the stripped crate built by rustc and by Rattle
 #   server-parts.sh OUT PORT WORD STEPS     the server, until it has done STEPS steps or is stopped. It keeps its world, for the next one with this OUT and PORT
 #   server-parts.sh OUT mode                 whether the server refuses a mode that there is not
+#   server-parts.sh OUT load PORT FILE       FILE is the world of the next server on that PORT
 #   server-parts.sh OUT stop PORT [forget]  stops that server, and waits for its end; forget: its world too
-[ "${1:-}" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+#   server-parts.sh OUT kill PORT            kills it where it stands: it saves nothing more
+[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
 set -euo pipefail
 cd "$(dirname "$0")/.."
 O=$1
-if [ $# -ge 3 ] && [ "$2" = stop ]; then
+if [ $# = 4 ] && [ "$2" = load ]; then
+  rm -f "/tmp/fang-check-$3-world"* && cp "$4" "/tmp/fang-check-$3-world"
+elif [ $# = 3 ] && [ "$2" = kill ]; then
+  if [ -s "$O/server-$3.pid" ]; then
+    p=$(cat "$O/server-$3.pid")
+    kill -9 "$p" 2>/dev/null || true
+    for _ in $(seq 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  fi
+  rm -f "$O/server-$3.pid"
+elif [ $# -ge 3 ] && [ "$2" = stop ]; then
   if [ -s "$O/server-$3.pid" ]; then
     p=$(cat "$O/server-$3.pid")
     kill "$p" 2>/dev/null || true

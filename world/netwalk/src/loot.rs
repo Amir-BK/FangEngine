@@ -1,7 +1,8 @@
 // loot - two players at one cupboard, for netwalk: what lies behind a shut front is not to be had, what both reach for at once goes to one of them, and
 // what is in the bags is what is gone from the house. What lies where is by chance (the server's secret), so the cupboard is looked for.
 
-use survival::bag::Stack;
+use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LEGS, TOP};
+use survival::item;
 use worldlib::led::Wish;
 use worldlib::shelves::Stocks;
 
@@ -9,15 +10,44 @@ use crate::{open_all, put_back, way, Check, Stage3, Task, PLAYERS};
 
 pub type Lot = (u64, u64);
 
-// Every item that they have together.
+// The T-shirt and jeans that everybody starts with, where they are worn.
+fn start_worn(e: &Entry) -> bool {
+    (e.place == TOP && e.item == item::TEE) || (e.place == LEGS && e.item == item::JEANS)
+}
+
+// Every item that they have together, beside the clothes of the start.
 pub fn have(s: &Stage3, who: &[usize]) -> Vec<u32> {
     let mut n = vec![0u32; 256];
     for &k in who {
-        for p in s.clients[k].led.bag.slots.iter().flatten() {
-            n[p.item as usize] += p.count as u32;
+        for e in s.clients[k].led.bag.list.iter().filter(|e| !start_worn(e)) {
+            n[e.item as usize] += e.count as u32;
         }
     }
     n
+}
+
+// The first thing that one has that can be let go of by itself: not the clothes of the start, and nothing with things in it.
+pub fn first_thing(s: &Stage3, k: usize) -> Option<Entry> {
+    let list = &s.clients[k].led.bag.list;
+    list.iter().find(|e| !start_worn(e) && !(e.place < INSIDE && list.iter().any(|f| f.place == INSIDE + e.place))).copied()
+}
+
+// An empty cell that the thing `e` of that list would go into: the hands, else one of the jeans; and whether turned.
+pub fn free_cell(list: &[Entry], e: &Entry) -> Option<(Cell, bool)> {
+    let i = bag::index_in(list, Cell::of(e))?;
+    let jeans = (0..8u8).flat_map(|y| (0..8u8).map(move |x| Cell::new(INSIDE + LEGS, x, y)));
+    for to in std::iter::once(Cell::on(HANDS)).chain(jeans) {
+        for turned in [false, true] {
+            if (turned && to.place < INSIDE) || bag::covering(list, to.place, to.x, to.y).is_some() {
+                continue;
+            }
+            let mut copy = list.to_vec();
+            if bag::shift(&mut copy, i, e.count, to.place, to.x, to.y, turned) {
+                return Some((to, turned));
+            }
+        }
+    }
+    None
 }
 
 pub fn want(s: &mut Stage3, k: usize, lot: Lot, id: u64, want: u8) {
@@ -125,16 +155,21 @@ pub fn cupboard(s: &mut Stage3, check: &mut Check, inside: &[usize]) -> Option<L
     }
     check.line(got.iter().sum::<u32>() > 0 && got == gone && same(s, lot), &format!("{} cupboards and {} more wishes: the {} things in their bags are those that are gone from the house", been.len(), asked, got.iter().sum::<u32>()));
 
-    // ---- a stack into another pocket
-    let one = if s.clients[a].led.bag.slots.iter().flatten().count() > 0 { a } else { b };
-    let from = s.clients[one].led.bag.slots.iter().position(|p| p.is_some()).unwrap_or(0);
-    let was = s.clients[one].led.bag.slot(from).map(|p| (p.item, p.count));
-    s.clients[one].led.wishes.push(Wish::Move { from: from as u8, to: 9 });
-    s.clients[one].led.wishes.push(Wish::Move { from: 200, to: 3 });
-    s.run(0.8, false);
-    let bag = &s.clients[one].led.bag;
-    let moved = from != 9 && bag.slot(from).is_none() && bag.slot(9).map(|p| (p.item, p.count)) == was;
-    check.line(was.is_some() && moved && have(s, &[a, b]) == got, "a stack goes into another pocket, and nothing else changes");
+    // ---- a thing into another cell
+    let one = if first_thing(s, a).is_some() { a } else { b };
+    let was = first_thing(s, one);
+    let to = was.and_then(|e| free_cell(&s.clients[one].led.bag.list, &e));
+    let moved = match (was, to) {
+        (Some(e), Some((to, turned))) => {
+            s.clients[one].led.drag(Cell::of(&e), to, turned, e.count);
+            s.clients[one].led.drag(Cell::new(200, 0, 0), Cell::on(HANDS), false, 1);
+            s.run(0.8, false);
+            let bag = &s.clients[one].led.bag;
+            bag.get(to).map(|f| (f.item, f.count)) == Some((e.item, e.count)) && bag.get(Cell::of(&e)).map_or(true, |f| Cell::of(&f) == to)
+        }
+        _ => false,
+    };
+    check.line(moved && have(s, &[a, b]) == got, "a thing goes into another cell, and nothing else changes");
     for k in [a, b] {
         s.clients[k].task = Task::Stand;
     }

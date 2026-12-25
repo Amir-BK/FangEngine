@@ -152,6 +152,37 @@ pub fn container_name(piece: u8) -> &'static str {
     }
 }
 
+// ---- clothes and packs (ours; docs/design/inventory.md, "As built: loot")
+// Everybody starts with no room but the jeans', so what gives room has to be found: on top of the original's rows, a room has at
+// most one garment more, by its own draw, which moves nothing else. An entry is (item, chance in a thousand rooms of the kind).
+
+pub type Chances = &'static [(item::ItemId, u32)];
+
+// What a room of a home may hold: wardrobes and drawers in the bedroom, the coats and packs by the front door, the washing.
+pub fn home_clothes(room: u8) -> Chances {
+    match room {
+        BEDROOM => &[(item::TEE, 22), (item::JEANS, 14), (item::CARGO_PANTS, 40), (item::HOODIE, 30), (item::JACKET, 20), (item::VEST, 8), (item::HIKING_PACK, 10)],
+        HALL => &[(item::JACKET, 32), (item::HOODIE, 18), (item::VEST, 22), (item::CAP, 8), (item::BEANIE, 8), (item::HIKING_PACK, 10)],
+        BATHROOM => &[(item::TEE, 18), (item::JEANS, 12), (item::HOODIE, 8)],
+        LIVING => &[(item::HOODIE, 15), (item::JACKET, 10), (item::VEST, 7), (item::DAYPACK, 10)],
+        _ => &[],
+    }
+}
+
+// The garment of one room, if it has one: `seed` is the room's.
+pub fn garment(seed: u32, list: Chances) -> Option<item::ItemId> {
+    let mut rng = Rng::new(seed ^ 0xC107_4E55);
+    let pick = (roll(&mut rng) * 1000.0) as u32;
+    let mut sum = 0;
+    for i in 0..list.len() {
+        sum += list[i].1;
+        if pick < sum {
+            return Some(list[i].0);
+        }
+    }
+    None
+}
+
 fn roll(rng: &mut Rng) -> f64 {
     rng.next_f32() as f64
 }
@@ -284,9 +315,29 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
     }
 }
 
+// How much of an item lies together in one pile of what a body or a container gives. (Not the stacks of an inventory, gamerules_rs::things:
+// what is taken up is divided by those.)
+fn pile(what: item::ItemId) -> u16 {
+    match what {
+        item::MRE => 5,
+        item::BANDAGE => 30,
+        item::MEDKIT => 2,
+        item::BAT | item::KNIFE | item::HATCHET | item::PISTOL | item::SHOTGUN | item::RIFLE | item::MOSIN | item::GARAND | item::WINCHESTER | item::SMG => 1,
+        item::DAYPACK | item::FIELD_PACK | item::HIKING_PACK | item::TACTICAL_PACK | item::CAP | item::BEANIE | item::BOONIE => 1,
+        item::JACKET | item::HOODIE | item::VEST | item::CARGO_PANTS | item::TEE | item::JEANS => 1,
+        item::FIRE_BOTTLE => 6,
+        item::AMMO_9 => 60,
+        item::SHELLS => 24,
+        item::AMMO_308 => 20,
+        item::BREAD | item::CHEESE | item::PEAR | item::JAM | item::BERRIES | item::MUSHROOMS => 6,
+        item::NAILS => 50,
+        _ => 10,
+    }
+}
+
 fn push(out: &mut Vec<Stack>, what: item::ItemId, count: u16) {
     for i in 0..out.len() {
-        if out[i].item == what && out[i].count + count <= item::def(what).stack {
+        if out[i].item == what && out[i].count + count <= pile(what) {
             out[i].count += count;
             return;
         }

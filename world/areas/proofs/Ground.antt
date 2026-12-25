@@ -2,10 +2,14 @@
 
 from Prim.Native.Nat use suc, zero
 from std.Path use ap, refl, sym, ◌∙◌
-from RattleGenerated.Prelude use List, Some, false, ℕ, [], length, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
-from native.List use get_elem?, set
+from std.Logic use ◌≢◌
+from native.Decide use ℕ_discrete
+from RattleGenerated.Prelude use List, Some, false, ℕ, [], length, ◌≢◌, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?, lengths, set
+from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.areas.specs use Quiet, but, crowd, in_chunk, lies, lying, sees
+from Rattle.areas.specs use Quiet, but, count_in, crowd, in_chunk, lies, lying, owed_in, owes, sees
+from Rattle.areas.types use carry-Owed as Owed
 from Rattle.areas.types use ground-Thing as Thing, resets-Eye as Eye
 
 pub lying-append : (x : ℕ) (things : List Thing) (t : Thing) → lying x (things ++ [ t ]) ≡ lying x things + lies x t
@@ -42,3 +46,34 @@ quiet-first e rest x y all = all zero e refl
 
 pub quiet-rest : (e : Eye) (rest : List Eye) (x y : ℕ) → Quiet (e ∷ rest) x y → Quiet rest x y
 quiet-rest e rest x y all j f found = all (suc j) f (grind (found))
+
+pub owed-append : (x : ℕ) (owed : List Owed) (o : Owed) → owed_in x (owed ++ [ o ]) ≡ owed_in x owed + owes x o
+owed-append x [] o = grind
+owed-append x (r ∷ rest) o = grind (owed-append x rest o)
+
+-- One more on the ground, where there was room for it in its chunk.
+pub crowd-one-more : (things : List Thing) (t : Thing) (ax ay x y new : ℕ) → new ≡ crowd x y things + in_chunk x y t →
+  crowd ax ay things < 64 → crowd x y things ≤ 64 → t.area_x ≡ ax → t.area_y ≡ ay → new ≤ 64
+crowd-one-more things t ax ay x y new is room few atx aty = elim (ℕ_discrete ax x) [
+  | yes same-x ↦ elim (ℕ_discrete ay y) [
+      | yes same-y ↦
+          let one : in_chunk x y t ≤ 1 = grind in
+          let here : crowd x y things ≡ crowd ax ay things =
+            ap (λ a. crowd a y things) (sym same-x) ∙ ap (λ b. crowd ax b things) (sym same-y) in
+          omega (is, one, here, room)
+      | no other ↦
+          let differs : t.area_y ≢ y = λ same. other (sym aty ∙ same) in
+          let none : in_chunk x y t ≡ 0 = grind (differs) in
+          omega (is, none, few)
+    ]
+  | no other ↦
+      let differs : t.area_x ≢ x = λ same. other (sym atx ∙ same) in
+      let none : in_chunk x y t ≡ 0 = grind (differs) in
+      omega (is, none, few)
+]
+
+-- A list of one is that one.
+pub one-only : (list : List Entry) (e : Entry) → get_elem? list 0 ≡ Some e → length list ≤ 1 → list ≡ [ e ]
+one-only [] e found short = absurd (grind (found))
+one-only (r ∷ []) e found short = ap (λ a. [ a ]) (grind (found))
+one-only (r ∷ q ∷ rest) e found short = absurd (grind (lengths, short))

@@ -1,132 +1,179 @@
-// onlinebag - what a player of a shared world has: the pockets low on the screen, and the bag's window. The bag is the server's (Tell::Bag): a stack
-// that is moved here is a wish (led.rs), and lies in its new pocket once the server says so. The looks are single player's (survhud_draw.rs).
+// onlinebag - the inventory window in a shared world: the same window as single player's (worldlib's invwin, drawn by invdraw.rs), with
+// the hotbar. The bag and the garment that one looks into are the server's (led.rs), and what is done in the window is a wish to it
+// (worldlib's invshared, which also says what the colours and the lines say there): a thing lies where it was put once the server says so.
 //
-// With the window open the mouse moves a pointer: drag a stack to another pocket. Or by keys: the arrows move the mark, M or E picks a stack up and puts
-// it down, X drops the marked one on the ground (a wish too). I or Escape closes. The figure stands meanwhile.
+// I opens and closes it; with it open one looks into the nearest garment with room inside that can be reached, and E takes all of it. 1 to 9
+// take in hand, put away or put on, with the window open or not. The figure stands while it is open.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_I, KEY_LEFT, KEY_M, KEY_RIGHT, KEY_UP};
+use fang::color::Color;
+use fang::host::{Input, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I};
 use fangvk::gpu::Gpu;
-use survival::bag::{Bag, HOTBAR};
-use worldlib::led::{Led, Wish};
+use survival::bag::Entry;
+use survival::item;
+use worldlib::character::Character;
+use worldlib::invshared::{self, Around, Asking};
+use worldlib::invwin::Window;
+use worldlib::led::Led;
+use worldlib::people::Outfit;
+use worldlib::survive::Action;
+use worldlib::world::World;
 
-use crate::survhud::{Layout, COLUMNS, HOTBAR_AWAKE};
+use crate::invpics::Pictures;
+use crate::screen::WHITE;
+use crate::survhud::{bag_words, layout_words, window_words, Layout, Rect, HOTBAR_AWAKE};
 use crate::survhud_draw as drawn;
+
+const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
+const NO_ROOM: &str = "No room for that";
+const BLACK: Color = Color { r: 0, g: 0, b: 0 };
 
 pub struct BagView {
     width: i32,
     height: i32,
-    selected: usize,
-    drag: Option<usize>,  // a pocket whose stack the left button holds
-    carry: Option<usize>, // one picked up by a key
-    px: i32,
-    py: i32,
-    by_mouse: bool,
-    keys: u64, // of the frame before
-    buttons: u8,
-    awake: f32, // seconds for which the row of pockets is still bright
-    seen: Vec<(u8, u16)>,
-}
-
-fn list(bag: &Bag) -> Vec<(u8, u16)> {
-    bag.slots.iter().map(|s| s.map_or((0, 0), |s| (s.item, s.count))).collect()
+    outfit: Outfit,
+    win: Window,
+    pics: Option<Pictures>,
+    around: Around,
+    asking: Asking,
+    keys: u64,       // of the frame before
+    half: bool,      // Ctrl is held: half a stack goes
+    awake: f32,      // seconds the hotbar stays bright
+    was: Vec<Entry>, // the bag it was last bright for
+    log: bool,       // FANG_SURVHUD_LOG=1: what the window shows, for the checks
+    logged: String,
+    logged_layout: String,
 }
 
 impl BagView {
     pub fn new() -> BagView {
-        BagView { width: 1280, height: 720, selected: 0, drag: None, carry: None, px: 640, py: 360, by_mouse: false, keys: 0, buttons: 0, awake: 0.0, seen: Vec::new() }
+        let log = std::env::var("FANG_SURVHUD_LOG").is_ok();
+        BagView { width: 1280, height: 720, outfit: Outfit::default(), win: Window::new(), pics: None, around: Around::new(), asking: Asking::new(), keys: 0, half: false, awake: HOTBAR_AWAKE, was: Vec::new(), log: log, logged: String::new(), logged_layout: String::new() }
     }
 
-    // The frame's input, for a frame of this size; what is left of it for the figure comes back.
-    pub fn input(&mut self, led: &mut Led, input: &Input, width: i32, height: i32) -> Input {
+    // The frame's input, for a frame of this size, after the server has been heard; what is left of it for the figure comes back.
+    pub fn input(&mut self, led: &mut Led, world: &World, ch: &Character, input: &Input, width: i32, height: i32) -> Input {
         self.width = width;
         self.height = height;
-        self.awake = (self.awake - input.dt).max(0.0);
+        self.outfit = ch.outfit;
         let pressed = input.keys & !self.keys;
-        let clicked = input.buttons & !self.buttons & BUTTON_LEFT != 0;
-        let let_go = self.buttons & !input.buttons & BUTTON_LEFT != 0;
         self.keys = input.keys;
-        self.buttons = input.buttons;
-        let now = list(&led.bag);
-        if now != self.seen {
-            self.seen = now;
-            self.awake = HOTBAR_AWAKE;
+        if self.pics.is_none() {
+            self.pics = Some(Pictures::new());
+        }
+        self.around.look(led, world);
+        self.asking.tick(&self.around, led, input.dt);
+        // (the line has dropped: nothing to show until there is a new one)
+        if !led.placed {
+            led.bag_open = false;
         }
         if pressed & KEY_I != 0 && led.placed {
             led.bag_open = !led.bag_open;
-            self.px = width / 2;
-            self.py = height / 2;
-            self.by_mouse = false;
+            let near = if led.bag_open { self.around.garment_near(led) } else { 0 };
+            led.look_into(near);
         }
-        if !led.bag_open {
-            self.drag = None;
-            self.carry = None;
-            return *input;
-        }
-        let l = Layout::new(width, height, led.bag.slots.len(), None);
-        let n = led.bag.slots.len().max(1);
-        if input.dx != 0 || input.dy != 0 {
-            self.px = (self.px + input.dx).max(0).min(width - 1);
-            self.py = (self.py + input.dy).max(0).min(height - 1);
-            self.by_mouse = true;
-        }
-        let at = l.pocket_at(self.px, self.py).filter(|i| *i < n);
-        let mut mark = self.selected.min(n - 1);
-        for (key, by) in [(KEY_LEFT, n - 1), (KEY_RIGHT, 1), (KEY_UP, n - COLUMNS % n), (KEY_DOWN, COLUMNS)] {
-            if pressed & key != 0 {
-                mark = (mark + by) % n;
-                self.by_mouse = false;
+        // (also when Escape has shut the window)
+        self.around.keep(led);
+        // (a copy: what is asked for changes the led)
+        let mine = led.bag.copy();
+        let view = self.around.view(&mine, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);
+        for n in 0..HOTBAR_KEYS.len() {
+            if pressed & HOTBAR_KEYS[n] != 0 && led.placed && led.told {
+                self.asking.key(&view, n);
+                self.awake = HOTBAR_AWAKE;
             }
         }
-        if clicked {
-            self.carry = None;
-            if let Some(i) = at {
-                mark = i;
-                self.drag = if led.bag.slot(i).is_some() { Some(i) } else { None };
-            }
+        self.awake = (self.awake - input.dt).max(0.0);
+        if !invshared::same(&self.was, &led.bag.list, 0) {
+            self.was.clear();
+            self.was.extend_from_slice(&led.bag.list);
+            self.awake = HOTBAR_AWAKE;
         }
-        self.selected = mark;
-        if let_go {
-            if let (Some(from), Some(to)) = (self.drag, at) {
-                self.shift(led, from, to);
-                self.selected = to;
+        let mut rest = *input;
+        if led.bag_open {
+            if let Some(p) = self.pics.as_mut() {
+                p.tint(ch.chosen);
+                p.dress(self.outfit);
             }
-            self.drag = None;
-        }
-        if pressed & (KEY_M | KEY_E) != 0 {
-            match self.carry {
-                Some(from) => {
-                    self.shift(led, from, mark);
-                    self.carry = None;
+            // E with a garment open: all of it, or shuts an empty one (without one it is the window's)
+            if pressed & KEY_E != 0 && self.around.open != 0 {
+                if self.around.cargo.is_empty() {
+                    led.look_into(0);
+                } else {
+                    self.asking.act(&view, led, Action::TakeAll);
                 }
-                None => self.carry = if led.bag.slot(mark).is_some() { Some(mark) } else { None },
             }
+            let keys = Layout::new(width, height).keys(true);
+            let mut asks = Vec::new();
+            self.win.update(input, &view, width, height, keys, &mut asks);
+            for a in asks {
+                self.asking.act(&view, led, a);
+            }
+            self.half = input.keys & KEY_CTRL != 0;
+            rest = Input { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, ..*input };
+        } else {
+            self.win.shut(input);
         }
-        // (not while a stack is on its way to another pocket)
-        if pressed & KEY_BRAKE != 0 && self.carry.is_none() && self.drag.is_none() && led.bag.slot(mark).is_some() {
-            led.wishes.push(Wish::Drop { from: mark as u8 });
+        if self.log {
+            self.write_log(led);
         }
-        Input { keys: 0, buttons: 0, dx: 0, dy: 0, wheel: 0, ..*input }
-    }
-
-    fn shift(&self, led: &mut Led, from: usize, to: usize) {
-        if from != to {
-            led.wishes.push(Wish::Move { from: from as u8, to: to as u8 });
-        }
+        rest
     }
 
     pub fn draw(&self, gpu: &mut Gpu, led: &Led) {
-        let l = Layout::new(self.width, self.height, led.bag.slots.len(), None);
-        let (cell, gap) = ((38.0 * l.u) as i32, (4.0 * l.u) as i32);
-        let n = HOTBAR as i32;
-        let x = (l.w - n * cell - (n - 1) * gap) / 2;
-        let a = if led.bag_open { 1.0 } else { 0.35 + 0.65 * (self.awake / (0.5 * HOTBAR_AWAKE)).min(1.0) };
-        drawn::row(gpu, &l, &led.bag, None, (x, l.h - (drawn::FOOT * l.u) as i32 - cell, cell, gap), a);
-        if !led.bag_open {
+        let pics = match &self.pics {
+            Some(p) => p,
+            None => return,
+        };
+        let l = Layout::new(self.width, self.height);
+        let said = self.asking.said;
+        if !led.bag_open || !self.win.open {
+            drawn::hotbar(gpu, Some(pics), &led.bag, false, self.awake, &l);
+            // what is in the hands and on no key is shown over the keys
+            if let Some(e) = led.bag.hand().filter(|e| !led.bag.hot.contains(&Some(e.item))) {
+                let key = l.keys(false)[0];
+                let r = Rect { x: (l.w - key.w) / 2, y: key.y - key.h - (6.0 * l.u) as i32, w: key.w, h: key.h };
+                gpu.hud_panel(r.x, r.y, r.w, r.h, BLACK, 0.3);
+                pics.item_within(gpu, e.item, r, r.w / 2, 1.0);
+            }
+            if said > 0.0 {
+                drawn::word(gpu, &l, l.w / 2, (112.0 * l.u) as i32, NO_ROOM, WHITE, said.min(1.0));
+            }
             return;
         }
-        let over = if self.by_mouse { Some((self.px, self.py)) } else { None };
-        let told = drawn::pockets(gpu, &l, &led.bag, None, self.selected, true, over, [self.drag, self.carry]);
-        drawn::about(gpu, &l, told, if self.carry.is_some() { "M or E put down   I close" } else { "Drag or M move   X drop   I close" });
-        drawn::moved(gpu, &l, &led.bag, self.selected, (self.px, self.py), self.drag, self.carry);
+        let view = self.around.view(&led.bag, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);
+        let said = if said > 0.0 { Some(NO_ROOM) } else { None };
+        drawn::window(gpu, &self.win, &view, pics, &led.bag, self.half, said, &l);
+    }
+
+    // What the window shows, a line when it changes.
+    fn write_log(&mut self, led: &Led) {
+        let mut line = bag_words(&led.bag, self.asking.selected, led.bag_open);
+        if self.win.open {
+            line.push_str(&window_words(&self.win));
+            line.push_str(&format!(" pointer {},{}", self.win.px, self.win.py));
+        }
+        line.push_str(" | near");
+        for t in self.around.near.iter() {
+            line.push_str(&format!(" {}:{}x{}", t.id, item::WORDS[t.item as usize], t.count));
+        }
+        if self.around.open != 0 {
+            line.push_str(&format!(" | open {}:{}", self.around.open, item::WORDS[self.around.what as usize]));
+            for e in self.around.cargo.iter() {
+                line.push_str(&format!(" {},{}:{}x{}", e.x, e.y, item::WORDS[e.item as usize], e.count));
+            }
+        }
+        line.push_str(&format!(" | asked {} done {} dropped {} said {}", self.asking.waiting(), self.asking.done, self.asking.given_up, if self.asking.said > 0.0 { 1 } else { 0 }));
+        if line != self.logged {
+            eprintln!("worldvk: window: {}", line);
+            self.logged = line;
+        }
+        if self.win.open {
+            let view = self.around.view(&led.bag, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);
+            let layout = layout_words(&self.win.layout(&view, self.width, self.height, Layout::new(self.width, self.height).keys(true)));
+            if layout != self.logged_layout {
+                eprintln!("worldvk: window: {}", layout);
+                self.logged_layout = layout;
+            }
+        }
     }
 }

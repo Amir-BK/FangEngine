@@ -4,6 +4,7 @@ rattle_library(
     name = "areas",
     visibility = ["//visibility:public"],
     deps = [
+        "//world/gamerules",
         "//world/wire",
         "@rattle//library/std",
     ],

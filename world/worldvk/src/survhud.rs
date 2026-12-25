@@ -1,28 +1,28 @@
-// survhud - survival's screen (the richer look): the state of the HUD, the bag and container windows' mouse and keys, and where
-// everything sits (`Layout`, one function of the frame's size, used by the clicks and by the drawing in survhud_draw.rs). The
-// windows ask for things with Survival::act. Owner: the screen slice. Screen holds one, gives it every frame's input and size and
-// draws it in its clean overlay.
-//
-// With a window open (I, or a searched container): the mouse moves a pointer, click selects a pocket, double click uses it (a
-// weapon or anything else: takes it in hand), drag moves a stack, X drops the marked pocket, M picks a stack up and puts it down
-// with the arrows, I or Escape closes (Escape: main.rs). Enter acts on the mark: it takes the marked found thing, or uses the
-// marked pocket. A click takes a found thing, the "take all" line takes everything. E: with only the bag open it is like Enter;
-// with a container open it is not the screen's at all (survive_loot.rs: take all, or close an empty one). The figure stands while
-// a window is open, so the arrows and WASD only move the mark.
+// survhud - survival's screen (the richer look): the state of the HUD, where its hotbar sits (`Layout`), and the inventory window's
+// place in it. The window itself is worldlib's invwin (where things sit, mouse, keys, pad) drawn by invdraw.rs with invpics.rs'
+// pictures: this gives it what survival holds (Survival::window_view) and passes what it asks for to Survival::act. Owner: the
+// screen slice. Screen holds one, gives it every frame's input and size and draws it in its clean overlay.
 //
 // Test switches (environment), for scripted runs without a person: FANG_SURVHUD_LOG=1 writes what happened, and the bag, to
-// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,nomap,nogps makes a state that nothing in a script can reach yet, once,
-// on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a few things in the bag, no map, no GPS.
+// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,dressed,litter,nomap,nogps makes a state that nothing in a script can reach
+// yet, once, on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a daypack and a
+// few things, the largest clothes with things in them (instead of carry), a jacket, a full hiking pack and loose things at the
+// feet (`jacket`: the jacket alone), no map, no GPS.
 
-use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_RESTART, KEY_RIGHT, KEY_UP};
+use fang::host::{Input, KEY_CTRL};
 use survival::senses::Mind;
 use fang::math::{cos, sin};
-use survival::bag::{Stack, POCKETS};
-use survival::item::{self, Kind};
+use survival::bag::{self, Bag, Cell, Stack, BACK, HANDS, INSIDE, LYING, PLACES, TOP};
+use survival::item;
 use survival::weapon;
 use worldlib::game::Game;
-use worldlib::survive::{Action, EventKind, Survival};
+use worldlib::invwin::{self, Spot, Window, NOWHERE, PLACE_WORDS};
+use worldlib::survive::{EventKind, Survival};
 use worldlib::survive_loot::{Container, Search};
+
+use crate::invpics::Pictures;
+
+pub use worldlib::invwin::Rect;
 
 pub const FLASH: f32 = 0.6; // seconds of red at the edge after a blow
 pub const HIT: f32 = 0.18; // seconds of the mark after a hit
@@ -34,112 +34,43 @@ const AIM_TOLD: u8 = 3; // the first times
 pub const HOTBAR_AWAKE: f32 = 4.0; // the hotbar stays bright this long after a change
 const SEEN: &str = "They have seen you";
 const TAKE_BAT: &str = "They have seen you. Take the bat"; // until it is taken
-const DOUBLE_CLICK: f32 = 0.35;
-pub const COLUMNS: usize = 5;
+pub const HOT: usize = 9;
 
-#[derive(Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-}
-
-impl Rect {
-    pub fn has(&self, x: i32, y: i32) -> bool {
-        x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
-    }
-}
-
-// Where things are in a frame of w x h. `u` is 1 at 1280 x 720.
-#[derive(Clone, Copy)]
+// Where things are on the screen in a frame of w x h. `u` is 1 at 1280 x 720.
 pub struct Layout {
     pub w: i32,
     pub h: i32,
     pub u: f32,
     pub text: i32, // a font pixel of the words
-    pub cell: i32, // a pocket of the windows
-    pub gap: i32,
-    pub pad: i32,
-    pub title: i32, // the height of a window's title line
-    pub bag: Rect,  // the bag window's panel
-    pub found: Rect, // the container window's panel (w 0 without one)
-    pub found_rows: usize,
-    pub pockets: usize,
 }
 
 impl Layout {
-    // `found`: how many things the open container holds, None without one.
-    pub fn new(w: i32, h: i32, pockets: usize, found: Option<usize>) -> Layout {
-        let cap = pockets.max(POCKETS);
+    pub fn new(w: i32, h: i32) -> Layout {
         let u = ((h as f32) / 720.0).min((w as f32) / 1100.0).max(0.7);
         let least = if h >= 600 { 2 } else { 1 };
-        let text = crate::screen::size(14.0 * u).max(least);
-        let cell = (64.0 * u) as i32;
-        let gap = (6.0 * u) as i32;
-        let pad = (16.0 * u) as i32;
-        let title = 7 * text + (10.0 * u) as i32;
-        let columns = COLUMNS as i32;
-        let wide = columns * cell + (columns - 1) * gap + 2 * pad;
-        let bag_rows = ((cap + COLUMNS - 1) / COLUMNS) as i32;
-        let bag_high = title + bag_rows * cell + (bag_rows - 1) * gap + 2 * pad;
-        let found_rows = match found {
-            Some(n) => ((n + COLUMNS - 1) / COLUMNS).max(2),
-            None => 0,
-        };
-        // under its grid, the container has the "Take all" line
-        let found_high = title + (found_rows as i32) * cell + (found_rows as i32 - 1) * gap + 2 * pad + title;
-        let between = (12.0 * u) as i32;
-        let mut bag = Rect { x: (w - wide) / 2, y: (h * 45) / 100 - bag_high / 2, w: wide, h: bag_high };
-        let mut chest = Rect { x: 0, y: 0, w: 0, h: 0 };
-        if found.is_some() {
-            if 2 * wide + between <= w {
-                bag.x = (w - 2 * wide - between) / 2;
-                bag.y = (h * 45) / 100 - found_high.max(bag_high) / 2;
-                chest = Rect { x: bag.x + wide + between, y: bag.y, w: wide, h: found_high };
-            } else {
-                // a narrow window: one over the other
-                bag.y = ((h * 45) / 100 - (bag_high + between + found_high) / 2).max(0);
-                chest = Rect { x: bag.x, y: bag.y + bag_high + between, w: wide, h: found_high };
-            }
+        Layout { w: w, h: h, u: u, text: crate::screen::size(14.0 * u).max(least) }
+    }
+
+    // The key `i` of the hotbar, low in the middle; raised over the bars in a window too narrow for both (`side`: what the bars take
+    // of its width, `row`: the height of one of their rows).
+    pub fn hot(&self, i: usize, side: i32, row: i32) -> Rect {
+        let cell = (38.0 * self.u) as i32;
+        let gap = (4.0 * self.u) as i32;
+        let wide = HOT as i32 * cell + (HOT as i32 - 1) * gap;
+        let x0 = (self.w - wide) / 2;
+        let lift = if x0 < side + gap { 4 * row + (8.0 * self.u) as i32 } else { 0 };
+        let y = self.h - (crate::survhud_draw::FOOT * self.u) as i32 - cell - lift;
+        Rect { x: x0 + i as i32 * (cell + gap), y: y, w: cell, h: cell }
+    }
+
+    // All nine. With the inventory window open the bars are not drawn, and nothing is in their way.
+    pub fn keys(&self, open: bool) -> [Rect; 9] {
+        let side = if open { -self.w } else { (24.0 * self.u) as i32 + crate::survhud_draw::bars_width(self) };
+        let mut keys = [Rect { x: 0, y: 0, w: 0, h: 0 }; 9];
+        for i in 0..HOT {
+            keys[i] = self.hot(i, side, 11 * self.text);
         }
-        Layout { w: w, h: h, u: u, text: text, cell: cell, gap: gap, pad: pad, title: title, bag: bag, found: chest, found_rows: found_rows, pockets: cap }
-    }
-
-    fn cell_in(&self, window: Rect, i: usize) -> Rect {
-        let column = (i % COLUMNS) as i32;
-        let row = (i / COLUMNS) as i32;
-        Rect { x: window.x + self.pad + column * (self.cell + self.gap), y: window.y + self.pad + self.title + row * (self.cell + self.gap), w: self.cell, h: self.cell }
-    }
-
-    pub fn pocket(&self, i: usize) -> Rect {
-        self.cell_in(self.bag, i)
-    }
-
-    pub fn thing(&self, i: usize) -> Rect {
-        self.cell_in(self.found, i)
-    }
-
-    pub fn take_all(&self) -> Rect {
-        Rect { x: self.found.x + self.pad, y: self.found.y + self.found.h - self.pad - self.title, w: self.found.w - 2 * self.pad, h: self.title + self.pad / 2 }
-    }
-
-    pub fn pocket_at(&self, x: i32, y: i32) -> Option<usize> {
-        for i in 0..self.pockets {
-            if self.pocket(i).has(x, y) {
-                return Some(i);
-            }
-        }
-        None
-    }
-
-    fn thing_at(&self, x: i32, y: i32, n: usize) -> Option<usize> {
-        for i in 0..n {
-            if self.thing(i).has(x, y) {
-                return Some(i);
-            }
-        }
-        None
+        keys
     }
 }
 
@@ -166,19 +97,9 @@ pub struct SurvHud {
     aim_told: [u8; 3], // and how often the keys of each have been shown
     pub hotbar_awake: f32,
     pub time: f32, // of this life, for blinking
-    // the windows
-    pub open: bool,
-    pub px: i32, // the pointer
-    pub py: i32,
-    pub by_mouse: bool,       // the pointer moved since the mark last moved by keys
-    pub in_found: bool,       // the mark is in the container
-    pub found_at: usize,      // the marked thing of the container
-    pub drag: Option<usize>,  // a pocket whose stack the left button holds
-    pub carry: Option<usize>, // a pocket picked up with M
-    clicked_at: Option<usize>,
-    since_click: f32,
-    prev_keys: u64,
-    prev_buttons: u8,
+    pub win: Window,            // the inventory window
+    pub pics: Option<Pictures>, // of the things and the figure, made at the first frame of a life in survival
+    pub half: bool,             // Ctrl is held: half a stack goes
     prev_seconds: f64,
     bag_seen: u64,
     log: bool,
@@ -188,12 +109,14 @@ pub struct SurvHud {
 }
 
 fn bag_stamp(s: &Survival) -> u64 {
-    let mut n = s.hand as u64 + 1;
-    let cap = s.bag.slots.len();
-    n = n.wrapping_mul(1000003).wrapping_add(cap as u64);
-    for i in 0..cap {
-        let v = match s.bag.slot(i) {
-            Some(st) => (st.item as u64) * 1000 + (st.count as u64) + 1,
+    let mut n = 1u64;
+    for e in s.bag.list.iter() {
+        let v = (((e.item as u64) << 40) | ((e.count as u64) << 24) | ((e.place as u64) << 16) | ((e.x as u64) << 8) | e.y as u64) * 2 + e.turned as u64;
+        n = n.wrapping_mul(1000003).wrapping_add(v);
+    }
+    for h in s.bag.hot.iter() {
+        let v = match h {
+            Some(what) => *what as u64 + 1,
             None => 0,
         };
         n = n.wrapping_mul(1000003).wrapping_add(v);
@@ -201,21 +124,68 @@ fn bag_stamp(s: &Survival) -> u64 {
     n
 }
 
-fn things(s: &Survival) -> Option<usize> {
-    match &s.loot.container {
-        Some(c) => Some(c.items.len()),
-        None => None,
+// The log's words, a shared world's too (onlinebag.rs): the checks read them.
+
+// "bag legs:jeansx1 ... | keys 2:beans | mark hands open 1".
+pub fn bag_words(bag: &Bag, mark: Cell, open: bool) -> String {
+    let mut line = String::from("bag");
+    for e in bag.list.iter() {
+        line.push_str(&format!(" {}:{}x{}{}", cell_words(Cell::of(e)), item::WORDS[e.item as usize], e.count, if e.turned { " turned" } else { "" }));
     }
+    line.push_str(" | keys");
+    for k in 0..bag.hot.len() {
+        if let Some(what) = bag.hot[k] {
+            line.push_str(&format!(" {}:{}", k + 1, item::WORDS[what as usize]));
+        }
+    }
+    line.push_str(&format!(" | mark {} open {}", cell_words(mark), if open { 1 } else { 0 }));
+    line
 }
 
-// Eat, drink, dress with or equip it; anything else is taken in hand.
-pub fn use_of(s: &Survival, i: usize) -> Option<Action> {
-    let st = s.bag.slot(i)?;
-    let k = item::def(st.item).kind;
-    if k == Kind::Food || k == Kind::Drink || k == Kind::Heal || k == Kind::Gear || s.rag(i) {
-        Some(Action::Use(i))
+// " at in-back@0,0 scroll 0,0": where the open window's own mark is.
+pub fn window_words(win: &Window) -> String {
+    let at = match win.mark {
+        Spot::Cell(c) => cell_words(c),
+        Spot::Near(id) => format!("near {}", id),
+        Spot::Found(i) => format!("found {}", i),
+        Spot::All => "all".to_string(),
+        Spot::Ground => "ground".to_string(),
+        Spot::Key(k) => format!("key {}", k + 1),
+    };
+    format!(" at {} scroll {},{}", at, win.scroll[0], win.scroll[1])
+}
+
+// (for the checks, which aim at cells: where the window's parts are)
+pub fn layout_words(l: &invwin::Layout) -> String {
+    let mut parts = format!("layout cell {} panel {},{},{},{}", l.cell, l.panel.x, l.panel.y, l.panel.w, l.panel.h);
+    for p in l.panes.iter() {
+        parts.push_str(&format!(" {}={},{}", cell_words(Cell::new(p.place, 0, 0)), p.at.x, p.at.y));
+    }
+    for t in l.tiles.iter() {
+        let name = match t.spot {
+            Spot::Near(id) => format!("near{}", id),
+            Spot::Found(i) => format!("found{}", i),
+            _ => "tile".to_string(),
+        };
+        parts.push_str(&format!(" {}={},{}", name, t.at.x, t.at.y));
+    }
+    if let Some(a) = l.all {
+        parts.push_str(&format!(" all={},{}", a.x, a.y));
+    }
+    parts.push_str(&format!(" ground={},{} key1={},{}", l.ground.x, l.ground.y, l.keys[0].x, l.keys[0].y));
+    parts
+}
+
+// A cell in the log: "legs", "in-legs@2,0", "lying@0,0".
+fn cell_words(cell: Cell) -> String {
+    if cell == NOWHERE {
+        "vicinity".to_string()
+    } else if cell.place < PLACES {
+        PLACE_WORDS[cell.place as usize].to_string()
+    } else if cell.place == LYING {
+        format!("lying@{},{}", cell.x, cell.y)
     } else {
-        Some(Action::Hold(i))
+        format!("in-{}@{},{}", PLACE_WORDS[(cell.place - INSIDE) as usize], cell.x, cell.y)
     }
 }
 
@@ -269,18 +239,9 @@ impl SurvHud {
             aim_told: [0; 3],
             hotbar_awake: HOTBAR_AWAKE,
             time: 0.0,
-            open: false,
-            px: 0,
-            py: 0,
-            by_mouse: false,
-            in_found: false,
-            found_at: 0,
-            drag: None,
-            carry: None,
-            clicked_at: None,
-            since_click: 10.0,
-            prev_keys: 0,
-            prev_buttons: 0,
+            win: Window::new(),
+            pics: None,
+            half: false,
             prev_seconds: 0.0,
             bag_seen: 0,
             log: std::env::var("FANG_SURVHUD_LOG").is_ok(),
@@ -296,12 +257,9 @@ impl SurvHud {
         self.height = height;
     }
 
-    pub fn layout(&self, s: &Survival) -> Layout {
-        Layout::new(self.width, self.height, s.bag.slots.len(), things(s))
-    }
-
     // Once a frame, after Game::update and before the survival step: `events` are those of the last step, each seen once.
     pub fn update(&mut self, input: &Input, game: &mut Game) {
+        let outfit = game.ch.outfit;
         let s = match game.survival.as_mut() {
             Some(s) => s,
             None => return,
@@ -311,8 +269,8 @@ impl SurvHud {
             let mut fresh = SurvHud::new();
             fresh.width = self.width;
             fresh.height = self.height;
-            fresh.prev_keys = input.keys;
-            fresh.prev_buttons = input.buttons;
+            fresh.win.shut(input);
+            fresh.pics = self.pics.take();
             fresh.demo = String::new();
             fresh.best_kills = self.best_kills.max(self.last.0);
             fresh.best_seconds = self.best_seconds.max(self.last.1);
@@ -324,6 +282,12 @@ impl SurvHud {
             }
         }
         self.prev_seconds = s.seconds;
+        if self.pics.is_none() {
+            self.pics = Some(Pictures::new());
+        }
+        if let Some(p) = self.pics.as_mut() {
+            p.tint(game.ch.chosen);
+        }
         self.last = (s.kills, s.seconds);
         if !self.demo.is_empty() {
             let what = self.demo.clone();
@@ -351,7 +315,6 @@ impl SurvHud {
                 self.aim_keys = AIM_KEYS;
             }
         }
-        self.since_click += dt;
         for i in 0..s.events.len() {
             let e = s.events[i];
             if e.kind == EventKind::Hurt {
@@ -409,6 +372,8 @@ impl SurvHud {
                 self.say(if s.needs.bleeding > 0 { "Bandaged. You still bleed" } else { "Bandaged. Better" });
             } else if e.kind == EventKind::Used && e.amount == item::MEDKIT as f64 {
                 self.say("Patched up. Much better");
+            } else if e.kind == EventKind::NoRoom {
+                self.say("No room for that");
             } else if e.kind == EventKind::Lands && e.amount > 0.0 {
                 self.say("You come down hard");
             } else if e.kind == EventKind::StalkerDied {
@@ -452,179 +417,25 @@ impl SurvHud {
         if self.log {
             self.write_log(s);
         }
-        let pressed = input.keys & !self.prev_keys;
-        let down = input.buttons & BUTTON_LEFT != 0;
-        let clicked = down && self.prev_buttons & BUTTON_LEFT == 0;
-        let released = !down && self.prev_buttons & BUTTON_LEFT != 0;
-        self.prev_keys = input.keys;
-        self.prev_buttons = input.buttons;
+        self.half = input.keys & KEY_CTRL != 0;
         if s.ui_open() && !s.player.on_foot {
-            s.act(Action::Close);
+            s.act(worldlib::survive::Action::Close);
         }
         if !s.ui_open() || s.dead || !s.player.on_foot {
-            self.open = false;
-            self.drag = None;
-            self.carry = None;
+            self.win.shut(input);
             return;
         }
-        let l = self.layout(s);
-        let n = things(s).unwrap_or(0);
-        if !self.open {
-            // opening: the mark, and the pointer on it
-            self.open = true;
-            self.in_found = n > 0;
-            self.found_at = 0;
-            let r = if self.in_found { l.thing(0) } else { l.pocket(s.selected.min(l.pockets - 1)) };
-            self.px = r.x + r.w / 2;
-            self.py = r.y + r.h / 2;
-            self.by_mouse = false;
-            self.drag = None;
-            self.carry = None;
-            self.clicked_at = None;
-            // what was held when it opened is not a click in it
-            return;
+        if let Some(p) = self.pics.as_mut() {
+            p.dress(outfit);
         }
-        if self.in_found && s.loot.container.is_none() {
-            self.in_found = false;
+        let keys = Layout::new(self.width, self.height).keys(true);
+        let mut asks = Vec::new();
+        {
+            let view = s.window_view(outfit);
+            self.win.update(input, &view, self.width, self.height, keys, &mut asks);
         }
-        if n > 0 && self.found_at >= n {
-            self.found_at = n - 1;
-        }
-        if input.dx != 0 || input.dy != 0 {
-            self.px = (self.px + input.dx).max(0).min(self.width - 1);
-            self.py = (self.py + input.dy).max(0).min(self.height - 1);
-            self.by_mouse = true;
-            // the mark goes with the pointer, so that the keys mean what is shown as pointed at
-            if self.drag.is_none() {
-                if let Some(i) = l.pocket_at(self.px, self.py) {
-                    self.in_found = false;
-                    s.selected = i;
-                } else if self.carry.is_none() {
-                    if let Some(i) = l.thing_at(self.px, self.py, n) {
-                        self.in_found = true;
-                        self.found_at = i;
-                    }
-                }
-            }
-        }
-        if clicked {
-            self.by_mouse = true;
-            self.carry = None;
-            if let Some(i) = l.pocket_at(self.px, self.py) {
-                self.in_found = false;
-                s.act(Action::Select(i));
-                if self.clicked_at == Some(i) && self.since_click <= DOUBLE_CLICK {
-                    if let Some(a) = use_of(s, i) {
-                        s.act(a);
-                    }
-                    self.clicked_at = None;
-                } else {
-                    self.clicked_at = Some(i);
-                    self.since_click = 0.0;
-                    if s.bag.slot(i).is_some() {
-                        self.drag = Some(i);
-                    }
-                }
-            } else if let Some(i) = l.thing_at(self.px, self.py, n) {
-                self.in_found = true;
-                self.found_at = i;
-                s.act(Action::Take(i));
-                self.clicked_at = None;
-            } else if n > 0 && l.take_all().has(self.px, self.py) {
-                s.act(Action::TakeAll);
-            }
-        }
-        if released {
-            if let Some(from) = self.drag {
-                if let Some(to) = l.pocket_at(self.px, self.py) {
-                    if to != from {
-                        s.act(Action::Move(from, to));
-                        s.act(Action::Select(to));
-                        self.clicked_at = None;
-                    }
-                }
-            }
-            self.drag = None;
-        }
-        self.keys(s, pressed, n);
-    }
-
-    // The arrows (and WASD), Enter, E, M and X.
-    fn keys(&mut self, s: &mut Survival, pressed: u64, n: usize) {
-        let dx: i32 = if pressed & KEY_LEFT != 0 { -1 } else if pressed & KEY_RIGHT != 0 { 1 } else { 0 };
-        let dy: i32 = if pressed & KEY_UP != 0 { -1 } else if pressed & KEY_DOWN != 0 { 1 } else { 0 };
-        if dx != 0 || dy != 0 {
-            self.by_mouse = false;
-            let l = self.layout(s);
-            let has_found = s.loot.container.is_some();
-            let stacked = has_found && l.found.x == l.bag.x;
-            let columns = COLUMNS as i32;
-            let bag_rows = ((l.pockets + COLUMNS - 1) / COLUMNS) as i32;
-            let rows = if self.in_found { l.found_rows as i32 } else { bag_rows };
-            let at = if self.in_found { self.found_at } else { s.selected.min(l.pockets - 1) } as i32;
-            let mut column = at % columns + dx;
-            let mut row = at / columns + dy;
-            let mut over = self.in_found;
-            // past the edge that faces the other window: into it
-            if has_found && self.carry.is_none() {
-                if !self.in_found && n > 0 && ((!stacked && column >= columns) || (stacked && row >= rows)) {
-                    over = true;
-                    column = if stacked { column } else { 0 };
-                    row = if stacked { 0 } else { row.min(l.found_rows as i32 - 1) };
-                } else if self.in_found && ((!stacked && column < 0) || (stacked && row < 0)) {
-                    over = false;
-                    column = if stacked { column } else { columns - 1 };
-                    row = if stacked { bag_rows - 1 } else { row.min(bag_rows - 1) };
-                }
-            }
-            let rows = if over { l.found_rows as i32 } else { bag_rows };
-            column = column.max(0).min(columns - 1);
-            row = row.max(0).min(rows - 1);
-            let to = (row * columns + column) as usize;
-            self.in_found = over;
-            if over {
-                self.found_at = if n == 0 { 0 } else { to.min(n - 1) };
-            } else {
-                s.act(Action::Select(to.min(l.pockets - 1)));
-            }
-        }
-        if pressed & KEY_M != 0 && !self.in_found {
-            match self.carry {
-                Some(from) => {
-                    s.act(Action::Move(from, s.selected));
-                    self.carry = None;
-                }
-                None => {
-                    if s.bag.slot(s.selected).is_some() {
-                        self.carry = Some(s.selected);
-                    }
-                }
-            }
-        }
-        // E is the screen's only without a container (with one it is loot's: take all, or close)
-        let act = pressed & KEY_RESTART != 0 || (pressed & KEY_E != 0 && s.loot.container.is_none());
-        if act {
-            if self.in_found {
-                if self.found_at < n {
-                    s.act(Action::Take(self.found_at));
-                }
-            } else {
-                match self.carry {
-                    Some(from) => {
-                        s.act(Action::Move(from, s.selected));
-                        self.carry = None;
-                    }
-                    None => {
-                        if let Some(a) = use_of(s, s.selected) {
-                            s.act(a);
-                        }
-                    }
-                }
-            }
-        }
-        // survive.rs drops on X with the bag open; a container shows the bag without it being open
-        if pressed & KEY_BRAKE != 0 && s.loot.container.is_some() && !s.bag_open {
-            s.act(Action::Drop(s.selected));
+        for a in asks {
+            s.act(a);
         }
     }
 
@@ -661,6 +472,7 @@ impl SurvHud {
                 EventKind::PickedUp => "picked up",
                 EventKind::Used => "used",
                 EventKind::Dropped => "dropped",
+                EventKind::NoRoom => "no room",
                 EventKind::PlayerDied => "died",
                 EventKind::Hurt if e.amount >= 2.0 => "hurt",
                 EventKind::Door => "door",
@@ -671,26 +483,39 @@ impl SurvHud {
                 EventKind::Dawn => "dawn",
                 _ => continue,
             };
-            let what = if e.kind == EventKind::PickedUp || e.kind == EventKind::Used || e.kind == EventKind::Dropped { item::def(e.amount as u8).name.to_string() } else { (e.amount as i64).to_string() };
+            let what = if e.kind == EventKind::PickedUp || e.kind == EventKind::Used || e.kind == EventKind::Dropped || e.kind == EventKind::NoRoom { item::def(e.amount as u8).name.to_string() } else { (e.amount as i64).to_string() };
             eprintln!("survhud: event {}: {}", name, what);
         }
-        let mut line = String::from("bag");
-        for i in 0..s.bag.slots.len() {
-            if let Some(st) = s.bag.slot(i) {
-                line.push_str(&format!(" {}:{}x{}", i, item::WORDS[st.item as usize], st.count));
-            }
+        let mut line = bag_words(&s.bag, s.selected, s.ui_open());
+        if self.win.open {
+            line.push_str(&window_words(&self.win));
         }
-        line.push_str(&format!(" | hand {} mark {} open {}", s.hand, s.selected, if s.ui_open() { 1 } else { 0 }));
         if let Some(c) = &s.loot.container {
             line.push_str(" | found");
             for st in c.items.iter() {
                 line.push_str(&format!(" {}x{}", item::WORDS[st.item as usize], st.count));
             }
         }
+        if let Some(g) = s.lying() {
+            line.push_str(&format!(" | lying {}", item::WORDS[g.stack.item as usize]));
+            for e in g.cargo.iter() {
+                line.push_str(&format!(" {},{}:{}x{}", e.x, e.y, item::WORDS[e.item as usize], e.count));
+            }
+        }
         line.push_str(&format!(" | ground {}", s.loot.ground.len()));
+        for g in s.loot.ground.iter() {
+            line.push_str(&format!(" {}:{}x{}", g.id, item::WORDS[g.stack.item as usize], g.stack.count));
+            if g.cargo.len() > 0 {
+                line.push_str(&format!("+{}", g.cargo.len()));
+            }
+        }
         if line != self.logged {
             eprintln!("survhud: {}", line);
             eprintln!("survhud: report {}", s.report());
+            if self.win.open {
+                let l = self.win.layout(&s.window_view(worldlib::people::Outfit::default()), self.width, self.height, Layout::new(self.width, self.height).keys(true));
+                eprintln!("survhud: {}", layout_words(&l));
+            }
             self.logged = line;
         }
     }
@@ -720,10 +545,52 @@ fn demo(s: &mut Survival, what: &str) {
             s.map = false;
         } else if part == "nogps" {
             s.gps = false;
+        } else if part == "jacket" {
+            // (filled as one would fill it, then dropped)
+            let mut with = bag::Bag::empty();
+            with.add(item::JACKET, 1);
+            with.add(item::BEANS, 1);
+            with.add(item::BANDAGE, 2);
+            let parted = with.lift(Cell::on(TOP));
+            let (x, y, z) = (s.player.x, s.player.y, s.player.z);
+            s.drop_parted(&parted, x, y, z);
+        } else if part == "litter" {
+            // a jacket and a full hiking pack to open, and loose things, some more than a stack
+            let mut with = bag::Bag::empty();
+            with.add(item::JACKET, 1);
+            with.add(item::BEANS, 1);
+            with.add(item::BANDAGE, 2);
+            let jacket = with.lift(Cell::on(TOP));
+            let mut full = bag::Bag::empty();
+            full.add(item::HIKING_PACK, 1);
+            for (what, n) in [(item::MOSIN, 1), (item::SMG, 1), (item::MEDKIT, 1), (item::SHOTGUN, 1), (item::BEANS, 3), (item::WATER, 2), (item::HATCHET, 1), (item::CEREAL, 1), (item::WOOD, 5), (item::NAILS, 40)] {
+                full.add(what, n);
+            }
+            let pack = full.lift(Cell::on(BACK));
+            let (x, y, z) = (s.player.x, s.player.y, s.player.z);
+            s.drop_parted(&jacket, x, y, z);
+            s.drop_parted(&pack, x, y, z);
+            for (what, n) in [(item::WATER, 1), (item::BEANS, 2), (item::AMMO_308, 12), (item::MOSIN, 1), (item::CAP, 1), (item::BANDAGE, 6)] {
+                s.drop_stack(Stack { item: what, count: n }, x, y, z);
+            }
+        } else if part == "dressed" {
+            // the largest clothes, with something in each
+            for what in [item::HIKING_PACK, item::JACKET, item::VEST, item::CARGO_PANTS, item::BOONIE] {
+                if let Some(left) = s.bag.put_on(&[bag::loose(what, 1)]) {
+                    let (x, y, z) = (s.player.x, s.player.y, s.player.z);
+                    s.drop_parted(&left, x, y, z);
+                }
+            }
+            s.bag.take(Cell::on(HANDS), 1);
+            for (what, n) in [(item::PISTOL, 1), (item::BAT, 1), (item::RIFLE, 1), (item::BEANS, 3), (item::WATER, 2), (item::BANDAGE, 7), (item::AMMO_9, 75), (item::MEDKIT, 1), (item::KNIFE, 1), (item::SOUP, 2), (item::CEREAL, 1), (item::CHOCOLATE, 2), (item::TAPE, 1), (item::NAILS, 60), (item::SHELLS, 20), (item::APPLE, 3)] {
+                s.bag.add(what, n);
+            }
+            s.fight.loaded[survival::weapon::PISTOL as usize] = 12;
         } else if part == "carry" {
+            s.bag.add(item::DAYPACK, 1);
             s.bag.add(item::PISTOL, 1);
             s.bag.add(item::BAT, 1);
-            s.bag.add(item::BEANS, 3);
+            s.bag.add(item::BEANS, 2);
             s.bag.add(item::WATER, 2);
             s.bag.add(item::BANDAGE, 3);
             s.bag.add(item::AMMO_9, 45);

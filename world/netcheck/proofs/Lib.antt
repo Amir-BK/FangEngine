@@ -7,21 +7,27 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from std.List use append-nil, append_assoc
 from native.List use elements, lengths
 from Rattle.netcheck.crate.needs use saves-impl-Dice-save-folk-preserved-goal
-from Rattle.areas.types use goods-House as House, save-Bagged as Bagged
-from Rattle.netcheck.specs use all_of, bagged_short, folk_short, house_short
+from Rattle.areas.types use goods-House as House, ground-Thing as Thing, save-Bagged as Bagged, save-Pocketed as Pocketed
+from Rattle.netcheck.specs use all_of, bagged_short, folk_short, holder_short, house_short, placed_short
 
 
 pub all_of-one-more : {A : Type 0} (fits : A → Type 0) (xs : List A) (x : A) → all_of fits xs → fits x → all_of fits (xs ++ [ x ])
 all_of-one-more _ [] _ _ one = (one, tt)
 all_of-one-more fits (y ∷ ys) x all one = (all.0, all_of-one-more fits ys x all.1 one)
 
-pub bag-one-more : (xs : List Bagged) (b : Bagged) → all_of bagged_short xs → bagged_short b → all_of bagged_short (xs ++ [ b ])
+pub bag-one-more : (xs : List Pocketed) (b : Pocketed) → all_of bagged_short xs → bagged_short b → all_of bagged_short (xs ++ [ b ])
 bag-one-more = all_of-one-more bagged_short
+
+pub holder-one-more : (xs : List Bagged) (b : Bagged) → all_of holder_short xs → holder_short b → all_of holder_short (xs ++ [ b ])
+holder-one-more = all_of-one-more holder_short
+
+pub thing-one-more : (xs : List Thing) (t : Thing) → all_of placed_short xs → placed_short t → all_of placed_short (xs ++ [ t ])
+thing-one-more = all_of-one-more placed_short
 
 pub house-one-more : (xs : List House) (h : House) → all_of house_short xs → house_short h → all_of house_short (xs ++ [ h ])
 house-one-more = all_of-one-more house_short
 
-pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, bag-one-more, house-one-more)
+pub ruleset default_tactic = (auto, with_elements, with_lists, elements, lengths, append-nil, append_assoc, bag-one-more, house-one-more, holder-one-more, thing-one-more)
 
 pub saves-impl-Dice-save-folk-preserved {𝓁} : saves-impl-Dice-save-folk-preserved-goal {𝓁}
 saves-impl-Dice-save-folk-preserved known =

@@ -141,10 +141,10 @@ What we ask the prover for, beyond memory safety:
 | `gate` | Any bytes: an answer, never a crash |
 | `wire` | `read (write m)` is `m`; anything else is refused |
 | `areas` | `read (write save)` is the save; a damaged file is an error, not a crash and not half a world |
-| `rules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
-| `rules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
+| `gamerules` | Things that move between bag, ground, cupboard and body are as many after as before: no duplication |
+| `gamerules` | Health and door points stay in range; what is broken stays broken until something mends or resets it |
 | `areas` | A reset never touches an area with a player near, nor what a player built |
-| `rules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
+| `gamerules` | In n ticks a client gets at most n + 3 steps, whatever it sends |
 
 What a proof does not say: that the rules are fun, that a port is faithful (the golden comparisons do that), or that the server never stops. `sim` asks the generator, so it cannot be total; its functions can still have
 an `ensures`, which holds whenever they return (checked: `probes/server/promise`). **A panic ends the process**, for everybody, with no destructors. The
@@ -158,7 +158,7 @@ All in `world/`, since they use the world. About a thousand lines each at most: 
 |---|---|---|---|
 | `gate` | yes | no | WebSocket, handshake, limits of one connection |
 | `wire` | yes | stripped | every message, both ways |
-| `rules` | yes | stripped | needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
+| `gamerules` | yes | stripped | begun with the inventory ([inventory.md](inventory.md)); then needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
 | `areas` | yes | no | what differs from the seed, resets, the save's format |
 | `sim` | no: it asks the generator | in the last slice | players, zombies, fights, loot, night: one step for many players |
 | `worldserver` | no: it does IO | no | the program: sockets, clock, files |
@@ -281,7 +281,7 @@ Each ends with a check that runs without a window. From slice 2 on a check has s
 | 3b (done) | **Loot for many.** A bag that the server keeps, things taken from houses and cupboards | two players at one cupboard: one of them has the thing, the other sees it gone; the count is proved |
 | 3c (done) | **On the ground, and again.** Dropped things, and the resets of the table above | nothing comes back near a player; after its time the loot is there again, and other loot |
 | 4 | **Zombies for many.** Residents by area, senses and minds with several players to choose from | 16 scripted players in 16 places within a step's time on one core |
-| 5 | **Fights, needs, death.** The crate `survival` becomes `rules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
+| 5 | **Fights, needs, death.** The crate `survival` becomes `gamerules`; the night's pack comes for groups | the golden comparisons still pass; a scripted life with two players |
 | 6 | **Barricades, breaking, and Voxel Build Mode.** Parts with points and planks; holes and rubble; the cubes, where the server's mode has them ([modes.md](modes.md)). The cubes are a good first test of a world that changes and is kept (the owner, 25 December 2026) | the same house, and the same wall of cubes, for a client that watched, one that came later, and after the server was stopped and started |
 | 7 | **Cars and boats**, the driver's own at once | |
 | 8 | **One simulation.** `sim` stripped for the clients: single player is a server of one in the same process, and the old `survive_*.rs` go | single player's checks pass on it |
@@ -351,6 +351,13 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
   `check-online.mjs` has two real browsers drop and pick up by keys.
 - **From a ladder** a thing falls to the foot, as in the game for one, and a swimmer lets go of nothing: `check-step.sh` looks at both at every step of its tours.
 - **Not tried:** the limits of 64 in a chunk and 4096 in all (proved of `put`, but no client has run into them).
+
+### Protocol 7: the grid inventory
+
+Slices 3b and 3c above are as they were built with pockets. Since 25 December 2026 the server has the grid inventory ([inventory.md](inventory.md), "As built: online"): protocol 7, save format 4, `areas/carry.rt` in place of
+`bag.rt`, and `gamerules` under both ends. The messages and the file are in [worldserver/README.md](../../world/worldserver/README.md); formats 3, 2 and 1 are still read. The sum `rules` changed with the item tables, so the marks of
+the houses in a save from before are dropped once.
+The clients show and change it in the inventory window of single player ([inventory.md](inventory.md), "As built: the window online"); protocol, save and server are as they were for that.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

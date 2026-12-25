@@ -13,7 +13,8 @@ use worldlib::character::{SWIM_DEPTH, SWIM_IN, SWIM_OUT, SWIM_SPEED};
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
 
-use crate::harness::{frame, new_game, survival, survival_mut, Check};
+use survival::bag::{Cell, HANDS};
+use crate::harness::{frame, new_game, survival, survival_mut, Check, take_in_hand};
 
 const STEP: f32 = 0.05; // seconds a frame: the long ways take a third of the frames
 const LAKES: [[f64; 2]; 2] = [[19000.0, 8000.0], [8000.0, -22000.0]];
@@ -200,13 +201,7 @@ fn hands(c: &mut Check) {
         let s = survival_mut(&mut g);
         s.bag.add(item::PISTOL, 1);
         s.bag.add(item::AMMO_9, 20);
-        for i in 0..s.bag.slots.len() {
-            if let Some(k) = s.bag.slot(i) {
-                if k.item == item::PISTOL {
-                    s.hand = i;
-                }
-            }
-        }
+        let _ = take_in_hand(s, item::PISTOL);
         s.needs.food = 50.0;
     }
     let mut t = Track::new();
@@ -229,36 +224,23 @@ fn hands(c: &mut Check) {
         crouched = crouched.max(g.ch.crouch);
     }
     c.line(used == 0 && !posed && crouched == 0.0, &format!("swimming: {} shots, blows or reloads, nothing in hand, no aim, no crouch", used));
-    let slot = survival(&g).bag.hotbar(0);
     let beans = {
         let s = survival_mut(&mut g);
-        match slot {
-            Some(i) => {
-                s.bag.take(i);
-            }
-            None => {}
-        }
+        s.bag.clear();
         s.bag.add(item::BEANS, 1);
-        s.bag.hotbar(0).is_some()
+        s.bag.hot[0] == Some(item::BEANS)
     };
     let food = survival(&g).needs.food;
     t.alone(&mut g, &keys(KEY_1, 0));
     c.line(beans && survival(&g).needs.food > food, "the hotbar still feeds");
     // what is dropped goes ashore
     let n = survival(&g).loot.ground.len();
-    let mut slot = 0;
     {
         let s = survival_mut(&mut g);
         s.bag.add(item::BANDAGE, 1);
-        for i in 0..s.bag.slots.len() {
-            if let Some(k) = s.bag.slot(i) {
-                if k.item == item::BANDAGE {
-                    slot = i;
-                }
-            }
-        }
+        let cell = s.bag.find(item::BANDAGE).unwrap_or(Cell::on(HANDS));
+        s.act(worldlib::survive::Action::Drop(cell));
     }
-    survival_mut(&mut g).act(worldlib::survive::Action::Drop(slot));
     t.alone(&mut g, &keys(0, 0));
     let dry = {
         let s = survival(&g);

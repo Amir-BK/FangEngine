@@ -60,7 +60,7 @@ fn commands(game: &Game, look: bool) -> Vec<String> {
         out.push("FIGHT  onslaught".to_string());
     }
     out.push("BUILD  place THING   remove KIND   what   undo   save FILE   edits   edit (or F2)   help edit".to_string());
-    out.push("LOOK   outfit [top|color|pants|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
+    out.push("LOOK   outfit [top|color|pants|vest|pack|hat|hair|haircolor|skin|random|reset]   pack NAME   hat NAME".to_string());
     out.push("OTHER  help (what each does)   settings   crash or crash later (end the game, for tests)".to_string());
     out
 }
@@ -349,7 +349,7 @@ impl Console {
     fn outfit_cmd(&mut self, arg: &str, arg2: &str, game: &mut Game) {
         if arg.is_empty() {
             self.say(&game.ch.outfit.summary());
-            self.say("outfit top|color|pants|pack|hat|hair|haircolor|skin VALUE  |  outfit random  |  outfit reset");
+            self.say("outfit top|color|pants|vest|pack|hat|hair|haircolor|skin VALUE  |  outfit random  |  outfit reset");
             return;
         }
         let k = arg.to_ascii_lowercase();
@@ -365,7 +365,7 @@ impl Console {
             self.say(&format!("outfit: {}", game.ch.outfit.summary()));
             return;
         }
-        let mut o = game.ch.outfit;
+        let mut o = game.ch.chosen;
         match o.set_part(&k, arg2) {
             Ok(msg) => {
                 game.ch.set_outfit(o);

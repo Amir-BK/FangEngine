@@ -25,11 +25,12 @@ mod island;
 mod keeper;
 mod store;
 
+use areas::carry::Cell;
 use areas::save;
 use dice::Dice;
 use gate::digest::sha256;
 use guest::Guest;
-use island::{index_of, pockets_of, shifted, Asked, Island, Player, Work};
+use island::{index_of, pieces_of, shifted, Asked, Island, Player, Work};
 use keeper::Desk;
 use std::env;
 use std::fs;
@@ -50,7 +51,7 @@ use worldlib::doorways::DoorName;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 6;
+const PROTOCOL: u16 = 7;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -280,17 +281,27 @@ fn hello(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, a: &Ask, desk: &
         }
         None => isle.add(Player::new(who, hash, name.clone(), looks.clone())),
     }
+    // what the others are told it looks like: as it has chosen, dressed in what it has
+    let mut shown: Vec<u8> = Vec::new();
+    if let Some(i) = index_of(&isle.players, who) {
+        if i < isle.players.len() {
+            let _ = isle.players[i].dress();
+        }
+        if i < isle.players.len() {
+            shown = isle.players[i].shown.clone();
+        }
+    }
     if at >= guests.len() {
         return false;
     }
     guests[at].tell(&Tell::Welcome { who, step, key: given, seed, island: ISLAND, options: signs(desk) });
     for p in isle.players.iter() {
         if p.here && p.who != who && at < guests.len() {
-            guests[at].tell(&came(p.who, &p.name, &p.looks));
+            guests[at].tell(&came(p.who, &p.name, &p.shown));
         }
     }
     // (one that was still standing here may have changed)
-    news(guests, who, &came(who, name, looks));
+    news(guests, who, &came(who, name, &shown));
     let from = address(guests, at);
     desk.note(format!("{} joined from {}", text_of(name), from));
     if at < guests.len() {
@@ -381,24 +392,35 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                     }
                 }
             }
-            Ask::Move { from, to } => {
+            Ask::Move { id, from_place, from_x, from_y, to_place, to_x, to_y, turned, count } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
-                        isle.players[i].work(Work::Move { from, to });
+                        let from = Cell { place: from_place, x: from_x, y: from_y };
+                        let to = Cell { place: to_place, x: to_x, y: to_y };
+                        isle.players[i].work(Work::Move { id, from, to, turned: turned == 1, n: count });
                     }
                 }
             }
-            Ask::Drop { from } => {
+            Ask::Drop { place, x, y } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
-                        isle.players[i].work(Work::Drop { from });
+                        isle.players[i].work(Work::Drop { from: Cell { place, x, y } });
                     }
                 }
             }
-            Ask::Pick { id } => {
+            Ask::Pick { id, place, x, y, turned } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
-                        isle.players[i].work(Work::Pick { id });
+                        // (a place of 255: wherever there is room)
+                        let to = if place == 255 { None } else { Some((Cell { place, x, y }, turned == 1)) };
+                        isle.players[i].work(Work::Pick { id, to });
+                    }
+                }
+            }
+            Ask::Open { id } => {
+                if let Some(i) = index_of(&isle.players, guests[at].who) {
+                    if i < isle.players.len() {
+                        isle.players[i].opens(id);
                     }
                 }
             }
@@ -406,7 +428,6 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
                         isle.players[i].looks = looks;
-                        isle.players[i].restyled = true;
                     }
                 }
             }
@@ -494,7 +515,7 @@ fn tell_near(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
     }
 }
 
-/// Tells of what has changed in the houses, and everybody of their own bag.
+/// Tells of what has changed in the houses, and everybody of their own bag and of the garment they have open.
 #[unconfined]
 fn tell_goods(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
     let mut news = Vec::new();
@@ -512,7 +533,12 @@ fn tell_goods(guests: &mut Vec<Guest>, isle: &mut Island, desk: &mut Desk) {
         if let Some(i) = index_of(&isle.players, g.who) {
             if i < isle.players.len() && isle.players[i].rebagged {
                 isle.players[i].rebagged = false;
-                g.tell(&Tell::Bag { pockets: pockets_of(&isle.players[i].bag) });
+                g.tell(&Tell::Bag { pieces: pieces_of(&isle.players[i].bag) });
+            }
+            if !g.behind {
+                if let Some(t) = isle.cargo(i) {
+                    g.tell(&t);
+                }
             }
         }
     }
@@ -571,11 +597,8 @@ fn one_step(listener: &TcpListener, guests: &mut Vec<Guest>, isle: &mut Island, 
     // new clothes, once a second: a client that changes them all the time makes no more news than that
     if step % 30 == 0 {
         for p in isle.players.iter_mut() {
-            if p.restyled {
-                p.restyled = false;
-                if p.here {
-                    news(guests, p.who, &came(p.who, &p.name, &p.looks));
-                }
+            if p.here && p.dress() {
+                news(guests, p.who, &came(p.who, &p.name, &p.shown));
             }
         }
     }
@@ -623,7 +646,7 @@ fn clock() -> u64 {
 #[unconfined]
 fn check(path: &str) -> io::Result<()> {
     let bytes = fs::read(path)?;
-    match save::read_all(&bytes) {
+    match store::load(&bytes) {
         Some(k) => {
             let s = &k.save;
             println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), clock().saturating_sub(s.at), bytes.len());

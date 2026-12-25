@@ -3,11 +3,12 @@
 //! lay their houses out with too; that nothing is doubled or lost between a house and a bag is proved in areas (its goods.rt).
 
 use areas::goods::{self, House};
+use gamerules::pack::Entry;
 use gate::digest::sha256;
-use wire::tell::{Mark, Pocket, Tell, MARKS_MOST};
+use wire::tell::{Mark, Tell, MARKS_MOST};
 use worldlib::doorways::DoorName;
 use worldlib::obstacle::Obstacle;
-use worldlib::shelves::{self, Stocks, Thing};
+use worldlib::shelves::{Stocks, Thing};
 use worldlib::walker::Feet;
 use worldlib::world::World;
 
@@ -92,7 +93,7 @@ impl Houses {
     /// Somebody at `feet` wants the thing `id` of a house, or its front open (`want` 1) or shut (0). True if the bag has changed. `now`: the second
     /// since 1970.
     #[unconfined]
-    pub fn take(&mut self, world: &World, feet: &Feet, near: &mut Vec<Obstacle>, bag: &mut Vec<Pocket>, what: (u64, u64, u64, u8), now: u64) -> bool {
+    pub fn take(&mut self, world: &World, feet: &Feet, near: &mut Vec<Obstacle>, bag: &mut Vec<Entry>, what: (u64, u64, u64, u8), now: u64) -> bool {
         let (lot_x, lot_y, id, want) = what;
         let area = match (DoorName { lot_x, lot_y, n: 0 }).area() {
             Some(a) => a,
@@ -142,7 +143,7 @@ fn front(h: &mut House, id: u64, want: u8) -> bool {
 
 /// Puts what is left of a thing into the bag, as much as fits. False: nothing.
 #[unconfined]
-fn get(h: &mut House, bag: &mut Vec<Pocket>, id: u64, thing: Option<Thing>) -> bool {
+fn get(h: &mut House, bag: &mut Vec<Entry>, id: u64, thing: Option<Thing>) -> bool {
     let t = match thing {
         Some(t) => t,
         None => return false,
@@ -152,5 +153,5 @@ fn get(h: &mut House, bag: &mut Vec<Pocket>, id: u64, thing: Option<Thing>) -> b
             return false;
         }
     }
-    goods::take(&mut h.marks, bag, id, t.stack.item, t.stack.count, shelves::stack_of(t.stack.item)) > 0
+    goods::take(&mut h.marks, bag, id, t.stack.item, t.stack.count) > 0
 }

@@ -1,11 +1,12 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
 # players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
-# server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were. Two and a half minutes.
+# server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; and four do
+# by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs). Two and a half minutes.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,8p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
@@ -18,7 +19,7 @@ server=""
 trap 'rm -rf "$T"; [ -z "$server" ] || kill $server 2>/dev/null' EXIT
 F="--edition 2021 -O -D warnings -L dependency=$T"
 E=""
-for c in fang worldgen flightlib survival worldlib wire_rs fangnet netplay; do
+for c in fang worldgen flightlib gamerules_rs survival worldlib wire_rs fangnet netplay; do
   case $c in fang | fangnet) src=$c ;; *) src=$(crate_dir $c) ;; esac
   rustc $F -A dead_code --crate-type rlib --crate-name $c $E -o "$T/lib$c.rlib" $src/src/lib.rs || exit 1
   E="$E --extern $c=$T/lib$c.rlib"
@@ -44,6 +45,20 @@ again() {
 }
 again &
 again=$!
+# and on a third, with a save of its own: what the inventory window asks for and what its colours say, against the server's own rules
+window() {
+  local url=ws://127.0.0.1:$((PORT + 2))/ s rc
+  : > "$O/window-server.txt"
+  "$O/netwalk" window-save tools/fixtures/save3-full.bin "$T/window" || return 1
+  build/worldserver --listen 127.0.0.1:$((PORT + 2)) --word sesame --save "$T/window" --steps 7200 > "$O/window-server.txt" 2>&1 &
+  s=$!
+  for _ in $(seq 300); do grep -q 'listening on' "$O/window-server.txt" && break; sleep 0.1; done
+  timeout 220 "$O/netwalk" window $url sesame 200 > "$O/window.txt"; rc=$?
+  kill $s; wait $s
+  return $rc
+}
+window &
+window=$!
 start() {
   : > "$O/$1.txt"
   build/worldserver --listen 127.0.0.1:$PORT --word sesame --save "$T/world" --steps 5400 > "$O/$1.txt" 2>&1 &
@@ -91,5 +106,7 @@ timeout 60 "$O/netwalk" back ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" | tee "$
 [ "$(grep -c '^PASS' "$O/back.txt")" = 6 ] || rc=1
 wait $climb || rc=1
 cat "$O/climb.txt"
+wait $window || rc=1
+cat "$O/window.txt"
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc

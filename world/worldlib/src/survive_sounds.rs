@@ -179,6 +179,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
         EventKind::PickedUp => "picked up",
         EventKind::Used => "used",
         EventKind::Dropped => "dropped",
+        EventKind::NoRoom => "no room",
         EventKind::NightWarning => "night warning",
         EventKind::NightFalls => "night falls",
         EventKind::Pack => "pack",
@@ -475,7 +476,7 @@ impl Once {
             EventKind::Lands => {
                 self.ring(game, "blow", "hit_blunt", (e.x, e.y, e.z + 4.0), 6.0, 1.0);
             }
-            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils => self.quiet.push((e.kind, "the screen says it")),
+            EventKind::StalkerDied | EventKind::Decoy | EventKind::TooFast | EventKind::Spoils | EventKind::NoRoom => self.quiet.push((e.kind, "the screen says it")),
             EventKind::Hides => {
                 let i = self.ring(game, "door", if e.amount > 0.0 { "close" } else { "open" }, chest, 3.0, 0.6);
                 self.rings[i].inside = None;

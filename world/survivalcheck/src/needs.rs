@@ -1,10 +1,11 @@
 // The needs-and-bag slice's checks, and the golden printer that tools/golden/survival-needs.mjs compares with the original
 // (`survivalcheck golden-needs`: main prints only the "G" lines and the rest of the checks do not run). The printer and the script
-// draw the same random numbers (xorshift32, see Rng) and run the same sequences of steps, bag operations and eating.
+// draw the same random numbers (xorshift32, see Rng) and run the same sequences of steps and eating. (What is carried is not compared:
+// single player's inventory is our own, inventory.rs.)
 
 use fang::host::{KEY_1, KEY_2, KEY_F, KEY_THRUST, KEY_UP};
 use fang::math::Vec3;
-use survival::bag::{Bag, HOTBAR, POCKETS};
+use survival::bag::{Bag, Cell, HANDS, INSIDE, KEYS, LEGS};
 use survival::item::{self, ItemId, Kind};
 use survival::needs::{self, Consumed, End, Exertion, Needs, SWING_COST};
 
@@ -65,7 +66,9 @@ fn aboard(c: &mut Check) {
     let mut g = evening_flight(c);
     survival_mut(&mut g).command("give", "water 1");
     survival_mut(&mut g).command("give", "bat");
-    let held = survival(&g).hand;
+    // (the first weapon is taken in hand at once: put away again)
+    let mut home = None;
+    let put_away = survival_mut(&mut g).bag.put_away(&mut home);
     c.line(survival(&g).key_of(Kind::Drink) == Some(1) && survival(&g).key_of(Kind::Food).is_none(), "the key for a drink is known");
     c.line(survival(&g).objective() == "Thirsty: drink something", "thirsty, with water");
     frame(&mut g, &input(KEY_1, 0));
@@ -73,7 +76,7 @@ fn aboard(c: &mut Check) {
     c.line(drunk > 20.0 && survival(&g).bag.count(item::WATER) == 0, "key 1 drinks aboard");
     frame(&mut g, &input(0, 0));
     frame(&mut g, &input(KEY_2, 0));
-    c.line(survival(&g).hand == held && g.aboard(), "a bat's key takes nothing in hand aboard");
+    c.line(put_away && survival(&g).bag.hand().is_none() && survival(&g).key_of(Kind::Weapon) == Some(2) && g.aboard(), "a bat's key takes nothing in hand aboard");
     let (_t, bites) = fly(&mut g, 150);
     let s = survival(&g);
     c.line(!s.dead && s.needs.health >= needs::MAX && bites == 0 && s.clock.is_night(), "and the flight goes on into the night unhurt");
@@ -96,7 +99,7 @@ pub fn run(c: &mut Check) {
     }
     frame(&mut g, &input(KEY_1, 0));
     let s = survival(&g);
-    c.line(s.needs.food > 70.0 && s.bag.count(item::BEANS) == 1, "key 1 eats from the first pocket");
+    c.line(s.needs.food > 70.0 && s.bag.count(item::BEANS) == 1, "key 1 eats one of what it names");
     report(&g);
     for _f in 0..90 {
         frame(&mut g, &input(KEY_UP | KEY_THRUST, 0));
@@ -148,6 +151,7 @@ pub fn run(c: &mut Check) {
     let mut g = new_game();
     survival_mut(&mut g).foes.list.clear();
     survival_mut(&mut g).bag.add(item::DIRTY_CLOTHES, 2);
+    survival_mut(&mut g).bag.bind(0, item::DIRTY_CLOTHES);
     frame(&mut g, &input(KEY_1, 0));
     let kept = survival(&g).bag.count(item::DIRTY_CLOTHES) == 2;
     frame(&mut g, &input(0, 0));
@@ -162,57 +166,26 @@ pub fn run(c: &mut Check) {
 
     // the rules on their own
     let mut b = Bag::new();
-    c.line(b.add(item::AMMO_9, 40) == 40 && b.add(item::AMMO_9, 30) == 30, "9mm rounds stack to 60, then take a new pocket");
-    c.line(b.slot(0).map(|s| s.count) == Some(60) && b.slot(1).map(|s| s.count) == Some(10), "the first pocket is full, the second holds the rest");
-    c.line(b.move_slot(1, 0) && b.slot(0).map(|s| s.count) == Some(10) && b.slot(1).map(|s| s.count) == Some(60), "a full pocket swaps with the one moved from");
-    c.line(b.spend(item::AMMO_9, 15) == 15 && b.count(item::AMMO_9) == 55, "ammunition is spent from the later pockets");
-    c.line(b.hotbar(8) == Some(8) && b.hotbar(9).is_none() && POCKETS == 10 && HOTBAR == 9, "the hotbar is keys 1 to 9, the pockets ten");
-    let mut hand = 5usize;
+    c.line(b.add(item::AMMO_9, 40) == 40 && b.add(item::AMMO_9, 30) == 30 && b.count(item::AMMO_9) == 70, "9mm rounds stack to 60, then take a new cell");
+    let (first, second) = (Cell::new(INSIDE + LEGS, 0, 0), Cell::new(INSIDE + LEGS, 1, 0));
+    c.line(b.get(first).map(|e| e.count) == Some(60) && b.get(second).map(|e| e.count) == Some(10), "the first stack is full, the second holds the rest");
+    let mut home = None;
+    c.line(b.drag(second, first, false, 10, &mut home).is_none() && b.get(second).map(|e| e.count) == Some(10), "nothing goes onto a full stack, and nothing is lost");
+    let merged = b.drag(first, second, false, 60, &mut home).is_some();
+    c.line(merged && b.get(second).map(|e| e.count) == Some(60) && b.get(first).map(|e| e.count) == Some(10), "onto a stack of the same goes as much as fits");
+    c.line(b.spend(item::AMMO_9, 15) == 15 && b.count(item::AMMO_9) == 55, "ammunition is spent from the later stacks");
+    b.add(item::PISTOL, 1);
+    c.line(b.hot[0] == Some(item::PISTOL) && KEYS == 9 && b.hot.len() == KEYS, "the keys are 1 to 9, the first weapon takes the first free one");
     let mut full = Needs::new();
-    c.line(b.press(0, &mut hand, &mut full) == Consumed::Nothing && hand == 0 && b.count(item::AMMO_9) == 55, "pressing a magazine takes it in hand");
-    let mut bag2 = Bag::new();
-    bag2.add(item::BEANS, 1);
-    c.line(bag2.press(0, &mut hand, &mut full) == Consumed::Nothing && bag2.count(item::BEANS) == 1, "a full player is refused food and keeps it");
+    let at = b.find(item::AMMO_9).unwrap_or(Cell::on(HANDS));
+    let _ = b.lift(Cell::on(HANDS));
+    c.line(b.hold(at, &mut home) && b.hand().map(|e| e.item) == Some(item::AMMO_9) && b.count(item::AMMO_9) == 55, "a magazine can be taken in hand");
+    let mut other = Bag::new();
+    other.add(item::BEANS, 1);
+    let at = other.find(item::BEANS).unwrap_or(Cell::on(HANDS));
+    c.line(other.use_at(at, &mut full) == Consumed::Nothing && other.count(item::BEANS) == 1, "a full player is refused food and keeps it");
     c.line(item::food_in(item::CTX_ZOMBIE, 0.0) == item::RATION_BAR && item::food_in(item::CTX_ZOMBIE, 0.99) == item::CHOCOLATE, "a zombie's food is a ration bar or chocolate");
     c.line(item::food_in(item::CTX_GENERAL, 0.0) == item::BEANS && item::food_in(item::CTX_GENERAL, 0.999) == item::CEREAL, "general food runs from beans to cereal");
-
-    // Wearable backpacks and clothing equip onto ch.outfit, resize bag, and drop overflow on downgrade.
-    let mut g = new_game();
-    survival_mut(&mut g).foes.list.clear();
-    survival_mut(&mut g).loot.ground.clear();
-    if let Some(s) = g.survival.as_mut() {
-        s.bag.clear();
-        s.command("give", "daypack 1");
-        s.command("give", "hiking_pack 1");
-        s.command("give", "beanie 1");
-        s.command("give", "hoodie 1");
-        s.command("give", "cargo_pants 1");
-        s.act(worldlib::survive::Action::Use(0)); // daypack -> 15
-        s.act(worldlib::survive::Action::Use(2)); // beanie
-        s.act(worldlib::survive::Action::Use(3)); // hoodie
-        s.act(worldlib::survive::Action::Use(4)); // cargo pants
-    }
-    frame(&mut g, &input(0, 0));
-    let equipped_ok = survival(&g).bag.slots.len() == 15
-        && g.ch.outfit.pack == worldlib::people::PACK_DAYPACK
-        && g.ch.outfit.hat == worldlib::people::HAT_BEANIE
-        && g.ch.outfit.top == worldlib::people::TOP_HOODIE
-        && g.ch.outfit.pants == worldlib::people::PANTS_CARGO;
-    c.line(equipped_ok, "wearable gear equips onto outfit and daypack gives 15 pockets");
-    if let Some(s) = g.survival.as_mut() {
-        s.act(worldlib::survive::Action::Use(1)); // hiking pack -> 20
-    }
-    frame(&mut g, &input(0, 0));
-    let upgraded = survival(&g).bag.slots.len() == 20 && g.ch.outfit.pack == worldlib::people::PACK_HIKING;
-    if let Some(s) = g.survival.as_mut() {
-        s.bag.slots[18] = Some(survival::bag::Stack { item: item::WATER, count: 2 });
-        s.command("give", "daypack 1");
-        s.act(worldlib::survive::Action::Use(0)); // downgrade 20 -> 15 drops slot 18
-    }
-    frame(&mut g, &input(0, 0));
-    let dropped_overflow = survival(&g).bag.slots.len() == 15
-        && survival(&g).loot.ground.iter().any(|it| it.stack.item == item::WATER && it.stack.count == 2);
-    c.line(upgraded && dropped_overflow, "hiking pack gives 20 pockets and downgrading drops overflow");
 }
 
 // The golden printer. Every number is printed as Rust's shortest decimal, which reads back to the same f64.
@@ -234,8 +207,6 @@ pub fn golden() {
     println!("G c BLEED_INTERVAL {}", needs::BLEED_INTERVAL);
     println!("G c BLEED_CLOT {}", needs::BLEED_CLOT);
     println!("G c BLEED_STACKS {}", needs::BLEED_STACKS);
-    println!("G c POCKETS {}", POCKETS);
-    println!("G c HOTBAR {}", HOTBAR);
     for id in 0..item::MOSIN as usize { // only the original items have JavaScript counterparts
         if id == item::PISTOL as usize {
             continue; // the original has no pistol item (it is always owned): no row to compare
@@ -251,7 +222,7 @@ pub fn golden() {
             Kind::Material => 5,
             Kind::Gear => 6,
         };
-        println!("G i {} {} {} {} {} {} {} {} {}", id, d.name.replace(' ', "_"), d.stack, d.pickup, d.food, d.water, d.heal, stops, kind);
+        println!("G i {} {} {} {} {} {} {} {}", id, d.name.replace(' ', "_"), d.pickup, d.food, d.water, d.heal, stops, kind);
     }
     for ctx in 0..3u8 {
         let mut r = Rng::new(90000 + ctx as u32);
@@ -267,8 +238,6 @@ pub fn golden() {
         needs.water = r.unit() * 100.0;
         needs.stamina = r.unit() * 100.0;
         needs.health = (1 + r.below(100)) as f64;
-        let mut bag = Bag::new();
-        let mut hand: usize = 0;
         for i in 0..OPS {
             let pick = r.below(100);
             let op: u32 = if pick < 45 {
@@ -277,20 +246,10 @@ pub fn golden() {
                 1
             } else if pick < 57 {
                 2
-            } else if pick < 67 {
+            } else if pick < 87 {
                 3
-            } else if pick < 75 {
-                4
-            } else if pick < 81 {
-                5
-            } else if pick < 85 {
-                6
-            } else if pick < 89 {
-                7
-            } else if pick < 95 {
-                8
             } else {
-                9
+                4
             };
             let res: f64 = match op {
                 0 => {
@@ -317,46 +276,8 @@ pub fn golden() {
                     }
                 }
                 3 => {
-                    let p = r.below(10) as usize;
-                    code(bag.use_slot(p, &mut needs))
-                }
-                4 => {
                     let id = ITEMS[r.below(27) as usize];
-                    let n = (1 + r.below(30)) as u16;
-                    bag.add(id, n) as f64
-                }
-                5 => {
-                    let from = r.below(10) as usize;
-                    let to = r.below(10) as usize;
-                    if needs.dead() {
-                        0.0
-                    } else {
-                        move_code(&mut bag, from, to)
-                    }
-                }
-                6 => {
-                    let p = r.below(10) as usize;
-                    if needs.dead() {
-                        0.0
-                    } else {
-                        match bag.take(p) {
-                            Some(s) => s.count as f64,
-                            None => 0.0,
-                        }
-                    }
-                }
-                7 => {
-                    let id = AMMO[r.below(3) as usize];
-                    let n = 1 + r.below(20);
-                    bag.spend(id, n) as f64
-                }
-                8 => {
-                    let n = r.below(10) as usize;
-                    if needs.dead() {
-                        0.0
-                    } else {
-                        code(bag.press(n, &mut hand, &mut needs))
-                    }
+                    code(needs.consume(item::def(id)))
                 }
                 _ => {
                     let f = SWING[r.below(4) as usize];
@@ -371,14 +292,7 @@ pub fn golden() {
                 }
             };
             let winded = if needs.winded { 1 } else { 0 };
-            let mut line = format!("G q {} {} {} {} {} {} {} {} {} {} {}", seq, i, op, res, needs.food, needs.water, needs.health, needs.stamina, winded, needs.bleeding, hand);
-            for k in 0..POCKETS {
-                match bag.slot(k) {
-                    Some(s) => line.push_str(&format!(" {} {}", s.item, s.count)),
-                    None => line.push_str(" -1 0"),
-                }
-            }
-            println!("{}", line);
+            println!("G q {} {} {} {} {} {} {} {} {} {}", seq, i, op, res, needs.food, needs.water, needs.health, needs.stamina, winded, needs.bleeding);
         }
     }
 }
@@ -388,7 +302,6 @@ const OPS: usize = 100;
 const DT_MS: [f64; 6] = [16.0, 17.0, 250.0, 1000.0, 4000.0, 15000.0];
 const AMOUNTS: [f64; 8] = [1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 40.0];
 const SWING: [f64; 4] = [0.5, 0.8, 1.0, 1.3];
-const AMMO: [ItemId; 3] = [item::AMMO_9, item::SHELLS, item::AMMO_308];
 // every item but the pistol (the original has no pistol item: it is always owned)
 const ITEMS: [ItemId; 27] = [
     item::BEANS,
@@ -463,21 +376,4 @@ fn code(c: Consumed) -> f64 {
         Consumed::Drank => 2.0,
         Consumed::Healed => 3.0,
     }
-}
-
-// 0 refused, 1 moved or swapped, 2 merged (the same item, and the target grew)
-fn move_code(bag: &mut Bag, from: usize, to: usize) -> f64 {
-    let before_from = bag.slot(from);
-    let before_to = bag.slot(to);
-    if !bag.move_slot(from, to) {
-        return 0.0;
-    }
-    if let (Some(a), Some(b)) = (before_from, before_to) {
-        if let Some(after) = bag.slot(to) {
-            if a.item == b.item && after.count > b.count {
-                return 2.0;
-            }
-        }
-    }
-    1.0
 }

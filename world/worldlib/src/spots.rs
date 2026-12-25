@@ -86,7 +86,7 @@ pub fn furniture_scale(id: ItemId) -> f64 {
         1.0
     } else if id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK {
         0.8
-    } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::CLOTH || id == item::DIRTY_CLOTHES {
+    } else if id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS || id == item::CLOTH || id == item::DIRTY_CLOTHES {
         0.8
     } else if id == item::MEDKIT || id == item::CAP || id == item::BEANIE || id == item::BOONIE || id == item::KNIFE || id == item::HATCHET {
         0.75
@@ -98,7 +98,7 @@ pub fn furniture_scale(id: ItemId) -> f64 {
 }
 
 fn wears(id: ItemId) -> bool {
-    id == item::CLOTH || id == item::DIRTY_CLOTHES || id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::CAP
+    id == item::CLOTH || id == item::DIRTY_CLOTHES || id == item::JACKET || id == item::HOODIE || id == item::VEST || id == item::CARGO_PANTS || id == item::TEE || id == item::JEANS || id == item::CAP
         || id == item::BEANIE || id == item::BOONIE || id == item::DAYPACK || id == item::FIELD_PACK || id == item::HIKING_PACK || id == item::TACTICAL_PACK
 }
 
