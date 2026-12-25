@@ -11,6 +11,7 @@ use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_1, KEY_2, KEY_3, KEY_4, K
 use fang::math::{cos, sin};
 use survival::bag::{Bag, Stack};
 use survival::item;
+use survival::mode::{self, Mode};
 use survival::needs::{Consumed, End, Exertion, Needs};
 use survival::senses;
 use survival::weapon;
@@ -233,6 +234,7 @@ impl Gait {
 }
 
 pub struct Survival {
+    pub mode: Mode, // arcade or hardcore (set_mode)
     pub needs: Needs,
     pub bag: Bag,
     pub hand: usize,     // the pocket in hand
@@ -331,6 +333,7 @@ impl Survival {
         key.word("survival");
         let seed = key.hash() ^ life.wrapping_mul(0x9e3779b1);
         Survival {
+            mode: mode::ARCADE,
             needs: Needs::new(),
             bag: Bag::new(),
             hand: 0,
@@ -407,6 +410,12 @@ impl Survival {
             edits_seen: world.cache.edits.clone(),
             pieces_seen: world.pieces_changed,
         }
+    }
+
+    // Arcade, which a new one is, or hardcore. Before start(): the zombies that live here follow from it.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.foes.fast = mode.fast;
     }
 
     // The player stands at (x, y, z) looking along `yaw`, in a world that is streamed round it.
@@ -756,6 +765,9 @@ impl Survival {
 
     // Every third kill of a row gives the breath back, and a little health; every tenth brings a crate.
     fn streak_step(&mut self, dt: f64, world: &World) {
+        if !self.mode.rewards {
+            return;
+        }
         self.streak_left -= dt;
         if self.streak_left <= 0.0 {
             self.streak = 0;
@@ -1033,10 +1045,11 @@ impl Survival {
         // through a car window they get at less of one
         let damage = if self.player.on_foot { damage } else { damage * CAR_SHELTER };
         // who has only just begun is reading what the keys do
-        let damage = if self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
+        let mercy = self.mode.mercy;
+        let damage = if mercy && self.newcomer && self.seconds < FIRST_MINUTE { damage * FIRST_BITES } else { damage };
         // nearly dead one gets a chance to run
-        let damage = if self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
-        if self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
+        let damage = if mercy && self.needs.health < NEARLY { damage * NEARLY_BITES } else { damage };
+        if mercy && self.needs.health - damage < NEARLY && self.seconds - self.gasped > GASP_AGAIN {
             self.gasped = self.seconds;
             self.foes.bite_wait = GASP;
         }
@@ -1168,6 +1181,10 @@ impl Survival {
             // just before dark, so that night falls in the next step as it would
             self.clock.hour = survival::night::NIGHT_FROM - 0.0001;
             return Some("night falls".to_string());
+        }
+        let sent = word == "band" || word == "brute" || word == "horde" || word == "stalker";
+        if (sent && !self.mode.hunts) || (word == "crate" && !self.mode.crates) {
+            return Some("not in hardcore survival".to_string());
         }
         if word == "crate" {
             self.drops.called = true;

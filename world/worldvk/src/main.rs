@@ -1308,7 +1308,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.start_grid_towns();
     }
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
-    let survival = if from_launcher { mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift } else { env_on("FANG_SURVIVAL") };
+    let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     if env_off("FANG_ISLAND") {
         game.set_island(0);
     } else if let Some(km) = env_float("FANG_ISLAND_KM") {
@@ -1423,11 +1423,14 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     // FANG_SURVIVAL=1: the survival game (worldlib's survive.rs). Last: the player goes on foot where the camera is by now.
     // FANG_TIME=HH:MM and FANG_DAY=minutes set its clock.
     let want_survival = if from_launcher {
-        mode == settings::GameMode::Survival || mode == settings::GameMode::Airlift
+        mode.survival()
     } else {
         env_on("FANG_SURVIVAL")
     };
     if want_survival {
+        // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
+        let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
+        game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
         game.newcomers = true;
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
@@ -2505,11 +2508,12 @@ fn open_session(
     }
     if env_on("FANG_MENU_LOG") {
         eprintln!(
-            "worldvk: menu: session open {} cars={} houses={} relief={}",
+            "worldvk: menu: session open {} cars={} houses={} relief={} survival={}",
             settings.summary(),
             if game.cars.is_some() { 1 } else { 0 },
             if game.world.houses { 1 } else { 0 },
-            if game.world.relief { 1 } else { 0 }
+            if game.world.relief { 1 } else { 0 },
+            if game.survival.is_some() { game.mode.key } else { "none" }
         );
     }
     let mut outcome = SessionOutcome::Quit;

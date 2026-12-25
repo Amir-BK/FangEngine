@@ -58,7 +58,7 @@ for try in 1 2; do
   start server
   timeout 150 "$O/netwalk" ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" "${1:-100}" "${2:-40}" | tee "$O/netwalk.txt"
   # what lies where is by the world's own secret: one in some twenty has nothing in a cupboard that two of them get to. That alone, and only once: another world
-  [ $try = 1 ] && [ "$(grep '^FAIL' "$O/netwalk.txt" | cut -c1-31)" = "FAIL a cupboard with something i" ] || break
+  [ $try = 1 ] && [ "$(grep '^FAIL' "$O/netwalk.txt" | cut -c1-32)" = "FAIL a cupboard with something i" ] || break
   echo "     (once more, in a world with other things in its houses)"
   kill $server; wait $server
   rm -f "$T"/world*

@@ -146,7 +146,7 @@ try {
   await open(SECRET);
   await until('the console', 15, () => shown('console'));
   await until('the status', 10, async () => /Check/.test(await textOf('heading')));
-  check('the right secret opens', (await textOf('status')).includes('0 of 32'), await textOf('status'));
+  check('the right secret opens, and the page says how survival is played there', (await textOf('status')).includes('0 of 32') && (await textOf('status')).includes('Hardcore Survival'), await textOf('status'));
   check('nothing of the secret is kept unless remembered', !(await stored()).includes(SECRET) && !(await js('location.href')).includes('only'), await stored());
 
   const bo = player(server.world, '<b>Bo</b>');
