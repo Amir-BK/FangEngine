@@ -253,7 +253,7 @@ fn lowering(c: &mut Check) {
 }
 
 // Turned and tilted so that the middle of the frame goes through p.
-fn point_at(g: &mut Game, p: [f64; 3], buttons: u8) {
+pub fn point_at(g: &mut Game, p: [f64; 3], buttons: u8) {
     for _f in 0..60 {
         let (dx, dy, dz) = (p[0] - g.cam.x, p[1] - g.cam.y, p[2] - g.cam.alt);
         let yaw = atan2(-(dx as f32), -(dy as f32));

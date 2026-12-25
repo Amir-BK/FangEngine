@@ -6,7 +6,7 @@ Survival has guns that are aimed over the shoulder (right button held). This add
 ## Decisions
 
 - **Control: a tap.** Right button (pad: left trigger) **held**: over the shoulder, as before, from the first frame. **Tapped** (let go within 0.2 s): down the
-  sights, and they stay up without a button. Another press of it leaves them. So do running, another weapon, any window, water, a car, a wardrobe and death. A reload
+  sights, and they stay up without a button. Another press of it leaves them. So do running, another weapon, any window, water, a ladder, a car, a wardrobe and death. A reload
   lowers the view and it comes back by itself. Ctrl sneaks and the middle button is hard to hold on many mice; a tap also works on a pad's trigger.
 - **The scoped rifle is the hunting rifle.** Its model and its picture in the bag always had a scope that did nothing. No new item, no change to the loot.
 - **A tape keeps its game.** A quick right click meant something else in recorded sessions. The sights are a switch of the full game, `FANG_SIGHTS` (settings.rs, `FULL`): a
