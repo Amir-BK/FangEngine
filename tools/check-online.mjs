@@ -329,15 +329,18 @@ try {
     await until('a thing on the ground', 5, () => pages.every((p) => last(p.log).ground === 1)).catch(() => {});
     const lies = pages.map((p) => last(p.log));
     check('one drops a stack, and it lies there for both', lies.every((s) => s.ground === 1) && dropped && !lies[0].bag.includes(`9:${dropped}`) && lies[1].bag === 'empty', lies.map((s) => [s.ground, s.bag]));
-    // (a picture of it: the first steps back from it, or its own back would hide it, and looks down)
+    // (pictures of it: the first steps back from it and looks past it on either side, or its own back would hide it)
     await ann.evaluate("fang.input.keyDown('KeyS')");
-    await sleep(900);
-    await ann.evaluate("fang.input.keyUp('KeyS')");
-    await ann.evaluate('fang.input.move(0, 200)');
     await sleep(700);
-    const ground = await ann.send('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(`${OUT}/ground.png`, Buffer.from(ground.data, 'base64'));
-    await ann.evaluate('fang.input.move(0, -200)');
+    await ann.evaluate("fang.input.keyUp('KeyS')");
+    await ann.evaluate('fang.input.move(-260, 160)');
+    for (const side of ['left', 'right']) {
+      await sleep(700);
+      const ground = await ann.send('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(`${OUT}/ground-${side}.png`, Buffer.from(ground.data, 'base64'));
+      if (side === 'left') await ann.evaluate('fang.input.move(520, 0)');
+    }
+    await ann.evaluate('fang.input.move(-260, -160)');
     // (the cupboard is empty, so what can be taken now is what lies there: the second turns about until it has it before it, and steps nearer if it does not)
     let turns = 0;
     const from = lies[1];
