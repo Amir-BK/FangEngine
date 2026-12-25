@@ -352,6 +352,36 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
 - **From a ladder** a thing falls to the foot, as in the game for one, and a swimmer lets go of nothing: `check-step.sh` looks at both at every step of its tours.
 - **Not tried:** the limits of 64 in a chunk and 4096 in all (proved of `put`, but no client has run into them).
 
+### Slice 4: zombies for many
+
+Written on 25 December 2026, before most of it. Every zombie on the island is the server's: all players see the same ones at the same places, a zombie chooses between several players, and the killed come back by the table under "Resets". Protocol 7, save
+format 4. Fights, wounds, needs and death stay in slice 5. In three steps, each with its check: **4a** residents that stand and stroll are told and drawn; **4b** senses, minds and the choice of a player, with the mode's speeds; **4c** the killed, their return and the save.
+
+- **What it costs, measured before it was written** (16 towns far apart, everybody within 3 chunks of 16 players in the world at once, one core of the owner's PC; `manycheck horde 16`): 1,689 residents in 784 chunks, 1,586 of them in the world. A step of one that strolls takes 2.2 us, of one that is after somebody and goes
+  round houses 5.8 us, a line of sight 1.3 to 4.5 us, planning a chunk 11 us. If all of them strolled that is 3.5 ms a step, of 33. So there is no cheap kind of zombie for the distance and no limit for each player, only one for the whole island (2,048).
+- **Where the line runs between `.rt` and `.rs`.** Whatever is a rule is plain Rattle and proved, whatever asks for walls, doors or ways is worldlib's, which single player has too. A number that decides something never comes out of worldlib: it answers "seen or not", "so far came it".
+
+| Plain Rattle | `worldlib::horde` (`.rs`) |
+|---|---|
+| `minds` (new, total): whom one is after, what it does and for how long, what it hears and from how far it sees, when it gives up | who lives in a chunk, by the plan of single player |
+| `areas`: who is dead, when they come back, the save | where one stands when it comes into the world, in its house or before it |
+| `wire`: the message | whether a line of sight is free |
+| `worldserver`: who is awake, the order of a step, who is told what | one step on foot: the way through doors, walls, water, the others that push |
+
+- **A resident is there once or not at all.** Its number is its chunk and its place in it. A chunk is planned when somebody is within 3 chunks of it, and its residents come into the world where nobody can see that happen (single player's rule: never within 9 m, within 57 m only out of sight), or around somebody who has only just arrived. One that is more than 4
+  chunks from everybody is gone from the world, and is at home when somebody comes again. So a place needs no record unless somebody was killed there, and where a zombie stood is not saved.
+- **Who lives where is secret.** The plan has a number mixed in that is made from the world's secret, as the houses' loot has. Whoever knows the seed does not know the residents.
+- **Whom it is after** (`minds::choice`): the nearest of those it sees; the one that it is after already counts as if the square of its distance were half, so two who walk side by side do not have it run to and fro. It looks five times a second. Out of sight it knows for 15 s where that one is, as in single player. Who arrived less than 10 s ago is not noticed.
+- **Noises** are the steps of the figures (sneaking 25 units, walking 110, running 160, swimming 60) and the cry of one that has noticed somebody. A wall takes a third of them.
+- **It is always day**, for there is no clock on the server yet. They see as far as by day; night and weather come with the clock.
+- **Zombies are not in the way of a player's step.** Client and server walk a figure without them, so walking stays free of corrections. It is they who keep off, as in single player.
+- **How fast they are** goes by the mode's `fast` (`mode.rs`), and so does who is among them: arcade has more ferals.
+- **The message** (`Tell::Herd`, 14): the step, the middle chunk, and every zombie within 3 chunks of it, at every report, 15 a second, not to a line that is behind. A zombie is 13 bytes: number, place (eighths of a unit from the corner of what is told, the height in halves), direction, kind, state. 105 of them, the most round one place in the measurement, are 20 KB a second; a village
+  has a fifth of that. It is told whole each time, so a report that was left out costs nothing. (Leaving out those that stand still would save about a third.)
+- **The client** draws them a moment in the past, between two messages, with everything single player has for it: figures, poses, voices. A zombie that is not in a message any more is gone.
+- **The dead** are a record a chunk (`areas`, `dens.rt`): one bit for each of the eight, and when the last one was killed. After 20 minutes with nobody within 5 chunks a third of them (at least one) is alive again, after 10 more the next, then the rest and the record is gone. The gate is `is_due`, as for doors and loot.
+- **Not in it:** climbing ladders after somebody, beating at doors, the night's pack, the director's hordes. A shut door holds them; that they break it belongs to the blows of slice 5.
+
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
 

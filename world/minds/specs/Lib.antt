@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use Bool, List, cond, eqb, leb, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
+from Rattle.minds.types use choice-Place as Place, choice-Seen as Seen, mind-Head as Head
+from Rattle.minds.types.mind-Mind use Hunts, Sees
+
+-- How far apart two numbers are, but never more than 2 ^ 24.
+abbrev pub along : ℕ → ℕ → ℕ
+along a b = min ((a - b) + (b - a)) 16777216
+
+abbrev pub gap : Place → Place → ℕ
+gap a b = along a.x b.x * along a.x b.x + along a.y b.y * along a.y b.y
+
+-- What decides whom a zombie goes after: the one it is after already counts half.
+abbrev pub weight : ℕ → Seen → ℕ
+weight held s = cond (eqb s.who held) (s.gap / 2) s.gap
+
+-- One that hunts saw the same one before, or hunted it already; and it knows for a step less than it did, and never for longer than 15 seconds after it saw it.
+abbrev pub hunting : Head → Head → Type 0
+hunting was is = ((was.mind ≡ Sees) ⊎ (was.mind ≡ Hunts)) × (is.after ≡ was.after) × (is.knows < was.knows)
+
+abbrev pub in_sight : ℕ → Bool → Bool
+in_sight gap sneaks = cond sneaks (leb gap (53760 * 53760)) (leb gap (107520 * 107520))
+
+-- How far a noise carries, at the most 1000000, and through a wall.
+abbrev pub carried : ℕ → ℕ
+carried loud = min loud 1000000
+
+abbrev pub muffled : ℕ → ℕ
+muffled loud = carried loud * 13 / 20

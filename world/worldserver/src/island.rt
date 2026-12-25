@@ -4,6 +4,7 @@
 
 use crate::dice::Dice;
 use crate::ground::{Ground, Rounds};
+use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
 use areas::bag;
 use areas::book;
@@ -12,6 +13,7 @@ use areas::ground::{self, Thing};
 use areas::resets::Eye;
 use areas::save::{Bagged, Door, Folk, Kept, Save};
 use gate::pace::{Pace, SAVED_MOST};
+use minds::choice::Place;
 use wire::tell::{Own, Pocket};
 use worldlib::character::Character;
 use worldlib::doorways::{DoorLeft, DoorName};
@@ -97,6 +99,8 @@ pub struct Player {
     pub alone: u32,
     /// Steps that it has been here with a line.
     spent: u32,
+    /// Steps that its figure has stood on the island without a break: who has only just come is not noticed by the zombies.
+    pub since: u32,
     waiting: Vec<Asked>,
     works: Vec<Work>,
     /// What it has, and whether its client has yet to hear of a change.
@@ -111,11 +115,14 @@ pub struct Player {
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, looks, restyled: false, here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, waiting: Vec::new(), works: Vec::new(), bag: empty(), rebagged: true, busy: 0, pace: Pace::new(), tries: 0 }
     }
 
     /// Its player is there (again), with a new line: what the old one still had to say is void.
     pub fn joins(&mut self) {
+        if !self.here {
+            self.since = 0;
+        }
         self.here = true;
         self.alone = 0;
         self.answered = 0;
@@ -184,6 +191,7 @@ pub struct Island {
     pub houses: Houses,
     pub ground: Ground,
     pub rounds: Rounds,
+    pub horde: Horde,
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
 }
@@ -274,14 +282,14 @@ fn folk_of(p: &Player) -> Folk
 impl Island {
     /// Takes a few seconds: the roads and rivers of the whole island are laid.
     #[unconfined]
-    pub fn new(seed: &str) -> Island {
+    pub fn new(seed: &str, chance: u64) -> Island {
         let mut world = World::for_many(seed, VIEW);
         world.pictures = false;
         walker::dress(&mut world);
         let stamp = walker::stamp(&mut world);
         let rules = walker::rules(&world);
         let home = walker::home(&world);
-        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), renewed: false }
+        Island { world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -487,6 +495,8 @@ impl Island {
                 let p = &mut self.players[at];
                 if self.houses.take(&self.world, &p.feet, &mut self.near, &mut p.bag, (lot_x, lot_y, id, want), now) {
                     p.rebagged = true;
+                    let s = p.feet.seen();
+                    self.horde.noise(Place { x: s.x, y: s.y, z: s.z }, SEARCHING);
                 }
                 p.busy = HANDS;
             }
@@ -700,6 +710,9 @@ impl Island {
             if p.here && p.alone == 0 {
                 p.spent = p.spent.saturating_add(1);
             }
+            if p.here && p.placed {
+                p.since = p.since.saturating_add(1);
+            }
             if p.here && p.alone > 0 {
                 p.alone = p.alone.saturating_add(1);
                 if p.alone > STANDS_ON || !p.placed {
@@ -737,6 +750,7 @@ impl Island {
             }
             at += 1;
         }
+        self.horde.step(&self.world, &self.players, &self.home);
         self.renew(now);
         gone
     }

@@ -7,9 +7,12 @@
 //                                    KEPT: a file for what has to be so still when the server has been started again,
 //   netwalk back URL WORD KEPT       which this looks at
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
-//   netwalk come URL WORD KEPT, carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
+//   netwalk come URL WORD KEPT [PLAYERS], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
+//   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
+//   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
 mod ground;
+mod horde;
 mod ladder;
 mod loot;
 
@@ -122,6 +125,7 @@ struct Client {
     told: Option<[f64; 3]>,
     stood: [f64; 3], // where a hurrying one was when it last looked whether something stops it
     hasty: Option<Clock>,
+    herds: Option<Vec<horde::Report>>, // what it is told of zombies, if that is kept
     waits: Vec<f64>, // inputs not answered yet, each frame
     near: Vec<Obstacle>,
     asked: u32,             // frames until it asks for a door again
@@ -155,6 +159,7 @@ impl Client {
             way_told: 0.0,
             told: None,
             stood: [0.0; 3],
+            herds: None,
             hasty: None,
             waits: Vec::new(),
             near: Vec::new(),
@@ -267,6 +272,11 @@ impl Client {
                 match m[0] {
                     3 => self.came_heard.push(m[1] as u16 | (m[2] as u16) << 8),
                     4 => self.left_heard.push(m[1] as u16 | (m[2] as u16) << 8),
+                    horde::HERD => {
+                        if let Some(h) = self.herds.as_mut() {
+                            h.push(horde::Report::of(now, &m));
+                        }
+                    }
                     _ => {}
                 }
                 let (was, had) = (self.led.corrected, self.led.worst);
@@ -827,13 +837,25 @@ fn main() {
         return ground::again(world, stamp, &args[2], &args[3]);
     }
     if args[1] == "come" {
-        return ladder::come(world, stamp, &args[2], &args[3], &args[4]);
+        return ladder::come(world, stamp, &args[2], &args[3], &args[4], number(5, 2.0) as usize);
     }
     if args[1] == "carry" {
         return ladder::carry(world, &args[2], &args[3]);
     }
     if args[1] == "climb" {
         return ladder::climb(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
+    }
+    if args[1] == "towns" {
+        return horde::towns(world, &args[2], &args[3], &args[4..]);
+    }
+    if args[1] == "horde" {
+        return horde::meet(world, stamp, &args[2], &args[3], &args[4], &args[5]);
+    }
+    if args[1] == "horde-again" {
+        return horde::again(world, stamp, &args[2], &args[3], &args[4], &args[5]);
+    }
+    if args[1] == "full" {
+        return horde::full(stamp, &args[2], &args[3], &args[4], number(5, 60.0));
     }
     let (url, word) = (args[1].clone(), args[2].clone());
     let mut s = Stage3::new(world, number(4, 100.0), number(5, 40.0));

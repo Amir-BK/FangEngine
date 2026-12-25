@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use length, ◌≤◌
 from Rattle.areas.specs use all_of, bagged_short, folk_short, house_short
-from Rattle.worldserver.crate.given use island-impl-Island-remember-given, others-given
+from Rattle.worldserver.crate.given use horde-impl-Horde-told-given, island-impl-Island-remember-given, others-given
 
 abbrev pub others {𝓁} : others-given {𝓁, _}
 others = record {
@@ -17,4 +17,9 @@ island-impl-Island-remember = record {
   houses = λ now. (length now.houses ≤ 65535) × all_of house_short now.houses;
   doors = λ now. length now.doors ≤ 65535;
   things = λ now. length now.things ≤ 65535;
+}
+
+abbrev pub horde-impl-Horde-told {𝓁} : horde-impl-Horde-told-given {𝓁, _}
+horde-impl-Horde-told = record {
+  each = λ now. length now.list ≤ 512;
 }

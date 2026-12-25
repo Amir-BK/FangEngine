@@ -1,0 +1,143 @@
+//! What a zombie is doing, and what it does next: the rules of the game for one (survival's senses.rs), with several players and in steps.
+
+use crate::choice::{gap, Place};
+
+/// How long what it does lasts, in steps.
+pub const STANDS: u16 = 45;
+pub const STANDS_MORE: u16 = 75;
+pub const STROLLS: u16 = 90;
+pub const STROLLS_MORE: u16 = 120;
+/// It goes to look where a noise was, where it saw somebody last, and where a hunt has run out.
+pub const LOOKS_NOISE: u16 = 150;
+pub const LOOKS_LAST: u16 = 30;
+/// It knows where somebody is that it has lost sight of for so long. (specs' `hunting` has the same number.)
+pub const KNOWS: u16 = 450;
+/// One that has given up takes no notice of anything for so long.
+pub const RESTS: u16 = 150;
+
+/// So near a place (10 game units, squared) it is there.
+const THERE: u64 = 6553600;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mind {
+    /// Nothing is on its mind: it stands about,
+    Stands,
+    /// or strolls.
+    Strolls,
+    /// It goes to look at something.
+    Looks,
+    /// It sees somebody and is after them.
+    Sees,
+    /// It has lost sight of them and knows where they are for a while.
+    Hunts,
+}
+
+/// Somebody to be after, and where.
+#[derive(Clone, Copy)]
+pub struct Quarry {
+    pub who: u16,
+    pub at: Place,
+}
+
+#[derive(Clone, Copy)]
+pub struct Head {
+    pub mind: Mind,
+    /// The player it is after, 0: nobody.
+    pub after: u16,
+    /// Where it goes.
+    pub goal: Place,
+    /// Steps that what it does still lasts.
+    pub left: u16,
+    /// Steps that it still knows where the one is that it has lost sight of,
+    pub knows: u16,
+    /// and that it still takes no notice of anything.
+    pub rest: u16,
+}
+
+/// What comes of the dice of a step.
+#[derive(Clone, Copy)]
+pub struct Rolls {
+    /// 0 to 1023: how long it stands or strolls.
+    pub long: u16,
+    /// A place far off, any way round, that a stroll leads towards.
+    pub way: Place,
+}
+
+fn stands(goal: Place, long: u16, rest: u16) -> Head
+    ensures { result ≡ record { mind = types.mind-Mind.Stands; after = 0; goal = goal; left = 45 + long % 1024 * 75 / 1024; knows = 0; rest = rest } }
+{
+    Head { mind: Mind::Stands, after: 0, goal, left: STANDS + ((long as u32 % 1024) * (STANDS_MORE as u32) / 1024) as u16, knows: 0, rest }
+}
+
+/// One that wanted to go somewhere and does not get there takes a rest.
+pub fn gives_up(h: &Head, here: &Place) -> Head
+    ensures calm { result.mind ≡ types.mind-Mind.Stands }
+    ensures free { result.after ≡ 0 }
+    ensures rests { h.now.mind ≢ types.mind-Mind.Strolls → 0 < result.rest }
+{
+    let rest = if h.mind == Mind::Strolls { h.rest } else { RESTS };
+    Head { mind: Mind::Stands, after: 0, goal: *here, left: if h.mind == Mind::Strolls { STANDS } else { RESTS }, knows: 0, rest }
+}
+
+/// One step of what goes on in the head of one that stands at `here`. `seen`: whom it is after of those it sees now; `heard`: where the noise was that
+/// it hears now; `lost`: where the one is now that it was after, if there still is one.
+pub fn think(h: &Head, here: &Place, seen: Option<Quarry>, heard: Option<Place>, lost: Option<Place>, rolls: &Rolls) -> Head
+    ensures sees {
+        (q : types.mind-Quarry) → seen ≡ Some q → h.now.rest ≡ 0 →
+        (result.mind ≡ types.mind-Mind.Sees) × (result.after ≡ q.who) × (result.goal ≡ q.at)
+    }
+    ensures blind { result.mind ≡ types.mind-Mind.Sees → (h.now.rest ≡ 0) × (seen ≢ None) }
+    ensures hunts { result.mind ≡ types.mind-Mind.Hunts → specs.hunting h.now result × (h.now.rest ≡ 0) × (seen ≡ None) × (lost ≡ Some result.goal) }
+    ensures alone { result.mind ≢ types.mind-Mind.Sees → result.mind ≢ types.mind-Mind.Hunts → result.after ≡ 0 }
+    ensures resting { result.rest ≡ h.now.rest - 1 }
+{
+    let rest = h.rest.saturating_sub(1);
+    let mut left = h.left.saturating_sub(1);
+    let mut mind = h.mind;
+    let mut goal = h.goal;
+    if h.rest == 0 {
+        if let Some(q) = seen {
+            return Head { mind: Mind::Sees, after: q.who, goal: q.at, left: LOOKS_LAST, knows: KNOWS, rest };
+        }
+        if mind == Mind::Sees || mind == Mind::Hunts {
+            if h.knows > 0 {
+                if let Some(at) = lost {
+                    return Head { mind: Mind::Hunts, after: h.after, goal: at, left: LOOKS_LAST, knows: h.knows - 1, rest };
+                }
+            }
+            mind = Mind::Looks;
+        }
+        if let Some(at) = heard {
+            mind = Mind::Looks;
+            goal = at;
+            left = LOOKS_NOISE;
+        }
+        if mind == Mind::Looks {
+            if left > 0 && gap(here, &goal) > THERE {
+                return Head { mind, after: 0, goal, left, knows: 0, rest };
+            }
+            return stands(*here, rolls.long, rest);
+        }
+    }
+    if left > 0 {
+        let mind = if mind == Mind::Strolls { Mind::Strolls } else { Mind::Stands };
+        return Head { mind, after: 0, goal, left, knows: 0, rest };
+    }
+    if mind == Mind::Strolls {
+        return stands(*here, rolls.long, rest);
+    }
+    Head { mind: Mind::Strolls, after: 0, goal: rolls.way, left: STROLLS + ((rolls.long as u32 % 1024) * (STROLLS_MORE as u32) / 1024) as u16, knows: 0, rest }
+}
+
+/// How fast it goes, 256ths of a game unit a step, if it is as fast as `pace` when it is after somebody.
+pub fn goes(mind: Mind, pace: u16, feral: bool) -> u16
+    ensures still { mind ≡ types.mind-Mind.Stands → result ≡ 0 }
+{
+    match mind {
+        Mind::Stands => 0,
+        Mind::Strolls => 154,
+        Mind::Looks => ((pace as u32) * 17 / 20) as u16,
+        Mind::Sees => if feral && pace < 60000 { ((pace as u32) * 21 / 20) as u16 } else { pace },
+        Mind::Hunts => pace,
+    }
+}

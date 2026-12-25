@@ -1,0 +1,9 @@
+//! What the zombies of a shared world have in their heads: whom each of them is after, what it wants and for how long, when it gives up. Nothing here
+//! asks the world: whether one sees somebody, and where a step leads, is worldlib's (its horde.rs), and comes in as a number. Times are in steps of a
+//! 30th of a second, places as wire has them: 256ths of a game unit from -2^31.
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod choice;
+pub mod mind;
+pub mod senses;

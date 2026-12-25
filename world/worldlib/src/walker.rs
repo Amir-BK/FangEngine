@@ -88,7 +88,7 @@ pub fn angle_of(turn: u16) -> f32 {
     wrap_angle((turn as f32) * (TWO_PI / 65536.0))
 }
 
-fn grid(v: f64) -> u32 {
+pub fn grid(v: f64) -> u32 {
     let g = (v * 256.0 + 2147483648.0).floor();
     g.max(0.0).min(4294967295.0) as u32
 }

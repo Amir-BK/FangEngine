@@ -11,10 +11,11 @@ from Rattle.wire.crate.needs use
     tell-others-returns-clause-whole-goal, tell-others-returns-in_err-o-clause-whole-goal,
     tell-others-returns-then-not-done-clause-whole-goal,
     tell-marks-each-preserved-goal, tell-marks-returns-in_err-m-clause-whole-goal,
-    tell-pockets-each-preserved-goal, tell-pockets-returns-in_err-p-clause-whole-goal
+    tell-pockets-each-preserved-goal, tell-pockets-returns-in_err-p-clause-whole-goal,
+    tell-zombies-each-preserved-goal, tell-zombies-returns-in_err-o-clause-whole-goal
 from Rattle.wire.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there as item-there, on as item-on
 from Rattle.wire.crate.proofs.Others use ended, more-there, on, others_bytes-append
-from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, pocket_bytes, pocket_fits
+from Rattle.wire.specs use all_of, each_bytes, mark_bytes, mark_fits, other_bytes, others_bytes, pocket_bytes, pocket_fits, zombie_bytes, zombie_fits
 
 pub mod Lists
 pub mod Others
@@ -116,3 +117,27 @@ tell-pockets-returns-in_err-p-clause-whole known v fit long is =
   let there = item-there pocket_bytes pocket_fits known.each.out known.each.r known.each.left v known.pocket-p.result
     (λ a rest fits at. (known.pocket-p.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
   grind (there.1, known.in_err-p.is)
+
+pub tell-zombies-each-preserved {𝓁} : tell-zombies-each-preserved-goal {𝓁}
+tell-zombies-each-preserved known =
+  let o = known.in_ok-o.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.zombie-o.ensures.only o known.in_ok-o.is in
+  let more : each_bytes zombie_bytes known.borrow-push.new ≡ each_bytes zombie_bytes known.each.out ++ zombie_bytes o =
+    ap (each_bytes zombie_bytes) pushed ∙ each_bytes-one-more zombie_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes zombie_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes zombie_bytes known.each.out) (zombie_bytes o) known.borrow-zombie.new)
+      ∙ ap (λ l. l ++ known.borrow-zombie.new) (sym more)
+  , subst (all_of zombie_fits) (sym pushed) (all_of-one-more zombie_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all fit long is.
+      let next = item-on zombie_bytes zombie_fits known.each.out known.each.r known.borrow-zombie.new known.each.left all o
+        (λ a rest fits at. let read = known.zombie-o.ensures.whole a rest fits at in (sym known.in_ok-o.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub tell-zombies-returns-in_err-o-clause-whole {𝓁} : tell-zombies-returns-in_err-o-clause-whole-goal {𝓁}
+tell-zombies-returns-in_err-o-clause-whole known v fit long is =
+  let there = item-there zombie_bytes zombie_fits known.each.out known.each.r known.each.left v known.zombie-o.result
+    (λ a rest fits at. (known.zombie-o.ensures.whole a rest fits at).0) known.each-test.is (known.each.invariant.3 v fit long is) in
+  grind (there.1, known.in_err-o.is)

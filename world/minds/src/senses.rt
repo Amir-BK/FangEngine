@@ -1,0 +1,97 @@
+//! How far a zombie sees and hears. Whether a wall is between is asked of the world, and only where it decides.
+
+use crate::choice::{gap, Place};
+
+ghost { from Prim.Native.Nat use suc };
+
+/// How far it sees somebody, in 256ths of a game unit: on their feet, and sneaking.
+const SIGHT: u64 = 107520;
+const SIGHT_SNEAKING: u64 = 53760;
+/// The loudest noise there is, in the same measure.
+const LOUDEST: u32 = 1000000;
+
+/// Is somebody whose place is `gap` away (squared) near enough to be seen at all?
+pub fn in_sight(gap: u64, sneaks: bool) -> bool
+    ensures { result ≡ specs.in_sight gap sneaks }
+{
+    if sneaks { gap <= SIGHT_SNEAKING * SIGHT_SNEAKING } else { gap <= SIGHT * SIGHT }
+}
+
+/// What a noise is to one so far away.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Ear {
+    Deaf,
+    /// It hears it unless there is a wall between.
+    Open,
+    Hears,
+}
+
+/// A noise that carries `loud` carries 13 twentieths of that through a wall.
+pub fn ear(gap: u64, loud: u32) -> Ear
+    ensures deaf { result ≡ types.senses-Ear.Deaf → specs.carried loud * specs.carried loud < gap }
+    ensures open { result ≡ types.senses-Ear.Open → (gap ≤ specs.carried loud * specs.carried loud) × (specs.muffled loud * specs.muffled loud < gap) }
+    ensures hears { result ≡ types.senses-Ear.Hears → gap ≤ specs.muffled loud * specs.muffled loud }
+{
+    let far = (if loud < LOUDEST { loud } else { LOUDEST }) as u64;
+    let near = far * 13 / 20;
+    if gap <= near * near {
+        Ear::Hears
+    } else if gap <= far * far {
+        Ear::Open
+    } else {
+        Ear::Deaf
+    }
+}
+
+/// How long one has tried to get along, and from where.
+#[derive(Clone, Copy)]
+pub struct Track {
+    pub from: Place,
+    /// Steps that it has wanted to go and not come far from there,
+    pub still: u16,
+    /// and that something has held it up.
+    pub pressed: u16,
+    /// The side, 1 or 2, on which it tries to get round it.
+    pub side: u8,
+}
+
+/// So far from a spot (60 game units, squared) one has left it; steps after which one gives up, tries to get round, and tries the other side.
+const LEFT: u64 = 235929600;
+const GIVES_UP: u16 = 240;
+const ROUND_AFTER: u16 = 6;
+const OTHER_SIDE: u16 = 105;
+
+/// After a step in which it `wanted` to go so far and `came` so far. `shore`: water held it; `wades`: it goes slowly for that reason and no other.
+pub fn tries(t: &Track, here: &Place, wanted: u16, came: u16, shore: bool, wades: bool) -> Track
+    ensures slowly { result.still ≤ suc t.now.still }
+    ensures away { 235929600 < specs.gap here.now t.now.from → shore ≡ false → result.still ≡ 0 }
+    ensures idle { wanted ≡ 0 → shore ≡ false → result.still ≡ 0 }
+{
+    if shore {
+        return Track { from: t.from, still: t.still.saturating_add(1), pressed: 0, side: t.side };
+    }
+    if wanted == 0 || wades || gap(here, &t.from) > LEFT {
+        let holds = wanted > 0 && !wades && (came as u32) * 2 < wanted as u32;
+        return Track { from: *here, still: 0, pressed: if holds { t.pressed.saturating_add(1) } else { 0 }, side: t.side };
+    }
+    let still = t.still.saturating_add(1);
+    if (came as u32) * 2 >= wanted as u32 {
+        return Track { from: t.from, still, pressed: 0, side: t.side };
+    }
+    if t.pressed >= OTHER_SIDE {
+        return Track { from: t.from, still, pressed: ROUND_AFTER, side: if t.side == 1 { 2 } else { 1 } };
+    }
+    Track { from: t.from, still, pressed: t.pressed + 1, side: t.side }
+}
+
+/// Is it time to give up?
+pub fn is_stuck(t: &Track) -> bool
+    ensures { result ≡ true → 240 < t.now.still }
+{
+    t.still > GIVES_UP
+}
+
+/// The side on which it steps aside now, 0: it does not.
+pub fn aside(t: &Track) -> u8 {
+    if t.pressed >= ROUND_AFTER { t.side } else { 0 }
+}

@@ -1,0 +1,430 @@
+//! The zombies of the island. There is one list of those that are awake, and every player is told of the same ones. A chunk's residents are at home until
+//! somebody is near, then they come into the world out of everybody's sight, and when nobody is near any more they are at home again. What goes on in
+//! a head, whom it is after and when it gives up is proved in minds; where a step leads and what is in sight is asked of worldlib (its horde.rs).
+
+use minds::choice::{self, gap, Place, Seen};
+use minds::mind::{self, Head, Mind, Quarry, Rolls};
+use minds::senses::{self, Ear, Track};
+use wire::near;
+use wire::tell::{self, Tell};
+use worldlib::horde::{residents, Body, Herd, Resident, Wish};
+use worldlib::walker::{Feet, SNEAKS, SWIMS};
+use worldlib::world::World;
+
+use crate::dice::Dice;
+use crate::island::{shifted, Player};
+
+/// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
+const WAKES: u16 = 3;
+const STAYS: u16 = 4;
+/// At most so many are awake on the whole island: 16 towns full of them are 1,600.
+const AWAKE_MOST: usize = 2048;
+/// Nobody comes into the world as near as NEVER to somebody, nor within IN_VIEW in sight; squares of 256ths of a game unit (300 and 1900).
+const NEVER: u64 = 5898240000;
+const IN_VIEW: u64 = 236584960000;
+/// For so many steps one who has come to the island has seen nothing yet, but nobody is put as near as this (600), and for so many no zombie takes notice.
+const FRESH: u32 = 90;
+const FRESH_CLEAR: u64 = 23592960000;
+const UNNOTICED: u32 = 300;
+/// Steps from one look round to the next, and from one footstep to the next that is heard.
+const LOOK_EVERY: u32 = 6;
+const STEP_EVERY: u32 = 18;
+/// How far noises carry, 256ths of a game unit: steps (sneaking, walking, running, swimming), and the cry of one that has noticed somebody (a feral's).
+const SNEAKING: u32 = 6400;
+const WALKING: u32 = 28160;
+const RUNNING: u32 = 40960;
+const SWIMMING: u32 = 15360;
+const CRY: u32 = 84480;
+const SHRIEK: u32 = 166400;
+pub const SEARCHING: u32 = 56320;
+/// A figure that is quicker than this (200 game units a second, in 256ths) runs, and one that is slower than that stands.
+const RUNS: u16 = 51200;
+const STANDS: u16 = 2560;
+/// A zombie does not come nearer to the one it is after: the sum of both their girths, less a little, 256ths of a game unit.
+const FERAL: u8 = 1;
+const BRUTE: u8 = 4;
+
+/// Somebody on the island, as the zombies have them.
+#[derive(Clone, Copy)]
+struct Figure {
+    who: u16,
+    feet: Feet,
+    at: Place,
+    area: (u16, u16),
+    speed: u16,
+    since: u32,
+}
+
+/// A noise, and where one goes to look that hears it.
+#[derive(Clone, Copy)]
+struct Noise {
+    at: Place,
+    look: Place,
+    loud: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Zombie {
+    pub body: Body,
+    pub head: Head,
+    pace: u16,
+    track: Track,
+    /// Whom it saw when it last looked round, 0: nobody.
+    sees: u16,
+    /// The chunk where it lives.
+    home: (u16, u16),
+}
+
+/// A chunk near somebody: those of its residents who are not in the world.
+#[derive(Drop)]
+struct Home {
+    area: (u16, u16),
+    folk: Vec<Resident>,
+}
+
+#[derive(Drop)]
+pub struct Horde {
+    pub list: Vec<Zombie>,
+    herd: Herd,
+    homes: Vec<Home>,
+    noises: Vec<Noise>,
+    dice: Dice,
+    /// What makes the residents of this world others than those of any other one with the same seed.
+    pub salt: u32,
+    /// The mode's (survival's mode.rs): whether they are quick.
+    pub fast: bool,
+    clock: u32,
+    turn: usize,
+}
+
+fn apart(a: u16, b: u16) -> u16 {
+    if a < b { b - a } else { a - b }
+}
+
+fn within(a: (u16, u16), b: (u16, u16), most: u16) -> bool {
+    apart(a.0, b.0) <= most && apart(a.1, b.1) <= most
+}
+
+fn place_of(b: &Body) -> Place {
+    Place { x: b.x, y: b.y, z: b.z }
+}
+
+#[unconfined]
+fn area_of(b: &Body) -> (u16, u16) {
+    let c = b.chunk();
+    (shifted(c[0]), shifted(c[1]))
+}
+
+/// How near it comes to the one it is after.
+fn near_of(kind: u8) -> u16 {
+    if kind == FERAL {
+        6656
+    } else if kind == BRUTE {
+        11008
+    } else {
+        8192
+    }
+}
+
+fn find(figures: &[Figure], who: u16) -> Option<Figure> {
+    for f in figures {
+        if f.who == who {
+            return Some(*f);
+        }
+    }
+    None
+}
+
+/// The number of what it does, for the clients: 0 nothing, 1 strolls, 2 looks, 3 sees somebody, 4 hunts.
+fn state_of(m: Mind) -> u8 {
+    match m {
+        Mind::Stands => 0,
+        Mind::Strolls => 1,
+        Mind::Looks => 2,
+        Mind::Sees => 3,
+        Mind::Hunts => 4,
+    }
+}
+
+impl Horde {
+    #[unconfined]
+    pub fn new(seed: u64) -> Horde {
+        Horde { list: Vec::new(), herd: Herd::new(), homes: Vec::new(), noises: Vec::new(), dice: Dice::new(seed), salt: 1, fast: false, clock: 0, turn: 0 }
+    }
+
+    /// Something is to be heard at a place.
+    pub fn noise(&mut self, at: Place, loud: u32) {
+        self.noises.push(Noise { at, look: at, loud });
+    }
+
+    #[unconfined]
+    fn figures(players: &[Player]) -> Vec<Figure> {
+        let mut out: Vec<Figure> = Vec::new();
+        for p in players {
+            if p.here && p.placed {
+                let s = p.feet.seen();
+                let c = p.feet.chunk();
+                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: p.since });
+            }
+        }
+        out
+    }
+
+    /// May somebody see it if it comes into the world there?
+    #[unconfined]
+    fn shows(&mut self, world: &World, figures: &[Figure], b: &Body) -> bool {
+        let at = place_of(b);
+        for f in figures {
+            let d = gap(&f.at, &at);
+            if d < NEVER {
+                return true;
+            }
+            if f.since < FRESH {
+                if d < FRESH_CLEAR {
+                    return true;
+                }
+            } else if d < IN_VIEW && self.herd.is_seen(world, &f.feet, b) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn is_awake(&self, id: u32) -> bool {
+        for z in self.list.iter() {
+            if z.body.id == id {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Who is far from everybody goes home. One player's surroundings a step: chunks that have come near are peopled, and who waits at home there comes out.
+    #[unconfined]
+    fn people(&mut self, world: &World, figures: &[Figure], landing: &Feet) {
+        let mut kept: Vec<Zombie> = Vec::new();
+        for z in self.list.iter() {
+            let a = area_of(&z.body);
+            if figures.iter().any(|f| within(a, f.area, STAYS)) {
+                kept.push(*z);
+            } else {
+                // (somebody may still be near its home: that is looked through again, and it is there)
+                let home = z.home;
+                self.homes.retain(|h| h.area != home);
+            }
+        }
+        self.list = kept;
+        self.homes.retain(|h| figures.iter().any(|f| within(h.area, f.area, STAYS)));
+        if figures.len() == 0 {
+            return;
+        }
+        self.turn = self.turn.wrapping_add(1) % figures.len();
+        let (mx, my) = figures[self.turn].area;
+        let mut y = my.saturating_sub(WAKES);
+        while y <= my.saturating_add(WAKES) {
+            let mut x = mx.saturating_sub(WAKES);
+            while x <= mx.saturating_add(WAKES) {
+                self.home(world, figures, landing, (x, y));
+                if x == 65535 {
+                    break;
+                }
+                x += 1;
+            }
+            if y == 65535 {
+                break;
+            }
+            y += 1;
+        }
+    }
+
+    /// The home of one chunk.
+    #[unconfined]
+    fn home(&mut self, world: &World, figures: &[Figure], landing: &Feet, area: (u16, u16)) {
+        let mut at = 0;
+        while at < self.homes.len() && self.homes[at].area != area {
+            at += 1;
+        }
+        if at >= self.homes.len() {
+            if let Some(folk) = residents(world, area.0 as i32 - 32768, area.1 as i32 - 32768, landing, self.salt, self.fast) {
+                // (one that has gone with somebody is out, although its chunk was forgotten)
+                let mut there: Vec<Resident> = Vec::new();
+                for r in folk.iter() {
+                    if !self.is_awake(r.id) {
+                        there.push(*r);
+                    }
+                }
+                self.homes.push(Home { area, folk: there });
+            }
+            return;
+        }
+        let mut k = 0;
+        while at < self.homes.len() && k < self.homes[at].folk.len() {
+            let mut r = self.homes[at].folk[k];
+            if self.list.len() < AWAKE_MOST {
+                if let Some(body) = self.herd.comes(world, &mut r) {
+                    if !self.shows(world, figures, &body) {
+                        self.wakes(&r, body, area);
+                        if at < self.homes.len() && k < self.homes[at].folk.len() {
+                            let _ = self.homes[at].folk.remove(k);
+                        }
+                        continue;
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+
+    fn wakes(&mut self, r: &Resident, body: Body, home: (u16, u16)) {
+        let at = place_of(&body);
+        let head = Head { mind: Mind::Stands, after: 0, goal: at, left: 1 + (self.dice.below(120) % 120) as u16, knows: 0, rest: 0 };
+        self.list.push(Zombie { body, head, pace: r.pace, track: Track { from: at, still: 0, pressed: 0, side: 1 + (r.id % 2) as u8 }, sees: 0, home });
+    }
+
+    /// The footsteps of this moment.
+    fn steps(&mut self, figures: &[Figure]) {
+        for f in figures {
+            if f.speed > STANDS && f.since >= UNNOTICED && self.clock.wrapping_add(f.who as u32 * 5) % STEP_EVERY == 0 {
+                let loud = if f.feet.state & SWIMS != 0 {
+                    SWIMMING
+                } else if f.feet.state & SNEAKS != 0 {
+                    SNEAKING
+                } else if f.speed > RUNS {
+                    RUNNING
+                } else {
+                    WALKING
+                };
+                self.noises.push(Noise { at: f.at, look: f.at, loud });
+            }
+        }
+    }
+
+    /// Whom it sees when it looks round now: the choice between all of them.
+    #[unconfined]
+    fn looks(&mut self, world: &World, figures: &[Figure], z: &Zombie) -> u16 {
+        let here = place_of(&z.body);
+        let mut seen: Vec<Seen> = Vec::new();
+        for f in figures {
+            let d = gap(&here, &f.at);
+            if f.since >= UNNOTICED && senses::in_sight(d, f.feet.state & SNEAKS != 0) && self.herd.sees(world, &z.body, &f.feet) {
+                seen.push(Seen { who: f.who, at: f.at, gap: d });
+            }
+        }
+        match choice::choose(&seen, z.head.after) {
+            Some(i) => seen[i].who,
+            None => 0,
+        }
+    }
+
+    /// Where it goes to look at the newest noise that it hears of the first `count`.
+    #[unconfined]
+    fn hears(&mut self, world: &World, z: &Zombie, count: usize) -> Option<Place> {
+        let here = place_of(&z.body);
+        let mut n = count;
+        while n > 0 {
+            n -= 1;
+            if n >= self.noises.len() {
+                continue;
+            }
+            let noise = self.noises[n];
+            let heard = match senses::ear(gap(&here, &noise.at), noise.loud) {
+                Ear::Deaf => false,
+                Ear::Hears => true,
+                Ear::Open => !self.herd.is_walled(world, &z.body, [noise.at.x, noise.at.y, noise.at.z]),
+            };
+            if heard {
+                return Some(noise.look);
+            }
+        }
+        None
+    }
+
+    /// One step of one of them.
+    #[unconfined]
+    fn act(&mut self, world: &World, figures: &[Figure], i: usize, count: usize) {
+        if i >= self.list.len() {
+            return;
+        }
+        let mut z = self.list[i];
+        let here = place_of(&z.body);
+        if self.clock.wrapping_add((i % 1024) as u32) % LOOK_EVERY == 0 {
+            z.sees = if z.head.rest > 0 { 0 } else { self.looks(world, figures, &z) };
+        }
+        let seen = match find(figures, z.sees) {
+            Some(f) if z.sees != 0 => Some(Quarry { who: f.who, at: f.at }),
+            _ => None,
+        };
+        let after = z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts;
+        let heard = if after || seen.is_some() || z.head.rest > 0 { None } else { self.hears(world, &z, count) };
+        let lost = if z.head.after == 0 { None } else { find(figures, z.head.after).map(|f| f.at) };
+        let (east, south) = self.dice.ring(5000, 300, 400);
+        let way = Place { x: here.x.wrapping_add(east.wrapping_mul(256)).wrapping_sub(1280000), y: here.y.wrapping_add(south.wrapping_mul(256)).wrapping_sub(1280000), z: here.z };
+        let rolls = Rolls { long: (self.dice.below(1024) % 1024) as u16, way };
+        z.head = mind::think(&z.head, &here, seen, heard, lost, &rolls);
+        let feral = z.body.kind == FERAL;
+        if z.head.mind == Mind::Sees && !after {
+            // its cry has those near by look where it looks
+            self.noises.push(Noise { at: here, look: z.head.goal, loud: if feral { SHRIEK } else { CRY } });
+        }
+        let far = mind::goes(z.head.mind, z.pace, feral);
+        let hunts = z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts;
+        if far > 0 || self.herd.is_pushed(i) {
+            let g = z.head.goal;
+            let near = if hunts { near_of(z.body.kind) } else { 0 };
+            let round = z.head.mind != Mind::Strolls && far > 0;
+            let wish = if far > 0 { Wish { x: g.x, y: g.y, z: g.z, far, near, round, fans: hunts, aside: senses::aside(&z.track) } } else { Wish { x: here.x, y: here.y, z: here.z, far: 0, near: 0, round: false, fans: false, aside: 0 } };
+            let went = self.herd.go(world, i, &mut z.body, &wish);
+            let now = place_of(&z.body);
+            z.track = senses::tries(&z.track, &now, went.wanted, went.came, went.shore, went.wades);
+            if senses::is_stuck(&z.track) && z.head.mind != Mind::Sees {
+                z.head = mind::gives_up(&z.head, &now);
+                z.track.still = 0;
+            }
+        }
+        if i < self.list.len() {
+            self.list[i] = z;
+        }
+    }
+
+    /// One step of all of them. `landing`: nobody lives near where players arrive.
+    #[unconfined]
+    pub fn step(&mut self, world: &World, players: &[Player], landing: &Feet) {
+        self.clock = self.clock.wrapping_add(1);
+        let figures = Horde::figures(players);
+        self.people(world, &figures, landing);
+        self.steps(&figures);
+        self.herd.begin();
+        for z in self.list.iter() {
+            self.herd.put(&z.body, z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts);
+        }
+        // (a cry of this step is heard in the next)
+        let count = self.noises.len();
+        let mut i = 0;
+        while i < self.list.len() {
+            self.act(world, &figures, i, count);
+            i += 1;
+        }
+        let mut kept: Vec<Noise> = Vec::new();
+        let mut n = count;
+        while n < self.noises.len() {
+            kept.push(self.noises[n]);
+            n += 1;
+        }
+        self.noises = kept;
+    }
+
+    /// Everybody that is told to one who is in this chunk.
+    #[unconfined]
+    pub fn told(&self, step: u32, area_x: u16, area_y: u16) -> Tell
+        ensures { specs.tell_short result }
+    {
+        let mut list: Vec<tell::Zombie> = Vec::new();
+        'each: for z in self.list.iter() {
+            if list.len() < 512 && within(area_of(&z.body), (area_x, area_y), WAKES) {
+                let b = &z.body;
+                list.push(tell::Zombie { id: b.id, x: near::part(b.x, area_x), y: near::part(b.y, area_y), z: near::part_up(b.z), turn: (b.turn / 256) as u8, kind: b.kind, state: state_of(z.head.mind) });
+            }
+        }
+        Tell::Herd { step, area_x, area_y, list }
+    }
+}

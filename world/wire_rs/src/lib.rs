@@ -2,4 +2,5 @@
 
 pub mod ask;
 pub mod bytes;
+pub mod near;
 pub mod tell;

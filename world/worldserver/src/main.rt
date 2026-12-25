@@ -20,6 +20,7 @@
 mod dice;
 mod ground;
 mod guest;
+mod horde;
 mod houses;
 mod island;
 mod keeper;
@@ -50,7 +51,7 @@ use worldlib::doorways::DoorName;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 6;
+const PROTOCOL: u16 = 7;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -450,6 +451,8 @@ fn report(guests: &mut Vec<Guest>, isle: &Island, step: u32) {
             if i < isle.players.len() && isle.players[i].placed {
                 let p = &isle.players[i];
                 g.tell(&Tell::Now { step, answered: p.answered, waiting: p.waits(), own: own(&p.feet), others: others(&isle.players, i) });
+                let c = p.feet.chunk();
+                g.tell(&isle.horde.told(step, shifted(c[0]), shifted(c[1])));
             }
         }
     }
@@ -701,8 +704,9 @@ fn main() -> io::Result<()> {
     let listener = TcpListener::bind(o.listen.as_str())?;
     listener.set_nonblocking(true)?;
     let from = Instant::now();
-    let mut isle = Island::new(SEED);
     let mut bytes = [0u8; 8];
+    let _ = getrandom(&mut bytes, 0);
+    let mut isle = Island::new(SEED, u64::from_le_bytes(bytes));
     let _ = getrandom(&mut bytes, 0);
     let mut dice = Dice::new(u64::from_le_bytes(bytes));
     println!("worldserver: protocol {}, world {:08x} in {} ms, listening on {}", PROTOCOL, isle.sign, from.elapsed().as_millis(), o.listen);
@@ -718,6 +722,8 @@ fn main() -> io::Result<()> {
     if isle.houses.secret.len() < 16 {
         isle.houses.secret = new_key();
     }
+    isle.horde.salt = isle.houses.salt();
+    isle.horde.fast = desk.mode.fast;
     if o.sooner > 1 {
         println!("worldserver: everything is as it was again {} times sooner", o.sooner);
         isle.rounds.sooner = o.sooner;
@@ -760,7 +766,7 @@ fn main() -> io::Result<()> {
         worst = worst.max(took);
         spent = spent.saturating_add(took);
         if done % 1800 == 0 {
-            println!("step {}: {} lines, {} players, {} chunks, mean {} us, worst {} us", done, guests.len(), isle.count(), isle.chunks(), spent / 1800, worst);
+            println!("step {}: {} lines, {} players, {} zombies, {} chunks, mean {} us, worst {} us", done, guests.len(), isle.count(), isle.horde.list.len(), isle.chunks(), spent / 1800, worst);
             desk.mean = spent / 1800;
             desk.worst = worst;
             worst = 0;

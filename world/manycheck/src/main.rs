@@ -3,6 +3,7 @@
 // civic buildings, the richer look and an edit file. No pictures.
 //   manycheck          PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure; the same text every run
 //   manycheck times    milliseconds a chunk for one eye and for two, and of a tick with nothing to build for 32 (stderr)
+//   manycheck horde N  what the zombies round N eyes in N towns cost the server, call by call (stderr)
 //   manycheck mem N    the process's memory with a settled world of N eyes and no pictures (stderr; Linux)
 
 use worldgen::edits::{self, Edits};
@@ -11,7 +12,9 @@ use worldgen::isleroads::towns_of;
 use worldgen::roads::OMT_F;
 use worldlib::doors::DoorAt;
 use worldlib::game::SEEDS;
+use worldlib::horde::{residents, Herd, Wish};
 use worldlib::housewalk::Block;
+use worldlib::walker::{self, Feet};
 use worldlib::world::{World, INNER_KEEP, INNER_R};
 
 const RADIUS: i32 = 4;
@@ -880,6 +883,97 @@ fn times() {
     eprintln!("32 eyes, {} chunks, nothing to build ({} built): stream_many {:.3} ms a tick, prefetch_house_many {:.3} ms", w.live, built, tick, plan);
 }
 
+fn horde(n: usize) {
+    let mut w = many();
+    w.pictures = false;
+    let places = scattered(&w);
+    let eyes: Vec<[i32; 2]> = places[0..n.min(places.len())].to_vec();
+    w.set_eyes(&eyes);
+    let mut tally = Tally::new();
+    settle(&mut w, &mut tally);
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let home = walker::home(&w);
+    let mut herd = Herd::new();
+    let (mut born, mut all, mut most) = (Vec::new(), 0, 0.0f64);
+    let start = std::time::Instant::now();
+    for e in eyes.iter() {
+        for dy in -3..4 {
+            for dx in -3..4 {
+                let t = std::time::Instant::now();
+                if let Some(list) = residents(&w, e[0] + dx, e[1] + dy, &home, 77, true) {
+                    born.push((*e, list));
+                }
+                most = most.max(ms(t));
+                all += 1;
+            }
+        }
+    }
+    eprintln!("planned: {:.3} ms a chunk, {:.2} at worst, {} chunks", ms(start) / all as f64, most, all);
+    let mut bodies = Vec::new();
+    let mut feet = Vec::new();
+    let (mut lived, mut waits) = (0, 0);
+    let start = std::time::Instant::now();
+    for (e, list) in born.iter_mut() {
+        for r in list.iter_mut() {
+            lived += 1;
+            match herd.comes(&w, r) {
+                Some(b) => {
+                    bodies.push(b);
+                    let mut f = Feet::nowhere();
+                    let (x, y) = ((e[0] as f64) * 1000.0 + 500.0, (e[1] as f64) * 1000.0 + 500.0);
+                    f.x = x.to_bits();
+                    f.y = y.to_bits();
+                    f.z = w.footing(x, y).to_bits();
+                    feet.push(f);
+                }
+                None => waits += 1,
+            }
+        }
+    }
+    eprintln!("{} residents, {} in the world, {} wait for their rooms: {:.4} ms each", lived, bodies.len(), waits, ms(start) / lived.max(1) as f64);
+    let count = bodies.len().max(1) as f64;
+    for (name, round, far, near) in [("stroll", false, 153u16, 0u16), ("after somebody 60 m off, round houses", true, 836, 8192)] {
+        let (mut sum, mut worst) = (0.0, 0.0f64);
+        for step in 0..150u32 {
+            let t = std::time::Instant::now();
+            herd.begin();
+            for b in bodies.iter() {
+                herd.put(b, round);
+            }
+            for i in 0..bodies.len() {
+                let p = bodies[i].place();
+                let a = ((bodies[i].id % 64) as f64) + ((step / 90) as f64);
+                let q = if round { feet[i].place() } else { [p.0 + 400.0 * a.cos(), p.1 + 400.0 * a.sin(), p.2] };
+                let w0 = Wish { x: walker::grid(q[0]), y: walker::grid(q[1]), z: walker::grid(q[2]), far: far, near: near, round: round, fans: round, aside: 0 };
+                herd.go(&w, i, &mut bodies[i], &w0);
+            }
+            sum += ms(t);
+            worst = worst.max(ms(t));
+        }
+        eprintln!("{}: {:.4} ms each, a step of all {:.2} ms, {:.2} at worst", name, sum / 150.0 / count, sum / 150.0, worst);
+    }
+    // a figure 12 m off, all round
+    let start = std::time::Instant::now();
+    let mut seen = 0;
+    for k in 0..20 {
+        for b in bodies.iter() {
+            let p = b.place();
+            let mut f = Feet::nowhere();
+            let a = (k as f64) * 0.314;
+            f.x = (p.0 + 400.0 * a.cos()).to_bits();
+            f.y = (p.1 + 400.0 * a.sin()).to_bits();
+            f.z = p.2.to_bits();
+            seen += herd.is_seen(&w, &f, b) as u32;
+        }
+    }
+    eprintln!("a line of sight over 12 m: {:.4} ms, {} of {} free", ms(start) / 20.0 / count, seen, 20 * bodies.len());
+    let start = std::time::Instant::now();
+    for i in 0..bodies.len() {
+        herd.is_seen(&w, &feet[i], &bodies[i]);
+    }
+    eprintln!("a line of sight to the middle of the place: {:.4} ms", ms(start) / count);
+}
+
 fn mem(n: usize) {
     let mut w = many();
     w.pictures = false;
@@ -905,6 +999,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 1 && args[1] == "times" {
         times();
+        return;
+    }
+    if args.len() > 2 && args[1] == "horde" {
+        horde(args[2].parse::<usize>().unwrap_or(16));
         return;
     }
     if args.len() > 2 && args[1] == "mem" {

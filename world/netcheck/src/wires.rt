@@ -2,7 +2,8 @@
 //! from what tools/strip.sh makes of it (tools/check-server.sh compares them).
 
 use wire::ask::{self, Ask};
-use wire::tell::{self, Mark, Other, Own, Pocket, Tell};
+use wire::near;
+use wire::tell::{self, Mark, Other, Own, Pocket, Tell, Zombie};
 
 /// Made-up numbers, always the same ones (xorshift).
 #[derive(Drop)]
@@ -143,10 +144,30 @@ impl Dice {
         v
     }
 
+    /// A few mostly, and now and then as many as there may be. Their places are packed as the server does it.
+    fn zombies(&mut self, area_x: u16, area_y: u16) -> Vec<Zombie>
+        ensures { length result ≤ 512 }
+    {
+        let most = if self.below(16) == 0 { 513 } else { 12 };
+        let n = self.below(most) as usize;
+        let mut v: Vec<Zombie> = Vec::new();
+        'more: while v.len() < n {
+            let (id, x, y, z) = (self.u32(), self.u32(), self.u32(), self.u32());
+            let (turn, kind, state) = (self.u8(), self.u8(), self.u8());
+            v.push(Zombie { id, x: near::part(x, area_x), y: near::part(y, area_y), z: near::part_up(z), turn, kind, state });
+        }
+        v
+    }
+
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(14) {
+        match self.below(15) {
+            14 => {
+                let (step, area_x, area_y) = (self.u32(), self.u16(), self.u16());
+                let list = self.zombies(area_x, area_y);
+                return Tell::Herd { step, area_x, area_y, list };
+            }
             10 => {
                 let (lot_x, lot_y, seed) = (self.next(), self.next(), self.u32());
                 let marks = self.marks();
@@ -280,7 +301,7 @@ pub fn round(seed: u64, n: u32) -> ([Tally; 3], u64) {
         let mut junk = d.bytes(40);
         // (half of them begin as a message would)
         if junk.len() > 0 && i % 2 == 0 {
-            junk[0] = 1 + junk[0] % 12;
+            junk[0] = 1 + junk[0] % 14;
         }
         spoil(&mut d, &mut noise, &mut s, i % 4 < 2, &junk);
         i += 1;
