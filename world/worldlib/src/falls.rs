@@ -311,7 +311,8 @@ pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Bat
 pub fn bank_rocks(falls: &Vec<Brink>) -> Vec<(f64, f64, f64, i32)> {
     let mut out = Vec::new();
     for f in falls {
-        for i in 0..14 {
+        for i in 0..8 {
+            // (four a side, beside the ledge: farther down they would wall in the pool)
             let side = if i % 2 == 0 { -1.0 } else { 1.0 };
             let a = -45.0 + 34.0 * ((i / 2) as f64) + 26.0 * f.chance(i, 0x61);
             let high = ((f.from - f.to) / 130.0).min(1.0);
