@@ -21,7 +21,7 @@ use worldgen::hash::Seed;
 use worldgen::island::{coast_dist, on_land, BEACH, SURF};
 use worldgen::islerivers::IsleRivers;
 use worldgen::isleroads::{surface, IsleRoads};
-use worldgen::places::{Places, Spot, FISHERS, PARK_FROM, PORT};
+use worldgen::places::{Spot, PARK_FROM};
 use worldgen::organic::half_of;
 use worldgen::relief;
 use worldgen::roads::{connector, hub, lattice_of, lot_at, organic_radius, region_of, town_at, Lattice, Town, TownCache, KIND_STREET, LOT_SLOPE, OMT_F, ROAD_HW, TOWN_REGION, VILLAGE, WN};
@@ -30,6 +30,7 @@ use worldgen::townname::town_name;
 use worldgen::clearings::open;
 use worldgen::zones::{candidate, forest_score, lake_with, LakeCache, Lobes, CAND_LAKE, FOREST_THRESHOLD, REGION};
 
+use crate::landmarks::named;
 use crate::town::{grid_spec_of, house_gone, organic_spec_of, placed_spec, HouseSpec};
 use crate::world::World;
 
@@ -689,26 +690,13 @@ fn coast(s: &mut Sheet) {
 }
 
 // The places an island has one of: their names, the floors over the water and the park's way.
-fn landmarks(s: &mut Sheet, places: &Places) {
-    let mut name = |x: f64, y: f64, text: &str| {
-        if (x - s.cx).abs() < s.half && (y - s.cy).abs() < s.half {
-            s.places.push(Place { x: x, y: y, class: LANDMARK, name: text.to_string() });
+fn landmarks(s: &mut Sheet, net: &IsleRoads) {
+    for n in named(net) {
+        if (n.x - s.cx).abs() < s.half && (n.y - s.cy).abs() < s.half {
+            s.places.push(Place { x: n.x, y: n.y, class: LANDMARK, name: n.name.to_string() });
         }
-    };
-    if let Some(t) = &places.tower {
-        name(t.at.x, t.at.y, "Radio tower");
     }
-    if let Some(p) = &places.park {
-        name(p.at.x, p.at.y, "Memorial");
-    }
-    for q in places.quays.iter() {
-        let text = match q.kind {
-            PORT => "Port",
-            FISHERS => "Jetty",
-            _ => "Ferry",
-        };
-        name(q.at.x, q.at.y, text);
-    }
+    let places = &net.places;
     let mut strip = |at: &Spot, a0: f64, a1: f64, o: f64, hw: f64| {
         let (p, q) = (at.at(a0, o), at.at(a1, o));
         s.roads.push(Strip { x0: p.0, y0: p.1, x1: q.0, y1: q.1, hw: hw, kind: ROAD_STREET });
@@ -750,7 +738,7 @@ fn lay_net(s: &mut Sheet, net: &IsleRoads, seed: &Seed) {
         }
     }
     if net.civic {
-        landmarks(s, &net.places);
+        landmarks(s, net);
     }
     if s.zoom <= HOUSES_TO {
         for i in 0..net.lots.len() {

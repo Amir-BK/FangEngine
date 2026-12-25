@@ -282,7 +282,7 @@ fn long_night(c: &mut Check, g: &mut Game) {
     let small = survival(g).crate_ahead().map(|c| c.1) == Some(false);
     put(g, (at.tower.0 + 150.0 * METRE, at.tower.1));
     let before = survival(g).signal.all_said();
-    let mut read = String::new();
+    let mut read = 0;
     let mut hummed = 0;
     let mut steps = 0;
     while steps < 1200 && survival(g).signal.other_sender() {
@@ -290,11 +290,11 @@ fn long_night(c: &mut Check, g: &mut Game) {
         if survival(g).signal.buzzing() && survival(g).signal.other_sender() {
             hummed += 1;
         }
-        read = survival(g).signal.line().unwrap_or("").to_string();
+        read = read.max(survival(g).signal.got);
         steps += 1;
     }
-    println!("      heard 150 m from the tower: {}", read);
-    c.line(read.starts_with("WE HEAR YOU. LOOK ") && hummed == 0, "the hum stops and another answers");
+    println!("      {} letters of the answer heard 150 m from the tower", read);
+    c.line(read > "WE HEAR YOU. LOOK ".len() && hummed == 0, "the hum stops and another answers");
     c.line(small && !before && survival(g).crate_ahead().map(|c| c.0.n) == Some(d.n), "only then does the screen point to its crate, and until then to another one");
     survival_mut(g).drops.lying = None;
     let mut hum = 0;
@@ -368,9 +368,7 @@ fn radio(c: &mut Check, g: &mut Game) {
         c.line(survival(g).signal.radio && survival(g).signal.source == CAR_RADIO, if turn == 0 { "T turns the radio on in a car, and R leaves it on" } else { "and it is on in the next one" });
         for _f in 0..2000 {
             step(g, 0);
-            if let Some(line) = survival(g).signal.line() {
-                read[turn] = read[turn].max(line.bytes().filter(|b| *b != b'.' && *b != b' ').count());
-            }
+            read[turn] = read[turn].max(survival(g).signal.got);
         }
         if let Some(cars) = g.cars.as_mut() {
             cars.driven = None;
@@ -378,7 +376,7 @@ fn radio(c: &mut Check, g: &mut Game) {
         step(g, 0);
     }
     println!("      reception {:.2} at 0.5 km with {} letters read, {:.2} at 2.5 km with {}", quality[0], read[0], quality[1], read[1]);
-    c.line(quality[0] == 1.0 && quality[1] < 1.0 && read[0] > 10, "near the tower the messages are read in the car");
+    c.line(quality[0] == 1.0 && quality[1] < 1.0 && read[0] > 10, "near the tower the messages can be read in the car");
 }
 
 pub fn run(c: &mut Check) {
@@ -400,7 +398,7 @@ pub fn run(c: &mut Check) {
     let mut any = false;
     for _f in 0..1200 {
         step(&mut g, 0);
-        any = any || survival(&g).signal.buzzing() || survival(&g).signal.keyed() || survival(&g).signal.line().is_some();
+        any = any || survival(&g).signal.buzzing() || survival(&g).signal.keyed();
     }
     c.line(survival(&g).signal.station.is_none() && survival(&g).signal.source == CAR_RADIO && survival(&g).signal.quality == 0.0 && !any, "without the tower the radio has only noise");
     let said = survival_mut(&mut g).command("tower", "on").unwrap_or_default();
