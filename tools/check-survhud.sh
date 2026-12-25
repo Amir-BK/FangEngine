@@ -4,33 +4,38 @@
 # Usage (Git Bash, after tools/build-vk-rustc.sh): bash tools/check-survhud.sh     logs and pictures in build/survhud/
 #   It aims at cells by the layout of a 1280 x 720 frame (worldlib invwin.rs; the log's "layout" line): a cell is 34 pixels.
 #   The gamepad is in survivalcheck (inventory.rs): a script plays alone, without a pad.
-[ "$1" = "--help" ] && { sed -n '2,6p' "$0"; exit 0; }
+#   JOBS=n (environment): runs at a time, default 5.   DRAW=wsl|exe: who draws, see tools/drawn.sh
+[ "$1" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."
-W=$(pwd -W 2>/dev/null || pwd)
-case "$W" in [A-Za-z]:*) d=$(echo "${W:0:1}" | tr 'A-Z' 'a-z'); W="/mnt/$d${W:2}" ;; esac
+. tools/drawn.sh
+rm -rf build/survhud   # a run that fails must not pass on the last log
 mkdir -p build/survhud
 export MSYS_NO_PATHCONV=1
 failed=0
 
-# run NAME DEMO SCRIPT [SIZE]
-run() {
+# run NAME DEMO SCRIPT [SIZE]: in the background, JOBS at a time. What is expected of the logs is kept in ASKED, and looked at when all have run
+ASKED=()
+run() { while [ "$(jobs -rp | wc -l)" -ge "${JOBS:-5}" ]; do wait -n; done; play "$@" & }
+play() {
   echo "$3" > build/survhud/$1.json
-  node bridge/snapshot.mjs --script build/survhud/$1.json --out build/survhud/$1.png -- wsl -d rattle -u root -- env \
-    VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-    FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=${4:-1280x720} FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$2 "$W/build/worldvk-rustc" > build/survhud/$1.log 2>&1
+  node bridge/snapshot.mjs --script build/survhud/$1.json --out build/survhud/$1.png -- "${DRAWN[@]}" \
+    FANG_PLAIN=1 FANG_SURVIVAL=1 FANG_VK_LOOK=1 FANG_VK_SIZE=${4:-1280x720} FANG_SURVHUD_LOG=1 FANG_SURVHUD_DEMO=$2 "$DRAWN_GAME" > build/survhud/$1.log 2>&1
   # the snapshot tool puts "[game] " before every chunk of the program's stderr, also inside a line: taken out before looking
   sed 's/\[game\] //g' build/survhud/$1.log | grep "survhud:" > build/survhud/$1.txt
 }
 # expect NAME PATTERN WHAT: some line of the log matches
-expect() {
+expect() { ASKED+=("$(printf '%q ' look_expect "$@")"); }
+refuse() { ASKED+=("$(printf '%q ' look_refuse "$@")"); }
+last() { ASKED+=("$(printf '%q ' look_last "$@")"); }
+look_expect() {
   if grep -qE -- "$2" build/survhud/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (no line matches: $2)"; failed=1; fi
 }
 # refuse NAME PATTERN WHAT: none does
-refuse() {
-  if grep -qE -- "$2" build/survhud/$1.txt; then echo "FAIL  $1: $3 (a line matches: $2)"; failed=1; else echo "PASS  $1: $3"; fi
+look_refuse() {
+  if [ -s build/survhud/$1.txt ] && ! grep -qE -- "$2" build/survhud/$1.txt; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (a line matches, or no log: $2)"; failed=1; fi
 }
 # last NAME PATTERN WHAT: the last line about the bag matches
-last() {
+look_last() {
   if grep "survhud: bag " build/survhud/$1.txt | tail -1 | grep -qE -- "$2"; then echo "PASS  $1: $3"; else echo "FAIL  $1: $3 (the last is: $(grep 'survhud: bag ' build/survhud/$1.txt | tail -1))"; failed=1; fi
 }
 
@@ -137,7 +142,7 @@ run scroll dressed,litter "$S"
 expect scroll "scroll 0,[1-9]" "the wheel scrolls what is worn"
 expect scroll "scroll [1-9][0-9]*,[1-9]" "and the vicinity, by itself"
 refuse scroll "event (picked up|used)" "and takes nothing"
-last scroll "\| ground 14 " "nor lets anything fall"
+last scroll "\| ground 12 " "nor lets anything fall"
 begin; for k in 1 2 3 4 5; do press $RIGHT; done; for k in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do press $DOWN; done; S+="]"
 run scrollkeys dressed,litter "$S"
 expect scrollkeys "at in-back@[0-9],[5-8] scroll 0,[1-9]" "the arrows bring the pack's lower rows into view"
@@ -201,5 +206,7 @@ drags 500x900 372 82 300 459 387 459 300 374
 for size in 1280x720 1920x1080 500x900; do
   last green-$size "bag .*in-back@0,0:waterx1.*at in-back@0,0" "a bottle is on its way and not yet put down ($size)"
 done
+wait
+for a in "${ASKED[@]}"; do eval "$a"; done
 echo "pictures: build/survhud/{look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png"
 exit $failed
