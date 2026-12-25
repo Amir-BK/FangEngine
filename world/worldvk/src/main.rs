@@ -14,7 +14,7 @@
 // FANG_VK_CAPTURE_LAST=N,STEP and a tape also every STEPth of the last N, to path.FRAME.ppm), FANG_VK_HEADLESS=1 (create
 // the window but never map it: for test runs, nothing appears on the desktop; the swapchain, presents and key script work as usual).
 // The full game is what there is without a switch: the richer look, clouds, mountains, the land beyond the chunks, cars, houses with rooms, and an
-// island's sea, rivers and roads. FANG_VK_LOOK, FANG_VK_CLOUDS, FANG_RELIEF, FANG_VK_FAR, FANG_CARS, FANG_HOUSES, FANG_SEA, FANG_RIVERS, FANG_FLOW and FANG_ROADS=0
+// island's sea, rivers and roads. FANG_VK_LOOK, FANG_VK_CLOUDS, FANG_RELIEF, FANG_VK_FAR, FANG_CARS, FANG_BIKES, FANG_HOUSES, FANG_SEA, FANG_RIVERS, FANG_FLOW and FANG_ROADS=0
 // each turn one off, for the checks; FANG_PLAIN=1 all of them that are not set to 1 (settings.rs, FULL).
 // The towns are organic: free-angle streets and lots (worldgen::organic).
 // Onslaught mode (key O, see worldlib's onslaught.rs): the zombies are instanced posed meshes (fangvk's horde_draw: one draw per pose);
@@ -66,6 +66,8 @@ use worldlib::waves;
 use worldlib::world;
 
 mod boatdraw; // the boats (FANG_SEA=1)
+mod bikedraw;  // the bicycles (FANG_BIKES)
+mod skydraw; // the parachute
 mod cardraw;
 mod console; // the line for commands (` or F1): teleporting, the time of day, editing the world
 mod daylight; // the time of day (FANG_TIME, FANG_DAY, the period key)
@@ -663,7 +665,9 @@ struct Scene {
     air_placed: bool,     // the host placed an airfield ahead of need this frame: the stand-ins make nothing (trees.rs)
     light: Vec3,          // towards the sun
     cars: cardraw::CarDraw, // FANG_CARS=1: the cars on the GPU
+    bikes: bikedraw::BikeDraw,
     boats: boatdraw::BoatDraw, // the boats (FANG_SEA=1)
+    sky: skydraw::SkyDraw,     // the parachute
     figures: figures::Figures,
     range: u8,            // FANG_VK_RANGE: this frame shows distance, 1 in black, 2 in white (0: the usual picture)
     plants: Option<plants::PlantField>, // ground cover and leaf sprays (the richer look), made at the first frame
@@ -725,7 +729,9 @@ impl Scene {
             tree_far: if far_on { trees::far_plane() } else { 0.0 },
             light: sun_direction(far_on),
             cars: cardraw::CarDraw::new(),
+            bikes: bikedraw::BikeDraw::new(),
             boats: boatdraw::BoatDraw::new(),
+            sky: skydraw::SkyDraw::new(),
             figures: figures::Figures::new(),
             range: 0,
             plants: None,
@@ -789,6 +795,9 @@ impl Scene {
         }
         if let Err(e) = self.boats.upload(gpu, game) {
             fail("cannot upload the boats", e);
+        }
+        if let Err(e) = self.bikes.upload(gpu, game) {
+            fail("cannot upload the bicycles", e);
         }
         let mut li = 0;
         while li < self.resident_live.len() {
@@ -1069,6 +1078,8 @@ impl Scene {
         }
         self.cars.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
         self.boats.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.bikes.draw(gpu, game, &mut self.skin_mats, &mut self.skin_posed);
+        self.sky.draw(gpu, game);
         self.day.draw(gpu); // far lamps as points of light, porch lanterns
         self.split.standins = micros(t);
         let t = Instant::now();
@@ -1407,6 +1418,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if let Ok(v) = std::env::var("FANG_FLIGHT_CAM") {
         game.set_flight_camera(v.trim());
     }
+    // FANG_DIVE=n: out in the air n metres over where one starts, to skydive (the console's `jump n`)
+    game.dive_at_start = std::env::var("FANG_DIVE").ok().and_then(|v| v.trim().parse::<f64>().ok());
     // FANG_TRAFFIC=n: n other aeroplanes in the sky
     if let Some(n) = env_number("FANG_TRAFFIC") {
         game.set_traffic(n.max(0) as usize);
@@ -1467,6 +1480,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
             let t = if env_time.is_some() { env_time } else { preset_time };
             s.set_clock(t, std::env::var("FANG_DAY").ok());
         }
+    }
+    // bicycles stand where cars are (bikes.rs); a tape from before them has none
+    if game.cars.is_some() && settings::full("FANG_BIKES", false) {
+        game.enable_bikes();
     }
     weather::from_env(&mut game, look_on);
     game

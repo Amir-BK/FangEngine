@@ -17,6 +17,8 @@ use fang::render::Renderer;
 use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::survive_sights;
+use crate::bikemodel;
+use crate::bikepose;
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
 use crate::body;
@@ -26,6 +28,8 @@ use crate::housewalk::Way;
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
+use crate::skydive;
+use crate::skypose::{self, Falling};
 use crate::rigdata;
 use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
@@ -105,6 +109,28 @@ pub fn wrap_angle(a: f32) -> f32 {
     a - k * TWO_PI
 }
 
+// On a bicycle, for drawing the rider (Character::ride): where it is, how it leans, how far the cranks and the handlebar are turned.
+#[derive(Clone, Copy)]
+pub struct Pedals {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub angle: f64,
+    pub lean: f32,
+    pub crank: f32,
+    pub turned: f32, // the handlebar, radians to the right
+    pub hard: bool,  // pedalling hard: the back lower
+    pub stands: bool, // a foot on the ground
+}
+
+// The parachute pack as it is drawn, and the figure as it was before it was put on: what was worn on the back is not drawn under it.
+struct Rig {
+    pack: SkinMesh,
+    worn: people::Outfit,
+    mesh: SkinMesh,
+    dressed: Option<SoftMesh>,
+}
+
 fn same_vec3(a: Vec3, b: Vec3) -> bool {
     a.x == b.x && a.y == b.y && a.z == b.z
 }
@@ -180,6 +206,7 @@ pub struct Character {
     pub z: f64, // height of the feet, game units
     pub(crate) road: f64, // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
     pub drop: f64, // how fast it is coming down from where World::may_fall says that one falls; 0: it stands
+    pub perched: bool, // on a roof that it came to from above (skydive.rs) and that walkers do not know: a house that is a closed box
     drop_from: f64, // and from what height
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
@@ -200,7 +227,7 @@ pub struct Character {
     pub arms: Overlay, // survival's blows and aiming, on top of the clip (survive_held.rs); off without survival
     pub motion: Motion, // weight, blows, falling and the rest, on top of the clips (motion.rs)
     pub(crate) anim: Animator,
-    mats: Vec<Mat4>,
+    pub(crate) mats: Vec<Mat4>,
     pub(crate) units_per_metre: f32, // game units per model metre
     natural: [f32; rigdata::CLIPS], // the clips' own ground speeds in game units per second (0: none)
     // the water (all of it stays as made here unless World::sea is on)
@@ -213,6 +240,11 @@ pub struct Character {
     sink: f32,    // SINK_*, eased
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
     seated: Option<Seated>, // in a boat (boats.rs)
+    riding: Option<Pedals>, // on a bicycle (bikes.rs)
+    pub(crate) rising: Option<f32>, // came off one: how far up again, 0 to 1 (bikepose.rs)
+    hands_closed: bool, // the meshes' hands are curled round a bar (bikepose.rs)
+    pub(crate) falling: Option<Falling>, // out of an aircraft (skypose.rs)
+    rig: Option<Rig>, // the parachute on the back, in place of what is worn there
     // on a ladder (ladders.rs)
     pub climbing: bool,
     pub heads_down: bool, // the key that brought him over the edge onto it is still down: it goes on down
@@ -240,7 +272,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -250,6 +282,11 @@ impl Character {
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
     pub fn set_rich(&mut self, on: bool) {
         self.dressed = if on { Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit)) } else { None };
+        if self.hands_closed {
+            if let Some(m) = self.dressed.as_mut() {
+                bikepose::close_soft(&self.skel, m);
+            }
+        }
         self.pose_cache.valid = false;
     }
 
@@ -266,13 +303,59 @@ impl Character {
             return;
         }
         self.outfit = next;
-        if self.dressed.is_some() {
-            self.dressed = Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &self.outfit));
+        self.rebuild(self.dressed.is_some());
+    }
+
+    // The mesh of what is worn (the dressed one or the clay one), without a backpack while the parachute is on.
+    fn rebuild(&mut self, dressed: bool) {
+        let mut o = self.outfit;
+        if self.rig.is_some() {
+            o.pack = people::PACK_NONE;
+        }
+        if dressed {
+            let mut m = people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &o);
+            if self.hands_closed {
+                bikepose::close_soft(&self.skel, &mut m);
+            }
+            self.dressed = Some(m);
         } else {
-            let (m, _h) = body::build_with_outfit(&self.skel, &self.outfit);
+            let (mut m, _h) = body::build_with_outfit(&self.skel, &o);
+            if self.hands_closed {
+                bikepose::close_skin(&self.skel, &mut m);
+            }
             self.mesh = m;
         }
         self.pose_cache.valid = false;
+    }
+
+    // The parachute on the back or off: only the drawing, what is worn stays worn. The meshes as they were are put by.
+    pub fn set_rig(&mut self, on: bool) {
+        if on == self.rig.is_some() {
+            return;
+        }
+        let dressed = self.dressed.is_some();
+        if on {
+            let mesh = std::mem::replace(&mut self.mesh, SkinMesh::new());
+            let kept = self.dressed.take();
+            self.rig = Some(Rig { pack: skypose::pack(&self.skel), worn: self.outfit, mesh: mesh, dressed: kept });
+            self.rebuild(dressed);
+        } else if let Some(r) = self.rig.take() {
+            if r.worn == self.outfit && r.dressed.is_some() == dressed {
+                self.mesh = r.mesh;
+                self.dressed = r.dressed;
+            } else {
+                self.mesh = r.mesh;
+                self.rebuild(dressed);
+            }
+        }
+    }
+
+    // The pack to draw with bones() and the matrix pose() gave.
+    pub fn rig(&self) -> Option<&SkinMesh> {
+        match &self.rig {
+            Some(r) => Some(&r.pack),
+            None => None,
+        }
     }
 
     pub fn dressed(&self) -> Option<&SoftMesh> {
@@ -286,6 +369,7 @@ impl Character {
         self.yaw = yaw;
         self.road = 0.0;
         self.drop = 0.0;
+        self.perched = false;
         self.speed = 0.0;
         self.aside = 0.0;
         self.legs = 0.0;
@@ -306,6 +390,9 @@ impl Character {
         self.sink = SINK_TREAD;
         self.drawn = 0.0;
         self.seated = None;
+        self.riding = None;
+        self.falling = None;
+        self.rising = None;
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
@@ -385,6 +472,109 @@ impl Character {
         survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         s.frame(ox, oy).mul(&Mat4::trs(at, q, k))
+    }
+
+    // Once a frame on a bicycle, in place of step(), ground() and animate(): the figure rides where `r` says.
+    pub fn ride(&mut self, r: Pedals, dt: f32) {
+        if self.riding.is_none() {
+            let survival = self.motion.survival;
+            self.motion = Motion::new(&self.skel);
+            self.motion.survival = survival;
+            self.gait = rigdata::CLIP_IDLE;
+            self.anim = Animator::new(&self.skel, rigdata::CLIP_IDLE);
+        }
+        self.anim.advance(&self.clips, dt, 1.0, 1.0);
+        self.x = r.x;
+        self.y = r.y;
+        self.z = r.z;
+        self.yaw = atan2(-(cos(r.angle as f32)), -(sin(r.angle as f32)));
+        self.speed = 0.0;
+        self.aside = 0.0;
+        self.legs = 0.0;
+        self.back = false;
+        self.sneaking = false;
+        self.crouch = 0.0;
+        self.swimming = false;
+        self.limp = false;
+        self.wading = false;
+        self.depth = 0.0;
+        self.afloat = 0.0;
+        self.drawn = 0.0;
+        self.let_go();
+        self.hang = 0.0;
+        self.riding = Some(r);
+    }
+
+    pub fn riding(&self) -> bool {
+        self.riding.is_some()
+    }
+
+    // The pose on a bicycle: the hips on the saddle, the feet on the turning pedals (one on the ground while it stands), the back
+    // leaning forward, the hands on the grips.
+    fn pose_riding(&mut self, r: Pedals, ox: f64, oy: f64) -> Mat4 {
+        let mut p = Pose::new(rigdata::BONES);
+        p.copy_from(&self.anim.pose);
+        let k = 0.01 * self.units_per_metre;
+        let q = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 0.5 * PI);
+        let (sx, sy) = bikemodel::SADDLE;
+        let seat = Vec3::new(sx, sy, 0.0) * (1.0 / 3.0);
+        let anchor = Vec3::new(p.root.x, p.root.y - HIP_OVER, p.root.z);
+        let at = seat - q.rotate(anchor * k);
+        // a point of the bicycle (metres: ahead, up, to the right) in the model's space
+        let u = (1.0 / 3.0) / k;
+        let on = |x: f32, y: f32, z: f32| anchor + Vec3::new(-z, y - sy, x - sx) * u;
+        // the back as upright as the arms allow: it bends further, and the chest turns with the handlebar, until both grips are reached
+        let right = Vec3::new(1.0, 0.0, 0.0);
+        let bars = bikemodel::bones(r.turned, 0.0, 0.0);
+        let grip = |z: f32| {
+            let (ahead, up, side) = bikemodel::grip(&bars, z);
+            on(ahead, up, side)
+        };
+        let mut lean = if r.stands { 0.3 } else if r.hard { 0.8 } else { 0.5 };
+        let upright = p.rot.clone();
+        for k in 0..15 {
+            for i in 0..rigdata::BONES {
+                p.rot[i] = upright[i];
+            }
+            for i in 0..SPINE.len() {
+                Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, lean / (SPINE.len() as f32)));
+                Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -0.8 * r.turned / (SPINE.len() as f32)));
+            }
+            let middle = survive_held::shoulders(&self.skel, &p);
+            let short = bikepose::short(&self.skel, &p, [bikepose::reach_bar(grip(-1.0) - middle, 1.0), bikepose::reach_bar(grip(1.0) - middle, -1.0)]);
+            if short <= 0.0 || k == 14 {
+                break;
+            }
+            lean += 0.07;
+        }
+        // the head looks along the road, not down at the wheel
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(right, -0.65 * lean));
+        Character::turn_bone(&self.skel, &mut p, HEAD, Quat::from_axis_angle(right, -0.55 * lean));
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 0.5 * r.turned));
+        let pedals = bikemodel::pedals(r.crank);
+        for i in 0..2 {
+            // left is +x in the model, -z on the bicycle
+            let side = if i == 0 { 1.0 } else { -1.0 };
+            let ankle = if i == 0 && r.stands {
+                on(0.02, ANKLE_OVER, -0.27)
+            } else {
+                on(pedals[i].0 - 0.03, pedals[i].1 + 0.09, -side * (bikemodel::PEDAL_Z + 0.01))
+            };
+            survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.2, 1.0), Vec3::new(0.15 * side, 0.4, 1.0));
+        }
+        let middle = survive_held::shoulders(&self.skel, &p);
+        // the hands round the grips, which turn with the handlebar
+        let mut o = Overlay::none();
+        o.on = true;
+        o.weight = 1.0;
+        o.rw = 1.0;
+        o.lw = 1.0;
+        o.left = Some(bikepose::reach_bar(grip(-1.0) - middle, 1.0));
+        o.right = Some(bikepose::reach_bar(grip(1.0) - middle, -1.0));
+        survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
+        self.skel.world(&p, &mut self.mats);
+        let t = Vec3::new(((r.x - ox) * 0.01) as f32, (r.z * 0.01) as f32, ((r.y - oy) * 0.01) as f32);
+        Mat4::translation(t).mul(&Mat4::rotation_y(-(r.angle as f32))).mul(&Mat4::rotation_x(r.lean)).mul(&Mat4::trs(at, q, k))
     }
 
     // Turns on the spot towards `yaw`, as fast as when walking.
@@ -546,7 +736,7 @@ impl Character {
         let dx = self.x - ox;
         let dy = self.y - oy;
         let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1.0e-9 {
+        if dist < 1.0e-9 || self.perched {
             return false;
         }
         let n = ((dist / SUBSTEP).ceil() as i32).max(1);
@@ -577,6 +767,7 @@ impl Character {
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
         self.pose_cache.valid = false;
+        let from = self.z;
         let (g, lift) = world.base(self.x, self.y);
         let step = (g + lift) - g; // (as it always was, to the last bit: old tapes)
         self.road += (step - self.road) * 0.3;
@@ -589,6 +780,18 @@ impl Character {
         if let Some(h) = house {
             self.z = h;
             self.wading = false;
+        }
+        if self.perched {
+            // the roof one landed on, until one has walked off it
+            let (roof, on) = skydive::floor(world, self.x, self.y, from, &mut Vec::new());
+            self.perched = on == skydive::ROOF;
+            if self.perched {
+                self.z = roof;
+                self.wading = false;
+                self.swimming = false;
+                self.depth = 0.0;
+                return;
+            }
         }
         if !world.sea {
             self.swimming = false;
@@ -788,7 +991,7 @@ impl Character {
 
     // How far the feet are through their cycle, 0..1 (survive_sounds.rs: when they land); None while it stands.
     pub fn stride(&self) -> Option<f32> {
-        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() {
+        if self.gait == rigdata::CLIP_IDLE || self.gait == rigdata::CLIP_SWIM || self.gait == rigdata::CLIP_SWIM_IDLE || self.seated.is_some() || self.riding.is_some() {
             return None;
         }
         if self.lively() && self.crouch > 0.5 {
@@ -878,7 +1081,7 @@ impl Character {
 
     // The crouch of a figure that is not lively (without survival and the richer look): lowered hips with subtle moving cadence bob, hunched spine,
     // level head, flexed knees with planted feet, and tucked arms.
-    fn apply_stealth(&self, p: &mut Pose) {
+    pub(crate) fn apply_stealth(&self, p: &mut Pose) {
         let c = self.crouch;
         let w = c * c * (3.0 - 2.0 * c);
         p.root.y -= 0.185 * w;
@@ -909,9 +1112,27 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
+        if self.hands_closed != self.riding.is_some() {
+            self.hands_closed = self.riding.is_some();
+            self.rebuild(self.dressed.is_some()); // the hands curled round the grips, or open again
+        }
         if let Some(s) = self.seated {
             self.pose_cache.valid = false;
             return self.pose_seated(s, ox, oy);
+        }
+        if let Some(r) = self.riding {
+            self.pose_cache.valid = false;
+            return self.pose_riding(r, ox, oy);
+        }
+        if let Some(f) = self.falling {
+            self.pose_cache.valid = false;
+            return self.pose_air(f, ox, oy);
+        }
+        if let Some(t) = self.rising {
+            if !self.motion.dead && !self.swimming {
+                self.pose_cache.valid = false;
+                return self.pose_rising(t, ox, oy);
+            }
         }
         let lively = self.lively();
         let can_cache = self.hang <= 0.0;
@@ -1053,6 +1274,9 @@ impl Character {
     pub fn draw(&mut self, r: &mut Renderer, ox: f64, oy: f64) {
         let model = self.pose(ox, oy);
         r.draw_skinned(&self.mesh, &self.mats, &model);
+        if let Some(rig) = &self.rig {
+            r.draw_skinned(&rig.pack, &self.mats, &model);
+        }
     }
 }
 
@@ -1160,6 +1384,9 @@ pub struct Boom {
     pub sway: (f32, f32),
     pub kick: [f32; 2],
     pub back: [f32; 2],
+    // a dive (skypose.rs): the boom that much longer, eased towards `air_to`; both 0 on the ground
+    pub air: f32,
+    pub air_to: f32,
 }
 
 // Is the camera, `f` of the way from p to q, in a car or another thing that stands about, or too near one? (Not the buildings.)
@@ -1222,7 +1449,7 @@ pub struct View {
 
 impl Boom {
     pub fn new(yaw: f32) -> Boom {
-        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2] }
+        Boom { yaw: yaw, zoom: 0.0, shoulder: false, t: 1.0, tilt: 0.0, inside: 0.0, side: 1.0, close: false, over: 0.0, door: 1.0, free_yaw: 0.0, free_tilt: 0.0, raise: false, sights: 0.0, owe_yaw: 0.0, owe_tilt: 0.0, sway: (0.0, 0.0), kick: [0.0; 2], back: [0.0; 2], air: 0.0, air_to: 0.0 }
     }
 
     // The mouse: turns the camera around the figure by `dyaw` (left positive) and tilts the boom by `dtilt` (up positive), within the limits.
@@ -1335,6 +1562,17 @@ impl Boom {
         let mut pivot_up = BOOM_PIVOT + (near_pivot - BOOM_PIVOT) * z;
         if ch.crouch > 0.0 {
             pivot_up -= 11.0 * ch.crouch;
+        }
+        if self.air != self.air_to {
+            self.air += (self.air_to - self.air) * if snap { 1.0 } else { (1.8 * dt).min(1.0) };
+            if (self.air_to - self.air).abs() < 0.5 {
+                self.air = self.air_to;
+            }
+        }
+        if self.air > 0.0 {
+            back += self.air;
+            up += 0.1 * self.air;
+            pivot_up += 0.16 * self.air;
         }
         if world.houses {
             let goal = if world.indoors(ch.x, ch.y, ch.z + 30.0) { 1.0 } else { 0.0 };

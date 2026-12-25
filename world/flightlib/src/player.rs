@@ -99,6 +99,18 @@ impl Player {
         self.hold = hd;
     }
 
+    // The heading hold and the brake key as they are, for a host that keeps them as numbers (worldlib's ride.rs): the heading held,
+    // whether the hold still follows the plane, whether the brake key was down.
+    pub fn inner(&self) -> (f32, bool, bool) {
+        (self.hold, self.tracking, self.prev_space)
+    }
+
+    pub fn set_inner(&mut self, hold: f32, tracking: bool, prev_space: bool) {
+        self.hold = hold;
+        self.tracking = tracking;
+        self.prev_space = prev_space;
+    }
+
     // The heading the hold keeps (radians, 0 north).
     pub fn held_heading(&self) -> f32 {
         self.hold

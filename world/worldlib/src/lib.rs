@@ -4,6 +4,9 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod bikemodel;
+pub mod bikepose;
+pub mod bikes;
 pub mod landing;
 pub mod landmarks;
 pub mod lodge;
@@ -21,6 +24,7 @@ pub mod carmodel;
 pub mod cars;
 pub mod character;
 pub mod chunk;
+pub mod chute; // the parachute as it is seen
 pub mod clock;
 pub mod clothes; // what the figure of single player wears
 pub mod collide;
@@ -90,6 +94,7 @@ pub mod pointed;
 pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
+pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod rig; // the rules of the skeleton: hands, joints, looking round
 pub mod rigdata;
 pub mod scatter;
@@ -97,6 +102,8 @@ pub mod screens; // what hides the view though it stops nobody: signs, awnings, 
 pub mod shapes;
 pub mod skies;
 pub mod skilift;
+pub mod skydive;
+pub mod skypose;
 pub mod sounding;
 pub mod spots; // where a small thing lies on the furniture and the floor
 pub mod street;

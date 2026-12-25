@@ -77,11 +77,11 @@ play_all() {
       "$bin" play $m ${s%:*} ${s#*:} "$dir" > "$dir/$m-${s%:*}-${s#*:}.txt" & pids+=($!)
     done
   done
-  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air rain:open:shower gale:open:gusts gale:open:blizzard radio:car:signal radio:place:signal river:open:river; do
+  for s in tyres:car:road tyres:car:grass tyres:car:sand tyres:car:mud tyres:aeroplane:road wind:open:air wind:open:jump flutter:canopy:jump bicycle:ride:ride bicycle:rusty:ride tyres:bicycle:road rain:open:shower gale:open:gusts gale:open:blizzard radio:car:signal radio:place:signal river:open:river; do
     "$bin" play ${s//:/ } "$dir" > "$dir/${s//:/-}.txt" & pids+=($!)
   done
   # what is played once: four takes of each; one job a patch, and a step on each kind of ground
-  for m in gun door blow handling voice step thunder fire siren; do {
+  for m in gun door blow handling voice step thunder fire siren chute bell; do {
     st=0
     for s in $(sed -n 's/^preset //p' sounds/$m.presets); do
       if [ $m = step ]; then
@@ -114,5 +114,5 @@ if [ $# -gt 0 ]; then
 fi
 status=0
 play_all build/hear-rustc "$O" || status=1
-for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,rain,gale,river}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
+for f in "$O"/motor*-*-*.txt "$O"/tyres-*.txt "$O"/{wind,flutter,bicycle,rain,gale,river}-*.txt "$O"/{thunder,gun,door,blow,handling,voice,step,chute,bell}-*.txt "$O"/pass.txt; do echo "$(basename "$f" .txt): $(grep '^whole' "$f")"; grep -h '^FAIL\|^warn' "$f" || true; done
 exit $status

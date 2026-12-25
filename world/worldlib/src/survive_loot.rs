@@ -1203,7 +1203,8 @@ impl Survival {
 
     // What E would do here, in words; None if nothing.
     pub fn use_prompt(&self) -> Option<String> {
-        if self.dead || !self.player.on_foot {
+        // (one who sits on a bicycle that stands may use things too)
+        if self.dead || !(self.player.on_foot || self.ride.map_or(false, |r| r.speed < crate::bikes::REST)) {
             return None;
         }
         if let Some(c) = &self.loot.container {
