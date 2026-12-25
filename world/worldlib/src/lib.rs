@@ -10,6 +10,8 @@ pub mod boats;
 pub mod body;
 pub mod bridge;
 pub mod carbody;
+pub mod blocks;
+pub mod breakwall;
 pub mod cardrive;
 pub mod carmodel;
 pub mod cars;
@@ -47,6 +49,7 @@ pub mod indoors;
 pub mod interior;
 pub mod shared; // the game in a world shared with others
 pub mod led; // the own figure when a server decides where it is
+pub mod markers; // the places marked on the map
 pub mod manyeyes; // a World that keeps chunks for several eyes
 pub mod nightlights;
 pub mod obstacle;
@@ -84,6 +87,8 @@ pub mod shelves; // what lies in the houses, for one and for many
 pub mod survive_loot;
 pub mod survive_director;
 pub mod survive_crate;
+pub mod survive_break;
+pub mod survive_build;
 pub mod survive_debris;
 pub mod survive_haunt;
 pub mod survive_fire;
