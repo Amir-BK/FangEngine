@@ -693,10 +693,11 @@ pub(crate) fn roof_on(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, wall_
     // corner boards
     if wall_mat == MAT_SIDING {
         b.mat = MAT_PLAIN;
+        let up = if s.pitched { top } else { top - 8.0 }; // (the parapet comes down over the wall, as far out)
         for k in 0..4 {
             let ca = if k & 1 == 0 { a0 } else { a1 };
             let cf = if k & 2 == 0 { f0 } else { f1 };
-            fr.cuboid(b, ca - 5.0, ca + 5.0, cf - 5.0, cf + 5.0, s.base + 18.0, top, trim);
+            fr.cuboid(b, ca - 5.0, ca + 5.0, cf - 5.0, cf + 5.0, s.base + 18.0, up, trim);
         }
     }
 }

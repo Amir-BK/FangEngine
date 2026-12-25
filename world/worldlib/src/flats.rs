@@ -404,9 +404,9 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         let (u0, u1) = (a + side * 30.0, a + side * hall);
         fr.cuboid(b, u0.min(u1), u0.max(u1), f - 1.0, f + 3.0, s.base + 6.0, sill + 88.0, bay);
     }
-    fr.cuboid(b, a - hall, a + hall, f - 1.0, f + 3.0, sill + 88.0, roof, bay);
+    fr.cuboid(b, a - hall, a + hall, f - 1.0, f + 3.0, sill + 88.0, roof - 2.0, bay); // (up to the parapet, which is as far out)
     // the roof over the door (housewalk.rs, add_steps, stops the camera under it)
-    fr.cuboid(b, a - 46.0, a + 46.0, f - 1.0, f + 40.0, sill + 82.0, sill + 88.0, joint);
+    fr.cuboid(b, a - 46.0, a + 46.0, f - 0.4, f + 40.0, sill + 82.0, sill + 88.0, joint);
     b.mat = MAT_ENAMEL;
     fr.cuboid(b, a - 16.0, a + 16.0, f + 3.0, f + 4.5, sill + 92.0, sill + 112.0, pal.hex(0x244675));
     if near {
@@ -452,7 +452,7 @@ pub(crate) fn exterior(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, near
         }
     }
     let (ha, half, f0, f1) = hut(s);
-    fr.cuboid(b, ha - half, ha + half, f0, f1, roof, roof + HUT_HIGH, wall);
+    fr.cuboid(b, ha - half, ha + half, f0, f1, roof, roof + HUT_HIGH - 2.0, wall); // (its top is inside the slab over it)
     fr.cuboid(b, ha - half - 4.0, ha + half + 4.0, f0 - 4.0, f1 + 4.0, roof + HUT_HIGH - 4.0, roof + HUT_HIGH, joint);
     b.mat = MAT_PLAIN;
     fr.cuboid(b, ha - 14.0, ha + 14.0, f1 - 0.5, f1 + 1.5, roof + 4.0, roof + 32.0, dark);

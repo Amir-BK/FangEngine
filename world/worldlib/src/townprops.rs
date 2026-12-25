@@ -1759,6 +1759,8 @@ fn draw_fence(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     };
     b.mat = if p.kind == PROP_PICKET { MAT_PLAIN } else { MAT_WOOD };
     let h = fence_height(p.kind);
+    // two neighbours' fences may stand in one line or share a corner: one of another colour or kind is a little thinner and lower
+    let thin = [0.0, 0.2, 0.4, 0.0][k as usize] + if p.kind == PROP_PICKET { 0.1 } else { 0.0 };
     // posts at the start, and at the end of a line
     for e in 0..2 {
         if e == 1 && !last {
@@ -1766,12 +1768,12 @@ fn draw_fence(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
         }
         let a = if e == 0 { -half } else { half - 6.0 };
         let g = if e == 0 { g0 } else { g1 };
-        l.cuboid(b, a, a + 6.0, -3.0, 3.0, g - 3.0, g + h + 3.0, col);
+        l.cuboid(b, a + thin, a + 6.0 - thin, thin - 3.0, 3.0 - thin, g - 3.0, g + h + 3.0 - thin, col);
     }
     if p.kind == PROP_PICKET {
         for r in 0..2 {
             let y = if r == 0 { 8.0 } else { 23.0 };
-            l.sheet(b, -half, half, 0.0, g0 + y, g0 + y + 4.0, g1 + y, g1 + y + 4.0, col);
+            l.sheet(b, -half, half, thin, g0 + y, g0 + y + 4.0, g1 + y, g1 + y + 4.0, col);
         }
         let n = ((p.len / 13.0) as i32).max(1);
         let step = p.len / (n as f64);
@@ -1793,11 +1795,11 @@ fn draw_fence(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     } else if p.kind == PROP_RAIL {
         for r in 0..2 {
             let y = if r == 0 { 10.0 } else { 23.0 };
-            l.sheet(b, -half, half, 0.0, g0 + y, g0 + y + 5.0, g1 + y, g1 + y + 5.0, col);
+            l.sheet(b, -half, half, thin, g0 + y, g0 + y + 5.0, g1 + y, g1 + y + 5.0, col);
         }
     } else {
-        l.sheet(b, -half, half, 0.0, g0 - 3.0, g0 + h - 3.0, g1 - 3.0, g1 + h - 3.0, col);
-        l.sheet(b, -half, half, 2.0, g0 + h - 3.0, g0 + h + 1.0, g1 + h - 3.0, g1 + h + 1.0, col.scaled(0.8));
+        l.sheet(b, -half, half, thin, g0 - 3.0, g0 + h - 3.0, g1 - 3.0, g1 + h - 3.0, col);
+        l.sheet(b, -half, half, 2.0 + thin, g0 + h - 3.0, g0 + h + 1.0, g1 + h - 3.0, g1 + h + 1.0, col.scaled(0.8));
     }
     b.mat = MAT_PLAIN;
 }
@@ -1950,7 +1952,7 @@ fn draw_shed(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, front: bool,
     b.mat = MAT_PLAIN;
 }
 
-fn draw_washing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, hn: &[f32; 121]) {
+fn draw_washing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, hn: &[f32; 121]) {
     let half = p.len * 0.5;
     let g0 = surf(hn, l.x - l.ux * half, l.y - l.uy * half);
     let g1 = surf(hn, l.x + l.ux * half, l.y + l.uy * half);
@@ -1971,7 +1973,9 @@ fn draw_washing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64, hn: &[f32
         let w = step * (0.6 + 0.3 * draw(p.seed, i, 352));
         let drop = 14.0 + 22.0 * draw(p.seed, i, 353);
         let col = pal.hex([0xe9e6de, 0x5f83ad, 0xc95d4f, 0xe0b94e, 0x7ea36c, 0x3f4650][((draw(p.seed, i, 354) * 6.0) as usize).min(5)]);
-        l.sheet(b, a, a + w, 0.0, g + 59.0 - drop, g + 59.0, g + 59.0 - drop, g + 59.0, col);
+        // (from the line's lower edge: it slopes with the ground)
+        let (h0, h1) = (g0 + 59.0 + (g1 - g0) * (a + half) / p.len, g0 + 59.0 + (g1 - g0) * (a + w + half) / p.len);
+        l.sheet(b, a, a + w, 0.0, h0 - drop, h0, h1 - drop, h1, col);
     }
 }
 
@@ -2173,8 +2177,9 @@ fn draw_thing(b: &mut Batch, pal: &Pal, l: &Local, p: &Prop, g: f64) {
         b.mat = MAT_PLAIN;
         for s in 0..2 {
             let a = if s == 0 { -28.0 } else { 25.0 };
-            q.cuboid(b, a, a + 3.0, -10.0, 7.0, g - 1.0, g + 15.0, iron);
-            q.cuboid(b, a, a + 3.0, -10.0, -8.0, g + 15.0, g + 30.0, iron);
+            // (the posts of the back stand behind its board, not in it)
+            q.cuboid(b, a, a + 3.0, -11.0, 7.0, g - 1.0, g + 15.0, iron);
+            q.cuboid(b, a, a + 3.0, -11.0, -8.0, g + 15.0, g + 30.0, iron);
         }
     }
     b.mat = MAT_PLAIN;
@@ -2191,7 +2196,7 @@ fn draw_prop(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop, g: 
     } else if p.kind == PROP_SHED {
         draw_shed(b, pal, l, p, g, true, true);
     } else if p.kind == PROP_WASHING {
-        draw_washing(b, pal, l, p, g, hn);
+        draw_washing(b, pal, l, p, hn);
     } else if p.kind == PROP_VEG {
         draw_veg(b, pal, hn, l, p);
     } else if p.kind == PROP_FLOWERS {

@@ -448,9 +448,26 @@ fn rail(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
     }
 }
 
+// How wide the frame of a hole is beside it: 5, unless the leaf of an open door stands from the wall there with a face in line with the
+// frame's end.
+fn frame_width(h: &HouseWalk, c: &Cut) -> f64 {
+    let meets = |along_i: bool, k: &Block, wide: f64| {
+        let (lo, hi, t0, t1) = if along_i { (k.a0, k.a1, k.f0, k.f1) } else { (k.f0, k.f1, k.a0, k.a1) };
+        let near = |v: f64| (v - c.lo + wide).abs() < 0.12 || (v - c.hi - wide).abs() < 0.12;
+        along_i != c.along_i && lo < c.t1 + 2.0 && hi > c.t0 - 2.0 && k.z0 < c.z1 && k.z1 > c.z0 && (near(t0) || near(t1))
+    };
+    for wide in [5.0, 4.7, 5.3] {
+        let leaf = h.leaves.iter().any(|l| meets(l.along_i, &l.b, wide));
+        if !leaf && !h.doors.iter().any(|d| meets(h.cuts[d.cut].along_i == d.flat, &d.rest, wide)) {
+            return wide;
+        }
+    }
+    5.0
+}
+
 // The frame of a doorway or a window. It stands a little out of the wall and a little into the hole, so that it shares no plane with the
 // wall round it.
-fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
+fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool, wide: f64) {
     let trim = pal.marker;
     // the outer face of an outer wall, and the way out; an inner wall has two faces alike
     let out: f64 = if c.side == 1 || c.side == 3 { 1.0 } else { -1.0 };
@@ -461,9 +478,9 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
     b.mat = if c.side < 0 { MAT_PLAIN | MAT_INDOOR } else { MAT_PLAIN };
     if c.door {
         // (the posts end inside the lintel, not at the height where an open leaf ends)
-        cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0, c.z1 - 0.5, trim);
-        cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0, c.z1 - 0.5, trim);
-        cut_box(b, fr, c, c.lo - 5.0, c.hi + 5.0, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
+        cut_box(b, fr, c, c.lo - wide, c.lo + 1.0, v0, v1, c.z0, c.z1 - 0.5, trim);
+        cut_box(b, fr, c, c.hi - 1.0, c.hi + wide, v0, v1, c.z0, c.z1 - 0.5, trim);
+        cut_box(b, fr, c, c.lo - wide, c.hi + wide, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
         return;
     }
     if !rich {
@@ -471,9 +488,9 @@ fn frame(b: &mut Batch, fr: &Frame, pal: &Pal, c: &Cut, rich: bool) {
         cut_box(b, fr, c, c.lo - 3.0, c.hi + 3.0, v_out + out * 3.0, v_in - out * 2.0, c.z0 - 2.5, c.z0 + 0.6, trim);
         return;
     }
-    cut_box(b, fr, c, c.lo - 5.0, c.lo + 1.0, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
-    cut_box(b, fr, c, c.hi - 1.0, c.hi + 5.0, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
-    cut_box(b, fr, c, c.lo - 5.0, c.hi + 5.0, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
+    cut_box(b, fr, c, c.lo - wide, c.lo + 1.0, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
+    cut_box(b, fr, c, c.hi - 1.0, c.hi + wide, v0, v1, c.z0 + 0.6, c.z1 - 1.0, trim);
+    cut_box(b, fr, c, c.lo - wide, c.hi + wide, v0, v1, c.z1 - 1.0, c.z1 + 5.0, trim);
     // (inside 3.3 deep: counters, rails and other things along the wall have faces 3 from it)
     cut_box(b, fr, c, c.lo - 8.0, c.hi + 8.0, v_out + out * 9.0, v_in - out * 3.3, c.z0 - 3.0, c.z0 + 0.6, trim);
     // the bars across the opening: the closed window's one for every 42 units
@@ -495,10 +512,10 @@ fn leaf(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize, rich: boo
         let z = k.z0 + 32.0;
         if l.along_i {
             let u = k.a1 - 6.0;
-            fr.cuboid(b, u - 1.5, u + 1.5, k.f0 - 2.5, k.f1 + 2.5, z, z + 3.0, pal.hex(0xb59a5c));
+            fr.cuboid(b, u - 1.5, u + 1.5, k.f0 - 2.3, k.f1 + 2.3, z, z + 3.0, pal.hex(0xb59a5c)); // (2.5 is where another door's leaf may stand)
         } else {
             let u = k.f1 - 6.0;
-            fr.cuboid(b, k.a0 - 2.5, k.a1 + 2.5, u - 1.5, u + 1.5, z, z + 3.0, pal.hex(0xb59a5c));
+            fr.cuboid(b, k.a0 - 2.3, k.a1 + 2.3, u - 1.5, u + 1.5, z, z + 3.0, pal.hex(0xb59a5c));
         }
     }
 }
@@ -662,7 +679,7 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
         if c.floor >= storeys || h.window_gone(&c) {
             continue;
         }
-        frame(b, fr, pal, &c, h.rich);
+        frame(b, fr, pal, &c, h.rich, frame_width(h, &c));
     }
     if h.holes.len() > 0 {
         ragged(b, fr, h, &paint);

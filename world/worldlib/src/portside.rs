@@ -225,7 +225,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(BOOKSHELF, wall, 215.0, 46.0, 12.0, 70.0, 1);
         put(SOFA, w - 32.0, 344.0, 62.0, 28.0, 27.0, 3);
         put(COAT_STAND, 28.0, d - 30.0, 12.0, 12.0, 54.0, 2);
-    } else if kind == FILES {
+    } else if kind == FILES && s.civic == HARBOUR_OFFICE {
         for x in [46.0, 94.0, 188.0] {
             put(BOOKSHELF, x, wall, 46.0, 12.0, 70.0, 0);
         }
@@ -286,6 +286,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
             put(BOOKSHELF, w - OUTER_T - 8.0, y, 54.0, 16.0, 66.0, 3);
         }
     } else {
+        // (the fish hall's store)
         put(WARDROBE, w - OUTER_T - 11.0, 290.0, 38.0, 20.0, 62.0, 3);
         put(BOOKSHELF, 540.0, d - OUTER_T - 6.5, 46.0, 12.0, 60.0, 2);
         put(TABLE, 600.0, 280.0, 62.0, 34.0, 25.0, 0);
