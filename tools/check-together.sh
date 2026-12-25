@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks walking together (world/netplay, worldlib's led.rs and company.rs) against the proved multiplayer server: world/netwalk's eight scripted
 # players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
-# server is started again from what it has saved. Beside it: houses, doors and things that become as they were. Two and a half minutes.
+# server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were. Two and a half minutes.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
@@ -50,6 +50,26 @@ start() {
   server=$!
   for _ in $(seq 300); do grep -q 'listening on' "$O/$1.txt" && break; sleep 0.1; done
 }
+# (a port and a save of its own: nothing of it is in what the others find)
+ladder() {
+  local url=ws://127.0.0.1:$((PORT + 1))/ s rc
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 1)) --word sesame --save "$T/ladder" --steps 3000 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  serve come
+  timeout 60 "$O/netwalk" come $url sesame "$O/ladder.txt"; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" carry "$T/ladder" "$O/ladder.txt" || return 1
+  serve climb
+  timeout 90 "$O/netwalk" climb $url sesame "$O/ladder.txt" "$@"; rc=$?
+  kill $s; wait $s
+  return $rc
+}
+ladder "${1:-100}" "${2:-40}" > "$O/climb.txt" 2>&1 &
+climb=$!
 for try in 1 2; do
   start server
   timeout 150 "$O/netwalk" ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" "${1:-100}" "${2:-40}" | tee "$O/netwalk.txt"
@@ -69,5 +89,7 @@ kill $server; wait $server
 start server-2
 timeout 60 "$O/netwalk" back ws://127.0.0.1:$PORT/ sesame "$O/kept.txt" | tee "$O/back.txt"
 [ "$(grep -c '^PASS' "$O/back.txt")" = 6 ] || rc=1
+wait $climb || rc=1
+cat "$O/climb.txt"
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc

@@ -7,6 +7,7 @@ use fang::math::PI;
 
 use crate::doorways::Seeker;
 use crate::game::Game;
+use crate::ladders;
 use crate::led::{Led, Wish};
 use crate::shelves::{Target, ON_GROUND};
 use crate::survive::{Aim, Gait};
@@ -15,9 +16,10 @@ use crate::walker::{self, Press, FACE, SNEAK, SPRINT};
 
 const LEVEL: f32 = crate::character::LEVEL_TILT;
 
-fn gait(input: &Input, sneaks: bool, swims: bool) -> Gait {
-    let aim = input.buttons & BUTTON_RIGHT != 0 && !swims;
-    let sneaks = sneaks && !swims;
+// `busy`: the hands are, in the water or on a ladder.
+fn gait(input: &Input, sneaks: bool, busy: bool) -> Gait {
+    let aim = input.buttons & BUTTON_RIGHT != 0 && !busy;
+    let sneaks = sneaks && !busy;
     Gait { walk: sneaks, sprint: input.thrust() && !sneaks, sneak: sneaks, strafe_keys: false, look: true, inspect: aim, face_camera: aim, halt: false }
 }
 
@@ -63,7 +65,7 @@ impl Game {
         if sneak_key {
             led.sneaks = !led.sneaks;
         }
-        let g = gait(input, led.sneaks || input.has(KEY_CTRL), self.ch.swimming);
+        let g = gait(input, led.sneaks || input.has(KEY_CTRL), self.ch.swimming || self.ch.climbing);
         let (dx, dy) = (input.mouse_dx(), input.mouse_dy());
         let free = input.alt();
         if dx != 0 || dy != 0 {
@@ -111,6 +113,11 @@ impl Game {
                 self.world.stream(c[0], c[1], 1, 0);
             }
             self.ch.show_as(&s, &self.world);
+            if self.ch.climbing {
+                if let Some(h) = &self.ch.rungs {
+                    self.boom.yaw = ladders::keep_off(self.boom.yaw, h, dt);
+                }
+            }
         }
         self.world.step_doors(dt as f64);
         if led.placed {
@@ -138,7 +145,7 @@ impl Game {
         };
         led.door = None;
         led.target = None;
-        if led.placed && !self.ch.swimming && !led.bag_open {
+        if led.placed && !self.ch.swimming && !self.ch.climbing && !led.bag_open {
             let who = Seeker { x: self.ch.x, y: self.ch.y, z: self.ch.z, gaze: self.boom.yaw, yaw: self.ch.yaw, struck: None };
             let aim = Aim::from_eye(&self.cam);
             let mut things: Vec<(Target, f64)> = Vec::new();

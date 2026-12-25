@@ -349,7 +349,8 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
 - **How it is checked** (`check-together.sh`): two reach for one thing at the same moment and one has it; 24 stacks go down and up again and the bags hold what they held; the thing lies there after a restart. On a server 540 times sooner one player stands in a house for longer than all three times
   and nothing comes back. Another, on the same line all the while, goes 12 chunks off and knows neither the thing nor the house any more, hears of the thing again on its way back, and of the doors and the thing when the first has gone; in the house it then finds another seed and no marks, as one who joins does.
   `check-online.mjs` has two real browsers drop and pick up by keys.
-- **Not tried:** that a swimmer drops nothing, and the limits of 64 in a chunk and 4096 in all (both are proved of `put`, but no client has run into them).
+- **From a ladder** a thing falls to the foot, as in the game for one, and a swimmer lets go of nothing: `check-step.sh` looks at both at every step of its tours.
+- **Not tried:** the limits of 64 in a chunk and 4096 in all (proved of `put`, but no client has run into them).
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

@@ -11,6 +11,7 @@ use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
 use crate::character::{wrap_angle, Character, BODY_RADIUS};
 use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
+use crate::ladders;
 use crate::obstacle::Obstacle;
 use crate::shelves;
 use crate::survive_loot;
@@ -36,6 +37,8 @@ pub const SWIMS: u16 = 1;
 pub const WADES: u16 = 2;
 pub const BACK: u16 = 4; // it steps back
 pub const SNEAKS: u16 = 8;
+pub const CLIMBS: u16 = 16; // on a ladder (ladders.rs),
+pub const HEADS_DOWN: u16 = 32; // onto which the key that is still down brought it from above
 
 // What a player presses in one step: `ahead` and `aside` are 128 for nothing, more to go ahead and to the right, less for back and left;
 // `yaw` is where the player looks, in 65536ths of a turn, and `pitch` how far up, in 65536ths of a turn from straight down.
@@ -183,6 +186,8 @@ impl Character {
         self.wading = f.state & WADES != 0;
         self.back = f.state & BACK != 0;
         self.sneaking = f.state & SNEAKS != 0;
+        self.climbing = f.state & CLIMBS != 0;
+        self.heads_down = f.state & HEADS_DOWN != 0;
         self.sea = world.sea;
         self.fresh = false;
         self.limp = false;
@@ -201,6 +206,12 @@ impl Character {
         }
         if self.sneaking {
             state |= SNEAKS;
+        }
+        if self.climbing {
+            state |= CLIMBS;
+        }
+        if self.heads_down {
+            state |= HEADS_DOWN;
         }
         Feet { x: self.x.to_bits(), y: self.y.to_bits(), z: self.z.to_bits(), road: self.road.to_bits(), depth: self.depth.to_bits(), yaw: self.yaw.to_bits(), speed: self.speed.to_bits(), aside: self.aside.to_bits(), legs: self.legs.to_bits(), state: state }
     }
@@ -233,6 +244,9 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
     let faces = press.held & FACE != 0 && !body.swimming;
     let face = if aside != 0.0 || ahead < 0.0 || faces { Some(view) } else { None };
     let (ox, oy) = (body.x, body.y);
+    if body.climb(world, STEP, ahead, dir, press.held & SPRINT != 0) {
+        return;
+    }
     body.sneaking = sneaks;
     body.step(STEP, dir, face, sneaks, press.held & SPRINT != 0 && !sneaks);
     if faces && dir.is_none() {
@@ -290,12 +304,18 @@ pub fn work_door(world: &mut World, feet: &Feet, name: &DoorName, open: bool, ot
 }
 
 // Where a stack comes to lie that a figure lets go of, x, y and z as Seen has them: beside its feet, each (`turn` counts them) a little way round from the one
-// before, if a figure could stand there and nothing is between; else at its feet. None: it swims.
+// before, if a figure could stand there and nothing is between; else at its feet. From a ladder it falls to the foot, as in the game for one. None: it swims.
 pub fn lay(world: &World, feet: &Feet, turn: u32, near: &mut Vec<Obstacle>) -> Option<[u32; 3]> {
     if feet.state & SWIMS != 0 {
         return None;
     }
     let [x, y, z] = feet.place();
+    if feet.state & CLIMBS != 0 {
+        if let Some(h) = world.ladder_by(x, y, z) {
+            let (fx, fy) = h.at(0.0, 6.0);
+            return Some([grid(fx), grid(fy), grid(h.foot)]);
+        }
+    }
     let a = TWO_PI * ((turn % 13) as f32) * (5.0 / 13.0);
     let (px, py) = (x + ASIDE * (cos(a) as f64), y + ASIDE * (sin(a) as f64));
     let pz = world.stand(px, py, z);
@@ -434,11 +454,12 @@ pub fn stamp(world: &mut World) -> u32 {
     (h ^ (h >> 32)) as u32
 }
 
-// What is the same here as on the server when both have the same rules for what lies in the houses (survive_loot.rs). Right after `stamp`, whose last place
+// What is the same here as on the server when both have the same rules for what lies in the houses (survive_loot.rs) and the same ladders (ladders.rs). Right after `stamp`, whose last place
 // is still there. A save compares only the stamp, so that a new table does not cost the doors.
 pub fn rules(world: &World) -> u32 {
     let (x, y) = landing(world);
-    survive_loot::rules(world, (x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32)
+    let (cx, cy) = ((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32);
+    ladders::mix(world, cx, cy, survive_loot::rules(world, cx, cy))
 }
 
 // Both in one number, for the handshake.

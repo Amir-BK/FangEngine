@@ -656,6 +656,9 @@ floors and the camera in every frame.
 An airfield's control tower (nine flights up to the cab), its hangar and the garden sheds can be walked into
 too (`worldlib/src/sites.rs`).
 
+Shops, diners, schools, blocks of flats, police and fire stations have a ladder to the roof, and a barn one to its hay loft: walk into it to
+climb, forward goes up and back goes down, and from the roof walk out at it to go down. Zombies climb after you ([docs/design/ladders.md](docs/design/ladders.md)).
+
 ## Example: 2D lights (`examples/radiance/`, about 700 lines)
 
 A top-down room with walls, coloured lights and a patch of fog. You move a box around and switch
