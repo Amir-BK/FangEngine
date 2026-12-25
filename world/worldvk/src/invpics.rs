@@ -417,17 +417,17 @@ fn put(gpu: &mut Gpu, corners: &[Spot], clip: (i32, i32)) {
 }
 
 impl Picture {
-    // Into the box `r`, as large as it goes without being drawn out of shape by more than a quarter. `quarters`: turned that many
-    // quarter turns, clockwise on the screen.
-    fn draw(&self, gpu: &mut Gpu, r: Rect, quarters: u8, alpha: f32, clip: (i32, i32)) {
+    // Into the box `r`, as large as it goes without being drawn out of shape by more than `give` (1: not at all). `quarters`: turned
+    // that many quarter turns, clockwise on the screen.
+    fn draw(&self, gpu: &mut Gpu, r: Rect, quarters: u8, give: f32, alpha: f32, clip: (i32, i32)) {
         if r.w < 2 || r.h < 2 || self.tris.is_empty() || gpu.hud_room() < self.tris.len() * 3 * 7 {
             return;
         }
         let odd = quarters % 2 == 1;
         let (wide, high) = if odd { (self.high, self.wide) } else { (self.wide, self.high) };
         let fit = ((r.w as f32) / wide).min((r.h as f32) / high);
-        let sx = ((r.w as f32) / wide).min(fit * 1.25);
-        let sy = ((r.h as f32) / high).min(fit * 1.25);
+        let sx = ((r.w as f32) / wide).min(fit * give);
+        let sy = ((r.h as f32) / high).min(fit * give);
         let x0 = (r.x as f32) + 0.5 * ((r.w as f32) - wide * sx);
         let y0 = (r.y as f32) + 0.5 * ((r.h as f32) - high * sy);
         let a = (alpha.max(0.0).min(1.0) * 255.0) as u8;
@@ -513,7 +513,7 @@ impl Pictures {
         if turned {
             quarters = (quarters + 1) % 4;
         }
-        p.draw(gpu, r, quarters, alpha, clip);
+        p.draw(gpu, r, quarters, 1.25, alpha, clip);
     }
 
     // The same in the middle of a box that is not its cells (a place on the body, a key of the hotbar): no larger than `cell` a cell.
@@ -528,6 +528,6 @@ impl Pictures {
     }
 
     pub fn figure(&self, gpu: &mut Gpu, r: Rect) {
-        self.figure.draw(gpu, r, 0, 1.0, (r.y, r.y + r.h));
+        self.figure.draw(gpu, r, 0, 1.0, 1.0, (r.y, r.y + r.h));
     }
 }

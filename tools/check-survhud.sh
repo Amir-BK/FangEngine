@@ -94,17 +94,21 @@ expect turn "bag .*in-back@1,3:waterx1 turned" "R turns what is dragged"
 expect turn "bag .*in-legs@4,1:ammo9x22 .*in-back@0,4:ammo9x23" "Ctrl takes half a stack"
 expect turn "keys 1:pistol 2:beans 4:bandage 5:water" "a drag onto a key of the hotbar binds it"
 
-# from the ground into a cell, from one's own to the ground and out of the window, and a drop that cannot be (demo "litter": a
-# jacket, a full hiking pack that opens, and loose things at one's feet: two cans of beans, six bandages)
+# a drop that cannot be, then from the ground into a cell, onto a key, and from one's own to the ground and out of the window (demo
+# "litter": a jacket, a full hiking pack that opens, and loose things at one's feet: two cans of beans, six bandages)
+begin; go 402 410; drag 861 69; shut     # the beans onto beans in the jeans: there is no room
+run refused carry,litter "$S"
+expect refused "event no room" "a drop that cannot be says so"
+refuse refused "event (picked up|dropped)" "... and takes and drops nothing"
+last refused "bag .*in-legs@0,0:beansx1 in-legs@2,0:beansx1 in-back@0,0:waterx1 .*\| ground .* [0-9]+:beansx2 " "... and everything is where it was"
+
 begin
-go 402 410; drag 861 69
 go 402 410; drag 963 167
 go 487 393; drag 640 655
 go 861 167; drag 420 560
 go 963 69; drag 100 300
 shut
 run ground carry,litter "$S"
-expect ground "event no room" "a drop that cannot be says so"
 expect ground "bag .*in-back@3,0:beansx1 .*\| ground .* [0-9]+:beansx1 " "one can is dragged from the ground into the cell, the other stays lying"
 expect ground "keys .*5:bandage" "what is dragged from the ground onto a key is taken and bound"
 expect ground "event dropped: Water bottle" "a thing dragged onto the vicinity falls"

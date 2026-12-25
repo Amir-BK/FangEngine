@@ -889,25 +889,27 @@ impl Window {
             }
         }
         if clicked {
-            // The second click on a garment that the first one opened: the ground's things have moved down under the pointer to make
-            // room, so it is known by where the pointer is.
+            // The second click on a thing of the ground is known by where the pointer is, for the first has moved the ground's things
+            // under it: a garment that it opened is taken, and after a thing that it took the second takes nothing else.
             let again = self.since_click <= DOUBLE_CLICK && (self.px - self.press.0).abs() + (self.py - self.press.1).abs() <= l.cell / 3;
-            let opened_by_it = match (self.clicked_at, view.opened) {
-                (Some(Spot::Near(id)), Some(o)) if again && o.id == id => Some(id),
-                _ => None,
+            let second = match self.clicked_at {
+                Some(Spot::Near(id)) if again => {
+                    let opened = view.opened.map_or(false, |o| o.id == id);
+                    if opened {
+                        out.push(Action::PickUp(id));
+                    }
+                    opened || view.near_of(id).is_none()
+                }
+                _ => false,
             };
             self.by_mouse = true;
             self.carry = None;
             self.press = (self.px, self.py);
             self.moved = false;
-            let spot = match opened_by_it {
-                Some(id) => {
-                    out.push(Action::PickUp(id));
-                    self.clicked_at = None;
-                    None
-                }
-                None => l.spot_at(self.px, self.py, false),
-            };
+            let spot = if second { None } else { l.spot_at(self.px, self.py, false) };
+            if second {
+                self.clicked_at = None;
+            }
             match spot {
                 Some(Spot::All) => {
                     self.mark = Spot::All;
@@ -1105,7 +1107,14 @@ impl Window {
                             out.push(Action::Use(named));
                         }
                     }
-                    Spot::Near(id) => self.once(view, Spot::Near(id), out),
+                    // (by keys an open garment is taken by the second Enter, as by the second click)
+                    Spot::Near(id) => {
+                        if view.opened.map_or(false, |o| o.id == id) {
+                            out.push(Action::PickUp(id));
+                        } else {
+                            self.once(view, Spot::Near(id), out);
+                        }
+                    }
                     Spot::Found(i) => out.push(Action::Take(i)),
                     Spot::All => out.push(Action::TakeAll),
                     _ => {}

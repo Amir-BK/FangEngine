@@ -515,6 +515,35 @@ fn window(c: &mut Check) {
     drive(&mut g, &mut win, &input(0, 0));
     c.line(shut && opened && on_ground(survival(&g), jacket) == 0 && count(&g, item::JACKET) == 1, "window: a click on a garment on the ground opens it, a double click takes it");
 
+    // a loose thing: the click takes it, and a second one on its heels takes nothing that moved under the pointer
+    let mut g = game(Bag::new());
+    let first = lay(&mut g, item::BEANS, 1);
+    let next = lay(&mut g, item::BEANS, 1);
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    point(&mut g, &mut win, Spot::Near(first), 0);
+    point(&mut g, &mut win, Spot::Near(first), BUTTON_LEFT);
+    drive(&mut g, &mut win, &input(0, 0));
+    drive(&mut g, &mut win, &input(0, 0));
+    let mut i = input(0, 0);
+    i.buttons = BUTTON_LEFT;
+    drive(&mut g, &mut win, &i);
+    drive(&mut g, &mut win, &input(0, 0));
+    drive(&mut g, &mut win, &input(0, 0));
+    c.line(count(&g, item::BEANS) == 1 && on_ground(survival(&g), next) == 1, "window: a double click on a loose thing takes that one and no other");
+
+    // yellow: it would join a stack or change places; green: it goes there
+    let mut g = game(Bag::new());
+    give(&mut g, item::NAILS, 30);
+    let rounds = lay(&mut g, item::NAILS, 10);
+    let jacket = lay(&mut g, item::JACKET, 1);
+    let at_nails = survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS));
+    let asked = |g: &Game, from: Spot, to: Cell, n: u16| told(survival(g), from, to, false, n);
+    let onto_stack = asked(&g, Spot::Near(rounds), at_nails, 10) == Some(Verdict::Changes);
+    let onto_worn = asked(&g, Spot::Near(jacket), Cell::on(TOP), 1) == Some(Verdict::Changes);
+    let onto_free = asked(&g, Spot::Near(rounds), Cell::new(legs, 4, 1), 10) == Some(Verdict::Fits);
+    c.line(onto_stack && onto_worn && onto_free, "window: yellow onto a stack and onto a worn garment, green onto a free cell");
+
     // Ctrl on the way: half a stack
     let mut g = game(Bag::new());
     give(&mut g, item::NAILS, 30);

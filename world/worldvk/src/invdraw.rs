@@ -233,8 +233,10 @@ fn hint(view: &View, win: &Window) -> &'static str {
     let loot = view.found.is_some() || view.opened.is_some();
     match win.mark {
         Spot::Near(id) => {
-            let shut = view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) && view.opened.map_or(true, |o| o.id != id);
-            if shut {
+            let open = view.opened.map_or(false, |o| o.id == id);
+            if open {
+                "Double click or Enter take   M move   drag to a cell   I close"
+            } else if view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) {
                 "Click or Enter open   double click take   M move   I close"
             } else {
                 "Click or Enter take   M move   drag to a cell   I close"
