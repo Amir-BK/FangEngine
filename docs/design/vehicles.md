@@ -396,6 +396,21 @@ record that is news, to everybody. A change of a record forces a report as a doo
 
 **The client in this step** only keeps the world the same: `set_fleet(true)` after the stamp, all records forgotten with `Welcome`, `fleet_put` and `rewalk` with `Stands`. Going ahead with a ride is V4b; until then the scripted drivers do it themselves (`netwalk/src/rides.rs`).
 
+#### As built: the wiring
+
+`worldserver/src/rides.rt` does all of the above. Checked by `netwalk`'s scripted drivers (`netwalk/src/rides.rs`, a lane of `tools/check-together.sh`).
+
+- **The proved core** is `rides.rt`'s `records`: a module of its own, so that the list is private also to the rest of the file. `Records` has `areas_sound_fleet list` as its invariant; `add`, `enter`, `leave`, `over`, `moved`, `reset` and `copy` are all that can be done with it. A push past them is refused by the build (tried).
+- **Where a player sits is in the records** and nowhere else. A player has of its own only its `Seating`: the turn, the inputs it is still down, what its client has yet to hear.
+- **A fall:** the 24 inputs after the one he fell with count as nothing pressed. One that is let go because too many wait counts among them.
+- **No room anywhere for one who has to get out:** a spot is looked for as for one who arrives. No `Moved` is sent: the next report has him there.
+- **Board with 255 by one who sits** already is the first free place of the same vehicle, so moving over.
+- **A car that comes to rest on somebody** did not push one who stood still: walking looks only where a figure goes. `walker::go` now pushes a figure out of a vehicle's box (`fleet::push_off`) in every step, so on the server and in the clients by the same line. The stamp and `walker::rules` are as before.
+- **A client** of this step sends turn 0 and so can never move what it could not get into. `netplay` switches its world's vehicles on with `Welcome`, after forgetting all records, and walks again after every `Stands`.
+- **A scripted driver** has to redo what is not answered on a `Stands` too, not only on a `Ride`: in the step he gets in, the `Ride` comes first, and his car's own box is still in the list until the `Stands` after it.
+
+Not built yet: an eye in a vehicle still asks for rooms like one on foot (nothing was measured with 16 drivers), and saves keep no vehicle.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").

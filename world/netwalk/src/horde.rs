@@ -68,7 +68,7 @@ pub fn flat(a: &[f64; 3], b: &[f64; 3]) -> f64 {
 }
 
 // The middles of the towns, the nearest to the landing first, no two so near that they share zombies.
-fn middles(world: &World) -> Vec<(f64, f64)> {
+pub(crate) fn middles(world: &World) -> Vec<(f64, f64)> {
     let home = walker::landing(world);
     let r = 250000.0;
     let mut towns = Vec::new();

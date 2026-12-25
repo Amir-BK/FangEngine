@@ -9,6 +9,7 @@
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 //   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
+//   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
@@ -17,6 +18,7 @@ mod ground;
 mod horde;
 mod ladder;
 mod loot;
+mod rides;
 mod standin;
 mod window;
 
@@ -991,10 +993,13 @@ fn main() {
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
+    // (the ways that are looked for here go round the cars and bicycles, as the server has them: nothing of the stamp is in these two)
     if args[1] == "way" {
+        world.set_fleet(true);
         return print_ways(world, &args[2..]);
     }
     if args[1] == "cupboards" {
+        world.set_fleet(true);
         return print_cupboards(world, &args[2..]);
     }
     let stamp = walker::stamp(&mut world);
@@ -1002,6 +1007,14 @@ fn main() {
         return window::save(stamp, &args[2], &args[3]);
     }
     let stamp = walker::sign(stamp, walker::rules(&world));
+    // every scripted player's world has the cars and bicycles of the server's (only after the stamp and the rules)
+    world.set_fleet(true);
+    if args[1] == "rides-carry" {
+        return rides::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "rides" {
+        return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
+    }
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
     }
