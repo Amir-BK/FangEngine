@@ -111,6 +111,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 - **When the server is started again** the games that are running find back by themselves within some seconds. With `--save` it knows everybody and they stand where they stood; without it, those who come with a key that it
   has never seen are new players who keep that key.
 - **Arrival:** the first by the landing on the coast, the others 60 to 150 m from somebody who is there.
+- **Until the world round it is there** (mostly under a second, 5 to 6 s when 16 come back into 16 towns at once, 15 s at most) who arrives or comes back is told nothing of the island, and its game goes on saying that it is joining.
 - **Leaving:** the figure stands where it is for 15 s, and only then are the others told. Who comes back later, while the server runs, is where they were.
 - **Being sent away:** a line whose key comes on another line, or whose player the keeper sends off, is told why and kept for a second more, in which nothing it says counts. Closed at once it could lose that word (4 of 20 did), and the game would come back by itself.
 - **Others are told of** within 1 km, 15 times a second.
@@ -186,5 +187,6 @@ Only the proxy in front (Caddy) may reach the port: the server believes what `X-
 | Greeting | 4096 bytes, within 10 s; the hello too within 10 s |
 | Frames | 4 a step on average, 240 saved up; hung up on after 3 s over it |
 | Silence | 60 s |
+| The log | a line a minute, or every `--log N` steps: lines, players, zombies, chunks, the mean and the longest step and what took it, and chunks that were made only when somebody walked into them (there should be none) |
 | Steps | one input a step, 3 saved up at most; 12 inputs may wait, and a client is told how many do |
 | Behind | no more reports until the last has gone; hung up on at 256 KB unsent |
