@@ -404,11 +404,11 @@ Each is merged by itself and leaves a game one can play, but V4a and V4b go toge
 |---|---|---|---|
 | V4a | Records, places, the save, resets; cars and bicycles on the server; `fleet` | nothing yet in the game | `check-server`, `check-saves`; `netwalk` rides through a town with a bad line |
 | V4b | The client: driving ahead and being corrected, others in and on them, their sounds | cars and bicycles together | `check-together` with two in one car; `check-online` |
-| V4c | Boats and the ferry; whoever drives into the sea | | the same, in the surf |
-| V4d | Aircraft, passengers, jumps, parachutes; vehicles with nobody at the wheel | everything | the same: one flies, three jump |
+| V4c | Aircraft, passengers, jumps, parachutes; vehicles with nobody at the wheel | flying and jumping together | `check-together`: one flies, three jump |
+| V4d | Boats and the ferry; whoever drives into the sea | everything | the same, in the surf |
 | V4e | Fences, freeing a stuck car, zombies under the wheels, the console's words | | `check-horde` with a car |
 
-Each protocol number is a new one for staging, so staging gets V4b, V4d or V4e as the owner says, not each step.
+Each protocol number is a new one for staging, so staging gets V4b, V4c, V4d or V4e as the owner says, not each step. (Aircraft before boats: the owner, 26 December 2026.)
 
 **What to measure in V4a:** steps with 16 driving through 16 towns (rooms are made round an eye: a car needs walls and not rooms, so an eye in a vehicle should ask for none), and with 4 aircraft (V3: 3 % of a core each).
 
