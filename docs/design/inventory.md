@@ -1,0 +1,101 @@
+# Inventory: clothes with pockets, and a grid
+
+Written on 25 December 2026, before any of it. The owner wants "something very similar to DayZ Standalone": clothes that are changed in the game, each with its own room, a grid, backpacks. Clothes that soften blows come later and are not in here.
+
+## Decided by the owner
+
+| Question | Decision |
+|---|---|
+| Which modes | Both. One inventory; it replaces the pockets (10 to 20) and the packs that made them more |
+| What is in a garment that is taken off | Stays in it. A full pack can be dropped, opened on the ground, and put on again by anybody. A garment with things in it goes into no other |
+| The launcher's clothes | Looks only. Everybody starts in a T-shirt and jeans; hats, jackets, vests and packs are found. Hair, skin and colours stay the player's choice |
+
+## How it plays
+
+- **Worn:** head, top, vest, legs, back. **Carried:** hands, a long gun on the shoulder, a long blade or bat at the side. One thing in each.
+- **Pockets:** a garment has a grid of its own or none. Things take cells, and can be turned. What has no room stays where it lies.
+- **Hands** are a real place: what is in them is the weapon. A pack can be carried in them with all that is in it.
+- **Keys 1 to 9** name a kind of thing, not a pocket: 3 is "bandages", wherever they are. A thing dragged onto a key binds it; the first weapon, food, drink and bandage bind themselves to free keys. A weapon's key takes it in hand and puts
+  what was there back where it came from; without room for that, nothing happens and the screen says so.
+- **The window** (I): left what lies near and the container that is open, in the middle the figure with its places, right the grids of all that is worn, one under another. Drag; R turns while dragging; double click uses, wears or takes in hand; X drops; Ctrl and
+  drag splits a stack. All of it also by keys and by gamepad, as the window has now.
+- **Changing clothes:** a garment dropped on a place that is taken changes with what is there: the old one goes into free hands, else on the ground, with its things.
+
+## Sizes
+
+One table, in `rules` (`things.rt`). First numbers, in cells wide x high; to be tuned by playing.
+
+| Garment | Place | Its grid | Its own size |
+|---|---|---|---|
+| T-shirt | top | none | 2x2 |
+| Hoodie | top | 4x3 | 3x3 |
+| Jacket | top | 6x4 | 4x3 |
+| Vest | vest | 5x3 | 3x3 |
+| Jeans | legs | 5x2 | 3x2 |
+| Cargo pants | legs | 6x3 | 3x3 |
+| Cap, beanie, boonie hat | head | none | 2x2, 2x1, 3x2 |
+| Daypack | back | 6x5 | 4x4 |
+| Field pack | back | 6x7 | 5x5 |
+| Hiking pack | back | 7x8 | 6x6 |
+| Tactical pack | back | 7x9 | 6x6 |
+
+A can is 2x2, a water bottle 1x3, a bandage 1x1, a medkit 3x3, a pistol 3x2, a bat 1x5, a long gun 7 to 9 x 2 (so it goes on the shoulder, or upright into the two largest packs). **Food and drink no longer stack**; rounds, nails and
+bandages do. The stack sizes move from `item.rs` to the same table.
+
+## How it is made
+
+**One flat list.** An inventory is a `Vec<Entry>`: `item, count, place, x, y, turned`. A place 0 to 15 is on the body (`HANDS` 0, `HEAD` 1, `TOP` 2, `VEST` 3, `LEGS` 4, `BACK` 5, `SHOULDER` 6, `SIDE` 7); place 16 + p is the grid of the garment
+in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **place, x and y name an entry**: messages and the window use that, never an index. There is no deeper nesting.
+
+**A garment on the ground** is its entry and a list of what is in it, whose places are 16 (as if the garment were in the hands). Taking it, wearing it and dropping it relabel that one number.
+
+**Written once.** A new crate `world/rules` in plain Rattle, proved, and stripped by `tools/strip.sh` to `world/rules_rs` for the clients: the crate that `multiplayer.md` plans, begun with this. `survival/bag.rs` and `areas/bag.rt` go.
+
+| Function in `pack.rt` | |
+|---|---|
+| `size(item)`, `grid(item)`, `slot(item)`, `stack(item)` | the table (`things.rt`) |
+| `at(list, place, x, y) -> Option<usize>` | the entry whose upper left cell that is |
+| `room(list, item, place, x, y, turned, but) -> bool` | may it lie there: the place takes it, inside the grid, on nothing but `but` |
+| `add(list, item, count) -> u16` | onto stacks, then the first free cells of top, vest, legs, back (both ways round), then shoulder, side, hands; how many went in |
+| `shift(list, i, count, place, x, y, turned) -> bool` | moves, splits or merges; false: nothing was done |
+| `take(list, i, count) -> u16`, `spend(list, item, n) -> u32`, `count(list, item) -> u32` | |
+| `part(list, i) -> Vec<Entry>` | an entry with all that is in it leaves: it first, its things behind |
+| `join(list, parted, place) -> bool` | and comes back, onto the body |
+
+**Proved:**
+
+1. Each function keeps the count of every item: what is in the list, and in what is handed out, is as many as before. As for the pockets today; this one is not negotiable.
+2. No two entries of a place overlap, and all lie inside their grid (`Neat`): kept by every function. If that proof costs more than it is worth, the server checks it after each change and refuses the change; decided after the trial (slice 1).
+3. An answer of "no" changes nothing.
+
+**Looks follow the clothes.** `Outfit` stays as the bytes on the wire, but top, trousers, hat and pack are worked out from the list (`worn(list, chosen) -> Outfit`). On a server the server does that, so nobody looks other than they are dressed.
+A vest is drawn over the top, which `people.rs` cannot do yet; bare arms, chest and legs neither.
+
+**Online.** Protocol 7. `Tell::Bag` carries entries (7 bytes each, at most 250: 1.8 kB of the 4 kB a frame may have). `Ask::Move` names cells and a count, `Ask::Drop` a cell; `Ask::Open { id }` asks what is in a garment that lies near, `Tell::Cargo` answers
+and says so again to those near when it changes. Save format 4 holds entries, and a thing's cargo; format 3 is still read: whoever had pockets gets the T-shirt, the jeans and a tactical pack, their things are put in, and what has no room lies at their feet.
+Sizes and stacks are in the sum `rules`, so the marks of staging's houses are dropped once, as with every change of the loot.
+
+## What it touches that is easy to forget
+
+- `tools/golden/survival-needs.mjs` compares the pockets with ZombieGame's, bit by bit. The needs stay compared; the operations of the bag leave the comparison, on purpose.
+- `fingerprint.rs` mixes the bag, so tapes from before do not play on; reports are searched with the build they were made with.
+- `check-survhud.sh`, `check-map.sh`, `check-tape.sh`, `survivalcheck` (needs, pads, loot, hardcore) and `check-online.mjs` drive the window or count pockets.
+- Arcade's life after a death and hardcore's things on the ground ahead have to have room in a T-shirt and jeans: a pistol, 24 rounds, two bandages and a fire bottle do (jeans 10 cells), a bat goes to the side.
+- `loot.rs` has rows for bags and clothes from the original; a wardrobe should hold clothes, a police station vests, an outpost packs. The balance check decides the numbers.
+
+## Slices
+
+| | Slice | Files | Done when |
+|---|---|---|---|
+| 1 | **The rules**, code and proof | `world/rules`, `strip.sh`, `build-server.sh` | proved without axioms; the stripped file builds with `rustc`; 100,000 random operations against a plain model |
+| 2 | **Single player on them.** Bag, hands, keys, clothes put on and taken off, garments with things on the ground | `survival`, `worldlib/survive*` | `survivalcheck` passes with new checks for clothes; `check-tape.sh` |
+| 3 | **The window** | `survhud*`, `padkeys` | `check-survhud.sh` drives it by mouse, keys and pad; pictures at three sizes |
+| 4 | **Looks:** vest over a top, bare skin, no pack | `people.rs`, `body.rs` | a picture of every garment, `check-poses.sh` |
+| 5 | **Online** | `wire`, `areas`, `worldserver`, `netplay`, `led.rs`, `onlinebag.rs` | two scripted players hand over a full pack: counts add up, also after a restart; a file of format 3 is read |
+| 6 | **Loot and balance** | `loot.rs` | the balance check; clothes and packs in houses, with rarity |
+
+1 goes first, but its code without its proof is enough for 2 to start. 2 before 3; 4 beside them; 5 after 1 and 3; 6 after 2.
+
+## Later
+
+Clothes that soften blows, wear and repair, wet and cold, weight, boots and gloves (no meshes yet), magazines as things, attachments, and quick slots on a vest. An entry then gets a field more, and the save a format more.

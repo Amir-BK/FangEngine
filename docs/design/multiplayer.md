@@ -158,7 +158,7 @@ All in `world/`, since they use the world. About a thousand lines each at most: 
 |---|---|---|---|
 | `gate` | yes | no | WebSocket, handshake, limits of one connection |
 | `wire` | yes | stripped | every message, both ways |
-| `rules` | yes | stripped | needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
+| `rules` | yes | stripped | begun with the inventory ([inventory.md](inventory.md)); then needs, items, bag, weapons, doors, barricades. Takes over from the crate `survival` file by file |
 | `areas` | yes | no | what differs from the seed, resets, the save's format |
 | `sim` | no: it asks the generator | in the last slice | players, zombies, fights, loot, night: one step for many players |
 | `worldserver` | no: it does IO | no | the program: sockets, clock, files |

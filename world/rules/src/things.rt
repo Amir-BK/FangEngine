@@ -1,0 +1,100 @@
+//! What a thing is to an inventory: how large, how many in a stack, where it is worn or carried, and what room it has inside. The ids are those of
+//! survival's item.rs. An id that is not here is one cell large and does not stack.
+
+/// The places on the body. The room inside the garment in place p is place p + INSIDE.
+pub const HANDS: u8 = 0;
+pub const HEAD: u8 = 1;
+pub const TOP: u8 = 2;
+pub const VEST: u8 = 3;
+pub const LEGS: u8 = 4;
+pub const BACK: u8 = 5;
+pub const SHOULDER: u8 = 6;
+pub const SIDE: u8 = 7;
+pub const PLACES: u8 = 8;
+pub const INSIDE: u8 = 16;
+
+/// Its cells, wide and high.
+pub fn size(item: u8) -> (u8, u8)
+{
+    match item {
+        0 | 1 | 3 | 7 => (2, 2),       // cans, chips, peanut butter
+        2 | 4 | 5 | 8 => (1, 2),       // bars, crackers, a soda
+        9 | 10 => (2, 3),              // cereal, an MRE
+        11 | 53 => (1, 3),             // bottles
+        13 => (3, 3),                  // a medkit
+        14 => (1, 5),                  // the bat
+        15 => (1, 2),                  // a knife
+        16 => (2, 4),                  // a hatchet
+        17 => (3, 2),                  // the pistol
+        18 | 30 => (7, 2),             // shotgun, Winchester
+        19 | 29 => (8, 2),             // hunting rifle, Garand
+        28 => (9, 2),                  // the Mosin
+        52 => (5, 3),                  // the submachine gun
+        23 => (1, 4),                  // wood
+        26 | 27 => (2, 2),             // scrap, dirty clothes
+        31 | 34 => (2, 2),             // bread, jam
+        32 => (2, 1),                  // cheese
+        41 => (4, 4),                  // the packs
+        42 => (5, 5),
+        43 | 44 => (6, 6),
+        45 => (2, 2),                  // hats
+        46 => (2, 1),
+        47 => (3, 2),
+        48 => (4, 3),                  // jacket, hoodie, vest
+        49 | 50 => (3, 3),
+        51 => (3, 3),                  // cargo pants
+        54 => (2, 2),                  // T-shirt
+        55 => (3, 2),                  // jeans
+        _ => (1, 1),
+    }
+}
+
+/// The most in one stack.
+pub fn stack(item: u8) -> u16
+    ensures { 0 < result }
+{
+    match item {
+        12 => 4,       // bandages
+        20 => 60,      // rounds
+        21 => 24,
+        22 => 20,
+        24 => 50,      // nails
+        23 => 5,       // wood
+        25 | 26 | 27 => 10,
+        35 | 36 => 6,  // berries, mushrooms
+        37 | 38 | 39 | 40 => 4,
+        _ => 1,
+    }
+}
+
+/// Where on the body it belongs; HANDS: nowhere else.
+pub fn slot(item: u8) -> u8
+{
+    match item {
+        45 | 46 | 47 => HEAD,
+        48 | 49 | 54 => TOP,
+        50 => VEST,
+        51 | 55 => LEGS,
+        41 | 42 | 43 | 44 => BACK,
+        18 | 19 | 28 | 29 | 30 => SHOULDER,
+        14 | 16 => SIDE,
+        _ => HANDS,
+    }
+}
+
+/// The room inside it, in cells wide and high; (0, 0): none.
+pub fn grid(item: u8) -> (u8, u8)
+{
+    match item {
+        48 => (6, 4),
+        49 => (4, 3),
+        50 => (5, 3),
+        51 => (6, 3),
+        55 => (5, 2),
+        41 => (6, 5),
+        42 => (6, 7),
+        43 => (7, 8),
+        44 => (7, 9),
+        _ => (0, 0),
+    }
+}
