@@ -632,6 +632,7 @@ impl Survival {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, water);
             }
             let e = Exertion { sprinting: self.player.sprinting && !swimming, moving: self.player.moving };
+            self.needs.pace = self.mode.appetite;
             let damage = self.needs.tick(dt, e);
             if damage > 0.0 {
                 self.event(EventKind::Hurt, ch.x, ch.y, ch.z, damage);
