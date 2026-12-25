@@ -368,13 +368,14 @@ function enable(on) {
   for (const b of document.querySelectorAll('.act')) b.disabled = !on;
 }
 // Something that the keeper wants; `good` is the server's answer when it has done it.
+// `good`: the answer when it is done, or a pattern whose first group goes into `done` for "#"
 function wish(words, good, where, done) {
   if (!line) return;
   $(where).textContent = 'Asking...';
   $(where).className = 'say';
   wishes.push({ words, then(lines) {
-    const ok = lines[0] === good;
-    $(where).textContent = ok ? done : `The server did not do it: ${lines[0] ?? 'no answer'}`;
+    const m = good instanceof RegExp ? good.exec(lines[0] ?? '') : null, ok = m !== null || lines[0] === good;
+    $(where).textContent = ok ? (m ? done.replace('#', m[1]) : done) : `The server did not do it: ${lines[0] ?? 'no answer'}`;
     $(where).className = ok ? 'say' : 'say bad';
   } });
 }
@@ -439,13 +440,15 @@ function place(p) {
   return `${Math.abs(p.south)} m ${p.south > 0 ? 'south' : 'north'}, ${Math.abs(p.east)} m ${p.east < 0 ? 'west' : 'east'}`;
 }
 function row(number) {
-  const r = { li: el('li'), name: el('div', '', 'name'), more: el('div', '', 'dim'), off: el('button', 'Send off', 'act'), confirm: el('div', '', 'row confirm'), question: el('span') };
+  const r = { li: el('li'), name: el('div', '', 'name'), more: el('div', '', 'dim'), kill: el('button', 'Kill zombies', 'act'), off: el('button', 'Send off', 'act'), confirm: el('div', '', 'row confirm'), question: el('span') };
   const who = el('div', undefined, 'who'), yes = el('button', 'Yes, send off', 'danger act'), no = el('button', 'Cancel');
-  r.off.type = yes.type = no.type = 'button';
+  r.kill.type = r.off.type = yes.type = no.type = 'button';
   r.confirm.hidden = true;
   who.append(r.name, r.more);
   r.confirm.append(r.question, yes, no);
-  r.li.append(who, r.off, r.confirm);
+  r.li.append(who, r.kill, r.off, r.confirm);
+  r.kill.title = 'All within 60 m. They come back after 20 to 40 minutes, when nobody is near.';
+  r.kill.addEventListener('click', () => wish(`clear ${number}`, /^(\d+) dead$/, 'offSay', `# zombies near ${r.name.textContent} were killed.`));
   r.off.addEventListener('click', () => { r.confirm.hidden = false; no.focus(); });
   no.addEventListener('click', () => { r.confirm.hidden = true; r.off.focus(); });
   yes.addEventListener('click', () => {
@@ -471,7 +474,9 @@ function showPlayers(lines) {
     r.question.textContent = `Send ${p.name} off? They may join again.`;
     r.off.hidden = p.state === 'away';
     r.off.setAttribute('aria-label', `Send off ${p.name}`);
-    r.off.disabled = !line;
+    r.kill.hidden = p.state === 'comes';
+    r.kill.setAttribute('aria-label', `Kill the zombies near ${p.name}`);
+    r.kill.disabled = r.off.disabled = !line;
     if ($('here').children[i] !== r.li) $('here').insertBefore(r.li, $('here').children[i] ?? null);
   });
   $('nobody').hidden = here.length > 0;

@@ -190,6 +190,10 @@ try {
   await click('show');
   now.ws.close();
 
+  await js(`[...${$('here')}.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Kill the zombies near <b>Bo</b>').click()`);
+  await until('the zombies to be killed', 5, async () => /^\d+ zombies near <b>Bo<\/b> were killed\.$/.test(await textOf('offSay')));
+  check('the zombies near a player are killed at a word', /^\d+$/.test((await textOf('status')).match(/Zombies dead\s*(\d+)/)?.[1] ?? ''), await textOf('status'));
+
   const offButton = `[...${$('here')}.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Send off <b>Bo</b>')`;
   await js(`${offButton}.click()`);
   await sleep(2300); // a refresh of the table leaves the question standing
