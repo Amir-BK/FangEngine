@@ -7,7 +7,7 @@
 // Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others; writes pictures to build/online/
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
-import { sleep, children, watch, wsl, answer, until, standing, last, shown, drag } from './online-page.mjs';
+import { sleep, children, watch, wsl, answer, until, standing, last, shown, drag, button } from './online-page.mjs';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, openBrowser } from './web-browser.mjs';
@@ -188,7 +188,7 @@ try {
     const s = last(bob.log);
     return s?.stage === 'here' && s;
   });
-  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
+  const exe = play({ FANG_NAME: 'Cid', FANG_WORD: WORD, FANG_VK_SECONDS: '25', FANG_VK_SCRIPT_MS: '1', FANG_VK_SCRIPT: '[[8000,0],[2500,20],[2500,18],[1700,0,0,0,1],[60000,0]]', FANG_VK_CAPTURE: `${OUT}/cid.ppm` });
   const apart = Math.hypot(a0.at[0] - b0.at[0], a0.at[1] - b0.at[1]) / METRE;
   check('the second arrives 60 to 150 m from the first', apart > 59 && apart < 151, `${apart.toFixed(0)} m`);
   await until('each other', 15, () => last(ann.log).others.has(b0.who) && last(bob.log).others.has(a0.who));
@@ -222,6 +222,13 @@ try {
   // (a line of the log is up to half a second old: one that is after somebody makes 3 m a second, and one may have come or gone at the edge)
   const both = [...a1.zombies.near].filter(([id]) => b1.zombies.near.has(id)).map(([id, p]) => Math.hypot(p[0] - b1.zombies.near.get(id)[0], p[1] - b1.zombies.near.get(id)[1]) / METRE);
   check('both draw the same zombies', a1.zombies.count > 0 && Math.abs(a1.zombies.count - b1.zombies.count) <= 3 && both.length > 0 && both.every((d) => d < 3), [a1.zombies.count, b1.zombies.count, both]);
+  // (the button held as long as three blows take: world/worldlib's standin.rs)
+  const [mark, blows] = [bob.log.length, () => bob.log.slice(mark).filter((l) => /online: ann strikes/i.test(l)).length];
+  await button(ann, true);
+  await sleep(1700);
+  await button(ann, false);
+  await sleep(900);
+  check('one strikes with the left mouse button, and the other sees it', blows() >= 2 && blows() <= 4, blows());
   const opened = await Promise.all(pages.map((p) => p.evaluate('window.opened')));
   check('the doors on the way were shut, and E opened them', opened[0] + opened[1] > 0 && opened[0] + opened[1] < 12, opened);
   console.log(`     pauses of the pages, in ms: ${pages.map((p) => pausesOf(p.log).join(', ') || 'none').join(' and ')}; corrected ${a1.corrected} and ${b1.corrected} times`);
@@ -392,6 +399,8 @@ try {
 
   // ---- what they wear is what each has chosen
   const sees = (log, name) => log.findLast((l) => l.includes(`online: ${name} wears `))?.split(' wears ')[1].trim();
+  const cids = ann.log.filter((l) => /online: Cid strikes/.test(l)).length;
+  check('and the button does the same in the Windows exe', cids >= 2 && cids <= 4, cids);
   const seenWearing = [['Ann', lines], ['Bob', lines], ['Bob', ann.log], ['Cid', ann.log], ['Cid', bob.log], ['Ann', bob.log]];
   check('each is seen dressed: in the colours, trousers, hair and skin it has chosen, and in a T-shirt', seenWearing.every(([who, log]) => dressed(sees(log, who)) === dressed(SEEN[who].words)), seenWearing.map(([who, log]) => [SEEN[who].words, sees(log, who)]));
   check('and one who has found nothing, with no pack and nothing on the head', sees(ann.log, 'Cid') === SEEN.Cid.words, [sees(ann.log, 'Cid'), SEEN.Cid.words]);

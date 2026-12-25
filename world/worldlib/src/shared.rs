@@ -2,8 +2,9 @@
 // survival, and nothing is here that the server does not have: no cars, boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
 // a thing in a house or one on the ground: the server is asked, and does it.
 
-use fang::host::{Input, BUTTON_RIGHT, KEY_CTRL, KEY_E};
+use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
+use survival::weapon::FISTS;
 
 use crate::doorways::Seeker;
 use crate::game::Game;
@@ -98,6 +99,9 @@ impl Game {
         if g.face_camera {
             press.held |= FACE;
         }
+        if input.buttons & BUTTON_LEFT != 0 && !self.ch.swimming && !self.ch.climbing && !led.bag_open {
+            led.strikes = true;
+        }
         let mut turn = 0.0f32;
         if input.left() && !input.key_a() {
             turn += 1.0;
@@ -126,7 +130,10 @@ impl Game {
             led.shelves.wait(dt);
             led.shelves.keep(&self.world, self.ch.x, self.ch.y);
             led.shelves.swing(&self.world, dt as f64);
+        } else {
+            self.ch.speed = 0.0;
         }
+        self.ch.motion.arms_at(FISTS, led.blows.swung, led.blows.swings, 10.0);
         self.ch.animate(dt);
         self.ch.float(&self.world, self.seconds, dt);
         self.ch.settle(&self.world, dt);

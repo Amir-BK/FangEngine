@@ -90,6 +90,11 @@ pub struct Herd {
 }
 
 impl Body {
+    // One that stands there, for checks.
+    pub fn at(kind: u8, x: f64, y: f64, z: f64) -> Body {
+        Body { id: 0, kind: kind, x: grid(x), y: grid(y), z: grid(z), turn: 0, way_x: x, way_y: y, way_t: 0 }
+    }
+
     pub fn place(&self) -> (f64, f64, f64) {
         lies_at([self.x, self.y, self.z])
     }

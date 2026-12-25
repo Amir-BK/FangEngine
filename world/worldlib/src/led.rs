@@ -10,6 +10,7 @@ use crate::character::{wrap_angle, Character};
 use crate::doorways::DoorName;
 use crate::obstacle::Obstacle;
 use crate::shelves::{Shelves, Target};
+use crate::standin::Blows;
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
 
@@ -84,6 +85,8 @@ pub struct Led {
     pub looking: u32, // the garment on the ground that one has asked to look into (0: none),
     pub cargo: Option<Cargo>, // and what the server says is in it
     pub bag_open: bool, // its window is: E does nothing then
+    pub strikes: bool, // the player wants a blow with the fists: it comes in the next step if it may (standin.rs)
+    pub blows: Blows, // those there have been
     pub(crate) pressed: bool, // E was down in the last frame
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
@@ -98,7 +101,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, pressed: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), pressed: false, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -120,6 +123,17 @@ impl Led {
         self.cargo = None;
         self.slow = false;
         self.queue = 0;
+    }
+
+    // The server has taken the figure away and will say where it is now. What it has not answered yet it may still take, there.
+    pub fn taken(&mut self) {
+        self.placed = false;
+        self.strikes = false;
+        self.wishes.clear();
+        self.door = None;
+        self.target = None;
+        self.looking = 0;
+        self.cargo = None;
     }
 
     // ---- what one asks to have done with one's things (the server does it, and tells what is so then)
@@ -165,12 +179,22 @@ impl Led {
         walker::walk(world, body, &mut self.feet, press, &mut self.near);
     }
 
+    // The inputs without an answer, from where the figure is now.
+    fn walk_kept(&mut self, world: &mut World, body: &mut Character) {
+        for i in 0..self.kept.len() {
+            let press = self.kept[i].press;
+            self.step(world, body, &press);
+            self.kept[i].after = self.feet;
+        }
+    }
+
     // `dt` seconds have gone by with `press` held. (A world for many must have an eye at the figure.)
     pub fn advance(&mut self, world: &mut World, body: &mut Character, press: &Press, dt: f32) {
         let k = exp2(-EASE * dt) as f64;
         for i in 0..3 {
             self.off[i] *= k;
         }
+        self.blows.age(dt);
         if !self.placed {
             return;
         }
@@ -182,10 +206,13 @@ impl Led {
                 self.before = self.feet;
                 continue;
             }
-            self.step(world, body, press);
+            let mut press = *press;
+            press.held |= self.blows.step(self.strikes);
+            self.strikes = false;
+            self.step(world, body, &press);
             self.seq += 1;
-            self.kept.push(Kept { seq: self.seq, press: *press, after: self.feet });
-            self.out.push((self.seq, *press));
+            self.kept.push(Kept { seq: self.seq, press: press, after: self.feet });
+            self.out.push((self.seq, press));
         }
     }
 
@@ -199,6 +226,8 @@ impl Led {
             self.before = *feet;
             self.since = 0.0;
             self.settled = (answered, *feet);
+            self.kept.retain(|k| k.seq > answered);
+            self.walk_kept(world, body);
             return;
         }
         let mut here = self.settled.1;
@@ -215,11 +244,7 @@ impl Led {
         let was = self.shown().at;
         self.feet = *feet;
         self.before = *feet;
-        for i in 0..self.kept.len() {
-            let press = self.kept[i].press;
-            self.step(world, body, &press);
-            self.kept[i].after = self.feet;
-        }
+        self.walk_kept(world, body);
         let (a, b) = (here.place(), feet.place());
         let wrong = ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])).sqrt();
         self.corrected += 1;
@@ -236,11 +261,7 @@ impl Led {
         let (feet, before) = (self.feet, self.before);
         self.feet = self.settled.1;
         self.before = self.feet;
-        for i in 0..self.kept.len() {
-            let press = self.kept[i].press;
-            self.step(world, body, &press);
-            self.kept[i].after = self.feet;
-        }
+        self.walk_kept(world, body);
         if self.feet == feet {
             self.before = before;
             return;

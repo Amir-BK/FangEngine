@@ -307,6 +307,21 @@ impl Once {
                 }
             }
         }
+        // (the stand-in for fights, as `event` has it for one)
+        for z in &m.foes.list {
+            if m.attacks.contains(&z.id) {
+                self.say(game, z, 2, 0.0);
+            }
+            if m.fell.contains(&z.id) {
+                self.ring(game, "blow", "hit_blunt", (z.x, z.y, z.z + CHEST), 4.0, 1.0);
+                self.say(game, z, 3, 0.05);
+                let i = self.ring(game, "blow", "falls", (z.x, z.y, z.z), 4.0, 1.0);
+                self.rings[i].age = -0.5;
+            }
+        }
+        for p in &m.swings {
+            self.ring(game, "blow", "swing_fists", (p[0], p[1], p[2] + CHEST), 5.0, 1.0);
+        }
         self.zombies(game, &m.foes, (game.ch.x, game.ch.y), dt);
     }
 

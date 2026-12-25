@@ -28,13 +28,14 @@ rustc $F $E -o "$O/netwalk.new" world/netwalk/src/main.rs || exit 1
 mv -f "$O/netwalk.new" "$O/netwalk"
 [ "${1:-}" != --build ] || exit 0
 # on a port of its own; it ends by itself after three minutes
+# (--caught stay, for all of them: whom a zombie catches stays here, for these players have to be where they are; tools/check-horde.sh has those that are carried off)
 PORT=$((20000 + RANDOM % 20000))
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
 again() {
   local url=ws://127.0.0.1:$((PORT + 3))/ try s
   for try in 1 2; do
     : > "$O/again-server.txt"
-    build/worldserver --listen 127.0.0.1:$((PORT + 3)) --word sesame --sooner 540 --steps 7200 > "$O/again-server.txt" 2>&1 &
+    build/worldserver --listen 127.0.0.1:$((PORT + 3)) --word sesame --caught stay --sooner 540 --steps 7200 > "$O/again-server.txt" 2>&1 &
     s=$!
     for _ in $(seq 300); do grep -q 'listening on' "$O/again-server.txt" && break; sleep 0.1; done
     timeout 220 "$O/netwalk" again $url sesame > "$O/again.txt"
@@ -50,7 +51,7 @@ window() {
   local url=ws://127.0.0.1:$((PORT + 2))/ s rc
   : > "$O/window-server.txt"
   "$O/netwalk" window-save tools/fixtures/save3-full.bin "$T/window" || return 1
-  build/worldserver --listen 127.0.0.1:$((PORT + 2)) --word sesame --save "$T/window" --steps 7200 > "$O/window-server.txt" 2>&1 &
+  build/worldserver --listen 127.0.0.1:$((PORT + 2)) --word sesame --caught stay --save "$T/window" --steps 7200 > "$O/window-server.txt" 2>&1 &
   s=$!
   for _ in $(seq 300); do grep -q 'listening on' "$O/window-server.txt" && break; sleep 0.1; done
   timeout 220 "$O/netwalk" window $url sesame 200 > "$O/window.txt"; rc=$?
@@ -61,7 +62,7 @@ window &
 window=$!
 start() {
   : > "$O/$1.txt"
-  build/worldserver --listen 127.0.0.1:$PORT --word sesame --save "$T/world" --steps 5400 > "$O/$1.txt" 2>&1 &
+  build/worldserver --listen 127.0.0.1:$PORT --word sesame --caught stay --save "$T/world" --steps 5400 > "$O/$1.txt" 2>&1 &
   server=$!
   for _ in $(seq 300); do grep -q 'listening on' "$O/$1.txt" && break; sleep 0.1; done
 }
@@ -70,7 +71,7 @@ ladder() {
   local url=ws://127.0.0.1:$((PORT + 1))/ s rc
   serve() {
     : > "$O/server-$1.txt"
-    build/worldserver --listen 127.0.0.1:$((PORT + 1)) --word sesame --save "$T/ladder" --steps 3000 > "$O/server-$1.txt" 2>&1 &
+    build/worldserver --listen 127.0.0.1:$((PORT + 1)) --word sesame --caught stay --save "$T/ladder" --steps 3000 > "$O/server-$1.txt" 2>&1 &
     s=$!
     for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
   }

@@ -108,6 +108,8 @@ pub enum Tell {
     Cargo { id: u32, there: u8, pieces: Vec<Piece> },
     /// All the zombies near a chunk (its two numbers plus 32768, from which their places are counted) after `step`. One that is not in it is not there.
     Herd { step: u32, area_x: u16, area_y: u16, list: Vec<Zombie> },
+    /// The figure has been taken away; where it is now the next Now says. `why`: 1 a zombie has caught it.
+    Moved { why: u8 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -315,6 +317,10 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_u16(&mut out, *area_y);
             put_u16(&mut out, list.len() as u16);
             put_zombies(&mut out, list);
+        }
+        Tell::Moved { why } => {
+            out.push(16);
+            out.push(*why);
         }
     }
     out
@@ -538,6 +544,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         13 => return lies(r),
         14 => return cargo(r),
         15 => return herd(r),
+        16 => return Some(Tell::Moved { why: r.last_u8()? }),
         _ => return None,
     }
 }

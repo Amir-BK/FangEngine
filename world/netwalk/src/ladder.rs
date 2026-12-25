@@ -13,7 +13,7 @@ use worldlib::town::openable_lots;
 use worldlib::walker::{self, Press};
 use worldlib::world::World;
 
-use crate::{Check, Client, Stage3, Task};
+use crate::{window, Check, Client, Stage3, Task};
 
 pub fn end(check: &Check) {
     if check.failures > 0 {
@@ -22,11 +22,12 @@ pub fn end(check: &Check) {
 }
 
 // KEPT: a player a line, the key and the bits of its place.
-pub fn come(world: World, stamp: u32, url: &str, word: &str, kept: &str, count: usize) {
+// `full`: on a server with window.rs's save; the first four have what it gives them.
+pub fn come(world: World, stamp: u32, url: &str, word: &str, kept: &str, count: usize, full: bool) {
     let mut check = Check { failures: 0 };
     let mut s = Stage3::new(world, 5.0, 0.0);
     for k in 0..count {
-        s.clients.push(Client::new(url, &format!("L{}", k), word, Vec::new(), stamp));
+        s.clients.push(Client::new(url, &format!("L{}", k), word, window::key(k).filter(|_| full).unwrap_or(Vec::new()), stamp));
     }
     let came = s.until(20.0, |s| s.clients.iter().all(|c| c.here() && c.led.placed));
     s.run(1.0, false);

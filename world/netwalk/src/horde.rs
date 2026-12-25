@@ -14,17 +14,23 @@ use wire_rs::tell::{self, Tell};
 use worldlib::character::BODY_RADIUS;
 use worldlib::farforest::towns_near;
 use worldlib::horde::{resident_home, Herd};
-use worldlib::throng::{HUNTS, SEES};
+use worldlib::throng::{DOWN, HUNTS, LUNGES, SEES};
 use worldlib::walker::{self, lies_at};
 use worldlib::world::World;
 
 use crate::ladder::{end, players, put_in};
-use crate::{way, Check, Client, Dice, Stage3, Task};
+use crate::{way, way_within, Check, Client, Dice, Stage3, Task};
 
 pub const HERD: u8 = 15; // the first byte of that message
 const NEVER: f64 = 300.0; // nobody comes into the world as near as this, nor in sight within
 const IN_VIEW: f64 = 1900.0;
 const FASTEST: f64 = 24.0; // game units in the two steps from one report to the next: a feral's rush and somebody's elbow
+
+// ... and in two steps of its lunge (foe.rs), with that elbow.
+fn fastest_lunge(kind: u8) -> f64 {
+    let a = foe::def(kind).attack;
+    a.lunge_distance / (a.lunge_time * 15.0) + 12.0
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Z {
@@ -56,7 +62,7 @@ impl Report {
     }
 }
 
-fn flat(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+pub fn flat(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
@@ -136,31 +142,31 @@ fn all_in(s: &mut Stage3, url: &str, word: &str, stamp: u32, kept: &str) -> bool
     s.until(20.0, |s| s.clients.iter().all(|c| c.here() && c.led.placed))
 }
 
-fn herds(c: &Client) -> &[Report] {
+pub fn herds(c: &Client) -> &[Report] {
     c.herds.as_ref().map_or(&[], |h| h.as_slice())
 }
 
 // The zombies that the player has been told of last.
-fn latest(c: &Client) -> Vec<Z> {
+pub fn latest(c: &Client) -> Vec<Z> {
     herds(c).last().map_or(Vec::new(), |r| r.list.clone())
 }
 
-fn is_after(z: &Z) -> bool {
+fn walks_after(z: &Z) -> bool {
     z.state == SEES || z.state == HUNTS
 }
 
-// The one that is after somebody and nearest to a player, and how far off.
-fn nearest_after(c: &Client) -> Option<(f64, u32)> {
-    let p = c.place();
-    latest(c).iter().filter(|z| is_after(z) && (z.at[2] - p[2]).abs() < 60.0).map(|z| (flat(&z.at, &p), z.id)).min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+// (also while it draws back, lunges and gets its breath: standin.rs)
+fn is_after(z: &Z) -> bool {
+    z.state == SEES || (z.state >= HUNTS && z.state != DOWN)
 }
 
 // The first player goes to where zombies are, until one is after it.
-fn draw_one(s: &mut Stage3) -> bool {
+pub fn draw_one(s: &mut Stage3) -> bool {
     let end = s.now() + 40.0;
     let mut next = 0.0;
     while s.now() < end {
-        if latest(&s.clients[0]).iter().any(|z| z.state == SEES) {
+        let me = s.clients[0].place();
+        if latest(&s.clients[0]).iter().any(|z| z.state == SEES && flat(&z.at, &me) < IN_VIEW) {
             s.clients[0].task = Task::Stand;
             return true;
         }
@@ -170,7 +176,7 @@ fn draw_one(s: &mut Stage3) -> bool {
             let mut them = latest(&s.clients[0]);
             them.sort_by(|a, b| flat(&a.at, &p).partial_cmp(&flat(&b.at, &p)).unwrap());
             for z in them.iter().take(6) {
-                if let Some(w) = way(&s.world, p, (z.at[0], z.at[1])) {
+                if let Some(w) = way_within(&s.world, p, (z.at[0], z.at[1]), None, 60_000) {
                     s.clients[0].way = w;
                     s.clients[0].task = Task::Follow;
                     break;
@@ -196,58 +202,70 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     check.line(latest(&s.clients[0]).len() > 4 && latest(&s.clients[2]).len() > 4, &format!("after {:.1} s there are {} zombies round the two and {} round the third", s.now() - from, latest(&s.clients[0]).len(), latest(&s.clients[2]).len()));
     s.run(6.0, false);
 
-    // ---- one of them is drawn, and comes
+    // ---- the first draws one, the other one comes along: it comes up to the first, has hold of them, and goes for the other one
+    s.clients[0].dodges = true;
     let seen = draw_one(&mut s);
+    s.clients[0].dodges = false;
     check.line(seen, "a player who goes near one is seen by it");
+    let p = s.clients[0].place();
+    let mut least = 1.0e9f64;
     let mut near = 1.0e9f64;
-    let end_by = s.now() + 25.0;
-    let mut by = 0;
-    while s.now() < end_by && near > 60.0 {
+    let mut was: Vec<u32> = Vec::new();
+    let mut gone = 0.0;
+    let mut turned = String::new();
+    let mut next = 0.0;
+    let end_by = s.now() + 60.0;
+    while s.now() < end_by && turned.is_empty() {
+        let now = s.now();
+        let (me, q) = (s.clients[0].place(), s.clients[1].place());
+        if gone == 0.0 && now >= next {
+            next = now + 2.0;
+            // (the other one stays a few steps behind, or it might be the first)
+            s.clients[1].task = Task::Stand;
+            if flat(&q, &p) > 260.0 {
+                if let Some(mut w) = way(&s.world, q, (p[0], p[1])) {
+                    let keep = w.iter().position(|w| (w.0 - p[0]).hypot(w.1 - p[1]) < 200.0).unwrap_or(w.len());
+                    w.truncate(keep.max(1));
+                    s.clients[1].way = w;
+                    s.clients[1].task = Task::Follow;
+                }
+                s.last = s.now();
+            }
+            // (one that lost sight of them is looked for again)
+            if !latest(&s.clients[0]).iter().any(|z| is_after(z)) {
+                s.clients[0].dodges = true;
+                draw_one(&mut s);
+                s.clients[0].dodges = false;
+            }
+        }
         s.frame(false);
-        if let Some((d, id)) = nearest_after(&s.clients[0]) {
-            if d < near {
-                near = d;
-                by = id;
+        for z in latest(&s.clients[0]).iter().filter(|z| is_after(z) && gone == 0.0 && (z.at[2] - me[2]).abs() < 40.0) {
+            let d = flat(&z.at, &me);
+            near = near.min(d);
+            if s.clients[0].led.shown().speed < 1.0 {
+                least = least.min(d);
+            }
+        }
+        if gone == 0.0 && s.clients[0].session.caught > 0 {
+            gone = s.now();
+            was = latest(&s.clients[1]).iter().filter(|z| is_after(z) && flat(&z.at, &me) < 200.0).map(|z| z.id).collect();
+            s.clients[1].task = Task::Stand;
+        }
+        if gone > 0.0 {
+            let q = s.clients[1].place();
+            if s.clients[1].session.caught > 0 {
+                turned = String::from("has hold of them");
+            } else if latest(&s.clients[1]).iter().any(|z| was.contains(&z.id) && is_after(z) && flat(&z.at, &q) < 90.0) {
+                turned = String::from("stands by them");
+            } else if s.now() > gone + 35.0 {
+                break;
             }
         }
     }
     check.line(near < 60.0, &format!("it comes up to the player ({:.1} m)", near * 0.03));
-    let mut least = 1.0e9f64;
-    // (it may have walked right into one that looked elsewhere: that one steps back)
-    s.run(1.0, false);
-    let until = s.now() + 4.0;
-    while s.now() < until {
-        s.frame(false);
-        let p = s.clients[0].place();
-        for z in latest(&s.clients[0]) {
-            if is_after(&z) && (z.at[2] - p[2]).abs() < 40.0 {
-                least = least.min(flat(&z.at, &p));
-            }
-        }
-    }
-    check.line(least > 18.0, &format!("and does not stand inside the player ({:.2} m at the least)", least * 0.03));
-
-    // ---- the other one comes and stands there too; the first goes away for good: who was after the first goes for the second
-    let p = s.clients[0].place();
-    let q = s.clients[1].place();
-    if let Some(w) = way(&s.world, q, (p[0], p[1])) {
-        s.clients[1].way = w;
-        s.clients[1].task = Task::Follow;
-    }
-    let came = s.until(40.0, |s| flat(&s.clients[1].place(), &p) < 120.0);
-    s.clients[1].task = Task::Stand;
-    s.run(0.5, false);
-    let was: Vec<u32> = latest(&s.clients[1]).iter().filter(|z| is_after(z) && flat(&z.at, &p) < 200.0).map(|z| z.id).collect();
-    s.clients[0].cut();
-    let gone = s.now();
-    let mut turned = 0;
-    // (its figure stands on for 15 s, and so long they stay with it)
-    while came && s.now() < gone + 35.0 && turned == 0 {
-        s.frame(false);
-        let q = s.clients[1].place();
-        turned = latest(&s.clients[1]).iter().filter(|z| was.contains(&z.id) && is_after(z) && flat(&z.at, &q) < 60.0).count();
-    }
-    check.line(came && !was.is_empty() && turned > 0, &format!("the player leaves whom {} were after ({} among them: {}), and after {:.1} s {} of them stand by the other one", was.len(), by, was.contains(&by), s.now() - gone, turned));
+    check.line(least > 18.0 && least < 1.0e8, &format!("and does not stand inside the player ({:.2} m at the least)", least * 0.03));
+    check.line(gone > 0.0 && !was.is_empty() && !turned.is_empty(), &format!("the player is caught and gone, whom {} were after, and {:.1} s later one of them {}: the other one, who was near", was.len(), s.now() - gone, if turned.is_empty() { "has not come to" } else { turned.as_str() }));
+    s.run(3.0, false);
 
     // ---- what the messages of all that time say
     let (a, b) = (herds(&s.clients[0]), herds(&s.clients[1]));
@@ -273,7 +291,7 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
     let mut kinds: HashMap<u32, u8> = HashMap::new();
     let mut other_kind = 0;
     for c in s.clients.iter() {
-        let mut was: HashMap<u32, (u32, [f64; 3])> = HashMap::new();
+        let mut was: HashMap<u32, (u32, [f64; 3], u8)> = HashMap::new();
         for r in herds(c) {
             let ids: HashSet<u32> = r.list.iter().map(|z| z.id).collect();
             twice += r.list.len() - ids.len();
@@ -282,11 +300,11 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
                 let c = [(z.at[0] / 1000.0).floor() as i32, (z.at[1] / 1000.0).floor() as i32];
                 out += ((c[0] - r.area[0]).abs() > 3 || (c[1] - r.area[1]).abs() > 3) as u32;
                 other_kind += (*kinds.entry(z.id).or_insert(z.kind) != z.kind) as u32;
-                if let Some((step, p)) = was.insert(z.id, (r.step, z.at)) {
+                if let Some((step, p, state)) = was.insert(z.id, (r.step, z.at, z.state)) {
                     if r.step == step + 2 {
                         let d = flat(&p, &z.at);
                         fastest = fastest.max(d);
-                        leaps += (d > FASTEST) as u32;
+                        leaps += (d > if z.state == LUNGES || state == LUNGES { fastest_lunge(z.kind) } else { FASTEST }) as u32;
                     }
                 }
             }
@@ -314,7 +332,9 @@ pub fn meet(world: World, stamp: u32, url: &str, word: &str, kept: &str, folk: &
             };
             for z in r.list.iter() {
                 let d = flat(&z.at, &me);
-                if known.insert(z.id) && r.now > first + 5.0 && s.world.has((z.at[0] / 1000.0).floor() as i32, (z.at[1] / 1000.0).floor() as i32) {
+                // (nor when it has just been put elsewhere: that is as if it had come)
+                let late = r.now > first + 5.0 && c.jumps.iter().all(|j| r.now < *j || r.now > *j + 5.0);
+                if known.insert(z.id) && late && s.world.has((z.at[0] / 1000.0).floor() as i32, (z.at[1] / 1000.0).floor() as i32) {
                     born += 1;
                     let free = d < IN_VIEW && herd.is_free(&s.world, [me[0], me[1], me[2]], z.at);
                     if d < NEVER || free {
@@ -379,7 +399,7 @@ pub fn pace(world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &s
             };
             for z in r.list.iter() {
                 if let Some((step, p)) = was.insert(z.id, (r.step, *z)) {
-                    if r.step == step + 2 && is_after(z) && is_after(&p) && flat(&z.at, &me) > 80.0 {
+                    if r.step == step + 2 && walks_after(z) && walks_after(&p) && flat(&z.at, &me) > 80.0 {
                         let d = flat(&p.at, &z.at) / 2.0;
                         if d > 1.5 {
                             looks += (z.kind == foe::WALKER) as u32;

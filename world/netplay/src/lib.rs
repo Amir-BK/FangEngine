@@ -46,10 +46,11 @@ pub struct Session {
     pub who: u16,
     pub company: Company,
     pub throng: Throng, // the zombies
-    pub notices: Vec<String>, // what the server's keeper said, for the screen to take
+    pub notices: Vec<String>, // what the server's keeper said, or what has become of the player, for the screen to take
     pub silent: f32, // seconds since the server was last heard
     pub reports: u32,
     pub doors: u32, // news of doors
+    pub caught: u32, // times that a zombie has caught the player
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -67,10 +68,18 @@ pub fn reason(why: u8) -> &'static str {
     }
 }
 
+// Why the figure is somewhere else, for the player to read.
+pub fn moved(why: u8) -> &'static str {
+    match why {
+        1 => "A zombie got hold of you. You wake up somewhere else, with everything you had",
+        _ => "You are somewhere else now",
+    }
+}
+
 impl Session {
     // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -157,6 +166,12 @@ impl Session {
             Tell::Herd { step, area_x, area_y, list } => {
                 let them: Vec<Told> = list.iter().map(|z| Told { id: z.id, at: [near::whole(z.x, area_x), near::whole(z.y, area_y), near::whole_up(z.z)], turn: z.turn, kind: z.kind, state: z.state }).collect();
                 self.throng.told(step, &them);
+            }
+            Tell::Moved { why } => {
+                // (it stands still until the next report, which has it in another place)
+                led.taken();
+                self.caught += 1;
+                self.notices.push(moved(why).to_string());
             }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {

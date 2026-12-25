@@ -8,14 +8,16 @@
 //   netwalk back URL WORD KEPT       which this looks at
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 //   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
-//   netwalk come URL WORD KEPT [PLAYERS], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
+//   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
+//   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
 mod ground;
 mod horde;
 mod ladder;
 mod loot;
+mod standin;
 mod window;
 
 use std::cmp::Reverse;
@@ -26,6 +28,7 @@ use fangnet::{Socket, State};
 use netplay::clock::Clock;
 use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
+use wire_rs::tell::{self, Tell};
 use worldlib::character::{Character, BODY_RADIUS, SPRINT_SPEED};
 use worldlib::doors::DoorAt;
 use worldlib::doors::DoorRecord;
@@ -42,6 +45,7 @@ const VIEW: i32 = 4;
 const PLAYERS: usize = 8;
 const HASTE: f32 = 1.15; // how much too long the frames of one player are told
 const WELCOME: u8 = 1; // the first byte of that message
+const MOVED: u8 = 16;
 const CELL: f64 = 10.0; // of the grid that a way is looked for on
 
 struct Dice {
@@ -128,6 +132,12 @@ struct Client {
     stood: [f64; 3], // where a hurrying one was when it last looked whether something stops it
     hasty: Option<Clock>,
     herds: Option<Vec<horde::Report>>, // what it is told of zombies, if that is kept
+    mine: VecDeque<(u32, [f64; 3])>, // ... and then also where it was in the server's last steps
+    struck: HashMap<u16, (u8, u32)>, // and how many blows of each other player it has been told of (the last two bits, and all)
+    dodges: bool,             // it steps aside for a zombie that draws back for a lunge,
+    flees: Option<(f64, u16)>, // until then, that way
+    flights: u32,             // and so often it has
+    jumps: Vec<f64>,          // when it was told that it is somewhere else now
     waits: Vec<f64>, // inputs not answered yet, each frame
     near: Vec<Obstacle>,
     asked: u32,             // frames until it asks for a door again
@@ -162,6 +172,12 @@ impl Client {
             told: None,
             stood: [0.0; 3],
             herds: None,
+            mine: VecDeque::new(),
+            struck: HashMap::new(),
+            dodges: false,
+            flees: None,
+            flights: 0,
+            jumps: Vec::new(),
             hasty: None,
             waits: Vec::new(),
             near: Vec::new(),
@@ -204,7 +220,42 @@ impl Client {
         }
     }
 
-    fn think(&mut self, dice: &mut Dice, world: &World) {
+    // Who is told of zombies looks at them, and steps aside.
+    fn heeds(&mut self, now: f64, m: &[u8], world: &World) {
+        if let Some(Tell::Now { step, own, others, .. }) = tell::read(m) {
+            self.mine.push_back((step, [f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]));
+            if self.mine.len() > 30 {
+                self.mine.pop_front();
+            }
+            for o in others.iter() {
+                let count = ((o.state as u16 / worldlib::standin::COUNTS as u16) % 4) as u8;
+                let s = self.struck.entry(o.who).or_insert((count, 0));
+                s.1 += ((count + 4 - s.0) % 4) as u32;
+                s.0 = count;
+            }
+        }
+        if m[0] != horde::HERD {
+            return;
+        }
+        let r = horde::Report::of(now, m);
+        let me = self.place();
+        if self.dodges && self.led.placed && self.flees.is_none() && r.list.iter().any(|z| standin::is_threat(z, &me)) {
+            self.flees = Some((now + 0.7, standin::aside(world, me, &r.list, &mut self.near)));
+            self.flights += 1;
+        }
+        if let Some(h) = self.herds.as_mut() {
+            h.push(r);
+        }
+    }
+
+    fn think(&mut self, now: f64, dice: &mut Dice, world: &World) {
+        if let Some((until, yaw)) = self.flees {
+            if now < until && self.led.placed {
+                self.press = Press { ahead: 255, aside: 128, held: walker::SPRINT, yaw: yaw, pitch: 16384 };
+                return;
+            }
+            self.flees = None;
+        }
         match self.task {
             Task::Stand => self.press = netplay::still(self.press.yaw, 16384),
             Task::Keep => {}
@@ -274,12 +325,11 @@ impl Client {
                 match m[0] {
                     3 => self.came_heard.push(m[1] as u16 | (m[2] as u16) << 8),
                     4 => self.left_heard.push(m[1] as u16 | (m[2] as u16) << 8),
-                    horde::HERD => {
-                        if let Some(h) = self.herds.as_mut() {
-                            h.push(horde::Report::of(now, &m));
-                        }
-                    }
+                    MOVED => self.jumps.push(now),
                     _ => {}
+                }
+                if self.herds.is_some() {
+                    self.heeds(now, &m, world);
                 }
                 let (was, had) = (self.led.corrected, self.led.worst);
                 self.led.worst = 0.0;
@@ -399,7 +449,7 @@ impl Stage3 {
         }
         self.world.set_eyes(&eyes);
         for k in 0..self.clients.len() {
-            self.clients[k].think(&mut self.dice, &self.world);
+            self.clients[k].think(now, &mut self.dice, &self.world);
             self.clients[k].go(now, dt.min(0.1), &mut self.world, &mut self.spare, &mut self.dice, self.delay, self.jitter);
         }
         if !look {
@@ -507,6 +557,11 @@ fn way(world: &World, from: [f64; 3], to: (f64, f64)) -> Option<VecDeque<(f64, f
 
 // The same, to the floor at that height (else one may end over or under what it leads to).
 fn way_to_floor(world: &World, from: [f64; 3], to: (f64, f64), floor: Option<f64>) -> Option<VecDeque<(f64, f64)>> {
+    way_within(world, from, to, floor, 1_500_000)
+}
+
+// The same, after a look at no more than so many places.
+fn way_within(world: &World, from: [f64; 3], to: (f64, f64), floor: Option<f64>, most: u32) -> Option<VecDeque<(f64, f64)>> {
     let mut near: Vec<Obstacle> = Vec::new();
     let at = |c: (i32, i32)| (from[0] + (c.0 as f64) * CELL, from[1] + (c.1 as f64) * CELL);
     let goal = (((to.0 - from[0]) / CELL).round() as i32, ((to.1 - from[1]) / CELL).round() as i32);
@@ -530,7 +585,7 @@ fn way_to_floor(world: &World, from: [f64; 3], to: (f64, f64), floor: Option<f64
             continue;
         }
         looked += 1;
-        if looked > 1_500_000 {
+        if looked > most {
             return None;
         }
         let z = seen[&c].0;
@@ -845,7 +900,7 @@ fn main() {
         return ground::again(world, stamp, &args[2], &args[3]);
     }
     if args[1] == "come" {
-        return ladder::come(world, stamp, &args[2], &args[3], &args[4], number(5, 2.0) as usize);
+        return ladder::come(world, stamp, &args[2], &args[3], &args[4], number(5, 2.0) as usize, args.get(6).is_some());
     }
     if args[1] == "carry" {
         return ladder::carry(world, &args[2], &args[3]);
@@ -855,6 +910,9 @@ fn main() {
     }
     if args[1] == "towns" {
         return horde::towns(world, &args[2], &args[3], &args[4..]);
+    }
+    if args[1] == "fists" {
+        return standin::part(world, stamp, &args[2], &args[3], &args[4], &args[5], &args[6]);
     }
     if args[1] == "horde" {
         return horde::meet(world, stamp, &args[2], &args[3], &args[4], &args[5]);

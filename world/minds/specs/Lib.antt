@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use Bool, List, cond, eqb, leb, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌
-from Rattle.minds.types use choice-Place as Place, choice-Seen as Seen, mind-Head as Head
+from Rattle.minds.types use choice-Place as Place, choice-Seen as Seen, mind-Head as Head, standin-Blow as Blow, standin-Habit as Habit
 from Rattle.minds.types.mind-Mind use Hunts, Sees
+from Rattle.minds.types.standin-Act use Free, Lunges, Rests, Winds
 
 -- How far apart two numbers are, but never more than 2 ^ 24.
 abbrev pub along : ℕ → ℕ → ℕ
@@ -26,3 +27,7 @@ carried loud = min loud 1000000
 
 abbrev pub muffled : ℕ → ℕ
 muffled loud = carried loud * 13 / 20
+
+-- The stand-in (standin.rt). Steps until a blow that has begun lands, with the one that is being made; 0 where none has.
+abbrev pub due : Habit → Blow → ℕ
+due h b = elim b.act [ Free ↦ 0 | Winds ↦ b.left + h.lunges | Lunges ↦ b.left | Rests ↦ 0 ]

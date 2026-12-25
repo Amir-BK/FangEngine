@@ -23,6 +23,7 @@ island-impl-Island-remember = record {
 
 abbrev pub horde-impl-Horde-told {𝓁} : horde-impl-Horde-told-given {𝓁, _}
 horde-impl-Horde-told = record {
+  fallen = λ now. length now.list ≤ 512;
   each = λ now. length now.list ≤ 512;
 }
 

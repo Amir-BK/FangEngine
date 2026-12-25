@@ -15,6 +15,11 @@ pub const STROLLS: u8 = 1;
 pub const LOOKS: u8 = 2;
 pub const SEES: u8 = 3; // it is after somebody whom it sees,
 pub const HUNTS: u8 = 4; // or whom it has lost sight of
+// (the stand-in for fights, standin.rs)
+pub const WINDS: u8 = 5; // it draws back for a lunge,
+pub const LUNGES: u8 = 6; // lunges,
+pub const RESTS: u8 = 7; // gets its breath back;
+pub const DOWN: u8 = 8; // or it has just been killed, and falls
 
 // One of them in one report.
 #[derive(Clone, Copy)]

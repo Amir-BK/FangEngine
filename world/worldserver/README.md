@@ -2,14 +2,14 @@
 
 Plain Rattle with contracts, proved, for Linux. The design is [docs/design/multiplayer.md](../../docs/design/multiplayer.md). It has the island that single player's survival has,
 walks every player on it by the step the clients use, and tells each of them who is near. Doors and cupboards open and shut for everybody, what lies in the houses can be taken, once, and dropped for others, and the world is still as
-it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. There are no fights yet: they hurt nobody, and what one has can be worn, moved and dropped but not used.
+it was left when the server is started again. Where nobody has been for a while the houses are full again and the doors shut. One wears clothes with pockets and carries things in a grid ([inventory.md](../../docs/design/inventory.md)). The zombies are the server's too, the same for everybody: they see, hear, choose somebody and come. There are no real fights yet: who is caught wakes at a landing place, one punch kills a zombie, and what one has can be worn, moved and dropped but not used.
 
 ```
 bash tools/wsl.sh tools/build-server.sh       # proves and builds, to build/worldserver
 bash tools/check-server.sh                    # that, and clients, cheats, floods and random bytes against it
 bash tools/wsl.sh tools/check-together.sh     # eight scripted players of the game's own client code, with 100 ms of delay
 node tools/check-online.mjs                   # two hidden browsers and the hidden Windows exe walk on one island, into one house and to one cupboard
-bash tools/wsl.sh tools/check-horde.sh        # the zombies: the same for all, whom they go for, the dead and their return, 16 players in 16 towns on one processor
+bash tools/wsl.sh tools/check-horde.sh        # the zombies: the same for all, whom they go for and catch, blows, the dead and their return, 16 players in 16 towns on one processor
 bash tools/check-container.sh                 # the container of Dockerfile, with 32 players in it for a minute, stopped and started
 bash tools/wsl.sh tools/check-saves.sh        # killed a hundred times while it saves, torn and damaged saves
 build/worldserver --listen 127.0.0.1:3020 --word sesame --save work/world
@@ -34,7 +34,7 @@ makes once and keeps in `work/server-here/secret`. `FANG_HOME=ADDRESS` makes the
 | `worldserver` | sockets, clock, who is here and where | Memory safety, no overflow, no index out of bounds. It may end by a panic of the library |
 | [`gamerules`](../gamerules) | what a player wears and carries: the list, the grids, the places on the body | Every function keeps the count of every item; no two things overlap and all lie where they may (`neat`, `loose`); "no" changes nothing |
 | [`areas`](../areas) | what the world remembers, as bytes for a file; the book of doors; bags and what is gone from the houses; what lies on the ground; what becomes as it was, and when | What is written is what is read, and nothing else is read as a save. `near` gives just the doors in reach, in the book's order; `put` changes no other door. What `take` puts into a bag is just what is then gone from the house, of that thing and no other, and never more than lay there; moving things about changes no count. What is moved between a player's list and the ground, with what is in it, is in one of the two, never in both or in neither; the lists stay in order. A list read from a file is in order or the file is refused; a format 3 file's pockets come over with nothing lost. Nothing is reset before its time or with a player within 5 chunks. Who is buried is dead and nobody else, and only the dead of that chunk wait anew |
-| [`minds`](../minds) | what the zombies have in their heads: whom one is after, what it hears and from how far it sees, when it gives up | It goes for the one that weighs least of those it sees. It is after somebody only if it sees or has just lost that one, and after nobody else. It cannot crash |
+| [`minds`](../minds) | what the zombies have in their heads: whom one is after, what it hears and from how far it sees, when it gives up | It goes for the one that weighs least of those it sees. It is after somebody only if it sees or has just lost that one, and after nobody else. Nobody is caught except at the end of a lunge, and no fist strikes sooner than it may. It cannot crash |
 | [`netcheck`](../netcheck) | made-up messages and saves, for the check | the same as `worldserver` |
 | [`wire_rs`](../wire_rs) | `wire` without its contracts, for the clients, which `rustc` builds | Nothing. `tools/strip.sh` writes it; never edit it. `tools/check-server.sh` compares it with `wire` on 160,000 messages |
 
@@ -71,7 +71,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | From the client | |
 |---|---|
 | 1 hello | protocol u16 (now 8), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
-| 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16, yaw u16 (65536ths of a turn), pitch u16 |
+| 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes), yaw u16 (65536ths of a turn), pitch u16 |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
 | 5 keep | the keeper's secret (up to 64), a line of words (up to 250): the management console, `src/keeper.rt` has the words |
@@ -100,10 +100,11 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
 | 14 cargo | id u32, there u8, count u8 (up to 250), entries as in 12: the garment (in the hands) and what is in it (place 16); or `there` 0 and no entries: it is gone, out of reach, or nothing to look into |
 | 15 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
+| 16 moved | why u8 (1: a zombie has caught it): the player's figure has been taken away, and the next "now" has it somewhere else |
 
 - **Own figure** (58 bytes): x, y, z, the road's height and the water's depth as the bits of an f64, then yaw, speed, aside and legs as those of an f32, then the state u16. To the bit, so that the client walks on from exactly there.
-- **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8.
-- **A zombie** (13 bytes): number u32; x, y u16 in eighths of a unit from the corner of what is told, z u16 in halves; direction u8 (256ths of a turn), kind u8, state u8 (stands, strolls, looks, sees, hunts).
+- **Another** (20 bytes): number u16; x, y, z u32 in 256ths of a unit from -2^31; yaw u16, speed u16, aside u8, state u8 (its two upper bits count the blows, round and round).
+- **A zombie** (13 bytes): number u32; x, y u16 in eighths of a unit from the corner of what is told, z u16 in halves; direction u8 (256ths of a turn), kind u8, state u8 (0 stands, 1 strolls, 2 looks, 3 sees, 4 hunts, 5 draws back, 6 lunges, 7 gets its breath, 8 falls: dead, and told of for two seconds more).
 
 ## Who and where
 
@@ -150,7 +151,12 @@ within 57 m only out of sight. Who has only just arrived is not noticed for 10 s
 One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
 
-**They hurt nobody yet, and nobody can hurt them.** Only the keeper can kill: `clear NUMBER`, or "Kill zombies" beside a player in the console, for all within 60 m. The dead are in the save, and come back as the table below says.
+**A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut
+door, is not caught. A blow with the left mouse button kills the nearest zombie that is in reach, in front and in sight; the client only says that it strikes, and the server lets it at most once in 20 steps. The rules are proved (`minds`, `standin.rt`).
+
+`--caught stay` leaves who is caught where they are, for the checks that need their players in place.
+
+The keeper can kill too: `clear NUMBER`, or "Kill zombies" beside a player in the console, for all within 60 m. The dead are in the save, and come back as the table below says.
 
 ## On the ground, and again
 

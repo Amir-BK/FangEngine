@@ -17,6 +17,7 @@ use gamerules::pack::Entry;
 use gamerules::things;
 use gate::pace::{Pace, SAVED_MOST};
 use minds::choice::Place;
+use minds::standin::{is_refused, strikes, Fists};
 use std::time::Instant;
 use wire::tell::{Own, Piece, Tell};
 use worldlib::character::Character;
@@ -24,7 +25,8 @@ use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::obstacle::Obstacle;
 use worldlib::people::Outfit;
-use worldlib::walker::{self, Feet, Press};
+use worldlib::standin::{every, SWING};
+use worldlib::walker::{self, Feet, Press, CLIMBS, SWIMS};
 use worldlib::world::World;
 
 ghost { from Rattle.areas.specs use whole_short as areas_whole_short, folk_short as areas_folk_short, placed_short as areas_placed_short };
@@ -56,6 +58,8 @@ const KNOWN_MOST: usize = 512;
 const NEAREST: u32 = 2400;
 const FARTHEST: u32 = 4600;
 const ROUND_HOME: u32 = 1500;
+/// When so many spots by others had a zombie near them, one round the landing is looked for: those others may all be in towns.
+const BY_OTHERS: u8 = 6;
 /// One spot is tried round a place each step, this far from it at most, and after so many another place is thought of.
 const ROUND_PLACE: u32 = 400;
 const TRIES: u32 = 40;
@@ -131,12 +135,19 @@ pub struct Player {
     busy: u32,
     pace: Pace,
     tries: u32,
+    /// The stand-in for fights: its fists, and the way that it looks.
+    pub fists: Fists,
+    aim: u16,
+    /// Spots that were not taken because a zombie was near them.
+    refused: u8,
+    /// Why it is somewhere else, for its client to hear: 0 nothing, 1 a zombie has caught it.
+    pub moved: u8,
 }
 
 impl Player {
     #[unconfined]
     pub fn new(who: u16, hash: Vec<u8>, name: Vec<u8>, looks: Vec<u8>) -> Player {
-        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, pace: Pace::new(), tries: 0 }
+        Player { who, hash, name, looks, shown: Vec::new(), here: true, placed: false, feet: Feet::nowhere(), answered: 0, alone: 0, spent: 0, since: 0, set: false, waiting: Vec::new(), works: Vec::new(), bag: carry::dressed(), rebagged: true, owed: Vec::new(), opened: 0, told: Vec::new(), fresh: false, busy: 0, pace: Pace::new(), tries: 0, fists: Fists { wait: 0, wants: false, count: 0 }, aim: 0, refused: 0, moved: 0 }
     }
 
     /// It stands somewhere and can walk from there. Its player is told nothing of the island before: whoever set out sooner would be put back.
@@ -158,6 +169,24 @@ impl Player {
         self.rebagged = true;
         self.opened = 0;
         self.told.clear();
+    }
+
+    /// A zombie has caught it: a spot is looked for, as for one who has only just come. What it wears and carries stays with it.
+    pub fn is_caught(&mut self) {
+        self.placed = false;
+        self.set = false;
+        self.since = 0;
+        self.tries = 0;
+        self.refused = 0;
+        if let Some(a) = self.waiting.pop() {
+            self.answered = a.seq;
+        }
+        self.waiting.clear();
+        self.works.clear();
+        self.opened = 0;
+        self.told.clear();
+        self.fists.wants = false;
+        self.moved = 1;
     }
 
     /// Its client looks into the garment of that id from now on, or into none (0).
@@ -513,7 +542,7 @@ impl Island {
 
     /// A place to look for a spot at: near one of the others, or round the landing.
     #[unconfined]
-    fn somewhere(&self, who: u16, dice: &mut Dice) -> Feet {
+    fn somewhere(&self, who: u16, refused: u8, dice: &mut Dice) -> Feet {
         let mut others: Vec<usize> = Vec::new();
         let mut i = 0;
         while i < self.players.len() {
@@ -523,7 +552,7 @@ impl Island {
             }
             i += 1;
         }
-        if others.len() > 0 && others.len() <= 4294967295 {
+        if refused < BY_OTHERS && others.len() > 0 && others.len() <= 4294967295 {
             let k = dice.below(others.len() as u32) as usize;
             if k < others.len() && others[k] < self.players.len() {
                 let (east, south) = dice.ring(walker::MIDST, NEAREST, FARTHEST);
@@ -541,7 +570,7 @@ impl Island {
             return;
         }
         if self.players[at].tries == 0 {
-            let place = self.somewhere(self.players[at].who, dice);
+            let place = self.somewhere(self.players[at].who, self.players[at].refused, dice);
             if at < self.players.len() {
                 self.players[at].feet = place;
                 self.players[at].tries = 1;
@@ -556,12 +585,24 @@ impl Island {
         let (east, south) = dice.ring(walker::MIDST, 0, ROUND_PLACE);
         let yaw = (dice.below(65536) % 65536) as u16;
         let spot = walker::arrive(&self.world, &mut self.body, &walker::beside(&place, east, south), yaw, &mut self.near);
+        let nearest = match spot {
+            Some(feet) => {
+                let s = feet.seen();
+                self.horde.nearest(&Place { x: s.x, y: s.y, z: s.z })
+            }
+            None => 0,
+        };
         if at < self.players.len() {
             let p = &mut self.players[at];
             match spot {
+                Some(_) if is_refused(nearest, p.refused) => {
+                    p.refused = p.refused.saturating_add(1);
+                    p.tries = 0;
+                }
                 Some(feet) => {
                     p.feet = feet;
                     p.placed = true;
+                    p.refused = 0;
                 }
                 None => p.tries = if p.tries >= TRIES { 0 } else { p.tries + 1 },
             }
@@ -603,7 +644,41 @@ impl Island {
             if at < self.players.len() {
                 self.players[at].feet = feet;
                 self.players[at].answered = a.seq;
+                self.players[at].aim = a.press.yaw;
+                if a.press.held & SWING != 0 {
+                    self.players[at].fists.wants = true;
+                }
             }
+        }
+    }
+
+    /// The fists of the player at `at`: a blow, if it wants one and it is time.
+    #[unconfined]
+    fn strike(&mut self, at: usize, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        let can = p.set && p.alone == 0 && p.feet.state & SWIMS == 0 && p.feet.state & CLIMBS == 0;
+        let (fists, falls) = strikes(&p.fists, can, every());
+        p.fists = fists;
+        if falls {
+            let (feet, aim) = (p.feet, p.aim);
+            self.horde.strike(&self.world, &feet, aim, now);
+        }
+    }
+
+    /// Those whom a zombie has caught in this step are looked for a spot, and no zombie is after them any more.
+    fn take_away(&mut self) {
+        let mut caught: Vec<u16> = Vec::new();
+        std::mem::swap(&mut caught, &mut self.horde.standin.caught);
+        for &who in caught.iter() {
+            if let Some(i) = index_of(&self.players, who) {
+                if i < self.players.len() && self.players[i].placed {
+                    self.players[i].is_caught();
+                }
+            }
+            self.horde.forget(who);
         }
     }
 
@@ -1101,11 +1176,13 @@ impl Island {
         while at < self.players.len() {
             if self.players[at].here && self.players[at].placed {
                 self.work(at, now);
+                self.strike(at, now);
             }
             at += 1;
         }
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &self.home);
+        self.take_away();
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));
         self.renew(now);

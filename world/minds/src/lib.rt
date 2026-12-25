@@ -7,3 +7,4 @@
 pub mod choice;
 pub mod mind;
 pub mod senses;
+pub mod standin;

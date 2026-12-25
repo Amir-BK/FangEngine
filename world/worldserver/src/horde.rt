@@ -6,14 +6,17 @@ use areas::graves::{self, Grave};
 use minds::choice::{self, gap, Place, Seen};
 use minds::mind::{self, Head, Mind, Quarry, Rolls};
 use minds::senses::{self, Ear, Track};
+use minds::standin::{self as rules, Act, Blow};
 use wire::near;
 use wire::tell::{self, Tell};
 use worldlib::horde::{residents, Body, Herd, Resident, Wish};
+use worldlib::standin::loud;
 use worldlib::walker::{Feet, SNEAKS, SWIMS};
 use worldlib::world::World;
 
 use crate::dice::Dice;
 use crate::island::{shifted, Player};
+use crate::standin::{self, Quarry as Prey, Standin};
 
 /// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
 const WAKES: u16 = 3;
@@ -74,6 +77,8 @@ pub struct Zombie {
     sees: u16,
     /// The chunk where it lives.
     home: (u16, u16),
+    /// What it does with its limbs (standin.rt).
+    blow: Blow,
 }
 
 /// A chunk near somebody: those of its residents who are not in the world.
@@ -98,6 +103,7 @@ pub struct Horde {
     pub fast: bool,
     clock: u32,
     turn: usize,
+    pub standin: Standin,
 }
 
 fn apart(a: u16, b: u16) -> u16 {
@@ -108,7 +114,7 @@ fn within(a: (u16, u16), b: (u16, u16), most: u16) -> bool {
     apart(a.0, b.0) <= most && apart(a.1, b.1) <= most
 }
 
-fn place_of(b: &Body) -> Place {
+pub fn place_of(b: &Body) -> Place {
     Place { x: b.x, y: b.y, z: b.z }
 }
 
@@ -138,6 +144,14 @@ fn find(figures: &[Figure], who: u16) -> Option<Figure> {
     None
 }
 
+/// Where somebody is whom a zombie can get hold of: not one who has only just come.
+fn known(figures: &[Figure], who: u16) -> Option<Feet> {
+    match find(figures, who) {
+        Some(f) if f.since >= UNNOTICED => Some(f.feet),
+        _ => None,
+    }
+}
+
 /// The number of what it does, for the clients: 0 nothing, 1 strolls, 2 looks, 3 sees somebody, 4 hunts.
 fn state_of(m: Mind) -> u8 {
     match m {
@@ -149,10 +163,15 @@ fn state_of(m: Mind) -> u8 {
     }
 }
 
+/// One of them as a message has it, for one who is in this chunk.
+fn shown(b: &Body, state: u8, area_x: u16, area_y: u16) -> tell::Zombie {
+    tell::Zombie { id: b.id, x: near::part(b.x, area_x), y: near::part(b.y, area_y), z: near::part_up(b.z), turn: (b.turn / 256) as u8, kind: b.kind, state }
+}
+
 impl Horde {
     #[unconfined]
     pub fn new(seed: u64) -> Horde {
-        Horde { list: Vec::new(), herd: Herd::new(), homes: Vec::new(), noises: Vec::new(), dice: Dice::new(seed), graves: Vec::new(), salt: 1, fast: false, clock: 0, turn: 0 }
+        Horde { list: Vec::new(), herd: Herd::new(), homes: Vec::new(), noises: Vec::new(), dice: Dice::new(seed), graves: Vec::new(), salt: 1, fast: false, clock: 0, turn: 0, standin: Standin::new() }
     }
 
     /// Something is to be heard at a place.
@@ -167,7 +186,7 @@ impl Horde {
             if p.here && p.placed {
                 let s = p.feet.seen();
                 let c = p.feet.chunk();
-                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: p.since });
+                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 } });
             }
         }
         out
@@ -208,6 +227,45 @@ impl Horde {
         }
         self.list = kept;
         dead
+    }
+
+    /// A blow with the fists from here, the way of `yaw`: the one that it strikes is dead (standin.rt).
+    #[unconfined]
+    pub fn strike(&mut self, world: &World, feet: &Feet, yaw: u16, now: u64) {
+        let s = feet.seen();
+        self.noise(Place { x: s.x, y: s.y, z: s.z }, loud());
+        if let Some(i) = self.standin.struck(world, feet, yaw, &self.list) {
+            if i < self.list.len() {
+                let z = self.list.remove(i);
+                let _ = graves::bury(&mut self.graves, z.body.id, z.home.0, z.home.1, now);
+                self.standin.falls(z.body);
+            }
+        }
+    }
+
+    /// Nobody is after that player any more, nor looks where it was.
+    pub fn forget(&mut self, who: u16) {
+        for z in self.list.iter_mut() {
+            if z.head.after == who {
+                let here = place_of(&z.body);
+                z.head = mind::gives_up(&z.head, &here);
+            }
+            if z.sees == who {
+                z.sees = 0;
+            }
+        }
+    }
+
+    /// How far the nearest of them is from a place, squared.
+    pub fn nearest(&self, at: &Place) -> u64 {
+        let mut least: u64 = 18446744073709551615;
+        for z in self.list.iter() {
+            let d = gap(at, &place_of(&z.body));
+            if d < least {
+                least = d;
+            }
+        }
+        least
     }
 
     fn is_awake(&self, id: u32) -> bool {
@@ -298,7 +356,7 @@ impl Horde {
     fn wakes(&mut self, r: &Resident, body: Body, home: (u16, u16)) {
         let at = place_of(&body);
         let head = Head { mind: Mind::Stands, after: 0, goal: at, left: 1 + (self.dice.below(120) % 120) as u16, knows: 0, rest: 0 };
-        self.list.push(Zombie { body, head, pace: r.pace, track: Track { from: at, still: 0, pressed: 0, side: 1 + (r.id % 2) as u8 }, sees: 0, home });
+        self.list.push(Zombie { body, head, pace: r.pace, track: Track { from: at, still: 0, pressed: 0, side: 1 + (r.id % 2) as u8 }, sees: 0, home, blow: rules::calm() });
     }
 
     /// The footsteps of this moment.
@@ -388,6 +446,16 @@ impl Horde {
         }
         let far = mind::goes(z.head.mind, z.pace, feral);
         let hunts = z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts;
+        // (the stand-in: one that lunges, or draws back for it, goes nowhere else)
+        let prey = if hunts { known(figures, z.head.after).map(|feet| (Prey { who: z.head.after, feet }, z.sees == z.head.after)) } else { None };
+        z.blow = self.standin.blow(world, &mut z.body, &z.blow, prey, known(figures, z.blow.at.who));
+        if z.blow.act != Act::Free {
+            z.track.still = 0;
+            if i < self.list.len() {
+                self.list[i] = z;
+            }
+            return;
+        }
         if far > 0 || self.herd.is_pushed(i) {
             let g = z.head.goal;
             let near = if hunts { near_of(z.body.kind) } else { 0 };
@@ -410,6 +478,7 @@ impl Horde {
     #[unconfined]
     pub fn step(&mut self, world: &World, players: &[Player], landing: &Feet) {
         self.clock = self.clock.wrapping_add(1);
+        self.standin.begins();
         let figures = Horde::figures(players);
         self.people(world, &figures, landing);
         self.steps(&figures);
@@ -439,10 +508,15 @@ impl Horde {
         ensures { specs.tell_short result }
     {
         let mut list: Vec<tell::Zombie> = Vec::new();
+        'fallen: for f in self.standin.fallen.iter() {
+            if list.len() < 512 && within(area_of(&f.body), (area_x, area_y), WAKES) {
+                list.push(shown(&f.body, standin::DOWN, area_x, area_y));
+            }
+        }
         'each: for z in self.list.iter() {
             if list.len() < 512 && within(area_of(&z.body), (area_x, area_y), WAKES) {
-                let b = &z.body;
-                list.push(tell::Zombie { id: b.id, x: near::part(b.x, area_x), y: near::part(b.y, area_y), z: near::part_up(b.z), turn: (b.turn / 256) as u8, kind: b.kind, state: state_of(z.head.mind) });
+                let state = standin::state_of(&z.blow).unwrap_or(state_of(z.head.mind));
+                list.push(shown(&z.body, state, area_x, area_y));
             }
         }
         Tell::Herd { step, area_x, area_y, list }

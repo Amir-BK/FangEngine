@@ -67,6 +67,7 @@ pub mod grove; // the tall branching trees (Pal::forest)
 pub mod horde; // the zombies of a shared world, as the server asks for them
 pub mod throng; // the zombies of a shared world, as a client draws them
 pub mod mob; // ... as single player's zombies, to be drawn and heard
+pub mod standin; // the stand-in for their fights with players, until slice 5
 pub mod housechange; // which houses a change of the edits touched
 pub mod housewalk;
 pub mod indoors;

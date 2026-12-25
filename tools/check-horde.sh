@@ -3,7 +3,7 @@
 # towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
 # 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
 # 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms. About 100 s.
-#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full; how long the 16 walk, 40 if not given; after tools/build-server.sh
+#   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists; how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 set -uo pipefail
@@ -16,7 +16,7 @@ SECONDS_OF_WALKING=${1:-40}
 O=build/horde
 N=build/together/netwalk
 mkdir -p "$O"
-rm -f "$O"/*.txt
+rm -f "$O"/*.txt "$O"/fell.txt.*
 T=$(mktemp -d)
 PORT=$((20000 + RANDOM % 20000))
 pids=""
@@ -32,7 +32,8 @@ serve() {
   for _ in $(seq 300); do grep -q 'listening on' "$O/$name.txt" && break; sleep 0.1; done
 }
 stop() { kill $s; wait $s; }
-# gather NAME PORT PLAYERS TOWN...   players come, the server ends, and they are in these towns in its save
+# (--caught stay: the players of killed, pace and full have to stay where they are; whom a zombie catches is carried off in meet and fists)
+# gather NAME PORT "PLAYERS [full]" TOWN...   players come, the server ends, and they are in these towns in its save
 gather() {
   local name=$1 port=$2 n=$3
   shift 3
@@ -55,14 +56,34 @@ meet() {
 killed() {
   local url=ws://127.0.0.1:$((PORT + 2))/ rc=0 secret=$RANDOM$RANDOM$RANDOM
   gather killed $((PORT + 2)) 3 0 0 1 || return 1
-  serve killed-1 $((PORT + 2)) "" --sooner 60 --keeper $(printf %s $secret | sha256sum | cut -c1-64)
+  serve killed-1 $((PORT + 2)) "" --caught stay --sooner 60 --keeper $(printf %s $secret | sha256sum | cut -c1-64)
   timeout 150 $N killed $url sesame "$O/killed-kept.txt" "$O/dead.txt" $secret || rc=1
   stop || rc=1
   local said counted
   said=$(build/worldserver --check "$T/killed" | sed -n 's/.*, \([0-9]*\) zombies dead,.*/\1/p') counted=$(cat "$O/dead.txt.count")
   if [ "${said:-0}" = "$counted" ]; then echo "PASS the save has all $said that are dead"; else echo "FAIL the save has ${said:-no} dead and not $counted"; rc=1; fi
-  serve killed-2 $((PORT + 2))
+  serve killed-2 $((PORT + 2)) "" --caught stay
   timeout 60 $N dead $url sesame "$O/killed-kept.txt" "$O/dead.txt" || rc=1
+  stop || rc=1
+  return $rc
+}
+# (the stand-in for fights: world/netwalk's standin.rs) four at once on one server, each in a town of its own
+fists() {
+  local url=ws://127.0.0.1:$((PORT + 5))/ rc=0 p said fell on=()
+  $N window-save tools/fixtures/save3-full.bin "$T/fists" && gather fists $((PORT + 5)) "6 full" 0 1 2 3 3 3 || return 1
+  serve fists-1 $((PORT + 5)) "" --steps 10800
+  for p in caught door back strike; do
+    timeout 340 $N fists $p $url sesame "$O/fists-kept.txt" "$O/fell.txt" > "$O/fists-$p.txt" 2>&1 &
+    on+=($!)
+  done
+  for p in ${on[@]}; do wait $p || rc=1; done
+  cat "$O"/fists-{caught,door,back,strike}.txt
+  stop || rc=1
+  cat "$O"/fell.txt.* | sort -u > "$O/fell.txt"
+  said=$(build/worldserver --check "$T/fists" | sed -n 's/.*, \([0-9]*\) zombies dead,.*/\1/p') fell=$(wc -l < "$O/fell.txt")
+  if [ "$fell" -gt 0 ] && [ "${said:-none}" = "$fell" ]; then echo "PASS the save has the $said that fell, and no other"; else echo "FAIL the save has ${said:-no} dead, and $fell fell"; rc=1; fi
+  serve fists-2 $((PORT + 5))
+  timeout 60 $N fists again $url sesame "$O/fists-kept.txt" "$O/fell.txt" || rc=1
   stop || rc=1
   return $rc
 }
@@ -70,7 +91,7 @@ killed() {
 pace() {
   local rc=0
   gather $1 $2 3 0 1 2 || return 1
-  serve $1-1 $2 "" --mode $1
+  serve $1-1 $2 "" --caught stay --mode $1
   timeout 90 $N pace ws://127.0.0.1:$2/ sesame "$O/$1-kept.txt" "$O/$1-pace.txt" || rc=1
   stop || rc=1
   return $rc
@@ -79,7 +100,7 @@ full() {
   local url=ws://127.0.0.1:$((PORT + 1))/ rc=0 mean worst over n late
   gather full $((PORT + 1)) 16 $(seq 0 15) || return 1
   # one of the processors it may use, not the first, where much of a machine's own work is
-  serve full-1 $((PORT + 1)) $(( $(nproc) - 1 ))
+  serve full-1 $((PORT + 1)) $(( $(nproc) - 1 )) --caught stay
   timeout 150 $N full $url sesame "$O/full-kept.txt" "$SECONDS_OF_WALKING" || rc=1
   echo "     memory at the most: $(awk '/^VmHWM/ { print int($2 / 1024) }' /proc/$s/status) MB"
   stop || rc=1
@@ -95,7 +116,7 @@ full() {
   return $rc
 }
 lanes=()
-for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full"; do
+for l in "meet" "killed" "pace arcade $((PORT + 3))" "pace hardcore $((PORT + 4))" "full" "fists"; do
   set -- $l
   [ -z "$ONLY" ] || [[ ",$ONLY," == *",$1,"* ]] || continue
   "$@" > "$O/lane-$1-${2:-}.txt" 2>&1 &

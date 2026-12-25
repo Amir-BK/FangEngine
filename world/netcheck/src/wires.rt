@@ -171,7 +171,7 @@ impl Dice {
     fn tell(&mut self) -> Tell
         ensures { specs.tell_short result }
     {
-        match self.below(16) {
+        match self.below(17) {
             14 => {
                 let (id, there) = (self.u32(), self.u8());
                 return Tell::Cargo { id, there, pieces: self.pieces() };
@@ -202,6 +202,7 @@ impl Dice {
                 return Tell::Welcome { who, step, key, seed, island, options };
             }
             1 => return Tell::No { why: self.u8() },
+            16 => return Tell::Moved { why: self.u8() },
             2 => {
                 let (who, name, looks) = (self.u16(), self.bytes(24), self.bytes(16));
                 return Tell::Came { who, name, looks };
