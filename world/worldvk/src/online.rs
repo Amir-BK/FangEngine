@@ -468,12 +468,16 @@ impl Online {
             Stage::Here => {
                 let n = self.session.company.list.len();
                 let text = if n == 0 { "nobody else is here".to_string() } else { format!("{} here with you", n) };
-                gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                // (the inventory window takes the screen, and E is its own)
+                let window = game.led.as_ref().map_or(false, |l| l.bag_open);
+                if !window {
+                    gpu.hud_label((36.0 * u) as i32, (26.0 * u) as i32, small, GREY, 0.9, &text);
+                }
                 let led = match game.led.as_ref().filter(|_| !map_open) {
                     Some(l) => l,
                     None => return,
                 };
-                if let Some(text) = would(led) {
+                if let Some(text) = would(led).filter(|_| !window) {
                     screen::prompt(gpu, h - (PROMPT * u) as i32, u, "E", &text);
                 }
                 self.bag.draw(gpu, led);

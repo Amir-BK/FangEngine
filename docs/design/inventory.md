@@ -88,12 +88,21 @@ What the design did not say: a click takes a loose thing that lies near, and ope
 **As built: online** (protocol 7, save format 4; the messages and the file are in [worldserver/README.md](../../world/worldserver/README.md)). The server's players and the garments on its ground are `gamerules` lists, changed by proved functions of `areas` (`carry.rt`, `ground.rt`, `goods.rt`); the client sends cells and a count and never a list. Proved in `areas`: a request makes and loses no item, "no" changes nothing, and lists stay `neat`; `neat` and `loose` are decided by functions of `gamerules`, proved both ways, for what comes from a file. Not proved: the server's own part (who is within reach, that a list is told when it changed, the looks, the 6 steps).
 
 What the design did not say, as built:
-- A change of clothes is a `Move` onto the taken place, or a `Pick` with that place for its cell: the old one goes into free hands, else it lies at the player's feet with its things. When the ground has no room for it (or it would swim), nothing happens. A pick of "anywhere" never changes: it puts on only what has a free place. The hands do not change places that way: a `Move` onto full hands does nothing, where single player swaps. The plain window can drag onto the body, but a garment that lies on the ground by itself is picked up with E.
+- A change of clothes is a `Move` onto the taken place, or a `Pick` with that place for its cell: the old one goes into free hands, else it lies at the player's feet with its things. When the ground has no room for it (or it would swim), nothing happens. A pick of "anywhere" never changes: it puts on only what has a free place. The hands do not change places that way: a `Move` onto full hands does nothing, where single player swaps.
 - Into an exact cell, a pick takes a thing whole or not at all; "anywhere" takes what goes of a stack.
 - A look into a garment (`open`) is answered at once and repeated when it changes; only things with room inside can be looked into.
 - A player's chosen looks are saved, what is seen is worked out from the list. Held things are not shown to others, since the protocol did not show them before.
 - A format 3 file: only those who had a record of pockets get the pack; what has no room is owed (saved) and laid at their feet when they are next there, since what is laid for somebody away is gone after 30 min. Ground things of an old file that nobody has touched for 30 min go by the world's own rule when the server starts.
-- In a shared world I opens the window and looks into the nearest garment within reach; the window (`onlinebag.rs`) is a plain one until the game's own replaces it.
+
+**As built: the window online.** It is single player's (`invwin`, `invdraw`; `onlinebag.rs` gives it what the server said). `worldlib/invshared.rs` turns what is done in it into wishes, and works out on copies what the server will make of each.
+- A wish goes out when the one before is seen done in what the server says. Another answer, or none for 2 s, drops the rest. What is shown is always what the server said last; up to 4 things asked meanwhile wait.
+- Several wishes: a thing into full hands (what is there goes first, to where single player would put it), take all (one a thing and place), a part to the ground (by a free cell), and a part of a lying stack, or anything from the ground into the open
+  garment (picked up whole into a free cell, moved on, the rest let fall). Without a free cell it is a no.
+- The colours (`View::shared`) are green or yellow where there is something to ask, red where not.
+- Eating, drinking, bandaging and fighting do not exist online: a double click, Enter or a number key takes such a thing in hand or puts it away, and puts clothes on. The keys are the client's own, kept while it runs.
+- Within reach is the server's own test (`walker::reaches_lying`). The open garment shuts when it goes out of reach or another takes it. The figure stands while the window is open, so one walks away with the window shut.
+- What is in a garment is known only while it is open. One that is not may hold things, so the window puts it onto the body or into the hands and into no grid; "pick up" with both taken is asked all the same, and "No room for that" follows if no answer comes.
+- Checked: `netwalk window` (in `check-together.sh`) does a few hundred random things through the same code against the real server, and sends what is red all the same; `check-online-window.mjs` (in `check-online.mjs`) drives two browsers by mouse and keys.
 
 ## What it touches that is easy to forget
 

@@ -357,6 +357,7 @@ Written on 25 December 2026, before any of it. X in the bag's window drops a sta
 Slices 3b and 3c above are as they were built with pockets. Since 25 December 2026 the server has the grid inventory ([inventory.md](inventory.md), "As built: online"): protocol 7, save format 4, `areas/carry.rt` in place of
 `bag.rt`, and `gamerules` under both ends. The messages and the file are in [worldserver/README.md](../../world/worldserver/README.md); formats 3, 2 and 1 are still read. The sum `rules` changed with the item tables, so the marks of
 the houses in a save from before are dropped once.
+The clients show and change it in the inventory window of single player ([inventory.md](inventory.md), "As built: the window online"); protocol, save and server are as they were for that.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.
