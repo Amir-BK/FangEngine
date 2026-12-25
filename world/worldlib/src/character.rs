@@ -25,6 +25,7 @@ use crate::motion::Motion;
 use crate::obstacle::{Obstacle, KIND_CAR};
 use crate::people;
 use crate::rig::Held;
+use crate::skydive;
 use crate::rigdata;
 use crate::survive_held::{self, Overlay, Reach};
 use crate::waves;
@@ -110,6 +111,7 @@ pub struct Character {
     pub z: f64, // height of the feet, game units
     pub(crate) road: f64, // how far the road under the figure stands above the terrain, eased so a kerb is a step and not a jump
     pub drop: f64, // how fast it is coming down from where World::may_fall says that one falls; 0: it stands
+    pub perched: bool, // on a roof that it came to from above (skydive.rs) and that walkers do not know: a house that is a closed box
     drop_from: f64, // and from what height
     pub yaw: f32, // heading, same convention as the cameras: forward is (-sin yaw, -cos yaw) in (x, y)
     pub speed: f32,
@@ -169,7 +171,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, climbing: false, heads_down: false, hang: 0.0, rungs: None }
     }
 
     // The dressed figure on or off (the richer look). It stands, moves and is sized exactly as the clay one.
@@ -209,6 +211,7 @@ impl Character {
         self.yaw = yaw;
         self.road = 0.0;
         self.drop = 0.0;
+        self.perched = false;
         self.speed = 0.0;
         self.aside = 0.0;
         self.legs = 0.0;
@@ -465,7 +468,7 @@ impl Character {
         let dx = self.x - ox;
         let dy = self.y - oy;
         let dist = (dx * dx + dy * dy).sqrt();
-        if dist < 1.0e-9 {
+        if dist < 1.0e-9 || self.perched {
             return false;
         }
         let n = ((dist / SUBSTEP).ceil() as i32).max(1);
@@ -495,6 +498,7 @@ impl Character {
 
     // Stands the figure on the ground at its position (waist deep in water: it wades below the surface instead of sinking).
     pub fn ground(&mut self, world: &World) {
+        let from = self.z;
         let (g, lift) = world.base(self.x, self.y);
         let step = (g + lift) - g; // (as it always was, to the last bit: old tapes)
         self.road += (step - self.road) * 0.3;
@@ -507,6 +511,18 @@ impl Character {
         if let Some(h) = house {
             self.z = h;
             self.wading = false;
+        }
+        if self.perched {
+            // the roof one landed on, until one has walked off it
+            let (roof, on) = skydive::floor(world, self.x, self.y, from, &mut Vec::new());
+            self.perched = on == skydive::ROOF;
+            if self.perched {
+                self.z = roof;
+                self.wading = false;
+                self.swimming = false;
+                self.depth = 0.0;
+                return;
+            }
         }
         if !world.sea {
             self.swimming = false;

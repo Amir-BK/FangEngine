@@ -13,7 +13,9 @@
 //   roads (FANG_ISLAND=1 FANG_ROADS=1): the apron, the plane parked, the taxi, the take-off both ways along the strip and the circuit.
 // Every number is printed as an integer or a fixed-point text built by hand (no float formatting), so the text is the same from every build;
 // tools/check-air.sh compares them. Exit status 1 if anything fails. It also checks that the richer look's ground normals and colours agree
-// across chunk borders.
+// across chunk borders. Jumping out, the parachute and the aircraft left alone are dive.rs; `aircheck dive` runs those alone.
+
+mod dive;
 
 use fang::host::{Input, KEY_B, KEY_CTRL, KEY_UP, KEY_E, KEY_F, KEY_FIRE, KEY_G, KEY_Q, KEY_RESTART, KEY_THRUST};
 use fang::math::{Vec3, PI};
@@ -286,9 +288,11 @@ fn check_helicopter(r: &mut Report) {
     }
     let alt = fl(&g).plane.readouts().altitude_agl;
     let rpm_up = fl(&g).plane.rpm;
-    // pressing F mid-air must not exit
+    // a tap of F mid-air must not exit
     g.update(&input(KEY_F));
-    r.check("heli", alt > 10.0 && g.in_helicopter() && rpm_up > 315.0, "vertical lift and no mid-air exit", &format!("agl {} m, rpm {}", fx(alt, 1), fx(rpm_up, 0)));
+    g.update(&input(0));
+    // (holding it jumps: dive.rs)
+    r.check("heli", alt > 10.0 && g.in_helicopter() && rpm_up > 315.0, "vertical lift, and a tap in the air does not leave", &format!("agl {} m, rpm {}", fx(alt, 1), fx(rpm_up, 0)));
     // manual ARMA 2 flight: cyclic forward + right pedal
     for _i in 0..48 {
         g.update(&input(KEY_E | KEY_UP));
@@ -1503,7 +1507,17 @@ fn main() {
         }
         return;
     }
+    if said("dive") {
+        dive::run(&mut r);
+        if r.fails == 0 {
+            println!("ALL PASS");
+            return;
+        }
+        println!("{} FAILED", r.fails);
+        std::process::exit(1);
+    }
     check_helicopter(&mut r);
+    dive::run(&mut r);
     for k in 0..SEEDS {
         check_apron(&mut r, k);
     }
