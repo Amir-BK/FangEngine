@@ -203,7 +203,7 @@ impl Screen {
         } else if self.mode == BOAT {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == BIKE {
-            keys(gpu, u, shown, &["W S", "pedal and brake", "A D", "steer", "Shift", "pedal hard", "F", "get off", ".", "time", "Tab", "info"]);
+            keys(gpu, u, shown, &["W S", "pedal and brake", "A D", "steer", "Shift", "pedal hard", "Click", "bell", "F", "get off", ".", "time", "Tab", "info"]);
         } else if self.mode == CAR && game.survival.is_some() {
             // survival has a radio in every car
             keys(gpu, u, shown, &["W S", "drive and brake", "A D", "steer", "Space", "handbrake", "T", "radio", "F", "get out", ".", "time", "Tab", "info"]);

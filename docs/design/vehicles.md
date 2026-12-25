@@ -144,7 +144,7 @@ New: `world/worldlib/src/bikes.rs` (where they stand, the step, getting on and o
 
 ### As built: V2a
 
-Bicycles stand, are ridden and are seen; the finer looks and every sound (the bell too) are V2b.
+Bicycles stand, are ridden and are seen; the finer looks and every sound (the bell too) followed as V2b, below.
 
 - **A switch of its own**, `FANG_BIKES`, on wherever the cars are in the full game, so that a tape recorded before them plays without them.
 - **Downhill** by the step: on a road a slope of 1 in 10 ends at about 7.5 m/s, and 14 m/s takes about 1 in 4. Grass rolls much slower.
@@ -159,6 +159,19 @@ Bicycles stand, are ridden and are seen; the finer looks and every sound (the be
 - **Turning:** the radius is 2 m up to about 3.5 m/s and then what a lean of 35 degrees allows: 6 m at 6.5 m/s, 13 m at 9.5.
 - **Gamepad:** a table of its own (README.md, "Gamepad").
 - `world/bikecheck` and `tools/check-bikes.sh` hold the numbers above.
+
+### As built: V2b
+
+The sounds, the bell, getting up, and the hands and head. `bikepose.rs` is new: the hands closed round the grips (the finger part of the figure's hand mesh is bent round the bar while one rides) and the pose after coming off. `sounds/bicycle.patch` (freewheel, chain, the rusty squeak) and `sounds/bell.patch` (the bell, the clatter) are new, `tyres.patch` has a `bicycle` preset.
+
+| | |
+|---|---|
+| The bell | the left mouse button (RB on a pad), on the press, at most once in 0.4 s; not with the bag, a container, the console or the map open. Not part of the ride's step |
+| How far zombies hear it | there is no shout in the game: as far as the cry of a zombie that has noticed somebody, 330 units (10 m) |
+| Loudness | cruising on a road the whole game is some 5 to 7 dB quieter than when running along it (a recording of each, `hear.sh look`) |
+| Coming off | within `DOWN`: going over, on the side, hands and knees, one knee, standing. The camera's mouse still looks round; no key moves the figure, turns it or takes it up a ladder |
+| The bicycle that lies | it falls away from the side its rider stands on |
+| The back | as upright as the arms allow: it bends further and the chest turns with the bars until both grips are reached |
 
 ## V3. The same bits
 

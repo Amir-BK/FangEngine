@@ -76,6 +76,8 @@ pub struct Once {
     beat: f32, // until the next beat of a heart near death
     swam: bool, // the player was swimming a frame ago
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
+    bells: u32,   // the bicycle's bell and falls a frame ago (bikes.rs)
+    spills: u32,
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -196,7 +198,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -218,6 +220,7 @@ impl Once {
         }
         self.oars(game);
         self.parachute(game);
+        self.bicycle(game);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -760,6 +763,26 @@ impl Once {
                 let i = self.ring(game, "chute", "thump", (l.x, l.y, l.z + 10.0), 8.0, 1.0);
                 self.rings[i].inputs.push(("hard", ((l.speed as f32 - 1.0) / 7.0).max(0.0).min(1.0)));
             }
+        }
+    }
+
+    // The bicycle's bell, and the clatter as its rider comes off (bikes.rs).
+    fn bicycle(&mut self, game: &Game) {
+        let b = match &game.bikes {
+            Some(b) => b,
+            None => return,
+        };
+        let (rang, spilt) = (b.rings != self.bells, b.spills != self.spills);
+        self.bells = b.rings;
+        self.spills = b.spills;
+        if rang {
+            if let Some(s) = b.shown() {
+                self.ring(game, "bell", "bell", (s.x, s.y, s.z + 35.0), 9.0, 1.0);
+            }
+        }
+        if spilt {
+            let at = (b.spill_at.0, b.spill_at.1, b.spill_at.2 + 10.0);
+            self.ring(game, "bell", "clatter", at, 9.0, 1.0);
         }
     }
 

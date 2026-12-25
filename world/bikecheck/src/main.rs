@@ -4,13 +4,14 @@
 // standing bicycle and what survival makes of a rider. Every number is printed as an integer or a fixed-point text built by hand, so the
 // text is the same from every build; tools/check-bikes.sh compares them. Exit status 1 if anything fails.
 
+use fang::math::Vec3;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_DOWN, KEY_E, KEY_F, KEY_I, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_THRUST, KEY_UP};
 use survival::bag::Stack;
 use survival::senses::Mind;
 use survival::{foe, item, weapon};
 use worldgen::civic;
 use worldgen::terrain::{Cache, Ctx};
-use worldlib::bikemodel::{bike_mesh, bone_rest, KINDS};
+use worldlib::bikemodel::{self, bike_mesh, bone_rest, KINDS};
 use worldlib::bikes::{self, bikes_in, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
 use worldlib::cardrive::{hits_box, CarState};
 use worldlib::character::Boom;
@@ -1165,6 +1166,157 @@ fn check_rider(rep: &mut Report) {
     rep.check("s.dead", dead && off && lies && !surv(&g).dead && !g.riding() && !g.ch.riding() && g.char_mode && walked > 20.0, "dying on a bicycle leaves it lying, and the next life starts on foot", &format!("dead {}, off {}, lies {}, then walked {}", dead, off, lies, fx(walked, 0)));
 }
 
+// ---------------------------------------------------------------- the bell, the hands and getting up
+
+fn click(g: &mut Game, buttons: u8, frames: usize) {
+    for _i in 0..frames {
+        let mut i = input(0, 1.0 / 60.0);
+        i.buttons = buttons;
+        g.update(&i);
+        g.update_horde(&i);
+    }
+}
+
+// A walker standing `back` units behind the rider, turned away: whether the bell (or silence) sends it looking.
+fn hears_bell(back: f64, rings: bool) -> (bool, f64, u32) {
+    let mut g = rider_game(None);
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    let s = surv_mut(&mut g);
+    s.foes.list.clear();
+    let id = s.foes.spawn(foe::WALKER, x - back, y, z, 3.14159, Mind::Idle, false);
+    click(&mut g, 0, 2);
+    click(&mut g, if rings { BUTTON_LEFT } else { 0 }, 1);
+    let heard = surv(&g).heard;
+    click(&mut g, 0, 40);
+    let looks = surv(&g).foes.list.iter().any(|z| z.id == id && z.mind != Mind::Idle && z.mind != Mind::Wander);
+    (looks, heard, keeper(&g).rings)
+}
+
+fn check_bell(rep: &mut Report) {
+    let mut g = rider_game(None);
+    click(&mut g, BUTTON_LEFT, 120);
+    let held = keeper(&g).rings;
+    click(&mut g, 0, 5);
+    click(&mut g, BUTTON_LEFT, 3);
+    let again = keeper(&g).rings;
+    click(&mut g, 0, 3);
+    click(&mut g, BUTTON_LEFT, 3); // too soon
+    let soon = keeper(&g).rings;
+    click(&mut g, 0, 30);
+    set_speed(&mut g, bikes::CRUISE);
+    click(&mut g, BUTTON_LEFT, 3);
+    let rolling = keeper(&g).rings;
+    rep.check("s.bell", held == 1 && again == 2 && soon == 2 && rolling == 3, "the bell rings on a press, not while held, no oftener than 0.4 s, standing and rolling", &format!("{} {} {} {}", held, again, soon, rolling));
+    let mut g = rider_game(None);
+    step(&mut g, KEY_I);
+    step(&mut g, 0);
+    click(&mut g, BUTTON_LEFT, 3);
+    let bag = keeper(&g).rings;
+    step(&mut g, KEY_I);
+    click(&mut g, 0, 30);
+    g.pointer.console = true;
+    click(&mut g, BUTTON_LEFT, 3);
+    let console = keeper(&g).rings;
+    g.pointer.console = false;
+    click(&mut g, 0, 30);
+    step(&mut g, KEY_F);
+    click(&mut g, 0, 30);
+    click(&mut g, BUTTON_LEFT, 3);
+    rep.check("s.quiet", bag == 0 && console == 0 && keeper(&g).rings == 0 && !g.riding(), "not with the bag or the console open, and not on foot", &format!("{} {} {}", bag, console, keeper(&g).rings));
+    let near = hears_bell(220.0, true);
+    let near_silent = hears_bell(220.0, false);
+    let far = hears_bell(450.0, true);
+    rep.check("s.ding", near.0 && !near_silent.0 && !far.0 && near.2 == 1 && near.1 == 330.0 && far.1 == 330.0, "the bell is heard as far as a zombie's cry, 330 units: one within turns to it, one beyond does not", &format!("at 220 {}, the same without the bell {}, at 450 {}, told {}", near.0, near_silent.0, far.0, fx(near.1, 0)));
+}
+
+// Both hands against the grips as the bicycle's mesh has them, in mm.
+fn hands_off(g: &mut Game) -> f64 {
+    let (ox, oy) = (g.ox, g.oy);
+    let mut worst = 0.0f64;
+    for side in [-1.0f32, 1.0] {
+        let view = match keeper(g).ridden_view(ox, oy) {
+            Some(v) => v,
+            None => return 99999.0,
+        };
+        let local = Vec3::new(bikemodel::GRIP.0, bikemodel::GRIP.1, bikemodel::GRIP.2 * side) * (1.0 / 3.0) - bone_rest(2);
+        let grip = view.model.transform_point(view.bones[2].transform_point(local));
+        let hand = g.ch.hand_grip(side, ox, oy);
+        worst = worst.max(((hand - grip).length() * 3.0 * 1000.0) as f64);
+    }
+    worst
+}
+
+fn check_hands(rep: &mut Report) {
+    let mut worst = 0.0f64;
+    let mut text = String::new();
+    for (name, keys, speed) in [("standing", 0, 0.0), ("cruising", KEY_UP, bikes::CRUISE), ("hard", KEY_UP | KEY_THRUST, bikes::HARD), ("standing left", KEY_LEFT, 0.0), ("standing right", KEY_RIGHT, 0.0), ("walking pace left", KEY_UP | KEY_LEFT, U), ("walking pace right", KEY_UP | KEY_RIGHT, U), ("fast left", KEY_UP | KEY_LEFT, bikes::CRUISE)] {
+        let mut g = rider_game(None);
+        set_speed(&mut g, speed);
+        hold(&mut g, keys, 40);
+        let off = hands_off(&mut g);
+        let turn = keeper(&g).pedals().map_or(0.0, |p| p.turned);
+        worst = worst.max(off);
+        text.push_str(&format!("{}: {} mm with the bars at {}; ", name, fx(off, 0), fx(turn as f64, 2)));
+    }
+    rep.check("g.hands", worst < 30.0, "both hands within 3 cm of the grips, straight and turned", &text);
+}
+
+fn check_rising(rep: &mut Report) {
+    let mut g = rider_game(None);
+    g.world.collide = true;
+    let mut near: Vec<Obstacle> = Vec::new();
+    g.world.obstacles_near(g.ch.x, g.ch.y, 2500.0, &mut near);
+    let mut fell = false;
+    for o in near.clone().iter() {
+        if fell || o.kind != KIND_BOX || o.hu < 20.0 || o.hv < 40.0 {
+            continue;
+        }
+        let back = o.hu + bikes::HALF_LENGTH + 25.0;
+        let (x, y) = (o.x - o.ux * back, o.y - o.uy * back);
+        g.world.stream(chunk_of(x), chunk_of(y), 1, 0);
+        if let Some(b) = g.bikes.as_mut() {
+            b.put_ridden(&g.world, x, y, (o.uy as f32).atan2(o.ux as f32) as f64, 0, 0);
+        }
+        set_speed(&mut g, 8.0 * U);
+        for _f in 0..30 {
+            if !fell {
+                step(&mut g, KEY_UP);
+                fell = !g.riding();
+            }
+        }
+    }
+    let at = (g.ch.x, g.ch.y, g.ch.z);
+    let start = g.ch.rising();
+    let mut head: Vec<f64> = Vec::new();
+    let mut stayed = true;
+    let mut frames = 0;
+    while g.ch.rising().is_some() && frames < 120 {
+        // every key that moves or turns, and the mouse
+        let mut i = input(KEY_UP | KEY_LEFT | KEY_THRUST, 1.0 / 60.0);
+        i.dx = 40;
+        i.buttons = BUTTON_RIGHT;
+        g.update(&i);
+        g.update_horde(&i);
+        if g.ch.rising().is_some() {
+            stayed = stayed && g.ch.x == at.0 && g.ch.y == at.1 && g.ch.z == at.2;
+            let (ox, oy) = (g.ox, g.oy);
+            let h = g.ch.bone_point(5, Vec3::ZERO, ox, oy);
+            head.push((h.y as f64) * 100.0 - g.ch.z);
+        }
+        frames += 1;
+    }
+    let low = head.iter().fold(9999.0f64, |a, &b| a.min(b));
+    let last = if head.len() > 0 { head[head.len() - 1] } else { 0.0 };
+    let t = (frames as f64) / 60.0;
+    rep.check("s.rise", fell && start == Some(0.0) && stayed && t > 0.7 && t < 0.9 && low < 20.0 && last > 35.0, "coming off, the figure goes down and gets up again, and its place does not change for any key", &format!("{} s, stayed {}, the head {} units up at the lowest and {} at the end", fx(t, 1), stayed, fx(low, 0), fx(last, 0)));
+    // a fall that kills: the usual death
+    let mut g = rider_game(None);
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    surv_mut(&mut g).hurt_player(10000.0, x + 30.0, y, z, false);
+    hold(&mut g, 0, 3);
+    rep.check("s.kill", surv(&g).dead && g.ch.rising().is_none(), "one who dies does not get up", "");
+}
+
 fn main() {
     let mut rep = Report { fails: 0 };
     for i in 0..SEEDS.len().min(3) {
@@ -1189,6 +1341,9 @@ fn main() {
     check_rates(&mut rep);
     check_survival(&mut rep);
     check_rider(&mut rep);
+    check_bell(&mut rep);
+    check_hands(&mut rep);
+    check_rising(&mut rep);
     if rep.fails == 0 {
         println!("ALL PASS");
     } else {

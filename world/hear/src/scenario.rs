@@ -19,6 +19,7 @@ pub struct Moment {
     pub river: (f32, f32, f32), // rapid, fall, wide
     pub radio: Radio,
     pub flap: f32, // how loose a parachute's cloth is
+    pub pedal: f32, // turns of a bicycle's cranks a second
 }
 
 // What the radio tower's signal tells radio.patch.
@@ -46,7 +47,7 @@ pub struct Weather {
 
 const FAIR: Weather = Weather { rain: 0.0, storm: 0.0, cabin: 0.0, blow: 0.0, snow: 0.0 };
 
-const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR, river: (0.0, 0.0, 0.0), radio: OFF, flap: 0.0 };
+const STILL: Moment = Moment { rpm: 0.0, load: 0.0, pop: 0.0, speed: 0.0, skid: 0.0, ground: (0.0, 0.0, 0.0), height: 0.0, shelter: 0.0, weather: FAIR, river: (0.0, 0.0, 0.0), radio: OFF, flap: 0.0, pedal: 0.0 };
 
 impl Moment {
     // The value of a patch's input, by its name.
@@ -57,6 +58,7 @@ impl Moment {
             "pop" => Some(self.pop),
             "speed" | "rush" => Some(self.speed),
             "flap" => Some(self.flap),
+            "pedal" => Some(self.pedal),
             "skid" => Some(self.skid),
             "road" => Some(self.ground.0),
             "sand" => Some(self.ground.1),
@@ -85,7 +87,7 @@ impl Moment {
     }
 }
 
-pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), river (river), gusts, blizzard (gale), signal (radio), jump (flutter), or a steady RPM@LOAD such as 3000@1";
+pub const NAMES: &str = "idle, sweep, drive (car and pickup), flight (aeroplane), road, grass, sand, mud (tyres), air (wind), shower (rain), river (river), gusts, blizzard (gale), signal (radio), jump (flutter), ride (bicycle), or a steady RPM@LOAD such as 3000@1";
 const FRAME: f32 = 1.0 / 60.0;
 
 fn frames(seconds: f32) -> usize {
@@ -232,6 +234,27 @@ fn jump() -> Vec<Moment> {
     out
 }
 
+// On a bicycle: up to cruising speed, on at it, the feet rest and it rolls on and slows, pedalled hard, and standing.
+fn ride() -> Vec<Moment> {
+    let mut out: Vec<Moment> = Vec::new();
+    for i in 0..frames(18.0) {
+        let t = (i as f32) * FRAME;
+        let (speed, pedals) = if t < 4.0 {
+            (1.625 * t, true)
+        } else if t < 8.0 {
+            (6.5, true)
+        } else if t < 12.0 {
+            (6.5 - 0.75 * (t - 8.0), false)
+        } else if t < 16.0 {
+            (3.5 + 1.5 * (t - 12.0), true)
+        } else {
+            ((9.5 - 9.5 * (t - 16.0)).max(0.0), false)
+        };
+        out.push(Moment { speed: speed, pedal: if pedals { speed / 5.55 } else { 0.0 }, ground: (1.0, 0.0, 0.0), ..STILL });
+    }
+    out
+}
+
 pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
     let r = rules(preset);
     let mut out: Vec<Moment> = Vec::new();
@@ -263,6 +286,7 @@ pub fn play(name: &str, preset: &str) -> Option<Vec<Moment>> {
         "mud" => return Some(roll((0.0, 0.0, 1.0))),
         "air" => return Some(air()),
         "jump" => return Some(jump()),
+        "ride" => return Some(ride()),
         "shower" => return Some(shower()),
         "river" => return Some(river()),
         "gusts" => return Some(gusts(0.0)),

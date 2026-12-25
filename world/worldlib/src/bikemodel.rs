@@ -62,6 +62,12 @@ pub fn pedals(crank: f32) -> [(f32, f32); 2] {
     [(BB.0 + CRANK * c, BB.1 + CRANK * s), (BB.0 - CRANK * c, BB.1 - CRANK * s)]
 }
 
+// The middle of a grip (metres: ahead, up, to the right) with the bars as `bones` has them: `side` -1 the left one, 1 the right.
+pub fn grip(bones: &[Mat4], side: f32) -> (f32, f32, f32) {
+    let p = bones[FORK].transform_point(at(GRIP.0, GRIP.1, GRIP.2 * side) - bone_rest(FORK));
+    (p.x / S, p.y / S, p.z / S)
+}
+
 // The bones' matrices: the handlebar turned `steer` radians to the right, the wheels by `spin`, the cranks by `crank`.
 pub fn bones(steer: f32, spin: f32, crank: f32) -> Vec<Mat4> {
     let wheel = Mat4::rotation_z(-spin);

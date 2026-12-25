@@ -1710,6 +1710,10 @@ impl Survival {
                 self.foes.step_t = senses::STEP_EVERY;
             }
         }
+        // and its bell as far as a shout: as far as the cry of a zombie that has noticed somebody
+        if self.bell && !self.dead {
+            self.loud(senses::NOISE_CRY);
+        }
         self.foes_bury(dt);
         self.foes_population(s, world);
         self.foes_run_over(s);

@@ -18,6 +18,7 @@ use fang::skin::{SkinMesh, SoftMesh};
 
 use crate::survive_sights;
 use crate::bikemodel;
+use crate::bikepose;
 use crate::boats::Seated;
 use crate::housewalk::STEP_UP;
 use crate::body;
@@ -240,6 +241,8 @@ pub struct Character {
     drawn: f32,   // how far above z the figure is drawn, game units (no rule reads it)
     seated: Option<Seated>, // in a boat (boats.rs)
     riding: Option<Pedals>, // on a bicycle (bikes.rs)
+    pub(crate) rising: Option<f32>, // came off one: how far up again, 0 to 1 (bikepose.rs)
+    hands_closed: bool, // the meshes' hands are curled round a bar (bikepose.rs)
     pub(crate) falling: Option<Falling>, // out of an aircraft (skypose.rs)
     rig: Option<Rig>, // the parachute on the back, in place of what is worn there
     // on a ladder (ladders.rs)
@@ -269,7 +272,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -305,9 +308,16 @@ impl Character {
             o.pack = people::PACK_NONE;
         }
         if dressed {
-            self.dressed = Some(people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &o));
+            let mut m = people::survivor_with(&self.skel, PLAYER_HEIGHT / self.units_per_metre, &o);
+            if self.hands_closed {
+                bikepose::close_soft(&self.skel, &mut m);
+            }
+            self.dressed = Some(m);
         } else {
-            let (m, _h) = body::build_with_outfit(&self.skel, &o);
+            let (mut m, _h) = body::build_with_outfit(&self.skel, &o);
+            if self.hands_closed {
+                bikepose::close_skin(&self.skel, &mut m);
+            }
             self.mesh = m;
         }
         self.pose_cache.valid = false;
@@ -377,6 +387,7 @@ impl Character {
         self.seated = None;
         self.riding = None;
         self.falling = None;
+        self.rising = None;
         self.let_go();
         self.hang = 0.0;
         self.rungs = None;
@@ -507,12 +518,34 @@ impl Character {
         // a point of the bicycle (metres: ahead, up, to the right) in the model's space
         let u = (1.0 / 3.0) / k;
         let on = |x: f32, y: f32, z: f32| anchor + Vec3::new(-z, y - sy, x - sx) * u;
-        let lean = if r.stands { 0.3 } else if r.hard { 0.8 } else { 0.5 };
+        // the back as upright as the arms allow: it bends further, and the chest turns with the handlebar, until both grips are reached
         let right = Vec3::new(1.0, 0.0, 0.0);
-        for i in 0..SPINE.len() {
-            Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, lean / (SPINE.len() as f32)));
+        let bars = bikemodel::bones(r.turned, 0.0, 0.0);
+        let grip = |z: f32| {
+            let (ahead, up, side) = bikemodel::grip(&bars, z);
+            on(ahead, up, side)
+        };
+        let mut lean = if r.stands { 0.3 } else if r.hard { 0.8 } else { 0.5 };
+        let upright = p.rot.clone();
+        for k in 0..15 {
+            for i in 0..rigdata::BONES {
+                p.rot[i] = upright[i];
+            }
+            for i in 0..SPINE.len() {
+                Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(right, lean / (SPINE.len() as f32)));
+                Character::turn_bone(&self.skel, &mut p, SPINE[i], Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), -0.8 * r.turned / (SPINE.len() as f32)));
+            }
+            let middle = survive_held::shoulders(&self.skel, &p);
+            let short = bikepose::short(&self.skel, &p, [bikepose::reach_bar(grip(-1.0) - middle, 1.0), bikepose::reach_bar(grip(1.0) - middle, -1.0)]);
+            if short <= 0.0 || k == 14 {
+                break;
+            }
+            lean += 0.07;
         }
-        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(right, -0.7 * lean));
+        // the head looks along the road, not down at the wheel
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(right, -0.65 * lean));
+        Character::turn_bone(&self.skel, &mut p, HEAD, Quat::from_axis_angle(right, -0.55 * lean));
+        Character::turn_bone(&self.skel, &mut p, NECK, Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 0.5 * r.turned));
         let pedals = bikemodel::pedals(r.crank);
         for i in 0..2 {
             // left is +x in the model, -z on the bicycle
@@ -525,20 +558,14 @@ impl Character {
             survive_held::pose_leg(&self.skel, &mut p, [THIGHS[i], SHINS[i], FEET[i]], ankle, Vec3::new(0.1 * side, -0.2, 1.0), Vec3::new(0.15 * side, 0.4, 1.0));
         }
         let middle = survive_held::shoulders(&self.skel, &p);
-        // the grips turn with the handlebar
-        let (c, s) = (cos(r.turned), sin(r.turned));
-        let grip = |z: f32| {
-            let (gx, gy, _) = bikemodel::GRIP;
-            let ahead = gx - 0.38;
-            on(0.38 + c * ahead - s * z, gy + 0.02, s * ahead + c * z)
-        };
+        // the hands round the grips, which turn with the handlebar
         let mut o = Overlay::none();
         o.on = true;
         o.weight = 1.0;
         o.rw = 1.0;
         o.lw = 1.0;
-        o.left = Some(grip_at(grip(-bikemodel::GRIP.2) - middle, 1.0));
-        o.right = Some(grip_at(grip(bikemodel::GRIP.2) - middle, -1.0));
+        o.left = Some(bikepose::reach_bar(grip(-1.0) - middle, 1.0));
+        o.right = Some(bikepose::reach_bar(grip(1.0) - middle, -1.0));
         survive_held::pose_arms(&self.skel, &mut p, &o, [0.0; 2]);
         self.skel.world(&p, &mut self.mats);
         let t = Vec3::new(((r.x - ox) * 0.01) as f32, (r.z * 0.01) as f32, ((r.y - oy) * 0.01) as f32);
@@ -1049,7 +1076,7 @@ impl Character {
 
     // The crouch of a figure that is not lively (without survival and the richer look): lowered hips with subtle moving cadence bob, hunched spine,
     // level head, flexed knees with planted feet, and tucked arms.
-    fn apply_stealth(&self, p: &mut Pose) {
+    pub(crate) fn apply_stealth(&self, p: &mut Pose) {
         let c = self.crouch;
         let w = c * c * (3.0 - 2.0 * c);
         p.root.y -= 0.185 * w;
@@ -1080,6 +1107,10 @@ impl Character {
     // in bones() and the mesh in mesh(), for a renderer that skins the figure itself. (ox, oy) is the origin the renderer's
     // coordinates are relative to, in game units (the camera chunk).
     pub fn pose(&mut self, ox: f64, oy: f64) -> Mat4 {
+        if self.hands_closed != self.riding.is_some() {
+            self.hands_closed = self.riding.is_some();
+            self.rebuild(self.dressed.is_some()); // the hands curled round the grips, or open again
+        }
         if let Some(s) = self.seated {
             self.pose_cache.valid = false;
             return self.pose_seated(s, ox, oy);
@@ -1091,6 +1122,12 @@ impl Character {
         if let Some(f) = self.falling {
             self.pose_cache.valid = false;
             return self.pose_air(f, ox, oy);
+        }
+        if let Some(t) = self.rising {
+            if !self.motion.dead && !self.swimming {
+                self.pose_cache.valid = false;
+                return self.pose_rising(t, ox, oy);
+            }
         }
         let lively = self.lively();
         let can_cache = self.hang <= 0.0;

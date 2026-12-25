@@ -279,6 +279,7 @@ const FALL_HARD_HARM: f64 = 10.0;
 pub struct Survival {
     pub ride: Option<Riding>, // on a bicycle (bikes.rs), set before each step
     pub thrown: f64,          // the speed one came off it at, this step, else 0
+    pub bell: bool,           // its bell rang, this step
     pub mode: Mode, // arcade or hardcore (set_mode)
     pub ballistics: bool, // rounds fly (survive_rounds.rs): as the mode has it, or Game::ballistics,
     pub wind: [f64; 2],   // in this wind, units a second
@@ -456,6 +457,7 @@ impl Survival {
             police: false,
             ride: None,
             thrown: 0.0,
+            bell: false,
             siren: false,
             siren_aboard: false,
             diving: false,
