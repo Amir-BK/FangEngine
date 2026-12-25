@@ -100,7 +100,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 ## Who and where
 
-- **The world's stamp** is a hash of what stops a walker at chosen places, and of the plan of the whole island: roads, airfields, lone buildings, the cable car (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
+- **The world's stamp** is a hash of what stops a walker at chosen places, and of the plan of the whole island: roads, airfields, lone buildings, the ground and floors of the landmarks, the cable car (`walker::stamp` in `worldlib`). The server prints its own when it starts. A client whose world has another one is refused: it would walk through other walls.
   What both compare is that stamp together with a sum over the tables that loot is rolled from (`walker::sign`), so that nobody sees a can where the server has an apple.
 - **The key is the player.** A new one gets 128 random bits, and the server remembers only their SHA-256, of 512 players. When one more comes, somebody who is not there is forgotten, with what was in the bag: first those with nothing in it, and of them the one that has played the least. The newest line with a key has the figure:
   two tabs of one browser are the same player, so a second player on the same computer needs another browser profile, a private window, or the Windows exe.

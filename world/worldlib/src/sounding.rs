@@ -9,11 +9,12 @@ use fang::math::Vec3;
 use flightlib::model::CameraKind;
 use worldgen::biome::{biome_at, DESERT, SWAMP};
 
-use crate::boatmodel::MOTOR;
+use crate::boatmodel::{FERRY, MOTOR};
 use crate::cars::heavy;
 use crate::flight::GU;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
+use crate::survive_signal;
 use crate::survive_sounds::Once;
 use crate::weather_sounds::{self, Ear};
 use crate::world::World;
@@ -35,6 +36,7 @@ const PLANE_TYRES: u32 = 4;
 const AIR: u32 = 5; // and 6: one on each side
 const BOAT: u32 = 7;
 const OTHERS: u32 = 100;
+const RADIO: u32 = 11; // the radio tower's signal (weather_sounds.rs has 7 to 10)
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -104,7 +106,12 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
             let a = s.angle as f32;
             ear = Vec3::new(fang::math::cos(a), 0.0, fang::math::sin(a)) * ((s.ahead() / GU) as f32);
             rush = speed;
-            if d.kind == MOTOR {
+            if d.kind == FERRY {
+                // a big engine turning slowly, under the deck
+                let at = from_camera(s.x, s.y, d.pose.z + 10.0);
+                let load = s.engine.abs() as f32;
+                out.push(Emitter { key: BOAT, patch: "motor", preset: "ferry", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.9, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 500.0 + 1100.0 * load), ("load", load), ("pop", 0.0)] });
+            } else if d.kind == MOTOR {
                 let at = from_camera(s.x, s.y, d.pose.z + 15.0);
                 let load = s.engine.abs() as f32;
                 out.push(Emitter { key: BOAT, patch: "motor", preset: "outboard", at: at, motion: Vec3::ZERO, near: CAR_NEAR, gain: 0.8, passes: OPEN, side: None, once: None, inputs: vec![("rpm", 900.0 + 4300.0 * load), ("load", load), ("pop", 0.0)] });
@@ -185,6 +192,8 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         weather_sounds::sounds(s, &ear, dt, out);
     }
 
+    radio(game, &from_camera, out);
+
     // what rings; from the other side of a house wall it is dull and faint, but not through an open door or a window
     once.step(game, dt);
     let mut scratch: Vec<Obstacle> = Vec::new();
@@ -202,4 +211,37 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: from_camera(r.x, r.y, r.z), motion: Vec3::ZERO, near: r.near, gain: gain, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
     }
     once.scratch = scratch;
+}
+
+// The radio tower's signal (survive_signal.rs): from the car's radio, which has no place, or from the tower and the hall.
+fn radio<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, out: &mut Vec<Emitter>) {
+    let s = match &game.survival {
+        Some(s) => &s.signal,
+        None => return,
+    };
+    if s.source == survive_signal::SILENT || game.survival.as_ref().map(|v| v.dead).unwrap_or(false) {
+        return;
+    }
+    let car = s.source == survive_signal::CAR_RADIO;
+    let on = |b: bool| -> f32 { if b { 1.0 } else { 0.0 } };
+    let inputs = vec![("buzz", on(s.buzzing())), ("key", on(s.keyed())), ("other", on(s.other_sender())), ("clear", s.quality as f32), ("static", on(car)), ("full", on(s.full()))];
+    let (mut at, mut near, mut gain, mut side) = (Vec3::ZERO, 1.0, 0.45, Some(0.0));
+    if let Some(station) = &s.station {
+        if !car {
+            side = None;
+            if s.in_hall {
+                at = from_camera(station.switch.0, station.switch.1, station.switch.2);
+                near = 7.0;
+                gain = 0.5;
+            } else {
+                // from the hut under its middle; it fades out at the edge of where it is heard
+                let (x, y, z) = station.tower;
+                at = from_camera(x, y, z + 100.0);
+                near = if s.full() { 60.0 } else { 30.0 };
+                let far = ((game.ch.x - x) * (game.ch.x - x) + (game.ch.y - y) * (game.ch.y - y)).sqrt();
+                gain = 0.55 * unit(((s.carries() - far) / 300.0) as f32);
+            }
+        }
+    }
+    out.push(Emitter { key: RADIO, patch: "radio", preset: if car { "car" } else { "place" }, at: at, motion: Vec3::ZERO, near: near, gain: gain, passes: OPEN, side: side, once: None, inputs: inputs });
 }

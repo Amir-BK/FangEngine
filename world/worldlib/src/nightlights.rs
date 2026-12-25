@@ -24,7 +24,7 @@ pub fn at_home(s: &HouseSpec, storey: usize, a: f64, f: f64) -> bool {
     if crate::sites::of_sites(s.civic) {
         return s.civic == crate::sites::CONTROL; // the tower's cab is lit by night, also seen from afar
     }
-    if crate::barn::is(s.civic) {
+    if crate::barn::is(s.civic) || crate::wharf::is(s.civic) {
         return false; // nobody lives there
     }
     // (a shop's and a diner's front room has windows on both halves: there the front and the back are the only parts)

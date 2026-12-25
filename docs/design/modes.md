@@ -15,7 +15,11 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
-torch; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
+torch; the radio tower; the map; the hit marker; the shelter that a car gives. These are the places to look when hardcore is to be harder still.
+
+**The radio tower is the one exception in hardcore**, and the player has to walk there and make it: they come for what they hear, and who throws the tower's switch
+([landmarks.md](landmarks.md), "The signal") calls a whole pack to that place for as long as it is on. Who lives through it gets the answer and its one crate, as in arcade; the screen does not point there, the
+Morse and the map do.
 
 In hardcore a night is dark and nothing more: nobody comes because it is night. What makes it dangerous is that the player sees nothing and the light and noise they make carry as they always did.
 

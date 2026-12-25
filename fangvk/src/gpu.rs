@@ -3658,6 +3658,19 @@ impl Gpu {
         true
     }
 
+    // Like draw_dynamic (alpha 255) or draw_dynamic_blend, but without the fog of the picture: for a beacon, which carries through mist as far as
+    // it can be seen at all. The thin air over the distance and the depth test still hold.
+    pub fn draw_beacon(&mut self, verts: &[Vertex], alpha: u8) -> bool {
+        // (where the fog begins and ends: the w of offset_fog_start and of cam_fog_end in the push constants)
+        let (start, end) = (self.frame_pc[19], self.frame_pc[23]);
+        self.frame_pc[19] = 1.0e7;
+        self.frame_pc[23] = 2.0e7;
+        let drawn = if alpha == 255 { self.draw_dynamic(verts) } else { self.draw_dynamic_blend(verts, alpha) };
+        self.frame_pc[19] = start;
+        self.frame_pc[23] = end;
+        drawn
+    }
+
     // Makes the scenery pipeline the bound one again after instanced or see-through draws.
     fn use_world_pipeline(&mut self) {
         self.use_pipeline(BOUND_WORLD);

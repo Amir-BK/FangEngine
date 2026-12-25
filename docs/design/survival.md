@@ -47,7 +47,7 @@ zombies, kill them, live through one night's pack, then die and start again. And
 | Q | torch on / off; in a police car: its siren | V | shove whoever is close in front |
 | B | bar a door or nail it up again, hide in a wardrobe, out of a window | G | throw a fire bottle |
 
-At the wheel the left button shoots out of the window, and the hotbar's keys work for bandages. Free-fly, seed change, O and T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
+At the wheel the left button shoots out of the window, the hotbar's keys work for bandages, R reloads and T is the radio (`survive_signal.rs`, [landmarks.md](landmarks.md), "The signal"; `tower on|off` in the console works the tower's switch from anywhere). Free-fly, seed change, O and, on foot, T do nothing in survival (the console has `fly`, `tp`, and new `give`, `heal`, `night`). Tab stays the debug text. New bits in `fang/src/host.rs`: `KEY_I` 33, `KEY_5` to `KEY_9` 34 to 38, `KEY_M` 39; the X, Win32 and browser key maps and `bridge/README.md` follow. Only wave 0 touches these.
 
 ## Wave 0: the frame (one builder, before everything else that is survival)
 
@@ -102,7 +102,7 @@ It checks that the parts are connected, not the balance: ten walkers beat a play
 ### How it is put together
 
 - `Game::survival: Option<Survival>`; `Game::enable_survival()`. `Game::update_horde` runs `Survival::step` and returns: the onslaught never runs. `Game::update` asks `Survival::gait(input) -> Gait` (walk, sprint, strafing, mouse look,
-  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night` (words: `item::WORDS`).
+  close camera, facing, halt) and leaves seed change, C, G and T alone; the console has `time`, `fly`, `give WORD [N]`, `heal`, `night`, `tower on|off` (words: `item::WORDS`).
 - `Game::toggle_fly()` is the console's `fly`. `Survival::set_clock(time, day)` takes `FANG_TIME` and `FANG_DAY`; `clock_at_start` is what Enter after death puts back.
 - `Survival::step(input, world, cars, flight, crowd, ch, boom, cam)`: the design's arguments, plus `crowd: &Onslaught` (`cycle_rate`, so that feet do not slide) and `cam` (the aim ray). In order: the windows' `Action`s and this file's own keys
   (C, I, X, 1 to 9), the clock, the needs, `foes_step`, then on foot and alive `fight_step`, `loot_step`, and `night_step`; then death. `events` is cleared first.
@@ -190,7 +190,7 @@ Items: names, stack sizes, pick-up amounts, foods (food and water effects), band
 - **The clock's hour decides, not `clock::Turn`.** `night_step` walks from the hour of the last step to the hour now and takes every boundary in order (warning 18:24, night 20:00, dawn 05:30), so long steps miss nothing; a
   start inside the night or the console's `time` is seen as the state at the new hour. `Clock::passed` (hours gone by in `advance`) tells the two apart. A night ended by setting the clock gives `Dawn` but is not counted as lived.
 - **Dusk warning** 18:24: the original's 4 of 60 minutes, a fifteenth of the day. `sight_scale` now falls smoothly over dusk to 55% and comes back over the last 1.6 hours of the night, as daynight.js does; it was a step.
-- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning:
+- **Pack size** is the original's for one player and no beacon (each pulse of 25/35/40% halved upwards), unchanged by tuning; near the radio tower at full power the whole pulse comes ([landmarks.md](landmarks.md), "The signal"):
 
 | Night | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|
@@ -313,7 +313,7 @@ Shops, diners, petrol stations, blocks of flats and the barns beside the farmhou
   endless continent have no such hills.
 - **Small islands** (`worldgen/src/island.rs`: `islet`): up to six round the main one, each there with a chance of 60 %, and one of them, a
   large one, for certain. The large ones (about 3 km across) have a village, an airfield and a military base, the middle ones (about 1 km) a base, the small ones nothing. They are reached by
-  air: there is no boat and nobody swims.
+  air or by boat ("Boats" in water.md), and the large one that is always there by its ferry (landmarks.md).
 - **Models**: `worldlib/src/civic.rs` has the buildings (one plan gives the rooms, the doors and the windows, near and far) and
   `worldlib/src/outposts.rs` what stands in the yards: walls, watchtowers, cooling towers, tents, the shooting range.
 - **Supplies** (`survive_loot.rs`): each kind has its own, about one thing in two rooms out of three: ammunition, the odd pistol and a rarer submachine gun at the
@@ -460,7 +460,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 - **What is left:** wood, nails or scrap on the ground. Trees and lamps fall away from the player. A blow is heard 300 units away, a piece that breaks 480, a large tree up to 1200.
 - **How long:** a new life has whole walls. Trees, fences and lamps stay down until the game is closed (removals like the editor's, at most 4000 edits; after that such things no longer break).
 - With nothing broken every picture, fingerprint and tape is as before.
-- **Not there:** the outside of public buildings, police stations and bases, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
+- **Not there:** the outside of public buildings, police stations and bases, the inner walls of the wrecked ship and the lighthouse, furniture, rocks, parked cars, doors; zombies that break walls; anything that comes down because what held it is gone; upper-floor holes as a way for
   zombies; anything online (slice 6 of `multiplayer.md`).
 
 **Voxel Build Mode** (rules: `survival/src/building.rs`; the blocks: `blocks.rs`; placing them, and zombies at them: `survive_build.rs`; check: `survivalcheck building`)
@@ -481,7 +481,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 - **Supply crates** (`survive_crate.rs`) come down in front of the player with a red flare, by day and between 21:30 and 03:00; ten kills in a row bring one, ten road kills in a row rounds from the bonnet, every third kill in a row a second wind.
 - Every life finds other things. **Notes** (`survive_notes.rs`) in furniture that is opened; every other one goes on with the story of Misha, from life to life.
-- The line under the clock points to a crate, the nearest front door, the nearest car and, from a police car, the thickest crowd.
+- The line under the clock points to a crate (the radio tower's answer before others), the nearest front door, the nearest car and, from a police car, the thickest crowd.
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
 

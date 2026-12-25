@@ -38,7 +38,13 @@ fn bring(kind: u8) -> Option<(Game, HouseSpec, Hold)> {
     if kind == BARN {
         let lot = *g.world.cache.roads.as_ref()?.lots.iter().find(|l| l.civic == BARN)?;
         let (cx, cy) = ((lot.x / 1000.0).floor() as i32, (lot.y / 1000.0).floor() as i32);
-        openable_lots(&Ctx::new(&seed, &mut g.world.cache, cx, cy), cx, cy, &mut all);
+        // (a lot near the edge of a chunk is listed in the one beside it)
+        for y in cy - 1..cy + 2 {
+            for x in cx - 1..cx + 2 {
+                openable_lots(&Ctx::new(&seed, &mut g.world.cache, x, y), x, y, &mut all);
+            }
+        }
+        all.sort_by(|a, b| (a.lcx - lot.x).hypot(a.lcy - lot.y).partial_cmp(&(b.lcx - lot.x).hypot(b.lcy - lot.y)).unwrap());
     } else {
         let t = g.towns_near()[0];
         let (cx, cy) = ((t.1 / 1000.0).floor() as i32, (t.2 / 1000.0).floor() as i32);
