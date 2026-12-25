@@ -21,7 +21,7 @@ use worldlib::markers::{world_of, Found};
 
 use crate::daylight::Daylight;
 
-const LINES: usize = 14; // of what was said, over the line being typed
+const LINES: usize = 18; // of what was said, over the line being typed: all of `help` in survival
 const MAX_LINE: usize = 100;
 const WIDE: usize = 100; // of an answer: longer ones go on in the next line
 const HELP: [&str; 14] = [
