@@ -28,8 +28,8 @@ The courses came down evenly: 12 to 16 % of the water was steeper than 5 %, as s
 ## The ground and the ledge (`shape`, `worldlib/falls.rs`)
 
 The ground's nodes stand 100 (3 m) apart, so a bed can only step down over a whole cell. It does that *above* the lip, and a **ledge** of rock covers it: columns 36 wide across the
-river and 70 into each bank, with a ragged lip and two steps in the face. Under the fall the bed is dug into a pool up to 2 m deeper, the one place where a river is
-deep enough to swim in. Boulders lie in the banks beside it, and in white water.
+river and 70 into each bank, with a ragged lip and two steps in the face. Under the fall the bed is dug into a pool up to 2 m deeper, deep enough to swim in at nearly every fall
+(the rest of a river is waded). Boulders lie in the banks beside it, and in white water.
 
 - One stands on the ledge's exact top (`falls::top` in `World::base`), and the water has its two levels there (`falls::level` in `World::water`), not a slope between nodes.
 - Nobody gets up the face: a wall stands in it that ends 60 under the upper water, so whoever comes down the river goes over. Its middle lies behind the edge, so it pushes
@@ -49,7 +49,8 @@ the water is. It is packed into the water's vertices, which have no other use fo
 | blue | from 31 (a lake) up by 200: white water |
 
 `water.frag` moves the ripples along the current in two layers that take turns every 2 s, so that a bend never stretches them for long; adds streaks along the current, foam where the
-water is white, and falling threads on the sheets. Water that stands still takes the old path. The plain look's opaque water has the falls but does not move.
+water is white, and falling threads on the sheets. Water that stands still takes the old path. Without the clear sea (`FANG_SEA=0`, the plain look, the software renderer) the water is cut at the lips too and the sheets
+are pale and opaque, but nothing moves.
 
 **Heard**: `sounds/river.patch` (inputs `rapid`, `fall`, `wide`), at the three loudest pieces of river within 260 m (`sounding.rs`, `rivers`).
 
@@ -58,6 +59,8 @@ water is white, and falling threads on the sheets. Water that stands still takes
 - `rivercheck shores SEED`: no water above the land beside it, the current goes downstream, is none beside the river and equal in neighbouring chunks.
 - `rivercheck islecheck` (`tools/check-islerivers.sh`): the network's own rules with the falls too, the same with Rattle.
 - `survivalcheck flow`: over a sixth of the falls and not up them, the ledge shallow, a pool below, two levels, and none with the switch off.
+- `survivalcheck swim`: out of the pools below a fifth of the falls, at the banks and down the river.
+- The world's stamp (`walker::stamp`) has the falls, so a client without them is refused by a server that has them.
 - `tools/check-web.mjs falls`: a fall in the browser against the native picture. `tools/hear-world.sh river`: loud at a fall, silent far from water.
 
 ## Left
@@ -65,4 +68,5 @@ water is white, and falling threads on the sheets. Water that stands still takes
 1. **The current carries nobody**: not swimmers, boats, things afloat or bodies. The player's step is shared with the multiplayer server and proved there, so it belongs there first.
 2. The far view and the map show rivers without falls.
 3. No spray in the air: the water's pass keeps only the nearest surface.
-4. Zombies do not know a fall: they walk over it, and one that follows the player up the river stands at the ledge until it finds a way round.
+4. The bank right beside a ledge rises by the whole fall over one cell of the ground, up to 70 degrees, and one can run up it.
+5. Zombies do not know a fall: they walk over it, and one that follows the player up the river stands at the ledge until it finds a way round.

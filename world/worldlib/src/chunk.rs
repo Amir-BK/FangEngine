@@ -355,6 +355,12 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             }
             // water: a quad over every cell with a corner below the surface (the depth test cuts the shore), flat but in a river
             let w4 = [ch.wn[k] as f64, ch.wn[k + NODES] as f64, ch.wn[k + 1] as f64, ch.wn[k + NODES + 1] as f64];
+            let mut cut = None;
+            for f in 0..falls.len() {
+                if falls[f].cuts((i as f64) * 100.0, (j as f64) * 100.0) {
+                    cut = Some(f);
+                }
+            }
             if see {
                 let corners = [k, k + NODES, k + 1, k + NODES + 1];
                 let mut under = false;
@@ -368,33 +374,17 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
                     beach = beach || s > -FILM_REACH * 0.8;
                     high = high || h >= w4[q] + FILM_HIGH;
                 }
-                let mut cut = None;
-                for f in 0..falls.len() {
-                    if falls[f].cuts((i as f64) * 100.0, (j as f64) * 100.0) {
-                        cut = Some(f);
-                    }
-                }
                 if let (true, Some(f)) = (under, cut) {
                     // the two levels at a fall, cut along its lip
                     let f = &falls[f];
                     let parts = crate::falls::split(f, (i as f64) * 100.0, (j as f64) * 100.0);
                     sea.mat = MAT_WATER;
                     for s in 0..2 {
-                        let level = if s == 0 { f.from } else { f.to };
                         let at = sea.positions.len() as u32;
                         for q in 0..parts[s].len() {
                             let (x, y) = parts[s][q];
                             let h = surf(&ch.hn, x, y);
-                            let wet = f.along(x, y).1.abs() < f.half;
-                            // (at a node the height its other squares have)
-                            let node = x == x.round() && y == y.round() && (x as i64) % 100 == 0 && (y as i64) % 100 == 0;
-                            let z = if node {
-                                ch.wn[(y as usize / 100) * NODES + x as usize / 100] as f64
-                            } else if wet {
-                                level
-                            } else {
-                                level.min(h - 1.0)
-                            };
+                            let z = f.corner(s, x, y, h, &ch.wn);
                             sea.add_vertex(pt(x, z, y));
                             let (c, data) = sea_data(&ctx, ox + x, oy + y, if s == 0 { crate::falls::bed(&falls, x, y, h) } else { h }, z, 0.0);
                             sea.smooth_colors.push(c);
@@ -424,6 +414,30 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
             } else if h00 < w4[0] || h01 < w4[1] || h10 < w4[2] || h11 < w4[3] {
                 let x0 = (i as f64) * 100.0;
                 let y0 = (j as f64) * 100.0;
+                if let Some(f) = cut {
+                    // the same in opaque water
+                    let f = &falls[f];
+                    let parts = crate::falls::split(f, x0, y0);
+                    b.mat = MAT_WATER;
+                    let colour = if pal.rich { Color::BLACK } else { water_colour(pal, ctx.deepness(xc, yc)) };
+                    for s in 0..2 {
+                        let at = b.positions.len() as u32;
+                        for q in 0..parts[s].len() {
+                            let (x, y) = parts[s][q];
+                            let h = surf(&ch.hn, x, y);
+                            let z = f.corner(s, x, y, h, &ch.wn);
+                            b.add_vertex(pt(x, z, y));
+                            if pal.rich {
+                                b.smooth_colors.push(water_data(&ctx, ox + x, oy + y, h, z));
+                                b.smooth_normals.push(Vec3::new(0.0, 1.0, 0.0));
+                            }
+                        }
+                        for q in 2..parts[s].len() {
+                            tri_out(&mut b, at, at + (q as u32) - 1, at + (q as u32), up, colour);
+                        }
+                    }
+                    continue;
+                }
                 let a = b.add_vertex(pt(x0, w4[0], y0));
                 let c = b.add_vertex(pt(x0, w4[1], y0 + 100.0));
                 let d = b.add_vertex(pt(x0 + 100.0, w4[2], y0));
@@ -455,7 +469,7 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
     }
     if see && falls.len() > 0 {
         sea.mat = MAT_WATER;
-        crate::falls::add_sheets(&mut sea, &falls, |sea, x, y, z, white| {
+        crate::falls::add_sheets(&mut sea, &falls, Color::BLACK, |sea, x, y, z, white| {
             let at = sea.add_vertex(pt(x, z, y));
             let (mut c, data) = sea_data(&ctx, ox + x, oy + y, z - 14.0, z, white);
             c.g = 255; // (it has no shore)
@@ -465,6 +479,9 @@ pub fn build_with(seed: &Seed, cache: &mut Cache, look: &Look, pal: &Pal, cx: i3
         });
     }
     b.mat = MAT_PLAIN;
+    if !see && falls.len() > 0 {
+        crate::falls::add_sheets(&mut b, &falls, Color::rgb(206, 222, 232), |b, x, y, z, _| b.add_vertex(pt(x, z, y)));
+    }
     let mut lift = vec![0u8; LIFT_N * LIFT_N];
     let mut obs: Vec<Obstacle> = Vec::new();
     crate::falls::add_ledges(&mut b, &falls, pal, &ch.hn, &mut lift, &mut obs, ox, oy);

@@ -85,6 +85,18 @@ impl Brink {
         if side.abs() < self.half { self.from - 47.0 } else { self.from - 4.0 }
     }
 
+    // The height of the water at a corner of a square's part (`split`): s is 0 above the lip and 1 below, h the ground there.
+    pub fn corner(&self, s: usize, x: f64, y: f64, h: f64, wn: &[f32; 121]) -> f64 {
+        let level = if s == 0 { self.from } else { self.to };
+        if x == x.round() && y == y.round() && (x as i64) % 100 == 0 && (y as i64) % 100 == 0 {
+            wn[(y as usize / 100) * 11 + x as usize / 100] as f64 // (a node: the height its other squares have)
+        } else if self.along(x, y).1.abs() < self.half {
+            level
+        } else {
+            level.min(h - 1.0)
+        }
+    }
+
     // Does the lip cut a square of the ground (its lower corner; 100 wide)?
     pub fn cuts(&self, x: f64, y: f64) -> bool {
         let (a, s) = self.along(x + 50.0, y + 50.0);
@@ -258,7 +270,7 @@ pub fn split(f: &Brink, x: f64, y: f64) -> [Vec<(f64, f64)>; 2] {
 }
 
 // The falling sheets: `put` makes a corner of the water at (x, y), at a height, so white (0 to 1), and gives its number.
-pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Batch, falls: &Vec<Brink>, mut put: F) {
+pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Batch, falls: &Vec<Brink>, colour: Color, mut put: F) {
     for f in falls {
         let n = (f.half / COLUMN).ceil() as i32;
         for i in -n..n {
@@ -288,7 +300,7 @@ pub fn add_sheets<F: FnMut(&mut Batch, f64, f64, f64, f64) -> u32>(sea: &mut Bat
             let back = f.at(-200.0, ((i as f64) + 0.5) * COLUMN);
             let back = pt(back.0, f.to - 100.0, back.1);
             for r in 0..(ROWS - 1) {
-                crate::shapes::quad_out(sea, rows[0][r], rows[1][r], rows[1][r + 1], rows[0][r + 1], back, Color::BLACK);
+                crate::shapes::quad_out(sea, rows[0][r], rows[1][r], rows[1][r + 1], rows[0][r + 1], back, colour);
             }
         }
     }

@@ -1189,6 +1189,11 @@ fn islecheck_seed(name: &str, flow: bool, r: &mut Report) {
             hash = (hash ^ v[i].to_bits()).wrapping_mul(0x100_0000_01b3);
         }
         hash = (hash ^ (s.down as u64)).wrapping_mul(0x100_0000_01b3);
+        if s.lip > 0.0 {
+            for v in [s.lip, s.lc, s.ld] {
+                hash = (hash ^ v.to_bits()).wrapping_mul(0x100_0000_01b3);
+            }
+        }
         let l = len2(s.a, s.b);
         shortest = shortest.min(l);
         longest = longest.max(l);
