@@ -19,7 +19,7 @@ use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 8;
+pub const PROTOCOL: u16 = 9;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -173,6 +173,8 @@ impl Session {
                 self.caught += 1;
                 self.notices.push(moved(why).to_string());
             }
+            // (no vehicles yet)
+            Tell::Seated { .. } | Tell::Ride { .. } | Tell::Rolls { .. } | Tell::Stands { .. } => {}
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
                     return false;
@@ -202,7 +204,7 @@ impl Session {
             self.throng.advance(at);
         }
         for (seq, press) in led.out.drain(..) {
-            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
+            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch, turn: 0 }));
         }
         for w in led.wishes.drain(..) {
             self.out.push(ask::write(&match w {

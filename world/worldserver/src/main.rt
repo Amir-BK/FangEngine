@@ -56,7 +56,7 @@ use worldlib::standin::COUNTS;
 use worldlib::walker::{self, Feet, Press};
 
 /// Goes up with every change of the messages.
-const PROTOCOL: u16 = 8;
+const PROTOCOL: u16 = 9;
 const SEED: &str = "dead-signal";
 const ISLAND: u32 = 333333;
 /// Others are told of within 1 km, in game units.
@@ -370,7 +370,7 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
             continue;
         }
         match a {
-            Ask::Step { seq, ahead, aside, held, yaw, pitch } => {
+            Ask::Step { seq, ahead, aside, held, yaw, pitch, turn: _ } => {
                 if let Some(i) = index_of(&isle.players, guests[at].who) {
                     if i < isle.players.len() {
                         isle.players[i].ask(Asked { seq, press: Press { ahead, aside, held, yaw, pitch } });
@@ -442,6 +442,8 @@ fn listen(guests: &mut Vec<Guest>, isle: &mut Island, at: usize, desk: &mut Desk
                     }
                 }
             }
+            // there are no vehicles to get into yet
+            Ask::Board { .. } | Ask::Leave => {}
             // nobody says hello twice
             _ => return false,
         }
