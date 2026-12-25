@@ -716,7 +716,7 @@ pub(crate) fn outline(x: f64, y: f64, angle: f64, px: f64, py: f64) -> f64 {
 }
 
 // May a walker stand at (x, y) beside a bicycle?
-fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
+pub(crate) fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
     let z = world.footing(x, y);
     if world.water_over(x, y) > HAND {
         return false;

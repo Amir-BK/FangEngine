@@ -38,6 +38,7 @@ pub const ROLLS: u8 = 4;
 // police car from 1000, the ferry's from 2000). A car that an edit file places is not the seed's and has no number: the shared world has none.
 pub const SPECIAL_N: u16 = 1000;
 const SPECIALS: u16 = 1010; // no chunk has a number this far above SPECIAL_N
+pub const DOWN: u8 = 24; // inputs after a fall that count as nothing pressed: bikes::DOWN, at walker::STEPS a second
 
 const HOME_FAR: i32 = 4000; // chunks: beyond this no home is, whatever a line says
 const BESIDE_DEEP: f64 = 50.0; // a figure this far under a vehicle's floor is not inside it
@@ -228,6 +229,15 @@ impl World {
                 self.fleet_strip(i);
                 self.fleet_dress(touched[k][0], touched[k][1]);
             }
+        }
+    }
+
+    // No records any more: a client that joins is told them all anew.
+    pub fn reset_fleet(&mut self) {
+        while self.fleet.list.len() > 0 {
+            let (id, mut s) = self.fleet.list[self.fleet.list.len() - 1];
+            s.how = GONE;
+            self.fleet_put(id, &s);
         }
     }
 
@@ -424,6 +434,12 @@ impl Ride {
         }
     }
 
+    // Slow enough to get out of, or off?
+    pub fn slow(&self) -> bool {
+        let speed = self.place().4;
+        speed.abs() < if self.kind() == CAR { cars::EXIT_SPEED } else { bikes::GET_OFF }
+    }
+
     // x, y, height, heading and speed.
     fn place(&self) -> (f64, f64, f64, f64, f64) {
         let f = f64::from_bits;
@@ -451,6 +467,12 @@ pub struct Went {
     pub bump: f64,
     pub fell: bool,
     pub rests: bool,
+}
+
+// What an input counts as when what was pressed in it does not count (it was pressed in another turn, or its player is down): a step
+// with nothing pressed, that looks round as it did.
+pub fn still(press: &Press) -> Press {
+    Press { ahead: 128, aside: 128, held: 0, yaw: press.yaw, pitch: press.pitch }
 }
 
 // One step of walker::STEP. `press` None: nobody at the wheel. A state that would not be sound is not taken, and the vehicle rests.
@@ -591,26 +613,43 @@ pub fn seat(_world: &World, ride: &Ride, place: u8) -> Feet {
 }
 
 // Where the figure of a place stands when it gets out: a car's places on their own side first, a bicycle's rider not where it lies.
-// None: there is no room, or it goes too fast to get out (cars::EXIT_SPEED, bikes::GET_OFF).
-pub fn beside(world: &World, ride: &Ride, place: u8, near: &mut Vec<Obstacle>) -> Option<Feet> {
-    let (x, y, _, angle, speed) = ride.place();
+// Where there is no room beside, it looks round about, as for a car that is wedged in. None: there is no room anywhere, or it goes too
+// fast to get out (cars::EXIT_SPEED, bikes::GET_OFF) and is not `forced` to.
+pub fn beside(world: &World, ride: &Ride, place: u8, forced: bool, near: &mut Vec<Obstacle>) -> Option<Feet> {
+    if !forced && !ride.slow() {
+        return None;
+    }
+    let (x, y, _, angle, _) = ride.place();
     let spot = match ride {
         Ride::Car(_) => {
-            if !(speed.abs() < cars::EXIT_SPEED) {
-                return None;
-            }
             let side = if place % 2 == 0 { 1.0 } else { -1.0 };
             cars::exit_spot(world, &CarState::at(x, y, angle), side, None, near)
         }
         Ride::Bike(r) => {
-            if !(speed.abs() < bikes::GET_OFF) {
-                return None;
-            }
             let side = if f64::from_bits(r.lean) < -1.0 { -1.0 } else { 1.0 };
-            bikes::exit_spot(world, x, y, angle, side, None, near).map(|p| (p.0, p.1))
+            match bikes::exit_spot(world, x, y, angle, side, None, near) {
+                Some(p) => Some((p.0, p.1)),
+                None => round_about(world, x, y, near),
+            }
         }
     };
     spot.map(|p| standing(world, p.0, p.1, angle))
+}
+
+// Anywhere round a bicycle under the open sky (cars::exit_spot does the same for a car).
+fn round_about(world: &World, x: f64, y: f64, near: &mut Vec<Obstacle>) -> Option<(f64, f64)> {
+    for ring in 0..4 {
+        for k in 0..12 {
+            let a = (k as f64) * (6.283185307179586 / 12.0);
+            let far = bikes::HALF_LENGTH + 20.0 + 30.0 * ring as f64;
+            let p = (x + js_cos(a) * far, y + js_sin(a) * far);
+            let z = world.footing(p.0, p.1);
+            if bikes::free_spot(world, None, p.0, p.1, near) && !world.indoors(p.0, p.1, z + 30.0) && !world.inside_building(p.0, p.1, z + 10.0, near) {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 // The record of a vehicle that has come to rest. `looks`: style, look and paint, as Stand has them.
