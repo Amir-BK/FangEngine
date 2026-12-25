@@ -57,15 +57,24 @@ pub const R_PACK_ACCENT: u8 = 29;
 pub const R_PACK_STRAP: u8 = 30;
 pub const R_PACK_ROLL: u8 = 31;
 pub const R_HAT_TRIM: u8 = 32;
-const PLAYER_REGIONS: usize = 33;
+pub const R_VEST: u8 = 33;
+pub const R_VEST_TRIM: u8 = 34; // its pockets and the band under the arms
+const PLAYER_REGIONS: usize = 35;
 
 // Customization options for the player's figure.
 pub const TOP_JACKET: u8 = 0;
 pub const TOP_HOODIE: u8 = 1;
 pub const TOP_VEST: u8 = 2;
 pub const TOP_TEE: u8 = 3;
-pub const TOP_COUNT: u8 = 4;
-pub const TOP_NAMES: [&str; 4] = ["Jacket", "Hoodie", "Vest", "T-Shirt"];
+pub const TOP_NONE: u8 = 4; // a plain undershirt with bare arms
+pub const TOP_COUNT: u8 = 5;
+pub const TOP_CHOICES: u8 = 4; // those that the launcher offers: TOP_NONE is only what one is without a garment
+pub const TOP_NAMES: [&str; 5] = ["Jacket", "Hoodie", "Vest", "T-Shirt", "None"];
+
+// A vest worn over whatever top there is, or none (Outfit::vest). TOP_VEST is older: a top with a vest painted into it.
+pub const VEST_NONE: u8 = 0;
+pub const VEST_ON: u8 = 1;
+pub const VEST_COUNT: u8 = 2;
 
 pub const TOP_COLOR_COUNT: u8 = 8;
 pub const TOP_COLOR_NAMES: [&str; 8] = ["Teal", "Olive", "Rust", "Navy", "Charcoal", "Tan", "Ochre", "Burgundy"];
@@ -86,16 +95,20 @@ pub const PANTS_KHAKI: u8 = 2;
 pub const PANTS_BLACK: u8 = 3;
 pub const PANTS_GREY: u8 = 4;
 pub const PANTS_BROWN: u8 = 5;
-pub const PANTS_COUNT: u8 = 6;
-pub const PANTS_NAMES: [&str; 6] = ["Jeans", "Cargo", "Khaki", "Black", "Grey", "Brown"];
-const PANTS_COLORS: [[u8; 3]; 6] = [
+pub const PANTS_NONE: u8 = 6; // plain shorts to the knee
+pub const PANTS_COUNT: u8 = 7;
+pub const PANTS_CHOICES: u8 = 6; // as TOP_CHOICES
+pub const PANTS_NAMES: [&str; 7] = ["Jeans", "Cargo", "Khaki", "Black", "Grey", "Brown", "None"];
+const PANTS_COLORS: [[u8; 3]; 7] = [
     [62, 86, 128],  // Jeans
     [82, 90, 62],   // Cargo (olive drab)
     [158, 138, 98], // Khaki
     [42, 44, 48],   // Black
     [98, 102, 108], // Grey
     [104, 74, 52],  // Brown
+    [84, 88, 98],   // the shorts
 ];
+const UNDERSHIRT: [u8; 3] = [186, 184, 176];
 
 pub const PACK_NONE: u8 = 0;
 pub const PACK_DAYPACK: u8 = 1;
@@ -151,6 +164,7 @@ pub struct Outfit {
     pub hair: u8,
     pub hair_color: u8,
     pub skin: u8,
+    pub vest: u8,
 }
 
 fn step_u8(v: u8, n: u8, dir: i32) -> u8 {
@@ -213,6 +227,7 @@ impl Outfit {
             hair: HAIR_SHORT,
             hair_color: 0,
             skin: 0,
+            vest: VEST_NONE,
         }
     }
 
@@ -226,12 +241,13 @@ impl Outfit {
             hair: self.hair % HAIR_COUNT,
             hair_color: self.hair_color % HAIR_COLOR_COUNT,
             skin: self.skin % SKIN_COUNT,
+            vest: self.vest % VEST_COUNT,
         }
     }
 
     // As the multiplayer server passes it on. A field more goes behind these.
     pub fn to_bytes(&self) -> Vec<u8> {
-        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin]
+        vec![self.top, self.top_color, self.pants, self.pack, self.hat, self.hair, self.hair_color, self.skin, self.vest]
     }
 
     // Whatever comes is something one can wear; None: too little of it.
@@ -239,7 +255,8 @@ impl Outfit {
         if b.len() < 8 {
             return None;
         }
-        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7] };
+        let vest = if b.len() > 8 { b[8] } else { VEST_NONE };
+        let o = Outfit { top: b[0], top_color: b[1], pants: b[2], pack: b[3], hat: b[4], hair: b[5], hair_color: b[6], skin: b[7], vest: vest };
         Some(o.clamped())
     }
 
@@ -251,22 +268,23 @@ impl Outfit {
         g = (g ^ (g >> 13)).wrapping_mul(0xc2b2ae35);
         g ^= g >> 16;
         Outfit {
-            top: (h & 255) as u8 % TOP_COUNT,
+            top: (h & 255) as u8 % TOP_CHOICES,
             top_color: ((h >> 8) & 255) as u8 % TOP_COLOR_COUNT,
-            pants: ((h >> 16) & 255) as u8 % PANTS_COUNT,
+            pants: ((h >> 16) & 255) as u8 % PANTS_CHOICES,
             pack: ((h >> 24) & 255) as u8 % PACK_COUNT,
             hat: (g & 255) as u8 % HAT_COUNT,
             hair: ((g >> 8) & 255) as u8 % HAIR_COUNT,
             hair_color: ((g >> 16) & 255) as u8 % HAIR_COLOR_COUNT,
             skin: ((g >> 24) & 255) as u8 % SKIN_COUNT,
+            vest: VEST_NONE,
         }
     }
 
     pub fn step_field(&mut self, field: &str, dir: i32) {
         match field {
-            "top" => self.top = step_u8(self.top, TOP_COUNT, dir),
+            "top" => self.top = step_u8(self.top, TOP_CHOICES, dir),
             "color" | "top_color" => self.top_color = step_u8(self.top_color, TOP_COLOR_COUNT, dir),
-            "pants" => self.pants = step_u8(self.pants, PANTS_COUNT, dir),
+            "pants" => self.pants = step_u8(self.pants, PANTS_CHOICES, dir),
             "pack" => self.pack = step_u8(self.pack, PACK_COUNT, dir),
             "hat" => self.hat = step_u8(self.hat, HAT_COUNT, dir),
             "hair" => self.hair = step_u8(self.hair, HAIR_COUNT, dir),
@@ -289,7 +307,7 @@ impl Outfit {
                 self.top = i;
                 return Ok(format!("top: {}", TOP_NAMES[i as usize]));
             }
-            return Err("top: jacket, hoodie, vest, tee".to_string());
+            return Err("top: jacket, hoodie, vest, tee, none".to_string());
         }
         if k == "color" || k == "top_color" || k == "topcolor" {
             if let Some(i) = match_name(v, &TOP_COLOR_NAMES) {
@@ -303,7 +321,19 @@ impl Outfit {
                 self.pants = i;
                 return Ok(format!("pants: {}", PANTS_NAMES[i as usize]));
             }
-            return Err("pants: jeans, cargo, khaki, black, grey, brown".to_string());
+            return Err("pants: jeans, cargo, khaki, black, grey, brown, none".to_string());
+        }
+        if k == "vest" {
+            let lv = norm_text(v, true);
+            if lv == "on" || lv == "vest" || lv == "1" {
+                self.vest = VEST_ON;
+                return Ok("vest: on".to_string());
+            }
+            if lv == "off" || lv == "none" || lv == "0" {
+                self.vest = VEST_NONE;
+                return Ok("vest: off".to_string());
+            }
+            return Err("vest: on, off".to_string());
         }
         if k == "pack" || k == "bag" || k == "backpack" {
             if let Some(i) = match_name(v, &PACK_NAMES) {
@@ -340,38 +370,49 @@ impl Outfit {
             }
             return Err("skin: light, fair, medium, tan, deep".to_string());
         }
-        Err("outfit: top, color, pants, pack, hat, hair, haircolor, skin, random, reset".to_string())
+        Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, random, reset".to_string())
     }
 
     pub fn summary(&self) -> String {
         let o = self.clamped();
+        // (tools/check-online.mjs compares these words)
+        let top = if o.top == TOP_NONE { "No Top".to_string() } else { format!("{} {}", TOP_COLOR_NAMES[o.top_color as usize], TOP_NAMES[o.top as usize]) };
+        let pants = if o.pants == PANTS_NONE { "No Trousers" } else { PANTS_NAMES[o.pants as usize] };
+        let vest = if o.vest == VEST_ON { "  vest: on" } else { "" };
         format!(
-            "{} {}  {}  pack: {}  hat: {}  hair: {} {}  skin: {}",
-            TOP_COLOR_NAMES[o.top_color as usize],
-            TOP_NAMES[o.top as usize],
-            PANTS_NAMES[o.pants as usize],
+            "{}  {}  pack: {}  hat: {}  hair: {} {}  skin: {}{}",
+            top,
+            pants,
             PACK_NAMES[o.pack as usize],
             HAT_NAMES[o.hat as usize],
             HAIR_COLOR_NAMES[o.hair_color as usize],
             HAIR_NAMES[o.hair as usize],
-            SKIN_NAMES[o.skin as usize]
+            SKIN_NAMES[o.skin as usize],
+            vest
         )
     }
 
     pub fn palette(&self) -> [[u8; 3]; PLAYER_REGIONS] {
         let o = self.clamped();
         let skin = SKIN_COLORS[o.skin as usize];
-        let top = TOP_COLORS[o.top_color as usize];
+        let chosen = TOP_COLORS[o.top_color as usize]; // a cap keeps it when there is no top to have it
+        let bare = o.top == TOP_NONE;
+        let top = if bare { UNDERSHIRT } else { chosen };
         let pants = PANTS_COLORS[o.pants as usize];
         let hair = HAIR_COLORS[o.hair_color as usize];
-        let shirt = if o.top == TOP_VEST { [218, 212, 194] } else { [232, 224, 200] };
-        let yoke = scale_rgb(top, 0.78);
-        let seam = scale_rgb(top, 0.68);
+        let shirt = if bare { UNDERSHIRT } else if o.top == TOP_VEST { [218, 212, 194] } else { [232, 224, 200] };
+        let yoke = if bare { top } else { scale_rgb(top, 0.78) };
+        let seam = scale_rgb(top, if bare { 0.88 } else { 0.68 });
         let stripe = if o.top == TOP_JACKET { [222, 172, 72] } else { scale_rgb(top, 0.88) };
         let hem = mix_rgb(pants, [235, 235, 235], 0.22);
         let stitch = scale_rgb(pants, 0.76);
+        let shorts = o.pants == PANTS_NONE;
+        let shin = if shorts { skin } else { pants };
+        let belt = if shorts { scale_rgb(pants, 0.8) } else { [74, 46, 26] };
         let (arm, fore, cuff) = if o.top == TOP_VEST {
             (shirt, shirt, scale_rgb(shirt, 0.88))
+        } else if bare {
+            (skin, skin, skin)
         } else if o.top == TOP_TEE {
             (top, skin, skin)
         } else {
@@ -385,7 +426,7 @@ impl Outfit {
             _ => ([90, 90, 90], [60, 60, 60], [50, 50, 50], [110, 110, 110]),
         };
         let (cap_col, hat_trim) = match o.hat {
-            HAT_CAP => (scale_rgb(top, 0.85), [44, 46, 50]),
+            HAT_CAP => (scale_rgb(chosen, 0.85), [44, 46, 50]),
             HAT_BEANIE => ([126, 64, 52], [96, 48, 38]),
             HAT_BOONIE => ([112, 106, 76], [72, 68, 50]),
             _ => (top, seam),
@@ -397,11 +438,11 @@ impl Outfit {
             arm,                     // 3 upper sleeve
             fore,                    // 4 lower sleeve
             pants,                   // 5 thigh
-            pants,                   // 6 shin
+            shin,                    // 6 shin
             [112, 72, 44],           // 7 boots
             [56, 40, 30],            // 8 soles
             hair,                    // 9 hair
-            [74, 46, 26],            // 10 belt
+            belt,                    // 10 belt
             [52, 30, 24],            // 11 mouth
             [240, 236, 228],         // 12 eye
             [56, 42, 34],            // 13 iris
@@ -424,6 +465,8 @@ impl Outfit {
             pack_strap,              // 30 pack strap
             pack_roll,               // 31 pack bedroll / mat
             hat_trim,                // 32 hat trim / band / cuff
+            [116, 98, 68],           // 33 vest
+            [78, 64, 46],            // 34 vest pockets and band
         ]
     }
 }
@@ -602,6 +645,34 @@ fn hairline(cut: u8, from_front: f32) -> f32 {
         }
     }
     t[6]
+}
+
+// Half sizes of the rows of a bare arm (Maker::arm's, all twelve) and of the leg in shorts (Maker::leg's from the fourth on).
+const BARE_ARM: [(f32, f32); 12] = [(0.3, 0.3), (4.4, 6.0), (4.9, 5.5), (4.4, 4.8), (3.9, 4.3), (4.0, 4.4), (4.4, 4.7), (3.8, 4.1), (3.0, 3.5), (2.9, 3.4), (2.6, 3.3), (2.3, 3.3)];
+const BARE_LEG: [(f32, f32); 10] = [(7.4, 8.0), (6.9, 7.5), (6.7, 7.3), (5.3, 5.8), (5.5, 6.2), (4.3, 4.6), (4.2, 4.5), (4.1, 4.4), (5.0, 5.6), (5.2, 6.0)];
+
+// The faces of the trunk (`strip`: the row below it; `off`: columns from the middle of the front, 0, to that of the back, 8) that are
+// bare skin round an undershirt: the arm holes, the neck and the shoulders beside the two straps.
+fn tank_top(strip: usize, off: usize, under: u8) -> u8 {
+    if (strip == 10 && off >= 3 && off <= 5) || ((strip == 11 || strip == 12) && off != 1 && off != 7) || (strip == 13 && (off == 0 || off == 8)) {
+        R_SKIN
+    } else {
+        under
+    }
+}
+
+// A vest is painted on the trunk's own faces, so it cannot flicker or poke through what is under it, and a pack's straps lie over it.
+// `under` shows at the neck and the arm holes.
+fn vest_over(strip: usize, off: usize, under: u8) -> u8 {
+    let neck = (strip >= 10 && off == 0) || (strip == 12 && off == 8);
+    let arm_hole = (strip == 10 || strip == 11) && off >= 3 && off <= 5;
+    if strip < 6 || strip > 12 || neck || arm_hole {
+        under
+    } else if strip == 9 || ((strip == 6 || strip == 7) && (off == 1 || off == 2)) {
+        R_VEST_TRIM
+    } else {
+        R_VEST
+    }
 }
 
 impl<'a> Maker<'a> {
@@ -867,7 +938,20 @@ impl<'a> Maker<'a> {
         let mut list: Vec<Row> = Vec::new();
         let mut regions: Vec<u8> = Vec::new();
         for i in 0..pick.len() {
-            let (j, dy, hw, zf, zb, bone, second, share, crease, region) = rows[pick[i]];
+            let (j, dy, mut hw, mut zf, mut zb, bone, second, share, crease, region) = rows[pick[i]];
+            let undershirt = !self.crowd && self.outfit.top == TOP_NONE;
+            if undershirt && pick[i] >= 5 {
+                // no jacket's bulk, and no waistband that stands out
+                if pick[i] == 5 {
+                    hw = 15.0;
+                    zf = 9.5;
+                    zb = -10.9;
+                } else {
+                    hw *= 0.95;
+                    zf -= 0.4;
+                    zb *= 0.95;
+                }
+            }
             let c = Vec3::new(j.x, j.y + dy * k, leg_z + (zf + zb) * 0.5 * k);
             let mut row = self.ring(c, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), n, hw, (zf - zb) * 0.5, bone);
             row.left = second;
@@ -889,6 +973,14 @@ impl<'a> Maker<'a> {
                     let open_front = self.crowd || self.outfit.top == TOP_JACKET || self.outfit.top == TOP_VEST;
                     if open_front && (region == R_TOP || region == R_BELLY || region == R_YOKE || region == R_TRIM) && off == 0 && pick[i] >= 6 {
                         r = R_SHIRT;
+                    }
+                    if !self.crowd {
+                        if undershirt {
+                            r = tank_top(pick[i], off, r);
+                        }
+                        if self.outfit.vest == VEST_ON {
+                            r = vest_over(pick[i], off, r);
+                        }
                     }
                     // a torn top of the dead bares a patch on one side, not a clean band all round
                     if self.crowd && r == R_BELLY && (c * 10 < n || c * 10 >= n * 4) {
@@ -913,8 +1005,11 @@ impl<'a> Maker<'a> {
         let b_lt = self.bone("LeftUpLeg");
         let b_rt = self.bone("RightUpLeg");
         let leg_z = (self.joint("LeftUpLeg").z + self.joint("RightUpLeg").z) * 0.5;
+        // plain shorts have no pockets and no buckle; under a vest the front of the top is not seen
+        let trousers = self.outfit.pants != PANTS_NONE;
+        let open = self.outfit.vest == VEST_NONE;
         // the back pockets, lying on the seat (half sizes there: 15.6 wide, the back 11.2 to 12.4 behind the legs)
-        for si in 0..2 {
+        for si in 0..if trousers { 2 } else { 0 } {
             let s = if si == 0 { 1.0f32 } else { -1.0 };
             let corners: [(f32, f32, f32); 4] = [(2.4, -0.4, 10.8), (10.0, -0.2, 10.8), (9.2, -6.6, 11.0), (3.2, -7.4, 11.0)];
             let mut list: Vec<Row> = Vec::new();
@@ -930,9 +1025,11 @@ impl<'a> Maker<'a> {
             self.grid(&list, false, &[R_STITCH], 0, [false, false]);
         }
         // the buckle at the front, a loop of the belt at the back and the buttons or hoodie details
-        self.panel(on_trunk(0.0, hips, 4.5, 10.0, k, leg_z), 5.6, 4.2, 1.0, b_hips, R_METAL, 0);
-        self.panel(on_trunk(0.0, hips, 4.5, -11.3, k, leg_z), 2.2, 4.6, -1.0, b_hips, R_STITCH, 0);
-        if self.outfit.top == TOP_JACKET || self.outfit.top == TOP_VEST {
+        if trousers {
+            self.panel(on_trunk(0.0, hips, 4.5, 10.0, k, leg_z), 5.6, 4.2, 1.0, b_hips, R_METAL, 0);
+            self.panel(on_trunk(0.0, hips, 4.5, -11.3, k, leg_z), 2.2, 4.6, -1.0, b_hips, R_STITCH, 0);
+        }
+        if open && (self.outfit.top == TOP_JACKET || self.outfit.top == TOP_VEST) {
             self.panel(on_trunk(0.0, spine, 8.0, 9.3, k, leg_z), 1.2, 1.2, 1.0, b_spine, R_IRIS, 0);
             self.panel(on_trunk(0.0, spine1, 7.0, 9.7, k, leg_z), 1.2, 1.2, 1.0, b_spine1, R_IRIS, 0);
         }
@@ -940,13 +1037,16 @@ impl<'a> Maker<'a> {
             let b_spine2 = self.bone("Spine2");
             let spine2 = self.joint("Spine2");
             // Front kangaroo pocket
-            self.panel(on_trunk(0.0, spine, 5.2, 9.5, k, leg_z), 17.5, 11.2, 1.0, b_spine, R_SEAM, 0);
-            self.panel(on_trunk(0.0, spine, 9.8, 9.7, k, leg_z), 15.0, 1.4, 1.0, b_spine, R_YOKE, 0);
-            // Drawstrings hanging from the collar
-            self.panel(on_trunk(-2.6, spine2, 6.0, 10.2, k, leg_z), 0.9, 10.5, 1.0, b_spine2, R_SHIRT, 0);
-            self.panel(on_trunk(2.6, spine2, 6.0, 10.2, k, leg_z), 0.9, 10.5, 1.0, b_spine2, R_SHIRT, 0);
+            if open {
+                self.panel(on_trunk(0.0, spine, 5.2, 9.5, k, leg_z), 17.5, 11.2, 1.0, b_spine, R_SEAM, 0);
+                self.panel(on_trunk(0.0, spine, 9.8, 9.7, k, leg_z), 15.0, 1.4, 1.0, b_spine, R_YOKE, 0);
+            }
+            // Drawstrings hanging from the collar; over a vest only their ends at the neck show
+            let (middle, long) = if open { (6.0, 10.5) } else { (8.6, 5.3) };
+            self.panel(on_trunk(-2.6, spine2, middle, 10.2, k, leg_z), 0.9, long, 1.0, b_spine2, R_SHIRT, 0);
+            self.panel(on_trunk(2.6, spine2, middle, 10.2, k, leg_z), 0.9, long, 1.0, b_spine2, R_SHIRT, 0);
         }
-        if self.outfit.top == TOP_VEST {
+        if open && self.outfit.top == TOP_VEST {
             let b_spine2 = self.bone("Spine2");
             let spine2 = self.joint("Spine2");
             // Twin chest pockets on the vest
@@ -1660,7 +1760,13 @@ impl<'a> Maker<'a> {
         let count = if self.detail == 0 { 6 } else if self.detail == 1 { 10 } else { 12 };
         for i in 0..count {
             let at = if self.detail == 0 { far[i] } else if self.detail == 1 { near[i] } else { i };
-            let (c, hw, hd, bone, second, share, crease, region) = rows[at];
+            let (c, mut hw, mut hd, bone, second, share, mut crease, mut region) = rows[at];
+            if !self.crowd && self.outfit.top == TOP_NONE {
+                // an arm without a sleeve: thinner, no cuff
+                (hw, hd) = BARE_ARM[at];
+                crease = false;
+                region = if region == R_HAND { R_HAND } else { R_SKIN };
+            }
             let u = if at <= 4 { upper } else { lower };
             let depth = (fwd - u * fwd.dot(u)).normalized();
             let across = u.cross(depth);
@@ -1762,7 +1868,13 @@ impl<'a> Maker<'a> {
         let mut regions: Vec<u8> = Vec::new();
         for i in 0..count {
             let at = if self.detail == 0 { far[i] } else if self.detail == 1 { near[i] } else { i };
-            let (c, hw, hd, bone, second, share, crease, region) = rows[at];
+            let (c, mut hw, mut hd, bone, second, share, mut crease, mut region) = rows[at];
+            if !self.crowd && self.outfit.pants == PANTS_NONE && at >= 3 {
+                // shorts down to the knee, then a bare leg into the boot
+                (hw, hd) = BARE_LEG[at - 3];
+                crease = at == 5 || at >= 10;
+                region = if at <= 4 { R_THIGH } else if at <= 9 { R_SKIN } else { R_BOOT };
+            }
             let next = if at <= 4 { knee - hip } else { ankle - knee };
             let u = next.normalized();
             let fwd = Vec3::new(0.0, 0.0, 1.0);
