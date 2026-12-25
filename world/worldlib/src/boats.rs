@@ -1702,7 +1702,23 @@ impl Boats {
     }
 
     pub fn group_far(&self, i: usize) -> Option<&Batch> {
+        if self.standing[i].far.positions.len() == 0 {
+            return None;
+        }
         Some(&self.standing[i].far)
+    }
+
+    // Whether standing boat i is still present (not taken) with the given batch stamp.
+    pub fn group_is_same(&self, i: usize, stamp: u32) -> bool {
+        i < self.standing.len() && !self.standing[i].taken && self.standing[i].stamp == stamp
+    }
+
+    // Drops the CPU triangle batches of standing boat i after uploading them to the GPU (matching Scene::upload for chunks).
+    pub fn drop_group_batches(&mut self, i: usize) {
+        if i < self.standing.len() {
+            self.standing[i].batch = Batch::new();
+            self.standing[i].far = Batch::new();
+        }
     }
 
     // Draws every boat in view with the software renderer; (ox, oy) is the renderer's origin, the corner of chunk (ccx, ccy).
