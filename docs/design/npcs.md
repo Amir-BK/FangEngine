@@ -70,7 +70,7 @@ A `Skill` is one row of numbers, and there are four: **rookie, regular, veteran,
 | Aim | `reaction`, `swing` (radians a second), `first` (error of the first lay), `settle` (seconds until it is gone), `steady` (what stays, wandering), `track` (seconds behind one who moves), `patience` (fires at this chance of a hit), `head` |
 | Aim with flying rounds | `lead`, `range` (error in judging distance), `windage`, `correct` (how much of an error it takes out after a miss it saw) |
 | Trigger | `burst`, `pause` |
-| Nerve | `courage`, `caution` (use of cover), `press` (closes in or stays off), `flank`, `heal` and `flee` (health at which it does) |
+| Nerve | `courage` (against people only; from zombies it runs when there are many, or when it is at `flee`), `caution` (use of cover), `press` (closes in or stays off), `flank`, `heal` and `flee` (health at which it does) |
 
 A **nature** bends the nerve and says how it meets the player: *friendly* (never shoots first), *wary* (keeps away, warns, and shoots who comes on or lays a gun on it), *hostile* (shoots on sight, if it thinks it can win).
 
@@ -142,8 +142,9 @@ and times 24 walking (the times are printed, not judged).
 - **Strangers** live on the island, few of them: scavengers, builders in a house of their own, bandits here and there. They belong to a chunk, by the world's seed (one chunk in 60 with a house, one in 260 without), turn up out of sight and
   not nearer than 50 m, and are awake within 126 m of the player; the others stand still where they were, like the zombies. Their levels are drawn by the nights the player has lived through. They are not kept over a saved game.
 - **Company.** The dice can leave the towns round the start empty, and did in the world of the full game: the three nearest have nobody. So when there has been nobody within 72 m of the player for four minutes, somebody comes by: a group as it would
-  live here, from out of sight, 50 to 70 m off, on its way past the player. No bandits before the first raid is due. There are never more than 24 NPCs at a time.
-- **Raids** are bands of bandits sent after the player: from out of sight, 70 to 90 m off, to about where they are. The screen says from which side. They search for four minutes and go away when they find nobody.
+  live here, from out of sight, 50 to 70 m off, on its way past the player. No bandits before the first raid is due.
+- **Never more than 24** at a time. When others are to come, the farthest of those who stand still far off are forgotten for them; a house such a one had boarded up stays so. Nobody turns up or goes away where the player could see it.
+- **Raids** are bands of bandits sent after the player: from out of sight, 70 to 90 m off, to about where they are. The screen says from which side. They search for four minutes, go away when they find nobody, and are gone once they are 78 m off and out of sight.
 - Zombies hear, hunt and bite NPCs as they do the player, and NPCs shoot them; a kill by an NPC is not the player's.
 - A dead one lies there with its bag, to be searched like any body.
 - An NPC says little, in words over its head: a wary one warns before it shoots.
@@ -152,7 +153,7 @@ and times 24 walking (the times are printed, not judged).
 |---|---|---|
 | `strangers`: how many live there (1: as designed) | 1 | 0.6 |
 | `company`: seconds without anybody near the player until somebody comes by | 240 | never: being alone is the point |
-| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes; two at first, three or four after three nights, four or five after six (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
+| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then 10 to 17 minutes after the last is over; two at first, three or four after three nights, four or five after six (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
 | `flesh`: health one point of a weapon's damage takes | 18 | 26 |
 
 These are first settings for the owner to change.
@@ -202,24 +203,24 @@ The arena needs no window and no graphics card:
 | `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights |
 | `royale` | last one standing: 12 of mixed levels who begin with nothing, weapons lying about in a small town, and a circle that closes: who wins, how long, who kills whom with what |
 | `lives` | a scavenger alone: how long it lives, what it dies of, and the longest it stood in one place. `build/npccheck-rustc lives SEED MINUTES builder watch` follows one, a line a second: what it does, needs and could do |
-| `soak` | the whole game as it comes, 20 minutes at a time, round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck or stands about (`who`: everybody, every ten seconds) |
+| `soak` | the whole game as it comes, 20 minutes at a time (`MINUTES=60` longer), round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck, stands about or vanishes in sight (`who`: everybody, every ten seconds) |
 
-The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house. Run them after every change
-to what NPCs do all day.
+The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house, and that after half an hour nobody
+came any more. Run them after every change to what NPCs do all day or to who comes, `soak` once with `MINUTES=60`.
 
 **What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered. And a bot is not a person: what a level is worth against
 somebody at a keyboard has to be played.
 
 ## What they are worth
 
-Measured on 26 December 2026. After a change of a number run the table again (15 s each).
+Measured on 26 December 2026. After a change of a number run the table again (2 to 30 s each).
 
 **Duels**, one against one, 16 at each of three distances for six guns, in the open: how many the better one wins, and the seconds until then.
 
 | | regular against rookie | veteran against regular | elite against veteran | elite against rookie |
 |---|---|---|---|---|
 | rounds at once | 83 % 23 s | 85 % 13 s | 75 % 7 s | 97 % 9 s |
-| flying rounds | 85 % 23 s | 88 % 12 s | 76 % 7 s | 98 % 7 s |
+| flying rounds | 85 % 23 s | 88 % 12 s | 76 % 6 s | 98 % 7 s |
 
 By distance they differ more: with an AK two elites are done in a second at 15 m and in half a minute at 80 m.
 
@@ -245,10 +246,10 @@ of a band growing as fast as those of strangers, a raid after a week killed whoe
 | kills | 0.4 | 0.9 | 1.5 | 1.8 |
 
 **Lives**, 40 scavengers of each level for half an hour among the zombies of a town: alive at the end 0 rookies, 7 regulars, 14 veterans, 12 elites, and they last 8, 11, 16 and 14 minutes on average. Against zombies the two upper levels are alike: it is numbers
-that kill, and a better aim is little help. All of 24 builders live through an hour, nine tenths of it behind their boards.
+that kill, a better aim is little help, and `flee` at 12, 30 or 45 makes no difference to an elite. Still open, should levels matter there too. All of 24 builders live through an hour, nine tenths of it behind their boards.
 
-**In the game** (`soak`, six walks of 20 minutes through towns): 12 to 15 come, the first is met after five and a half to eight and a half minutes, then up to 5 scavengers, now and then a builder, and 3 to 8 bandits. A step of the survival
-part takes 0.06 ms on average, one in a thousand over 2 ms, with NPCs and without.
+**In the game** (`soak`, six walks of 20 minutes through towns): 12 to 15 come, the first is met after five and a half to eight and a half minutes, then up to 5 scavengers, now and then a builder, and 3 to 8 bandits. In an hour it is
+two or three raids and 40 to 50 who come, by car 60 to 90; about half of those one meets are bandits. The NPCs' part of a step never took more than 0.8 ms in seven hours of this: the slow steps, up to 9 ms when a town is entered, are there without them too.
 
 **What they cost the machine** (`npccheck cost`): a step of 16 in a fight takes under 0.1 ms, thirty times a second. In a town with 120 zombies hunting, 12 NPCs among them take the survival step of a frame from 0.11 to 0.26 ms on average, and from 0.4 to 0.8 ms at worst. With NPCs off nothing changes, by the count
 of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a frame, most of it bending their skin.
