@@ -89,6 +89,7 @@ time, and nothing that opens the game for a player sets them (`FULL` in `world/w
 | `FANG_FLOW` | its rivers run, with rapids and falls |
 | `FANG_SEA`, `FANG_RIVERS`, `FANG_ROADS` | an island's deep sea, its rivers and rolling land, its network of roads |
 | `FANG_SIGHTS` | in survival, a tap of the right button looks down the gun's sights |
+| `FANG_NPCS` | in survival, people who are not players: scavengers, builders, bands of bandits ([docs/design/npcs.md](../docs/design/npcs.md)); `FANG_NPC_TUNE=veteran:reaction:0.3` changes their levels |
 | `FANG_ARMS` | in survival, lying down (Z), guns that wander when aimed, Page Up and Page Down for the sights, the newer weapons and what is fitted to them |
 
 `FANG_PLAIN=1` turns off all of them that are not set to `1`: the plain world whose pictures `tools/check-frames.sh` compares. A check that is about one

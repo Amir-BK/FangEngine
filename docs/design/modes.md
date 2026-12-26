@@ -16,6 +16,9 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `beacon`: the radio tower's switch works: full power calls the whole night's pack there, and who holds out gets an answer and its crate ([landmarks.md](landmarks.md), "The signal") | yes | no: the tower hums and sends as ever, its switch is dead |
 | `appetite`: how fast food and water run down, beside ZombieGame's | 1: water lasts half a day of the clock (15 minutes), food two thirds | 0.5: water lasts a whole day (30 minutes), food a day and a third |
 | `markers`: the map's markers stand in the world too; the setting "Markers in World" can say otherwise | yes | yes, for now |
+| `strangers`: how many other people live on the island, beside what is designed ([npcs.md](npcs.md)) | 1 | 0.6 |
+| `raids`: bands of bandits are sent after the player | yes | no |
+| `flesh`: the health that one point of a weapon's damage takes from a person, the player too | 18: six hits of a pistol, four of an AK, two of a Mosin | 26: four, three, one |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
@@ -43,6 +46,7 @@ says "another mode" and can still join, so a mode whose rules an old game would 
 ## Battle royale: a plan, nothing built
 
 Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
+(Since 26 December there are bots, [npcs.md](npcs.md): levels of skill that can be mixed, and `tools/npc-arena.sh royale` plays rounds with them alone, circle and all, in the 180 m round one eye. They are in the game for one; a server has none yet.)
 
 **What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
 round another town and with other loot.
