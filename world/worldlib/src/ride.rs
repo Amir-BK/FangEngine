@@ -720,6 +720,11 @@ impl Aircraft {
         stands
     }
 
+    // Where somebody leaves it in the air, and how fast.
+    pub fn leaves(&self) -> flight::Leaves {
+        flight::leaves(&self.plane, self.origin)
+    }
+
     // It stands, and the engine is off.
     fn park(&mut self) {
         self.plane.vel = Vec3::ZERO;

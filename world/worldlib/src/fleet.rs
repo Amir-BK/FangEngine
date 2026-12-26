@@ -669,7 +669,7 @@ fn riderless(world: &World, r: &mut BikeRide, near: &mut Vec<Obstacle>) -> Went 
 }
 
 // A figure at (x, y, z) looking along a heading.
-fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
+pub(crate) fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
     let mut f = Feet::nowhere();
     f.x = x.to_bits();
     f.y = y.to_bits();
@@ -679,7 +679,7 @@ fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
 }
 
 // A figure that stands at (x, y) on dry ground, as Character::ground would have it.
-fn standing(world: &World, x: f64, y: f64, angle: f64) -> Feet {
+pub(crate) fn standing(world: &World, x: f64, y: f64, angle: f64) -> Feet {
     let (g, lift) = world.base(x, y);
     let road = (g + lift) - g;
     let mut f = figure(x, y, g + road, angle);

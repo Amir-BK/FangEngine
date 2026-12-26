@@ -8,6 +8,7 @@
 //   stepcheck          PASS / FAIL lines, "ALL PASS" last, exit status 1 on a failure
 //   stepcheck times    also what a step costs, and the chunks a vehicle asks for (stderr)
 
+mod air;
 mod fleet;
 mod rides;
 
@@ -452,6 +453,7 @@ fn main() {
     rides::dives(&mut check, &mut t.many, &mut t.ring, land);
     rides::bicycles(&mut check, &mut t.many, &mut t.ring, land);
     rides::adrift(&mut check, &mut t.many, &mut t.ring, land);
+    air::run(&mut check, &mut t.many, &mut t.ring, land);
     // (worlds of its own: what is above stays as it was)
     fleet::run(&mut check, land, s1, r1);
     if times {
