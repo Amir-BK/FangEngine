@@ -730,6 +730,28 @@ impl Settings {
         }
     }
 
+    // Writes only whether the window fills the screen, into the file as it is: what else was changed or reset since the last save stays unsaved.
+    pub fn save_fullscreen(&mut self, path: &str, full: bool) -> Result<(), String> {
+        let line = format!("fullscreen={}", if full { 1 } else { 0 });
+        for i in 0..self.file.len() {
+            if self.file[i].starts_with("fullscreen=") {
+                self.file[i] = line.clone();
+                self.start[i] = line.clone();
+            }
+        }
+        let old = std::fs::read_to_string(path).unwrap_or_else(|_| "# FangEngine settings\n".to_string());
+        let mut out = String::new();
+        for kept in old.lines() {
+            if !kept.trim().starts_with("fullscreen=") {
+                out.push_str(kept);
+                out.push_str("\n");
+            }
+        }
+        out.push_str(&line);
+        out.push_str("\n");
+        std::fs::write(path, out).map_err(|e| format!("cannot write {}: {}", path, e))
+    }
+
     pub fn gpu_options(&self) -> GpuOptions {
         GpuOptions {
             look: Some(self.look),
