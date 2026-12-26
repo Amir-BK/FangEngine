@@ -9,7 +9,7 @@ use fang::batch::{Batch, MAT_CONCRETE, MAT_GLASS, MAT_INDOOR, MAT_LIT, MAT_PLAIN
 use fang::color::Color;
 use fang::math::{cos, sin};
 use worldgen::airbase::Place;
-use worldgen::furnish::{Piece, BOOKSHELF, CHAIR, COUNTER, DESK, OF_SEED, WARDROBE};
+use worldgen::furnish::{Piece, BED, BOOKSHELF, CHAIR, COUNTER, DESK, FRIDGE, OF_SEED, SOFA, STOVE, TABLE, WARDROBE};
 use worldgen::hash::mix;
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, OPEN_FRONT, OPEN_WINDOW};
 use worldgen::outposts::WATCH;
@@ -203,22 +203,68 @@ pub fn furnish(s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Ve
         add(out, CHAIR, s.w * 0.5, y - 26.0, 10.0, 10.0, 33.0, 2);
         add(out, COUNTER, s.w * 0.5 - 110.0, y, 34.0, 13.0, 27.0, 2);
     } else if s.civic == HANGAR {
-        add(out, COUNTER, 240.0, 28.0, 60.0, 13.0, 27.0, 0);
-        add(out, BOOKSHELF, 350.0, 22.0, 24.0, 7.0, 55.0, 0);
-        add(out, WARDROBE, 420.0, 26.0, 23.0, 11.0, 62.0, 0);
+        // a workshop round the walls: the middle (x 200..900 beyond y 150) and the front stay free for the aircraft. Back wall: benches,
+        // shelves of parts, a group of lockers. Each side: a bench, shelves, a table, lockers. Back left corner: the mechanics' break.
+        let w = s.w;
+        for x in [120.0, 330.0, 480.0, 640.0] {
+            add(out, COUNTER, x, 13.0, 60.0, 13.0, 27.0, 0);
+        }
+        add(out, BOOKSHELF, 800.0, 8.0, 23.0, 6.0, 60.0, 0);
+        add(out, BOOKSHELF, 860.0, 8.0, 23.0, 6.0, 60.0, 0);
+        for x in [w - 170.0, w - 124.0, w - 78.0] {
+            add(out, WARDROBE, x, 13.0, 23.0, 11.0, 62.0, 0);
+        }
+        // the break corner: a fridge on the back wall, a sofa and a table with four chairs
+        add(out, FRIDGE, 25.0, 12.5, 11.0, 10.5, 58.0, 0);
+        add(out, SOFA, 16.0, 100.0, 15.0, 34.0, 28.0, 1);
+        add(out, TABLE, 90.0, 90.0, 17.0, 31.0, 25.0, 1);
+        add(out, CHAIR, 118.0, 75.0, 7.5, 7.5, 30.0, 3);
+        add(out, CHAIR, 118.0, 105.0, 7.5, 7.5, 30.0, 3);
+        add(out, CHAIR, 90.0, 46.0, 7.5, 7.5, 30.0, 0);
+        add(out, CHAIR, 90.0, 136.0, 7.5, 7.5, 30.0, 2);
+        // the left side
+        add(out, COUNTER, 13.0, 260.0, 13.0, 60.0, 27.0, 1);
+        add(out, BOOKSHELF, 8.0, 380.0, 6.0, 23.0, 60.0, 1);
+        add(out, TABLE, 25.0, 440.0, 17.0, 31.0, 25.0, 1);
+        add(out, WARDROBE, 13.0, 540.0, 11.0, 23.0, 62.0, 1);
+        add(out, WARDROBE, 13.0, 590.0, 11.0, 23.0, 62.0, 1);
+        // the right side
+        add(out, COUNTER, w - 13.0, 260.0, 13.0, 60.0, 27.0, 3);
+        add(out, COUNTER, w - 13.0, 110.0, 13.0, 50.0, 27.0, 3);
+        add(out, BOOKSHELF, w - 8.0, 380.0, 6.0, 23.0, 60.0, 3);
+        add(out, TABLE, w - 25.0, 440.0, 17.0, 31.0, 25.0, 3);
+        add(out, WARDROBE, w - 13.0, 540.0, 11.0, 23.0, 62.0, 3);
+        add(out, WARDROBE, w - 13.0, 590.0, 11.0, 23.0, 62.0, 3);
     } else if s.civic == GATEHOUSE {
-        // the guard's desk under the window towards the road's far end, lockers by the other wall
+        // the guard's desk under the window towards the road's far end, a narrow bed for the off-duty guard by the back wall, a locker
+        // and a stove by the front; no locker before the side window
         add(out, DESK, 28.0, s.d * 0.5, 13.0, 40.0, 26.0, 1);
         add(out, CHAIR, 60.0, s.d * 0.5, 10.0, 10.0, 33.0, 3);
+        add(out, BED, 60.0, 32.0, 17.0, 32.0, 22.0, 0);
         add(out, WARDROBE, s.w - 26.0, 40.0, 11.0, 23.0, 62.0, 3);
-        add(out, WARDROBE, s.w - 26.0, 92.0, 11.0, 23.0, 62.0, 3);
+        add(out, WARDROBE, s.w - 26.0, s.d - 40.0, 11.0, 23.0, 62.0, 3);
+        add(out, STOVE, 26.0, s.d - 18.0, 11.0, 10.0, 30.0, 2);
     } else if s.civic == STORE {
-        // shelves along both sides, a bench at the far end
-        for k in 0..4 {
-            let y = 70.0 + (k as f64) * 130.0;
+        // the walls between the windows (at 0.28 and 0.72 of the depth) carry shelves, packing benches stand under the windows, and
+        // double rows of racks (two shelves back to back) are in the middle, with aisles between them and a way from the door to the back
+        for y in [s.d * 0.1, s.d * 0.47, s.d * 0.87] {
             add(out, BOOKSHELF, 22.0, y, 7.0, 40.0, 58.0, 1);
             add(out, BOOKSHELF, s.w - 22.0, y, 7.0, 40.0, 58.0, 3);
         }
+        for at in [0.28, 0.72] {
+            add(out, COUNTER, 13.0, s.d * at, 13.0, 34.0, 27.0, 1);
+            add(out, COUNTER, s.w - 13.0, s.d * at, 13.0, 34.0, 27.0, 3);
+        }
+        for x in [s.w * 0.28, s.w * 0.5, s.w * 0.72] {
+            for k in 0..3 {
+                let y = s.d * 0.36 + (k as f64) * 46.0;
+                add(out, BOOKSHELF, x - 6.0, y, 6.0, 23.0, 60.0, 3);
+                add(out, BOOKSHELF, x + 6.0, y, 6.0, 23.0, 60.0, 1);
+            }
+        }
+        // the storeman's desk and chair by the front wall, and the packing bench at the back
+        add(out, DESK, 70.0, s.d - 70.0, 13.0, 34.0, 26.0, 1);
+        add(out, CHAIR, 100.0, s.d - 70.0, 7.5, 7.5, 30.0, 3);
         add(out, COUNTER, s.w * 0.5, 28.0, 60.0, 13.0, 27.0, 0);
         add(out, WARDROBE, s.w * 0.5 - 110.0, 26.0, 23.0, 11.0, 62.0, 0);
     }
