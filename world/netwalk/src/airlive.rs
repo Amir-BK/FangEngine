@@ -39,11 +39,15 @@ struct Live {
 
 impl Live {
     fn new(url: &str, word: &str, stamp: u32, keys: &[Vec<u8>]) -> Live {
-        let all = keys.iter().enumerate().map(|(k, key)| {
+        let mut all: Vec<One> = keys.iter().enumerate().map(|(k, key)| {
             let mut seat = Seat::new();
             seat.session = Session::new(Player { name: format!("G{}", k), looks: Vec::new(), key: key.clone(), word: word.to_string() }, stamp);
-            One { seat: seat, socket: Socket::open(url).ok(), up: Pipe::new(), down: Pipe::new(), let_go: 0, full: -100.0 }
+            One { seat: seat, socket: None, up: Pipe::new(), down: Pipe::new(), let_go: 0, full: -100.0 }
         }).collect();
+        // (a game takes a second or more to make, and the server hangs up on a line that says nothing for a while)
+        for one in all.iter_mut() {
+            one.socket = Socket::open(url).ok();
+        }
         Live { all: all, from: Instant::now(), frames: 0, dice: Dice { s: 5 }, wrong: 0 }
     }
 
