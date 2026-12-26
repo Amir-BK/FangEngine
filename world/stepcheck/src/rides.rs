@@ -1160,7 +1160,7 @@ pub fn bicycles(check: &mut Check, many: &mut World, ring: &mut World, land: (f6
     check.line(unsound == 0, "bicycles: every step ends in a sound state");
     check.line(stood >= 10 && other == 0, &format!("bicycles: both worlds name the same ones that stand there ({} in {} chunks, {} chunks apart)", stood, asked, other));
     check.line(
-        thrown >= 5 && stopped >= 10 && chunks >= 50 && fell > 0 && wet > 0 && fast > 7.0 * bikes::U, // (pedalled hard on a road: grass gives 6.7)
+        thrown >= 5 && stopped >= 10 && chunks >= 50 && fell > 0 && wet > 0 && fast > 11.0 * bikes::U, // (pedalled hard on a road: grass gives 10.5)
         &format!("they came off {} times, were stopped {} times, went over {} chunk borders, fell for {} steps, stood in water for {}, and did {:.1} m/s at the most", thrown, stopped, chunks, fell, wet, fast / bikes::U),
     );
     println!("      a bicycle's state {} bytes", size);

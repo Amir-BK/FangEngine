@@ -28,6 +28,7 @@ pub mod chute; // the parachute as it is seen
 pub mod clock;
 pub mod clothes; // what the figure of single player wears
 pub mod collide;
+pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod cyrillic;
 pub mod deck;
