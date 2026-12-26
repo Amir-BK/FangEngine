@@ -450,6 +450,13 @@ and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; w
 
 **Checks:** `check-together` with `Led` at the wheel: the lines of the lane stay word for word as they are, and a deliberate break in `Led` is shown to be caught, since the test and what it tests change together here. `check-online`: the first browser drives off, the second sits beside, the Windows exe looks on; all three have the car in one place, and the exe has a picture of it. `check-cars`, `check-bikes`, `check-frames`: the game for one is as it was, to the picture. By eye: a parked street, a car that goes by, a cyclist, two in a car, by day and at night.
 
+#### As built: going ahead (V4b, piece one)
+
+- **`Led`** (`worldlib/src/led.rs`) keeps each unanswered input with its turn and with where it left the feet or the ride. At the wheel a `Now` only says what is answered; the `Ride` behind it is compared bit for bit with what was here after that input, and if it differs, the inputs after it are driven again from the server's. What is seen of the difference is eased away, the heading too. After a fall the server's word decides which input was the fall's (`Seated` with no record and place 1, then the `Now`).
+- **The scripted drivers** (`netwalk/src/rides.rs`) go by `Led` and netplay. They keep a clock of their own and give `Led` one input at a time (`Led::input`), so that their keys can change at a given input; `Led::askew` sends the steps of another turn, for that one line of the check. The check's lines are the same.
+- **The game** (`shared.rs`): F takes the nearest vehicle in reach, one that stands or lies or one that somebody sits in; R takes a free wheel; `Game::ride_prompts` gives the screen what both would do, key and words. In a shared world `bike_in_reach` and `car_in_reach` find nothing: the server has the vehicles.
+- **Aboard** one's own car is drawn from `Led` between its last two steps, a passenger's from `Convoy::rolling`, and before the first word of the server from where the record has it. A car or bicycle is told by its kind; other kinds are let be.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").

@@ -14,11 +14,12 @@ use survival::bag::{self, Bag, Cell, Entry};
 use crate::bikes::BikeState;
 use crate::cars::wrap64;
 use crate::character::{wrap_angle, Character};
-use crate::convoy::Convoy;
+use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
 use crate::fleet::{self, Home, Ride};
 use crate::obstacle::Obstacle;
 use crate::ride::{BikeRide, CarRide};
+use crate::shared::Nearby;
 use crate::shelves::{Shelves, Target};
 use crate::standin::Blows;
 use crate::walker::{self, Feet, Press, STEP};
@@ -128,7 +129,11 @@ pub struct Led {
     pub strikes: bool, // the player wants a blow with the fists: it comes in the next step if it may (standin.rs)
     pub blows: Blows, // those there have been
     pub convoy: Convoy, // what one sits in, and the vehicles that roll
-    pub(crate) pressed: bool, // E was down in the last frame
+    pub(crate) pressed: bool,   // E was down in the last frame,
+    pub(crate) pressed_r: bool, // and R
+    pub(crate) nearby: Option<Nearby>, // the vehicle that F would take (shared.rs)
+    pub(crate) aboard: bool,           // one sat in one in the last frame,
+    pub(crate) seen: Option<Rolling>,  // and its car was drawn so
     queue: u32,     // answers in a row that found inputs waiting
     near: Vec<Obstacle>,
 }
@@ -159,7 +164,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -187,6 +192,7 @@ impl Led {
         self.falls = false;
         self.came_off = false;
         self.said.clear();
+        self.nearby = None;
         self.leave_wheel();
     }
 
@@ -199,6 +205,7 @@ impl Led {
         self.off = [0.0; 3];
         self.off_turn = 0.0;
         self.bump = 0.0;
+        self.seen = None;
     }
 
     // The server's word about seats: from now on this is one's turn, in that place of that vehicle, or (`id` 0) on foot, where the next
@@ -207,6 +214,7 @@ impl Led {
         self.turn = turn;
         self.convoy.seated(id, place);
         self.leave_wheel();
+        self.nearby = None;
         if id == 0 {
             self.placed = false;
             self.falls = place == 1;

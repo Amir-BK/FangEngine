@@ -345,6 +345,9 @@ impl Game {
     // The bicycle F would take: one within reach of the figure, unless a car, a boat or the plane is as near or nearer.
     pub fn bike_in_reach(&self) -> Option<(f64, usize, usize)> {
         let bikes = self.bikes.as_ref()?;
+        if self.led.is_some() {
+            return None; // (the server says what there is: shared.rs)
+        }
         if !self.char_mode || self.aboard() || self.driving() || self.boating() || self.riding() || self.dive.is_some() || self.ch.swimming || self.aloft() || bikes.down > 0.0 {
             return None;
         }
@@ -726,6 +729,9 @@ impl Game {
             Some(c) => c,
             None => return None,
         };
+        if self.led.is_some() {
+            return None; // (as bike_in_reach)
+        }
         if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.riding() || self.ch.swimming || self.aloft() || self.dive.is_some() {
             return None;
         }
@@ -834,7 +840,7 @@ impl Game {
     }
 
     // The figure out of a boat, standing or swimming at (x, y), the boom camera behind it.
-    fn put_figure(&mut self, x: f64, y: f64, yaw: f32) {
+    pub(crate) fn put_figure(&mut self, x: f64, y: f64, yaw: f32) {
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
         self.ch.place(x, y, yaw);
         // on to the ferry's deck one steps from the wheel, not from the water under it
@@ -1356,7 +1362,8 @@ impl Game {
     // F: board a plane within reach; aboard, leave it (on the ground, nearly stopped) or, after a crash, start with a fresh one.
     fn press_board(&mut self) {
         if self.led.is_some() {
-            return; // (the server is asked: shared.rs)
+            self.press_ride(); // (the server is asked: shared.rs)
+            return;
         }
         if self.dive.is_some() {
             return;
@@ -1639,9 +1646,9 @@ impl Game {
             l.1 += dt;
         }
         let flying = self.aboard();
-        let driving = self.driving();
+        let mut driving = self.driving();
         let boating = self.boating();
-        let riding = self.riding();
+        let mut riding = self.riding();
         if flying || driving || boating || self.dive.is_some() {
             // put into something else by the console: nobody gets up later from a fall before it
             if let Some(b) = self.bikes.as_mut() {
@@ -1688,6 +1695,9 @@ impl Game {
         if self.led.is_some() {
             // (before all the others: in a shared world the server's step has every frame, also aboard)
             speed_now = self.walk_shared(input, sneak_key);
+            // (one may have got in or out in this frame: the camera below is for what is so now)
+            driving = self.driving();
+            riding = self.riding();
             ground = self.ch.z;
         } else if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
@@ -2389,7 +2399,11 @@ impl Game {
             let kmh = round_i32(speed_kmh(self.speed_now));
             let mut x5 = push_label(out, 8 * s, height - 24 * s, s, "KM/H");
             x5 = push_value(out, x5, height - 24 * s, s, kmh);
-            if (self.speed_now as f64) < if riding { bikes::GET_OFF } else if boating { boats::EXIT_SPEED } else { EXIT_SPEED } {
+            if self.led.is_some() {
+                for (key, words) in self.ride_prompts() {
+                    x5 = push_label(out, x5, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
+                }
+            } else if (self.speed_now as f64) < if riding { bikes::GET_OFF } else if boating { boats::EXIT_SPEED } else { EXIT_SPEED } {
                 push_label(out, x5, height - 24 * s, s, if riding { "F GET OFF" } else { "F GET OUT" });
             }
         } else if let Some(d) = &self.dive {
@@ -2402,6 +2416,8 @@ impl Game {
             }
         } else if let Some(word) = self.boat_prompt() {
             push_label(out, 8 * s, height - 24 * s, s, &format!("F {}", word));
+        } else if let Some((key, words)) = self.ride_prompts().first() {
+            push_label(out, 8 * s, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
         } else if self.bike_in_reach().is_some() {
             push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
         } else if self.car_in_reach().is_some() {
