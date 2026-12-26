@@ -1212,12 +1212,13 @@ impl Game {
         }
     }
 
-    // The camera's field of view, radians: Camera::new()'s own but down a gun's sights.
+    // The camera's field of view, radians: Camera::new()'s own but down a gun's sights, and wider on a bicycle that goes fast.
     pub fn fov(&self) -> f32 {
-        match &self.survival {
+        let still = match &self.survival {
             Some(s) => s.sights.fov(self.boom.sights),
             None => Camera::new().fov_y,
-        }
+        };
+        still * self.bikes.as_ref().map_or(1.0, |b| b.wider())
     }
 
     // How much slower the view turns for being narrower (1 but down sights).
@@ -2129,6 +2130,7 @@ impl Game {
         if let Some(b) = self.bikes.as_mut() {
             b.stream(&mut self.world, ccx, ccy);
             b.bell(input.buttons & BUTTON_LEFT != 0, free, input.dt);
+            b.hurry(input.dt);
         }
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water

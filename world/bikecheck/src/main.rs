@@ -10,11 +10,12 @@ use survival::bag::Stack;
 use survival::senses::Mind;
 use survival::{foe, item, weapon};
 use worldgen::civic;
+use worldgen::organic_rng::{js_atan2, js_cos, js_sin};
 use worldgen::terrain::{Cache, Ctx};
 use worldlib::bikemodel::{self, bike_mesh, bone_rest, KINDS};
 use worldlib::bikes::{self, bikes_in, ride_step, standing_bikes, Bike, BikeState, Bikes, Placed, U};
 use worldlib::cardrive::{hits_box, CarState};
-use worldlib::character::Boom;
+use worldlib::character::{Boom, RUN_SPEED, SPRINT_SPEED};
 use worldlib::game::{Game, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_BOX, KIND_CAR, KIND_TRUNK};
 use worldlib::parkedcars::{parked_cars, Parked};
@@ -381,7 +382,7 @@ fn check_shapes(rep: &mut Report) {
 
 // ---------------------------------------------------------------- the step, by the table
 
-const RUN: f64 = 2000.0; // 60 m
+const RUN: f64 = 2800.0; // 84 m
 
 // A straight way of `length` over ground of one kind with a grade in [lo, hi] all along, no water: (x, y, angle, grade).
 fn find_way(w: &World, mx: f64, my: f64, factor: f64, lo: f64, hi: f64, length: f64) -> Option<(f64, f64, f64, f64)> {
@@ -486,62 +487,83 @@ fn check_table(rep: &mut Report) {
         None => rep.check("t.road", false, "a flat road", "none found"),
         Some(at) => {
             let mut s = ride_from(&w, at, 0.0);
-            steps(&w, &mut s, press(1, 0, false), 150);
+            steps(&w, &mut s, press(1, 0, false), 36);
+            let off = s.speed as f32;
+            rep.check("t.start", off > RUN_SPEED, "1.2 s from a stand it is faster than one runs", &format!("{} m/s", fx(s.speed / U, 2)));
+            steps(&w, &mut s, press(1, 0, false), 84);
             let cruise = s.speed / U;
-            rep.check("t.cruise", cruise > 6.3 && cruise < 6.6, "cruise on a road 6.5 m/s", &format!("{} m/s", fx(cruise, 2)));
-            let mut h = ride_from(&w, at, 6.5);
-            steps(&w, &mut h, press(1, 0, true), 75);
-            rep.check("t.hard", h.speed / U > 9.3 && h.speed / U < 9.6, "pedalling hard 9.5 m/s", &format!("{} m/s", fx(h.speed / U, 2)));
-            let from = ride_from(&w, at, 6.5);
+            rep.check("t.cruise", cruise > 9.7 && cruise < 10.1, "cruise on a road 10 m/s", &format!("{} m/s", fx(cruise, 2)));
+            let mut h = ride_from(&w, at, 10.0);
+            steps(&w, &mut h, press(1, 0, true), 60);
+            rep.check("t.hard", h.speed / U > 13.6 && h.speed / U < 14.1, "pedalling hard 14 m/s", &format!("{} m/s", fx(h.speed / U, 2)));
+            let (easy, hard) = (bikes::CRUISE * bikes::ON_GRASS, bikes::HARD * bikes::ON_GRASS);
+            rep.check("t.beats", easy > 1.3 * RUN_SPEED as f64 && hard > 1.15 * SPRINT_SPEED as f64 && bikes::HARD <= 480.0, "also on grass it beats a runner and a sprinter, and on a road no car is slower", &format!("{} and {} m/s on grass", fx(easy / U, 1), fx(hard / U, 1)));
+            let from = ride_from(&w, at, 10.0);
             let mut c = from;
             let mut n = 0;
             while c.speed > 0.0 && n < 900 {
                 steps(&w, &mut c, press(0, 0, false), 1);
                 n += 1;
             }
-            rep.check("t.coast", far(&from, &c) > 35.0 && far(&from, &c) < 46.0, "from 6.5 m/s it coasts about 40 m", &format!("{} m in {} s", fx(far(&from, &c), 1), fx((n as f64) * DT, 1)));
+            rep.check("t.coast", far(&from, &c) > 55.0 && far(&from, &c) < 85.0, "from 10 m/s it coasts about 70 m", &format!("{} m in {} s", fx(far(&from, &c), 1), fx((n as f64) * DT, 1)));
             let mut b = from;
             let mut n = 0;
             while b.speed > 0.0 && n < 900 {
                 steps(&w, &mut b, press(-1, 0, false), 1);
                 n += 1;
             }
-            rep.check("t.brake", far(&from, &b) > 3.3 && far(&from, &b) < 4.6, "the brakes stop it in about 4 m", &format!("{} m in {} s", fx(far(&from, &b), 2), fx((n as f64) * DT, 2)));
+            rep.check("t.brake", far(&from, &b) > 5.5 && far(&from, &b) < 7.5, "the brakes stop it in under 7 m", &format!("{} m in {} s", fx(far(&from, &b), 2), fx((n as f64) * DT, 2)));
             steps(&w, &mut b, press(-1, 0, false), 45);
             rep.check("t.back", b.speed / U < -0.9 && b.speed / U > -1.1, "and then it is walked back", &format!("{} m/s", fx(b.speed / U, 2)));
-            // the circle and the lean, from the yaw of one step with the handlebar over
-            let mut most = 0.0f64;
-            let mut text = String::new();
-            let mut ok = true;
-            for v in [1.5, 4.0, 6.5, 9.5, 14.0] {
+            // the circle, the wheels and the lean, with the handlebar over: held at a speed for a second and a half
+            let (mut text, mut ok, mut wheels, mut leans) = (String::new(), true, 0.0f64, Vec::new());
+            let (mut last, mut quickest) = (0.0f64, 0.0f64);
+            for v in [1.5, 4.0, 4.8, 7.5, 10.0, 14.0, 19.0] {
                 let mut t = ride_from(&w, at, v);
-                t.steer = 1.0;
-                let before = t.angle;
-                steps(&w, &mut t, press(0, 1, false), 1);
-                let radius = t.speed * DT / (t.angle - before) / U;
-                let lean = t.lean * 57.29577951308232;
-                most = most.max(lean);
-                text.push_str(&format!("{} m/s: {} m, {} deg; ", fx(v, 1), fx(radius, 2), fx(lean, 1)));
-                ok = ok && radius > 1.99 && lean <= 35.01 && (v > 2.0 || radius < 2.01);
+                let end = |t: &BikeState, way: f64| (t.x + js_cos(t.angle) * way * 0.54 * U, t.y + js_sin(t.angle) * way * 0.54 * U);
+                let mut radius = 0.0;
+                for k in 0..45 {
+                    t.speed = v * U;
+                    // (round and round on the spot, so that it stays on the road)
+                    t.x = at.0;
+                    t.y = at.1;
+                    let (was, front, rear) = (t, end(&t, 1.0), end(&t, -1.0));
+                    steps(&w, &mut t, press(0, 1, false), 1);
+                    let (f, r) = (end(&t, 1.0), end(&t, -1.0));
+                    let went = |a: (f64, f64), b: (f64, f64)| js_atan2(b.1 - a.1, b.0 - a.0);
+                    let turn = |a: f64| a - 6.283185307179586 * ((a + 3.141592653589793) / 6.283185307179586).floor();
+                    let middle = was.angle + turn(t.angle - was.angle) * 0.5;
+                    let points = js_atan2(bikes::tan_wheel(t.steer, t.speed), 1.0);
+                    // the front wheel goes where it points, and the rear one along the frame
+                    wheels = wheels.max(turn(went(front, f) - middle - points).abs()).max(turn(went(rear, r) - middle).abs());
+                    radius = t.speed * DT / turn(t.angle - was.angle) / U;
+                    quickest = quickest.max(turn(t.angle - was.angle) / DT);
+                    ok = ok && (v > 5.0 || t.lean == 0.0) && (k < 10 || radius > last);
+                }
+                last = radius;
+                leans.push(t.lean * 57.29577951308232);
+                text.push_str(&format!("{} m/s: {} m, {} deg; ", fx(v, 1), fx(radius, 2), fx(t.lean * 57.29577951308232, 1)));
             }
-            rep.check("t.turn", ok && most > 34.0, "a 2 m circle at walking speed, growing so that it never leans over 35 degrees", &text);
+            rep.check("t.turn", ok && last > 30.0 && quickest < 2.2, "a tight circle when slow, growing with the speed", &format!("{}at the most {} rad/s", text, fx(quickest, 2)));
+            rep.check("t.wheels", wheels < 0.02, "the front wheel goes where it points and the rear one follows the frame", &format!("{} rad off at the most", fx(wheels, 4)));
+            rep.check("t.lean", leans[2] == 0.0 && leans[3] < 8.0 && leans[4] > 10.0 && leans[4] < 20.0 && leans[5] > leans[4] && leans[6] < 30.0, "upright up to 5 m/s, and it leans into a turn only when it is fast", &text);
         }
     }
     match grass {
         None => rep.check("t.grass", false, "flat grass", "none found"),
         Some(at) => {
-            let mut s = ride_from(&w, at, 3.5);
+            let mut s = ride_from(&w, at, 5.0);
             steps(&w, &mut s, press(1, 0, false), 60);
-            let want = 6.5 * bikes::ON_GRASS / (1.0 + 6.666666666666667 * at.3.max(0.0));
-            rep.check("t.grass", (s.speed / U - want).abs() < 0.5, "0.7 of the speed on grass", &format!("{} m/s", fx(s.speed / U, 2)));
+            let want = bikes::CRUISE / U * bikes::ON_GRASS / (1.0 + 6.666666666666667 * at.3.max(0.0));
+            rep.check("t.grass", (s.speed / U - want).abs() < 0.5, "0.75 of the speed on grass", &format!("{} m/s", fx(s.speed / U, 2)));
         }
     }
     match up {
         None => rep.check("t.up", false, "a slope of about 1 in 10", "none found"),
         Some(at) => {
-            let mut s = ride_from(&hill, at, 6.5 * 0.45);
+            let mut s = ride_from(&hill, at, 10.0 * 0.45);
             steps(&hill, &mut s, press(1, 0, false), 45);
-            let of = s.speed / U / (6.5 * bikes::ON_GRASS);
+            let of = s.speed / (bikes::CRUISE * bikes::ON_GRASS);
             // (0.6 at 1 in 10)
             let tenth = of * (1.0 + 6.666666666666667 * at.3) / (1.0 + 6.666666666666667 * 0.1);
             rep.check("t.up", tenth > 0.5 && tenth < 0.72, "up 1 in 10 about 0.6 of the speed", &format!("grade {}: {} of it, {} at 1 in 10", fx(at.3, 3), fx(of, 2), fx(tenth, 2)));
@@ -549,9 +571,9 @@ fn check_table(rep: &mut Report) {
             let mut d = ride_from(&hill, top, 0.0);
             steps(&hill, &mut d, press(0, 0, false), 60);
             rep.check("t.down", d.speed / U > 0.5, "downhill it rolls by itself", &format!("{} m/s after 2 s from a stand", fx(d.speed / U, 2)));
-            let mut t = ride_from(&hill, top, 20.0);
+            let mut t = ride_from(&hill, top, 25.0);
             steps(&hill, &mut t, press(0, 0, false), 1);
-            rep.check("t.top", t.speed <= bikes::TOP, "up to 14 m/s", &format!("{} m/s", fx(t.speed / U, 2)));
+            rep.check("t.top", t.speed <= bikes::TOP, "up to 19 m/s", &format!("{} m/s", fx(t.speed / U, 2)));
         }
     }
     // sand: along the sea of the smallest island, east of the middle
@@ -578,12 +600,12 @@ fn check_table(rep: &mut Report) {
         None => rep.check("t.sand", false, "a beach", "none found"),
         Some(x) => {
             let mut s = BikeState::at(&isle, x, 0.0, 0.0);
-            s.speed = 3.0 * U;
+            s.speed = 3.9 * U;
             steps(&isle, &mut s, press(1, 0, false), 20);
             let half = 0.54 * U;
             let g = ((isle.footing(s.x + half, s.y) - isle.footing(s.x - half, s.y)) / (2.0 * half)).max(0.0);
-            let want = 6.5 * bikes::ON_SAND / (1.0 + 6.666666666666667 * g);
-            rep.check("t.sand", (s.speed / U - want).abs() < 0.4, "0.55 of the speed on sand", &format!("{} m/s up a grade of {}", fx(s.speed / U, 2), fx(g, 3)));
+            let want = bikes::CRUISE / U * bikes::ON_SAND / (1.0 + 6.666666666666667 * g);
+            rep.check("t.sand", (s.speed / U - want).abs() < 0.4, "0.65 of the speed on sand", &format!("{} m/s up a grade of {}", fx(s.speed / U, 2), fx(g, 3)));
             // into the water: from a little way off it, down every line that leads there
             let mut wet = 0;
             let mut dry = 0;
@@ -649,19 +671,19 @@ fn check_table(rep: &mut Report) {
         }
         seen += 1;
         let mut s = start;
-        s.speed = 6.5 * U;
+        s.speed = 10.0 * U;
         if steps(&built, &mut s, press(1, 0, false), 30).is_some() {
             hits[0] += 1;
         }
         let mut s = start;
-        s.speed = 4.0 * U;
+        s.speed = 6.5 * U;
         if steps(&built, &mut s, press(0, 0, false), 45).is_some() {
             slow_off += 1;
         } else if s.speed == 0.0 {
             hits[1] += 1;
         }
     }
-    rep.check("t.off", seen > 0 && hits[0] == seen, "into a wall faster than 5 m/s: off", &format!("{} of {}", hits[0], seen));
+    rep.check("t.off", seen > 0 && hits[0] == seen, "into a wall faster than 8 m/s: off", &format!("{} of {}", hits[0], seen));
     rep.check("t.stop", slow_off == 0 && hits[1] > 0, "slower: it only stops", &format!("{} of {} stopped there, {} threw the rider", hits[1], seen, slow_off));
 }
 
@@ -894,7 +916,7 @@ fn check_survival(rep: &mut Report) {
     g.world.collide = true;
     let mut near: Vec<Obstacle> = Vec::new();
     g.world.obstacles_near(g.ch.x, g.ch.y, 2500.0, &mut near);
-    let mut done = 0; // walls ridden into: the first at 6.5 m/s, the second at 9.5
+    let mut done = 0; // walls ridden into: the first at 10 m/s, the second at 14
     for o in near.clone().iter() {
         if done == 2 || o.kind != KIND_BOX || o.hu < 20.0 || o.hv < 40.0 {
             continue;
@@ -906,7 +928,7 @@ fn check_survival(rep: &mut Report) {
         if let Some(b) = g.bikes.as_mut() {
             b.put_ridden(&g.world, x, y, angle, 0, 0);
             if let Some(r) = b.ridden.as_mut() {
-                r.state.speed = if done == 0 { 6.5 * U } else { 9.5 * U };
+                r.state.speed = if done == 0 { 10.0 * U } else { 14.0 * U };
             }
         }
         let health = read(&g).1;
@@ -1128,7 +1150,7 @@ fn check_rider(rep: &mut Report) {
         if let Some(b) = g.bikes.as_mut() {
             b.put_ridden(&g.world, x, y, (o.uy as f32).atan2(o.ux as f32) as f64, 0, 0);
         }
-        set_speed(&mut g, 8.0 * U);
+        set_speed(&mut g, 11.0 * U);
         for _f in 0..30 {
             if !fell {
                 step(&mut g, KEY_UP);
@@ -1278,7 +1300,7 @@ fn check_rising(rep: &mut Report) {
         if let Some(b) = g.bikes.as_mut() {
             b.put_ridden(&g.world, x, y, (o.uy as f32).atan2(o.ux as f32) as f64, 0, 0);
         }
-        set_speed(&mut g, 8.0 * U);
+        set_speed(&mut g, 11.0 * U);
         for _f in 0..30 {
             if !fell {
                 step(&mut g, KEY_UP);
@@ -1360,22 +1382,11 @@ fn check_rising(rep: &mut Report) {
 
 fn main() {
     let mut rep = Report { fails: 0 };
-    for i in 0..SEEDS.len().min(3) {
-        check_placed(&mut rep, i, false, false, (0, 0), false);
-        check_placed(&mut rep, i, true, false, (0, 0), false);
+    // (`bikecheck ride`: only how they are ridden, not where they stand)
+    let ride = std::env::args().nth(1).map_or(false, |a| a == "ride");
+    if !ride {
+        check_stands(&mut rep);
     }
-    check_placed(&mut rep, 0, false, true, (0, 0), false);
-    check_placed(&mut rep, 0, true, false, village(true), false);
-    check_placed(&mut rep, 0, true, true, (0, 0), true);
-    check_placed(&mut rep, 0, true, true, (0, 0), false);
-    for i in 0..SEEDS.len().min(3) {
-        check_where(&mut rep, i, false, false, false);
-        check_where(&mut rep, i, true, false, false);
-    }
-    check_where(&mut rep, 0, true, true, false);
-    check_where(&mut rep, 0, true, true, true);
-    check_shares(&mut rep, false);
-    check_shares(&mut rep, true);
     check_shapes(&mut rep);
     check_table(&mut rep);
     check_on_off(&mut rep);
@@ -1391,4 +1402,23 @@ fn main() {
         println!("{} FAILED", rep.fails);
         std::process::exit(1);
     }
+}
+
+fn check_stands(rep: &mut Report) {
+    for i in 0..SEEDS.len().min(3) {
+        check_placed(rep, i, false, false, (0, 0), false);
+        check_placed(rep, i, true, false, (0, 0), false);
+    }
+    check_placed(rep, 0, false, true, (0, 0), false);
+    check_placed(rep, 0, true, false, village(true), false);
+    check_placed(rep, 0, true, true, (0, 0), true);
+    check_placed(rep, 0, true, true, (0, 0), false);
+    for i in 0..SEEDS.len().min(3) {
+        check_where(rep, i, false, false, false);
+        check_where(rep, i, true, false, false);
+    }
+    check_where(rep, 0, true, true, false);
+    check_where(rep, 0, true, true, true);
+    check_shares(rep, false);
+    check_shares(rep, true);
 }
