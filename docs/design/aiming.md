@@ -94,7 +94,8 @@ The view (ballistics and the join are not part of this). Where it differs from t
   shader's thinning of what stands before the player is off.
 - The iron sights are sized by how wide they look, not in the gun's units (`survive_sights.rs`, `LINE`): in a frame of 720 lines a post is 4 wide, a bead 6, an ear of the
   notch 4 with 13 free on each side of the middle, an aperture 48 across and its ring 3.5 thick. A body at 60 m is 6 wide, so it shows on both sides of the post. Ears and wings
-  end under the post's top. Nothing of a gun's own model (`survive_held.rs`) may stand over its line of sight, and what is under the post is no wider than the post.
+  end under the post's top. In the guns' own models (`survive_held.rs`) the lump of the front sight was made as thin as the post, the sawn-off's hammers were lowered under
+  the line of sight, and the Garand's rear block was narrowed above the receiver. No check looks at this: take a picture after changing a gun's shape.
 - Looking up reaches 60 degrees and down 80. The tilt goes back within the boom's limits on the way out.
 - The mouse, and the arrow keys' turning, are slower by the ratio of the tangents.
 - The scope's black is a ring of triangles that both renderers draw, out to six half-heights; its soft edge and reticle are HUD panels, so the software
