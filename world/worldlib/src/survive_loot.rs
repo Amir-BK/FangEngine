@@ -38,6 +38,7 @@ use crate::world::World;
 
 const START_ROUND: f64 = 400.0; // of the things that lie about a new life's start
 pub const DOOR_FIRST: f64 = 30.0; // a door may be this much farther than what else E would work, and still goes first
+pub const NPC_BODY: u32 = 1 << 31; // with an NPC's number: its body's id among the BodyRefs, which no zombie's comes to
 const GRACE: f64 = 0.25; // seconds after E in which the figure may still be coming to a stop
 pub struct Ground {
     pub id: u32, // its own among these, from 1 on
@@ -83,6 +84,7 @@ pub struct Loot {
     pub(crate) named: u32,            // and the last number given to one
     pub bodies: Vec<BodyRef>,         // more of them than the foes' own, for checks
     stored: Vec<Stored>,              // every searched body, with what is left in it
+    rummaged: Vec<Stored>,            // what NPCs left on a zombie's body that the player has not searched (survive_npcday.rs)
     pub shelves: Shelves,             // the things and fronts of the houses
     started: bool,                    // the things near the start are there
     target: Option<Target>,           // what E would do
@@ -130,6 +132,12 @@ impl Loot {
                 m.stack(i);
             }
         }
+        for s in self.rummaged.iter() {
+            m.int(s.key.n as i64);
+            for i in s.items.iter() {
+                m.stack(i);
+            }
+        }
         for h in self.shelves.houses.iter() {
             m.int(h.hx);
             m.int(h.hy);
@@ -155,7 +163,7 @@ impl Loot {
 
     // `seed`: the game's.
     pub fn new(seed: u32) -> Loot {
-        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, within: Vec::new(), named: 0, bodies: Vec::new(), stored: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
+        Loot { ground: Vec::new(), search: None, container: None, opened: None, made: 0, within: Vec::new(), named: 0, bodies: Vec::new(), stored: Vec::new(), rummaged: Vec::new(), shelves: Shelves::new(seed), started: false, target: None, source: None, pending: Vec::new(), from_x: 0.0, from_y: 0.0, noises: 0, closed: false, bodies_scratch: Vec::new(), lying_scratch: Vec::new(), things_scratch: Vec::new(), dead_scratch: Vec::new() }
     }
 
     // A thing comes to lie on the ground, with what is in it. Answers its id.
@@ -933,8 +941,8 @@ pub fn lay_house_with(house: u32, h: &HouseWalk, plan: &HousePlan, pieces: &Vec<
 }
 
 impl Survival {
-    // The dead that can be searched: the zombies lying about, and what a check has put into loot.bodies.
-    fn fill_bodies(&mut self) {
+    // The dead that can be searched: the zombies lying about, what a check has put into loot.bodies, and the dead NPCs.
+    pub(crate) fn fill_bodies(&mut self) {
         self.loot.bodies_scratch.clear();
         for i in 0..self.loot.bodies.len() {
             self.loot.bodies_scratch.push(self.loot.bodies[i]);
@@ -944,6 +952,70 @@ impl Survival {
             let b = self.loot.lying_scratch[i];
             self.loot.bodies_scratch.push(BodyRef { id: b.id, kind: b.kind, x: b.x, y: b.y, z: b.z });
         }
+        if self.npcs.on {
+            for n in self.npcs.list.iter() {
+                // (0 is the place of the one that takes its step just now)
+                if n.dead && n.id != 0 {
+                    let p = n.place();
+                    self.loot.bodies_scratch.push(BodyRef { id: NPC_BODY | n.id, kind: 0, x: p[0], y: p[1], z: p[2] });
+                }
+            }
+        }
+    }
+
+    // Body `k` of the last fill_bodies.
+    pub(crate) fn body_at(&self, k: usize) -> Option<BodyRef> {
+        self.loot.bodies_scratch.get(k).copied()
+    }
+
+    // ---- bodies and who is not the player (survive_npcday.rs)
+
+    // Is the player searching this one, or looking into it?
+    pub(crate) fn body_in_hand(&self, id: u32) -> bool {
+        self.loot.source.map_or(false, |t| t.key.what == ON_BODY && t.key.n == id as u64)
+    }
+
+    // What is on a body now: what is left of a searched one, else what a search would find.
+    pub(crate) fn body_holds(&self, id: u32, kind: FoeKind) -> Vec<Stack> {
+        let key = Key { what: ON_BODY, hx: 0, hy: 0, n: id as u64 };
+        if let Some(i) = self.loot.stored_at(key) {
+            return self.loot.stored[i].items.clone();
+        }
+        self.roll_source(&Target { key: key, thing: kind, index: 0, x: 0.0, y: 0.0, z: 0.0, rx: 0.0, ry: 0.0 })
+    }
+
+    // An NPC has taken from a body, and this stays on it. One the player has not searched is still to be searched.
+    pub(crate) fn body_keeps(&mut self, id: u32, items: Vec<Stack>) {
+        let key = Key { what: ON_BODY, hx: 0, hy: 0, n: id as u64 };
+        if let Some(i) = self.loot.stored_at(key) {
+            self.loot.stored[i].items = items;
+            return;
+        }
+        if id & NPC_BODY != 0 {
+            if let Some(i) = self.npcs.at(id & !NPC_BODY) {
+                if self.npcs.list[i].dead {
+                    self.npcs.list[i].day.left = items;
+                    return;
+                }
+            }
+        }
+        match self.loot.rummaged.iter().position(|s| s.key == key) {
+            Some(i) => self.loot.rummaged[i].items = items,
+            None => self.loot.rummaged.push(Stored { key: key, items: items }),
+        }
+    }
+
+    // What NPCs have to do with what is on an unsearched body: a dead one's own things, or what was left of a zombie's.
+    fn npc_body(&self, key: Key) -> Option<Vec<Stack>> {
+        let id = key.n as u32;
+        if id & NPC_BODY != 0 {
+            // (one that has lain its time out has nothing: it is no zombie to draw things for)
+            return Some(match self.npcs.at(id & !NPC_BODY) {
+                Some(i) if self.npcs.list[i].dead => self.npcs.list[i].day.left.clone(),
+                _ => Vec::new(),
+            });
+        }
+        self.loot.rummaged.iter().find(|s| s.key == key).map(|s| s.items.clone())
     }
 
     // The loot seed of a house: the world's and the lot's.
@@ -1062,6 +1134,11 @@ impl Survival {
     fn roll_source(&self, t: &Target) -> Vec<Stack> {
         let mut out: Vec<Stack> = Vec::new();
         let n = t.key.n as u32;
+        if self.npcs.on && t.key.what == ON_BODY {
+            if let Some(items) = self.npc_body(t.key) {
+                return items;
+            }
+        }
         if t.key.what == IN_CRATE {
             loot::crate_contents(n, &mut out);
             return out;
@@ -1130,10 +1207,18 @@ impl Survival {
             return;
         }
         self.loot.search = None;
+        // (an NPC may have been at the body meanwhile; and a dead NPC's gun has its rounds beside it, not in it)
+        let mut fresh = true;
+        if self.npcs.on && t.key.what == ON_BODY {
+            self.loot.pending = self.roll_source(&t);
+            fresh = t.key.n as u32 & NPC_BODY == 0;
+        }
         let mut items: Vec<Stack> = Vec::new();
         for i in 0..self.loot.pending.len() {
             items.push(self.loot.pending[i]);
-            self.not_empty(self.loot.pending[i].item);
+            if fresh {
+                self.not_empty(self.loot.pending[i].item);
+            }
         }
         let n = items.len() as f64;
         self.loot.stored.push(Stored { key: t.key, items: items });

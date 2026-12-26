@@ -107,6 +107,20 @@ the number battle royale's first step (players hurt players, [modes.md](modes.md
 
 These are first settings for the owner to change.
 
+## What they do all day
+
+While it knows of no foe, an NPC is offered errands (`survive_npcday.rs`), and what it takes is gone for the player.
+
+- **Things** on the ground within 700 units, seen or in the house with it, and in the house it is in (a front is opened first): a gun better than its own or its first, rounds for it, bandages under 3, food and drink by how empty it is and how
+  few it carries (under 5), a bigger backpack, wood and nails for a builder. Everything else stays.
+- **Bodies** within 700 units, of zombies and NPCs, once each: 2.5 s, then the same rule. A dead NPC has all it carried on it, the rounds in its guns beside them, for as long as it lies there; the player searches it with E like any body.
+- **Houses** within 1500 units whose things are laid out (those round the player): it goes in, and is done with it when nothing useful is left or after 25 s. It remembers the last 24.
+- **A builder** takes the nearest dwelling for its own, boards up the ground floor windows and bars the outer doors but one, at the player's cost in wood, nails and time, then keeps watch inside. Short of materials, food or water it goes
+  out, no farther than 1500 units from home.
+- **Eating, drinking, dressing wounds** takes 1.5 to 2.5 s, and a blow or a shot of its own stops it, as it does any errand.
+
+Not yet: windows of upper floors, metal on a beam or plates, airdrop crates, and houses far from the player (their things are not laid out).
+
 ## Trying them out
 
 Console: `npc bandit veteran 3`, `npc scavenger`, `npc builder wary`, `npc list`, `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what the nearest knows and wants, over its head).
