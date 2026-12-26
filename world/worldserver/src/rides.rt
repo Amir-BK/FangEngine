@@ -252,6 +252,10 @@ fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64, tilt: Tilt) -> Tell
 #[unconfined]
 fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
     let ride = Ride::from_bytes(v.home.kind, &v.ride)?;
+    // (an aircraft that was in the air, or lay wrecked, is not taken: the seed's one stands on its spot again)
+    if !ride.stays() {
+        return None;
+    }
     let home = seeds(v.home);
     let seeded = rules::seeded(world, &home)?;
     if seeded.style != v.style || seeded.look != v.look || seeded.paint != v.paint {

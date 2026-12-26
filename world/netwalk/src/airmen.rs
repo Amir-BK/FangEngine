@@ -5,13 +5,13 @@
 
 use worldlib::fleetair;
 use worldlib::fleet::{self, Home, Ride, Stand, DIVER, HELICOPTER, PLANE, STANDS, WRECK};
-use worldlib::ride::{DiveRide, LESS, MORE, OPEN};
+use worldlib::ride::{DiveRide, BRAKE, LESS, MORE, OPEN};
 use worldlib::obstacle::Obstacle;
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
 
-use crate::ladder::{end, put_in};
-use crate::wheels::{homes, line_of, record, settle_round, write_records, Gang, Said, Wheel};
+use crate::ladder::{end, players, put_in};
+use crate::wheels::{homes, line_of, record, settle_round, told_line, write_records, Gang, Said, Wheel};
 use crate::Check;
 
 const METRE: f64 = 1.0 / 0.03; // game units
@@ -81,7 +81,7 @@ fn carry(mut world: World, save: &str, kept: &str) {
         let mut records = Vec::new();
         record(&mut records, AN2, &(plane, stand, ride.bytes()), [(at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32], 0);
         let written = write_records(save, 1, &records);
-        check.line(written && moved == 8, &format!("an An-2 is written into the save at the end of a runway, and {} players put beside it and beside a helicopter", moved));
+        check.line(written && moved == players(kept).len(), &format!("an An-2 is written into the save at the end of a runway, and {} players put beside it and beside a helicopter", moved));
         done = true;
         break;
     }
@@ -551,11 +551,76 @@ fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// ---- tools/check-saves.sh
+
+// One leaves the An-2 away from its spot, two go up in the helicopter and one of them jumps with the parachute. What the server holds of the
+// An-2 then goes into `out`, and the lines stay open: the server is killed with one of them flying and one in the air.
+fn keep(stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(1), "five come: two beside an An-2, one who stays there, two beside a helicopter");
+    g.run(1.0);
+    let in_plane = g.board(PILOT, homes[0], AN2);
+    g.press(PILOT, 128, 128, MORE, 3.0);
+    g.press(PILOT, 128, 128, LESS | BRAKE, 8.0);
+    g.press(PILOT, 128, 128, BRAKE, 2.0);
+    let left = g.leave(PILOT);
+    let stood = g.until(20.0, |g| g.all[STAYS].stands.get(&AN2).map_or(false, |t| t.how == STANDS && t.seats.iter().all(|&s| s == 0)));
+    check.line(in_plane && left && stood, "one taxies the An-2 off and leaves it: it stands there");
+    let up = g.board(FLIER, homes[1], 0) && g.board(WITH, homes[1], 0);
+    let ground = height(&g, STAYS);
+    let limit = g.now() + 60.0;
+    while g.now() < limit && height(&g, FLIER) - ground < 260.0 * METRE {
+        stick(&mut g, FLIER, 128, MORE);
+        g.frame();
+    }
+    stick(&mut g, FLIER, 128, 0);
+    let out_of_it = jumps(&mut g, WITH);
+    pulls(&mut g, WITH, true);
+    g.run(5.0);
+    check.line(up && out_of_it && g.all[WITH].place == 3 && g.all[FLIER].id != 0, &format!("two go up in the helicopter, and one of them jumps, {:.0} m up: one flies and one falls", (height(&g, FLIER) - ground) / METRE));
+    let mut text = String::new();
+    if let Some(t) = g.all[STAYS].stands.get(&AN2) {
+        text.push_str(&told_line(AN2, t, t.how, t.at));
+    }
+    check.line(text.lines().count() == 1, "what the server holds of the An-2 is written down");
+    std::fs::write(out, text).unwrap();
+    println!("READY");
+    g.run(90.0);
+    end(&check);
+}
+
+// The server has been started again: the An-2 stands where it was left, the helicopter has no record, so the seed's stands on its spot, and
+// who flew and who fell stand on the ground.
+fn back(mut world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check::new();
+    let was = std::fs::read_to_string(out).unwrap();
+    let mut g = Gang::new(url, word, stamp, kept);
+    g.mute = true;
+    let there = g.arrive(1);
+    g.run(2.0);
+    let now: String = g.all[STAYS].stands.iter().map(|(&id, t)| told_line(id, t, t.how, t.at)).collect();
+    check.line(there && now == was && seats(&g, STAYS, AN2).is_empty(), &format!("the An-2 is there as it was left, with nobody in it, and nothing else: {} records", g.all[STAYS].stands.len()));
+    if now != was {
+        println!("     was {:?}\n     is  {:?}", was, now);
+    }
+    for (k, who) in [(FLIER, "flew"), (WITH, "fell")] {
+        let own = g.all[k].own.unwrap_or([0.0; 3]);
+        settle_round(&mut world, (own[0], own[1]), 2);
+        let above = (own[2] - world.footing(own[0], own[1])) / METRE;
+        check.line(g.all[k].who != 0 && g.all[k].id == 0 && g.all[k].place != 3 && above.abs() < 3.0, &format!("who {} is on the ground, {:.1} m above it, in no vehicle and not falling", who, above));
+    }
+    end(&check);
+}
+
 pub fn part(world: World, stamp: u32, args: &[String]) {
     let a = |n: usize| args[n].as_str();
     match a(0) {
         "carry" => carry(world, a(1), a(2)),
         "fly" => fly(world, stamp, a(1), a(2), a(3)),
+        "keep" => keep(stamp, a(1), a(2), a(3), a(4)),
+        "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
         _ => {
             println!("no such part of netwalk airmen: {}", a(0));
             std::process::exit(2);

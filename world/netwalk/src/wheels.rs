@@ -465,6 +465,17 @@ fn reseal(bytes: &mut [u8]) {
     bytes[14..22].copy_from_slice(&sum.to_le_bytes());
 }
 
+// A save of format 6 that the repository keeps is of the island as it was then: it is made one of this island's.
+pub fn restamp(stamp: u32, from: &str, to: &str) {
+    let mut bytes = std::fs::read(from).unwrap();
+    assert!(&bytes[..8] == b"FANGSAVE" && bytes[8] == 6, "no save of format 6");
+    // (the body starts with the graves, 16 bytes each, and the stamp comes after them)
+    let at = 24 + 16 * (bytes[22] as usize | (bytes[23] as usize) << 8);
+    bytes[at..at + 4].copy_from_slice(&stamp.to_le_bytes());
+    reseal(&mut bytes);
+    std::fs::write(to, bytes).unwrap();
+}
+
 // ---- tools/check-saves.sh
 
 // One drives a car off and leaves it, another pedals a little way and stays on the bicycle. What the server holds then goes into `out`, and
@@ -501,7 +512,7 @@ fn keep(stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
     end(&check);
 }
 
-fn told_line(id: u32, t: &Told, how: u8, at: [u64; 3]) -> String {
+pub fn told_line(id: u32, t: &Told, how: u8, at: [u64; 3]) -> String {
     format!("{} {} {} {} {} {} {} {} {} {} {} {}\n", id, t.home.kind, t.home.cx, t.home.cy, t.home.n, how, at[0], at[1], at[2], t.looks[0], t.looks[1], t.looks[2])
 }
 
