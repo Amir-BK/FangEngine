@@ -278,6 +278,11 @@ fn idle(c: &mut Check) {
     let mut shot = 0;
     for seed in [4, 5, 6] {
         let (mut g, _) = start(seed);
+        // (one where he began, whom the circle may take; two in the middle of the town, where the others come)
+        if seed != 4 {
+            let at = round(&g).at;
+            g.teleport(at[0], at[1], 0.0);
+        }
         let mut frames = 0;
         let mut most = 0;
         while frames < 30 * 400 && round(&g).winner.is_none() {
@@ -301,7 +306,7 @@ fn idle(c: &mut Check) {
             None => bad.push(format!("seed {}: the player's end is not told", seed)),
         }
     }
-    c.line(bad.is_empty() && long <= 390.0, &format!("a round with a player who stands idle ends with one winner, at the latest after {:.0} s, and nobody else comes{}", long, bad.iter().map(|s| format!("; {}", s)).collect::<String>()));
+    c.line(bad.is_empty() && long <= 445.0, &format!("a round with a player who stands idle ends with one winner, at the latest after {:.0} s, and nobody else comes{}", long, bad.iter().map(|s| format!("; {}", s)).collect::<String>()));
     c.line(shot >= 1, &format!("who killed him is told: a bot with its name, level and weapon ({} of 3)", shot));
 }
 
@@ -375,7 +380,14 @@ pub fn run(c: &mut Check) {
     rounds(c);
     inside_and_outside(c);
     places_and_winning(c);
+}
+
+// The long ones, parts of their own so that they run beside the others.
+pub fn run_out(c: &mut Check) {
     idle(c);
+}
+
+pub fn run_far(c: &mut Check) {
     far_side(c);
     same(c);
 }

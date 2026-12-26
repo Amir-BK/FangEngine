@@ -4,7 +4,7 @@
 // circle's middle is told from the middle of the first one.
 
 pub const SEATS: u32 = 12;     // who begins: the player and eleven bots
-pub const START_R: i32 = 3667; // the first circle: 110 m
+pub const START_R: i32 = 6667; // the first circle: 200 m (at 110 m half of them were dead after 30 s, before most had a weapon)
 pub const STAGES: usize = 4;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -15,11 +15,11 @@ pub struct Stage {
     pub harm: u32,   // health a second from who is outside, while this stage lasts
 }
 
-// 6 minutes 10 to the last circle, which is nothing: whoever is left then has at most 13 seconds.
+// 7 minutes 5 to the last circle, which is nothing: whoever is left then has at most 13 seconds.
 pub const TABLE: [Stage; STAGES] = [
-    Stage { wait: 90_000, shrink: 45_000, radius: 2333, harm: 1 }, // 70 m
-    Stage { wait: 60_000, shrink: 40_000, radius: 1333, harm: 2 }, // 40 m
-    Stage { wait: 45_000, shrink: 30_000, radius: 600, harm: 4 },  // 18 m
+    Stage { wait: 100_000, shrink: 60_000, radius: 4000, harm: 1 }, // 120 m
+    Stage { wait: 70_000, shrink: 50_000, radius: 2167, harm: 2 },  // 65 m
+    Stage { wait: 45_000, shrink: 40_000, radius: 833, harm: 4 },   // 25 m
     Stage { wait: 30_000, shrink: 30_000, radius: 0, harm: 8 },
 ];
 

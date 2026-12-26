@@ -54,22 +54,23 @@ after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FA
 The launcher's last Game Mode, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
 bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
 
-- **A round.** The player and 11 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) begin with a jacket, trousers and a daypack, evenly spaced on a ring of 97 m round a village or town, the player at a seat drawn
-  by lot. Weapons lie about (24 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and the houses have their loot. All of them are awake wherever the player stands, and a house that has opened stays open within 270 m.
+- **A round.** The player and 11 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) begin with a jacket, trousers and a daypack, evenly spaced on a ring of 176 m round a village or town, the player at a seat drawn
+  by lot. Weapons lie about (24 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and the houses have their loot. All of them are awake wherever the player stands, and a house that has opened stays open within 420 m.
 - **The circle** (`world/survival/src/royale.rs`: pure, integers, a seed and a time say everything, so that it can become plain Rattle). Each next circle lies wholly in the last.
 
 | Stage | It stands | It closes | to a radius of | Outside, health a second |
 |---|---|---|---|---|
-| start | | | 110 m | |
-| 1 | 90 s | 45 s | 70 m | 1 |
-| 2 | 60 s | 40 s | 40 m | 2 |
-| 3 | 45 s | 30 s | 18 m | 4 |
+| start | | | 200 m | |
+| 1 | 100 s | 60 s | 120 m | 1 |
+| 2 | 70 s | 50 s | 65 m | 2 |
+| 3 | 45 s | 40 s | 25 m | 4 |
 | 4 | 30 s | 30 s | nothing | 8 |
 
-  A round is over after 6 minutes 23 at the latest. With a player who stands idle it took 4 to 5.
+  A round is over after 7 minutes 18 at the latest. How large the first circle is sets the pace: at 110 m half of the bots were gone after about 30 s, before most had found a weapon. At 200 m, in 12 rounds of bots
+  alone, half were gone after 2 min 30 to 4 min 45 (the middle one 2 min 55) and one was left after 5 min 10 to 6 min 55 (5 min 50). A player who stands idle mostly lives until the circle takes him, after about 3 min.
 - **The end.** A death gives the place (bots left, and one) and who did it: a bot's name, level and weapon, or the circle. The last one alive is told that he won. Should the last bots and the player fall in the same step, the player has won.
   Enter begins the next round, in another town with other loot.
-- **On the screen:** how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at its nearest) this circle in white and the next in orange; in the world a see-through wall 18 m high (`royaledraw.rs`).
+- **On the screen:** no food and water; how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at its nearest) this circle in white and the next in orange; in the world a see-through wall 18 m high (`royaledraw.rs`).
 - **Seeds.** `FANG_ROYALE_SEED=N` names the first round's; without it a window takes the clock's and a picture or check 1. A tape has it.
 - **Checked** by `survivalcheck royale`.
 - **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the choice of a town and its seats, which needs chunks loaded and so a host of its own;

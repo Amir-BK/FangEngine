@@ -25,8 +25,8 @@ use crate::world::World;
 
 const SEAT_R: f64 = START_R as f64 * 0.88;    // the ring they begin on
 const SCATTER_R: f64 = START_R as f64 * 0.90; // and where the weapons lie
-const NEAR: i32 = 5;                          // chunks to each side of the town's middle that are loaded before anybody is put there
-const ROOMS_KEEP: i32 = 9;                    // chunks: a house that has opened stays open this far off, so that nobody is shut in one
+const NEAR: i32 = 7;                          // chunks to each side of the town's middle that are loaded before anybody is put there
+const ROOMS_KEEP: i32 = 14;                   // chunks: a house that has opened stays open this far off, so that nobody is shut in one
 const REACH: f64 = 4.0 * START_R as f64;      // everybody is awake across the whole circle, wherever the player stands in it
 const TOWN_UNITS: f64 = 40.0 * 960.0;         // roads.rs: a region of the lattice has one town at most
 const LAND: usize = 22;                       // of 25 places in the circle that have to be dry

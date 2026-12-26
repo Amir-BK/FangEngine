@@ -1076,12 +1076,15 @@ fn aboard(gpu: &mut Gpu, s: &Survival, l: &Layout) {
 
 fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let x = (24.0 * l.u) as i32;
-    let y = l.h - (FOOT * l.u) as i32 - 4 * row_high(l);
+    let eats = s.round.is_none(); // (in a round nobody grows hungry: royale.rs)
+    let y = l.h - (FOOT * l.u) as i32 - if eats { 4 } else { 2 } * row_high(l);
     let n = &s.needs;
     meter(gpu, l, x, y, "health", n.health, 30.0);
-    meter(gpu, l, x, y + row_high(l), "food", n.food, 20.0);
-    meter(gpu, l, x, y + 2 * row_high(l), "water", n.water, 20.0);
-    meter(gpu, l, x, y + 3 * row_high(l), "stamina", n.stamina, if n.winded { 101.0 } else { 0.0 });
+    if eats {
+        meter(gpu, l, x, y + row_high(l), "food", n.food, 20.0);
+        meter(gpu, l, x, y + 2 * row_high(l), "water", n.water, 20.0);
+    }
+    meter(gpu, l, x, l.h - (FOOT * l.u) as i32 - row_high(l), "stamina", n.stamina, if n.winded { 101.0 } else { 0.0 });
     let mut over = y - row_high(l);
     if n.bleeding > 0 {
         let text = if n.bleeding > 1 { format!("bleeding x{}", n.bleeding) } else { "bleeding".to_string() };

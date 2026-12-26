@@ -110,6 +110,8 @@ fn main() {
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
     if part("royale") { royale::run(&mut c); }
+    if part("royaleidle") { royale::run_out(&mut c); }
+    if part("royalefar") { royale::run_far(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }
     if part("pads") { pads::run(&mut c); }
