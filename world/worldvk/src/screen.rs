@@ -7,7 +7,6 @@
 use fang::color::Color;
 use fang::host::Input;
 use fangvk::gpu::Gpu;
-use worldlib::fleetair;
 use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
 use worldlib::skydive;
@@ -132,7 +131,8 @@ impl Screen {
                     let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
                     measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 }
-                if f.airborne() && !self.map.open {
+                let jumps = if game.led.is_some() { game.ride_prompts().iter().any(|t| t.1 == "Jump") } else { f.airborne() };
+                if jumps && !self.map.open {
                     // out of the door: how far the holding of F has come
                     let done = (f.jump_progress() * 10.0 + 0.5) as usize;
                     let text = if done == 0 { "Hold F to jump".to_string() } else { format!("Hold F to jump  {}{}", "|".repeat(done.min(10)), ".".repeat(10 - done.min(10))) };
@@ -198,18 +198,8 @@ impl Screen {
             }
         }
         if !self.map.open {
-            // in a shared world: into a car or on to a bicycle, out of it, over to a free wheel
-            let mut told = game.ride_prompts();
-            // (and over to a free stick, from any other place of an aircraft)
-            if let Some(led) = &game.led {
-                let flown = led.convoy.mine.filter(|m| m.place != 0 && led.convoy.seats(m.id).first() == Some(&0));
-                let aircraft = flown.and_then(|m| led.convoy.stand(m.id)).map_or(false, |s| fleetair::is_aircraft(s.home.kind));
-                if aircraft {
-                    told.retain(|t| t.0 != "R");
-                    told.insert(0, ("R", "Take the stick"));
-                }
-            }
-            for (i, (key, words)) in told.into_iter().enumerate() {
+            // in a shared world: into a vehicle, out of it, over to a free wheel or stick (the way out in the air has its line above)
+            for (i, (key, words)) in game.ride_prompts().into_iter().filter(|t| t.1 != "Jump").enumerate() {
                 prompt(gpu, foot - (i as i32) * (30.0 * u) as i32, u, key, words);
             }
         }

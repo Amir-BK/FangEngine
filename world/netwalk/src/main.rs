@@ -11,10 +11,12 @@
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
+//   netwalk air [keys|circuit|circuit-bad|jumps|wrong|handover]   aircraft, jumps and parachutes, with a stand-in for the server, see air.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
+mod air;
 mod ground;
 mod horde;
 mod ladder;
@@ -990,6 +992,10 @@ const SPOTS: [(f64, f64); 5] = [(0.0, 0.0), (40.0, 0.0), (-40.0, 0.0), (0.0, 40.
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // (no server, and a world of each player's own: nothing of what follows)
+    if args[1] == "air" {
+        return air::run(args.get(2));
+    }
     let number = |n: usize, or: f64| args.get(n).and_then(|s| s.parse().ok()).unwrap_or(or);
     let mut check = Check::new();
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);

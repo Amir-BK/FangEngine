@@ -399,6 +399,7 @@ impl Game {
 
     // One's own fall and its end as led.rs would show them, for the checks and pictures of a client with no server.
     pub fn pretend_fall(&mut self, fall: Option<&Fall>, input: &Input) {
+        self.look_in_air(input);
         self.show_fall(fall, input);
     }
 
@@ -409,6 +410,22 @@ impl Game {
     // How far one of a shared world's aircraft that stands is seen (game units): as far as the game for one sees its own.
     pub(crate) fn standing_reach(&self) -> f64 {
         (self.reach as f64) * 100.0 + 800.0
+    }
+
+    // The mouse in the air: it turns the camera, which says where one turns to (flightkeys.rs), and with Alt only looks round.
+    pub(crate) fn look_in_air(&mut self, input: &Input) {
+        let (dx, dy) = (input.mouse_dx(), input.mouse_dy());
+        if dx != 0 || dy != 0 {
+            let (dyaw, dtilt) = (-(dx as f32) * self.mouse_sens, (dy as f32) * self.mouse_sens);
+            if input.alt() {
+                self.boom.free_look(dyaw, dtilt);
+            } else {
+                self.boom.look(dyaw, dtilt);
+            }
+        }
+        if !input.alt() {
+            self.boom.free_return(input.dt);
+        }
     }
 
     // Once a frame in a shared world: one's own fall, or none. The figure, the boom camera and the view's turn are as for one.
@@ -422,18 +439,6 @@ impl Game {
         };
         let dt = input.dt;
         let jumped = self.dive.is_none();
-        let (dx, dy) = (input.mouse_dx(), input.mouse_dy());
-        if dx != 0 || dy != 0 {
-            let (dyaw, dtilt) = (-(dx as f32) * self.mouse_sens, (dy as f32) * self.mouse_sens);
-            if input.alt() {
-                self.boom.free_look(dyaw, dtilt);
-            } else {
-                self.boom.look(dyaw, dtilt);
-            }
-        }
-        if !input.alt() {
-            self.boom.free_return(dt);
-        }
         let moved = |r: &DiveRide| {
             let mut d = r.dive();
             d.x += f.off[0];

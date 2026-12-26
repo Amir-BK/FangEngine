@@ -22,10 +22,10 @@ use fang::batch::Batch;
 use fang::host::Input;
 use fang::math::{atan2, Quat, Vec3};
 use worldlib::convoy::{Falling, Rolling};
-use worldlib::fleet::{Home, Stand, ROLLS, STANDS, WRECK};
+use worldlib::fleet::{Home, Ride, Stand, ROLLS, STANDS, WRECK};
 use worldlib::fleetair::{HELICOPTER, PLANE};
 use worldlib::flight::{self, GU};
-use worldlib::flightshown::{Fall, Stick};
+use worldlib::flightshown::Fall;
 use worldlib::game::Game;
 use worldlib::ride::{self, Aircraft, DiveRide, Flown};
 use worldlib::skydive::Dive;
@@ -167,7 +167,7 @@ impl Scene {
     }
 
     // Before the game's step.
-    pub fn before(&mut self, game: &mut Game, input: &Input) {
+    pub fn before(&mut self, game: &mut Game) {
         if !self.ready {
             self.begin(game);
         }
@@ -206,17 +206,20 @@ impl Scene {
                 let outside = self.name == "ride";
                 if let Some(led) = game.led.as_mut() {
                     led.convoy.seated(1, self.place);
+                    led.placed = true;
                 }
-                let r = game.led.as_ref().and_then(|l| l.convoy.rolling.first().cloned());
-                if let (Some(r), Some(f)) = (r, game.flight.as_mut()) {
+                if let Some(f) = game.flight.as_mut() {
                     f.cam_kind = if outside { flightlib::model::CameraKind::Chase } else { flightlib::model::CameraKind::Cockpit };
-                    f.show(&mut game.world, None, Some((&r, self.place)), input, 1.0);
                 }
             }
             "pilot" => {
-                if let (Some(now), Some(f)) = (self.stick, game.flight.as_mut()) {
-                    let s = Stick { id: 1, before: now, now: now, part: 0.0, off: [0.0; 4] };
-                    f.show(&mut game.world, Some(&s), None, input, 1.0);
+                if let Some(now) = self.stick {
+                    self.record(game, 1, PLANE, ROLLS, now.body().place(), self.angle(0.0), 0.0, 0.0, &[ME]);
+                    if let Some(led) = game.led.as_mut() {
+                        led.convoy.seated(1, 0);
+                        led.ride = Some(Ride::Air(now));
+                        led.placed = true;
+                    }
                 }
             }
             "crowd" => {

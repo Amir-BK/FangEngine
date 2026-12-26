@@ -1715,7 +1715,7 @@ fn run_offscreen(width: i32, height: i32) {
         let input = worldlib::pointer::keys(&mut game, &input); // edit mode takes its clicks and keys
         let seen = screen.map.for_game(&input);
         if let Some(s) = sky.as_mut() {
-            s.before(&mut game, &seen);
+            s.before(&mut game);
         }
         game.update(&seen);
         if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {

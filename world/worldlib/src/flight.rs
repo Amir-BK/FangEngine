@@ -489,7 +489,7 @@ pub struct Flight {
     alone_for: [f32; 2], // seconds since the jump,
     lever: [f32; 2],    // the power lever as it was left,
     wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in
-    jump: f32,          // seconds F has been held in the air; negative: not held since it was pressed there
+    pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
 
@@ -847,20 +847,17 @@ impl Flight {
                 if rising & KEY_B != 0 {
                     self.ctl.assist = !self.ctl.assist;
                 }
-                self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-                let (mx, my) = stick_motion(input);
-                self.stick.feed(mx, my, dt);
+                let k = self.hands(input, mouse_scale);
                 let axis = |a: bool, b: bool| -> f32 { (if a { 1.0 } else { 0.0 }) - (if b { 1.0 } else { 0.0 }) };
                 let pitch = clamp(self.stick.elevator() + 0.78 * axis(input.down(), input.up()), -1.0, 1.0);
                 let roll = clamp(self.stick.aileron() + 0.80 * axis(input.right(), input.left()), -1.0, 1.0);
-                let yaw = axis(input.strafe_right(), input.strafe_left());
-                let coll = axis(input.thrust() || input.page_up(), input.ctrl() || input.brake() || input.page_down());
+                let coll = axis(k.throttle_up, k.throttle_down);
                 let hc = HeliControls {
                     pitch: pitch,
                     roll: roll,
-                    yaw: yaw,
+                    yaw: k.rudder,
                     collective: coll,
-                    trim_notches: input.wheel(),
+                    trim_notches: k.notches,
                     auto_hover: self.ctl.assist,
                 };
                 self.plane.step_helicopter(dt, &hc, &g);
@@ -961,11 +958,20 @@ impl Flight {
                 0.0
             };
         }
-        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
-        let (mx, my) = stick_motion(input);
-        self.stick.feed(mx, my, dt);
+        let mut k = self.hands(input, mouse_scale);
         // down pulls, up pushes, left and right roll
         let (e, a) = key_stick(self.stick.elevator(), self.stick.aileron(), input.down(), input.up(), input.right(), input.left());
+        k.elevator = e;
+        k.aileron = a;
+        self.player.controls(&self.plane, &self.ctl, &k, dt)
+    }
+
+    // The mouse moves the stick, and the keys that are not the arrows say what they say (elevator and aileron are left to whoever asks).
+    // The game for one flies by it, and flightkeys.rs sends it to the server.
+    pub(crate) fn hands(&mut self, input: &Input, mouse_scale: f32) -> Keys {
+        self.stick.sensitivity = (1.0 / 90.0) * mouse_scale;
+        let (mx, my) = stick_motion(input);
+        self.stick.feed(mx, my, input.dt);
         let mut ru = 0.0;
         if input.strafe_right() {
             ru += 1.0;
@@ -973,17 +979,16 @@ impl Flight {
         if input.strafe_left() {
             ru -= 1.0;
         }
-        let k = Keys {
-            elevator: e,
-            aileron: a,
+        Keys {
+            elevator: 0.0,
+            aileron: 0.0,
             rudder: ru,
             // Shift, Page Up and the wheel give power; Ctrl, X and Page Down take it away
             throttle_up: input.thrust() || input.page_up(),
             throttle_down: input.ctrl() || input.brake() || input.page_down(),
             notches: input.wheel(),
             space: input.fire(),
-        };
-        self.player.controls(&self.plane, &self.ctl, &k, dt)
+        }
     }
 
     // ---------------------------------------------------------------- out of the door, and what is left behind

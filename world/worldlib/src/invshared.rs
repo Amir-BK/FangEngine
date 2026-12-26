@@ -51,7 +51,7 @@ impl Around {
         self.cargo.clear();
         for i in 0..led.shelves.lying.len() {
             let l = led.shelves.lying[i];
-            if led.placed && walker::reaches_lying(world, &led.feet, l.at, &mut self.scratch) {
+            if led.placed && !led.in_air() && walker::reaches_lying(world, &led.feet, l.at, &mut self.scratch) {
                 self.near.push(Thing { id: l.id, item: l.stack.item, count: l.stack.count });
             }
         }
