@@ -1,6 +1,7 @@
 // ways - the way to a place, room and cover (worldlib::survive_npcways). In two towns: ways outdoors, into houses, upstairs and from house to house, walked by
-// NPCs that only follow View::way; a second's walk along every direction said to be free; cover in made-up fights; and what it all takes. The times are the only
-// thing here that is not the same every run.
+// NPCs that only follow View::way; a second's walk along every direction said to be free; cover in made-up fights; ways to and from the cover; ways longer than
+// the squares of a search reach; dead ends and a wood with rocks and fences, planted for it; and what it all takes. The times are printed and not judged: they are the only thing
+// here that is not the same every run.
 //   npccheck ways          both towns
 //   npccheck ways K        only town K (0: the one in the middle of the map)
 //   npccheck ways K say    and every way, direction and place that failed
@@ -17,7 +18,7 @@ use worldlib::character::{Character, BODY_RADIUS, RUN_SPEED};
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::housewalk;
-use worldlib::obstacle::Obstacle;
+use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_ROCK, KIND_TRUNK};
 use worldlib::survive_npcs::{Driver, Newcomer, Npc, Spot};
 use worldlib::survive_npcways::{COVER_CHEST, COVER_HEAD, SIDE_STEP, STANDING, THERE};
 use worldlib::walker::{self, Press};
@@ -87,10 +88,10 @@ fn unmoved(g: &Game, p: [f64; 3], r: f64, near: &mut Vec<Obstacle>) -> bool {
 }
 
 // A place to stand under the open sky.
-fn outdoors(g: &Game, rng: &mut Rng, mid: (f64, f64), near: &mut Vec<Obstacle>) -> Option<[f64; 3]> {
+fn outdoors(g: &Game, rng: &mut Rng, mid: (f64, f64), spread: f64, near: &mut Vec<Obstacle>) -> Option<[f64; 3]> {
     for _ in 0..40 {
-        let x = mid.0 + (rng.next_f32() as f64 * 2.0 - 1.0) * AROUND;
-        let y = mid.1 + (rng.next_f32() as f64 * 2.0 - 1.0) * AROUND;
+        let x = mid.0 + (rng.next_f32() as f64 * 2.0 - 1.0) * spread;
+        let y = mid.1 + (rng.next_f32() as f64 * 2.0 - 1.0) * spread;
         let p = [x, y, g.world.footing(x, y)];
         if g.world.water_over(x, y) <= 0.0 && !g.world.indoors(x, y, p[2] + 30.0) && !g.world.inside_building(x, y, p[2] + 10.0, near) && unmoved(g, p, 20.0, near) {
             return Some(p);
@@ -150,9 +151,9 @@ fn trips(g: &Game, seed: u32, mid: (f64, f64)) -> Vec<Trip> {
         while made < COUNT[kind] && tries < 600 {
             tries += 1;
             // (every other one from house to house begins upstairs)
-            let from = if kind == 3 { inside(g, &mut rng, mid, made % 2, &mut near) } else { outdoors(g, &mut rng, mid, &mut near) };
+            let from = if kind == 3 { inside(g, &mut rng, mid, made % 2, &mut near) } else { outdoors(g, &mut rng, mid, AROUND, &mut near) };
             let to = match kind {
-                0 => outdoors(g, &mut rng, mid, &mut near),
+                0 => outdoors(g, &mut rng, mid, AROUND, &mut near),
                 2 => inside(g, &mut rng, mid, 1, &mut near),
                 _ => inside(g, &mut rng, mid, 0, &mut near),
             };
@@ -223,6 +224,9 @@ fn walk_all(g: &mut Game, list: &Vec<Trip>, say: bool) -> Walked {
                 done[k] = true;
                 left -= 1;
                 let lost = s.npcs.list[i].going.lost;
+                for v in [tick as u64, p[0].to_bits(), p[1].to_bits(), p[2].to_bits(), lost as u64] {
+                    w.print = mix(w.print, v);
+                }
                 let (going_left, next_at) = (s.npcs.list[i].going.left, s.npcs.list[i].going.next);
                 if !unmoved(g, p, BODY_RADIUS - 2.0, &mut near) {
                     w.walled += 1;
@@ -247,8 +251,11 @@ fn walk_all(g: &mut Game, list: &Vec<Trip>, say: bool) -> Walked {
         }
         next += many;
     }
-    w.print = g.fingerprint()[3];
     w
+}
+
+fn mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(1099511628211)
 }
 
 fn open_doors(g: &Game) -> usize {
@@ -307,7 +314,7 @@ fn barred(g: &mut Game, seed: u32, mid: (f64, f64)) -> bool {
             g.world.set_door(at, false);
             g.world.bar_door(at, 100.0);
         }
-        let from = match outdoors(g, &mut rng, (to[0], to[1]), &mut near) {
+        let from = match outdoors(g, &mut rng, (to[0], to[1]), AROUND, &mut near) {
             Some(p) => p,
             None => return false,
         };
@@ -335,13 +342,14 @@ fn barred(g: &mut Game, seed: u32, mid: (f64, f64)) -> bool {
 }
 
 // Every direction said to be free is walked for a second: how many there were, and how many of them were blocked.
-fn room(g: &mut Game, seed: u32, mid: (f64, f64), say: bool) -> (usize, usize) {
+fn room(g: &mut Game, seed: u32, mid: (f64, f64), spread: f64, say: bool) -> (usize, usize, u64) {
     let mut rng = Rng::new(seed);
     let mut near = Vec::new();
     let mut body = Character::new();
     let (mut free, mut blocked) = (0, 0);
+    let mut print = 0;
     for round in 0..120 {
-        let at = if round % 4 == 3 { inside(g, &mut rng, mid, 0, &mut near) } else { outdoors(g, &mut rng, mid, &mut near) };
+        let at = if round % 4 == 3 && spread >= AROUND { inside(g, &mut rng, mid, 0, &mut near) } else { outdoors(g, &mut rng, mid, spread, &mut near) };
         let at = match at {
             Some(p) => p,
             None => continue,
@@ -354,6 +362,7 @@ fn room(g: &mut Game, seed: u32, mid: (f64, f64), say: bool) -> (usize, usize) {
         n.feet = body.feet();
         let far = g.survival.as_mut().unwrap().npc_room(&g.world, &n);
         for k in 0..WAYS {
+            print = mix(print, far[k].to_bits() as u64);
             if far[k] < ROOM {
                 continue;
             }
@@ -382,7 +391,7 @@ fn room(g: &mut Game, seed: u32, mid: (f64, f64), say: bool) -> (usize, usize) {
             }
         }
     }
-    (free, blocked)
+    (free, blocked, print)
 }
 
 struct Covered {
@@ -398,13 +407,13 @@ struct Covered {
 }
 
 // Made-up fights in the town: one here, the other so far off.
-fn cover(g: &mut Game, seed: u32, mid: (f64, f64), town: f64, fights: usize, say: bool) -> Covered {
+fn cover(g: &mut Game, seed: u32, mid: (f64, f64), town: f64, fights: usize, say: bool, found: &mut Vec<[f64; 3]>) -> Covered {
     let mut rng = Rng::new(seed);
     let mut near = Vec::new();
     let mut out: Vec<Spot> = Vec::new();
     let mut c = Covered { fights: 0, with: 0, spots: 0, seen: 0, stood: 0, round: 0, sides: [0; 3], print: 0, time: 0.0 };
     while c.fights < fights {
-        let at = match outdoors(g, &mut rng, mid, &mut near) {
+        let at = match outdoors(g, &mut rng, mid, town.min(AROUND), &mut near) {
             Some(p) => p,
             None => break,
         };
@@ -452,6 +461,7 @@ fn cover(g: &mut Game, seed: u32, mid: (f64, f64), town: f64, fights: usize, say
                 println!("      cover at {:.0} {:.0} {:.0} side {} from {:.0} {:.0}: seen {}, line {}, stands {}", s.at[0], s.at[1], s.at[2], s.side, from[0], from[1], seen, line, stands);
             }
             c.sides[(s.side + 1) as usize] += 1;
+            found.push(s.at);
         }
     }
     c
@@ -459,6 +469,7 @@ fn cover(g: &mut Game, seed: u32, mid: (f64, f64), town: f64, fights: usize, say
 
 struct Cost {
     plans: u32,
+    looked: u32, // squares, in all of them
     plan: f64,  // seconds of the calls that planned,
     ways: f64,  // of all calls,
     rooms: f64, // and of the rooms
@@ -466,14 +477,15 @@ struct Cost {
     steps: u32,
 }
 
-// 24 of them walking: the check steps them itself, so that only what is asked for here is timed.
-fn cost(g: &mut Game, list: &Vec<Trip>) -> Cost {
-    let mut c = Cost { plans: 0, plan: 0.0, ways: 0.0, rooms: 0.0, calls: 0, steps: 0 };
+// `many` of them walking: the check steps them itself, so that only what is asked for here is timed.
+fn cost(g: &mut Game, list: &Vec<Trip>, many: usize) -> Cost {
+    let mut c = Cost { plans: 0, looked: 0, plan: 0.0, ways: 0.0, rooms: 0.0, calls: 0, steps: 0 };
     let mut ids: Vec<u32> = Vec::new();
     let mut body = Character::new();
     let mut near = Vec::new();
     let mut turn = 0;
-    for k in 0..24 {
+    let looked = survival(g).npcs.ways.looked;
+    for k in 0..many {
         let t = list[(k * 7) % list.len()];
         let s = g.survival.as_mut().unwrap();
         let id = s.npc_spawn(&g.world, newcomer(t.from, t.from_in));
@@ -520,8 +532,175 @@ fn cost(g: &mut Game, list: &Vec<Trip>) -> Cost {
             s.npcs.list[i] = n;
         }
     }
+    c.looked = survival(g).npcs.ways.looked.wrapping_sub(looked);
     survival(g).npcs.list.clear();
     c
+}
+
+// The best of three times, which a busy machine spoils the least: a plan and a frame of 1/60 s, in ms.
+fn timed(g: &mut Game, list: &Vec<Trip>, many: usize) -> (Cost, f64, f64) {
+    let (mut plan, mut frame) = (1.0e9f64, 1.0e9f64);
+    let mut last = cost(g, list, many);
+    for round in 0..3 {
+        if round > 0 {
+            last = cost(g, list, many);
+        }
+        plan = plan.min(last.plan / last.plans.max(1) as f64 * 1000.0);
+        frame = frame.min((last.ways + last.rooms) / (last.steps as f64 / 30.0 * 60.0) * 1000.0);
+    }
+    (last, plan, frame)
+}
+
+// What stands round a town, by kind.
+fn kinds(g: &Game, mid: (f64, f64)) -> String {
+    let mut n = [0usize; 10];
+    for s in g.world.slots.iter() {
+        for o in s.obs.iter() {
+            if (o.x - mid.0).abs() < AROUND && (o.y - mid.1).abs() < AROUND {
+                n[o.kind as usize] += 1;
+            }
+        }
+    }
+    let names = ["houses", "trunks", "rocks", "poles", "cars", "fences and hedges", "boats", "posts and pumps", "blocks", "bicycles"];
+    let mut said = String::new();
+    for k in 0..10 {
+        said.push_str(&format!("{}{} {}", if k > 0 { ", " } else { "" }, n[k], names[k]));
+    }
+    said
+}
+
+// To places of cover and on from there: `spots` are hard against something.
+fn by_cover(g: &mut Game, seed: u32, mid: (f64, f64), spots: &Vec<[f64; 3]>, say: bool) -> (usize, usize) {
+    let mut rng = Rng::new(seed);
+    let mut near = Vec::new();
+    let mut list = Vec::new();
+    let mut k = 0;
+    while list.len() < 40 && k < spots.len() {
+        let spot = spots[k];
+        k += 7;
+        if let Some(p) = outdoors(g, &mut rng, (spot[0], spot[1]), 700.0, &mut near) {
+            if flat(spot, p) >= 200.0 && (spot[0] - mid.0).abs() < AROUND && (spot[1] - mid.1).abs() < AROUND {
+                list.push(Trip { kind: 0, from: spot, from_in: false, to: p });
+                list.push(Trip { kind: 0, from: p, from_in: false, to: spot });
+            }
+        }
+    }
+    let w = walk_all(g, &list, say);
+    (w.arrived[0], w.all[0])
+}
+
+// Two ways longer than the squares of one search reach.
+fn far_ways(g: &Game, seed: u32, mid: (f64, f64)) -> Vec<Trip> {
+    let mut rng = Rng::new(seed);
+    let mut near = Vec::new();
+    let mut list = Vec::new();
+    for _ in 0..4000 {
+        if list.len() == 2 {
+            break;
+        }
+        if let (Some(a), Some(b)) = (outdoors(g, &mut rng, mid, AROUND, &mut near), outdoors(g, &mut rng, mid, AROUND, &mut near)) {
+            let d = flat(a, b);
+            if d >= 2300.0 && d <= 2800.0 {
+                list.push(Trip { kind: 0, from: a, from_in: false, to: b });
+            }
+        }
+    }
+    list
+}
+
+fn plant(g: &mut Game, o: Obstacle) {
+    if let Some(i) = g.world.get((o.x / 1000.0).floor() as i32, (o.y / 1000.0).floor() as i32) {
+        g.world.slots[i].obs.push(o);
+    }
+}
+
+// Dead ends a little wider than a body, on open ground: at several places against the squares of a search, so that in some of them no square is free.
+fn slots(g: &mut Game, mid: [f64; 3], say: bool) -> (usize, usize) {
+    let kept: Vec<usize> = g.world.slots.iter().map(|s| s.obs.len()).collect();
+    let mut list = Vec::new();
+    for k in 0..8 {
+        let (x, y) = (mid[0] + ((k % 2) as f64) * 300.0 - 150.0, mid[1] + ((k / 2) as f64) * 123.0 - 185.0);
+        let z = g.world.footing(x, y);
+        // two sides and a back, open towards +x
+        for (dx, dy, hu, hv) in [(0.0, -17.0, 20.0, 3.0), (0.0, 17.0, 20.0, 3.0), (-23.0, 0.0, 3.0, 20.0)] {
+            let mut o = Obstacle::new(KIND_FENCE);
+            o.x = x + dx;
+            o.y = y + dy;
+            o.hu = hu;
+            o.hv = hv;
+            o.z0 = z;
+            o.top = z + 36.0;
+            plant(g, o);
+        }
+        // from its far end to a place behind it
+        let (fx, tx) = (x - 4.0, x - 120.0);
+        list.push(Trip { kind: 0, from: [fx, y, g.world.footing(fx, y)], from_in: false, to: [tx, y, g.world.footing(tx, y)] });
+    }
+    let w = walk_all(g, &list, say);
+    for (i, s) in g.world.slots.iter_mut().enumerate() {
+        s.obs.truncate(kept[i]);
+    }
+    (w.arrived[0], w.all[0])
+}
+
+// A wood with rocks and two fences where nothing stood: ways through it, room in it and cover among it.
+fn wood(t: &mut Tally, g: &mut Game, town: (f64, f64), say: bool) {
+    let mut rng = Rng::new(31);
+    let mut near = Vec::new();
+    let mut mid = None;
+    for _ in 0..4000 {
+        if let Some(p) = outdoors(g, &mut rng, town, AROUND, &mut near) {
+            g.world.obstacles_near(p[0], p[1], 360.0, &mut near);
+            if near.is_empty() && g.world.water_over(p[0] + 300.0, p[1]) <= 0.0 && g.world.water_over(p[0] - 300.0, p[1]) <= 0.0 {
+                mid = Some(p);
+                break;
+            }
+        }
+    }
+    let mid = match mid {
+        Some(p) => p,
+        None => return t.line(false, "a wood: no open ground for it"),
+    };
+    let (came, of) = slots(g, mid, say);
+    t.line(came == of, &format!("out of dead ends a little wider than a body: {} of {}", came, of));
+    for k in 0..70 {
+        let x = mid[0] + (rng.next_f32() as f64 * 2.0 - 1.0) * 250.0;
+        let y = mid[1] + (rng.next_f32() as f64 * 2.0 - 1.0) * 250.0;
+        let z = g.world.footing(x, y);
+        let o = if k < 56 { Obstacle::circle(KIND_TRUNK, x, y, 6.0 + 8.0 * rng.next_f32() as f64, z, z + 160.0) } else { Obstacle::circle(KIND_ROCK, x, y, 20.0 + 20.0 * rng.next_f32() as f64, z, z + 46.0) };
+        plant(g, o);
+    }
+    for side in [-1.0, 1.0] {
+        let mut o = Obstacle::new(KIND_FENCE);
+        o.x = mid[0] + side * 120.0;
+        o.y = mid[1] + side * 60.0;
+        o.hu = 3.0;
+        o.hv = 170.0;
+        o.z0 = g.world.footing(o.x, o.y);
+        o.top = o.z0 + 36.0;
+        plant(g, o);
+    }
+    // straight through, from one side to the other
+    let mut list = Vec::new();
+    for k in 0..24 {
+        let a = TWO_PI * k as f32 / 24.0;
+        let end = |way: f64| {
+            let (x, y) = (mid[0] + cos(a) as f64 * 330.0 * way, mid[1] + sin(a) as f64 * 330.0 * way);
+            [x, y, g.world.footing(x, y)]
+        };
+        let (from, to) = (end(1.0), end(-1.0));
+        if unmoved(g, from, 16.0, &mut near) && unmoved(g, to, 16.0, &mut near) {
+            list.push(Trip { kind: 0, from: from, from_in: false, to: to });
+        }
+    }
+    let w = walk_all(g, &list, say);
+    t.line(w.all[0] >= 16 && w.arrived[0] * 100 >= w.all[0] * 95 && w.walled == 0, &format!("a wood: {} of {} ways through trunks, rocks and fences arrive in time", w.arrived[0], w.all[0]));
+    let at = (mid[0], mid[1]);
+    let (free, blocked, _) = room(g, 33, at, 260.0, say);
+    t.line(free > 100 && blocked == 0, &format!("a wood: room: {} of {} directions said to be free were blocked", blocked, free));
+    let mut found = Vec::new();
+    let c = cover(g, 35, at, 240.0, 60, say, &mut found);
+    t.line(c.spots > 0 && c.seen == 0 && c.stood == 0 && c.round == 0 && c.with * 5 >= c.fights * 4, &format!("a wood: cover in {} of {} fights, {} places ({} over the top); {} do not hide, {} cannot be stood on, {} have no line to the side", c.with, c.fights, c.spots, c.sides[1], c.seen, c.stood, c.round));
 }
 
 pub fn run(t: &mut Tally) {
@@ -537,7 +716,7 @@ pub fn run(t: &mut Tally) {
             continue;
         }
         let mid = (at[k].0, at[k].1);
-        let streets = at[k].2.min(AROUND);
+        let streets = at[k].2.min(AROUND); // (made-up fights are within this of the middle)
         let mut g = town(mid);
         let list = trips(&g, 71 + k as u32, mid);
         let w = walk_all(&mut g, &list, say);
@@ -549,30 +728,45 @@ pub fn run(t: &mut Tally) {
             all += w.all[kind];
         }
         walled += w.walled;
+        println!("      town {} at {:.0} {:.0}, {} open houses; round it {}", k, mid.0, mid.1, houses(&g, mid).len(), kinds(&g, mid));
+        println!("      {}; {} lost; the slowest took {:.0} % of its time", said, w.lost, w.slowest * 100.0);
         t.line(opened > 0, &format!("town {}: {} doors were opened on the way", k, opened));
-        println!("      town {} at {:.0} {:.0} (streets to {:.0}), {} open houses: {}; {} lost; the slowest took {:.0} % of its time", k, mid.0, mid.1, at[k].2, houses(&g, mid).len(), said, w.lost, w.slowest * 100.0);
-        let (free, blocked) = room(&mut g, 5 + k as u32, mid, say);
+        let (free, blocked, rooms) = room(&mut g, 5 + k as u32, mid, AROUND, say);
         t.line(free > 100 && blocked == 0, &format!("town {}: room: {} of {} directions said to be free were blocked within a second's walk", k, blocked, free));
-        let c = cover(&mut g, 9 + k as u32, mid, streets, 100, say);
+        let mut spots = Vec::new();
+        let c = cover(&mut g, 9 + k as u32, mid, streets, 100, say, &mut spots);
         t.line(c.spots > 0 && c.seen == 0 && c.stood == 0 && c.round == 0, &format!("town {}: cover: {} places ({} right, {} over the top, {} left); {} do not hide, {} cannot be stood on, {} have no line to the side", k, c.spots, c.sides[0], c.sides[1], c.sides[2], c.seen, c.stood, c.round));
         t.line(c.with * 5 >= c.fights * 4, &format!("town {}: cover in {} of {} fights", k, c.with, c.fights));
-        let kept_out = barred(&mut g, 13 + k as u32, mid);
-        t.line(kept_out, &format!("town {}: a barred house is a wall: no way in, and one says so", k));
-        let spent = cost(&mut g, &list);
-        let secs = spent.steps as f64 / 30.0;
-        let frame = (spent.ways + spent.rooms) / (secs * 60.0) * 1000.0;
-        let plan = spent.plan / spent.plans.max(1) as f64 * 1000.0;
-        println!("      cost: {} plans ({:.1} a second each) of {:.3} ms; room {:.3} ms a call; cover {:.3} ms a call", spent.plans, spent.plans as f64 / secs / 24.0, plan, spent.rooms / spent.calls.max(1) as f64 * 1000.0, c.time / c.fights.max(1) as f64 * 1000.0);
-        t.line(plan < 0.15 && frame < 0.2, &format!("town {}: a plan takes {:.3} ms, and all of 24 walking {:.3} ms a frame of 1/60 s", k, plan, frame));
         if !twice {
             twice = true;
             // the same again, from the start
             let mut g = town(mid);
             let list = trips(&g, 71 + k as u32, mid);
             let again = walk_all(&mut g, &list, false);
-            let _ = room(&mut g, 5 + k as u32, mid, false);
-            let d = cover(&mut g, 9 + k as u32, mid, streets, 100, false);
-            t.line((again.print, d.print) == (w.print, c.print), "the same run twice gives the same numbers");
+            let (_, _, more) = room(&mut g, 5 + k as u32, mid, AROUND, false);
+            let d = cover(&mut g, 9 + k as u32, mid, streets, 100, false, &mut Vec::new());
+            t.line((again.print, more, d.print) == (w.print, rooms, c.print), "the same run twice gives the same numbers: ticks and places of every way, room and cover");
+        }
+        let (came, of) = by_cover(&mut g, 41 + k as u32, mid, &spots, say);
+        t.line(of >= 24 && came * 100 >= of * 95, &format!("town {}: {} of {} ways to and from places of cover arrive in time", k, came, of));
+        let kept_out = barred(&mut g, 13 + k as u32, mid);
+        t.line(kept_out, &format!("town {}: a barred house is a wall: no way in, and one says so", k));
+        // what it takes: counted and judged, timed and printed
+        let (spent, plan, frame) = timed(&mut g, &list, 24);
+        let secs = spent.steps as f64 / 30.0;
+        let rate = spent.plans as f64 / secs / 24.0;
+        let squares = spent.looked / spent.plans.max(1);
+        println!("      cost (best of 3): a plan {:.3} ms (aim: under 0.15), 24 walking {:.3} ms a frame of 1/60 s (aim: under 0.2); room {:.3} ms a call, cover {:.3} ms a call", plan, frame, spent.rooms / spent.calls.max(1) as f64 * 1000.0, c.time / c.fights.max(1) as f64 * 1000.0);
+        t.line(rate < 2.5 && squares < 600, &format!("town {}: {:.1} plans a second for each, of {} squares on average", k, rate, squares));
+        let far = far_ways(&g, 51 + k as u32, mid);
+        let w = walk_all(&mut g, &far, say);
+        t.line(w.all[0] == 2 && w.arrived[0] == 2 && w.walled == 0, &format!("town {}: {} of {} ways of 2300 to 2800 units arrive in time", k, w.arrived[0], w.all[0]));
+        if far.len() == 2 {
+            let (spent, plan, _) = timed(&mut g, &far, 2);
+            println!("      their plans: {} squares on average, {:.3} ms each", spent.looked / spent.plans.max(1), plan);
+        }
+        if k == 0 {
+            wood(t, &mut g, mid, say);
         }
     }
     t.line(all > 0 && arrived * 100 >= all * 95, &format!("{} of {} ways arrive in time", arrived, all));
