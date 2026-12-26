@@ -1700,7 +1700,7 @@ fn run_offscreen(width: i32, height: i32) {
         }
         game.update(&seen);
         if let (Some(s), Some(o)) = (sky.as_mut(), scene.online.as_mut()) {
-            s.after(&mut game, o);
+            s.after(&mut game, o, &input);
             o.show_others(&mut game, input.dt, Vec::new());
         }
         screen.set_size(gpu.width(), gpu.height());

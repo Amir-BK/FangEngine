@@ -11,6 +11,9 @@
 //   wreck    an An-2 that lies on its nose
 //   cabin    a passenger's look out of the cabin (FANG_SKY_PLACE: the place, 1 to 7)
 //   ride     the same passenger's outside camera
+//   helicabin  the same in a helicopter (1 to 3)
+//   free     the passenger of an aircraft whose first place is empty
+//   fall     one's own fall under the canopy
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
@@ -22,9 +25,10 @@ use worldlib::convoy::{Falling, Rolling};
 use worldlib::fleet::{Home, Stand, ROLLS, STANDS, WRECK};
 use worldlib::fleetair::{HELICOPTER, PLANE};
 use worldlib::flight::{self, GU};
-use worldlib::flightshown::Stick;
+use worldlib::flightshown::{Fall, Stick};
 use worldlib::game::Game;
-use worldlib::ride::{Aircraft, Flown};
+use worldlib::ride::{self, Aircraft, DiveRide, Flown};
+use worldlib::skydive::Dive;
 use worldlib::walker;
 
 use crate::online::{Online, Wishes};
@@ -44,6 +48,7 @@ pub struct Scene {
     free: bool, // the camera is the scene's, not the game's
     frame: u32,
     stick: Option<Flown>,
+    falls: Option<DiveRide>,
 }
 
 impl Scene {
@@ -57,7 +62,7 @@ impl Scene {
             Ok(v) => v.trim().parse::<u8>().unwrap_or(1),
             Err(_) => 1,
         };
-        Some(Scene { name: name, place: place, ready: false, at: (0.0, 0.0), along: (1.0, 0.0), ground: 0.0, eye: [0.0; 3], look: [0.0; 3], free: true, frame: 0, stick: None })
+        Some(Scene { name: name, place: place, ready: false, at: (0.0, 0.0), along: (1.0, 0.0), ground: 0.0, eye: [0.0; 3], look: [0.0; 3], free: true, frame: 0, stick: None, falls: None })
     }
 
     // The company that draws the others' figures and names: with no server behind it.
@@ -93,9 +98,9 @@ impl Scene {
             self.ground = game.world.footing(self.at.0, self.at.1);
         }
         let (eye, look) = match self.name.as_str() {
-            "pilot" | "cabin" | "ride" => ([0.0; 3], [0.0; 3]),
+            "pilot" | "cabin" | "ride" | "helicabin" | "free" | "fall" => ([0.0; 3], [0.0; 3]),
             "by300" => (self.point(0.0, 0.0, 2.0), self.point(300.0, 40.0, 50.0)),
-            "far" => (self.point(0.0, 0.0, 30.0), self.point(2500.0, 0.0, 180.0)),
+            "far" => (self.point(0.0, 0.0, 30.0), self.point(2500.0, 0.0, 350.0)),
             "heli" => (self.point(-10.0, 0.0, 2.0), self.point(30.0, 0.0, 9.0)),
             "divers" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
             "wreck" => (self.point(14.0, 14.0, 4.0), self.point(30.0, 0.0, 2.0)),
@@ -115,6 +120,19 @@ impl Scene {
             let mut plane = flightlib::model::Plane::new(start, heading);
             plane.set_inner(0.0, (p[2] / GU) as f32);
             self.stick = Some(Flown { air: Aircraft::boarded(false, plane, origin).ride(), alone: 0 });
+        }
+        if self.name == "fall" {
+            // five seconds out of an aircraft 250 m up, the parachute opened at once
+            let p = self.point(60.0, 0.0, 250.0);
+            game.world.stream((p[0] / 1000.0).floor() as i32, (p[1] / 1000.0).floor() as i32, 2, 0);
+            let mut r = DiveRide::of(&Dive::new(p[0], p[1], p[2], [0.0, 0.0, 0.0], 0.0));
+            let mut landed = None;
+            for k in 0..150 {
+                let held = if k == 0 { ride::OPEN } else { 0 };
+                let press = walker::Press { ahead: 128, aside: 128, held: held, yaw: 0, pitch: walker::turn_of(1.5707964) };
+                ride::dive(&game.world, &mut r, &press, false, &mut landed);
+            }
+            self.falls = Some(r);
         }
         self.ready = true;
     }
@@ -160,7 +178,7 @@ impl Scene {
         }
         match self.name.as_str() {
             "by300" => self.rolls(game, 1, PLANE, self.point(300.0, 40.0, 50.0), self.angle(QUARTER), 0.03, 0.15, 45.0, &[2]),
-            "far" => self.rolls(game, 1, PLANE, self.point(2500.0, 0.0, 180.0), self.angle(QUARTER), 0.0, 0.0, 45.0, &[2]),
+            "far" => self.rolls(game, 1, PLANE, self.point(2500.0, 0.0, 350.0), self.angle(QUARTER), 0.0, 0.0, 45.0, &[2]),
             "heli" => self.rolls(game, 1, HELICOPTER, self.point(30.0, 0.0, 9.0), self.angle(QUARTER), -0.08, 0.1, 15.0, &[2, 3]),
             "divers" => {
                 self.diver(game, 2, self.point(30.0, -9.0, 32.0), 1.0, 0.0, self.angle(QUARTER));
@@ -178,12 +196,13 @@ impl Scene {
                 let at = stood.body().place();
                 self.record(game, 1, PLANE, STANDS, at, self.angle(0.0), 0.0, 0.0, &[2, 3, 4, 5, 6, 7, 8, 9]);
             }
-            "cabin" | "ride" => {
+            "cabin" | "ride" | "helicabin" | "free" => {
                 let at = self.point(-150.0, 60.0, 90.0);
                 let mut seats = [0u16; 8];
-                seats[0] = 2;
+                seats[0] = if self.name == "free" { 0 } else { 2 };
                 seats[(self.place & 7) as usize] = ME;
-                self.rolls(game, 1, PLANE, at, self.angle(0.0), 0.02, 0.0, 45.0, &seats);
+                let kind = if self.name == "helicabin" { HELICOPTER } else { PLANE };
+                self.rolls(game, 1, kind, at, self.angle(0.0), 0.02, 0.0, 45.0, &seats);
                 let outside = self.name == "ride";
                 if let Some(led) = game.led.as_mut() {
                     led.convoy.seated(1, self.place);
@@ -217,7 +236,7 @@ impl Scene {
     }
 
     // After it: the camera where the picture is taken from, and the counts.
-    pub fn after(&mut self, game: &mut Game, online: &Online) {
+    pub fn after(&mut self, game: &mut Game, online: &Online, input: &Input) {
         if self.free {
             let d = [self.look[0] - self.eye[0], self.look[1] - self.eye[1], self.look[2] - self.eye[2]];
             game.cam.x = self.eye[0];
@@ -228,6 +247,20 @@ impl Scene {
             game.cam_pos = Vec3::new(((game.cam.x - game.ox) * 0.01) as f32, (game.cam.alt * 0.01) as f32, ((game.cam.y - game.oy) * 0.01) as f32);
             let turn = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), game.cam.yaw);
             game.cam_orient = turn.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), game.cam.pitch)).normalized();
+        }
+        if self.name == "fall" {
+            if let Some(ride) = self.falls {
+                game.pretend_fall(Some(&Fall { before: ride, now: ride, part: 0.0, off: [0.0; 3] }), input);
+                // (the step has set the view for the figure it had: again for the one that falls)
+                game.cam_pos = Vec3::new(((game.cam.x - game.ox) * 0.01) as f32, (game.cam.alt * 0.01) as f32, ((game.cam.y - game.oy) * 0.01) as f32);
+                let turn = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), game.cam.yaw);
+                game.cam_orient = turn.mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), game.cam.pitch)).normalized();
+            }
+        }
+        if self.frame == 60 {
+            if let Some(line) = online.wheels_line(game) {
+                eprintln!("skyscene: wheels {}", line);
+            }
         }
         if self.name == "crowd" && self.frame == 60 {
             let mut b = Batch::new();

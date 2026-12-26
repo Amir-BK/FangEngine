@@ -308,6 +308,11 @@ impl Online {
         }
     }
 
+    // FANG_ONLINE_LOG's line of the vehicles, for the checks of a client with no server.
+    pub fn wheels_line(&self, game: &Game) -> Option<String> {
+        self.fleet.log(game)
+    }
+
     // What the figures that the last `draw` had to draw are made of, for its counts.
     pub fn figure_vertices(&self) -> usize {
         self.bodies.iter().filter(|b| b.seen && b.far <= DRAWN).map(|b| b.ch.dressed().map_or(0, |m| m.indices.len())).sum()

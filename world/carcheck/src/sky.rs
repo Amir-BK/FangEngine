@@ -10,10 +10,11 @@ use worldlib::convoy::{Falling, Mine, Rolling};
 use worldlib::fleet::{Home, Stand, ROLLS, STANDS, WRECK};
 use worldlib::fleetair::{self, HELICOPTER, PLANE};
 use worldlib::flight::{self, GU};
-use worldlib::flightshown::{self, Stick};
+use worldlib::flightshown::{self, Fall, Stick};
 use worldlib::game::Game;
 use worldlib::obstacle::Obstacle;
-use worldlib::ride::{self, Aircraft, Flown};
+use worldlib::ride::{self, Aircraft, DiveRide, Flown};
+use worldlib::skydive::Dive;
 use worldlib::sounding::{self, Emitter};
 use worldlib::survive_sounds::Once;
 use worldlib::walker;
@@ -272,4 +273,34 @@ pub fn check(rep: &mut Report) {
     let far = flightshown::figure_aboard(&g, 9, 0).is_none();
     let seat = near.unwrap_or(Vec3::ZERO);
     rep.check("a.inside", near.is_some() && far, "who is aboard is drawn inside up to 90 m", &format!("seat {} {} {}, from far none {}", fx(seat.x as f64, 2), fx(seat.y as f64, 2), fx(seat.z as f64, 2), far));
+
+    // one's own fall, the parachute opened at once: the figure and the camera are where it is, and after the landing it stands and the canopy lies
+    let before_any = canopies(&g);
+    let mut now = DiveRide::of(&Dive::new(at.0, at.1, ground + 150.0 * GU, [0.0, 0.0, 0.0], 0.0));
+    let mut landed = None;
+    let (mut under, mut boom, mut there, mut steps) = (false, 0.0f64, true, 0u32);
+    while landed.is_none() && steps < 3000 {
+        let before = now;
+        let held = if steps == 0 { ride::OPEN } else { 0 };
+        let press = walker::Press { ahead: 128, aside: 128, held: held, yaw: 0, pitch: walker::turn_of(1.5707964) };
+        g.world.stream((now.dive().x / 1000.0).floor() as i32, (now.dive().y / 1000.0).floor() as i32, 1, 0);
+        ride::dive(&g.world, &mut now, &press, false, &mut landed);
+        steps += 1;
+        if landed.is_none() {
+            g.pretend_fall(Some(&Fall { before: before, now: now, part: 1.0, off: [0.0; 3] }), &input(0));
+            if steps == 200 {
+                let d = now.dive();
+                there = (g.ch.x - d.x).abs() < 1.0 && (g.ch.y - d.y).abs() < 1.0 && (g.ch.z - d.z).abs() < 1.0;
+                under = g.dive.map_or(false, |v| v.now.open > 0.9) && canopies(&g) > before_any;
+                let (dx, dy, dz) = (g.cam.x - d.x, g.cam.y - d.y, g.cam.alt - d.z);
+                boom = (dx * dx + dy * dy + dz * dz).sqrt() / GU;
+            }
+        }
+    }
+    let mut stands = false;
+    if let Some(l) = landed {
+        g.pretend_landing(&l);
+        stands = g.dive.is_none() && g.landed.is_some() && (g.ch.z - l.z).abs() < 1.0 && canopies(&g) > before_any;
+    }
+    rep.check("a.fall", there && under && stands && boom > 2.0 && boom < 40.0, "one's own fall and landing are shown as in the game for one", &format!("there {}, under the canopy {}, camera {} m, stands after {} steps {}", there, under, fx(boom, 1), steps, stands));
 }

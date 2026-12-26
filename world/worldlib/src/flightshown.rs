@@ -393,6 +393,15 @@ impl Game {
         }
     }
 
+    // One's own fall and its end as led.rs would show them, for the checks and pictures of a client with no server.
+    pub fn pretend_fall(&mut self, fall: Option<&Fall>, input: &Input) {
+        self.show_fall(fall, input);
+    }
+
+    pub fn pretend_landing(&mut self, l: &Landed) {
+        self.show_landing(l);
+    }
+
     // How far one of a shared world's aircraft that stands is seen (game units): as far as the game for one sees its own.
     pub(crate) fn standing_reach(&self) -> f64 {
         (self.reach as f64) * 100.0 + 800.0

@@ -202,7 +202,8 @@ impl Screen {
             if let Some(led) = &game.led {
                 let flown = led.convoy.mine.filter(|m| m.place != 0 && led.convoy.seats(m.id).first() == Some(&0));
                 let aircraft = flown.and_then(|m| led.convoy.stand(m.id)).map_or(false, |s| fleetair::is_aircraft(s.home.kind));
-                if aircraft && !told.iter().any(|t| t.0 == "R") {
+                if aircraft {
+                    told.retain(|t| t.0 != "R");
                     told.insert(0, ("R", "Take the stick"));
                 }
             }
