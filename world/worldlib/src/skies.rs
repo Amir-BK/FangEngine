@@ -35,6 +35,7 @@ pub struct Clap {
 pub struct Skies {
     pub time: f64,         // seconds of weather gone by
     pub held: Option<u8>,  // a spell set by hand (weather::CLEAR ...); None: the seed's own
+    pub misty: bool,       // mist by hand (`weather mist`), whatever the hour; no spell of the rules
     pub now: Weather,      // what the rules say
     pub rain: f64,         // how hard it rains and snows and how much of a storm it is, 0 to 1, eased
     pub snow: f64,
@@ -64,6 +65,7 @@ impl Skies {
         Skies {
             time: 0.0,
             held: None,
+            misty: false,
             now: now,
             rain: 0.0,
             snow: 0.0,
@@ -86,7 +88,7 @@ impl Skies {
     pub fn start(seed: &Seed, text: &str) -> Option<Skies> {
         let mut s = Skies::new(seed);
         let t = text.trim();
-        if t == "auto" {
+        if t == "auto" || (t == "mist" && s.set(t)) {
             return Some(s);
         }
         if t.len() > 5 && &t[..5] == "auto:" {
@@ -116,13 +118,20 @@ impl Skies {
 
     // The console: `auto` or a spell. False if it is neither.
     pub fn set(&mut self, word: &str) -> bool {
+        if word == "mist" {
+            self.held = Some(weather::CLEAR);
+            self.misty = true;
+            return true;
+        }
         if word == "auto" {
             self.held = None;
+            self.misty = false;
             return true;
         }
         match weather::spell_named(word) {
             Some(k) => {
                 self.held = Some(k);
+                self.misty = false;
                 true
             }
             None => false,

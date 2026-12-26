@@ -178,7 +178,7 @@ One thread, one loop, no async runtime: at most 32 sockets.
 - **Everybody else a moment ago.** 15 snapshots a second; zombies and other players are drawn between two of them, 100 ms in the past and as much more as the line is uneven.
 - **Only what is near.** Zombies and things within 3 chunks, players within 1 km. A snapshot holds what changed since the last one sent, which is simple because the socket loses nothing. A zombie is about 12 bytes.
 - **A slow client** gets no new snapshot while the last is still unsent. One that is 256 KB or 10 s behind is let go.
-- **Shots** are decided by the server, along the client's direction from where the server has the player. Zombies are put back to where that player saw them, at most 200 ms.
+- **Shots** are decided by the server, along the client's direction from where the server has the player. Zombies are put back to where that player saw them; how far at most is for slice 5 (200 ms, as first planned here, is too little: [below](#for-slice-5-what-the-player-saw)).
 - **The same world, or none.** The first message has the protocol's and the generator's version. A client of another version is told to reload.
 
 The seams in the client exist: `Onslaught::prepare_figures` draws a list of `Figure`, whoever fills it, and screen and sound read `Survival::events`. Online, both come from the socket.
@@ -412,7 +412,7 @@ Zombies that only stand before one are no danger, and nobody could do anything a
 - **A blow.** The left mouse button, as in single player, whatever is in the hands. The client only says in its input that it strikes, and draws and sounds its own blow at once. The server strikes at most once in 20 steps, never for one who swims or climbs, and kills one: the nearest within single player's reach (2.25 m, 60 degrees to either side), on the same floor and in sight. There is nothing in it that could
   meet a player. The killed is buried as by the keeper's word, so its return and the save are those of slice 4. It is told for two seconds as one that falls; how long it lies there is the client's business.
 - **Others** see somebody strike by a count of two bits in the figure's state, so a report that is left out loses nothing.
-- **No looking back in time.** The server strikes where the zombies are when the input comes, not where the player saw them. They come nearer, not away, so a blow that looked good mostly is. Whether slice 5 needs more is for it to say.
+- **No looking back in time.** The server strikes where the zombies are when the input comes, not where the player saw them. They come nearer, not away, so a blow that looked good mostly is. Slice 5 needs more: [what the player saw](#for-slice-5-what-the-player-saw).
 - **Proved** (`minds::standin`): a blow of a zombie takes its whole time, whom it is for and which way does not change on the way, and nobody is caught except at the end of a lunge; from one blow of a player to the next go at least as many steps as were asked for. Reaches, times and lines of sight are worldlib's, out of single player's own tables.
 - **How it is checked** (`check-horde.sh`, lane `fists`, `world/netwalk`'s `standin.rs`): one steps aside three times and is not caught, then stands still and wakes elsewhere with the same full pack; one is behind a shut door with a zombie outside that hears it, strikes, and nothing happens to either until the player is outside again; the same is asked of the world with a zombie 1 m off, the door shut and open; one strikes with
   its back to them; a blow in every input comes no more often than it may; two fight, both see the same ones fall in the same step, and those stay dead over a restart. Nine planted
@@ -432,6 +432,33 @@ Zombies that only stand before one are no danger, and nobody could do anything a
 | `worldlib` | in `led.rs` `strikes`, `blows`, `taken`; in `shared.rs` the left button and `arms_at`; in `mob.rs` and `throng.rs` the states 5 to 8, `attacks`, `fell`, `swings`; in `survive_sounds.rs` their sounds |
 | `netplay`, `worldvk` | `moved` and its line; the `blows` of `online.rs` |
 | Checks | the lane `fists`, also in `check-all.sh`'s step `check-horde`; that a scripted player can step aside (`dodges` in `netwalk`), if the real blows need something else; the blow in `check-online.mjs` |
+
+### For slice 5: what the player saw
+
+Two things to settle before the protocol of slice 5 is fixed. Reckoned on 26 December 2026 from the numbers in the code; neither is built or tried. The questions come from the lessons "lag compensation" and "who shot first" of
+[gamedev-superpowers](https://github.com/gamedev-superpowers/gamedev-superpowers).
+
+**1. How far back a shot looks.** What a player shoots at was drawn at least 3 steps (100 ms) in the past (`company.rs`, `LEAST`), and on the line of our own checks, 100 ms each way, the server hears of it 200 ms later. That is 300 ms, and more with an uneven line
+or inputs that wait their turn. With a limit of 200 ms the zombie stands 100 ms from where it was aimed at: about 0.3 m for a walker and 0.5 m for a feral, whose radius is 0.4 m. A good shot at a feral that runs across would miss.
+
+- **The client says which step it was drawing**, with the input that shoots or strikes. `Ask::Step` has no place for it, and the server can only guess it from the delay.
+- **The server believes it within bounds:** not later than its own step, not earlier than the one said before, and not further back than the limit.
+- **The limit** is the longest delay we want to be fair to, there and back, plus how far in the past things are drawn. Proposed to begin with: 12 steps (400 ms). Against zombies a long one harms nobody. Where players hurt players ([modes.md](modes.md), R1) it means being
+  hit behind cover, so there it is to be chosen again.
+- **Check:** a zombie runs across, and a scripted player shoots at the middle of what it sees, with 0, 50 and 100 ms each way: nearly all hit. With 500 ms each way the limit holds. The log has how far back each shot looked.
+
+**2. Stepping aside at the last moment.** The same 300 ms count against whoever steps aside: the lunge is seen late, and the step arrives late. In single player a blow lands as soon as the player is in reach, from `hit_delay` into the lunge on; the stand-in's counts only at the lunge's end. So at the earliest:
+
+| | The blow lands, from the start of the wind-up | Of that left at 300 ms |
+|---|---|---|
+| Walker, police, soldier | 0.54 s | 0.24 s |
+| Feral | 0.39 s | 0.09 s |
+| Brute | 0.75 s | 0.45 s |
+
+So with single player's times a feral that is near could hardly be dodged on such a line.
+
+- **Proposed:** the server judges a blow by where the player was when *he* saw it land. It waits for the first input that was made with that step drawn, but no longer than the limit above, and then says whether it hit. The lunge is drawn at once all the same; only the wound comes later. Who says old steps on purpose gains nothing beyond the limit.
+- **Check:** the scripted player steps aside so that it is just out of reach on its own screen when the blow lands, and once a little too late, with 0, 50 and 100 ms each way: the server's answer is the one the player saw. The lane `fists` has somebody who steps aside, but not at the last moment.
 
 **Not measured, not tried.** What `sim` costs to prove: `hello.rt` needed 25 lines of invariants for 126 of code, and `survive_foes.rs` alone is 2,858 lines full of indices, so slices 4 and 5 may be cut in smaller
 ones after the first file. A save on `docker stop`, where the server is process 1. The step's time on the staging machine.

@@ -26,7 +26,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // Beyond the chunks: a ray-marched height map out to about 16 km with sun shadows and haze (fangvk/README.md), and on it stand-in trees, houses, and
 // flat strips of road, runway and apron (trees.rs).
-// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// FANG_WEATHER=auto|clear|mist|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
@@ -757,7 +757,7 @@ impl Scene {
 
     // After the game's update: the weather of now to the light and the clouds, and the clouds' clock.
     fn weather_step(&mut self, gpu: &mut Gpu, game: &Game, dt: f32) {
-        self.day.air = self.weather.update(game, dt);
+        self.day.air = self.weather.update(game, dt, self.day.when());
         // the weather needs an hour: it brings one if none is set, and takes it away again
         if self.day.air.is_some() {
             self.weather.brought = self.weather.brought || !self.day.on;

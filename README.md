@@ -496,7 +496,7 @@ biplane stands on the apron: walk up, press `F` to board, and fly.
   flying) and `FANG_DAY=20` lets a whole day pass in 20 minutes of play: dawn, noon, dusk and a blue moonlit night with stars in which
   one still sees where one walks. At night street lamps light the road below them, windows and porch lamps are warm, the rooms with
   somebody at home are lit in an open house too, and the car one drives has headlamps. With none of the three every picture is as before.
-- **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
+- **Weather** (in the richer look; `FANG_WEATHER=auto` or `clear`, `mist`, `windy`, `rain`, `storm`, `snow`, `blizzard`; the console's `weather WORD`;
   `world/worldgen/src/weather.rs`, `world/worldlib/src/skies.rs`, `world/worldvk/src/weather.rs`, `docs/design/weather.md`): the
   world's own spells, a function of its seed, or one that is held. Rain wets the ground and fills puddles, snow settles and thaws, clouds
   close, a storm brings lightning (`FANG_REDUCE_FLASHES=1`: a soft glow), and grass, bushes and trees bow in its gusts; above the clouds the sun shines. Rain hides and drowns out the
