@@ -157,7 +157,7 @@ impl Screen {
                     }
                 }
             }
-        } else if (self.mode == CAR && !dashed) || self.mode == BOAT || self.mode == BIKE {
+        } else if (self.mode == CAR && !dashed && !crate::dash::passenger(game)) || self.mode == BOAT || self.mode == BIKE {
             // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if let Some(d) = &game.dive {

@@ -12,6 +12,7 @@ use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
+use worldlib::fleet::{BIKE, CAR};
 use worldlib::game::Game;
 use worldlib::led::Led;
 use worldlib::clothes;
@@ -22,6 +23,7 @@ use survival::weapon::FISTS;
 
 use crate::figures::Figures;
 use crate::onlinebag::BagView;
+use crate::onlinefleet::FleetView;
 use crate::screen;
 use crate::survhud_draw::PROMPT;
 
@@ -280,6 +282,7 @@ pub struct Online {
     logged: f32, // seconds since it was
     bag: BagView,
     notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
+    fleet: FleetView,
 }
 
 impl Online {
@@ -288,7 +291,7 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new() }
     }
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
@@ -373,8 +376,26 @@ impl Online {
                     eprintln!("worldvk: online: {} wears {}", company.list[i].name, wears.summary());
                 }
             }
+            // Who sits in a vehicle is not on foot: a cyclist rides his bicycle, and who is in a car is named over its roof.
+            let seated = game.led.as_ref().and_then(|l| l.convoy.seat_of(who).and_then(|(id, _)| l.convoy.stand(id).map(|s| (id, s.home.kind))));
+            if let Some((id, kind)) = seated.filter(|s| s.1 == CAR || s.1 == BIKE) {
+                b.seen = false;
+                if kind == BIKE {
+                    let rolls = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id));
+                    if let Some(p) = rolls.and_then(|v| game.bikes.as_ref().and_then(|bikes| bikes.other_pedals(v))) {
+                        let (dx, dy) = (p.x - game.cam.x, p.y - game.cam.y);
+                        b.far = (dx * dx + dy * dy).sqrt();
+                        b.ch.ride(p, dt);
+                        b.seen = true;
+                    }
+                }
+                continue;
+            }
             b.seen = shown.is_some();
             if let Some(s) = shown {
+                if b.ch.riding() {
+                    b.ch.place(s.at[0], s.at[1], s.yaw); // it has got off
+                }
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
                 b.far = (dx * dx + dy * dy).sqrt();
                 b.ch.show_as(&s, &game.world);
@@ -432,10 +453,15 @@ impl Online {
         // (how many zombies are drawn, and the nearest three)
         let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
         eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
+        if let Some(wheels) = self.fleet.log(game) {
+            eprintln!("worldvk: online: wheels {}", wheels);
+        }
     }
 
-    // The others' figures, the nearest first, as far as there is room for them.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+    // The others' vehicles, then their figures, the nearest first, as far as there is room for them. `lamps`: how far the day's lamps
+    // are on (Daylight::lamps_on).
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps: f32, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+        self.fleet.draw(gpu, game, camera, lamps, scratch);
         for b in self.bodies.iter_mut() {
             let size = match b.ch.dressed() {
                 Some(m) => m.indices.len() * VERTEX_BYTES,
@@ -466,6 +492,7 @@ impl Online {
             }
         }
         if !map_open {
+            self.fleet.names(gpu, game, camera, &self.session.company.list, self.session.who, small);
             let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
             let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
             for b in self.bodies.iter() {

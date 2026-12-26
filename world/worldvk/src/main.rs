@@ -101,6 +101,7 @@ mod housemesh; // the real buildings beyond the chunks, out to FANG_VK_HOUSE_KM
 mod landmarks; // the sites' towers, walls and the memorial, beyond the chunks
 mod settings;
 mod online; // a world shared with others
+mod onlinefleet; // its vehicles
 mod basefile; // what was built, in a file (FANG_BASE)
 mod onlinebag; // and what one has there
 mod menu;
@@ -1101,7 +1102,7 @@ impl Scene {
             b.draw(gpu, game);
         }
         if let Some(o) = self.online.as_mut() {
-            o.draw(gpu, game, &self.camera, &mut self.figures, &mut self.skin_posed);
+            o.draw(gpu, game, &self.camera, self.day.lamps_on(), &mut self.figures, &mut self.skin_posed);
         }
         if game.character_visible() {
             let model = game.ch.pose(game.ox, game.oy);
