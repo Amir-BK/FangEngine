@@ -8,6 +8,7 @@
 pub mod clouds;
 pub mod compute;
 pub mod gpu;
+pub mod letters;
 pub mod load;
 pub mod marks;
 pub mod mesh;
