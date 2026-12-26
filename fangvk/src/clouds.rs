@@ -19,6 +19,7 @@ use crate::sys::*;
 pub const PERIOD: f64 = 7680.0; // renderer units (23 km): the weather map repeats; the 3D noise periods (480 and 96) divide it
 pub const PARAM_BYTES: usize = 224; // fourteen vec4, see cloud.frag
 pub const SHADE_SIDE: i32 = 1024; // the map of what the clouds do to the light (cloud.frag with SHADOW): texels across one PERIOD
+const SHADE_SUN: f32 = 0.999999; // that map is not made anew while the sun is within 0.08 degrees of where it was (the cosine)
 const HALF_ABOVE: i64 = 1280 * 720; // pixels of the frame
 const THIRD_ABOVE: i64 = 2560 * 1440; // and from here on at a third: the clouds are soft enough
 pub const WEATHER_N: usize = 512; // texels of the weather map (15 units, 45 m each), stored with a border of one texel
@@ -565,9 +566,7 @@ impl CloudPass {
             && wrapped_delta(time, self.shade_time, TIME_PERIOD) < 0.25
             && wrapped_delta(origin[0], self.shade_origin[0], PERIOD) < 0.5
             && wrapped_delta(origin[1], self.shade_origin[1], PERIOD) < 0.5
-            && sun[0] == self.shade_sun[0]
-            && sun[1] == self.shade_sun[1]
-            && sun[2] == self.shade_sun[2]
+            && sun[0] * self.shade_sun[0] + sun[1] * self.shade_sun[1] + sun[2] * self.shade_sun[2] > SHADE_SUN
             && cover == self.shade_cover
         {
             return;

@@ -29,7 +29,6 @@ const SUN_HIGH: f32 = 42.0; // its height at noon, degrees
 const MOON_FROM: f32 = 5.6; // from this hour to MOON_TO the sun is the light that casts shadows, else the moon
 const MOON_TO: f32 = 19.5;
 const LOW_LIGHT: f32 = 9.0; // shadows are not made by a light lower than this, degrees: they would be streaks
-const DIR_STEPS: f32 = 30.0; // the shadows' direction moves in steps of an hour / this: their edges hold still in between
 
 const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world (the rest only glow); DAY_LAMPS in all
 const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
@@ -142,10 +141,10 @@ fn moon_at(hours: f32, behind: f32) -> (f32, f32) {
     sun_at((hours - behind + 48.0) % 24.0)
 }
 
-// Where the light that casts the shadows comes from, at an hour taken in steps.
+// Where the light that casts the shadows comes from. It moves with every frame, as the disc in the sky does: in steps, however small, the end of a
+// tower's shadow is seen to jump. (Gpu::look_begin keeps the shadow maps' texels still on the ground meanwhile.)
 fn light_direction(hours: f32, behind: f32) -> Vec3 {
-    let h = ((hours * DIR_STEPS).floor() + 0.5) / DIR_STEPS;
-    let (az, el) = if h >= MOON_FROM && h < MOON_TO { sun_at(h) } else { moon_at(h, (behind * DIR_STEPS).floor() / DIR_STEPS) };
+    let (az, el) = if hours >= MOON_FROM && hours < MOON_TO { sun_at(hours) } else { moon_at(hours, behind) };
     direction(az, el.max(LOW_LIGHT))
 }
 
