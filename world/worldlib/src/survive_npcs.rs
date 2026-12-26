@@ -638,6 +638,9 @@ impl Survival {
         }
         let press = Press { ahead: if moves { byte(ahead) } else { 128 }, aside: if moves { byte(aside) } else { 128 }, held: held, yaw: walker::turn_of(n.look), pitch: 16384 };
         if let Some(body) = self.npcs.body.as_mut() {
+            // (one body for everybody: its pace on a felled tree is this one's)
+            let p = n.feet.place();
+            body.log_pace = world.logs.pace(world, p[0], p[1], p[2]) as f32;
             walker::walk(world, body, &mut n.feet, &press, &mut self.npcs.near);
         }
         n.crouch += ((if c.sneak { 1.0 } else { 0.0 }) - n.crouch).max(-CROUCH * STEP).min(CROUCH * STEP);

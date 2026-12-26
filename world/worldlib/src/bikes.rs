@@ -33,7 +33,7 @@ use crate::fingerprint::Mix;
 use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
 use crate::homing::{self, Clock};
-use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_LOG};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
 use crate::town::{self, HouseSpec};
 use crate::walker::{self, Press};
@@ -847,7 +847,7 @@ fn in_something(world: &World, p: &Placed, z: f64, near: &mut Vec<Obstacle>) -> 
     }
     world.obstacles_near(p.x, p.y, AROUND, near);
     world.felled_near(p.x, p.y, AROUND, near);
-    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
+    near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && o.kind != KIND_LOG && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
 }
 
 // The bicycles that stand in chunk (cx, cy): the one answer for the game and for a server. They are those of standing_bikes that nothing else

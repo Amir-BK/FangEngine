@@ -10,7 +10,7 @@ use fang::math::{clamp, cos, sin, PI};
 use crate::character::{wrap_angle, BODY_RADIUS, SWIM_IN};
 use crate::flight::GU;
 use crate::housewalk::STEP_UP;
-use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX};
+use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_LOG};
 use crate::walker::STEP;
 use crate::world::World;
 
@@ -195,7 +195,7 @@ fn walls(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacl
     let mut moved = false;
     for k in 0..near.len() {
         let o = near[k];
-        if o.kind == KIND_BLOCK && world.blocks.any() {
+        if o.kind == KIND_BLOCK && world.blocks.any() || o.kind == KIND_LOG {
             continue; // (they say themselves whom they stop)
         }
         let top = if o.is_box() { roof_of(world, &o, *x, *y) } else { o.top };
@@ -204,7 +204,22 @@ fn walls(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<Obstacl
         }
         moved = o.push_out(x, y, BODY_RADIUS) || moved;
     }
+    moved = world.logs.any() && world.logs.push(world, x, y, BODY_RADIUS, z) || moved;
     world.blocks.push(x, y, BODY_RADIUS, z) || moved
+}
+
+// floor, and the felled trees: one lands on their hump, or on top of a trunk. (They are ground to a figure, and `floor` is also asked how far a tree
+// falls, which does not rest on another: logs.rs.)
+fn landing(world: &World, x: f64, y: f64, z: f64, near: &mut Vec<Obstacle>) -> (f64, u8) {
+    let under = floor(world, x, y, z, near);
+    if world.logs.any() {
+        if let Some(h) = world.logs.surface(world, x, y, z) {
+            if h > under.0 {
+                return (h, GROUND);
+            }
+        }
+    }
+    under
 }
 
 // The speed and posture one step on, in free fall.
@@ -322,7 +337,7 @@ pub fn step(d: &mut Dive, world: &World, p: &Pull) -> Option<Landed> {
         let (mut x, mut y, z) = (x0 + dx * t, y0 + dy * t, z0 + dz * t);
         let (wx, wy) = (x, y);
         let hit = walls(world, &mut x, &mut y, d.z, &mut near);
-        let under = floor(world, x, y, d.z, &mut near);
+        let under = landing(world, x, y, d.z, &mut near);
         d.x = x;
         d.y = y;
         d.z = z;
@@ -345,7 +360,7 @@ pub fn step(d: &mut Dive, world: &World, p: &Pull) -> Option<Landed> {
                 }
             }
             d.z = z0 + dz;
-            let under = floor(world, x, y, z, &mut near);
+            let under = landing(world, x, y, z, &mut near);
             if d.z < under.0 {
                 d.z = under.0; // the next step lands her
             }
