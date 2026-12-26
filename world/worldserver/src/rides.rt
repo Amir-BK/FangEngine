@@ -127,7 +127,7 @@ fn after(id: u32) -> u32 {
 fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
     ensures { specs.tell_short result }
 {
-    Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, seats: fleet::seats_told(v) }
+    Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0, seats: fleet::seats_told(v) }
 }
 
 impl Rides {
@@ -450,7 +450,7 @@ impl Rides {
         };
         match self.records.reset(at, eyes, 0, now) {
             Some(v) => {
-                let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint };
+                let gone = Stand { home: seeds(v.home), how: rules::GONE, x: 0, y: 0, angle: 0, style: v.style, look: v.look, paint: v.paint, z: 0, pitch: 0, roll: 0 };
                 world.fleet_put(v.id, &gone);
                 self.gone.push(v);
                 true

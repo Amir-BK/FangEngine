@@ -343,12 +343,12 @@ impl Rider {
                 }
             }
             Some(t) => {
-                if let Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, ref seats } = t {
+                if let Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, z, pitch, roll, ref seats } = t {
                     self.heard.push((id, how, seats.clone()));
                     if how == GONE {
                         self.records.remove(&id);
                     } else {
-                        let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: 0, pitch: 0, roll: 0 };
+                        let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: z, pitch: pitch, roll: roll };
                         self.records.insert(id, (stand, seats.clone()));
                     }
                 }
