@@ -73,6 +73,7 @@ const BLEND_SRC_ALPHA: u32 = 6; // VkBlendFactor
 const BLEND_ONE_MINUS_SRC_ALPHA: u32 = 7;
 const BOUND_PLANTS: u32 = 6; // the look's plant pipeline (look.rs draw_plants); it has no twin without the look
 const BOUND_GROVE: u32 = 8; // the look's branching trees (grove.rs); no twin without the look
+const BOUND_LEAVES: u32 = 9; // ... and their leaves
 const BOUND_PEOPLE: u32 = 7; // the look's dressed crowd (look.rs people_draw); no twin without the look either
 
 // What the scene looks like: the light, the fog and the sky. Colours are 8-bit, as everywhere in Fang.

@@ -356,6 +356,7 @@ impl Groves {
                     d.verts = d.blades * 6;
                 } else {
                     d.shape = shape.bark[part - STEPS];
+                    d.blades = 0;
                     d.verts = shape.bark_verts[part - STEPS];
                 }
                 match map {
@@ -453,6 +454,7 @@ impl Groves {
                 let mut d = GroveDraw { shape: shape.leaves, verts: verts, blades: shape.blades, first: first, count: count, time: time };
                 gpu.grove_draw(&d);
                 d.shape = shape.bark[BARKS - 1];
+                d.blades = 0;
                 d.verts = shape.bark_verts[BARKS - 1];
                 gpu.grove_draw(&d);
                 self.picture += ((verts + d.verts) / 3) as u64 * count as u64;

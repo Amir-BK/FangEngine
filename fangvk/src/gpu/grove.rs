@@ -7,7 +7,7 @@ use std::ptr::null;
 use fang::math::Vec3;
 
 use super::look::{CASCADES, RADII, REACH_UP};
-use super::{Gpu, MeshId, BOUND_GROVE, FRAMES, FRAME_PUSH_BYTES};
+use super::{Gpu, MeshId, BOUND_GROVE, BOUND_LEAVES, FRAMES, FRAME_PUSH_BYTES};
 use crate::mesh::{GroveInstance, GROVE_INSTANCE_BYTES};
 use crate::sys::*;
 
@@ -26,7 +26,7 @@ impl GroveBuffer {
 }
 
 // A range of a frame's records drawn as one shape (Gpu::upload_shape): the first `verts` corners of its triangles for `count` trees from record
-// `first` on; `blades` is how many blades the whole shape has if it is leaves (grove.vert: four vertices each), `time` the wind's clock.
+// `first` on; `blades` is how many blades the whole shape has if it is leaves (grove.vert: four vertices each), or 0, `time` the wind's clock.
 #[derive(Clone, Copy)]
 pub struct GroveDraw {
     pub shape: MeshId,
@@ -99,7 +99,7 @@ impl Gpu {
         if !self.grove_ok(d) {
             return false;
         }
-        self.use_pipeline(BOUND_GROVE);
+        self.use_pipeline(if d.blades > 0 { BOUND_LEAVES } else { BOUND_GROVE });
         // the scenery's push constants, with the fog colour (which look.frag does not read) carrying what grove.vert needs
         let mut pc = self.frame_pc;
         let at = self.look.wind_at();

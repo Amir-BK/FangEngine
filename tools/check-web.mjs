@@ -32,6 +32,7 @@ const VIEWS = {
   birds: 'FANG_VK_LOOK=1 FANG_VK_BIRDS=4096', // the one user of compute shaders
   forest: `${FAR} FANG_VK_START=1862500,28500,1500,40,-12`, // the branching trees, from above and from among them
   wood: `${FAR} FANG_VK_START=1862500,28500,60,40,4`,
+  leaves: `${FAR} FANG_TIME=17:00 FANG_VK_START=1862500,28500,60,40,4`, // the same with a time of day, for which their leaves have a shader of their own
   scope: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~rifle;~time~12:00`, // (~ is a space) through the hunting rifle's scope
   irons: `${FAR} FANG_SURVIVAL=1 FANG_HARDCORE=1 FANG_SIGHTS=1 FANG_BALLISTICS=1 FANG_CMD=give~mosin;~time~12:00`, // and down the Mosin's sights: the gun, the hands
 };
