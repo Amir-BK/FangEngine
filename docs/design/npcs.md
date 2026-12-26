@@ -93,8 +93,7 @@ shotgun's cloud at 50 m), and one who waits long for a good shot takes a worse o
 
 The cone, bloom, climb and sway of the gun come on top, from the body, as for a player.
 
-**What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds (but
-for the shotgun, whose cloud finds what its line of five misses). The duels of the arena will ask the same of whole fights.
+**What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds. The duels of the arena will ask the same of whole fights.
 
 **Numbers of `npc.rs` that the check sets itself, and that the table should take:** `burst` 6, 4, 4, 4 and `pause` 0.9, 0.55, 0.5, 0.45 (else a regular gets off fewer rounds a second than a rookie, and an elite's pistol never comes back to rest between
 shots), and `lead` 0.65 for a regular.

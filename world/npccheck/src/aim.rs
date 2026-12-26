@@ -441,8 +441,7 @@ fn table(t: &mut Tally) {
                     all[1] += rates[3];
                 }
                 println!("{}", row);
-                // (the pellets of a shell that flies are a cloud, which finds one that a line of five goes past: not held to this)
-                if moving && metres >= 50.0 && w != weapon::SHOTGUN {
+                if moving && metres >= 50.0 {
                     for i in 0..LEVELS {
                         far_moving[i][0] += share[i][0];
                         far_moving[i][1] += share[i][1];
@@ -465,7 +464,7 @@ fn table(t: &mut Tally) {
             easier.push(format!("{}, all of 50 m and beyond: no harder flying", ALL_LEVELS[i].name()));
         }
     }
-    said(t, &easier, "at 50 m and beyond a moving target is hit less with flying rounds, at every level (the shotgun left out)");
+    said(t, &easier, "at 50 m and beyond a moving target is hit less with flying rounds, at every level");
     t.line(helpless.len() == 0, "a rookie hits something at 10 m with every weapon");
 }
 
