@@ -20,6 +20,7 @@ use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP};
+use crate::spots::BuiltIn;
 use crate::town::{Frame, HouseSpec};
 
 // What a room is for.
@@ -1092,6 +1093,34 @@ fn built(s: &HouseSpec) -> Vec<(Fit, Block)> {
                 out.push((q, Block::new(a + q.r.x0, a + q.r.x1, f + q.r.y0, f + q.r.y1, z + q.z0, z + q.z1)));
             }
         }
+    }
+    out
+}
+
+// Where nothing can lie: all that is built in, but for the paint on a floor (survive_loot.rs); of the lodge, the barns and the ship too.
+pub(crate) fn in_the_way(s: &HouseSpec) -> Vec<BuiltIn> {
+    let mut out = Vec::new();
+    if is(s.civic) {
+        for (q, _) in built(s) {
+            if q.z1 > 1.0 {
+                out.push(BuiltIn { floor: q.floor, r: q.r, z0: q.z0, z1: q.z1 });
+            }
+        }
+        return out;
+    }
+    let mut blocks: Vec<Block> = Vec::new();
+    if crate::lodge::is(s.civic) {
+        blocks.extend(crate::lodge::standing(s));
+    } else if crate::barn::is(s.civic) {
+        blocks.extend(crate::barn::standing(s));
+    } else if crate::ship::is(s.civic) {
+        blocks.extend(crate::ship::standing(s));
+    }
+    let (a, f) = (s.shift - s.w * 0.5, s.front_b - s.d);
+    for b in blocks {
+        let floor = s.storey_at(b.z0 - GROUND_UP + 2.0);
+        let z = s.level(floor as i32) + GROUND_UP;
+        out.push(BuiltIn { floor: floor, r: rect(b.a0 - a, b.f0 - f, b.a1 - a, b.f1 - f), z0: b.z0 - z, z1: b.z1 - z });
     }
     out
 }

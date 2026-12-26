@@ -6,6 +6,7 @@
 //   use     a piece that cannot be got at where it is used: a bed at one of its long sides or its foot, a chair at any, others at their front
 //   back    a piece for a wall (a wardrobe, a shelf, a stove) that shows its back to the room
 //   wall    a piece that stands in a wall or a rail
+//   loot    a thing of the survival game that lies inside something built in (cell walls, a hearth), over a few rolls
 //   bare    a room with less than BARE of its floor under furniture (not one that is only gone through)
 //   roomcheck [SEEDS [NAME]]      one line for each kind of building, then ALL PASS or how many faults; SEEDS houses of each size (default 60)
 //   roomcheck list [SEEDS [NAME]] every fault, with its place
@@ -23,7 +24,7 @@ const STEP: f64 = 4.0;
 const POCKET: f64 = 784.0; // square units of standing room (places for a body's middle) that make a pocket: a body's own width squared
 const REACH: f64 = 30.0;
 const BARE: f64 = 0.045;
-const NAMES: [&str; 7] = ["window", "door", "pocket", "use", "back", "bare", "wall"];
+const NAMES: [&str; 8] = ["window", "door", "pocket", "use", "back", "bare", "wall", "loot"];
 
 struct Grid {
     a0: f64,
@@ -115,7 +116,7 @@ struct Fault {
     text: String,
 }
 
-fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
+fn look(ctx: &Ctx, seed: &Seed, bounds: &Vec<worldlib::spots::Bounds>, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
     let spec = s.spec;
     let mut slot = PlanSlot::new(seed, &spec, 0, 0);
     while !slot.ready() {
@@ -126,6 +127,16 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
     worldlib::samples::fit(&mut h);
     let fitted = h.pieces.clone();
     let mut out: Vec<Fault> = Vec::new();
+    let mut things = Vec::new();
+    for roll in 0..12 {
+        worldlib::survive_loot::lay_house(worldgen::hash::mix(roll, 7), &h, &slot.plan, &slot.pieces, bounds, &mut things);
+        for t in things.iter() {
+            let (a, f) = worldlib::housewalk::to_local(&spec, t.x, t.y);
+            if fitted.iter().any(|b| t.z > b.z0 - 0.5 && t.z < b.z1 - 1.0 && meet(b, a - 1.0, a + 1.0, f - 1.0, f + 1.0)) {
+                out.push(Fault { what: 7, text: format!("{} at {:.0} {:.0}", worldlib::survive_loot::word(t.stack.item), a - h.a0, f - h.f0) });
+            }
+        }
+    }
     let (mut rooms, mut floor_area, mut under) = (0, 0.0, 0.0);
     for k in 0..h.storeys {
         let z = h.floor_z(k);
@@ -274,6 +285,7 @@ fn main() {
     let seed = Seed::new("dda");
     let mut cache = Cache::new();
     let ctx = Ctx::new(&seed, &mut cache, 0, 0);
+    let (_, bounds) = worldlib::survive_loot::item_meshes();
     let all = samples(seeds);
     let mut names: Vec<&str> = Vec::new();
     for s in all.iter() {
@@ -286,13 +298,13 @@ fn main() {
     // each kind by itself, side by side
     let done: Vec<(String, String, usize)> = std::thread::scope(|sc| {
         let hands: Vec<_> = names.iter().map(|name| {
-            let (all, seed, ctx) = (&all, &seed, &ctx);
+            let (all, seed, ctx, bounds) = (&all, &seed, &ctx, &bounds);
             sc.spawn(move || {
-                let mut count = [0usize; 7];
+                let mut count = [0usize; 8];
                 let (mut houses, mut rooms, mut area, mut under) = (0, 0, 0.0, 0.0);
                 let mut said = String::new();
                 for s in all.iter().filter(|s| s.name == *name) {
-                    let (faults, r, a, u) = look(ctx, seed, s);
+                    let (faults, r, a, u) = look(ctx, seed, bounds, s);
                     houses += 1;
                     rooms += r;
                     area += a;

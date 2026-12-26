@@ -72,6 +72,16 @@ pub struct Home<'a> {
     pub d: f64,
     pub planned: bool, // the planner made it (a public building's rooms go by halves of cells)
     pub pieces: &'a Vec<Piece>,
+    pub built: &'a Vec<BuiltIn>, // what is no piece of furniture and in the way all the same
+}
+
+// A box built into a storey, in the plan's x and y and heights over its floor.
+#[derive(Clone, Copy)]
+pub struct BuiltIn {
+    pub floor: usize,
+    pub r: Rect,
+    pub z0: f64,
+    pub z1: f64,
 }
 
 // Long things that lean in a corner.
@@ -648,6 +658,11 @@ pub fn lay(home: &Home, floor: usize, room: usize, own: &Vec<usize>, things: &Ve
         // the seed's alone, so that no line of a file moves a thing; and a placed piece itself
         if p.floor == floor && (p.state != PLACED || own.contains(&n)) {
             solid(p, n, &mut r.taken);
+        }
+    }
+    for q in home.built.iter() {
+        if q.floor == floor {
+            r.taken.push(Taken { r: q.r, z0: q.z0, z1: q.z1, piece: NO_PIECE });
         }
     }
     let mut rng = Rng::new(seed);

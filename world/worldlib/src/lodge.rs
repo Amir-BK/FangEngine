@@ -208,7 +208,7 @@ fn block(s: &HouseSpec, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) ->
 }
 
 // The fireplace, and the rack of skis along the inner wall of their room.
-fn standing(s: &HouseSpec) -> [Block; 2] {
+pub(crate) fn standing(s: &HouseSpec) -> [Block; 2] {
     let floor = s.base + GROUND_UP;
     let rack = RIGHT * CELL + 6.0;
     [block(s, HEARTH[0], HEARTH[1], HEARTH[2], HEARTH[3], floor, s.level(1) + GROUND_UP - 6.0), block(s, rack, rack + 14.0, 40.0, 190.0, floor, floor + 60.0)]

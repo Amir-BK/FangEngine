@@ -16,7 +16,7 @@ use worldgen::houseplan::{HousePlan, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
-use crate::housewalk::{to_world, HouseWalk, GROUND_UP};
+use crate::housewalk::{to_world, Block, HouseWalk, GROUND_UP};
 use crate::obstacle::{Obstacle, KIND_STAND};
 use crate::shapes::{link, prism, quad_pts, tri_pts};
 use crate::town::{Frame, HouseSpec};
@@ -151,18 +151,23 @@ const CRATES: [[f64; 6]; 7] = [
     [398.0, 432.0, 240.0, 278.0, 48.0, 76.0],
 ];
 
+// The cargo, and the wheel.
+pub(crate) fn standing(s: &HouseSpec) -> Vec<Block> {
+    let floor = s.base + GROUND_UP;
+    let mut out: Vec<Block> = CRATES.iter().map(|c| block(s, c[0], c[1], c[2], c[3], floor + c[4], floor + c[5])).collect();
+    let up = s.level(1) + GROUND_UP;
+    out.push(block(s, 398.0, 410.0, 143.0, 177.0, up, up + 44.0));
+    out
+}
+
 pub fn fit(h: &mut HouseWalk) {
     if !is(h.spec.civic) {
         return;
     }
     let s = h.spec;
-    let floor = s.base + GROUND_UP;
-    for c in CRATES {
-        h.pieces.push(block(&s, c[0], c[1], c[2], c[3], floor + c[4], floor + c[5]));
+    for b in standing(&s) {
+        h.pieces.push(b);
     }
-    // the wheel
-    let up = s.level(1) + GROUND_UP;
-    h.pieces.push(block(&s, 398.0, 410.0, 143.0, 177.0, up, up + 44.0));
 }
 
 pub(crate) fn inside(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec) {
