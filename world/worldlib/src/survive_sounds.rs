@@ -9,6 +9,7 @@ use survival::fit;
 use survival::foe;
 use survival::item::{self, ItemId, Kind};
 use survival::senses::Mind;
+use survival::timber;
 use survival::weapon;
 
 use crate::boatmodel::ROW;
@@ -32,10 +33,13 @@ const VOICE_FAR: f64 = 2000.0; // and its voice this near
 const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
 const OARS_FAR: f64 = 4000.0; // game units (120 m): another's oars are not heard from farther off
-const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
+const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is, but for a felled tree's
+const TREE_KEEP: f32 = 5.4; // which lasts as long as the tallest takes to fall (timber.patch's `once`)
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
+const SMALL_TREE: f32 = 100.0; // game units: the heights of timber.patch's size 0 (3 m)
+const TALL_TREE: f32 = 833.0; // and 1 (25 m)
 const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
 const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
 
@@ -60,6 +64,7 @@ pub struct Ring {
     pub gain: f32,
     pub inside: Option<bool>, // made in a house, or not; None: in a doorway, where no wall is in the way
     pub age: f32,     // seconds; below 0: it has yet to begin
+    keep: f32,        // the age at which it leaves the list
     pub inputs: Vec<(&'static str, f32)>,
     who: u32, // the zombie whose voice it is, and which it follows; 0: nobody's
     until: Until,
@@ -284,7 +289,7 @@ impl Once {
             if before < 0.0 && r.age >= 0.0 {
                 r.age = 0.0;
             }
-            if r.age > KEEP {
+            if r.age > r.keep {
                 self.rings.remove(k);
             } else {
                 k += 1;
@@ -319,7 +324,7 @@ impl Once {
     fn ring(&mut self, game: &Game, patch: &'static str, preset: &'static str, at: (f64, f64, f64), near: f32, gain: f32) -> usize {
         let inside = game.world.indoors(at.0, at.1, at.2 + 5.0);
         self.next = if self.next == u32::MAX { FIRST_KEY } else { self.next + 1 };
-        self.rings.push(Ring { key: self.next, patch: patch, preset: preset, x: at.0, y: at.1, z: at.2, near: near, gain: gain, inside: Some(inside), age: 0.0, inputs: Vec::new(), who: 0, until: Until::Over });
+        self.rings.push(Ring { key: self.next, patch: patch, preset: preset, x: at.0, y: at.1, z: at.2, near: near, gain: gain, inside: Some(inside), age: 0.0, keep: KEEP, inputs: Vec::new(), who: 0, until: Until::Over });
         self.rings.len() - 1
     }
 
@@ -750,8 +755,20 @@ impl Once {
                 self.ring(game, "voice", "howl", (e.x, e.y, e.z + HEAD), 16.0, 1.0);
             }
             EventKind::NightWarning | EventKind::NightFalls | EventKind::Dawn => self.quiet.push((e.kind, "the screen says it")),
-            EventKind::TreeCreaks | EventKind::TreeFalls | EventKind::TreeDown => self.quiet.push((e.kind, "no patch yet")),
+            // a tree that is felled: it is outside, and the taller the deeper, the longer and the farther heard (amount: its height)
+            EventKind::TreeCreaks => self.tree(game, "creak", chest, 8.0, e.amount),
+            EventKind::TreeFalls => self.tree(game, "falls", chest, 14.0, e.amount),
+            EventKind::TreeDown => self.tree(game, "down", chest, 13.0, e.amount),
         }
+    }
+
+    fn tree(&mut self, game: &Game, preset: &'static str, at: (f64, f64, f64), near: f32, high: f64) {
+        let size = ((high as f32 - SMALL_TREE) / (TALL_TREE - SMALL_TREE)).max(0.0).min(1.0);
+        let i = self.ring(game, "timber", preset, at, near * (0.8 + 0.4 * size), 1.0);
+        let r = &mut self.rings[i];
+        r.keep = TREE_KEEP;
+        r.inputs.push(("size", size));
+        r.inputs.push(("falls_for", timber::falls_in(high) as f32));
     }
 
     // The zombies near by: they moan now and then, more often when they are after somebody, and one hears them walk.
