@@ -198,6 +198,14 @@ fn rowing(check: &mut Check, s: &mut Live) {
     s.press(0, KEY_F, 0.1);
     s.run(2.5);
     check.line(slow && s.place(0).is_none() && s.swims(0), "F gets the rower out, and he swims");
+    // and back in from the water, and out again
+    check.line(s.says(0) == ["Get in"] || s.says(0) == ["Row"], &format!("who swims beside it is offered it: {:?}", s.says(0)));
+    s.press(0, KEY_F, 0.1);
+    s.run(1.5);
+    check.line(s.place(0) == Some(1) && s.all[0].seat.game.ch.seated(), &format!("and F gets him back in from the water: {:?}", s.place(0)));
+    s.press(0, KEY_F, 0.1);
+    s.run(2.5);
+    check.line(s.place(0).is_none() && s.swims(0), "and out again");
     check.line(s.says(1).contains(&"Take the oars"), &format!("the other is offered the oars: {:?}", s.says(1)));
     s.press(1, KEY_R, 0.2);
     s.run(1.5);

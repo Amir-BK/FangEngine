@@ -246,6 +246,11 @@ pub fn check(rep: &mut Report) {
         led.ride = Some(Ride::Boat(boat));
         led.placed = true;
     }
+    // (the camera starts where the chase camera will be, behind the stern, so that what is looked at is not its way there)
+    g.cam.x = at.0 - 330.0;
+    g.cam.y = at.1;
+    g.cam.alt = water + 150.0;
+    g.cam.yaw = -1.5707964;
     let (mut least, mut most, mut uneven, mut cam_uneven, mut back) = (1.0e9f64, 0.0f64, 0.0f64, 0.0f64, 0);
     let mut went: Option<(f64, f64)> = None;
     let mut last: Option<(f64, f64, f64, f64, f64)> = None;
@@ -273,15 +278,17 @@ pub fn check(rep: &mut Report) {
             last = Some(now);
         }
     }
-    rep.check("b.even", least > 0.3 && uneven < 0.15 && cam_uneven < 0.4 && back == 0, "one's own goes evenly at 60 pictures a second from 30 steps, and so does the camera", &format!("{} to {} a picture, from one to the next at most {} (the camera {}), oars back {} times", fx(least, 2), fx(most, 2), fx(uneven, 3), fx(cam_uneven, 3), back));
+    rep.check("b.even", least > 0.3 && uneven < 0.15 && cam_uneven < 0.15 && back == 0, "one's own goes evenly at 60 pictures a second from 30 steps, and so does the camera", &format!("{} to {} a picture, from one to the next at most {} (the camera {}), oars back {} times", fx(least, 2), fx(most, 2), fx(uneven, 3), fx(cam_uneven, 3), back));
     let d = g.boats.as_ref().and_then(|b| b.driven);
     let behind = d.map_or(0.0, |d| ((g.cam.x - d.state.x) * (g.cam.x - d.state.x) + (g.cam.y - d.state.y) * (g.cam.y - d.state.y)).sqrt());
-    let wake = g.boats.as_ref().map_or(0.0, |b| {
+    // (the line is where it has been, and two points at where it is: more than those, or there is no wake behind it)
+    let wake = g.boats.as_ref().map_or(0, |b| {
         let mut line = Vec::new();
-        b.wake_line(0.0, 0.0, &mut line)
+        b.wake_line(0.0, 0.0, &mut line);
+        line.len()
     });
     let mine = count(&g, ROW) - rows;
-    rep.check("b.own", g.boating() && g.ch.seated() && behind > 80.0 && behind < 600.0 && wake > 0.0 && mine == 1, "one sits in it, the camera behind it and its wake drawn, and it is drawn once", &format!("boating {}, seated {}, camera {} behind, wake {}, {} more rowing boat(s)", g.boating(), g.ch.seated(), fx(behind, 0), fx(wake as f64, 2), mine));
+    rep.check("b.own", g.boating() && g.ch.seated() && behind > 80.0 && behind < 600.0 && wake > 2 && mine == 1, "one sits in it, the camera behind it and its wake drawn, and it is drawn once", &format!("boating {}, seated {}, camera {} behind, wake of {} points, {} more rowing boat(s)", g.boating(), g.ch.seated(), fx(behind, 0), wake, mine));
 
     // out of it: nothing of one's own is left
     if let Some(led) = g.led.as_mut() {

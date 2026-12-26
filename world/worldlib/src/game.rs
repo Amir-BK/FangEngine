@@ -843,6 +843,10 @@ impl Game {
 
     // F in a boat: once it is slow, the figure on the nearest dry or shallow ground within reach, else in the water beside it.
     fn leave_boat(&mut self) {
+        // (in a shared world it is the server that says one is out of a boat, and no boat is left or laid here)
+        if self.led.is_some() {
+            return;
+        }
         let mut out: Option<(f64, f64, f32)> = None;
         if let Some(b) = self.boats.as_mut() {
             out = b.leave(&mut self.world);
@@ -869,7 +873,7 @@ impl Game {
 
     // As abandon_car: the player is out at once, the boat stays where it is.
     fn abandon_boat(&mut self) {
-        if !self.boating() {
+        if !self.boating() || self.led.is_some() {
             return;
         }
         if let Some(b) = self.boats.as_mut() {
