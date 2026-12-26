@@ -320,6 +320,22 @@ impl Kit {
         }
     }
 
+    // The top of a cupboard; a sink's has its bowl sunk into it, as deep as the top is thick.
+    fn lid(&self, b: &mut Batch, kind: u8, mat: u8, col: Color, z0: f64, z1: f64) {
+        let hw = self.w * 0.5;
+        let hd = self.d * 0.5;
+        if kind != SINK {
+            self.cube(b, mat, col, -hw, hw, -hd, hd, z0, z1);
+            return;
+        }
+        let (u, v0, v1) = (hw * 0.6, -hd + 5.0, hd - 3.0);
+        self.cube(b, mat, col, -hw, hw, -hd, v0, z0, z1);
+        self.cube(b, mat, col, -hw, hw, v1, hd, z0, z1);
+        self.cube(b, mat, col, -hw, -u, v0, v1, z0, z1);
+        self.cube(b, mat, col, u, hw, v0, v1, z0, z1);
+        self.cube(b, mat, col.scaled(0.78), -u, u, v0, v1, z0, z0 + 0.5);
+    }
+
     // What stands behind the fronts of a cabinet that opens: a back, sides, a floor and shelves, under the top.
     fn carcass(&self, b: &mut Batch, kind: u8, body: Color, top: Color, mat: u8) {
         let hw = self.w * 0.5;
@@ -332,7 +348,7 @@ impl Kit {
         self.cube(b, mat, body, hw - 1.4, hw - 0.4, -hd + 1.0, hd - 1.4, 3.0, roof);
         self.cube(b, mat, dim, -hw + 1.4, hw - 1.4, -hd + 1.0, hd - 1.4, 3.0, 4.2);
         if c.lid > 0.0 {
-            self.cube(b, mat, top, -hw, hw, -hd, hd, roof, c.height);
+            self.lid(b, kind, mat, top, roof, c.height);
         }
         // its underside, seen from inside
         b.mat = mat;
@@ -366,7 +382,7 @@ impl Kit {
         }
         self.cube(b, mat, body, -hw + 0.4, hw - 0.4, -hd, hd - 1.4, 3.0, height - lid);
         if lid > 0.0 {
-            self.cube(b, mat, top, -hw, hw, -hd, hd, height - lid, height);
+            self.lid(b, kind, mat, top, height - lid, height);
         }
         let cw = (self.w - 2.0) / cols as f64;
         let ch = (height - lid - 4.0) / rows as f64;
@@ -746,7 +762,7 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
         SINK => {
             let top = h - 6.0;
             k.cabinet(b, p.kind, hollow, c.cabinet, c.cabinet.scaled(1.07), c.black, c.steel, MAT_PLAIN);
-            k.top(b, MAT_ENAMEL, c.stone, -hw * 0.6, hw * 0.6, -hd + 5.0, hd - 3.0, top + 0.15);
+            k.top(b, MAT_PLAIN, c.black, -1.2, 1.2, 0.0, 2.4, top - 2.35); // the plug hole of the empty bowl
             k.cube(b, MAT_ENAMEL, c.steel, -1.0, 1.0, -hd + 1.5, -hd + 3.5, top, h);
             k.cube(b, MAT_ENAMEL, c.steel, -1.0, 1.0, -hd + 3.5, -hd + 9.0, h - 1.6, h);
         }
@@ -795,7 +811,10 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
             k.cube(b, MAT_ENAMEL, c.white, -hw, hw, hd - 4.0, hd, 0.0, rim);
             k.cube(b, MAT_ENAMEL, c.white, -hw, -hw + 4.0, -hd + 4.0, hd - 4.0, 0.0, rim);
             k.cube(b, MAT_ENAMEL, c.white, hw - 4.0, hw, -hd + 4.0, hd - 4.0, 0.0, rim);
-            k.top(b, MAT_ENAMEL, pal.hex(0x9fc4cc), -hw + 4.0, hw - 4.0, -hd + 4.0, hd - 4.0, rim - 5.0);
+            // empty: nobody has run a bath here for a long time. A dull bottom, the plug hole by the tap and a rusty run down to it
+            k.top(b, MAT_ENAMEL, c.white.scaled(0.84), -hw + 4.0, hw - 4.0, -hd + 4.0, hd - 4.0, 4.0);
+            k.top(b, MAT_PLAIN, pal.hex(0xa08c70), -hw + 4.0, -hw + 9.0, -0.8, 0.8, 4.15);
+            k.top(b, MAT_PLAIN, c.black, -hw + 9.0, -hw + 11.5, -1.25, 1.25, 4.15);
             k.cube(b, MAT_ENAMEL, c.steel, -hw + 1.0, -hw + 3.0, -1.0, 1.0, rim, h);
             k.cube(b, MAT_ENAMEL, c.steel, -hw + 3.0, -hw + 7.0, -1.0, 1.0, h - 1.2, h);
         }
@@ -812,8 +831,13 @@ fn mesh(b: &mut Batch, p: &Piece, at: &Place, pal: &Pal, hollow: bool) {
         BASIN => {
             let rim = h - 5.0;
             k.cube(b, MAT_ENAMEL, c.white, -3.0, 3.0, -hd + 2.0, -hd + 8.0, 0.0, rim - 6.0);
-            k.cube(b, MAT_ENAMEL, c.white, -hw, hw, -hd, hd, rim - 6.0, rim);
-            k.top(b, MAT_ENAMEL, pal.hex(0x9fc4cc), -hw + 3.0, hw - 3.0, -hd + 5.0, hd - 2.5, rim + 0.15);
+            // a bowl, empty as the bath is
+            k.cube(b, MAT_ENAMEL, c.white, -hw, hw, -hd, -hd + 5.0, rim - 6.0, rim);
+            k.cube(b, MAT_ENAMEL, c.white, -hw, hw, hd - 2.5, hd, rim - 6.0, rim);
+            k.cube(b, MAT_ENAMEL, c.white, -hw, -hw + 3.0, -hd + 5.0, hd - 2.5, rim - 6.0, rim);
+            k.cube(b, MAT_ENAMEL, c.white, hw - 3.0, hw, -hd + 5.0, hd - 2.5, rim - 6.0, rim);
+            k.cube(b, MAT_ENAMEL, c.white.scaled(0.84), -hw + 3.0, hw - 3.0, -hd + 5.0, hd - 2.5, rim - 6.0, rim - 4.5);
+            k.top(b, MAT_PLAIN, c.black, -1.0, 1.0, -1.0, 1.0, rim - 4.35);
             k.cube(b, MAT_ENAMEL, c.steel, -0.9, 0.9, -hd + 1.5, -hd + 3.3, rim, h);
             k.cube(b, MAT_ENAMEL, c.steel, -0.9, 0.9, -hd + 3.3, -hd + 7.0, h - 1.4, h);
         }

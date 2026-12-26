@@ -1152,7 +1152,7 @@ fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>)
 // A mirror over a low piece.
 fn mirror(st: &Storey, plan: &HousePlan, room: &mut Room, under: &Piece) {
     let (x, y) = beside(under, 0.0, -depth_of(under) * 0.5 - WALL_GAP + 1.3);
-    let mut m = piece(room, MIRROR, x, y, under.turn, width_of(under).min(26.0), 1.5, 20.0);
+    let mut m = piece(room, MIRROR, x, y, under.turn, width_of(under).min(24.0), 1.5, 20.0);
     m.base = 34.0;
     put(st, plan, room, m);
 }
@@ -1313,7 +1313,7 @@ fn pair(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
     };
     // (the whole of it was only tried for size)
     undo(room, pieces, keep);
-    let t = piece(room, COFFEE_TABLE, all.x, all.y, all.turn, 32.0, 20.0, 13.0);
+    let t = piece(room, COFFEE_TABLE, all.x, all.y, all.turn, 34.0, 20.0, 13.0);
     let mut good = put(st, plan, room, t);
     for k in 0..2 {
         let s = if k == 0 { -1.0 } else { 1.0 };
@@ -1326,7 +1326,7 @@ fn pair(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
         undo(room, pieces, keep);
         return false;
     }
-    rug(st, plan, room, t.x, t.y, t.turn, &[(116.0, 62.0), (100.0, 50.0), (60.0, 40.0)]);
+    rug(st, plan, room, t.x, t.y, t.turn, &[(106.0, 62.0), (100.0, 50.0), (60.0, 40.0)]);
     true
 }
 
