@@ -56,7 +56,7 @@ things up in its docs instead of guessing.
 | Two browsers and the Windows exe on one server, hidden; the server in its container (needs Docker) | `node tools/check-online.mjs`, `bash tools/check-container.sh`, after the server's, the browser's and the Windows build | 4 min, 80 s |
 | The server's management console (`world/worldserver/console.html`), hidden, against the server | `node tools/check-console.mjs`, after the server's build | 40 s |
 | A server on this machine for the owner's own game, which finds it by itself | `tools\server.cmd` (a window, until Ctrl-C), after the server's build | |
-| NPCs and bots: their checks; what a level is worth, by duels, bands, last one standing (`docs/design/npcs.md`) | `bash tools/wsl.sh tools/check-npcs.sh --rustc`; `bash tools/npc-arena.sh duels` (`--help`) | 1 min; 1 min |
+| NPCs and bots: their checks; what a level is worth, by duels, bands, last one standing (`docs/design/npcs.md`) | `bash tools/wsl.sh tools/check-npcs.sh --rustc`; `bash tools/npc-arena.sh duels` (`--help`); after a change to what they do all day `MINUTES=60 bash tools/npc-arena.sh soak foot 3` | 1 min; 2 s; 30 s |
 | Faces that would flicker: two that look different in one plane, in furniture, rooms, roads, the towns from outside, the cable car and the island's other places | `bash tools/wsl.sh tools/check-planes.sh` (`list`: every pair, with its place) | 40 s |
 | Places to land away from the airfields, and wood left between them | `bash tools/wsl.sh tools/check-open.sh` | 80 s |
 | Browser build | `bash tools/wsl.sh tools/build-web.sh` | 20 s |
