@@ -215,6 +215,7 @@ pub struct Character {
     pub(crate) legs: f32, // the same as the legs have it, eased; within a quarter turn, as a step back is the clip played backwards
     pub(crate) back: bool,
     pub wading: bool,
+    pub log_pace: f32, // of its pace: less on a felled tree (logwalk.rs); who steps it says so before the step
     pub sneaking: bool,
     pub prone: f32, // 0 up .. 1 flat on the ground (lying.rs)
     pub lie: Lie,
@@ -275,7 +276,7 @@ impl Character {
         }
         let anim = Animator::new(&skel, rigdata::CLIP_IDLE);
         let motion = Motion::new(&skel);
-        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
+        Character { motion: motion, x: 0.0, y: 0.0, z: 0.0, drop: 0.0, perched: false, drop_from: 0.0, road: 0.0, yaw: 0.0, speed: 0.0, aside: 0.0, legs: 0.0, back: false, wading: false, log_pace: 1.0, sneaking: false, prone: 0.0, lie: Lie::new(), crouch: 0.0, gait: rigdata::CLIP_IDLE, skel: skel, clips: clips, mesh: mesh, dressed: None, outfit: people::Outfit::default(), chosen: people::Outfit::default(), held: None, arms: Overlay::none(), anim: anim, mats: Vec::new(), units_per_metre: upm, natural: natural, swimming: false, limp: false, depth: 0.0, sea: false, fresh: true, afloat: 0.0, sink: SINK_TREAD, drawn: 0.0, seated: None, riding: None, rising: None, hands_closed: false, falling: None, rig: None, climbing: false, heads_down: false, hang: 0.0, rungs: None, pose_cache: PoseCache::empty() }
     }
 
     pub fn invalidate_pose(&mut self) {
@@ -651,6 +652,9 @@ impl Character {
             target *= 1.0 - WADE_MOST * (((self.depth - ANKLE) / (SWIM_IN - ANKLE)).max(0.0).min(1.0) as f32);
         } else if self.wading {
             target *= WADE_FACTOR;
+        }
+        if self.log_pace != 1.0 {
+            target *= self.log_pace;
         }
         let rate = if target > self.speed { ACCEL } else { DECEL };
         if target > self.speed {

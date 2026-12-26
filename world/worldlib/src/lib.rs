@@ -21,6 +21,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod blocks;
 pub mod logs; // the trees that have been felled
+pub mod logwalk; // and a log as something in the way
 pub mod ruins; // the houses that have come down
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
@@ -84,6 +85,7 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod hedge; // how a hedge looks: its body and the leaves on it
 pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one
 pub mod horde; // the zombies of a shared world, as the server asks for them
 pub mod throng; // the zombies of a shared world, as a client draws them
@@ -150,6 +152,8 @@ pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
+pub mod survive_harm; // what breaks without a blow of the player's
+pub mod survive_timber; // what a felled tree does
 pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_fortify;

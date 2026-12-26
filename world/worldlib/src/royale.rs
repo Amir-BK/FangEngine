@@ -41,6 +41,10 @@ const TOWN: f64 = 260.0;            // metres round the middle: where most come 
 const TOWN_SHARE: f32 = 0.6;        // this many of them
 const WIDE: f64 = 450.0;            // metres from the aeroplane's line: the others
 const APART: f64 = 30.0;            // metres between two places to land
+const NOTICE: f64 = 3000.0;         // game units: zombies nearer than this to anybody look and listen; as far as a rifle calls them (Mode::gunfire)
+const FOLLOW: [usize; STAGES as usize] = [0, 70, 45, 28, 20]; // zombies that a stage's next circle draws to itself, with those that are there already:
+const FOLLOW_FROM: f64 = 250.0;     // from so many metres outside it, while the last one still stands and while it closes,
+const FOLLOW_ONE_IN: u32 = 12;      // one of so many of them each second
 const PLACES: usize = 48;           // weapons that lie out of doors in the town; the most are in the houses (survival::loot::round_room)
 const COUNTRY: usize = 90;          // and over the whole island
 const SHARES: [f64; 4] = [0.35, 0.35, 0.2, 0.1]; // rookies, regulars, veterans, elites (as tools/npc-arena.sh royale)
@@ -67,6 +71,7 @@ impl Royale {
 pub enum By {
     Nobody, // he won
     Circle,
+    Zombies,
     Npc { name: &'static str, level: &'static str, weapon: &'static str },
     Other(End), // a fall, a car, deep water
 }
@@ -94,6 +99,7 @@ pub struct Round {
     pub done: Option<Done>,  // the player's round is over
     pub winner: Option<u32>, // the last one standing, once that is decided: PLAYER or a bot's number
     struck: Option<(u32, f64)>, // who hit the player last, and when
+    bitten: Option<f64>,        // and when a zombie did
     told: f64,                  // seconds since the circle's harm was last made known
 }
 
@@ -331,7 +337,11 @@ impl Game {
         s.npcs_reset(seed);
         s.loot.ground.clear();
         s.loot.started = true; // nothing lies ready before the player
-        s.foes.nobody = true;
+        s.foes.nobody = s.mode.residents <= 0.0;
+        if !s.foes.nobody {
+            s.foes_everywhere(&self.world, s.mode.residents);
+            s.foes.notice = NOTICE;
+        }
         s.npcs.on = true;
         s.npcs.comes.on = false;
         s.npcs.reach = 8.0 * START_R as f64; // everybody is awake, wherever the player is
@@ -354,7 +364,7 @@ impl Game {
         }
         scatter(&self.world, &mut s.loot, 0.0, 0.0, TOWN * GU, PLACES, &mut dice);
         scatter(&self.world, &mut s.loot, 0.0, 0.0, REACH * GU, COUNTRY, &mut dice);
-        let round = Round { seed: seed, island: island_of(seed), at: [0.0, 0.0], t: 0.0, line: line, aboard: true, rings: rings, now: royale::at(rings, 0), alive: SEATS, done: None, winner: None, struck: None, told: 1.0 };
+        let round = Round { seed: seed, island: island_of(seed), at: [0.0, 0.0], t: 0.0, line: line, aboard: true, rings: rings, now: royale::at(rings, 0), alive: SEATS, done: None, winner: None, struck: None, bitten: None, told: 1.0 };
         s.npcs.zone = Some(round.zone());
         s.round = Some(round);
         true
@@ -369,6 +379,13 @@ impl Survival {
         }
         if let Some(r) = self.round.as_mut() {
             r.struck = Some((by, r.t));
+        }
+    }
+
+    // The same of a zombie's teeth.
+    pub(crate) fn royale_bitten(&mut self) {
+        if let Some(r) = self.round.as_mut() {
+            r.bitten = Some(r.t);
         }
     }
 
@@ -387,6 +404,11 @@ impl Survival {
         let zone = r.zone();
         self.npcs.zone = Some(zone);
         self.royale_sleepers(&r, world, dt);
+        if self.foes.all_up && r.drops() <= 0.0 && r.t.floor() > (r.t - dt).floor() {
+            // the dead go where the living go: else the last circles would be the quietest
+            let enough = FOLLOW[(r.now.stage as usize).min(FOLLOW.len() - 1)];
+            self.foes_follow(r.placed(r.now.next), FOLLOW_FROM * GU, enough, FOLLOW_ONE_IN);
+        }
         let bots = self.npcs.alive() as u32;
         if r.done.is_none() {
             let mut circle = false;
@@ -460,8 +482,12 @@ impl Survival {
     // What killed the player, when it was not the circle.
     fn royale_by(&self, r: &Round) -> By {
         let end = self.needs.end;
+        let lately = if end == End::Bleeding { BLEED_CLOT * 3.0 } else { 1.0 };
+        let bitten = r.bitten.filter(|when| (end == End::Killed || end == End::Bleeding) && r.t - when < lately);
+        if bitten.map_or(false, |when| r.struck.map_or(true, |s| s.1 < when)) {
+            return By::Zombies;
+        }
         if let Some((id, when)) = r.struck {
-            let lately = if end == End::Bleeding { BLEED_CLOT * 3.0 } else { 1.0 };
             if (end == End::Killed || end == End::Bleeding) && r.t - when < lately {
                 if let Some(i) = self.npcs.at(id) {
                     let n = &self.npcs.list[i];

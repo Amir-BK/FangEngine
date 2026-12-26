@@ -11,7 +11,7 @@ use worldgen::organic_rng::{js_cos, js_sin};
 
 use crate::carmodel::{AMBULANCE, POLICE, SPORTS, SUV, TRUCK};
 use crate::flight::Flight;
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_LOG, KIND_POLE, KIND_TRUNK};
 use crate::world::World;
 
 pub const ACCEL: f64 = 420.0;
@@ -389,6 +389,16 @@ pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &
 
 // The same, but for what `lets` lets it through.
 pub fn blocked_but(car: &CarState, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> bool {
+    blocked_from(car, None, world, plane, lets, scratch)
+}
+
+// Is the car at `from` in one of the boxes of the log that `o` is a box of?
+fn caught(from: &CarState, o: &Obstacle, near: &[Obstacle]) -> bool {
+    near.iter().any(|b| b.kind == KIND_LOG && b.own_cx == o.own_cx && hits_obstacle(from, b))
+}
+
+// The same for a car that comes from `from`. A felled tree that it is in already, for it has come down on it, does not hold it: it drives out.
+fn blocked_from(car: &CarState, from: Option<&CarState>, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> bool {
     for k in 0..9 {
         let p = sample(car, k);
         if world.footing(p.0, p.1) < world.water(p.0, p.1) {
@@ -401,6 +411,9 @@ pub fn blocked_but(car: &CarState, world: &World, plane: Option<&Flight>, lets: 
     world.obstacles_near(car.x, car.y, REACH, scratch);
     for i in 0..scratch.len() {
         if hits_obstacle(car, &scratch[i]) && !lets.map_or(false, |l| l.through(&scratch[i])) {
+            if scratch[i].kind == KIND_LOG && from.map_or(false, |f| caught(f, &scratch[i], scratch)) {
+                continue;
+            }
             return true;
         }
     }
@@ -420,7 +433,7 @@ pub fn blocked_but(car: &CarState, world: &World, plane: Option<&Flight>, lets: 
 // stepCar: the free step, and where that runs into something the car stops dead where it was (the wheel keeps turning).
 pub fn step_car(car: &CarState, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
     let next = step_free(car, throttle, steer, dt);
-    if blocked(&next, world, plane, scratch) {
+    if blocked_from(&next, Some(car), world, plane, None, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
     next
@@ -449,7 +462,7 @@ pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32
 // One frame of the driver's controls using per-style handling parameters.
 pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> CarState {
     let next = step_free_spec(car, spec, throttle, steer, dt);
-    if blocked_but(&next, world, plane, lets, scratch) {
+    if blocked_from(&next, Some(car), world, plane, lets, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
     next
@@ -475,7 +488,7 @@ fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, lets: O
             let s = js_sin(angle);
             let aside = side * GLANCE_ASIDE * n;
             let next = CarState { x: car.x + c * speed * h - s * aside, y: car.y + s * speed * h + c * aside, angle: angle, speed: speed, steer: car.steer };
-            if !blocked_but(&next, world, plane, lets, scratch) {
+            if !blocked_from(&next, Some(car), world, plane, lets, scratch) {
                 return next;
             }
         }

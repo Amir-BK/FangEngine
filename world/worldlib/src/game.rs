@@ -2019,6 +2019,7 @@ impl Game {
                 let look = if gait.face_camera { Some(self.boom.yaw) } else { None };
                 self.ch.crawl(dt, dir, look, fwd < 0.0);
             } else if !climbed {
+                self.ch.log_pace = self.world.logs.pace(&self.world, self.ch.x, self.ch.y, self.ch.z) as f32;
                 self.ch.step(dt, dir, face, gait.walk, gait.sprint);
             }
             if gait.face_camera && dir.is_none() && !climbed && self.ch.prone <= 0.0 {

@@ -28,6 +28,7 @@ mod island;
 mod ladders;
 mod lens;
 mod life;
+mod logs;
 mod loot;
 mod lying;
 mod motion;
@@ -49,6 +50,7 @@ mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod timber;
 mod treesounds;
 mod housesounds;
 mod sites;
@@ -94,6 +96,8 @@ fn main() {
     if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
+    if part("timber") { timber::run(&mut c); }
+    if part("logs") { logs::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
@@ -116,6 +120,8 @@ fn main() {
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }
     if part("royaleloot") { royale::run_loot(&mut c); }
+    if part("royalezombies") { royale::run_zombies(&mut c); }
+    if part("royalesiege") { royale::run_siege(&mut c); }
     if part("royalefar") { royale::run_far(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }

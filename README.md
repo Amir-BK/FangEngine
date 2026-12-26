@@ -611,7 +611,7 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 ### Survival
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](docs/design/modes.md)).
-Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins.
+Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to jump out of an aeroplane over a small island with 19 bots, a new island each round, find a weapon and stay in the closing circle: the last one alive wins. `tools\zombie-royale.cmd`, or Zombie Royale, is the same with zombies: every shot calls them.
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.
@@ -657,6 +657,8 @@ distance.)
 
 **Things break.** With a hatchet or a bat the left button goes through fences, hedges, sheds, street lamps, trees, rocks, parked cars, furniture, doors and, piece by piece, the walls and windows of buildings; bullets
 go through walls and trees in time. What is broken leaves wood, nails or scrap, and is loud. A hole in a wall is a way in, for zombies too.
+**A felled tree falls**, away from your blow, so get out of its way: it kills the zombies under it, costs you more than half your health, and goes through fences and the top of a wooden wall. The log stays where it comes
+down. You and the zombies clamber over it slowly, cars do not get past, and it stops low shots. Its wood is in the log: chop it up length by length.
 
 **Voxel Build Mode:** you can build with cubes in Survival Arcade (in Hardcore Survival only with `FANG_VOXEL_BUILD=1`; `FANG_VOXEL_BUILD=0` turns it off). Press **T** with wood or scrap in the bag: a frame shows where the next block goes. The left button places it, the right one takes one back, the
 wheel changes between wooden blocks, stairs and metal blocks, and **T** ends it. Close a doorway with two, or make a tower with stairs. Zombies beat on what is in their way.

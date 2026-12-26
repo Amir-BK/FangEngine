@@ -17,6 +17,7 @@ use crate::housewalk::to_world;
 use crate::logs::Notch;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_TRUNK};
 use crate::survive::{Aim, EventKind, Survival, CHEST};
+use crate::survive_harm::By;
 use crate::world::World;
 use crate::wreck::{made_of, PieceHit};
 
@@ -31,13 +32,13 @@ const KEPT: usize = 60; // struck things remembered; the oldest is whole again a
 
 // A thing that was struck and still stands.
 #[derive(Clone, Copy)]
-struct Struck {
+pub(crate) struct Struck {
     x: f64,
     y: f64,
     kind: u8,
     left: f64, // of its strength, 1 to 0
     way: (f64, f64), // the way the first blow went,
-    up: f64,   // how far above the ground it met it,
+    pub(crate) up: f64, // how far above the ground it met it,
     r: f64,    // and how thick the thing is there
 }
 
@@ -51,11 +52,13 @@ pub struct Breaking {
     pub low: bool, // what broke last left a hole that one cannot walk through
     pub broken: u32, // things and pieces of wall broken in this life
     pub scrapped: Vec<(f64, f64)>, // cars taken apart in this step: Game tells Cars, which has them
+    pub(crate) by: Option<By>, // while something other than the player's own blow breaks (survive_harm.rs): the screen says nothing of it
+    pub(crate) turn: usize,    // the log that is asked next whether what it leans on is still there (survive_timber.rs)
 }
 
 impl Breaking {
     pub fn new() -> Breaking {
-        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new() }
+        Breaking { struck: Vec::new(), left: 1.0, told: 0.0, what: breaking::PLANKS, named: "", hard: false, low: false, broken: 0, scrapped: Vec::new(), by: None, turn: 0 }
     }
 }
 
@@ -120,6 +123,23 @@ impl Survival {
         let stop = world.sight_blocked(a, b, &mut self.scratch).unwrap_or(2.0);
         let tw = wall.map(|m| m.t).unwrap_or(2.0);
         let tt = thing.map(|m| m.0).unwrap_or(2.0);
+        // a log that lies, if nothing is met before it
+        if !posts && world.logs.any() {
+            if let Some(m) = world.log_met(a, b, self.player.z, slope) {
+                let mut first = tw.min(tt);
+                if world.blocks.any() {
+                    first = first.min(world.blocks.enter(a, b, 0.0).0);
+                }
+                first = first.min(world.fort_met(a, b).map(|m| m.0).unwrap_or(2.0));
+                first = first.min(world.door_met(a, b).map(|m| m.0).unwrap_or(2.0));
+                first = first.min(world.furniture_met(a, b).map(|m| m.t).unwrap_or(2.0));
+                if m.t <= first && stop > m.t - 0.08 {
+                    let at = [a[0] + fx * reach * m.t, a[1] + fy * reach * m.t, a[2] + slope * reach * m.t];
+                    self.chop_log(world, &m, w, at, way);
+                    return true;
+                }
+            }
+        }
         // something the player built
         if world.blocks.any() {
             let (t, i) = world.blocks.enter(a, b, 0.0);
@@ -308,6 +328,9 @@ impl Survival {
     }
 
     pub(crate) fn tell(&mut self, stuff: u8, left: f64, hard: bool) {
+        if self.breaking.by.is_some() {
+            return;
+        }
         self.breaking.what = stuff;
         self.breaking.named = breaking::name(stuff);
         self.breaking.left = left;
@@ -317,7 +340,7 @@ impl Survival {
     }
 
     // `blow`: by hand, which is heard as a blow; a bullet is heard as a shot.
-    fn hit_wall(&mut self, world: &mut World, m: &WallHit, part: f64, at: [f64; 3], way: (f64, f64), blow: bool) {
+    pub(crate) fn hit_wall(&mut self, world: &mut World, m: &WallHit, part: f64, at: [f64; 3], way: (f64, f64), blow: bool) {
         if world.wall_gone(m) {
             return; // (another pellet of the shot that broke it)
         }
@@ -342,7 +365,9 @@ impl Survival {
         let floor = h.floor_z(m.cut.floor);
         self.debris.burst([x, y, (m.cut.z0 + m.cut.z1) * 0.5], way, 9, (m.cut.hi - m.cut.lo) * 0.5, m.stuff);
         self.gone(m.stuff, 1.0, [x, y, floor]);
-        self.breaking.low = !world.way_through(m.slot, m.house, &m.cut);
+        if self.breaking.by.is_none() {
+            self.breaking.low = !world.way_through(m.slot, m.house, &m.cut);
+        }
         // on the side of the wall the player is on: nobody has to climb after it
         self.leave(world, m.stuff, 1.0, x - way.0 * 24.0, y - way.1 * 24.0, floor);
         self.forts_fall(world);
@@ -358,6 +383,29 @@ impl Survival {
             self.tell(stuff, 1.0, true);
             return;
         }
+        let (left, up) = self.wear_thing(world, o, stuff, part, at, way);
+        if left > 0.0 {
+            // the last warning
+            if blow && stuff == breaking::TREE && left < timber::CREAKS {
+                let ground = world.footing(o.x, o.y);
+                let high = o.crown_top.max(o.top) - ground - up;
+                self.event(EventKind::TreeCreaks, o.x, o.y, ground, high.max(40.0));
+            }
+            return;
+        }
+        if stuff == breaking::TREE {
+            if self.fells(world, o, way, up) && !blow && self.breaking.by.is_none() {
+                self.loud(breaking::KNOCK);
+            }
+            return;
+        }
+        let one = [(*o, stuff, size)].to_vec();
+        let _ = self.things_give(world, &one, way);
+    }
+
+    // Takes `part` of the strength of a thing of the world. What is left of it (at 0 it is forgotten, and has to give way now), and how far
+    // above the ground it was met first.
+    pub(crate) fn wear_thing(&mut self, world: &World, o: &Obstacle, stuff: u8, part: f64, at: [f64; 3], way: (f64, f64)) -> (f64, f64) {
         let mut n = self.breaking.struck.len();
         for i in 0..self.breaking.struck.len() {
             let s = self.breaking.struck[i];
@@ -374,31 +422,63 @@ impl Survival {
             self.breaking.struck.push(Struck { x: o.x, y: o.y, kind: o.kind, left: 1.0, way: way, up: up, r: o.hu });
         }
         let left = self.breaking.struck[n].left - part;
+        let up = self.breaking.struck[n].up;
         self.breaking.struck[n].left = left;
         self.tell(stuff, left.max(0.0), false);
         if left > 1.0e-6 {
             self.debris.burst(at, way, 2, 4.0, stuff);
-            return;
+            return (left, up);
         }
         self.tell(stuff, 0.0, false);
         self.breaking.struck.remove(n);
-        let grown = if stuff == breaking::TREE { world.grown_at(o.x, o.y) } else { None };
-        let mut one: Vec<(f64, f64, u8)> = Vec::new();
-        one.push((o.x, o.y, o.kind));
-        if o.kind == KIND_CAR {
-            self.breaking.scrapped.push((o.x, o.y));
-        } else if !world.break_things(&one) {
-            return; // (as many edits as a world takes: it stays)
+        (0.0, up)
+    }
+
+    // A tree is cut through `up` above the ground and falls the way of the last blow (logs.rs); survive_timber.rs does the rest.
+    pub(crate) fn fells(&mut self, world: &mut World, o: &Obstacle, way: (f64, f64), up: f64) -> bool {
+        let long = (way.0 * way.0 + way.1 * way.1).sqrt();
+        let way = if long > 1.0e-6 { (way.0 / long, way.1 / long) } else { (1.0, 0.0) };
+        if !world.fell_tree(o, way, up, (self.player.x, self.player.y)) {
+            return false; // (as many edits as a world takes: it stands)
         }
-        let ground = self.debris.topples(world, o, stuff, way, 0.0, grown);
-        self.gone(stuff, size, [o.x, o.y, ground]);
-        self.leave(world, stuff, size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
+        self.breaking.broken += 1;
+        true
+    }
+
+    // Things of the street that are used up give way, all in one change of the world.
+    pub(crate) fn things_give(&mut self, world: &mut World, list: &Vec<(Obstacle, u8, f64)>, way: (f64, f64)) -> bool {
+        let mut at: Vec<(f64, f64, u8)> = Vec::new();
+        for (o, _stuff, _size) in list.iter() {
+            if o.kind == KIND_CAR {
+                self.breaking.scrapped.push((o.x, o.y));
+            } else {
+                at.push((o.x, o.y, o.kind));
+            }
+        }
+        if !at.is_empty() && !world.break_things(&at) {
+            return false; // (as many edits as a world takes: they stay)
+        }
+        for (o, stuff, size) in list.iter() {
+            let ground = self.debris.topples(world, o, *stuff, way, 0.0, None);
+            self.gone(*stuff, *size, [o.x, o.y, ground]);
+            self.leave(world, *stuff, *size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
+        }
+        true
     }
 
     pub(crate) fn gone(&mut self, stuff: u8, size: f64, at: [f64; 3]) {
         self.breaking.broken += 1;
         self.event(EventKind::Breaks, at[0], at[1], at[2], stuff as f64);
         let far = breaking::CRASH * size.max(1.0);
+        match self.breaking.by {
+            None => self.crash(far, at),
+            Some(By::Tree) => {} // (the tree's own crash is heard)
+            Some(_) => self.foes.noise(at[0], at[1], at[2], far),
+        }
+    }
+
+    // The noise of something that comes down, heard `far` off.
+    pub(crate) fn crash(&mut self, far: f64, at: [f64; 3]) {
         let (dx, dy) = (at[0] - self.player.x, at[1] - self.player.y);
         if dx * dx + dy * dy < 100.0 * 100.0 {
             self.loud(far); // (the player's own doing: the screen says how far it is heard)

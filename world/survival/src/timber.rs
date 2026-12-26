@@ -10,6 +10,21 @@ pub const CREAKS: f64 = 0.25; // with less than this left of its strength it cre
 
 pub const UNDER_TRUNK: f64 = 60.0; // health a person loses under the trunk of a falling tree
 pub const UNDER_CROWN: f64 = 15.0; // and under its crown
+pub const SHUT_IN: f64 = 20.0; // under the trunk in a car, a boat or an aircraft; the crown does nothing there
+pub const BRUSHED: f64 = 0.1; // of a walker's full strength goes from a zombie under the crown,
+pub const REELS: f64 = 1.0; // and so many seconds it reels
+pub const BESIDE: f64 = 12.0; // half a body: so near the trunk's side one is under it
+pub const BOUGHS: f64 = 0.8; // of the crown's radius, to the sides and up and down, that hits
+pub const TALL: f64 = 60.0; // a figure; a zombie this by its scale,
+pub const PRONE: f64 = 20.0; // and one that lies
+
+pub const THINGS: usize = 6; // at most so many of the street's things go under one trunk, those nearest the stump
+pub const PIECES: usize = 3; // and pieces of a house's wall
+pub const CUBE_LOSES: f64 = 0.5; // of its full strength, a cube that holds it up
+pub const BRICK_LOSES: f64 = 0.5; // and a piece of a brick wall it leans on; wood and render go, concrete stays
+
+pub const ARMS: f64 = 62.0; // a blow reaches a trunk whose lower side is no higher above the feet
+pub const HANGS: f64 = 40.0; // a length with its lower side so high above the ground hangs
 pub const BRUTE_LOSES: f64 = 0.5; // of a brute's full strength; every other zombie under the trunk is dead
 
 pub const OVER_LOG: f64 = 0.4; // of one's speed while one clambers over a log

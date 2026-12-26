@@ -11,6 +11,7 @@ use survival::timber;
 use crate::collide;
 use crate::game::Game;
 use crate::grove::GroveTree;
+use crate::logwalk::Squares;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
 use crate::skydive;
 use crate::world::World;
@@ -118,6 +119,14 @@ impl Log {
         self.told = FALLS;
     }
 
+    // The same as it is when it has come down and stirs no more (one that is read back: keep.rs).
+    pub(crate) fn landed(mut self) -> Log {
+        self.takes = self.gets_to(self.rest);
+        self.age = self.takes + SETTLES;
+        self.told = LANDED;
+        self
+    }
+
     // Seconds until it leans so far (lean() the other way round).
     fn gets_to(&self, rest: f64) -> f64 {
         timber::falls_in(self.high) * (exp2(0.4 * log2((rest / LEVEL) as f32)) as f64)
@@ -132,11 +141,12 @@ impl Log {
 pub struct Logs {
     pub list: Vec<Log>,
     pub stamp: u64, // another whenever one is felled, has settled, loses a length or goes: for who keeps something made of them
+    pub(crate) squares: Squares, // which of them are about a place (logwalk.rs): made again by `touch`
 }
 
 impl Logs {
     pub fn none() -> Logs {
-        Logs { list: Vec::new(), stamp: 0 }
+        Logs { list: Vec::new(), stamp: 0, squares: Squares::none() }
     }
 
     pub fn any(&self) -> bool {
@@ -145,6 +155,7 @@ impl Logs {
 
     pub fn touch(&mut self) {
         self.stamp = self.stamp.wrapping_add(1);
+        self.sort();
     }
 
     pub fn clear(&mut self) {
@@ -224,7 +235,14 @@ impl World {
     pub fn stops_at(&self, l: &Log) -> f64 {
         let (x0, y0, z0) = (l.x + l.ux * l.r, l.y + l.uy * l.r, l.z + l.cut);
         let held = (l.crown_r * HELD_UP).min(HELD_MOST);
-        let reach = l.high * 0.96;
+        // (only as far as there is still a trunk)
+        let mut end = 0.0;
+        for k in 0..l.n {
+            if l.has(k) {
+                end = l.ends(k).1;
+            }
+        }
+        let reach = end.min(l.high * 0.96);
         let mut near: Vec<Obstacle> = Vec::new();
         let mut rest = STEEPEST;
         let mut d = APART;

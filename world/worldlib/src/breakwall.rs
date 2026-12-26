@@ -14,7 +14,7 @@ use worldgen::terrain::Ctx;
 use crate::doors::Doors;
 use crate::grove::GroveTree;
 use crate::housewalk::{enter_box, to_local, to_world, Block, Cut, HouseWalk, OUTER_T, STEP_UP};
-use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_POLE, KIND_ROCK, KIND_TRUNK};
+use crate::obstacle::{Obstacle, KIND_CAR, KIND_FENCE, KIND_LOG, KIND_POLE, KIND_ROCK, KIND_TRUNK};
 use crate::sites;
 use crate::town::{self, Frame};
 use crate::world::World;
@@ -595,6 +595,9 @@ pub(crate) fn join(open: &mut Vec<(f64, f64)>, z0: f64, z1: f64) {
 // village's pump and well, a power pole, whatever no edit takes away).
 pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
     let high = o.top - o.z0;
+    if o.kind == KIND_LOG {
+        return None; // (a felled tree is chopped up by its lengths: survive_break.rs)
+    }
     if o.kind == KIND_ROCK {
         return Some((breaking::STONE, breaking::rock_size(o.hu)));
     }
@@ -617,8 +620,7 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
         return None;
     }
     if o.kind == KIND_FENCE {
-        // (townprops.rs: a hedge is as high as no fence is, and thick)
-        return Some((if (high - 46.0).abs() < 0.5 && o.hv > 5.0 { breaking::LEAVES } else { breaking::PLANKS }, 1.0));
+        return Some((if crate::hedge::is_hedge(o) { breaking::LEAVES } else { breaking::PLANKS }, 1.0));
     }
     Some((if (high - 35.0).abs() < 0.5 { breaking::LEAVES } else { breaking::POST }, 1.0))
 }
