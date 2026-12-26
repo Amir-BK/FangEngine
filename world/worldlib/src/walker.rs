@@ -12,8 +12,9 @@ use worldgen::roads::{Town, HAMLET, OMT_F, VILLAGE};
 use crate::character::{wrap_angle, Character, BODY_RADIUS};
 use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
+use crate::fleet;
 use crate::ladders;
-use crate::obstacle::Obstacle;
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
 use crate::shelves;
 use crate::survive_loot;
 use crate::world::World;
@@ -270,6 +271,7 @@ pub fn go(world: &World, body: &mut Character, press: &Press, near: &mut Vec<Obs
         body.turn_to(view, STEP);
     }
     body.collide(ox, oy, world, near);
+    fleet::push_off(world, &mut body.x, &mut body.y, body.z, near);
     body.keep_swimming(ox, oy, world, STEP);
     if !body.swimming && body.speed > 1.0 {
         if let Some((x, y)) = doorways::guide(world, (ox, oy), (body.x, body.y), body.z, STEP as f64, near) {
@@ -569,8 +571,10 @@ fn mix_chunk(m: &mut Mix, world: &World, i: usize) {
     for v in c.lift.iter() {
         m.word(*v as u64);
     }
-    m.word(c.obs.len() as u64);
-    for o in c.obs.iter() {
+    // (not the vehicles of a shared world, which come and go: fleet.rs)
+    let fixed = |o: &&Obstacle| o.kind != KIND_CAR && o.kind != KIND_BIKE && o.kind != KIND_PLANE;
+    m.word(c.obs.iter().filter(fixed).count() as u64);
+    for o in c.obs.iter().filter(fixed) {
         m.word(o.kind as u64);
         for v in [o.x, o.y, o.ux, o.uy, o.hu, o.hv, o.z0, o.top, o.rise] {
             m.long(v);

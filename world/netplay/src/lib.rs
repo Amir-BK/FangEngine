@@ -14,12 +14,13 @@ use wire_rs::tell::{self, Piece, Tell};
 use worldlib::character::Character;
 use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
+use worldlib::fleet;
 use worldlib::led::{Cargo, Led, Wish};
 use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 8;
+pub const PROTOCOL: u16 = 11;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -28,6 +29,19 @@ pub struct Player {
     pub word: String,
     pub key: Vec<u8>,
     pub looks: Vec<u8>, // what it wears: people.rs's Outfit::to_bytes
+}
+
+// Something that is heard once (Tell::Heard): a bell, somebody who comes off a bicycle, a car that hits something.
+pub const BELL: u8 = 1;
+pub const FALL: u8 = 2;
+pub const CRASH: u8 = 3;
+const HEARD_MOST: usize = 16; // that wait to be taken
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Heard {
+    pub what: u8,
+    pub loud: u8, // metres a second
+    pub at: [f64; 3],
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,6 +65,7 @@ pub struct Session {
     pub reports: u32,
     pub doors: u32, // news of doors
     pub caught: u32, // times that a zombie has caught the player
+    pub heard: Vec<Heard>, // what is heard once, for the sounds to take
     stamp: u32,
     out: Vec<Vec<u8>>,
 }
@@ -72,6 +87,8 @@ pub fn reason(why: u8) -> &'static str {
 pub fn moved(why: u8) -> &'static str {
     match why {
         1 => "A zombie got hold of you. You wake up somewhere else, with everything you had",
+        2 => "The aircraft came down hard. You wake up somewhere else, with everything you had",
+        3 => "You fell too hard. You wake up somewhere else, with everything you had",
         _ => "You are somewhere else now",
     }
 }
@@ -79,7 +96,7 @@ pub fn moved(why: u8) -> &'static str {
 impl Session {
     // `stamp` is walker::sign of the world here: with another one than the server's one would walk through its walls, or see a can where an apple is.
     pub fn new(player: Player, stamp: u32) -> Session {
-        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, stamp: stamp, out: Vec::new() }
+        Session { stage: Stage::Away, player: player, new_key: false, who: 0, company: Company::new(), throng: Throng::new(), notices: Vec::new(), silent: 0.0, reports: 0, doors: 0, caught: 0, heard: Vec::new(), stamp: stamp, out: Vec::new() }
     }
 
     // A line is open.
@@ -131,6 +148,9 @@ impl Session {
                 self.company = Company::new();
                 self.throng = Throng::new();
                 world.reset_doors(); // (the server says which are not as they were made)
+                // (and it has cars and bicycles that are solid, and says which of them somebody has touched. Only after the stamp)
+                world.reset_fleet();
+                world.set_fleet(true);
                 self.stage = Stage::Welcome;
                 led.restart();
             }
@@ -170,8 +190,33 @@ impl Session {
             Tell::Moved { why } => {
                 // (it stands still until the next report, which has it in another place)
                 led.taken();
-                self.caught += 1;
+                self.caught += (why == 1) as u32;
                 self.notices.push(moved(why).to_string());
+            }
+            // How a record of a car or bicycle is now: what is solid here is as the server has it.
+            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, z, pitch, roll, seats } => {
+                let home = fleet::Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
+                let stand = fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: z, pitch: pitch, roll: roll };
+                // (one that the world does not take is no vehicle)
+                if world.fleet_put(id, &stand) {
+                    led.convoy.stands(id, &stand, &seats);
+                }
+                led.rewalk(world, body);
+            }
+            Tell::Rolls { step, list } => {
+                for r in list.iter() {
+                    led.convoy.rolls(step, r.id, &fleet::Rolled { x: r.x, y: r.y, z: r.z, yaw: r.angle, pitch: r.pitch, roll: r.roll, wheel: r.steer, speed: r.speed });
+                }
+            }
+            Tell::Seated { turn, id, place } => led.seated(turn, id, place),
+            // (bits that are no state, or a kind of vehicle that this game does not know, are let be)
+            Tell::Ride { answered, id, kind, bits, .. } => {
+                let _ = led.driven(world, body, answered, id, kind, &bits);
+            }
+            Tell::Heard { what, loud, x, y, z } => {
+                if self.heard.len() < HEARD_MOST {
+                    self.heard.push(Heard { what: what, loud: loud, at: Seen { x: x, y: y, z: z, yaw: 0, speed: 0, aside: 0, state: 0 }.place() });
+                }
             }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {
@@ -201,8 +246,12 @@ impl Session {
         if let Some(at) = self.company.now() {
             self.throng.advance(at);
         }
-        for (seq, press) in led.out.drain(..) {
-            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch }));
+        led.convoy.advance(self.company.now());
+        for why in led.said.drain(..) {
+            self.notices.push(why.to_string());
+        }
+        for (seq, press, turn) in led.out.drain(..) {
+            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch, turn: turn }));
         }
         for w in led.wishes.drain(..) {
             self.out.push(ask::write(&match w {
@@ -215,6 +264,8 @@ impl Session {
                     Ask::Pick { id: id, place: cell.place, x: cell.x, y: cell.y, turned: turned as u8 }
                 }
                 Wish::Open { id } => Ask::Open { id: id },
+                Wish::Board { id, home, place } => Ask::Board { kind: home.kind, area_x: (home.cx + 32768) as u16, area_y: (home.cy + 32768) as u16, n: home.n, id: id, place: place },
+                Wish::Leave => Ask::Leave,
             }));
         }
         for (lot_x, lot_y) in led.shelves.ask.drain(..) {

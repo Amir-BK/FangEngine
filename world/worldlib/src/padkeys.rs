@@ -192,7 +192,17 @@ impl Hands {
             }
         }
         if let Some(l) = &game.led {
-            return if l.bag_open { self.keys.step(pad, 2, &bag(), 0.0, dt) } else { self.keys.step(pad, 6, &walk(), look, dt) };
+            if l.bag_open {
+                return self.keys.step(pad, 2, &bag(), 0.0, dt);
+            }
+            if game.riding() {
+                return self.keys.step(pad, 10, &bike(), look, dt);
+            }
+            // (who sits beside the driver keeps the keys of walking: R, for a free wheel, is among them)
+            if (game.driving() || game.boating()) && l.convoy.mine.map_or(false, |m| m.place == 0) {
+                return self.keys.step(pad, 5, &car(), look, dt);
+            }
+            return self.keys.step(pad, 6, &walk(), look, dt);
         }
         if game.aboard() {
             let mut a = self.keys.step(pad, 4, &air(), 0.0, dt);

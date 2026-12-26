@@ -21,6 +21,7 @@ use crate::airfield;
 use crate::blocks::Blocks;
 use crate::chunk::{build_with, surf, WATER_Y, Chunk, LIFT_N};
 use crate::doors::Doors;
+use crate::fleet::Fleet;
 use crate::grove::Grove;
 use crate::gfx::Pal;
 use crate::housechange::{self, HouseChange};
@@ -202,6 +203,7 @@ pub struct World {
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
+    pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
     pub(crate) eyes: Vec<[i32; 2]>, // the chunks the eyes were in when the streaming last ran; for one eye, the camera's alone
     pub(crate) many: bool,          // chunks are kept for several eyes (for_many): found by `places`, not in a ring
     pub(crate) places: Places,
@@ -229,7 +231,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -376,6 +378,9 @@ impl World {
             if live && self.touched(since, [x, y, x + 1000.0, y + 1000.0]) {
                 self.slots[i].stale = true;
             }
+        }
+        if self.fleet.on {
+            self.fleet_forget();
         }
         let mut homes: Vec<[f64; 4]> = Vec::new();
         changed(&of_houses(&old.0), &of_houses(&new.0), &mut homes);
@@ -1083,6 +1088,14 @@ impl World {
                 }
             }
         }
+        if self.fleet.on {
+            // vehicles, into the chunks whose ring is there now (fleet.rs)
+            for y in (cy - near + 1)..(cy + near) {
+                for x in (cx - near + 1)..(cx + near) {
+                    self.fleet_dress(x, y);
+                }
+            }
+        }
         built
     }
 
@@ -1107,6 +1120,9 @@ impl World {
                 match self.get(x, y) {
                     Some(i) => {
                         if !self.slots[i].detail || self.slots[i].stale || self.closed(x, y) {
+                            return false;
+                        }
+                        if self.fleet.on && (x - cx).abs() < near && (y - cy).abs() < near && !self.slots[i].fleeted {
                             return false;
                         }
                     }

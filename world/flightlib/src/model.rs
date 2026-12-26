@@ -16,7 +16,7 @@
 // lifts during the take-off roll and at the stall), engine torque, ground effect, three wheels as spring dampers with rolling,
 // braking and side friction (deadbeat, so a parked plane really stands still), a steerable tail wheel, and crash detection.
 
-use fang::math::{atan2, clamp, cos, sin, Mat4, Quat, Vec3, PI};
+use fang::math::{atan2, clamp, cos, exp2, sin, Mat4, Quat, Vec3, PI};
 
 use crate::an2::{self, Pose, Surfaces};
 use crate::geom::*;
@@ -25,6 +25,7 @@ pub const GRAVITY: f32 = 9.80665;
 const RHO0: f32 = 1.225;
 pub const MASS: f32 = 4500.0;
 pub const STEP: f32 = 1.0 / 120.0;
+const CHASE_RATE: f32 = 7.9; // per second: how fast the chase camera closes on its place (step_chase_cam's 0.062 a substep)
 
 const S_WING: f32 = WING_AREA;
 const CHORD: f32 = 2.4;
@@ -393,7 +394,7 @@ impl Plane {
     }
 
     // And how it is turned there.
-    fn drawn_att(&self) -> Quat {
+    pub fn drawn_att(&self) -> Quat {
         let a = self.prev_att;
         let b = self.att;
         // (a plane that stands still keeps its attitude to the bit)
@@ -470,6 +471,27 @@ impl Plane {
         self.cam_pos = self.cam_pos + d;
         self.prev_cam_pos = self.prev_cam_pos + d;
         self.fly_pos = self.fly_pos + d;
+    }
+
+    // For a host that has the aircraft's state from elsewhere (a shared world's, worldlib's flightshown.rs) and only shows it: from now on
+    // the plane is as `now` has it, drawn just so, and the cameras that look on go on from where they were, `dt` seconds after the frame
+    // before. The chase camera lags as it does after `step`, and by as much at any frame rate. (`now`'s origin is this one's.)
+    pub fn show(&mut self, now: &Plane, dt: f32) {
+        let was = self.chase_target_at(self.pos, self.att);
+        let (cam, fly) = (self.cam_pos, self.fly_pos);
+        *self = *now;
+        self.fly_pos = fly;
+        self.cam_pos = cam;
+        if dt > 0.0 {
+            // the camera goes towards a point that goes from `was` to `want` in this time: what is left of the way there fades
+            let want = self.chase_target_at(self.pos, self.att);
+            let behind = (want - was) * (1.0 / (CHASE_RATE * dt));
+            let left = exp2(-CHASE_RATE * dt * 1.4426950);
+            self.cam_pos = want - behind + (cam - was + behind) * left;
+        }
+        self.acc = 0.0;
+        self.hold_drawn();
+        self.update_cameras();
     }
 
     // Puts the chase camera at its place behind the plane and the fly-by camera ahead of it at once (after the plane was put

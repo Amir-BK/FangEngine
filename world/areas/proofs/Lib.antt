@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use List, Some, cond, eqb, false, take, ℕ, ⊤, [], length, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from RattleGenerated.Prelude use List, None, Some, cond, eqb, false, take, ℕ, ⊤, [], length, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
 from std.Path use ap, refl, sym, subst, ◌∙◌
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
@@ -10,6 +10,7 @@ from native.List use drop_left, elements, length-take_of_le, lengths, take-appen
 from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
 from native.Decide use ℕ_discrete
 from Rattle.areas.crate.needs use
+    fleet-ids_with-overflow_add-n-goal, fleet-homes_with-overflow_add-n-goal, fleet-sat_in-overflow_add-n-goal, fleet-find-loop-i-preserved-goal, fleet-find-returns-clause-miss-goal, fleet-at_home-loop-i-preserved-goal, fleet-at_home-returns-clause-miss-goal, fleet-seat_of-loop-i-preserved-goal, fleet-copy-returns-clause-short-goal, fleet-is_sound-returns-clause-right-goal, fleet-add-returns-clause-sound-goal, fleet-enter-returns-clause-sound-goal, fleet-leave-returns-clause-gone-goal, fleet-leave-returns-clause-sound-goal, fleet-over-returns-clause-sound-goal, fleet-moved-returns-clause-sound-goal, fleet-clear_seats-returns-clause-nobody-goal, fleet-clear_seats-returns-clause-sound-goal, resets-vehicle-returns-clause-sound-goal,
     save-write-frame-requires-goal,
     save-write_second-frame-requires-goal,
     save-write_third-frame-requires-goal,
@@ -67,18 +68,49 @@ from Rattle.areas.crate.needs use
     save-holders-returns-in_err-b-clause-whole-goal,
     save-placeds-each-preserved-goal,
     save-placeds-returns-in_err-t-clause-whole-goal,
-    save-now_read-returns-in_err-secret-clause-whole-goal,
-    save-now_read-returns-in_err-rules-clause-whole-goal,
-    save-now_read-returns-in_err-many-clause-whole-goal,
-    save-now_read-returns-in_err-bags_read-clause-whole-goal,
-    save-now_read-returns-in_err-touched-clause-whole-goal,
-    save-now_read-returns-in_err-houses_read-clause-whole-goal,
-    save-now_read-returns-in_err-lying-clause-whole-goal,
-    save-now_read-returns-in_err-things_read-clause-whole-goal,
-    save-now_read-returns-then-not-done-clause-whole-goal,
-    save-now_read-returns-clause-whole-goal,
-    save-now_read-returns-clause-only-goal,
+    save-kept_front-returns-in_err-secret-clause-whole-goal,
+    save-kept_front-returns-in_err-rules-clause-whole-goal,
+    save-kept_front-returns-in_err-many-clause-whole-goal,
+    save-kept_front-returns-in_err-bags_read-clause-whole-goal,
+    save-kept_front-returns-in_err-touched-clause-whole-goal,
+    save-kept_front-returns-in_err-houses_read-clause-whole-goal,
+    save-kept_front-returns-in_err-lying-clause-whole-goal,
+    save-kept_front-returns-in_err-things_read-clause-whole-goal,
+    save-kept_front-returns-clause-whole-goal,
+    save-kept_front-returns-clause-only-goal,
     save-parse_now-returns-in-Err-clause-whole-goal,
+    save-kept_front-returns-in_err-save-clause-whole-goal,
+    save-now_read-returns-then-not-done-clause-whole-goal,
+    save-vehicle-returns-clause-only-goal,
+    save-parse_now-returns-in-Err-clause-fifth-goal,
+    save-write_fifth-frame-requires-goal,
+    save-six_read-returns-in_err-many-clause-whole-goal,
+    save-six_read-returns-in_err-graves_read-clause-whole-goal,
+    save-six_read-returns-in_err-kept-clause-whole-goal,
+    save-six_read-returns-in_err-touched-clause-whole-goal,
+    save-six_read-returns-in_err-fleet_read-clause-whole-goal,
+    save-six_read-returns-then-not-done-clause-whole-goal,
+    save-six_read-returns-clause-whole-goal,
+    save-vehicle-returns-in_err-kind-clause-whole-goal,
+    save-vehicle-returns-in_err-home_x-clause-whole-goal,
+    save-vehicle-returns-in_err-home_y-clause-whole-goal,
+    save-vehicle-returns-in_err-n-clause-whole-goal,
+    save-vehicle-returns-in_err-how-clause-whole-goal,
+    save-vehicle-returns-in_err-style-clause-whole-goal,
+    save-vehicle-returns-in_err-look-clause-whole-goal,
+    save-vehicle-returns-in_err-paint-clause-whole-goal,
+    save-vehicle-returns-in_err-ride-clause-whole-goal,
+    save-vehicle-returns-in_err-many-clause-whole-goal,
+    save-vehicle-returns-then-many-gt8-clause-whole-goal,
+    save-vehicle-returns-in_err-seats-clause-whole-goal,
+    save-vehicle-returns-in_err-area_x-clause-whole-goal,
+    save-vehicle-returns-in_err-area_y-clause-whole-goal,
+    save-vehicle-returns-in_err-touched-clause-whole-goal,
+    save-vehicle-returns-clause-whole-goal,
+    save-places-each-preserved-goal,
+    save-places-returns-in_err-who-clause-whole-goal,
+    save-vehicles-each-preserved-goal,
+    save-vehicles-returns-in_err-v-clause-whole-goal,
     save-put_kept-returns-clause-bytes-goal,
     save-write_fourth-frame-requires-goal,
     save-write_all-frame-requires-goal,
@@ -92,28 +124,35 @@ from Rattle.areas.crate.needs use
     save-migrate-loop-t-preserved-goal
 from Rattle.areas.crate.proofs.Book use append_first, append_kept, set_first, set_kept
 from Rattle.areas.crate.proofs.Ground use crowd-append, lying-append, lying-but, lying-set, one-only, owed-append, crowd-one-more, quiet-first, quiet-more, quiet-rest
+from Rattle.areas.crate.proofs.Fleet use
+    add-sound, all_of-get, but-sound, carried-sound, enter-sound, leave-gone, leave-sound, over-sound, passes-sound, total-get, total-most,
+    total-take-all, total-take-one, unseated-places, unseated-sound, home_is-most, home_is-self, id_is-most, id_is-self, seat_is-most,
+    seat_is-self, all_of-map, home_is-means, id_is-other
 from Rattle.areas.crate.proofs.Lists use all_of-one-more, each_bytes-one-more, more-there, on
 from Rattle.areas.crate.proofs.Marks use
     append_marked, append_others, set_marked, set_others, unmarked_zero, without_others, without_short, without_unmarked
 from Rattle.areas.crate.proofs.Save use
     body-front, body-short, body-size, folk-front, kept-front, kept-short, kept_things, second-front, second-short, second_bags, second_houses,
-    second_rules, second_secret, sum_of-small, now-front, now-short, now_bags, now_houses, now_rules, now_secret, now_things, whole-front, whole-short, whole_graves, tail_at, tail_doors, tail_folk, tail_given, tail_word
+    second_rules, second_secret, sum_of-small, now-front, now-short, now_bags, now_houses, now_rules, now_secret, now_things, whole-front, whole-short, whole_graves, tail_at, tail_doors, tail_folk, tail_given, tail_word, front-front, front_bags, front_houses, front_rules, front_secret, front_things, six-front, six-short, six_fleet, vehicle-front
 from Rattle.areas.specs use
+    carried, home_is, homes, id_is, ids, places, reseated, seat_is, sound_fleet, total, unseated, well, holds, passes, vacant, vehicle_short,
     Absent, First, FirstMark, Quiet, sees, but, crowd, in_chunk, lies, lying, Unmarked, Unnamed, all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes,
     feet_bytes, folk_bytes, folk_fits, house_bytes, house_fits, third_body, marked_in, saved_mark_bytes, saved_mark_fits,
     saved_pocket_bytes, saved_pocket_fits, second_bytes, sum_of, thing_bytes, thing_fits, without,
     count_in, owed_in, owes, starter,
     Loose, after, before, dropped, entry_bytes, entry_fits, holder_bytes, holder_fits, house_fits, kept_bytes, kept_fits, lying, loose_thing, neat_holder,
     placed_bytes, placed_fits, grave_bytes, grave_fits, whole_bytes, mourned
-from Rattle.areas.types use graves-Grave as Grave, save-Whole as Whole, ground-Spot as Spot, ground-Thing as Thing, save-Framed as Framed, save-Old as Old, carry-Owed as Owed, save-Bagged as Bagged, save-Kept as Kept
+from Rattle.areas.types use graves-Grave as Grave, save-Whole as Whole, ground-Spot as Spot, ground-Thing as Thing, save-Framed as Framed, save-Old as Old, carry-Owed as Owed, save-Bagged as Bagged, save-Kept as Kept, fleet-Vehicle as Vehicle, fleet-Home as Home
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
 from native.List use get_elem?, set
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_end, at_set_same
 from Rattle.wire.specs use text_bytes
+from Rattle.areas.specs use saved_seat_bytes, saved_seat_fits, six_body, vehicle_bytes, vehicle_fits
 from Rattle.core.specs.Numbers.Bits use little_endian
 
 pub mod Book
+pub mod Fleet
 pub mod Ground
 pub mod Lists
 pub mod Marks
@@ -1220,125 +1259,109 @@ save-placeds-returns-in_err-t-clause-whole known v rest fit long is =
     (λ a tail fits at. (known.placed-t.ensures.whole a tail fits at).0) known.each-test.is (known.each.invariant.3 v rest fit long is) in
   grind (there.1, known.in_err-t.is)
 
-pub save-now_read-returns-in_err-secret-clause-whole {𝓁} : save-now_read-returns-in_err-secret-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-secret-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
+pub save-kept_front-returns-in_err-secret-clause-whole {𝓁} : save-kept_front-returns-in_err-secret-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-secret-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
   grind (b.0, known.in_err-secret.is)
 
-pub save-now_read-returns-in_err-rules-clause-whole {𝓁} : save-now_read-returns-in_err-rules-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-rules-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-rules-clause-whole {𝓁} : save-kept_front-returns-in_err-rules-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-rules-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   grind (c.0, known.in_err-rules.is)
 
-pub save-now_read-returns-in_err-many-clause-whole {𝓁} : save-now_read-returns-in_err-many-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-many-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-many-clause-whole {𝓁} : save-kept_front-returns-in_err-many-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-many-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   grind (d.0, known.in_err-many.is)
 
-pub save-now_read-returns-in_err-bags_read-clause-whole {𝓁} : save-now_read-returns-in_err-bags_read-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-bags_read-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-bags_read-clause-whole {𝓁} : save-kept_front-returns-in_err-bags_read-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-bags_read-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   grind (e.0, known.in_err-bags_read.is)
 
-pub save-now_read-returns-in_err-touched-clause-whole {𝓁} : save-now_read-returns-in_err-touched-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-touched-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-touched-clause-whole {𝓁} : save-kept_front-returns-in_err-touched-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-touched-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
   grind (g.0, known.in_err-touched.is)
 
-pub save-now_read-returns-in_err-houses_read-clause-whole {𝓁} : save-now_read-returns-in_err-houses_read-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-houses_read-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-houses_read-clause-whole {𝓁} : save-kept_front-returns-in_err-houses_read-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-houses_read-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
   let many : length k.houses ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
-  let h = known.houses-houses_read.ensures.whole k.houses (now_things k) fits.7 many g.1 in
+  let h = known.houses-houses_read.ensures.whole k.houses (front_things k rest) fits.7 many g.1 in
   grind (h.0, known.in_err-houses_read.is)
 
-pub save-now_read-returns-in_err-lying-clause-whole {𝓁} : save-now_read-returns-in_err-lying-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-lying-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-lying-clause-whole {𝓁} : save-kept_front-returns-in_err-lying-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-lying-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
   let many : length k.houses ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
-  let h = known.houses-houses_read.ensures.whole k.houses (now_things k) fits.7 many g.1 in
+  let h = known.houses-houses_read.ensures.whole k.houses (front_things k rest) fits.7 many g.1 in
   let j = known.u16-lying.ensures.whole (length k.things) _ omega h.1 in
   grind (j.0, known.in_err-lying.is)
 
-pub save-now_read-returns-in_err-things_read-clause-whole {𝓁} : save-now_read-returns-in_err-things_read-clause-whole-goal {𝓁}
-save-now_read-returns-in_err-things_read-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-in_err-things_read-clause-whole {𝓁} : save-kept_front-returns-in_err-things_read-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-things_read-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
   let many : length k.houses ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
-  let h = known.houses-houses_read.ensures.whole k.houses (now_things k) fits.7 many g.1 in
+  let h = known.houses-houses_read.ensures.whole k.houses (front_things k rest) fits.7 many g.1 in
   let j = known.u16-lying.ensures.whole (length k.things) _ omega h.1 in
   let count : length k.things ≡ known.in_ok-lying.field-0 = grind (j.0, known.in_ok-lying.is) in
-  let l = known.placeds-things_read.ensures.whole k.things [] fits.8 count (j.1 ∙ sym (append-nil (each_bytes placed_bytes k.things))) in
+  let l = known.placeds-things_read.ensures.whole k.things rest fits.8 count j.1 in
   grind (l.0, known.in_err-things_read.is)
 
-pub save-now_read-returns-then-not-done-clause-whole {𝓁} : save-now_read-returns-then-not-done-clause-whole-goal {𝓁}
-save-now_read-returns-then-not-done-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
+pub save-kept_front-returns-clause-whole {𝓁} : save-kept_front-returns-clause-whole-goal {𝓁}
+save-kept_front-returns-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  let b = known.text-secret.ensures.whole k.secret (front_rules k rest) fits.1 a.1 in
+  let c = known.u32-rules.ensures.whole k.rules (front_bags k rest) fits.2 b.1 in
   let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
   let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
+  let e = known.holders-bags_read.ensures.whole k.bags (front_houses k rest) fits.6 long d.1 in
   let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
   let many : length k.houses ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
-  let h = known.houses-houses_read.ensures.whole k.houses (now_things k) fits.7 many g.1 in
+  let h = known.houses-houses_read.ensures.whole k.houses (front_things k rest) fits.7 many g.1 in
   let j = known.u16-lying.ensures.whole (length k.things) _ omega h.1 in
   let count : length k.things ≡ known.in_ok-lying.field-0 = grind (j.0, known.in_ok-lying.is) in
-  let l = known.placeds-things_read.ensures.whole k.things [] fits.8 count (j.1 ∙ sym (append-nil (each_bytes placed_bytes k.things))) in
-  absurd (grind (l.1, known.if-not-done.is, known.done.ensures.value))
+  let l = known.placeds-things_read.ensures.whole k.things rest fits.8 count j.1 in
+  grind (a.0, b.0, c.0, d.0, e.0, g.0, h.0, j.0, l.0, l.1, known.in_ok-save.is, known.in_ok-secret.is, known.in_ok-rules.is, known.in_ok-many.is, known.in_ok-bags_read.is, known.in_ok-touched.is, known.in_ok-houses_read.is, known.in_ok-lying.is, known.in_ok-things_read.is)
 
-pub save-now_read-returns-clause-whole {𝓁} : save-now_read-returns-clause-whole-goal {𝓁}
-save-now_read-returns-clause-whole known k fits is =
-  let a = known.save_read-save.ensures.whole k.save (now_secret k) fits.0 (is ∙ now-front k) in
-  let b = known.text-secret.ensures.whole k.secret (now_rules k) fits.1 a.1 in
-  let c = known.u32-rules.ensures.whole k.rules (now_bags k) fits.2 b.1 in
-  let d = known.u16-many.ensures.whole (length k.bags) _ omega c.1 in
-  let long : length k.bags ≡ known.in_ok-many.field-0 = grind (d.0, known.in_ok-many.is) in
-  let e = known.holders-bags_read.ensures.whole k.bags (now_houses k) fits.6 long d.1 in
-  let g = known.u16-touched.ensures.whole (length k.houses) _ omega e.1 in
-  let many : length k.houses ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
-  let h = known.houses-houses_read.ensures.whole k.houses (now_things k) fits.7 many g.1 in
-  let j = known.u16-lying.ensures.whole (length k.things) _ omega h.1 in
-  let count : length k.things ≡ known.in_ok-lying.field-0 = grind (j.0, known.in_ok-lying.is) in
-  let l = known.placeds-things_read.ensures.whole k.things [] fits.8 count (j.1 ∙ sym (append-nil (each_bytes placed_bytes k.things))) in
-  grind (a.0, b.0, c.0, d.0, e.0, g.0, h.0, j.0, l.0, known.in_ok-save.is, known.in_ok-secret.is, known.in_ok-rules.is, known.in_ok-many.is, known.in_ok-bags_read.is, known.in_ok-touched.is, known.in_ok-houses_read.is, known.in_ok-lying.is, known.in_ok-things_read.is)
-
-pub save-now_read-returns-clause-only {𝓁} : save-now_read-returns-clause-only-goal {𝓁}
-save-now_read-returns-clause-only known k is =
+pub save-kept_front-returns-clause-only {𝓁} : save-kept_front-returns-clause-only-goal {𝓁}
+save-kept_front-returns-clause-only known k is =
   let save = known.in_ok-save.field-0 in
   let secret = known.in_ok-secret.field-0 in
   let rules = known.in_ok-rules.field-0 in
@@ -1356,32 +1379,42 @@ save-now_read-returns-clause-only known k is =
   let h = known.houses-houses_read.ensures.only houses known.in_ok-houses_read.is in
   let j = known.u16-lying.ensures.only known.in_ok-lying.field-0 known.in_ok-lying.is in
   let l = known.placeds-things_read.ensures.only things known.in_ok-things_read.is in
-  let end : known.borrow-placeds.new ≡ [] = grind (known.if-not-done.is, known.done.ensures.value) in
+  let end = known.args.r.new in
   -- what the cursor still had before each part, from the end forward
-  let last = l.1 ∙ ap (λ x. each_bytes placed_bytes things ++ x) end ∙ append-nil (each_bytes placed_bytes things) in
+  let last = l.1 in
   let counted = j ∙ ap (λ x. little_endian 2 known.in_ok-lying.field-0 ++ x) last
-    ∙ ap (λ n. little_endian 2 n ++ each_bytes placed_bytes things) (sym l.0) in
+    ∙ ap (λ n. little_endian 2 n ++ (each_bytes placed_bytes things ++ end)) (sym l.0) in
   let housed = h.1 ∙ ap (λ x. each_bytes house_bytes houses ++ x) counted in
   let touched = g ∙ ap (λ x. little_endian 2 known.in_ok-touched.field-0 ++ x) housed
-    ∙ ap (λ n. little_endian 2 n ++ (each_bytes house_bytes houses ++ now_things made)) (sym h.0) in
+    ∙ ap (λ n. little_endian 2 n ++ (each_bytes house_bytes houses ++ front_things made end)) (sym h.0) in
   let held = e.1 ∙ ap (λ x. each_bytes holder_bytes bags ++ x) touched in
   let many = d ∙ ap (λ x. little_endian 2 known.in_ok-many.field-0 ++ x) held
-    ∙ ap (λ n. little_endian 2 n ++ (each_bytes holder_bytes bags ++ now_houses made)) (sym e.0) in
+    ∙ ap (λ n. little_endian 2 n ++ (each_bytes holder_bytes bags ++ front_houses made end)) (sym e.0) in
   let ruled = c ∙ ap (λ x. little_endian 4 rules ++ x) many in
   let kept-so = b.1 ∙ ap (λ x. text_bytes secret ++ x) ruled in
-  let all : known.args.r ≡ body_bytes save ++ now_secret made = a.0 ∙ ap (λ x. body_bytes save ++ x) kept-so in
-  subst (λ kept. (known.args.r ≡ kept_bytes kept) × kept_fits kept) same
-    ( all ∙ sym (now-front made)
+  let all : known.args.r.old ≡ body_bytes save ++ front_secret made end = a.0 ∙ ap (λ x. body_bytes save ++ x) kept-so in
+  subst (λ kept. (known.args.r.old ≡ kept_bytes kept ++ end) × kept_fits kept) same
+    ( all ∙ sym (front-front made end)
     , grind (a.1, b.0, e.0, e.2, h.0, h.2, l.0, l.2) )
 
 pub save-parse_now-returns-in-Err-clause-whole {𝓁} : save-parse_now-returns-in-Err-clause-whole-goal {𝓁}
-save-parse_now-returns-in-Err-clause-whole known w fits sound is =
+save-parse_now-returns-in-Err-clause-whole known w fits sound whole-sound is =
+  let k = w.kept in
+  let f : Framed = record { format = 6; body = six_body w } in
+  let save : length (body_bytes k.save) ≤ 12000000 = body-size k.save fits.0.0.2 fits.0.0.3 fits.0.0.4 fits.0.0.6 fits.0.0.5 fits.0.0.7 in
+  let kept : length (kept_bytes k) ≤ 950000000 = now-short k save fits.0.1 fits.0.3 fits.0.6 fits.0.4 fits.0.7 fits.0.5 fits.0.8 in
+  let long : length (six_body w) < 4294967296 = six-short w kept fits.1 fits.2 fits.3 fits.4 in
+  let read = known.unframe.ensures.whole f omega omega long is in
+  absurd (grind (read, known.in-Err.is))
+
+pub save-parse_now-returns-in-Err-clause-fifth {𝓁} : save-parse_now-returns-in-Err-clause-fifth-goal {𝓁}
+save-parse_now-returns-in-Err-clause-fifth known w fits sound old =
   let k = w.kept in
   let f : Framed = record { format = 5; body = whole_bytes w } in
   let save : length (body_bytes k.save) ≤ 12000000 = body-size k.save fits.0.0.2 fits.0.0.3 fits.0.0.4 fits.0.0.6 fits.0.0.5 fits.0.0.7 in
   let kept : length (kept_bytes k) ≤ 950000000 = now-short k save fits.0.1 fits.0.3 fits.0.6 fits.0.4 fits.0.7 fits.0.5 fits.0.8 in
   let long : length (whole_bytes w) < 4294967296 = whole-short w kept fits.1 fits.2 in
-  let read = known.unframe.ensures.whole f omega omega long is in
+  let read = known.unframe.ensures.whole f omega omega long old.0 in
   absurd (grind (read, known.in-Err.is))
 
 pub save-graves-each-preserved {𝓁} : save-graves-each-preserved-goal {𝓁}
@@ -1431,36 +1464,48 @@ save-write_fourth-frame-requires known =
   let long : length (kept_bytes k) ≤ 950000000 = now-short k save fits.1 fits.3 fits.6 fits.4 fits.7 fits.5 fits.8 in
   grind (body, long)
 
+pub save-write_fifth-frame-requires {𝓁} : save-write_fifth-frame-requires-goal {𝓁}
+save-write_fifth-frame-requires known =
+  let w = known.args.w.now in
+  let k = w.kept in
+  let fits = known.put_whole.ensures.fits in
+  let body : known.deref.result.now ≡ whole_bytes w = grind (known.new-body.ensures.value, known.put_whole.ensures.bytes, known.deref.ensures.value) in
+  let save : length (body_bytes k.save) ≤ 12000000 = body-size k.save fits.0.0.2 fits.0.0.3 fits.0.0.4 fits.0.0.6 fits.0.0.5 fits.0.0.7 in
+  let kept : length (kept_bytes k) ≤ 950000000 = now-short k save fits.0.1 fits.0.3 fits.0.6 fits.0.4 fits.0.7 fits.0.5 fits.0.8 in
+  let long : length (whole_bytes w) < 4294967296 = whole-short w kept fits.1 fits.2 in
+  grind (body, long)
+
 pub save-write_all-frame-requires {𝓁} : save-write_all-frame-requires-goal {𝓁}
 save-write_all-frame-requires known =
   let w = known.args.w.now in
   let k = w.kept in
-  let fits = known.put_kept.ensures.fits in
-  let graves : all_of grave_fits w.graves = grind (known.put_graves.ensures.fits, known.deref.ensures.value) in
-  let body : known.deref-2.result.now ≡ whole_bytes w = grind only (
-      known.new-body.ensures.value, known.put_u16.ensures.value, known.len.ensures.value,
-      known.put_graves.ensures.bytes, known.put_kept.ensures.bytes, known.deref.ensures.value, known.deref-2.ensures.value) in
-  let save : length (body_bytes k.save) ≤ 12000000 = body-size k.save fits.0.2 fits.0.3 fits.0.4 fits.0.6 fits.0.5 fits.0.7 in
-  let kept : length (kept_bytes k) ≤ 950000000 = now-short k save fits.1 fits.3 fits.6 fits.4 fits.7 fits.5 fits.8 in
-  let long : length (whole_bytes w) < 4294967296 = whole-short w kept known.requires.1 graves in
+  let fits = known.put_whole.ensures.fits in
+  let fleet : all_of vehicle_fits w.fleet = grind (known.put_vehicles.ensures.fits, known.deref.ensures.value) in
+  let many : length w.fleet ≤ 65535 = known.requires.2 in
+  let body : known.deref-2.result.now ≡ six_body w = grind only (
+      known.new-body.ensures.value, known.put_whole.ensures.bytes, known.put_u16.ensures.value, known.len.ensures.value,
+      known.put_vehicles.ensures.bytes, known.deref.ensures.value, known.deref-2.ensures.value) in
+  let save : length (body_bytes k.save) ≤ 12000000 = body-size k.save fits.0.0.2 fits.0.0.3 fits.0.0.4 fits.0.0.6 fits.0.0.5 fits.0.0.7 in
+  let kept : length (kept_bytes k) ≤ 950000000 = now-short k save fits.0.1 fits.0.3 fits.0.6 fits.0.4 fits.0.7 fits.0.5 fits.0.8 in
+  let long : length (six_body w) < 4294967296 = six-short w kept fits.1 fits.2 many fleet in
   grind (body, long)
 
 -- The whole of format 5: the dead, and then what the reader of format 4 reads to the end.
 
 pub save-whole_read-returns-in_err-many-clause-whole {𝓁} : save-whole_read-returns-in_err-many-clause-whole-goal {𝓁}
-save-whole_read-returns-in_err-many-clause-whole known w fits is =
+save-whole_read-returns-in_err-many-clause-whole known w fits none is =
   let b = known.u16-many.ensures.whole (length w.graves) (whole_graves w) omega (is ∙ whole-front w) in
   grind (b.0, known.in_err-many.is)
 
 pub save-whole_read-returns-in_err-graves_read-clause-whole {𝓁} : save-whole_read-returns-in_err-graves_read-clause-whole-goal {𝓁}
-save-whole_read-returns-in_err-graves_read-clause-whole known w fits is =
+save-whole_read-returns-in_err-graves_read-clause-whole known w fits none is =
   let b = known.u16-many.ensures.whole (length w.graves) (whole_graves w) omega (is ∙ whole-front w) in
   let long : length w.graves ≡ known.in_ok-many.field-0 = grind (b.0, known.in_ok-many.is) in
   let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept) fits.2 long b.1 in
   grind (c.0, known.in_err-graves_read.is)
 
 pub save-whole_read-returns-in_err-kept-clause-whole {𝓁} : save-whole_read-returns-in_err-kept-clause-whole-goal {𝓁}
-save-whole_read-returns-in_err-kept-clause-whole known w fits is =
+save-whole_read-returns-in_err-kept-clause-whole known w fits none is =
   let b = known.u16-many.ensures.whole (length w.graves) (whole_graves w) omega (is ∙ whole-front w) in
   let long : length w.graves ≡ known.in_ok-many.field-0 = grind (b.0, known.in_ok-many.is) in
   let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept) fits.2 long b.1 in
@@ -1468,13 +1513,291 @@ save-whole_read-returns-in_err-kept-clause-whole known w fits is =
   grind (d, known.in_err-kept.is)
 
 pub save-whole_read-returns-clause-whole {𝓁} : save-whole_read-returns-clause-whole-goal {𝓁}
-save-whole_read-returns-clause-whole known w fits is =
+save-whole_read-returns-clause-whole known w fits none is =
   let b = known.u16-many.ensures.whole (length w.graves) (whole_graves w) omega (is ∙ whole-front w) in
   let long : length w.graves ≡ known.in_ok-many.field-0 = grind (b.0, known.in_ok-many.is) in
   let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept) fits.2 long b.1 in
   let d = known.now_read-kept.ensures.whole w.kept fits.0 c.1 in
-  grind (c.0, known.in_ok-graves_read.is, d, known.in_ok-kept.is)
+  grind (c.0, known.in_ok-graves_read.is, d, known.in_ok-kept.is, none)
 
+-- Format 6: each part in turn, and nothing behind the last.
+pub save-six_read-returns-in_err-many-clause-whole {𝓁} : save-six_read-returns-in_err-many-clause-whole-goal {𝓁}
+save-six_read-returns-in_err-many-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  grind (a.0, known.in_err-many.is)
+
+pub save-six_read-returns-in_err-graves_read-clause-whole {𝓁} : save-six_read-returns-in_err-graves_read-clause-whole-goal {𝓁}
+save-six_read-returns-in_err-graves_read-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  grind (c.0, known.in_err-graves_read.is)
+
+pub save-six_read-returns-in_err-kept-clause-whole {𝓁} : save-six_read-returns-in_err-kept-clause-whole-goal {𝓁}
+save-six_read-returns-in_err-kept-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  let d = known.kept_front-kept.ensures.whole w.kept (six_fleet w) fits.0 c.1 in
+  grind (d.0, known.in_err-kept.is)
+
+pub save-six_read-returns-in_err-touched-clause-whole {𝓁} : save-six_read-returns-in_err-touched-clause-whole-goal {𝓁}
+save-six_read-returns-in_err-touched-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  let d = known.kept_front-kept.ensures.whole w.kept (six_fleet w) fits.0 c.1 in
+  let g = known.u16-touched.ensures.whole (length w.fleet) _ omega d.1 in
+  grind (g.0, known.in_err-touched.is)
+
+pub save-six_read-returns-in_err-fleet_read-clause-whole {𝓁} : save-six_read-returns-in_err-fleet_read-clause-whole-goal {𝓁}
+save-six_read-returns-in_err-fleet_read-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  let d = known.kept_front-kept.ensures.whole w.kept (six_fleet w) fits.0 c.1 in
+  let g = known.u16-touched.ensures.whole (length w.fleet) _ omega d.1 in
+  let count : length w.fleet ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
+  let h = known.vehicles-fleet_read.ensures.whole w.fleet [] fits.4 count (g.1 ∙ sym (append-nil (each_bytes vehicle_bytes w.fleet))) in
+  grind (h.0, known.in_err-fleet_read.is)
+
+pub save-six_read-returns-then-not-done-clause-whole {𝓁} : save-six_read-returns-then-not-done-clause-whole-goal {𝓁}
+save-six_read-returns-then-not-done-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  let d = known.kept_front-kept.ensures.whole w.kept (six_fleet w) fits.0 c.1 in
+  let g = known.u16-touched.ensures.whole (length w.fleet) _ omega d.1 in
+  let count : length w.fleet ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
+  let h = known.vehicles-fleet_read.ensures.whole w.fleet [] fits.4 count (g.1 ∙ sym (append-nil (each_bytes vehicle_bytes w.fleet))) in
+  absurd (grind (h.1, known.if-not-done.is, known.done.ensures.value))
+
+pub save-six_read-returns-clause-whole {𝓁} : save-six_read-returns-clause-whole-goal {𝓁}
+save-six_read-returns-clause-whole known w fits is =
+  let a = known.u16-many.ensures.whole (length w.graves) _ omega (is ∙ six-front w) in
+  let long : length w.graves ≡ known.in_ok-many.field-0 = grind (a.0, known.in_ok-many.is) in
+  let c = known.graves-graves_read.ensures.whole w.graves (kept_bytes w.kept ++ six_fleet w) fits.2 long a.1 in
+  let d = known.kept_front-kept.ensures.whole w.kept (six_fleet w) fits.0 c.1 in
+  let g = known.u16-touched.ensures.whole (length w.fleet) _ omega d.1 in
+  let count : length w.fleet ≡ known.in_ok-touched.field-0 = grind (g.0, known.in_ok-touched.is) in
+  let h = known.vehicles-fleet_read.ensures.whole w.fleet [] fits.4 count (g.1 ∙ sym (append-nil (each_bytes vehicle_bytes w.fleet))) in
+  grind (c.0, known.in_ok-graves_read.is, d.0, known.in_ok-kept.is, h.0, known.in_ok-fleet_read.is)
+
+-- A vehicle, field by field.
+pub save-vehicle-returns-in_err-kind-clause-whole {𝓁} : save-vehicle-returns-in_err-kind-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-kind-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  grind (b.0, known.in_err-kind.is)
+pub save-vehicle-returns-in_err-home_x-clause-whole {𝓁} : save-vehicle-returns-in_err-home_x-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-home_x-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  grind (c.0, known.in_err-home_x.is)
+pub save-vehicle-returns-in_err-home_y-clause-whole {𝓁} : save-vehicle-returns-in_err-home_y-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-home_y-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  grind (d.0, known.in_err-home_y.is)
+pub save-vehicle-returns-in_err-n-clause-whole {𝓁} : save-vehicle-returns-in_err-n-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-n-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  grind (e.0, known.in_err-n.is)
+pub save-vehicle-returns-in_err-how-clause-whole {𝓁} : save-vehicle-returns-in_err-how-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-how-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  grind (g.0, known.in_err-how.is)
+pub save-vehicle-returns-in_err-style-clause-whole {𝓁} : save-vehicle-returns-in_err-style-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-style-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  grind (h.0, known.in_err-style.is)
+pub save-vehicle-returns-in_err-look-clause-whole {𝓁} : save-vehicle-returns-in_err-look-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-look-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  grind (i.0, known.in_err-look.is)
+pub save-vehicle-returns-in_err-paint-clause-whole {𝓁} : save-vehicle-returns-in_err-paint-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-paint-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  grind (j.0, known.in_err-paint.is)
+pub save-vehicle-returns-in_err-ride-clause-whole {𝓁} : save-vehicle-returns-in_err-ride-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-ride-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  grind (l.0, known.in_err-ride.is)
+pub save-vehicle-returns-in_err-many-clause-whole {𝓁} : save-vehicle-returns-in_err-many-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-many-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  grind (m.0, known.in_err-many.is)
+pub save-vehicle-returns-then-many-gt8-clause-whole {𝓁} : save-vehicle-returns-then-many-gt8-clause-whole-goal {𝓁}
+save-vehicle-returns-then-many-gt8-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  absurd (grind (m.0, known.in_ok-many.is, known.if-many-gt8.is, fits.5))
+pub save-vehicle-returns-in_err-seats-clause-whole {𝓁} : save-vehicle-returns-in_err-seats-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-seats-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  let many : length v.seats ≡ known.in_ok-many.field-0 = grind (m.0, known.in_ok-many.is) in
+  let o = known.places-seats.ensures.whole v.seats _ fits.6 many m.1 in
+  grind (o.0, known.in_err-seats.is)
+pub save-vehicle-returns-in_err-area_x-clause-whole {𝓁} : save-vehicle-returns-in_err-area_x-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-area_x-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  let many : length v.seats ≡ known.in_ok-many.field-0 = grind (m.0, known.in_ok-many.is) in
+  let o = known.places-seats.ensures.whole v.seats _ fits.6 many m.1 in
+  let p = known.u16-area_x.ensures.whole v.area_x _ fits.7 o.1 in
+  grind (p.0, known.in_err-area_x.is)
+pub save-vehicle-returns-in_err-area_y-clause-whole {𝓁} : save-vehicle-returns-in_err-area_y-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-area_y-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  let many : length v.seats ≡ known.in_ok-many.field-0 = grind (m.0, known.in_ok-many.is) in
+  let o = known.places-seats.ensures.whole v.seats _ fits.6 many m.1 in
+  let p = known.u16-area_x.ensures.whole v.area_x _ fits.7 o.1 in
+  let q = known.u16-area_y.ensures.whole v.area_y _ fits.8 p.1 in
+  grind (q.0, known.in_err-area_y.is)
+pub save-vehicle-returns-in_err-touched-clause-whole {𝓁} : save-vehicle-returns-in_err-touched-clause-whole-goal {𝓁}
+save-vehicle-returns-in_err-touched-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  let many : length v.seats ≡ known.in_ok-many.field-0 = grind (m.0, known.in_ok-many.is) in
+  let o = known.places-seats.ensures.whole v.seats _ fits.6 many m.1 in
+  let p = known.u16-area_x.ensures.whole v.area_x _ fits.7 o.1 in
+  let q = known.u16-area_y.ensures.whole v.area_y _ fits.8 p.1 in
+  let t = known.u64-touched.ensures.whole v.touched _ fits.9 q.1 in
+  grind (t.0, known.in_err-touched.is)
+pub save-vehicle-returns-clause-whole {𝓁} : save-vehicle-returns-clause-whole-goal {𝓁}
+save-vehicle-returns-clause-whole known v rest fits is =
+  let flat = is ∙ vehicle-front v rest in
+  let a = known.u32-id.ensures.whole v.id _ fits.0 flat in
+  let b = known.u8-kind.ensures.whole v.home.kind _ a.1 in
+  let c = known.u16-home_x.ensures.whole v.home.area_x _ fits.1 b.1 in
+  let d = known.u16-home_y.ensures.whole v.home.area_y _ fits.2 c.1 in
+  let e = known.u16-n.ensures.whole v.home.n _ fits.3 d.1 in
+  let g = known.u8-how.ensures.whole v.how _ e.1 in
+  let h = known.u8-style.ensures.whole v.style _ g.1 in
+  let i = known.u8-look.ensures.whole v.look _ h.1 in
+  let j = known.u8-paint.ensures.whole v.paint _ i.1 in
+  let l = known.text-ride.ensures.whole v.ride _ fits.4 j.1 in
+  let m = known.u8-many.ensures.whole (length v.seats) _ l.1 in
+  let many : length v.seats ≡ known.in_ok-many.field-0 = grind (m.0, known.in_ok-many.is) in
+  let o = known.places-seats.ensures.whole v.seats _ fits.6 many m.1 in
+  let p = known.u16-area_x.ensures.whole v.area_x _ fits.7 o.1 in
+  let q = known.u16-area_y.ensures.whole v.area_y _ fits.8 p.1 in
+  let t = known.u64-touched.ensures.whole v.touched _ fits.9 q.1 in
+  grind (a.0, b.0, c.0, d.0, e.0, g.0, h.0, i.0, j.0, l.0, m.0, o.0, p.0, q.0, t.0, t.1, known.in_ok-id.is, known.in_ok-kind.is, known.in_ok-home_x.is, known.in_ok-home_y.is, known.in_ok-n.is, known.in_ok-how.is, known.in_ok-style.is, known.in_ok-look.is, known.in_ok-paint.is, known.in_ok-ride.is, known.in_ok-many.is, known.in_ok-seats.is, known.in_ok-area_x.is, known.in_ok-area_y.is, known.in_ok-touched.is)
 pub save-parse_now-returns-in-Err-clause-fourth {𝓁} : save-parse_now-returns-in-Err-clause-fourth-goal {𝓁}
 save-parse_now-returns-in-Err-clause-fourth known w fits sound old =
   let k = w.kept in
@@ -1570,3 +1893,315 @@ resets-is_due-loop-e-preserved known =
   ] in
   ( λ quiet. known.loop-e.invariant.0 (subst (λ l. Quiet l x y) (sym is) (quiet-more e rest x y unseen quiet))
   , λ all. quiet-rest e rest x y (subst (λ l. Quiet l x y) is (known.loop-e.invariant.1 all)) )
+
+-- Vehicles (fleet.rt and resets.rt).
+
+pub fleet-ids_with-overflow_add-n {𝓁} : fleet-ids_with-overflow_add-n-goal {𝓁}
+fleet-ids_with-overflow_add-n known =
+  let most : total (id_is known.args.id) known.args.fleet.now ≤ length known.args.fleet.now =
+    total-most (id_is known.args.id) (λ v. id_is-most known.args.id v) known.args.fleet.now in
+  grind (most, known.ranges.fleet-length, known.loop-v.invariant, known.next.ensures.value, known.in-Some.is, known.if-id-id.is,
+    id_is-self known.args.id known.in-Some.field-0.now)
+
+pub fleet-homes_with-overflow_add-n {𝓁} : fleet-homes_with-overflow_add-n-goal {𝓁}
+fleet-homes_with-overflow_add-n known =
+  let h = known.args.home in
+  let most : total (home_is h.kind h.area_x h.area_y h.n) known.args.fleet.now ≤ length known.args.fleet.now =
+    total-most (home_is h.kind h.area_x h.area_y h.n) (λ v. home_is-most h.kind h.area_x h.area_y h.n v) known.args.fleet.now in
+  let same = known.same_home.ensures.yes known.if-same_home.is in
+  let one : home_is h.kind h.area_x h.area_y h.n known.in-Some.field-0.now ≡ 1 =
+    home_is-self h.kind h.area_x h.area_y h.n known.in-Some.field-0.now same.0 same.1 same.2 same.3 in
+  grind (most, one, known.ranges.fleet-length, known.loop-v.invariant, known.next.ensures.value, known.in-Some.is)
+
+pub fleet-sat_in-overflow_add-n {𝓁} : fleet-sat_in-overflow_add-n-goal {𝓁}
+fleet-sat_in-overflow_add-n known =
+  let most : total (seat_is known.args.who) known.args.seats.now ≤ length known.args.seats.now =
+    total-most (seat_is known.args.who) (λ s. seat_is-most known.args.who s) known.args.seats.now in
+  grind (most, known.ranges.seats-length, known.loop-s.invariant, known.next.ensures.value, known.in-Some.is, known.if-s-who.is,
+    seat_is-self known.args.who)
+
+pub fleet-find-loop-i-preserved {𝓁} : fleet-find-loop-i-preserved-goal {𝓁}
+fleet-find-loop-i-preserved known =
+  let id = known.args.id in
+  let v = known.element-fleet.value in
+  let step : total (id_is id) (take (suc known.loop-i.i) known.args.fleet.now)
+      ≡ total (id_is id) (take known.loop-i.i known.args.fleet.now) + id_is id v =
+    total-take-one (id_is id) known.args.fleet.now known.loop-i.i v known.element-fleet.is in
+  let same : known.i.result ≡ suc known.loop-i.i = omega (known.i.is) in
+  subst (λ n. total (id_is id) (take n known.args.fleet.now) ≡ 0) (sym same)
+    (omega (step, known.loop-i.invariant, id_is-other id v known.if-id-id.is))
+
+pub fleet-find-returns-clause-miss {𝓁} : fleet-find-returns-clause-miss-goal {𝓁}
+fleet-find-returns-clause-miss known none i v found same =
+  let id = known.args.id in
+  let long : length known.args.fleet.now ≤ known.loop-i.i = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let all : total (id_is id) (take known.loop-i.i known.args.fleet.now) ≡ total (id_is id) known.args.fleet.now =
+    total-take-all (id_is id) known.args.fleet.now known.loop-i.i long in
+  let one : id_is id v ≤ total (id_is id) known.args.fleet.now = total-get (id_is id) known.args.fleet.now i v found in
+  omega (all, one, known.loop-i.invariant, id_is-self id v same)
+
+pub fleet-at_home-loop-i-preserved {𝓁} : fleet-at_home-loop-i-preserved-goal {𝓁}
+fleet-at_home-loop-i-preserved known =
+  let h = known.args.home in
+  let f = home_is h.kind h.area_x h.area_y h.n in
+  let v = known.element-fleet.value in
+  let step : total f (take (suc known.loop-i.i) known.args.fleet.now) ≡ total f (take known.loop-i.i known.args.fleet.now) + f v =
+    total-take-one f known.args.fleet.now known.loop-i.i v known.element-fleet.is in
+  let none : f v ≡ 0 = elim (ℕ_discrete (f v) 0) [
+    | yes zero-of ↦ zero-of
+    | no some ↦
+        let same = home_is-means h.kind h.area_x h.area_y h.n v some in
+        absurd (known.same_home.ensures.no known.if-same_home.is same.0 same.1 same.2 same.3)
+  ] in
+  let same : known.i.result ≡ suc known.loop-i.i = omega (known.i.is) in
+  subst (λ n. total f (take n known.args.fleet.now) ≡ 0) (sym same) (omega (step, known.loop-i.invariant, none))
+
+pub fleet-at_home-returns-clause-miss {𝓁} : fleet-at_home-returns-clause-miss-goal {𝓁}
+fleet-at_home-returns-clause-miss known none i v found same =
+  let h = known.args.home in
+  let f = home_is h.kind h.area_x h.area_y h.n in
+  let long : length known.args.fleet.now ≤ known.loop-i.i = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let all : total f (take known.loop-i.i known.args.fleet.now) ≡ total f known.args.fleet.now =
+    total-take-all f known.args.fleet.now known.loop-i.i long in
+  let one : f v ≤ total f known.args.fleet.now = total-get f known.args.fleet.now i v found in
+  omega (all, one, known.loop-i.invariant, home_is-self h.kind h.area_x h.area_y h.n v same.0 same.1 same.2 same.3)
+
+pub fleet-seat_of-loop-i-preserved {𝓁} : fleet-seat_of-loop-i-preserved-goal {𝓁}
+fleet-seat_of-loop-i-preserved known =
+  let who = known.args.who in
+  let v = known.element-fleet.value in
+  let same : known.i.result ≡ suc known.loop-i.i = omega (known.i.is) in
+  ( known.loop-i.invariant.0
+  , λ all.
+      let good : well v = all_of-get well known.args.fleet.now known.loop-i.i v all known.element-fleet.is in
+      let long : length known.deref.result.now ≤ 8 = grind (good.3, known.deref.ensures.value) in
+      let none : holds who v ≡ 0 =
+        grind (known.place_in.ensures.miss known.in-None.is long, known.deref.ensures.value) in
+      let step : places who (take (suc known.loop-i.i) known.args.fleet.now) ≡ places who (take known.loop-i.i known.args.fleet.now) + holds who v =
+        total-take-one (holds who) known.args.fleet.now known.loop-i.i v known.element-fleet.is in
+      subst (λ n. places who (take n known.args.fleet.now) ≡ 0) (sym same) (omega (step, known.loop-i.invariant.1 all, none)) )
+
+pub fleet-copy-returns-clause-short {𝓁} : fleet-copy-returns-clause-short-goal {𝓁}
+fleet-copy-returns-clause-short known =
+  let fleet = known.args.fleet.now in
+  let sound : sound_fleet fleet = known.is_sound.ensures.right (grind (known.if-not-is_sound.is)) in
+  let none : known.loop-v.v-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let same : known.loop-v.out ≡ fleet =
+    sym (append-nil known.loop-v.out) ∙ subst (λ l. known.loop-v.out ++ l ≡ fleet) none known.loop-v.invariant in
+  ( subst (λ l. length l ≤ 256) (sym same) sound.0
+  , subst (all_of vehicle_short) (sym same) (all_of-map well vehicle_short (λ v good. (good.1, good.3)) fleet sound.1) )
+
+pub fleet-is_sound-returns-clause-right {𝓁} : fleet-is_sound-returns-clause-right-goal {𝓁}
+fleet-is_sound-returns-clause-right known yes-it-is =
+  let none : known.loop-v.v-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+  let all : all_of (passes known.args.fleet.now) known.args.fleet.now =
+    known.loop-v.invariant.1 (subst (all_of (passes known.args.fleet.now)) (sym none) tt) in
+  passes-sound known.args.fleet.now known.loop-v.invariant.0 all
+
+pub fleet-add-returns-clause-sound {𝓁} : fleet-add-returns-clause-sound-goal {𝓁}
+fleet-add-returns-clause-sound known sound =
+  let v = known.args.v in
+  let good : well v =
+    ( grind (known.if-id-eq0.is)
+    , grind (known.len.ensures.value, known.if-len.is)
+    , grind (known.len-else-len.ensures.value, known.if-len-eq0.is)
+    , grind (known.len-else-len-eq0.ensures.value, known.if-len-else-len-eq0.is) ) in
+  let room : length known.args.fleet.old < 256 = grind (known.len-2.ensures.value, known.if-len-ge256.is) in
+  let new_id : ids v.id known.args.fleet.old ≡ 0 = grind (known.ids_with.ensures.value, known.if-ids_with-gt0.is, known.deref.ensures.value) in
+  let new_home : homes v.home.kind v.home.area_x v.home.area_y v.home.n known.args.fleet.old ≡ 0 =
+    grind (known.homes_with.ensures.value, known.if-homes_with-gt0.is, known.deref-else-ids_with-gt0.ensures.value) in
+  let empty : vacant v.seats = grind (known.vacant.ensures.yes known.if-not-vacant.is, known.deref-2.ensures.value) in
+  subst sound_fleet (sym known.push.ensures.value) (add-sound known.args.fleet.old v room good empty new_id new_home sound)
+
+pub fleet-enter-returns-clause-sound {𝓁} : fleet-enter-returns-clause-sound-goal {𝓁}
+fleet-enter-returns-clause-sound known sound =
+  let old = known.args.fleet.old in
+  let v = known.element-value-4.value in
+  let found : get_elem? old known.args.i ≡ Some v = grind (known.element-value-4.is, known.deref-3.ensures.value) in
+  let free : get_elem? v.seats known.args.place ≡ Some 0 =
+    grind (known.element-value-2.is, known.element-value-3.is, known.element-value-4.is, known.if-deref-ne0.is, known.p.is,
+      known.deref-else-p-len.ensures.value, known.deref-else-p-len-2.ensures.value, known.deref-3.ensures.value) in
+  let positive : 0 < known.args.who = grind (known.if-who-eq0.is) in
+  let not_some : known.seat_of.result ≡ None = grind (known.is_some.ensures.value, known.if-is_some.is) in
+  let alone : all_of well old → places known.args.who old ≡ 0 = λ all.
+    grind (known.seat_of.ensures.miss not_some positive (subst (all_of well) (sym (grind (known.deref.ensures.value))) all),
+      known.deref.ensures.value) in
+  let shape : known.args.fleet.new ≡ set old known.args.i (reseated v (set v.seats known.args.place known.args.who) known.args.now) =
+    grind (known.end-value, known.end-value-2, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.deref_mut-2.ensures.before,
+      known.deref_mut-2.ensures.after, known.copy_one-after.ensures.value, known.p.is) in
+  subst sound_fleet (sym shape) (enter-sound old known.args.i known.args.place known.args.who known.args.now v found free alone sound)
+
+-- What a leave writes, and that what it took out was there.
+pub fleet-leave-returns-clause-sound {𝓁} : fleet-leave-returns-clause-sound-goal {𝓁}
+fleet-leave-returns-clause-sound known sound =
+  let old = known.args.fleet.old in
+  let s = known.in_ok-s.field-0 in
+  let v = known.element-value-2.value in
+  let hit = known.seat_of-s.ensures.hit s known.in_ok-s.is in
+  let found : get_elem? old s.at ≡ Some v = grind (known.element-value-2.is, known.deref-2.ensures.value) in
+  let sits : get_elem? v.seats s.place ≡ Some known.args.who = grind (hit, found, known.deref.ensures.value) in
+  let shape : known.args.fleet.new ≡ set old s.at (reseated v (set v.seats s.place 0) known.args.now) =
+    grind (known.end-value, known.end-value-2, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.deref_mut-2.ensures.before,
+      known.deref_mut-2.ensures.after, known.copy_one-after.ensures.value, known.p.is) in
+  subst sound_fleet (sym shape) (leave-sound old s.at s.place known.args.who known.args.now v found sits sound)
+
+pub fleet-leave-returns-clause-gone {𝓁} : fleet-leave-returns-clause-gone-goal {𝓁}
+fleet-leave-returns-clause-gone known sound positive =
+  let old = known.args.fleet.old in
+  let s = known.in_ok-s.field-0 in
+  let v = known.element-value-2.value in
+  let hit = known.seat_of-s.ensures.hit s known.in_ok-s.is in
+  let found : get_elem? old s.at ≡ Some v = grind (known.element-value-2.is, known.deref-2.ensures.value) in
+  let sits : get_elem? v.seats s.place ≡ Some known.args.who = grind (hit, found, known.deref.ensures.value) in
+  let shape : known.args.fleet.new ≡ set old s.at (reseated v (set v.seats s.place 0) known.args.now) =
+    grind (known.end-value, known.end-value-2, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.deref_mut-2.ensures.before,
+      known.deref_mut-2.ensures.after, known.copy_one-after.ensures.value, known.p.is) in
+  subst (λ l. places known.args.who l ≡ 0) (sym shape)
+    (leave-gone old s.at s.place known.args.who known.args.now v found sits positive sound)
+
+pub fleet-over-returns-clause-sound {𝓁} : fleet-over-returns-clause-sound-goal {𝓁}
+fleet-over-returns-clause-sound known sound =
+  let old = known.args.fleet.old in
+  let s = known.in-Some.field-0 in
+  let v = known.element-value-5.value in
+  let hit = known.seat_of.ensures.hit s known.in-Some.is in
+  let found : get_elem? old s.at ≡ Some v = grind (known.element-value-5.is, known.deref-2.ensures.value) in
+  let sits : get_elem? v.seats s.place ≡ Some known.args.who = grind (hit, found, known.deref.ensures.value) in
+  let free : get_elem? v.seats known.args.place ≡ Some 0 =
+    grind (known.element-value-3.is, known.element-value-4.is, known.if-deref-ne0.is, known.element-value-5.is, known.deref-2.ensures.value,
+      known.deref-else-to-len.ensures.value, known.deref-else-to-len-2.ensures.value) in
+  let shape : known.args.fleet.new ≡ set old s.at (reseated v (set (set v.seats s.place 0) known.args.place known.args.who) known.args.now) =
+    grind (known.end-value, known.end-value-2, known.end-value-3, known.deref_mut.ensures.before, known.deref_mut.ensures.after,
+      known.deref_mut-2.ensures.before, known.deref_mut-2.ensures.after, known.deref_mut-3.ensures.before, known.deref_mut-3.ensures.after,
+      known.copy_one-after.ensures.value) in
+  subst sound_fleet (sym shape) (over-sound old s.at s.place known.args.place known.args.who known.args.now v found sits free sound)
+
+pub fleet-moved-returns-clause-sound {𝓁} : fleet-moved-returns-clause-sound-goal {𝓁}
+fleet-moved-returns-clause-sound known sound =
+  let old = known.args.fleet.old in
+  let v = known.element-value.value in
+  let found : get_elem? old known.args.i ≡ Some v = grind (known.element-value.is, known.deref-v.ensures.value) in
+  let short : length known.args.ride ≤ 200 = grind (known.len-else-i-len.ensures.value, known.if-len.is) in
+  let shape : known.args.fleet.new ≡ set old known.args.i (carried v known.args.how known.args.ride known.args.area_x known.args.area_y) =
+    grind (known.end-value, known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.copy_seats-seats.ensures.value,
+      known.deref.ensures.value) in
+  subst sound_fleet (sym shape)
+    (carried-sound old known.args.i known.args.how known.args.area_x known.args.area_y known.args.ride v found short sound)
+
+pub fleet-clear_seats-returns-clause-sound {𝓁} : fleet-clear_seats-returns-clause-sound-goal {𝓁}
+fleet-clear_seats-returns-clause-sound known sound =
+  let shape : known.args.fleet.new ≡ unseated known.args.fleet.old = grind (known.all_empty-all.ensures.value, known.deref.ensures.value, known.end-fleet) in
+  subst sound_fleet (sym shape) (unseated-sound known.args.fleet.old sound)
+
+pub fleet-clear_seats-returns-clause-nobody {𝓁} : fleet-clear_seats-returns-clause-nobody-goal {𝓁}
+fleet-clear_seats-returns-clause-nobody known who positive =
+  let shape : known.args.fleet.new ≡ unseated known.args.fleet.old = grind (known.all_empty-all.ensures.value, known.deref.ensures.value, known.end-fleet) in
+  subst (λ l. places who l ≡ 0) (sym shape) (unseated-places who positive known.args.fleet.old)
+
+pub resets-vehicle-returns-clause-sound {𝓁} : resets-vehicle-returns-clause-sound-goal {𝓁}
+resets-vehicle-returns-clause-sound known sound =
+  let shape : known.args.fleet.new ≡ but known.args.fleet.old known.args.i = grind (known.remove.ensures.rest) in
+  subst sound_fleet (sym shape) (but-sound known.args.fleet.old known.args.i sound)
+
+pub save-places-each-preserved {𝓁} : save-places-each-preserved-goal {𝓁}
+save-places-each-preserved known =
+  let o = known.in_ok-who.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.u16-who.ensures.only o known.in_ok-who.is in
+  let more : each_bytes saved_seat_bytes known.borrow-push.new ≡ each_bytes saved_seat_bytes known.each.out ++ saved_seat_bytes o =
+    ap (each_bytes saved_seat_bytes) pushed ∙ each_bytes-one-more saved_seat_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes saved_seat_bytes known.each.out ++ l) got
+      ∙ sym (append_assoc (each_bytes saved_seat_bytes known.each.out) (saved_seat_bytes o) known.borrow-u16.new)
+      ∙ ap (λ l. l ++ known.borrow-u16.new) (sym more)
+  , subst (all_of saved_seat_fits) (sym pushed) (all_of-one-more saved_seat_fits known.each.out o known.each.invariant.2 (omega))
+  , λ all rest fit long is.
+      let next = on saved_seat_bytes saved_seat_fits known.each.out known.each.r known.borrow-u16.new rest known.each.left all o
+        (λ a tail fits at. let read = known.u16-who.ensures.whole a tail fits at in (sym known.in_ok-who.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all rest fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub save-places-returns-in_err-who-clause-whole {𝓁} : save-places-returns-in_err-who-clause-whole-goal {𝓁}
+save-places-returns-in_err-who-clause-whole known v rest fit long is =
+  let there = more-there saved_seat_bytes saved_seat_fits known.each.out known.each.r rest known.each.left v known.u16-who.result
+    (λ a tail fits at. (known.u16-who.ensures.whole a tail fits at).0) known.each-test.is (known.each.invariant.3 v rest fit long is) in
+  grind (there.1, known.in_err-who.is)
+
+pub save-vehicles-each-preserved {𝓁} : save-vehicles-each-preserved-goal {𝓁}
+save-vehicles-each-preserved known =
+  let o = known.in_ok-v.field-0 in
+  let pushed = known.push.ensures.value in
+  let got = known.vehicle-v.ensures.only o known.in_ok-v.is in
+  let more : each_bytes vehicle_bytes known.borrow-push.new ≡ each_bytes vehicle_bytes known.each.out ++ vehicle_bytes o =
+    ap (each_bytes vehicle_bytes) pushed ∙ each_bytes-one-more vehicle_bytes known.each.out o in
+  ( grind (lengths, pushed, known.left.is, known.each-test.is, known.each.invariant.0)
+  , known.each.invariant.1 ∙ ap (λ l. each_bytes vehicle_bytes known.each.out ++ l) got.0
+      ∙ sym (append_assoc (each_bytes vehicle_bytes known.each.out) (vehicle_bytes o) known.borrow-vehicle.new)
+      ∙ ap (λ l. l ++ known.borrow-vehicle.new) (sym more)
+  , subst (all_of vehicle_fits) (sym pushed) (all_of-one-more vehicle_fits known.each.out o known.each.invariant.2 got.1)
+  , λ all rest fit long is.
+      let next = on vehicle_bytes vehicle_fits known.each.out known.each.r known.borrow-vehicle.new rest known.each.left all o
+        (λ a tail fits at. let read = known.vehicle-v.ensures.whole a tail fits at in (sym known.in_ok-v.is ∙ read.0, read.1))
+        known.each-test.is (known.each.invariant.3 all rest fit long is) in
+      (next.0, next.1 ∙ ap (λ l. l ++ next.0) (sym pushed), next.2, next.3, next.4 ∙ sym known.left.is) )
+
+pub save-vehicles-returns-in_err-v-clause-whole {𝓁} : save-vehicles-returns-in_err-v-clause-whole-goal {𝓁}
+save-vehicles-returns-in_err-v-clause-whole known v rest fit long is =
+  let there = more-there vehicle_bytes vehicle_fits known.each.out known.each.r rest known.each.left v known.vehicle-v.result
+    (λ a tail fits at. (known.vehicle-v.ensures.whole a tail fits at).0) known.each-test.is (known.each.invariant.3 v rest fit long is) in
+  grind (there.1, known.in_err-v.is)
+
+pub save-kept_front-returns-in_err-save-clause-whole {𝓁} : save-kept_front-returns-in_err-save-clause-whole-goal {𝓁}
+save-kept_front-returns-in_err-save-clause-whole known k rest fits is =
+  let a = known.save_read-save.ensures.whole k.save (front_secret k rest) fits.0 (is ∙ front-front k rest) in
+  grind (a.0, known.in_err-save.is)
+
+pub save-now_read-returns-then-not-done-clause-whole {𝓁} : save-now_read-returns-then-not-done-clause-whole-goal {𝓁}
+save-now_read-returns-then-not-done-clause-whole known k fits is =
+  let a = known.kept_front-k.ensures.whole k [] fits (is ∙ sym (append-nil (kept_bytes k))) in
+  absurd (grind (a.1, known.if-not-done.is, known.done.ensures.value))
+
+pub save-vehicle-returns-clause-only {𝓁} : save-vehicle-returns-clause-only-goal {𝓁}
+save-vehicle-returns-clause-only known v is =
+  let home : Home = record { kind = known.in_ok-kind.field-0; area_x = known.in_ok-home_x.field-0; area_y = known.in_ok-home_y.field-0; n = known.in_ok-n.field-0; } in
+  let made : Vehicle =
+    record { id = known.in_ok-id.field-0; home = home; how = known.in_ok-how.field-0; style = known.in_ok-style.field-0; look = known.in_ok-look.field-0;
+      paint = known.in_ok-paint.field-0; ride = known.in_ok-ride.field-0; seats = known.in_ok-seats.field-0; area_x = known.in_ok-area_x.field-0;
+      area_y = known.in_ok-area_y.field-0; touched = known.in_ok-touched.field-0; } in
+  let same : made ≡ v = grind (is) in
+  let a = known.u32-id.ensures.only known.in_ok-id.field-0 known.in_ok-id.is in
+  let b = known.u8-kind.ensures.only known.in_ok-kind.field-0 known.in_ok-kind.is in
+  let c = known.u16-home_x.ensures.only known.in_ok-home_x.field-0 known.in_ok-home_x.is in
+  let d = known.u16-home_y.ensures.only known.in_ok-home_y.field-0 known.in_ok-home_y.is in
+  let e = known.u16-n.ensures.only known.in_ok-n.field-0 known.in_ok-n.is in
+  let g = known.u8-how.ensures.only known.in_ok-how.field-0 known.in_ok-how.is in
+  let h = known.u8-style.ensures.only known.in_ok-style.field-0 known.in_ok-style.is in
+  let i = known.u8-look.ensures.only known.in_ok-look.field-0 known.in_ok-look.is in
+  let j = known.u8-paint.ensures.only known.in_ok-paint.field-0 known.in_ok-paint.is in
+  let l = known.text-ride.ensures.only known.in_ok-ride.field-0 known.in_ok-ride.is in
+  let m = known.u8-many.ensures.only known.in_ok-many.field-0 known.in_ok-many.is in
+  let o = known.places-seats.ensures.only known.in_ok-seats.field-0 known.in_ok-seats.is in
+  let p = known.u16-area_x.ensures.only known.in_ok-area_x.field-0 known.in_ok-area_x.is in
+  let q = known.u16-area_y.ensures.only known.in_ok-area_y.field-0 known.in_ok-area_y.is in
+  let t = known.u64-touched.ensures.only known.in_ok-touched.field-0 known.in_ok-touched.is in
+  let end = known.args.r.new in
+  let at = p ∙ ap (λ x. little_endian 2 made.area_x ++ x) (q ∙ ap (λ x. little_endian 2 made.area_y ++ x) t) in
+  let seated = o.1 ∙ ap (λ x. each_bytes saved_seat_bytes made.seats ++ x) at in
+  let counted = m ∙ ap (λ x. known.in_ok-many.field-0 ∷ x) seated ∙ ap (λ n. n ∷ (each_bytes saved_seat_bytes made.seats
+      ++ (little_endian 2 made.area_x ++ (little_endian 2 made.area_y ++ (little_endian 8 made.touched ++ end))))) (sym o.0) in
+  let ridden = l.1 ∙ ap (λ x. text_bytes made.ride ++ x) counted in
+  let painted = j ∙ ap (λ x. made.paint ∷ x) ridden in
+  let looked = i ∙ ap (λ x. made.look ∷ x) painted in
+  let styled = h ∙ ap (λ x. made.style ∷ x) looked in
+  let howed = g ∙ ap (λ x. made.how ∷ x) styled in
+  let numbered = e ∙ ap (λ x. little_endian 2 made.home.n ++ x) howed in
+  let second = d ∙ ap (λ x. little_endian 2 made.home.area_y ++ x) numbered in
+  let first = c ∙ ap (λ x. little_endian 2 made.home.area_x ++ x) second in
+  let kinded = b ∙ ap (λ x. made.home.kind ∷ x) first in
+  let all = a ∙ ap (λ x. little_endian 4 made.id ++ x) kinded in
+  let seats-few : length made.seats ≤ 8 = grind (o.0, known.if-many-gt8.is) in
+  subst (λ w. (known.args.r.old ≡ vehicle_bytes w ++ end) × vehicle_fits w) same
+    ( all ∙ sym (vehicle-front made end)
+    , grind (known.ranges-value-field-0.value, known.ranges-value-field-0-3.value, known.ranges-value-field-0-4.value,
+        known.ranges-value-field-0-5.value, l.0, seats-few, o.2, known.u16-area_x.range-variants, known.u16-area_y.range-variants,
+        known.u64-touched.range-variants) )

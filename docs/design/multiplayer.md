@@ -100,7 +100,7 @@ Measured 2026-12-24, on the owner's PC where nothing else is said. How to join a
 - **A server that is started again** while people play is no harm yet: the games find back by themselves within some seconds, as new players near one another. With slice 3 they will be where they were.
 - **The checks were tried** with five planted bugs (inputs not walked again, a correction not taken, a wrong direction sent, others drawn without a delay, the clock left out), and found each.
 - **Not tried:** players far from the server or on a poor line, other than scripted ones; more than two pages at once; any browser but Chrome. No check of the repository has a certificate, so `wss` is tried only on staging, by hand.
-- **Left for later on purpose:** no cars, boats or aircraft online; F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
+- **Left for later on purpose:** no cars, boats or aircraft online (cars and bicycles have come since: [vehicles.md](vehicles.md), V4); F8 reports of a session online have no tape to replay; a page on itch.io has no server beside it.
 
 ## What slice 3a showed
 

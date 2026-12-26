@@ -1,0 +1,439 @@
+//! The vehicles that somebody has touched: a record for each, with what it is, how it is and who sits where. A vehicle without a record stands where
+//! the world's seed has it. What a sound list is (specs' `sound_fleet`): at most 256, every record well formed, no id and no home twice, and nobody in
+//! two places. A place holds one number, so it has at most one player. Every function here leaves a sound list sound, whatever it is asked, and a "no"
+//! changes nothing. A reset (resets.rt) is the only way a record goes away.
+
+use wire::tell::{RIDE_MOST, SEATS_MOST};
+
+ghost { from native.List use get_elem?, set };
+
+/// The most records there are.
+pub const FLEET_MOST: usize = 256;
+
+/// Which of the seed's a vehicle was: what it is, its chunk (each number plus 32768) and its place among the chunk's.
+#[derive(Clone, Copy)]
+pub struct Home {
+    pub kind: u8,
+    pub area_x: u16,
+    pub area_y: u16,
+    pub n: u16,
+}
+
+#[derive(Drop)]
+pub struct Vehicle {
+    /// Names it: never 0, which means the seed's one in what a client asks and "on foot" in what it is told.
+    pub id: u32,
+    pub home: Home,
+    /// Stands, lies or rolls. The game's numbers.
+    pub how: u8,
+    pub style: u8,
+    pub look: u8,
+    pub paint: u8,
+    /// Its ride as the game's bytes, up to 200.
+    pub ride: Vec<u8>,
+    /// Who sits in each place, 1 to 8 of them: the player's number, or 0 for nobody.
+    pub seats: Vec<u16>,
+    /// The chunk it is in, each number plus 32768.
+    pub area_x: u16,
+    pub area_y: u16,
+    /// Since when nobody has been in it (when somebody sits in it: when the last one got in or out), in seconds since 1970.
+    pub touched: u64,
+}
+
+/// Where somebody sits: the record at `at`, place `place`.
+#[derive(Clone, Copy)]
+pub struct Sat {
+    pub at: usize,
+    pub place: u8,
+}
+
+/// Are they the same one of the seed's?
+fn same_home(a: Home, b: Home) -> bool
+    ensures yes { result ≡ true → (a.kind ≡ b.kind) × (a.area_x ≡ b.area_x) × (a.area_y ≡ b.area_y) × (a.n ≡ b.n) }
+    ensures no { result ≡ false → a.kind ≡ b.kind → a.area_x ≡ b.area_x → a.area_y ≡ b.area_y → a.n ≡ b.n → ⊥ }
+{
+    a.kind == b.kind && a.area_x == b.area_x && a.area_y == b.area_y && a.n == b.n
+}
+
+/// How many records have this id.
+fn ids_with(fleet: &[Vehicle], id: u32) -> usize
+    ensures { result ≡ specs.ids id fleet.now }
+{
+    let mut n = 0;
+    for v in fleet {
+        if v.id == id {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// How many records are of this one of the seed's.
+fn homes_with(fleet: &[Vehicle], home: Home) -> usize
+    ensures { result ≡ specs.homes home.kind home.area_x home.area_y home.n fleet.now }
+{
+    let mut n = 0;
+    for v in fleet {
+        if same_home(v.home, home) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Where the record of that id is.
+pub fn find(fleet: &[Vehicle], id: u32) -> Option<usize>
+    ensures hit { (i : ℕ) → result ≡ Some i → (i < length fleet.now) × ((v : types.fleet-Vehicle) × (get_elem? fleet.now i ≡ Some v) × (v.id ≡ id)) }
+    ensures miss { result ≡ None → (i : ℕ) (v : types.fleet-Vehicle) → get_elem? fleet.now i ≡ Some v → v.id ≡ id → ⊥ }
+{
+    let mut i = 0;
+    while i < fleet.len() {
+        if fleet[i].id == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the record of that one of the seed's is.
+pub fn at_home(fleet: &[Vehicle], home: Home) -> Option<usize>
+    ensures hit {
+        (i : ℕ) → result ≡ Some i → (i < length fleet.now) × ((v : types.fleet-Vehicle) × (get_elem? fleet.now i ≡ Some v) × specs.OfHome v home)
+    }
+    ensures miss { result ≡ None → (i : ℕ) (v : types.fleet-Vehicle) → get_elem? fleet.now i ≡ Some v → specs.OfHome v home → ⊥ }
+{
+    let mut i = 0;
+    while i < fleet.len() {
+        if same_home(fleet[i].home, home) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first place among the first 8 that `who` sits in.
+fn place_in(seats: &[u16], who: u16) -> Option<u8>
+    ensures hit { (p : ℕ) → result ≡ Some p → (p < 8) × (get_elem? seats.now p ≡ Some who) }
+    ensures miss { result ≡ None → length seats.now ≤ 8 → specs.total (specs.seat_is who) seats.now ≡ 0 }
+{
+    let mut p: u8 = 0;
+    while p < SEATS_MOST && (p as usize) < seats.len() {
+        if seats[p as usize] == who {
+            return Some(p);
+        }
+        p += 1;
+    }
+    None
+}
+
+/// Where somebody sits. None for 0, which is nobody.
+pub fn seat_of(fleet: &[Vehicle], who: u16) -> Option<Sat>
+    ensures hit {
+        (s : types.fleet-Sat) → result ≡ Some s →
+        (0 < who) × (s.at < length fleet.now) × (s.place < 8)
+            × ((v : types.fleet-Vehicle) × (get_elem? fleet.now s.at ≡ Some v) × (get_elem? v.seats s.place ≡ Some who))
+    }
+    ensures miss { result ≡ None → 0 < who → specs.all_of specs.well fleet.now → specs.places who fleet.now ≡ 0 }
+{
+    if who == 0 {
+        return None;
+    }
+    let mut i = 0;
+    while i < fleet.len() {
+        if let Some(place) = place_in(&fleet[i].seats, who) {
+            return Some(Sat { at: i, place });
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Does nobody sit in any of these places?
+pub fn vacant(seats: &[u16]) -> bool
+    ensures yes { result ≡ true → specs.vacant seats.now }
+    ensures no { result ≡ false → specs.vacant seats.now → ⊥ }
+{
+    for &s in seats {
+        if s != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// In how many of these places `who` sits.
+fn sat_in(seats: &[u16], who: u16) -> usize
+    ensures { result ≡ specs.total (specs.seat_is who) seats.now }
+{
+    let mut n = 0;
+    for &s in seats {
+        if s == who {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Does `who` sit in two places?
+fn twice(fleet: &[Vehicle], who: u16) -> bool
+    ensures yes { result ≡ true → 1 < specs.places who fleet.now }
+    ensures no { result ≡ false → specs.places who fleet.now ≤ 1 }
+{
+    let mut n: usize = 0;
+    for v in fleet {
+        let k = sat_in(&v.seats, who);
+        if k > 1 - n {
+            return true;
+        }
+        n += k;
+    }
+    false
+}
+
+fn copy_bytes(b: &[u8]) -> Vec<u8>
+    ensures { result ≡ b.now }
+{
+    let mut out: Vec<u8> = Vec::new();
+    for &x in b {
+        out.push(x);
+    }
+    out
+}
+
+fn copy_seats(seats: &[u16]) -> Vec<u16>
+    ensures { result ≡ seats.now }
+{
+    let mut out: Vec<u16> = Vec::new();
+    for &s in seats {
+        out.push(s);
+    }
+    out
+}
+
+/// The same record once more.
+fn copy_one(v: &Vehicle) -> Vehicle
+    ensures { result ≡ v.now }
+{
+    let ride = copy_bytes(&v.ride);
+    let seats = copy_seats(&v.seats);
+    Vehicle { id: v.id, home: v.home, how: v.how, style: v.style, look: v.look, paint: v.paint, ride, seats, area_x: v.area_x, area_y: v.area_y, touched: v.touched }
+}
+
+/// Who sits where in this record, as wire's Stands takes it: never more than 8.
+pub fn seats_told(v: &Vehicle) -> Vec<u16>
+    ensures short { length result ≤ 8 }
+    ensures same { specs.well v.now → result ≡ v.now.seats }
+{
+    if v.seats.len() > SEATS_MOST as usize {
+        return Vec::new();
+    }
+    copy_seats(&v.seats)
+}
+
+/// Does this record of the list say nothing that another one says too?
+fn passes(fleet: &[Vehicle], v: &Vehicle) -> bool
+    ensures right { result ≡ true → specs.passes fleet.now v.now }
+    ensures all { result ≡ false → specs.sound_fleet fleet.now → specs.well v.now → ⊥ }
+{
+    if v.id == 0 || v.ride.len() > RIDE_MOST as usize || v.seats.len() == 0 || v.seats.len() > SEATS_MOST as usize {
+        return false;
+    }
+    if ids_with(fleet, v.id) > 1 || homes_with(fleet, v.home) > 1 {
+        return false;
+    }
+    for &s in &v.seats {
+        if s != 0 && twice(fleet, s) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Is the list sound? For one that is read from a file.
+pub fn is_sound(fleet: &[Vehicle]) -> bool
+    ensures right { result ≡ true → specs.sound_fleet fleet.now }
+    ensures all { result ≡ false → specs.sound_fleet fleet.now → ⊥ }
+{
+    if fleet.len() > FLEET_MOST {
+        return false;
+    }
+    for v in fleet {
+        if !passes(fleet, v) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The list once more, for a save: the very same if it is sound, and always one that save.rt can write. An unsound one gives an empty list,
+/// which no function here ever makes of a sound one.
+pub fn copy(fleet: &[Vehicle]) -> Vec<Vehicle>
+    ensures short { (length result ≤ 256) × specs.all_of specs.vehicle_short result }
+    ensures same { specs.sound_fleet fleet.now → result ≡ fleet.now }
+{
+    let mut out: Vec<Vehicle> = Vec::new();
+    if !is_sound(fleet) {
+        return out;
+    }
+    for v in fleet {
+        out.push(copy_one(v));
+    }
+    out
+}
+
+/// One more record, with everybody's places empty. False, and nothing changed: its id (which is never 0) or its home is there already, there are
+/// 256, or it is malformed.
+pub fn add(fleet: &mut Vec<Vehicle>, v: Vehicle) -> bool
+    ensures added { result ≡ true → (fleet.new ≡ fleet.old ++ [ v ]) × specs.vacant v.seats × specs.well v × (length fleet.old < 256) }
+    ensures new_id { result ≡ true → specs.ids v.id fleet.old ≡ 0 }
+    ensures new_home { result ≡ true → specs.homes v.home.kind v.home.area_x v.home.area_y v.home.n fleet.old ≡ 0 }
+    ensures nothing { result ≡ false → fleet.new ≡ fleet.old }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    if v.id == 0 || v.ride.len() > RIDE_MOST as usize || v.seats.len() == 0 || v.seats.len() > SEATS_MOST as usize {
+        return false;
+    }
+    if fleet.len() >= FLEET_MOST || ids_with(fleet, v.id) > 0 || homes_with(fleet, v.home) > 0 {
+        return false;
+    }
+    if !vacant(&v.seats) {
+        return false;
+    }
+    fleet.push(v);
+    true
+}
+
+/// `who` gets into the free place `place` of the record at `i`. False, and nothing changed: there is no such record or place, the place is taken,
+/// `who` is 0, or `who` sits somewhere already.
+pub fn enter(fleet: &mut Vec<Vehicle>, i: usize, place: u8, who: u16, now: u64) -> bool
+    ensures entered {
+        result ≡ true →
+        (v : types.fleet-Vehicle) × (get_elem? fleet.old i ≡ Some v) × (0 < who) × (get_elem? v.seats place ≡ Some 0)
+            × (fleet.new ≡ set fleet.old i (specs.reseated v (set v.seats place who) now))
+    }
+    ensures alone { result ≡ true → specs.all_of specs.well fleet.old → specs.places who fleet.old ≡ 0 }
+    ensures nothing { result ≡ false → fleet.new ≡ fleet.old }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    if who == 0 || i >= fleet.len() {
+        return false;
+    }
+    if seat_of(fleet, who).is_some() {
+        return false;
+    }
+    let p = place as usize;
+    if p >= fleet[i].seats.len() || fleet[i].seats[p] != 0 {
+        return false;
+    }
+    let mut after = copy_one(&fleet[i]);
+    after.seats[p] = who;
+    after.touched = now;
+    fleet[i] = after;
+    true
+}
+
+/// `who` gets out, and is told from where. None, and nothing changed: it sits nowhere.
+pub fn leave(fleet: &mut Vec<Vehicle>, who: u16, now: u64) -> Option<Sat>
+    ensures left {
+        (s : types.fleet-Sat) → result ≡ Some s →
+        (s.at < length fleet.old) × (s.place < 8) × ((v : types.fleet-Vehicle) × (get_elem? fleet.old s.at ≡ Some v)
+            × (get_elem? v.seats s.place ≡ Some who) × (fleet.new ≡ set fleet.old s.at (specs.reseated v (set v.seats s.place 0) now)))
+    }
+    ensures nothing { result ≡ None → fleet.new ≡ fleet.old }
+    ensures gone { specs.sound_fleet fleet.old → 0 < who → specs.places who fleet.new ≡ 0 }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    let s = seat_of(fleet, who)?;
+    let p = s.place as usize;
+    if s.at >= fleet.len() || p >= fleet[s.at].seats.len() {
+        return None;
+    }
+    let mut after = copy_one(&fleet[s.at]);
+    after.seats[p] = 0;
+    after.touched = now;
+    fleet[s.at] = after;
+    Some(s)
+}
+
+/// `who` moves over to another free place of the vehicle it sits in. False, and nothing changed: it sits nowhere, or there is no such place or it
+/// is taken.
+pub fn over(fleet: &mut Vec<Vehicle>, who: u16, place: u8, now: u64) -> bool
+    ensures moved {
+        result ≡ true →
+        (s : types.fleet-Sat) × (v : types.fleet-Vehicle) × (get_elem? fleet.old s.at ≡ Some v) × (get_elem? v.seats s.place ≡ Some who)
+            × (get_elem? v.seats place ≡ Some 0) × (fleet.new ≡ set fleet.old s.at (specs.reseated v (set (set v.seats s.place 0) place who) now))
+    }
+    ensures nothing { result ≡ false → fleet.new ≡ fleet.old }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    let s = match seat_of(fleet, who) {
+        Some(s) => s,
+        None => return false,
+    };
+    let (from, to) = (s.place as usize, place as usize);
+    if s.at >= fleet.len() || from >= fleet[s.at].seats.len() || to >= fleet[s.at].seats.len() || fleet[s.at].seats[to] != 0 {
+        return false;
+    }
+    let mut after = copy_one(&fleet[s.at]);
+    after.seats[from] = 0;
+    after.seats[to] = who;
+    after.touched = now;
+    fleet[s.at] = after;
+    true
+}
+
+/// The record at `i` has moved: how it is, its ride and its chunk. Who sits in it, its id and its home stay. False, and nothing changed: there is no
+/// such record, or the ride is longer than 200 bytes.
+pub fn moved(fleet: &mut Vec<Vehicle>, i: usize, how: u8, ride: Vec<u8>, area_x: u16, area_y: u16) -> bool
+    ensures done {
+        result ≡ true →
+        (v : types.fleet-Vehicle) × (get_elem? fleet.old i ≡ Some v) × (length ride ≤ 200)
+            × (fleet.new ≡ set fleet.old i (specs.carried v how ride area_x area_y))
+    }
+    ensures nothing { result ≡ false → fleet.new ≡ fleet.old }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    if i >= fleet.len() || ride.len() > RIDE_MOST as usize {
+        return false;
+    }
+    let v = &fleet[i];
+    let seats = copy_seats(&v.seats);
+    let after = Vehicle { id: v.id, home: v.home, how, style: v.style, look: v.look, paint: v.paint, ride, seats, area_x, area_y, touched: v.touched };
+    fleet[i] = after;
+    true
+}
+
+fn empty_seats(seats: &[u16]) -> Vec<u16>
+    ensures { result ≡ specs.blank seats.now }
+{
+    let mut out: Vec<u16> = Vec::new();
+    for &_s in seats {
+        out.push(0);
+    }
+    out
+}
+
+/// The list with nobody in any place.
+fn all_empty(fleet: &[Vehicle]) -> Vec<Vehicle>
+    ensures { result ≡ specs.unseated fleet.now }
+{
+    let mut all: Vec<Vehicle> = Vec::new();
+    for v in fleet.iter() {
+        let ride = copy_bytes(&v.ride);
+        let seats = empty_seats(&v.seats);
+        all.push(Vehicle { id: v.id, home: v.home, how: v.how, style: v.style, look: v.look, paint: v.paint, ride, seats, area_x: v.area_x, area_y: v.area_y, touched: v.touched });
+    }
+    all
+}
+
+/// Nobody sits anywhere: for a save that is read, when nobody is there yet.
+pub fn clear_seats(fleet: &mut Vec<Vehicle>)
+    ensures emptied { fleet.new ≡ specs.unseated fleet.old }
+    ensures nobody { (who : ℕ) → 0 < who → specs.places who fleet.new ≡ 0 }
+    ensures sound { specs.sound_fleet fleet.old → specs.sound_fleet fleet.new }
+{
+    let all = all_empty(fleet);
+    *fleet = all;
+}

@@ -13,6 +13,7 @@ pub mod landmarks;
 pub mod lodge;
 pub mod boatmodel;
 pub mod boats;
+pub mod boatshown; // the boats of a shared world
 pub mod body;
 pub mod bridge;
 pub mod carbody;
@@ -31,9 +32,13 @@ pub mod clothes; // what the figure of single player wears
 pub mod collide;
 pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
+pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
 pub mod fishers;
+pub mod fleet; // the cars and bicycles of a shared world
+pub mod fleetair; // the aircraft and the parachutes of such a world
+pub mod fleetboat; // the boats of such a world
 pub mod lighthouse;
 pub mod port;
 mod port_cargo;
@@ -66,6 +71,8 @@ pub mod farroads;
 pub mod fingerprint;
 pub mod flats;
 pub mod flight;
+pub mod flightkeys;
+pub mod flightshown;
 pub mod foliage;
 pub mod furniture;
 pub mod game;

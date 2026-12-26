@@ -7,7 +7,8 @@
 //!   netcheck second 1 FILE  a save of format 2, without things on the ground, in FILE
 //!   netcheck third 1 FILE   a save of format 3, the last with pockets, in FILE
 //!   netcheck fourth 1 FILE  a save of format 4, without the dead, in FILE
-//!   netcheck crossed N FILE a save with a list that is not in order, in FILE: of a player (N 1), of a garment on the ground (2)
+//!   netcheck fifth 1 FILE   a save of format 5, without vehicles, in FILE
+//!   netcheck crossed N FILE a save with a list that is not in order, in FILE: of a player (N 1), of a garment on the ground (2), of vehicles (3)
 
 #![targets("x86_64-linux")]
 
@@ -116,6 +117,10 @@ fn main() {
                 if let Some(file) = file {
                     println!("fourth {}", if saves::fourth(&file) { "is read" } else { "is not read" });
                 }
+            } else if w == "fifth" {
+                if let Some(file) = file {
+                    println!("fifth {}", if saves::fifth(&file) { "is read" } else { "is not read" });
+                }
             } else if w == "moved" {
                 if let (Ok(n), Some(file)) = (n.parse::<u32>(), file) {
                     println!("moved {}", if saves::moved(n, &file) { "is written" } else { "is not written" });
@@ -133,6 +138,6 @@ fn main() {
                 frames();
             }
         }
-        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | third 1 FILE | fourth 1 FILE | crossed N FILE | moved FORMAT FILE | stayed FORMAT FILE"),
+        _ => println!("usage: netcheck messages N | digests | frames | saves N FILE | first 1 FILE | second 1 FILE | third 1 FILE | fourth 1 FILE | fifth 1 FILE | crossed N FILE | moved FORMAT FILE | stayed FORMAT FILE"),
     }
 }

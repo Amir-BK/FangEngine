@@ -125,19 +125,26 @@ impl Screen {
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
-                if !dashed {
+                // (in a shared world a passenger has no numbers and no warnings)
+                let flies = !crate::dash::passenger(game);
+                if !dashed && flies {
                     let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
                     measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 }
-                if f.airborne() && !self.map.open {
+                let jumps = if game.led.is_some() { game.ride_prompts().iter().any(|t| t.1 == "Jump") } else { f.airborne() };
+                if jumps && !self.map.open {
                     // out of the door: how far the holding of F has come
                     let done = (f.jump_progress() * 10.0 + 0.5) as usize;
                     let text = if done == 0 { "Hold F to jump".to_string() } else { format!("Hold F to jump  {}{}", "|".repeat(done.min(10)), ".".repeat(10 - done.min(10))) };
                     banner(gpu, 0.5 * h + 160.0 * u, 18.0 * u, WHITE, &text);
                 }
-                if f.plane.crashed() {
-                    let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
-                    banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
+                if !flies {
+                } else if f.plane.crashed() {
+                    // (in a shared world the server takes who was aboard out: there is nothing to reset)
+                    if game.led.is_none() {
+                        let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
+                        banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
+                    }
                 } else {
                     if rd.stall_warning && (f.frame / 8) % 2 == 0 {
                         banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
@@ -159,7 +166,7 @@ impl Screen {
                     }
                 }
             }
-        } else if (self.mode == CAR && !dashed) || self.mode == BOAT || self.mode == BIKE {
+        } else if (self.mode == CAR && !dashed && !crate::dash::passenger(game)) || self.mode == BOAT || self.mode == BIKE {
             // (a boat has no instruments: its speed as the car's without them)
             measure(gpu, left, foot, u, &format!("{}", nearest(speed_kmh(game.speed_now))), "km/h");
         } else if let Some(d) = &game.dive {
@@ -190,6 +197,12 @@ impl Screen {
                 prompt(gpu, foot, u, "F", "board");
             }
         }
+        if !self.map.open {
+            // in a shared world: into a vehicle, out of it, over to a free wheel or stick (the way out in the air has its line above)
+            for (i, (key, words)) in game.ride_prompts().into_iter().filter(|t| t.1 != "Jump").enumerate() {
+                prompt(gpu, foot - (i as i32) * (30.0 * u) as i32, u, key, words);
+            }
+        }
         if game.onslaught.on {
             score(gpu, game, u);
         }
@@ -198,7 +211,9 @@ impl Screen {
         if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
             return; // the map and edit mode have their own line of keys
         }
-        if game.in_helicopter() {
+        if self.mode == PLANE && crate::dash::passenger(game) {
+            keys(gpu, u, shown, &["Alt", "look round", "V", "view", "F", "jump, get out"]);
+        } else if game.in_helicopter() {
             keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);
@@ -208,6 +223,8 @@ impl Screen {
             } else {
                 keys(gpu, u, shown, &["A D", "turn", "W", "dive", "S", "brakes, flare", "Mouse", "look"]);
             }
+        } else if self.mode == BOAT && crate::dash::passenger(game) {
+            keys(gpu, u, shown, &["Mouse", "look", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == BOAT {
             keys(gpu, u, shown, &["W S", "ahead and astern", "A D", "steer", "F", "get out", ".", "time", "Tab", "info"]);
         } else if self.mode == BIKE {

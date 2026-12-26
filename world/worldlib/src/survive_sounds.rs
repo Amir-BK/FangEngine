@@ -12,6 +12,9 @@ use survival::senses::Mind;
 use survival::weapon;
 
 use crate::boatmodel::ROW;
+use crate::boats::Driven;
+use crate::fleet::WRECK;
+use crate::fleetair;
 use crate::game::Game;
 use crate::ladders::RUNG;
 use crate::mob::Mob;
@@ -28,10 +31,13 @@ const FEET_MOST: usize = 4; // of so many of them, the nearest
 const VOICE_FAR: f64 = 2000.0; // and its voice this near
 const MOANS_MOST: usize = 3; // so many moan at once,
 const CALLS_MOST: usize = 4; // and beside them so many call out
+const OARS_FAR: f64 = 4000.0; // game units (120 m): another's oars are not heard from farther off
 const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any patch is
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
+const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
+const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
 
 // Why a sound may end before it is over.
 #[derive(Clone, Copy, PartialEq)]
@@ -68,6 +74,14 @@ struct Near {
     kept: bool,
 }
 
+// What a shared world's server says is heard once (Once::told).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Told {
+    Bell,
+    Fall,
+    Crash,
+}
+
 pub struct Once {
     pub rings: Vec<Ring>,
     near: Vec<Near>,
@@ -78,8 +92,11 @@ pub struct Once {
     beat: f32, // until the next beat of a heart near death
     swam: bool, // the player was swimming a frame ago
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
+    rowed: (u32, u32), // a shared world: the nearest of the others' rowing boats and its strokes then
     bells: u32,   // the bicycle's bell and falls a frame ago (bikes.rs)
     spills: u32,
+    bumped: bool, // a shared world: one's own car was running into something a frame ago
+    flew: Vec<(u32, f32)>, // and the aircraft that were in the air or rolling lately: record, and seconds since
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -241,7 +258,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, rowed: (0, 0), bells: 0, spills: 0, bumped: false, flew: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -262,8 +279,11 @@ impl Once {
             }
         }
         self.oars(game);
+        self.others_oars(game);
         self.parachute(game);
         self.bicycle(game);
+        self.bumps(game);
+        self.wrecks(game, dt);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -853,6 +873,73 @@ impl Once {
         }
     }
 
+    // What the server says is heard once in a shared world, at its place: another's bell, another who comes off his bicycle, another's
+    // car that runs into something. The sounds are the ones that one's own make.
+    pub fn told(&mut self, game: &Game, what: Told, at: [f64; 3]) {
+        match what {
+            Told::Bell => {
+                self.ring(game, "bell", "bell", (at[0], at[1], at[2] + 35.0), 9.0, 1.0);
+            }
+            Told::Fall => {
+                self.ring(game, "bell", "clatter", (at[0], at[1], at[2] + 10.0), 9.0, 1.0);
+            }
+            Told::Crash => {
+                self.ring(game, "blow", "hit_car", (at[0], at[1], at[2] + 30.0), 8.0, 1.0);
+            }
+        }
+    }
+
+    // One's own car runs into something in a shared world, where no survival counts it (and so says it is heard).
+    fn bumps(&mut self, game: &Game) {
+        let at = match game.cars.as_ref().and_then(|c| c.driven) {
+            Some(d) if game.led.is_some() && d.bump > 0.0 => Some((d.state.x, d.state.y, d.z + 30.0)),
+            _ => None,
+        };
+        if let Some(at) = at {
+            if !self.bumped {
+                self.ring(game, "blow", "hit_car", at, 8.0, 1.0);
+            }
+        }
+        self.bumped = at.is_some();
+    }
+
+    // In a shared world, an aircraft that was in the air or rolling and now lies as a wreck: the blow, for whoever is near.
+    fn wrecks(&mut self, game: &Game, dt: f32) {
+        let led = match &game.led {
+            Some(l) => l,
+            None => return,
+        };
+        for f in self.flew.iter_mut() {
+            f.1 += dt;
+        }
+        // (one's own is not among the rolling ones)
+        let own = match (led.convoy.mine, &game.flight) {
+            (Some(m), Some(f)) if f.aboard => Some(m.id),
+            _ => None,
+        };
+        let rolling = led.convoy.rolling.iter().filter(|r| fleetair::is_aircraft(r.kind)).map(|r| r.id);
+        for id in rolling.chain(own.into_iter()) {
+            match self.flew.iter().position(|f| f.0 == id) {
+                Some(k) => self.flew[k].1 = 0.0,
+                None => self.flew.push((id, 0.0)),
+            }
+        }
+        self.flew.retain(|f| f.1 < FLEW);
+        if self.flew.len() == 0 {
+            return;
+        }
+        let wrecks: Vec<(u32, [f64; 3])> = game
+            .world
+            .fleet_aircraft()
+            .filter(|r| r.1.how == WRECK && self.flew.iter().any(|f| f.0 == r.0))
+            .map(|r| (r.0, [f64::from_bits(r.1.x), f64::from_bits(r.1.y), (r.1.z as f64 - 2147483648.0) / 256.0]))
+            .collect();
+        for (id, at) in wrecks {
+            self.flew.retain(|f| f.0 != id);
+            self.ring(game, "blow", "hit_car", (at[0], at[1], at[2]), CRASH_NEAR, 1.0);
+        }
+    }
+
     // The bicycle's bell, and the clatter as its rider comes off (bikes.rs).
     fn bicycle(&mut self, game: &Game) {
         let b = match &game.bikes {
@@ -890,6 +977,36 @@ impl Once {
         }
         self.strokes = d.state.strokes;
         if d.state.engine != 0.0 {
+            let at = (d.state.x, d.state.y, d.pose.z + 10.0);
+            let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
+            self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));
+        }
+    }
+
+    // In a shared world, the oars of the nearest of the others' rowing boats: one sound as each of its strokes begins.
+    fn others_oars(&mut self, game: &Game) {
+        let boats = match &game.boats {
+            Some(b) => b,
+            None => return,
+        };
+        let mut best: Option<(f64, u32, Driven)> = None;
+        for (id, d) in boats.sailing() {
+            let (dx, dy) = (d.state.x - game.cam.x, d.state.y - game.cam.y);
+            let far = dx * dx + dy * dy;
+            if d.kind == ROW && far < OARS_FAR * OARS_FAR && best.as_ref().map_or(true, |b| far < b.0) {
+                best = Some((far, id, d));
+            }
+        }
+        let (id, d) = match best {
+            Some(b) => (b.1, b.2),
+            None => {
+                self.rowed = (0, 0);
+                return;
+            }
+        };
+        let was = self.rowed;
+        self.rowed = (id, d.state.strokes);
+        if was.0 == id && was.1 != d.state.strokes && d.state.engine != 0.0 {
             let at = (d.state.x, d.state.y, d.pose.z + 10.0);
             let i = self.ring(game, "oar", "oars", at, 6.0, 1.0);
             self.rings[i].inputs.push(("force", (0.6 * d.state.engine.abs()) as f32));
