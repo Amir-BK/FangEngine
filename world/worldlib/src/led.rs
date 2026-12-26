@@ -17,6 +17,7 @@ use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
 use crate::fleet::{self, Home, Ride};
+use crate::fleetair::air_of;
 use crate::obstacle::Obstacle;
 use crate::ride::{BikeRide, CarRide};
 use crate::shared::Nearby;
@@ -152,6 +153,10 @@ fn pose(ride: &Ride) -> [f64; 4] {
     match ride {
         Ride::Car(r) => [f(r.x), f(r.y), f(r.z), f(r.angle)],
         Ride::Bike(r) => [f(r.at[0]), f(r.at[1]), f(r.at[2]), f(r.angle)],
+        Ride::Air(r) => {
+            let a = air_of(r);
+            [a.at[0], a.at[1], a.at[2], a.angle]
+        }
     }
 }
 
@@ -320,7 +325,13 @@ impl Led {
 
     // Input `seq`, pressed in `turn`, moves what there is to move: the figure, the vehicle that one drives, or nothing.
     fn take(&mut self, world: &mut World, body: &mut Character, seq: u32, turn: u8, press: &Press) -> (After, f64) {
-        let counted = if turn == self.turn && !self.is_down(seq) { *press } else { fleet::still(press) };
+        let counts = turn == self.turn && !self.is_down(seq);
+        // (what "nothing pressed" is goes by what one is in: at a stick a look would be the stick)
+        let counted = match (&self.ride, self.convoy.mine) {
+            _ if counts => *press,
+            (Some(r), Some(m)) if m.place == 0 => r.still(press),
+            _ => fleet::still(press),
+        };
         match self.convoy.mine {
             None => {
                 self.step(world, body, &counted);

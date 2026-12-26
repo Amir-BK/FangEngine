@@ -9,14 +9,17 @@ use worldgen::isleroads::towns_of;
 use worldgen::roads::OMT_F;
 use worldgen::terrain::Ctx;
 use worldlib::bikes;
+use worldlib::ride::MORE;
 use worldlib::cardrive::{world_point, CarState};
 use worldlib::carmodel::ALL_STYLES;
 use worldlib::cars;
 use worldlib::character::{Character, BODY_RADIUS};
 use worldlib::fingerprint::Mix;
-use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, LIES_LEFT, ROLLS, SPECIAL_N, STANDS};
+use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, HELICOPTER, LIES_LEFT, PLANE, ROLLS, SPECIAL_N, STANDS, WRECK};
 use worldlib::game::SEEDS;
-use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use worldlib::fleetair;
+use worldlib::flight::{self, GU};
+use worldlib::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
 use worldlib::parkedcars::{parked_cars, Parked};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
@@ -50,7 +53,7 @@ fn chunk_at(x: f64, y: f64) -> [i32; 2] {
 }
 
 fn is_vehicle(o: &Obstacle) -> bool {
-    o.kind == KIND_CAR || o.kind == KIND_BIKE
+    o.kind == KIND_CAR || o.kind == KIND_BIKE || o.kind == KIND_PLANE
 }
 
 // The list of a chunk in one number; None: the chunk is not there.
@@ -83,10 +86,10 @@ fn visit(w: &mut World, places: &[[i32; 2]], order: &[usize], out: &mut Vec<u64>
                 if let Some(i) = w.get(c[0] + dx, c[1] + dy) {
                     let mut last = 0;
                     for o in w.slots[i].obs.iter() {
-                        let rank = if o.kind == KIND_CAR { 1 } else if o.kind == KIND_BIKE { 2 } else { 0 };
+                        let rank = if o.kind == KIND_CAR { 1 } else if o.kind == KIND_BIKE { 2 } else if o.kind == KIND_PLANE { 3 } else { 0 };
                         *astray += (rank < last) as u32;
                         last = rank;
-                        *count += is_vehicle(o) as u32;
+                        *count += (is_vehicle(o) && o.kind != KIND_PLANE) as u32;
                     }
                 }
             }
@@ -97,12 +100,25 @@ fn visit(w: &mut World, places: &[[i32; 2]], order: &[usize], out: &mut Vec<u64>
 
 // Is there a box of that kind at the stand's place in the list of its chunk?
 fn has_box(w: &World, s: &Stand) -> bool {
+    if fleetair::is_aircraft(s.home.kind) {
+        return circles(w, s) == 3;
+    }
     let c = chunk_at(f64::from_bits(s.x), f64::from_bits(s.y));
     let kind = if s.home.kind == BIKE { KIND_BIKE } else { KIND_CAR };
     w.get(c[0], c[1]).map_or(false, |i| w.slots[i].obs.iter().any(|o| o.kind == kind && o.x.to_bits() == s.x && o.y.to_bits() == s.y))
 }
 
-// Every home a chunk may have.
+// How many of an aircraft's three solid circles are in the lists of their chunks.
+fn circles(w: &World, s: &Stand) -> usize {
+    let (x, y, angle) = (f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle));
+    let body = fleetair::body_of(s.home.kind, x, y, angle, 0.0);
+    body.iter().filter(|o| {
+        let c = chunk_at(o.x, o.y);
+        w.get(c[0], c[1]).map_or(false, |i| w.slots[i].obs.iter().any(|p| p.kind == KIND_PLANE && p.x.to_bits() == o.x.to_bits() && p.y.to_bits() == o.y.to_bits()))
+    }).count()
+}
+
+// Every home a chunk may have, but for aircraft.
 fn homes(cx: i32, cy: i32, out: &mut Vec<Home>) {
     out.clear();
     for n in 0..3u16 {
@@ -120,7 +136,7 @@ fn homes(cx: i32, cy: i32, out: &mut Vec<Home>) {
 }
 
 fn record(home: Home, how: u8, x: f64, y: f64, angle: f64) -> Stand {
-    Stand { home: home, how: how, x: x.to_bits(), y: y.to_bits(), angle: angle.to_bits(), style: 0, look: 0, paint: 0 }
+    Stand { home: home, how: how, x: x.to_bits(), y: y.to_bits(), angle: angle.to_bits(), style: 0, look: 0, paint: 0, z: 0, pitch: 0, roll: 0 }
 }
 
 fn place(x: f64, y: f64, z: f64) -> Feet {
@@ -308,7 +324,7 @@ fn lists(check: &mut Check) {
         apart += (0..all).filter(|k| ha[*k] != seeds[*k]).count();
     }
     check.line(apart == 0, &format!("fleet: with every record gone the lists are the seed's again ({} apart)", apart));
-    check.line(astray == 0, &format!("fleet: vehicles come last in a list, cars before bicycles ({} out of place)", astray));
+    check.line(astray == 0, &format!("fleet: vehicles come last in a list, cars before bicycles before aircraft ({} out of place)", astray));
 }
 
 fn stamps(check: &mut Check, land: (f64, f64), stamp: u32, rules: u32) {
@@ -380,7 +396,7 @@ fn solid(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
     let mut near: Vec<Obstacle> = Vec::new();
     let mut hash = Mix::new();
     let mut apart = 0;
-    for (kind, name, half) in [(CAR, "car", 45.0), (BIKE, "bicycle", 8.0)] {
+    for (kind, name, half) in [(CAR, "car", 45.0), (BIKE, "bicycle", 8.0), (PLANE, "An-2", 45.0), (HELICOPTER, "helicopter", 38.0)] {
         let home = Home { kind: kind, cx: 900, cy: 900, n: 0 };
         let mut s = record(home, ROLLS, spot.0, spot.1, 1.2);
         a.fleet_put(9, &s);
@@ -390,7 +406,7 @@ fn solid(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
         a.fleet_put(9, &s);
         b.fleet_put(9, &s);
         let stopped = walk_at(a, b, &s, &mut apart, &mut hash);
-        check.line(through < -40.0 && stopped > half, &format!("fleet: a figure walks into a {} that stands and no farther, and through the place of one that rolls ({:.0} and {:.0} units from its middle)", name, stopped, through));
+        check.line(through < -40.0 && stopped > half, &format!("fleet: a figure walks into the {} that stands and no farther, and through the place of one that rolls ({:.0} and {:.0} units from its middle)", name, stopped, through));
 
         // a save from before there were vehicles has one inside
         let z = a.footing(spot.0, spot.1);
@@ -415,13 +431,16 @@ fn solid(check: &mut Check, a: &mut World, b: &mut World, spot: (f64, f64)) {
         body.place(spot.0 + 3.0, spot.1 + 2.0, 0.0);
         body.ground(a);
         let (mut p, mut q) = (body.feet(), body.feet());
-        walker::walk(a, &mut body, &mut p, &still, &mut near);
-        walker::walk(b, &mut body, &mut q, &still, &mut near);
-        apart += (p != q) as u32;
+        // (an aircraft's circles overlap, so out of one is into the next: a few steps)
+        for _t in 0..if fleetair::is_aircraft(kind) { 10 } else { 1 } {
+            walker::walk(a, &mut body, &mut p, &still, &mut near);
+            walker::walk(b, &mut body, &mut q, &still, &mut near);
+            apart += (p != q) as u32;
+        }
         let at = p.place();
         let (mut x, mut y) = (at[0], at[1]);
         let off = (at[0] - spot.0).hypot(at[1] - spot.1);
-        check.line(off > 3.0 + BODY_RADIUS && !a.collide_circle(&mut x, &mut y, BODY_RADIUS - 0.001, at[2], &mut near), &format!("fleet: a {} that has come to rest on a figure that stands still pushes it out ({:.0} units from its middle)", name, off));
+        check.line(off > 3.0 + BODY_RADIUS && !a.collide_circle(&mut x, &mut y, BODY_RADIUS - if fleetair::is_aircraft(kind) { 1.0 } else { 0.001 }, at[2], &mut near), &format!("fleet: the {} that has come to rest on a figure that stands still pushes it out ({:.0} units from its middle)", name, off));
         for v in [p.x, p.y, p.z] {
             hash.word(v);
         }
@@ -671,6 +690,141 @@ fn reset(check: &mut Check, a: &mut World) {
     check.line(with != before && list_of(a, p[0], p[1]) == before, "fleet: with every record forgotten the lists are as before them");
 }
 
+// Aircraft: from their spots, somebody in, off the ground, let go, down, and how they lie or stand then.
+fn flights(check: &mut Check, a: &mut World, b: &mut World, land: (f64, f64)) {
+    let _ = a.airfield_near(land.0, land.1);
+    let fields = a.cache.air.fixed.clone();
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut hash = Mix::new();
+    let (mut apart, mut unfit, mut once, mut steps, mut flew) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    let (mut jumps, mut wrecks, mut stood, mut out, mut restless, mut rides, mut entered) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
+    let ring5 = |w: &mut World, c: [i32; 2], id: u32, home: &Home| -> u32 {
+        // how often the vehicles of the chunks round there have it
+        let mut n = 0;
+        for k in 0..9 {
+            let mut list = Vec::new();
+            w.fleet_in(c[0] + k % 3 - 1, c[1] + k / 3 - 1, &mut list);
+            n += list.iter().filter(|s: &&fleet::Standing| s.id == id && s.stand.home == *home).count() as u32;
+        }
+        n
+    };
+    for af in fields.iter().filter(|af| af.ok) {
+        for (kind, rotor) in [(PLANE, false), (HELICOPTER, true)] {
+            let p = flight::spot(af, rotor);
+            let c = chunk_at(p.0, p.1);
+            settle(a, c);
+            settle(b, c);
+            let home = Home { kind: kind, cx: c[0], cy: c[1], n: 0 };
+            let s = match fleet::seeded(a, &home) {
+                Some(s) => s,
+                None => {
+                    unfit += 1;
+                    continue;
+                }
+            };
+            let seeds = s;
+            apart += (fleet::seeded(b, &home) != Some(s)) as u32;
+            once += (ring5(a, c, 0, &home) == 1 && ring5(b, c, 0, &home) == 1 && circles(a, &s) == 3 && circles(b, &s) == 3) as u32;
+            for n in 0..3 {
+                rides += 1;
+                // (0: a little way and left; 1: longer, into what stands there; 2: from the end of the runway, as a record has it there)
+                let mut s = s;
+                if n == 2 {
+                    let at = af.world(af.end * 9200.0, 0.0);
+                    s.x = at.0.to_bits();
+                    s.y = at.1.to_bits();
+                    s.angle = worldgen::organic_rng::js_atan2(-af.end * af.dy, -af.end * af.dx).to_bits();
+                }
+                let c = chunk_at(f64::from_bits(s.x), f64::from_bits(s.y));
+                a.fleet_put(1, &s);
+                b.fleet_put(1, &s);
+                settle(a, c);
+                settle(b, c);
+                // in from beside it, and its own solid out of the way
+                let (mut ra, mut rb) = (fleet::starts(a, &s), fleet::starts(b, &s));
+                if let Some(f) = fleet::beside(a, &ra, 0, false, &mut near) {
+                    entered += (fleet::reaches(a, &f, &s, &mut near) && fleet::reaches(b, &f, &s, &mut near) && ra.slow() && !ra.flies()) as u32;
+                }
+                let rolling = Stand { how: ROLLS, ..s };
+                a.fleet_put(1, &rolling);
+                b.fleet_put(1, &rolling);
+                settle(a, c);
+                settle(b, c);
+                unfit += (circles(a, &s) != 0 || circles(b, &s) != 0 || ring5(a, c, 0, &home) != 0) as u32;
+                let up = if rotor { [2, 9, 16][n] } else { [4, 45, 50][n] };
+                let (mut t, mut rests, mut air) = (0, false, false);
+                while !rests && t < 420 * walker::STEPS {
+                    let c = ra.chunk();
+                    settle(a, c);
+                    settle(b, c);
+                    let press = Press { ahead: if rotor && t > 5 * walker::STEPS || !rotor && n == 2 && t > 24 * walker::STEPS && t < 27 * walker::STEPS { if rotor { 255 } else { 40 } } else { 128 }, aside: 128, held: MORE, ..fleetair::still_flying() };
+                    let p = if t < up * walker::STEPS { Some(&press) } else { None };
+                    let (one, two) = (fleet::step(a, &mut ra, p, &mut near), fleet::step(b, &mut rb, p, &mut near));
+                    if ra != rb || one != two || fleet::rolls(&ra) != fleet::rolls(&rb) || fleet::chunks_soon(&ra) != fleet::chunks_soon(&rb) {
+                        apart += 1;
+                        rb = ra;
+                    }
+                    if ra.flies() != air {
+                        air = !air;
+                        flew += air as u32;
+                    }
+                    unfit += (ra.flies() && ra.stays()) as u32;
+                    if t % 90 == 0 && ra.flies() {
+                        jumps += ra.jump().is_some() as u32;
+                        unfit += fleet::beside(a, &ra, 1, false, &mut near).is_some() as u32;
+                    }
+                    if t % 30 == 0 {
+                        unfit += (Ride::from_bytes(kind, &ra.bytes()) != Some(ra)) as u32;
+                        for place in 0..fleet::places(kind, 0) {
+                            unfit += !fleet::seat(a, &ra, place).sound() as u32;
+                        }
+                        let r = fleet::rolls(&ra);
+                        for v in [r.x as u64, r.y as u64, r.z as u64, r.yaw as u64, r.pitch as u64, r.roll as u64, r.wheel as u64, r.speed as u64] {
+                            hash.word(v);
+                        }
+                    }
+                    rests = one.rests && p.is_none();
+                    t += 1;
+                    steps += 1;
+                }
+                restless += !rests as u32;
+                // down: it stands or it is a wreck, solid where it is, and in the list of one chunk
+                let st = fleet::stands(&ra, &home, [0, 0, 0]);
+                apart += (st != fleet::stands(&rb, &home, [0, 0, 0])) as u32;
+                a.fleet_put(1, &st);
+                b.fleet_put(1, &st);
+                let c = ra.chunk();
+                settle(a, c);
+                settle(b, c);
+                unfit += (circles(a, &st) != 3 || circles(b, &st) != 3 || ring5(a, c, 1, &home) != 1 || ring5(b, c, 1, &home) != 1) as u32;
+                unfit += (ra.is_wreck() != (st.how == WRECK) || ra.stays() != (st.how == STANDS)) as u32;
+                let up = fleet::beside(a, &ra, 0, true, &mut near);
+                apart += (up != fleet::beside(b, &ra, 0, true, &mut near)) as u32;
+                if let Some(f) = up {
+                    out += 1;
+                    unfit += (fleet::reaches(a, &f, &st, &mut near) != (st.how == STANDS)) as u32 * (!ra.is_wreck()) as u32;
+                    unfit += (st.how == WRECK && fleet::reaches(a, &f, &st, &mut near)) as u32;
+                }
+                wrecks += (st.how == WRECK) as u32;
+                stood += (st.how == STANDS) as u32;
+                println!("      {} {}: {} steps, how {}, {:.0} m from its spot, hash {:016x}", if rotor { "helicopter" } else { "An-2" }, rides, t, st.how, (f64::from_bits(st.x) - p.0).hypot(f64::from_bits(st.y) - p.1) / GU, hash.get());
+                let gone = Stand { how: GONE, ..s };
+                let s = seeds;
+                a.fleet_put(1, &gone);
+                b.fleet_put(1, &gone);
+                settle(a, chunk_at(p.0, p.1));
+                settle(b, chunk_at(p.0, p.1));
+                unfit += (circles(a, &s) != 3 || circles(b, &s) != 3 || ring5(a, chunk_at(p.0, p.1), 0, &home) != 1) as u32;
+            }
+        }
+    }
+    check.line(rides >= 8 && apart == 0, &format!("fleet, aircraft: both kinds of world fly, seat and set down the same ({} rides, {} steps, {} apart)", rides, steps, apart));
+    check.line(once * 3 == rides && entered == rides, &format!("fleet, aircraft: each stands on its spot once and solid, and one gets in there ({} and {})", once, entered));
+    check.line(flew * 2 >= rides && jumps >= 20, &format!("fleet, aircraft: they got off the ground {} times, and one can jump there ({} times)", flew, jumps));
+    check.line(unfit == 0 && restless == 0, &format!("fleet, aircraft: solid and listed once wherever they come down, gone from the spot meanwhile and back when no record names them ({} not so, {} still going)", unfit, restless));
+    check.line(wrecks >= 4 && stood >= 4 && out >= rides / 2, &format!("fleet, aircraft: some crash and some stand, and who was aboard is put beside them ({} wrecks, {} standing, {} out)", wrecks, stood, out));
+}
+
 // Homes as a line may name them: any numbers.
 fn requests(check: &mut Check) {
     let (mut bare, mut used) = (many(), many());
@@ -707,7 +861,7 @@ fn requests(check: &mut Check) {
         wrong += (got != fleet::seeded(&mut used, &home)) as u32;
         if let Some(s) = got {
             named += 1;
-            outside += (s.home != home || s.how != STANDS || kind > BIKE || cx.wrapping_sub(p[0]).unsigned_abs() > 2 || cy.wrapping_sub(p[1]).unsigned_abs() > 2) as u32;
+            outside += (s.home != home || s.how != STANDS || !fleet::is_kind(kind) || cx.wrapping_sub(p[0]).unsigned_abs() > 2 || cy.wrapping_sub(p[1]).unsigned_abs() > 2) as u32;
             settle(&mut used, chunk_at(f64::from_bits(s.x), f64::from_bits(s.y)));
             // (a bicycle that something stands in is named and is in no list: `reaches` refuses it)
             let by = place(f64::from_bits(s.x), f64::from_bits(s.y), 0.0);
@@ -731,12 +885,12 @@ fn requests(check: &mut Check) {
     // and bytes of any kind are no state
     let mut taken = 0;
     for k in 0..400u32 {
-        let len = [0, 1, 64, 65, 66, 80, 81, 82, 200][(k % 9) as usize];
+        let len = [0, 1, 64, 65, 66, 80, 81, 82, 186, 187, 200][(k % 11) as usize];
         let bytes: Vec<u8> = (0..len).map(|_| if k % 2 == 0 { 0xff } else { dice.next() as u8 }).collect();
-        for kind in 0..3u8 {
+        for kind in 0..7u8 {
             taken += Ride::from_bytes(kind, &bytes).map_or(0, |r| (r.bytes().len() != len) as u32);
         }
-        taken += Ride::from_bytes(CAR, &bytes).is_some() as u32 * (len != 65) as u32 + Ride::from_bytes(BIKE, &bytes).is_some() as u32 * (len != 81) as u32;
+        taken += Ride::from_bytes(CAR, &bytes).is_some() as u32 * (len != 65) as u32 + Ride::from_bytes(BIKE, &bytes).is_some() as u32 * (len != 81) as u32 + Ride::from_bytes(PLANE, &bytes).is_some() as u32 * (len != 186) as u32;
     }
     check.line(taken == 0, "fleet: bytes of another length are no state");
 }
@@ -818,5 +972,6 @@ pub fn run(check: &mut Check, land: (f64, f64), stamp: u32, rules: u32) {
         }
         None => check.line(false, "fleet: open ground near the landing"),
     }
+    flights(check, &mut a, &mut b, land);
     requests(check);
 }

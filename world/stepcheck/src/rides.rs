@@ -19,7 +19,7 @@ use worldlib::carmodel::{roof_top, ALL_STYLES, SPORTS, SUV, TRUCK};
 use worldlib::fingerprint::Mix;
 use worldlib::flight::{self, GU};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR, KIND_FENCE};
-use worldlib::ride::{self, Aircraft, AirRide, BikeRide, Boat, BoatRide, Car, CarRide, DiveRide};
+use worldlib::ride::{self, Aircraft, AirRide, BikeRide, Boat, BoatRide, Car, CarRide, DiveRide, Flown};
 use worldlib::skydive::{self, Dive};
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
@@ -956,6 +956,113 @@ pub fn run(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f6
     r
 }
 
+// Aircraft that somebody has left (ride::fly_on): they fly on with nobody at the stick, come down and come to rest; one whose stick somebody
+// takes in time flies on under it. On both worlds, through the bytes and back in every step, beside one that never is put into bits.
+pub fn adrift(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, f64)) {
+    let af = match many.airfield_near(land.0, land.1) {
+        Some(af) => af,
+        None => {
+            check.line(false, "aircraft left alone: an airfield");
+            return;
+        }
+    };
+    let ht = atan2((-af.end * af.dx) as f32, (af.end * af.dy) as f32);
+    let high = |agl: f32| -> Aircraft { flying((af.cx, af.cy), af.alt, agl, ht, 42.0) };
+    let hover = |agl: f32| -> Aircraft {
+        let (o, m) = from_origin(af.cx, af.cy);
+        let mut h = Plane::helicopter(m.0, m.1, ht, (af.alt / GU) as f32);
+        h.pos.y += agl;
+        h.rpm = 327.0;
+        h.wheel_load = [0.0, 0.0, 0.0];
+        if let Some(mut s) = h.heli {
+            s.skid_contact = false;
+            s.collective = 0.5;
+            s.collective_cmd = 0.5;
+            h.heli = Some(s);
+        }
+        Aircraft::boarded(true, h, o)
+    };
+    settle(many, ring, [(af.cx / 1000.0).floor() as i32, (af.cy / 1000.0).floor() as i32], &None);
+    // (the name, how it starts, the seconds that somebody holds the stick from and to, the longest that it may take)
+    let spot = flight::spot(&af, false);
+    settle(many, ring, [(spot.0 / 1000.0).floor() as i32, (spot.1 / 1000.0).floor() as i32], &None);
+    let stood = Aircraft::parked(ring, &af, false);
+    let plans: [(&'static str, Aircraft, u32, u32, u32); 5] = [
+        ("an An-2 left at 300 m", high(300.0), 0, 0, 400),
+        ("an An-2 whose stick is taken after 15 s, for 20", high(300.0), 15, 35, 400),
+        ("a helicopter left at 250 m", hover(250.0), 0, 0, 90),
+        ("a helicopter whose stick is taken after 1 s, for 5", hover(400.0), 1, 6, 120),
+        ("an An-2 left where it stands", stood, 0, 0, 5),
+    ];
+    let (mut steps, mut apart, mut bent, mut lost) = (0u32, 0u32, 0u32, 0u32);
+    let mut near: Vec<Obstacle> = Vec::new();
+    let press = press(128, 128, 0, 0.0, 0.0);
+    for p in plans {
+        let mut straight = p.1;
+        let mut alone = 0u16;
+        let mut a = Flown { air: p.1.ride(), alone: 0 };
+        let mut b = a;
+        let mut hash = Mix::new();
+        let mut t = 0;
+        let mut rests = false;
+        let (mut low, mut held_ok) = (f32::MAX, true);
+        while !rests && t < p.4 * STEPS {
+            settle(many, ring, a.air.chunk(), &None);
+            let hand = t >= p.2 * STEPS && t < p.3 * STEPS;
+            let pressed = if hand { Some(&press) } else { None };
+            let one = ride::fly_on(many, &mut a, pressed, &mut near);
+            let two = ride::fly_on(ring, &mut b, pressed, &mut near);
+            if hand {
+                if alone > 0 {
+                    straight.take();
+                }
+                straight.go(ring, &press, &mut near);
+                alone = 0;
+            } else {
+                straight.coast(ring, alone, &mut near);
+                alone += 1;
+            }
+            steps += 1;
+            t += 1;
+            if a != b || one != two {
+                apart += 1;
+                b = a;
+            }
+            bent += (straight.ride() != a.air || alone != a.alone) as u32;
+            let mut bytes: Vec<u8> = Vec::new();
+            a.put(&mut bytes);
+            match Flown::get(&bytes) {
+                Some(back) => {
+                    let mut again: Vec<u8> = Vec::new();
+                    back.put(&mut again);
+                    lost += (again != bytes || Flown::get(&bytes[1..]).is_some()) as u32;
+                    a = back;
+                }
+                None => lost += 1,
+            }
+            for k in 0..bytes.len() {
+                hash.word(bytes[k] as u64);
+            }
+            low = low.min(straight.plane.readouts().altitude_agl);
+            held_ok = held_ok && !(hand && straight.plane.crashed());
+            rests = one == Some(true);
+            if t % (5 * STEPS) == 0 {
+                println!("      {} {:3} s {:016x}", p.0, t / STEPS, hash.get());
+            }
+        }
+        let still = straight.plane.vel.length_sq() == 0.0 && straight.plane.omega.length_sq() == 0.0;
+        println!("      {}: at rest after {} steps, {}, {:016x}", p.0, t, straight.plane.crash_reason().name(), hash.get());
+        check.line(rests && still && held_ok, &format!("{} comes to rest", p.0));
+        if p.4 == 5 {
+            check.line(t == 1 && !straight.plane.crashed(), "and at once, in one piece");
+        } else {
+            check.line(t > 5 * STEPS && low < 5.0, &format!("and came all the way down first ({:.0} s)", t as f32 / STEPS as f32));
+        }
+    }
+    check.line(steps > 0 && apart == 0, &format!("aircraft left alone: the server's world and a client's agree on every step ({} of {} apart)", apart, steps));
+    check.line(bent == 0 && lost == 0, &format!("aircraft left alone: through the bytes and back they go as one that never was ({} apart, {} lost)", bent, lost));
+}
+
 // Jumps over the landing, over towns and off the shore, pressed by dice: free fall in every posture, the parachute pulled or (every
 // other one) left to the device, turns and flares, down onto the ground, roofs and water. The last ones never pull it: spread out,
 // straight down onto a house.
@@ -1033,6 +1140,7 @@ pub fn dives(check: &mut Check, many: &mut World, ring: &mut World, land: (f64, 
             let mut bytes: Vec<u8> = Vec::new();
             a.put(&mut bytes);
             size = bytes.len();
+            unsound += (DiveRide::get(&bytes) != Some(a)) as u32;
             for k in 0..bytes.len() {
                 hash.word(bytes[k] as u64);
             }

@@ -183,7 +183,7 @@ impl Dice {
         let mut v: Vec<Roll> = Vec::new();
         'more: while v.len() < n {
             let (id, x, y, z) = (self.u32(), self.u32(), self.u32(), self.u32());
-            let (angle, pitch, roll, steer, speed) = (self.u16(), self.u8(), self.u8(), self.u8(), self.u16());
+            let (angle, pitch, roll, steer, speed) = (self.u16(), self.u16(), self.u16(), self.u8(), self.u16());
             v.push(Roll { id, x, y, z, angle, pitch, roll, steer, speed });
         }
         v
@@ -226,7 +226,8 @@ impl Dice {
                 let (id, kind, area_x, area_y, n, how) = (self.u32(), self.u8(), self.u16(), self.u16(), self.u16(), self.u8());
                 let (x, y, angle) = (self.next(), self.next(), self.next());
                 let (style, look, paint) = (self.u8(), self.u8(), self.u8());
-                return Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats: self.seats() };
+                let (z, pitch, roll) = (self.u32(), self.u16(), self.u16());
+                return Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, z, pitch, roll, seats: self.seats() };
             }
             14 => {
                 let (id, there) = (self.u32(), self.u8());

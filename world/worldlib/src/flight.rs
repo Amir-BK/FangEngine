@@ -46,16 +46,18 @@ const CIRCUIT_W: f32 = 800.0; // how far left of the runway the downwind leg is
 const CIRCUIT_R: f32 = 350.0; // the turns' radius the legs are planned with
 const CIRCUIT_GAMMA: f32 = -0.04; // the descent on the base leg and the turn onto final (the scripted landing's own is -0.075)
 const CIRCUIT_CAP: f32 = -120.0; // where along the runway (from its centre, in the take-off direction) the base turn starts: the final approach starts here
-const BOARD_REACH: f64 = 6.0; // metres from the fuselage's axis within which F boards
+pub(crate) const BOARD_REACH: f64 = 6.0; // metres from the fuselage's axis within which F boards
 const ARRIVE_X: f32 = -3.2; // where the figure stands when it arrives (G): model metres, left of the nose and clear of the propeller
 const ARRIVE_Z: f32 = -4.2;
-const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
-const DOOR_Z: f32 = 2.0;
-const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
+pub(crate) const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
+pub(crate) const DOOR_Z: f32 = 2.0;
+pub(crate) const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
 pub const JUMP_HOLD: f32 = 0.5; // seconds F is held to jump out in the air
-const JUMP_AGL: f32 = 3.0; // metres: lower than this nobody jumps (a bounce on the runway is no flight)
-const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
-const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+pub(crate) const JUMP_AGL: f32 = 3.0; // metres: lower than this nobody jumps (a bounce on the runway is no flight)
+pub(crate) const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
+pub(crate) const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+// what a helicopter does that nobody holds: the cyclic lies over, the collective sinks
+pub(crate) const LET_GO: HeliControls = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
 pub const NEW_AFTER: f32 = 600.0; // seconds after a crash a new one stands on the spot,
 pub const NEW_CLEAR: f64 = 150.0; // if the player is farther from it than this, metres
 // What of the mouse moves the stick: none of it while freelook is held.
@@ -67,13 +69,13 @@ const SWEEP_POINTS: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, 8, 9]; // crash points sw
 const SWEEP_RADIUS: f64 = 10.0; // game units (30 cm)
 pub(crate) const NEAR_REFRESH: f64 = 3000.0; // the airfield under the plane is looked up again after this many game units
 // the fuselage as three walking obstacles: (model z, radius in metres)
-const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
+pub(crate) const CABIN_CIRCLES: [(f32, f32); 3] = [(-1.55, 1.12), (0.2, 1.27), (1.55, 0.83)];
 const HELI_X: f64 = 24.0; // the helicopter's spot from the An-2's: metres to its right, and ahead of it
 const HELI_Z: f64 = 8.0;
 const CROWDED: f64 = 18.0; // metres: a fresh aircraft is not put this near the other one
 const AT_SPOT: f64 = 6.0; // metres from its spot within which an aircraft counts as parked there
 const BODY_TOP: f64 = 2.0; // metres above its CG up to which the other aircraft's fuselage is run into
-const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
+pub(crate) const BODY_CIRCLES: [(f32, f32); 3] = [(-4.0, 1.6), (-0.5, 1.9), (3.0, 1.6)];
 
 // A fixed-point text of a number with one decimal, for the HUD.
 pub fn tenths(v: f32) -> String {
@@ -204,7 +206,11 @@ pub(crate) fn parked(world: &World, af: &Airfield, rotor: bool) -> (Plane, (f64,
 fn parked_on(af: &Airfield, rotor: bool, ground: f32) -> (Plane, (f64, f64)) {
     let p = spot(af, rotor);
     let d = af.park_dir();
-    let heading = atan2(d.0 as f32, -(d.1 as f32));
+    stood_on(p, atan2(d.0 as f32, -(d.1 as f32)), rotor, ground)
+}
+
+// One at rest at a place (game units) with this heading, on level ground of that height (metres).
+pub(crate) fn stood_on(p: (f64, f64), heading: f32, rotor: bool, ground: f32) -> (Plane, (f64, f64)) {
     let (origin, (px, pz)) = origin_at(p.0, p.1);
     if rotor {
         return (Plane::helicopter(px, pz, heading, ground), origin);
@@ -252,7 +258,7 @@ fn from_axis(rotor: bool, plane: &Plane, origin: (f64, f64), x: f64, y: f64) -> 
 }
 
 // Moves a point (with a radius) out of an aircraft's fuselage: three circles. True if it moved.
-pub(crate) fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
+pub fn push_out(rotor: bool, plane: &Plane, origin: (f64, f64), x: &mut f64, y: &mut f64, r: f64) -> bool {
     let mut moved = false;
     let circles = if rotor { CABIN_CIRCLES } else { BODY_CIRCLES };
     for _pass in 0..2 {
@@ -387,6 +393,14 @@ pub struct Leaves {
     pub at: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
+}
+
+// Out of the door, on the left behind the wing, a little below.
+pub(crate) fn leaves(plane: &Plane, origin: (f64, f64)) -> Leaves {
+    let p = plane.pos + plane.att.rotate(Vec3::new(DOOR_X, -1.0, DOOR_Z));
+    let (_b, _p, hd) = plane.bank_pitch_heading();
+    let v = plane.vel;
+    Leaves { at: [(origin.0 + p.x as f64) * GU, (origin.1 + p.z as f64) * GU, (p.y as f64) * GU], vel: [v.x as f64, v.z as f64, v.y as f64], yaw: wrap_angle(-hd) }
 }
 
 // The world as the ground of an aircraft that nobody is in and that may be far from the player: where the chunk is loaded it is
@@ -978,11 +992,7 @@ impl Flight {
         self.adrift[k] = true;
         self.alone_for[k] = 0.0;
         self.lever[k] = self.plane.throttle;
-        // out of the door, on the left behind the wing, a little below
-        let (x, y, z) = self.game_of(self.plane.pos + self.plane.att.rotate(Vec3::new(DOOR_X, -1.0, DOOR_Z)));
-        let (_b, _p, hd) = self.plane.bank_pitch_heading();
-        let v = self.plane.vel;
-        Leaves { at: [x, y, z], vel: [v.x as f64, v.z as f64, v.y as f64], yaw: wrap_angle(-hd) }
+        leaves(&self.plane, self.origin)
     }
 
     // Once a frame, whoever flies: what is adrift flies on, and a wreck that has lain for NEW_AFTER is replaced on its spot, unless the
@@ -1063,8 +1073,7 @@ impl Flight {
             plane.fall(dt, floor);
             let before = plane;
             if rotor {
-                let hc = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
-                plane.step_helicopter(dt, &hc, &g);
+                plane.step_helicopter(dt, &LET_GO, &g);
             } else {
                 let mut c = Controls::new();
                 c.throttle = self.lever[k] * clamp(1.0 - (self.alone_for[k] - IDLES_AFTER) / IDLES_OVER, 0.0, 1.0);

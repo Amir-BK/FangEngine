@@ -192,9 +192,9 @@ impl Session {
                 self.notices.push(moved(why).to_string());
             }
             // How a record of a car or bicycle is now: what is solid here is as the server has it.
-            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats } => {
+            Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, z, pitch, roll, seats } => {
                 let home = fleet::Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
-                let stand = fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint };
+                let stand = fleet::Stand { home: home, how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: z, pitch: pitch, roll: roll };
                 // (one that the world does not take is no vehicle)
                 if world.fleet_put(id, &stand) {
                     led.convoy.stands(id, &stand, &seats);

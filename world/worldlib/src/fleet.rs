@@ -1,9 +1,9 @@
-// fleet - the cars and bicycles of a world that several play in (docs/design/vehicles.md, V4a). Server and clients call the same code, so
+// fleet - the cars, bicycles and aircraft of a world that several play in (docs/design/vehicles.md, V4a and V4c). Server and clients call the same code, so
 // everything here gives the same bits on both kinds of world and on every build. The seed says which vehicles there are and where
 // (parkedcars.rs, bikes.rs); a record says how one of them is now, and hides the seed's. World::fleet holds the records, as World::doors
 // holds the doors that are not as they were made. A vehicle that stands or lies is an obstacle at the end of its chunk's list; one that
 // rolls is in no list. A step is ride.rs's; what one may do with a vehicle goes by the rules of the game for one (cars.rs, bikes.rs),
-// which keeps its own vehicles and leaves this off: then nothing here runs.
+// which keeps its own vehicles and leaves this off: then nothing here runs. What is said of aircraft here is worked out in fleetair.rs.
 //
 // A chunk has its vehicles only while it and the eight round it are built in detail, since a vehicle's height is that of the ground under
 // it, which may be the next chunk's. World::settle puts them into the chunks within `near` - 1 of the one asked for (those whose ring it
@@ -20,21 +20,24 @@ use crate::carmodel::{self, roof_top, ALL_STYLES, SPORTS, WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::character::BODY_RADIUS;
 use crate::fingerprint::Mix;
-use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use crate::fleetair::{self, air_of};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked, MAX_PER_CHUNK, STATION_N};
-use crate::ride::{self, BikeRide, Car, CarRide};
+use crate::ride::{self, BikeRide, Car, CarRide, DiveRide, Flown};
 use crate::walker::{self, Feet, Press};
 use crate::world::World;
 
 pub const CAR: u8 = 0;
-pub const BIKE: u8 = 1; // later BOAT, PLANE, HELICOPTER
+pub const BIKE: u8 = 1; // (2 is kept for boats)
+pub use crate::fleetair::{DIVER, HELICOPTER, PLANE};
 
 // Stand::how
 pub const GONE: u8 = 0;
 pub const STANDS: u8 = 1;
 pub const LIES_LEFT: u8 = 2;
 pub const LIES_RIGHT: u8 = 3;
-pub const ROLLS: u8 = 4;
+pub const ROLLS: u8 = 4; // or flies
+pub const WRECK: u8 = 5; // an aircraft that has crashed and lies
 
 // Home::n of a car: the number of a kerb's or a car park's car as parkedcars.rs has it (Parked::n, below MAX_PER_CHUNK). Parked::n of a
 // police car or of one that waits for the ferry does not fit: those are SPECIAL_N and on, as far above it as they are above STATION_N (a
@@ -50,11 +53,12 @@ const DRAG: f64 = 3.0 * bikes::U; // a bicycle without a rider loses speed so fa
 const TOPPLE: f64 = 1.2; // and goes over at so many radians a second:
 const TIPPED: f64 = 0.15; // one that leans more than this, or is faster than one gets off at, falls; else it stands
 const DT: f64 = 1.0 / 30.0;
+const WRECK_HIGH: f64 = 60.0; // so far under its centre of gravity a wreck begins to be solid
 
 // Where the figures of a car sit: forward and to the side of its middle; the driver's side is +y, as the doors of cars.rs.
 const SEATS: [(f64, f64); 4] = [(15.0, 20.0), (15.0, -20.0), (-30.0, 20.0), (-30.0, -20.0)];
 
-// Which of the seed's: n as above for a car, as bikes::bikes_in numbers them for a bicycle; (cx, cy) the chunk it stands in from the start.
+// Which of the seed's: n as above for a car, as bikes::bikes_in numbers them for a bicycle, 0 for an aircraft; (cx, cy) the chunk it stands in from the start.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Home {
     pub kind: u8,
@@ -63,7 +67,9 @@ pub struct Home {
     pub n: u16,
 }
 
-// How a vehicle is. x, y and angle are the bits of f64; style is a car's style or a bicycle's kind, look a car's shape and wear.
+// How a vehicle is. x, y and angle are the bits of f64; style is a car's style or a bicycle's kind, look a car's shape and wear (an aircraft has
+// neither, nor a paint). A wreck lies as it came down: z is the height of its centre of gravity as walker::grid has it, pitch and roll are in
+// 65536ths of a turn; 0 for all others, whose height is the ground's.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Stand {
     pub home: Home,
@@ -74,6 +80,9 @@ pub struct Stand {
     pub style: u8,
     pub look: u8,
     pub paint: u8,
+    pub z: u32,
+    pub pitch: u16,
+    pub roll: u16,
 }
 
 // A vehicle of the seed's as its chunk has it.
@@ -82,6 +91,8 @@ pub struct Own {
     stand: Stand,
     lean: f32,
     obs: Obstacle,
+    whole: bool, // it stands in this chunk: an aircraft beside its edge may have only something solid here
+    solid: bool, // `obs` is something: an aircraft has up to three here, or none
 }
 
 // A vehicle that stands or lies in a chunk, for who draws it or wants to get in: `id` 0 is the seed's own, which no record names yet.
@@ -113,7 +124,11 @@ fn chunk_at(x: f64, y: f64) -> [i32; 2] {
 }
 
 fn is_vehicle(o: &Obstacle) -> bool {
-    o.kind == KIND_CAR || o.kind == KIND_BIKE
+    o.kind == KIND_CAR || o.kind == KIND_BIKE || o.kind == KIND_PLANE
+}
+
+pub fn is_kind(kind: u8) -> bool {
+    kind == CAR || kind == BIKE || fleetair::is_aircraft(kind)
 }
 
 impl Stand {
@@ -133,16 +148,36 @@ impl Stand {
         if self.home.kind == CAR {
             return style < ALL_STYLES && look < carbody::LOOKS && paint < carmodel::PAINTS;
         }
-        style < bikemodel::KINDS && paint < bikemodel::PAINTS
+        if self.home.kind == BIKE {
+            return style < bikemodel::KINDS && paint < bikemodel::PAINTS;
+        }
+        style == 0 && look == 0 && paint == 0
     }
 
-    // Is it in a chunk's list, and which?
-    fn listed_in(&self) -> Option<[i32; 2]> {
-        if self.how == STANDS || self.how == LIES_LEFT || self.how == LIES_RIGHT {
-            let (x, y, _) = self.at();
-            return Some(chunk_at(x, y));
+    // Can one of its kind be so?
+    fn can_be(&self) -> bool {
+        match self.how {
+            STANDS | ROLLS => is_kind(self.home.kind),
+            LIES_LEFT | LIES_RIGHT => self.home.kind == CAR || self.home.kind == BIKE,
+            WRECK => fleetair::is_aircraft(self.home.kind),
+            _ => false,
         }
-        None
+    }
+
+    // Does it stand or lie in a chunk, and in which?
+    fn listed_in(&self) -> Option<[i32; 2]> {
+        if self.how == GONE || self.how == ROLLS {
+            return None;
+        }
+        let (x, y, _) = self.at();
+        Some(chunk_at(x, y))
+    }
+
+    // The solid things of an aircraft that stands or lies.
+    fn body(&self, world: &World) -> [Obstacle; 3] {
+        let (x, y, angle) = self.at();
+        let ground = if self.how == WRECK { (self.z as f64 - 2147483648.0) / 256.0 - WRECK_HIGH } else { world.footing(x, y) };
+        fleetair::body_of(self.home.kind, x, y, angle, ground)
     }
 }
 
@@ -168,15 +203,19 @@ fn box_of(world: &World, kind: u8, x: f64, y: f64, angle: f64, style: u8, lies: 
 }
 
 fn parked_at(home: &Home, p: &Parked) -> Stand {
-    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.style, look: p.look, paint: p.paint }
+    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.style, look: p.look, paint: p.paint, z: 0, pitch: 0, roll: 0 }
+}
+
+fn flies_at(home: &Home, p: &fleetair::Parked) -> Stand {
+    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: 0, look: 0, paint: 0, z: 0, pitch: 0, roll: 0 }
 }
 
 fn placed_at(home: &Home, p: &Placed) -> Stand {
-    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.kind, look: 0, paint: p.paint }
+    Stand { home: *home, how: STANDS, x: p.x.to_bits(), y: p.y.to_bits(), angle: p.angle.to_bits(), style: p.kind, look: 0, paint: p.paint, z: 0, pitch: 0, roll: 0 }
 }
 
 // The seed's vehicles of a chunk that has its ring: the parked cars, then the bicycles, each by its number (parked_cars makes the kerb's,
-// the car park's, the police's and the ferry's in this order, so they come by their numbers).
+// the car park's, the police's and the ferry's in this order, so they come by their numbers), then the aircraft.
 fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
     let seed = world.seed;
     let mut parked: Vec<Parked> = Vec::new();
@@ -189,7 +228,7 @@ fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
         let p = parked[k];
         if let Some(n) = car_number(p.n) {
             let obs = box_of(world, CAR, p.x, p.y, p.angle, p.style, false);
-            out.push(Own { stand: parked_at(&Home { kind: CAR, cx: cx, cy: cy, n: n }, &p), lean: 0.0, obs: obs });
+            out.push(Own { stand: parked_at(&Home { kind: CAR, cx: cx, cy: cy, n: n }, &p), lean: 0.0, obs: obs, whole: true, solid: true });
         }
     }
     let mut stood: Vec<Placed> = Vec::new();
@@ -197,7 +236,18 @@ fn own_of(world: &mut World, cx: i32, cy: i32) -> Vec<Own> {
     for k in 0..stood.len() {
         let p = stood[k];
         let obs = box_of(world, BIKE, p.x, p.y, p.angle, p.kind, false);
-        out.push(Own { stand: placed_at(&Home { kind: BIKE, cx: cx, cy: cy, n: p.n as u16 }, &p), lean: p.lean, obs: obs });
+        out.push(Own { stand: placed_at(&Home { kind: BIKE, cx: cx, cy: cy, n: p.n as u16 }, &p), lean: p.lean, obs: obs, whole: true, solid: true });
+    }
+    for p in fleetair::touching(world, cx, cy) {
+        let spot = chunk_at(p.x, p.y);
+        let stand = flies_at(&Home { kind: p.kind, cx: spot[0], cy: spot[1], n: 0 }, &p);
+        let body = stand.body(world);
+        out.push(Own { stand: stand, lean: 0.0, obs: body[0], whole: spot == [cx, cy], solid: false });
+        for o in body {
+            if chunk_at(o.x, o.y) == [cx, cy] {
+                out.push(Own { stand: stand, lean: 0.0, obs: o, whole: false, solid: true });
+            }
+        }
     }
     out
 }
@@ -217,7 +267,7 @@ impl World {
     // How the record `id` is from now on. GONE: there is none, and the seed's stands there again. Other numbers than one can stand at, or a
     // kind, a `how` or looks that there are none of, are not taken (false): whoever draws it asks no more.
     pub fn fleet_put(&mut self, id: u32, s: &Stand) -> bool {
-        if s.how > ROLLS || (s.how != GONE && (s.home.kind > BIKE || !s.sound() || !s.is_drawn())) {
+        if s.how != GONE && (!s.can_be() || !s.sound() || !s.is_drawn()) {
             return false;
         }
         let mut at = 0;
@@ -232,6 +282,20 @@ impl World {
                 touched.push([r.home.cx, r.home.cy]);
                 if let Some(c) = r.listed_in() {
                     touched.push(c);
+                }
+                if fleetair::is_aircraft(r.home.kind) {
+                    // (it reaches over the edge of its chunk, here and on its spot)
+                    if r.listed_in().is_some() {
+                        let (x, y, angle) = r.at();
+                        for o in fleetair::body_of(r.home.kind, x, y, angle, 0.0) {
+                            touched.push(chunk_at(o.x, o.y));
+                        }
+                    }
+                    for p in fleetair::parked_in(self, r.home.cx, r.home.cy) {
+                        for o in fleetair::body_of(p.kind, p.x, p.y, p.angle, 0.0) {
+                            touched.push(chunk_at(o.x, o.y));
+                        }
+                    }
                 }
             }
         }
@@ -300,7 +364,7 @@ impl World {
             None => own_of(self, cx, cy),
         };
         for o in own.iter() {
-            if !self.fleet.hides(&o.stand.home) {
+            if o.whole && !self.fleet.hides(&o.stand.home) {
                 out.push(Standing { id: 0, stand: o.stand, lean: o.lean });
             }
         }
@@ -353,7 +417,7 @@ impl World {
     }
 
     // Puts chunk (cx, cy)'s vehicles into its list, if they are not there and can be: the seed's that no record hides and the records that
-    // stand here, cars then bicycles. The same list whatever happened before.
+    // stand here, cars then bicycles then aircraft. The same list whatever happened before.
     pub(crate) fn fleet_dress(&mut self, cx: i32, cy: i32) {
         if !self.fleet.on {
             return;
@@ -372,15 +436,25 @@ impl World {
         let mut records: Vec<(u8, Obstacle)> = Vec::new();
         for k in 0..self.fleet.list.len() {
             let s = self.fleet.list[k].1;
-            if s.listed_in() == Some([cx, cy]) {
+            if fleetair::is_aircraft(s.home.kind) {
+                // (one that is far from here has no ground to stand on: only its place is asked first)
+                let c = s.listed_in().unwrap_or([i32::MIN, 0]);
+                if c[0].abs_diff(cx) <= 1 && c[1].abs_diff(cy) <= 1 {
+                    for o in s.body(self) {
+                        if chunk_at(o.x, o.y) == [cx, cy] {
+                            records.push((s.home.kind, o));
+                        }
+                    }
+                }
+            } else if s.listed_in() == Some([cx, cy]) {
                 let (x, y, angle) = s.at();
                 records.push((s.home.kind, box_of(self, s.home.kind, x, y, angle, s.style, s.how != STANDS)));
             }
         }
         self.fleet_strip(i);
-        for kind in [CAR, BIKE] {
+        for kind in [CAR, BIKE, PLANE, HELICOPTER] {
             for k in 0..own.len() {
-                if own[k].stand.home.kind == kind && !self.fleet.hides(&own[k].stand.home) {
+                if own[k].solid && own[k].stand.home.kind == kind && !self.fleet.hides(&own[k].stand.home) {
                     self.slots[i].obs.push(own[k].obs);
                 }
             }
@@ -453,6 +527,12 @@ pub fn seeded(world: &mut World, home: &Home) -> Option<Stand> {
                 return Some(placed_at(home, p));
             }
         }
+    } else if fleetair::is_aircraft(home.kind) && home.n == 0 {
+        for p in fleetair::parked_in(world, home.cx, home.cy) {
+            if p.kind == home.kind {
+                return Some(flies_at(home, &p));
+            }
+        }
     }
     None
 }
@@ -460,11 +540,19 @@ pub fn seeded(world: &mut World, home: &Home) -> Option<Stand> {
 // May this figure get in (on) from where it is? The reach of the game for one. One that does not roll has to be in its chunk's list, so the
 // chunks round the figure have to be settled.
 pub fn reaches(world: &World, feet: &Feet, s: &Stand, near: &mut Vec<Obstacle>) -> bool {
-    if s.how == GONE || s.how > ROLLS || !s.sound() {
+    if s.how == GONE || s.how > ROLLS || !s.sound() || !is_kind(s.home.kind) {
         return false;
     }
     let [x, y, _] = feet.place();
     let (sx, sy, angle) = s.at();
+    if fleetair::is_aircraft(s.home.kind) {
+        if !fleetair::reaches(s.home.kind, sx, sy, angle, x, y) {
+            return false;
+        }
+        let o = s.body(world)[1];
+        world.obstacles_near(o.x, o.y, 1.0, near);
+        return s.how == ROLLS || near.iter().any(|p| p.kind == KIND_PLANE && p.x.to_bits() == o.x.to_bits() && p.y.to_bits() == o.y.to_bits());
+    }
     let close = if s.home.kind == BIKE { bikes::outline(sx, sy, angle, x, y) <= bikes::ENTER_RANGE } else { cars::in_reach_of(&CarState::at(sx, sy, angle), x, y).is_some() };
     if !close || s.how == ROLLS {
         return close;
@@ -479,6 +567,7 @@ pub fn reaches(world: &World, feet: &Feet, s: &Stand, near: &mut Vec<Obstacle>) 
 pub enum Ride {
     Car(CarRide),
     Bike(BikeRide),
+    Air(Flown),
 }
 
 impl Ride {
@@ -486,15 +575,17 @@ impl Ride {
         match self {
             Ride::Car(_) => CAR,
             Ride::Bike(_) => BIKE,
+            Ride::Air(r) => r.kind(),
         }
     }
 
-    // 65 bytes a car, 81 a bicycle.
+    // 65 bytes a car, 81 a bicycle, 186 an aircraft.
     pub fn bytes(&self) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::new();
         match self {
             Ride::Car(r) => r.put(&mut out),
             Ride::Bike(r) => r.put(&mut out),
+            Ride::Air(r) => r.put(&mut out),
         }
         out
     }
@@ -511,6 +602,11 @@ impl Ride {
             if r.sound() {
                 return Some(Ride::Bike(r));
             }
+        } else if fleetair::is_aircraft(kind) {
+            let r = Flown::get(b)?;
+            if r.air.sound() && r.kind() == kind {
+                return Some(Ride::Air(r));
+            }
         }
         None
     }
@@ -519,21 +615,70 @@ impl Ride {
         match self {
             Ride::Car(r) => r.chunk(),
             Ride::Bike(r) => r.chunk(),
+            Ride::Air(r) => r.air.chunk(),
         }
     }
 
     // Slow enough to get out of, or off?
     pub fn slow(&self) -> bool {
         let speed = self.place().4;
-        speed.abs() < if self.kind() == CAR { cars::EXIT_SPEED } else { bikes::GET_OFF }
+        match self {
+            Ride::Car(_) => speed.abs() < cars::EXIT_SPEED,
+            Ride::Bike(_) => speed.abs() < bikes::GET_OFF,
+            Ride::Air(r) => air_of(r).slow,
+        }
     }
 
-    // x, y, height, heading and speed.
+    // Is it in the air, so that getting out is a jump?
+    pub fn flies(&self) -> bool {
+        match self {
+            Ride::Air(r) => air_of(r).flies,
+            _ => false,
+        }
+    }
+
+    // Has it crashed? Nobody gets in, and nobody is left in it.
+    pub fn is_wreck(&self) -> bool {
+        match self {
+            Ride::Air(r) => air_of(r).crashed,
+            _ => false,
+        }
+    }
+
+    // Does a save keep it where it is? What flies, falls or hops is not kept: the seed's stands on its spot again.
+    pub fn stays(&self) -> bool {
+        match self {
+            Ride::Air(r) => air_of(r).grounded,
+            _ => true,
+        }
+    }
+
+    // Out of the door of one that flies. None: it does not, and there is no jumping out of it.
+    pub fn jump(&self) -> Option<DiveRide> {
+        match self {
+            Ride::Air(r) => fleetair::jump(r),
+            _ => None,
+        }
+    }
+
+    // What an input counts as when what was pressed in it does not count (`still` for the ground; at a stick a look would be the stick).
+    pub fn still(&self, press: &Press) -> Press {
+        match self {
+            Ride::Air(_) => fleetair::still_flying(),
+            _ => still(press),
+        }
+    }
+
+    // x, y, height, heading and speed over the ground.
     fn place(&self) -> (f64, f64, f64, f64, f64) {
         let f = f64::from_bits;
         match self {
             Ride::Car(r) => (f(r.x), f(r.y), f(r.z), f(r.angle), f(r.speed)),
             Ride::Bike(r) => (f(r.at[0]), f(r.at[1]), f(r.at[2]), f(r.angle), f(r.speed)),
+            Ride::Air(r) => {
+                let a = air_of(r);
+                (a.at[0], a.at[1], a.at[2], a.angle, (a.vel[0] * a.vel[0] + a.vel[1] * a.vel[1]).sqrt())
+            }
         }
     }
 }
@@ -545,11 +690,14 @@ pub fn starts(world: &World, s: &Stand) -> Ride {
     if s.home.kind == BIKE {
         return Ride::Bike(BikeRide::of(&BikeState::at(world, x, y, angle)));
     }
+    if fleetair::is_aircraft(s.home.kind) {
+        return Ride::Air(fleetair::stood(world, s.home.kind, x, y, angle));
+    }
     Ride::Car(Car::at(world, x, y, angle, s.style).ride())
 }
 
-// What a step came to: the speed it ran into something at (game units a second, 0: nothing), whether the rider came off the bicycle, and
-// whether it has come to rest.
+// What a step came to: the speed it ran into something at (game units a second, 0: nothing), whether whoever is aboard is out of it (the
+// rider came off the bicycle; an aircraft crashed), and whether it has come to rest.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Went {
     pub bump: f64,
@@ -564,14 +712,16 @@ pub fn still(press: &Press) -> Press {
 }
 
 // One step of walker::STEP. `press` None: nobody at the wheel. A state that would not be sound is not taken, and the vehicle rests.
-// World::settle has to have been asked for walker::NEAR chunks round the ride's chunk.
-pub fn step(world: &World, ride: &mut Ride, press: Option<&Press>, near: &mut Vec<Obstacle>) -> Went {
+// World::settle has to have been asked for walker::NEAR chunks round the ride's chunk. (`world` is changed only in its caches: which
+// airfield an aircraft is over.)
+pub fn step(world: &mut World, ride: &mut Ride, press: Option<&Press>, near: &mut Vec<Obstacle>) -> Went {
     match ride {
         Ride::Car(r) => drive(world, r, press, near),
         Ride::Bike(r) => match press {
             Some(p) => pedal(world, r, p, near),
             None => riderless(world, r, near),
         },
+        Ride::Air(r) => fly(world, r, press, near),
     }
 }
 
@@ -591,6 +741,17 @@ fn drive(world: &World, r: &mut CarRide, press: Option<&Press>, near: &mut Vec<O
     let now = f64::from_bits(r.speed);
     let bump = if was.abs() > cars::BUMP_FROM && was * now <= 0.0 { was.abs() } else { 0.0 };
     Went { bump: bump, fell: false, rests: now == 0.0 }
+}
+
+fn fly(world: &mut World, r: &mut Flown, press: Option<&Press>, near: &mut Vec<Obstacle>) -> Went {
+    let was = air_of(r);
+    let rests = match ride::fly_on(world, r, press, near) {
+        Some(rests) => rests,
+        None => return NOT_TAKEN,
+    };
+    let crashes = !was.crashed && air_of(r).crashed;
+    let v = was.vel;
+    Went { bump: if crashes { (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() } else { 0.0 }, fell: crashes, rests: rests }
 }
 
 // Lies the bicycle down, to the side it leans to (upright: to the right).
@@ -669,7 +830,7 @@ fn riderless(world: &World, r: &mut BikeRide, near: &mut Vec<Obstacle>) -> Went 
 }
 
 // A figure at (x, y, z) looking along a heading.
-fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
+pub(crate) fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
     let mut f = Feet::nowhere();
     f.x = x.to_bits();
     f.y = y.to_bits();
@@ -679,7 +840,7 @@ fn figure(x: f64, y: f64, z: f64, angle: f64) -> Feet {
 }
 
 // A figure that stands at (x, y) on dry ground, as Character::ground would have it.
-fn standing(world: &World, x: f64, y: f64, angle: f64) -> Feet {
+pub(crate) fn standing(world: &World, x: f64, y: f64, angle: f64) -> Feet {
     let (g, lift) = world.base(x, y);
     let road = (g + lift) - g;
     let mut f = figure(x, y, g + road, angle);
@@ -691,6 +852,9 @@ fn standing(world: &World, x: f64, y: f64, angle: f64) -> Feet {
 
 // Where the figure of a place is while it sits there (a bicycle's rider: where the bicycle is).
 pub fn seat(_world: &World, ride: &Ride, place: u8) -> Feet {
+    if let Ride::Air(r) = ride {
+        return air_of(r).seat(place);
+    }
     let (x, y, z, angle, _) = ride.place();
     let mut p = (x, y);
     if ride.kind() == CAR && (place as usize) < SEATS.len() {
@@ -702,13 +866,15 @@ pub fn seat(_world: &World, ride: &Ride, place: u8) -> Feet {
 
 // Where the figure of a place stands when it gets out: a car's places on their own side first, a bicycle's rider not where it lies.
 // Where there is no room beside, it looks round about, as for a car that is wedged in. None: there is no room anywhere, or it goes too
-// fast to get out (cars::EXIT_SPEED, bikes::GET_OFF) and is not `forced` to.
+// fast to get out (cars::EXIT_SPEED, bikes::GET_OFF) and is not `forced` to. Out of an aircraft that flies one jumps (fleetair::jump); who is
+// `forced` out of it stands on the ground below.
 pub fn beside(world: &World, ride: &Ride, place: u8, forced: bool, near: &mut Vec<Obstacle>) -> Option<Feet> {
     if !forced && !ride.slow() {
         return None;
     }
     let (x, y, _, angle, _) = ride.place();
     let spot = match ride {
+        Ride::Air(r) => return air_of(r).out(world, forced, near),
         Ride::Car(_) => {
             let side = if place % 2 == 0 { 1.0 } else { -1.0 };
             cars::exit_spot(world, &CarState::at(x, y, angle), side, None, near)
@@ -742,9 +908,19 @@ fn round_about(world: &World, x: f64, y: f64, near: &mut Vec<Obstacle>) -> Optio
 
 // The record of a vehicle that has come to rest. `looks`: style, look and paint, as Stand has them.
 pub fn stands(ride: &Ride, home: &Home, looks: [u8; 3]) -> Stand {
-    let (x, y, _, angle, _) = ride.place();
+    let (x, y, z, angle, _) = ride.place();
+    let mut lies = (0, 0, 0);
     let how = match ride {
         Ride::Car(_) => STANDS,
+        Ride::Air(r) => {
+            let a = air_of(r);
+            if a.crashed {
+                lies = (walker::grid(z), walker::turn_of(a.pitch as f32), walker::turn_of(a.roll as f32));
+                WRECK
+            } else {
+                STANDS
+            }
+        }
         Ride::Bike(r) => {
             let lean = f64::from_bits(r.lean);
             if lean > 1.0 {
@@ -756,39 +932,44 @@ pub fn stands(ride: &Ride, home: &Home, looks: [u8; 3]) -> Stand {
             }
         }
     };
-    Stand { home: *home, how: how, x: x.to_bits(), y: y.to_bits(), angle: angle.to_bits(), style: looks[0], look: looks[1], paint: looks[2] }
+    Stand { home: *home, how: how, x: x.to_bits(), y: y.to_bits(), angle: angle.to_bits(), style: looks[0], look: looks[1], paint: looks[2], z: lies.0, pitch: lies.1, roll: lies.2 }
 }
 
-// A vehicle that moves, as others are told of it (with its number, 23 bytes): x, y and z as walker::Seen has them; the heading (the angle in
-// the x, y plane) in 65536ths of a turn; nose up and +y side down (a bicycle's lean, right positive) in 256ths of a turn, round and round;
-// the wheel, 128 straight and 127 either way the ride's steer (a car's positive turns left, a bicycle's right); the speed in 8ths of a game
-// unit a second above 32768, below it backwards.
+// A vehicle that moves, as others are told of it (with its number, 25 bytes): x, y and z as walker::Seen has them; the heading (the angle in
+// the x, y plane), nose up and +y side down (a bicycle's lean, right positive) in 65536ths of a turn, round and round; the wheel, 128 straight
+// and 127 either way the ride's steer (a car's positive turns left, a bicycle's right), an aircraft's how fast its engine turns, 255 the most;
+// the speed in 8ths of a game unit a second above 32768, below it backwards.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Rolled {
     pub x: u32,
     pub y: u32,
     pub z: u32,
     pub yaw: u16,
-    pub pitch: u8,
-    pub roll: u8,
+    pub pitch: u16,
+    pub roll: u16,
     pub wheel: u8,
     pub speed: u16,
-}
-
-fn turn8(a: f64) -> u8 {
-    ((a * (256.0 / 6.283185307179586) + 0.5).floor() as i32 & 255) as u8
 }
 
 pub fn rolls(ride: &Ride) -> Rolled {
     let (x, y, z, angle, speed) = ride.place();
     let f = f64::from_bits;
+    let mut engine = None;
     let (pitch, roll, steer) = match ride {
         Ride::Car(r) => (f(r.pitch), f(r.roll), f(r.steer)),
         Ride::Bike(r) => (0.0, f(r.lean), f(r.steer)),
+        Ride::Air(r) => {
+            let a = air_of(r);
+            engine = Some(a.engine);
+            (a.pitch, a.roll, 0.0)
+        }
     };
-    let wheel = (128.0 + steer.max(-1.0).min(1.0) * 127.0 + 0.5).floor() as u8;
+    let wheel = match engine {
+        Some(e) => (e * 255.0 + 0.5) as u8,
+        None => (128.0 + steer.max(-1.0).min(1.0) * 127.0 + 0.5).floor() as u8,
+    };
     let pace = (32768.0 + speed * 8.0 + 0.5).floor().max(0.0).min(65535.0) as u16;
-    Rolled { x: walker::grid(x), y: walker::grid(y), z: walker::grid(z), yaw: walker::turn_of(angle as f32), pitch: turn8(pitch), roll: turn8(roll), wheel: wheel, speed: pace }
+    Rolled { x: walker::grid(x), y: walker::grid(y), z: walker::grid(z), yaw: walker::turn_of(angle as f32), pitch: walker::turn_of(pitch as f32), roll: walker::turn_of(roll as f32), wheel: wheel, speed: pace }
 }
 
 // A vehicle that rolls is solid to nobody, so one can come to rest on a figure. Walking pushes a figure out of what it walks into, but
@@ -807,6 +988,9 @@ pub fn push_off(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<
 
 // The chunks that have to be there by the time the vehicle comes: those of Feet::chunks_soon, and those along the way of the next second.
 pub fn chunks_soon(ride: &Ride) -> Vec<[i32; 2]> {
+    if let Ride::Air(r) = ride {
+        return air_of(r).chunks_soon();
+    }
     let (x, y, z, angle, speed) = ride.place();
     let mut all = figure(x, y, z, angle).chunks_soon();
     let (c, s) = (js_cos(angle), js_sin(angle));
@@ -827,7 +1011,7 @@ pub fn places(kind: u8, style: u8) -> u8 {
     } else if kind == BIKE {
         1
     } else {
-        0
+        fleetair::places(kind)
     }
 }
 
@@ -839,12 +1023,24 @@ pub fn clear(world: &World, feet: &Feet, near: &mut Vec<Obstacle>) -> Option<Fee
     let mut found: Option<Obstacle> = None;
     for o in near.iter() {
         let (dx, dy) = (x - o.x, y - o.y);
+        if o.kind == KIND_PLANE {
+            if z > o.z0 - BESIDE_DEEP && z < o.top && dx * dx + dy * dy < o.hu * o.hu {
+                found = Some(*o);
+                break;
+            }
+            continue;
+        }
         if is_vehicle(o) && z > o.z0 - BESIDE_DEEP && z < o.top && (dx * o.ux + dy * o.uy).abs() < o.hu && (dy * o.ux - dx * o.uy).abs() < o.hv {
             found = Some(*o);
             break;
         }
     }
     let o = found?;
+    if o.kind == KIND_PLANE {
+        let mut f = fleetair::below(world, o.x, o.y, 4, near)?;
+        f.yaw = feet.yaw;
+        return Some(f);
+    }
     let angle = atan2_fine(o.uy, o.ux);
     let spot = if o.kind == KIND_CAR {
         cars::exit_spot(world, &CarState::at(o.x, o.y, angle), 1.0, None, near)

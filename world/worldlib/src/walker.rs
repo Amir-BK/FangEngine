@@ -14,7 +14,7 @@ use crate::doorways::{self, DoorLeft, DoorName, OPEN};
 use crate::fingerprint::Mix;
 use crate::fleet;
 use crate::ladders;
-use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
+use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR, KIND_PLANE};
 use crate::shelves;
 use crate::survive_loot;
 use crate::world::World;
@@ -572,7 +572,7 @@ fn mix_chunk(m: &mut Mix, world: &World, i: usize) {
         m.word(*v as u64);
     }
     // (not the vehicles of a shared world, which come and go: fleet.rs)
-    let fixed = |o: &&Obstacle| o.kind != KIND_CAR && o.kind != KIND_BIKE;
+    let fixed = |o: &&Obstacle| o.kind != KIND_CAR && o.kind != KIND_BIKE && o.kind != KIND_PLANE;
     m.word(c.obs.iter().filter(fixed).count() as u64);
     for o in c.obs.iter().filter(fixed) {
         m.word(o.kind as u64);

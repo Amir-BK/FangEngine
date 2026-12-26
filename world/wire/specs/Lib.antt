@@ -165,10 +165,11 @@ herd_bytes step area_x area_y list =
 abbrev pub roll_bytes : Roll → List ℕ
 roll_bytes o =
   little_endian 4 o.id ++ little_endian 4 o.x ++ little_endian 4 o.y ++ little_endian 4 o.z ++ little_endian 2 o.angle
-    ++ o.pitch ∷ o.roll ∷ o.steer ∷ little_endian 2 o.speed
+    ++ little_endian 2 o.pitch ++ little_endian 2 o.roll ++ o.steer ∷ little_endian 2 o.speed
 
 abbrev pub roll_fits : Roll → Type 0
-roll_fits o = (o.id < 2 ^ 32) × (o.x < 2 ^ 32) × (o.y < 2 ^ 32) × (o.z < 2 ^ 32) × (o.angle < 2 ^ 16) × (o.speed < 2 ^ 16)
+roll_fits o = (o.id < 2 ^ 32) × (o.x < 2 ^ 32) × (o.y < 2 ^ 32) × (o.z < 2 ^ 32) × (o.angle < 2 ^ 16) × (o.pitch < 2 ^ 16)
+  × (o.roll < 2 ^ 16) × (o.speed < 2 ^ 16)
 
 abbrev pub seat_bytes : ℕ → List ℕ
 seat_bytes s = little_endian 2 s
@@ -186,10 +187,11 @@ ride_bytes step answered id kind bits =
 abbrev pub rolls_bytes : ℕ → List Roll → List ℕ
 rolls_bytes step list = little_endian 4 step ++ length list ∷ each_bytes roll_bytes list
 
-abbrev pub stands_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
-stands_bytes id kind area_x area_y n how x y angle style look paint seats =
+abbrev pub stands_bytes : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ
+stands_bytes id kind area_x area_y n how x y angle style look paint z pitch roll seats =
   little_endian 4 id ++ kind ∷ little_endian 2 area_x ++ little_endian 2 area_y ++ little_endian 2 n ++ how ∷ little_endian 8 x
-    ++ little_endian 8 y ++ little_endian 8 angle ++ style ∷ look ∷ paint ∷ length seats ∷ each_bytes seat_bytes seats
+    ++ little_endian 8 y ++ little_endian 8 angle ++ style ∷ look ∷ paint ∷ little_endian 4 z ++ little_endian 2 pitch
+    ++ little_endian 2 roll ++ length seats ∷ each_bytes seat_bytes seats
 
 -- A place in 16 bits (near.rt), in 256ths of a game unit: where part p of what is told round chunk a begins, moved by 6241892352 so that it is never below 0.
 abbrev pub begins : ℕ → ℕ → ℕ
@@ -219,8 +221,8 @@ tell_bytes (Moved why) = 16 ∷ why ∷ []
 tell_bytes (Seated turn id place) = 17 ∷ seated_bytes turn id place
 tell_bytes (TellRide step answered id kind bits) = 18 ∷ ride_bytes step answered id kind bits
 tell_bytes (Rolls step list) = 19 ∷ rolls_bytes step list
-tell_bytes (Stands id kind area_x area_y n how x y angle style look paint seats) =
-  20 ∷ stands_bytes id kind area_x area_y n how x y angle style look paint seats
+tell_bytes (Stands id kind area_x area_y n how x y angle style look paint z pitch roll seats) =
+  20 ∷ stands_bytes id kind area_x area_y n how x y angle style look paint z pitch roll seats
 tell_bytes (Heard what loud x y z) = 21 ∷ heard_bytes what loud x y z
 
 abbrev pub tell_fits : Tell → Type 0
@@ -247,9 +249,9 @@ tell_fits (Moved _) = ⊤
 tell_fits (Seated _ id _) = id < 2 ^ 32
 tell_fits (TellRide step answered id _ bits) = (step < 2 ^ 32) × (answered < 2 ^ 32) × (id < 2 ^ 32) × (length bits ≤ 200)
 tell_fits (Rolls step list) = (step < 2 ^ 32) × (length list ≤ 64) × all_of roll_fits list
-tell_fits (Stands id _ area_x area_y n _ x y angle _ _ _ seats) =
+tell_fits (Stands id _ area_x area_y n _ x y angle _ _ _ z pitch roll seats) =
   (id < 2 ^ 32) × (area_x < 2 ^ 16) × (area_y < 2 ^ 16) × (n < 2 ^ 16) × (x < 2 ^ 64) × (y < 2 ^ 64) × (angle < 2 ^ 64)
-    × (length seats ≤ 8) × all_of seat_fits seats
+    × (z < 2 ^ 32) × (pitch < 2 ^ 16) × (roll < 2 ^ 16) × (length seats ≤ 8) × all_of seat_fits seats
 tell_fits (Heard _ _ x y z) = (x < 2 ^ 32) × (y < 2 ^ 32) × (z < 2 ^ 32)
 
 -- What a writer asks of its caller: the rest of `fits` holds for any value of the type.
@@ -289,5 +291,5 @@ tell_short (Moved _) = ⊤
 tell_short (Seated _ _ _) = ⊤
 tell_short (TellRide _ _ _ _ bits) = length bits ≤ 200
 tell_short (Rolls _ list) = length list ≤ 64
-tell_short (Stands _ _ _ _ _ _ _ _ _ _ _ _ seats) = length seats ≤ 8
+tell_short (Stands _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ seats) = length seats ≤ 8
 tell_short (Heard _ _ _ _ _) = ⊤

@@ -132,7 +132,7 @@ impl Rider {
     fn roll(&mut self, ride: &mut Ride, press: &Press) -> fleet::Went {
         let c = ride.chunk();
         self.world.settle(c[0], c[1], walker::NEAR);
-        fleet::step(&self.world, ride, Some(press), &mut self.near)
+        fleet::step(&mut self.world, ride, Some(press), &mut self.near)
     }
 
     // What a message says is noted, and netplay does with it what a game does.
@@ -176,12 +176,12 @@ impl Rider {
                     self.rolls.insert((step, r.id), r);
                 }
             }
-            Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats }) => {
+            Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, z, pitch, roll, seats }) => {
                 self.heard.push((id, how, seats.clone()));
                 if how == GONE {
                     self.records.remove(&id);
                 } else {
-                    let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint };
+                    let stand = Stand { home: home_of(kind, area_x, area_y, n), how: how, x: x, y: y, angle: angle, style: style, look: look, paint: paint, z: z, pitch: pitch, roll: roll };
                     self.records.insert(id, (stand, seats));
                 }
             }
