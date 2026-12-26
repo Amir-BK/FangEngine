@@ -68,6 +68,14 @@ struct Near {
     kept: bool,
 }
 
+// What a shared world's server says is heard once (Once::told).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Told {
+    Bell,
+    Fall,
+    Crash,
+}
+
 pub struct Once {
     pub rings: Vec<Ring>,
     near: Vec<Near>,
@@ -80,6 +88,7 @@ pub struct Once {
     strokes: u32, // the rowing boat's strokes a frame ago (boats.rs)
     bells: u32,   // the bicycle's bell and falls a frame ago (bikes.rs)
     spills: u32,
+    bumped: bool, // a shared world: one's own car was running into something a frame ago
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -241,7 +250,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, bumped: false, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -264,6 +273,7 @@ impl Once {
         self.oars(game);
         self.parachute(game);
         self.bicycle(game);
+        self.bumps(game);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -851,6 +861,36 @@ impl Once {
                 self.rings[i].inputs.push(("hard", ((l.speed as f32 - 1.0) / 7.0).max(0.0).min(1.0)));
             }
         }
+    }
+
+    // What the server says is heard once in a shared world, at its place: another's bell, another who comes off his bicycle, another's
+    // car that runs into something. The sounds are the ones that one's own make.
+    pub fn told(&mut self, game: &Game, what: Told, at: [f64; 3]) {
+        match what {
+            Told::Bell => {
+                self.ring(game, "bell", "bell", (at[0], at[1], at[2] + 35.0), 9.0, 1.0);
+            }
+            Told::Fall => {
+                self.ring(game, "bell", "clatter", (at[0], at[1], at[2] + 10.0), 9.0, 1.0);
+            }
+            Told::Crash => {
+                self.ring(game, "blow", "hit_car", (at[0], at[1], at[2] + 30.0), 8.0, 1.0);
+            }
+        }
+    }
+
+    // One's own car runs into something in a shared world, where no survival counts it (and so says it is heard).
+    fn bumps(&mut self, game: &Game) {
+        let at = match game.cars.as_ref().and_then(|c| c.driven) {
+            Some(d) if game.led.is_some() && d.bump > 0.0 => Some((d.state.x, d.state.y, d.z + 30.0)),
+            _ => None,
+        };
+        if let Some(at) = at {
+            if !self.bumped {
+                self.ring(game, "blow", "hit_car", at, 8.0, 1.0);
+            }
+        }
+        self.bumped = at.is_some();
     }
 
     // The bicycle's bell, and the clatter as its rider comes off (bikes.rs).

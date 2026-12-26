@@ -66,8 +66,8 @@ pub struct Chunk {
     pub lamps: Vec<Lamp>,    // the street and porch lamps of the chunk (nightlights.rs), far variant included; the richer look only
     pub screens: Vec<Screen>, // what the cameras keep before (screens.rs); a detailed chunk only
     // a shared world's vehicles (fleet.rs): whether `obs` has them, at its end, and the seed's own once worked out
-    pub(crate) fleeted: bool,
-    pub(crate) seeds: Option<Vec<crate::fleet::Own>>,
+    pub fleeted: bool,
+    pub seeds: Option<Vec<crate::fleet::Own>>,
 }
 
 pub const LIFT_N: usize = 50;
