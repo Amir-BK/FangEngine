@@ -180,6 +180,11 @@ impl Zombie {
         self.down < 0.0
     }
 
+    // Is it after the player, and not after one of the others?
+    pub fn after_player(&self) -> bool {
+        self.after == 0 && (self.mind == Mind::Chase || self.mind == Mind::Hunt)
+    }
+
     pub fn climbs(&self) -> bool {
         self.rung == GOES_UP || self.rung == GOES_DOWN
     }

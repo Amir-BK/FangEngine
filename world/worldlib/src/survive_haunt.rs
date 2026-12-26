@@ -172,6 +172,7 @@ impl Survival {
                 z.goal_x = self.player.x;
                 z.goal_y = self.player.y;
             }
+            z.after = 0;
             self.foes.list[i] = z;
             if !self.haunt.stirred {
                 self.haunt.stirred = true;

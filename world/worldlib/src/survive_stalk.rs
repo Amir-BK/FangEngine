@@ -194,6 +194,7 @@ impl Survival {
             z.face_y = dy / d;
             z.yaw = atan2(-(z.face_x as f32), -(z.face_y as f32));
         }
+        z.after = 0; // it follows the player, whoever else is about
         self.foes.list[i] = z;
     }
 

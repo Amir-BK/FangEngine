@@ -10,7 +10,6 @@
 // feet (`jacket`: the jacket alone), no map, no GPS.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_CTRL};
-use survival::senses::Mind;
 use fang::math::{cos, sin};
 use survival::bag::{self, Bag, Cell, Stack, BACK, FITTED, HANDS, INSIDE, LYING, PLACES, TOP};
 use survival::item;
@@ -19,6 +18,7 @@ use worldlib::game::Game;
 use worldlib::invwin::{self, Spot, Window, NOWHERE, PLACE_WORDS};
 use worldlib::survive::{EventKind, Survival};
 use worldlib::survive_loot::{Container, Search};
+use worldlib::survive_npcs::PLAYER;
 
 use crate::invpics::Pictures;
 
@@ -347,6 +347,10 @@ impl SurvHud {
                 self.kill = if s.mode.rewards { KILL } else { 0.0 };
                 self.head = false;
                 self.road = !s.player.on_foot && s.fight.shot > 0.1;
+            } else if e.kind == EventKind::NpcDied && s.npcs.at(e.amount as u32).map_or(false, |k| s.npcs.list[k].killer == PLAYER) {
+                self.kill = if s.mode.rewards { KILL } else { 0.0 };
+                self.head = false;
+                self.road = !s.player.on_foot && s.fight.shot > 0.1;
             } else if e.kind == EventKind::Headshot {
                 self.head = true;
             } else if e.kind == EventKind::NightWarning {
@@ -509,7 +513,7 @@ impl SurvHud {
                 let dy = z.y - s.player.y;
                 let d = (dx * dx + dy * dy).sqrt();
                 near = near.min(d);
-                if d < 1500.0 && (z.mind == Mind::Chase || z.mind == Mind::Hunt) {
+                if d < 1500.0 && z.after_player() {
                     after += 1;
                 }
             }

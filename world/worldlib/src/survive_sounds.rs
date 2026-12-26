@@ -489,7 +489,9 @@ impl Once {
             // hunger, thirst and bleeding hurt a little in every step: only a blow is heard
             EventKind::Hurt if e.x != s.player.x || e.y != s.player.y => {
                 let me = (s.player.x, s.player.y, s.player.z + CHEST);
-                self.ring(game, "blow", "bitten", me, 5.0, 1.0);
+                // (no zombie there: somebody's round, or his blow)
+                let person = s.npcs.on && !s.foes.list.iter().any(|z| z.alive() && flat(z.x, z.y, e.x, e.y) < 40.0);
+                self.ring(game, "blow", if person { "hit_bullet" } else { "bitten" }, me, 5.0, 1.0);
                 if !s.dead {
                     self.ring(game, "voice", "player_hurt", me, 5.0, 1.0);
                 }
@@ -502,7 +504,15 @@ impl Once {
             }
             // (hunger and the circle cost it a little in every step: only a blow is heard)
             EventKind::NpcHurt => {
-                self.ring(game, "blow", "hit_bullet", chest, 4.0, 0.8);
+                let same = |o: &Event| flat(o.x, o.y, e.x, e.y) < 40.0;
+                if s.events[..number].iter().any(|o| o.kind == EventKind::NpcHurt && same(o)) {
+                    self.quiet.push((e.kind, "the same blow"));
+                    return;
+                }
+                // (the player's own has been heard as his hit)
+                if !s.events.iter().any(|o| o.kind == EventKind::Hit && same(o)) {
+                    self.ring(game, "blow", "hit_bullet", chest, 4.0, 0.8);
+                }
                 self.ring(game, "voice", "player_hurt", chest, 5.0, 0.8);
             }
             EventKind::NpcDied => {

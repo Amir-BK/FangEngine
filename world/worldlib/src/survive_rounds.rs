@@ -16,6 +16,7 @@ use crate::world::World;
 
 pub const WIND_FULL: f64 = 600.0; // units a second of a wind of strength 1: 18 m/s
 const MOST: usize = 64; // rounds in the air: seven shells
+const MOST_OTHERS: usize = 128; // and of all who are no players: theirs never take the place of the player's
 const GROUND_STEP: f64 = 30.0; // between two looks for the ground along a way
 const TRACER: f32 = 0.02; // seconds a step's way is seen: one frame, so that one sees it fly
 
@@ -42,8 +43,17 @@ impl Survival {
 
     // One more in the air: the player's or an NPC's.
     pub(crate) fn fly(&mut self, round: Round, by: Shooter, muzzle: [f64; 3], mark: Option<Aimed>) {
-        if self.fight.rounds.len() >= MOST {
-            self.fight.rounds.remove(0);
+        let mine = by.by == PLAYER;
+        let mut flying = 0;
+        let mut oldest = 0;
+        for k in (0..self.fight.rounds.len()).rev() {
+            if (self.fight.rounds[k].by.by == PLAYER) == mine {
+                flying += 1;
+                oldest = k;
+            }
+        }
+        if flying >= if mine { MOST } else { MOST_OTHERS } {
+            self.fight.rounds.remove(oldest);
         }
         self.fight.rounds.push(Flying { round: round, by: by, muzzle: muzzle, fresh: true, mark: mark });
     }
