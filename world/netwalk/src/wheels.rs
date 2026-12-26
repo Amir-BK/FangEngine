@@ -14,7 +14,7 @@ use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, DIVER, GONE, HELICOPTE
 use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
 use worldlib::ride::{self, DiveRide};
-use worldlib::throng::{HUNTS, LOOKS, LUNGES, SEES, WINDS};
+use worldlib::throng::{DOWN, HUNTS, LOOKS, LUNGES, SEES, WINDS};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
@@ -70,6 +70,7 @@ pub struct Wheel {
     pub ride: Option<Ride>,
     pub stands: HashMap<u32, Told>,
     pub heard: Vec<(u8, u8, [f64; 2])>, // what was heard once: what, how fast, where
+    pub heard_rides: Vec<usize>,        // and how many Rides had come before each
     pub herd: Vec<horde::Z>,            // the zombies as he was told of them last
     pub said: Vec<Said>,
     pub closed: bool,
@@ -86,7 +87,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, away: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, away: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), heard_rides: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -261,6 +262,7 @@ impl Wheel {
                 Some(Tell::Heard { what, loud, x, y, .. }) => {
                     let at = |v: u32| ((v as f64) - 2147483648.0) / 256.0;
                     self.heard.push((what, loud, [at(x), at(y)]));
+                    self.heard_rides.push(self.ridden.len());
                 }
                 _ => {}
             }
@@ -878,6 +880,109 @@ fn driver(stamp: u32, url: &str, word: &str, kept: &str) {
     end(&check);
 }
 
+// The speed of a ride as the game's units a second, whichever way.
+fn pace(kind: u8, bits: &[u8]) -> f64 {
+    Ride::from_bytes(kind, bits).map_or(0.0, |r| (fleet::rolls(&r).speed as f64 - 32768.0).abs() / 8.0)
+}
+
+// The pedal and wheel that bring the car nearest to one of these in a second and a half, without running into anything if that can be.
+fn toward(world: &mut World, ride: &Ride, at: &[[f64; 3]]) -> (u8, u8) {
+    let mut near = Vec::new();
+    let mut best = (f64::MAX, (128, 128));
+    for ahead in [255u8, 0] {
+        for aside in [128u8, 0, 70, 186, 255] {
+            let press = Press { ahead: ahead, aside: aside, held: 0, yaw: 0, pitch: 16384 };
+            let mut r = *ride;
+            let (mut closest, mut hit) = (1.0e9_f64, false);
+            for _ in 0..45 {
+                let c = r.chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                if fleet::step(world, &mut r, Some(&press), &mut near).bump > 0.0 {
+                    hit = true;
+                    break;
+                }
+                let v = fleet::rolls(&r);
+                let p = [(v.x as f64 - 2147483648.0) / 256.0, (v.y as f64 - 2147483648.0) / 256.0, 0.0];
+                closest = at.iter().fold(closest, |n, z| n.min(horde::flat(&p, z)));
+            }
+            let score = closest + if hit { 2000.0 } else { 0.0 } + if ahead == 0 { 20.0 } else { 0.0 };
+            if score < best.0 {
+                best = (score, (ahead, aside));
+            }
+        }
+    }
+    best.1
+}
+
+// Two in a car drive into the zombies that the car's noise brings: one falls before it, both see that and hear it, and the car is slower for it.
+fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), "two come, beside a car");
+    g.run(1.0);
+    let both = g.board(0, homes[0], 0) && g.board(1, homes[0], 0);
+    check.line(both && g.all[0].place == 0 && g.all[1].id == g.all[0].id, "and get in, the second beside the driver");
+    // (for 10 s after one has come no zombie takes notice)
+    g.run(11.0);
+    let thuds = |w: &Wheel| w.heard.iter().filter(|h| h.0 == 5).count();
+    let mut fallen: [HashSet<u32>; 2] = [HashSet::new(), HashSet::new()];
+    let (end_by, mut choose_at) = (g.now() + 75.0, 0.0);
+    while g.now() < end_by && (thuds(&g.all[0]) == 0 || thuds(&g.all[1]) == 0) {
+        if g.now() >= choose_at && thuds(&g.all[0]) == 0 {
+            choose_at = g.now() + 0.4;
+            let seen: Vec<[f64; 3]> = g.all[0].herd.iter().filter(|z| z.state != DOWN).map(|z| z.at).collect();
+            if let (Some(ride), false) = (g.all[0].ride, seen.is_empty()) {
+                for (&id, t) in g.all[0].stands.iter() {
+                    world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: t.tilt.0, pitch: t.tilt.1, roll: t.tilt.2 });
+                }
+                let (ahead, aside) = toward(&mut world, &ride, &seen);
+                g.all[0].keys = (ahead, aside, 0, 0);
+            } else if g.all[0].ride.is_none() {
+                // (the first Ride comes with the first key)
+                g.all[0].keys = (255, 128, 0, 0);
+            }
+        }
+        g.run(0.03);
+        for k in 0..2 {
+            fallen[k].extend(g.all[k].herd.iter().filter(|z| z.state == DOWN).map(|z| z.id));
+        }
+    }
+    g.run(0.5);
+    for k in 0..2 {
+        fallen[k].extend(g.all[k].herd.iter().filter(|z| z.state == DOWN).map(|z| z.id));
+    }
+    g.all[0].keys = (128, 128, ride::BRAKE, 0);
+    g.run(1.0);
+    let both_heard = thuds(&g.all[0]) > 0 && thuds(&g.all[1]) == thuds(&g.all[0]);
+    check.line(!fallen[0].is_empty() && fallen[0] == fallen[1], &format!("a car driven into them: {} fall, as the driver and the one beside him see", fallen[0].len()));
+    check.line(both_heard && thuds(&g.all[0]) == fallen[0].len(), &format!("each is heard once, by the driver too ({} thuds)", thuds(&g.all[0])));
+    // (a car that speeds up wins back in two steps what it has lost: held against where its own inputs would have taken it from the Ride before)
+    // (how many Rides had come when the first thud was heard: the Ride of its step is the last of those, or the next)
+    let heard_at = g.all[0].heard.iter().zip(g.all[0].heard_rides.iter()).find(|(h, _)| h.0 == 5).map(|(_, &n)| n);
+    let n = heard_at.unwrap_or(0);
+    let around = &g.all[0].ridden[n.saturating_sub(6)..g.all[0].ridden.len().min(n + 3)];
+    let mut near = Vec::new();
+    let mut kept_most = 1.0_f64;
+    for pair in around.windows(2) {
+        let mut ride = match Ride::from_bytes(pair[0].kind, &pair[0].bits) {
+            Some(r) => r,
+            None => continue,
+        };
+        for press in g.all[0].pressed.iter().filter(|p| p.0 > pair[0].answered && p.0 <= pair[1].answered) {
+            let c = ride.chunk();
+            world.settle(c[0], c[1], walker::NEAR);
+            let _ = fleet::step(&mut world, &mut ride, Some(&press.1), &mut near);
+        }
+        let would = (fleet::rolls(&ride).speed as f64 - 32768.0).abs() / 8.0;
+        if would > 90.0 {
+            kept_most = kept_most.min(pace(pair[1].kind, &pair[1].bits) / would);
+        }
+    }
+    check.line(heard_at.is_some() && kept_most < 0.95, &format!("and the car is slower for it ({:.0} % of what it would be going)", kept_most * 100.0));
+    end(&check);
+}
+
 // Is one of them after somebody?
 fn after(z: &horde::Z) -> bool {
     z.state == SEES || z.state == HUNTS || z.state == WINDS || z.state == LUNGES
@@ -1145,6 +1250,7 @@ pub fn part(world: World, stamp: u32, args: &[String]) {
         "room" => room(stamp, a(1), a(2), a(3)),
         "again" => again(stamp, a(1), a(2), a(3)),
         "driver" => driver(stamp, a(1), a(2), a(3)),
+        "runs" => runs(world, stamp, a(1), a(2), a(3)),
         "cyclist" => cyclist(stamp, a(1), a(2), a(3)),
         _ => {
             println!("no such part of netwalk wheels: {}", a(0));

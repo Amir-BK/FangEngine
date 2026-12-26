@@ -27,45 +27,46 @@ const STEP: f64 = 1.0 / 30.0;
 const PEDALS: [u8; 6] = [255, 255, 255, 255, 128, 0];
 const WHEELS: [u8; 7] = [128, 128, 128, 255, 0, 180, 70];
 
-struct Rider {
-    name: String,
-    key: Vec<u8>,
-    socket: Option<Socket>,
-    up: Pipe,
-    down: Pipe,
-    world: World,
-    body: Character,
-    near: Vec<Obstacle>,
-    session: Session, // netplay's own
-    led: Led,         // and worldlib's: the figure, the vehicle, and what is not answered
-    since: f64,
-    press: Press,
-    way: VecDeque<(f64, f64)>,
-    dice_drives: bool,
-    left: u32,
+pub(crate) struct Rider {
+    pub(crate) name: String,
+    pub(crate) key: Vec<u8>,
+    pub(crate) socket: Option<Socket>,
+    pub(crate) up: Pipe,
+    pub(crate) down: Pipe,
+    pub(crate) world: World,
+    pub(crate) body: Character,
+    pub(crate) near: Vec<Obstacle>,
+    pub(crate) session: Session, // netplay's own
+    pub(crate) led: Led,         // and worldlib's: the figure, the vehicle, and what is not answered
+    pub(crate) since: f64,
+    pub(crate) press: Press,
+    pub(crate) way: VecDeque<(f64, f64)>,
+    pub(crate) dice_drives: bool,
+    pub(crate) left: u32,
     // what it has heard, and what it has found
-    records: HashMap<u32, (Stand, Vec<u16>)>,
-    seats: Vec<(u8, u32, u8)>,               // every Seated
-    heard: Vec<(u32, u8, Vec<u16>)>,         // every Stands: number, how, who sits where
-    rides: HashMap<u32, Vec<u8>>,            // every Ride by its step
-    then: Option<(u32, Press)>,              // the keys that it presses from the input after that one on
-    on_foot: Vec<(u32, [f64; 3])>,           // where the server has had it on foot, by the last input that it had used then
-    owns: HashMap<u32, [u64; 3]>,            // where it has been told it is, by the step
-    rolls: HashMap<(u32, u32), Roll>,        // by the step and the vehicle
-    went: f64,                               // how far what it drives has gone as the server has it
-    at: Option<(f64, f64)>,                  // (where it was at the last Ride)
-    let_go: u32,                             // of what was corrected, that right after the server had to let inputs go
-    full: f64,
-    fixes: Vec<String>,
-    away: bool,    // its page is not shown: nothing is sent and nothing looked at, but the line is there
-    foresaw: bool, // when the server said that it came off a bicycle, it had seen that itself already
+    pub(crate) records: HashMap<u32, (Stand, Vec<u16>)>,
+    pub(crate) seats: Vec<(u8, u32, u8)>,               // every Seated
+    pub(crate) heard: Vec<(u32, u8, Vec<u16>)>,         // every Stands: number, how, who sits where
+    pub(crate) rides: HashMap<u32, Vec<u8>>,            // every Ride by its step
+    pub(crate) then: Option<(u32, Press)>,              // the keys that it presses from the input after that one on
+    pub(crate) on_foot: Vec<(u32, [f64; 3])>,           // where the server has had it on foot, by the last input that it had used then
+    pub(crate) owns: HashMap<u32, [u64; 3]>,            // where it has been told it is, by the step
+    pub(crate) rolls: HashMap<(u32, u32), Roll>,        // by the step and the vehicle
+    pub(crate) went: f64,                               // how far what it drives has gone as the server has it
+    pub(crate) at: Option<(f64, f64)>,                  // (where it was at the last Ride)
+    pub(crate) let_go: u32,                             // of what was corrected, that right after the server had to let inputs go
+    pub(crate) full: f64,
+    pub(crate) fixes: Vec<String>,
+    pub(crate) away: bool,    // its page is not shown: nothing is sent and nothing looked at, but the line is there
+    pub(crate) foresaw: bool, // when the server said that it came off a bicycle, it had seen that itself already
+    pub(crate) thuds: u32,    // how often it has heard a car knock a zombie down (Heard 5)
 }
 
-fn at_of(s: &Stand) -> (f64, f64, f64) {
+pub(crate) fn at_of(s: &Stand) -> (f64, f64, f64) {
     (f64::from_bits(s.x), f64::from_bits(s.y), f64::from_bits(s.angle))
 }
 
-fn home_of(kind: u8, area_x: u16, area_y: u16, n: u16) -> Home {
+pub(crate) fn home_of(kind: u8, area_x: u16, area_y: u16, n: u16) -> Home {
     Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n }
 }
 
@@ -76,17 +77,17 @@ fn gone(a: &Ride, b: &Ride) -> f64 {
     (q.0 - p.0).hypot(q.1 - p.1)
 }
 
-fn of(ride: &Ride) -> (f64, f64, f64) {
+pub(crate) fn of(ride: &Ride) -> (f64, f64, f64) {
     let s = fleet::stands(ride, &Home { kind: 0, cx: 0, cy: 0, n: 0 }, [0; 3]);
     let (x, y, _) = at_of(&s);
     (x, y, (fleet::rolls(ride).speed as f64 - 32768.0) / 8.0)
 }
 
-fn keys(ahead: u8, aside: u8, held: u16, yaw: u16) -> Press {
+pub(crate) fn keys(ahead: u8, aside: u8, held: u16, yaw: u16) -> Press {
     Press { ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: 16384 }
 }
 
-fn new_world() -> World {
+pub(crate) fn new_world() -> World {
     let mut world = World::for_many(SEEDS[walker::SEED], VIEW);
     world.pictures = false;
     walker::dress(&mut world);
@@ -95,13 +96,13 @@ fn new_world() -> World {
 }
 
 impl Rider {
-    fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
+    pub(crate) fn new(name: &str, key: Vec<u8>, stamp: u32) -> Rider {
         let player = Player { name: name.to_string(), word: String::new(), key: key.clone(), looks: Vec::new() };
-        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new(), away: false, foresaw: false }
+        Rider { name: name.to_string(), key: key, socket: None, up: Pipe::new(), down: Pipe::new(), world: new_world(), body: Character::new(), near: Vec::new(), session: Session::new(player, stamp), led: Led::new(), since: 0.0, press: keys(128, 128, 0, 0), way: VecDeque::new(), dice_drives: false, left: 0, records: HashMap::new(), seats: Vec::new(), heard: Vec::new(), rides: HashMap::new(), then: None, on_foot: Vec::new(), owns: HashMap::new(), rolls: HashMap::new(), went: 0.0, at: None, let_go: 0, full: -100.0, fixes: Vec::new(), away: false, foresaw: false, thuds: 0 }
     }
 
     // A line is opened: everything that is of the line begins anew, as in a game that has lost its line.
-    fn join(&mut self, url: &str, word: &str, stamp: u32) {
+    pub(crate) fn join(&mut self, url: &str, word: &str, stamp: u32) {
         let player = Player { name: self.name.clone(), word: word.to_string(), key: self.key.clone(), looks: Vec::new() };
         self.session = Session::new(player, stamp);
         self.socket = Socket::open(url).ok();
@@ -113,14 +114,14 @@ impl Rider {
         self.press = keys(128, 128, 0, self.press.yaw);
     }
 
-    fn cut(&mut self) {
+    pub(crate) fn cut(&mut self) {
         self.socket = None;
         self.up = Pipe::new();
         self.down = Pipe::new();
     }
 
     // The record it sits in (0: on foot), and its place there.
-    fn sits(&self) -> (u32, u8) {
+    pub(crate) fn sits(&self) -> (u32, u8) {
         self.led.convoy.mine.map_or((0, 0), |m| (m.id, m.place))
     }
 
@@ -172,6 +173,7 @@ impl Rider {
                     }
                 }
             }
+            Some(Tell::Heard { what: 5, .. }) => self.thuds += 1,
             Some(Tell::Rolls { step, list }) => {
                 for r in list {
                     self.rolls.insert((step, r.id), r);
@@ -376,14 +378,14 @@ impl Rider {
     }
 
     // Is its figure where it may get into that vehicle from?
-    fn reaches(&mut self, stand: &Stand) -> bool {
+    pub(crate) fn reaches(&mut self, stand: &Stand) -> bool {
         let c = self.led.feet.chunk();
         self.world.settle(c[0], c[1], walker::NEAR);
         fleet::reaches(&self.world, &self.led.feet, stand, &mut self.near)
     }
 
     // The car's box in this world, where the record stands, if it stands.
-    fn box_of(&mut self, id: u32) -> Option<Obstacle> {
+    pub(crate) fn box_of(&mut self, id: u32) -> Option<Obstacle> {
         let (stand, _) = self.records.get(&id)?.clone();
         let (x, y, _) = at_of(&stand);
         self.world.settle((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, walker::NEAR);
@@ -393,29 +395,29 @@ impl Rider {
 }
 
 // How far inside a box a point is (negative: outside), by the nearest side.
-fn inside(o: &Obstacle, x: f64, y: f64) -> f64 {
+pub(crate) fn inside(o: &Obstacle, x: f64, y: f64) -> f64 {
     let (dx, dy) = (x - o.x, y - o.y);
     (o.hu - (dx * o.ux + dy * o.uy).abs()).min(o.hv - (dy * o.ux - dx * o.uy).abs())
 }
 
-struct Run {
-    riders: Vec<Rider>,
-    dice: Dice,
-    from: Instant,
-    last: f64,
-    delay: f64,
-    jitter: f64,
-    url: String,
-    word: String,
-    stamp: u32,
+pub(crate) struct Run {
+    pub(crate) riders: Vec<Rider>,
+    pub(crate) dice: Dice,
+    pub(crate) from: Instant,
+    pub(crate) last: f64,
+    pub(crate) delay: f64,
+    pub(crate) jitter: f64,
+    pub(crate) url: String,
+    pub(crate) word: String,
+    pub(crate) stamp: u32,
 }
 
 impl Run {
-    fn now(&self) -> f64 {
+    pub(crate) fn now(&self) -> f64 {
         self.from.elapsed().as_secs_f64()
     }
 
-    fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         std::thread::sleep(Duration::from_millis(8));
         let now = self.now();
         let dt = (now - self.last).min(0.1);
@@ -425,7 +427,7 @@ impl Run {
         }
     }
 
-    fn run(&mut self, seconds: f64) {
+    pub(crate) fn run(&mut self, seconds: f64) {
         let end = self.now() + seconds;
         while self.now() < end {
             self.frame();
@@ -433,7 +435,7 @@ impl Run {
     }
 
     // Until it holds, `most` seconds at the longest.
-    fn until(&mut self, most: f64, f: impl Fn(&Run) -> bool) -> bool {
+    pub(crate) fn until(&mut self, most: f64, f: impl Fn(&Run) -> bool) -> bool {
         let end = self.now() + most;
         while self.now() < end {
             if f(self) {
@@ -444,23 +446,23 @@ impl Run {
         f(self)
     }
 
-    fn join(&mut self, k: usize) {
+    pub(crate) fn join(&mut self, k: usize) {
         let (url, word, stamp) = (self.url.clone(), self.word.clone(), self.stamp);
         self.riders[k].join(&url, &word, stamp);
     }
 
-    fn say(&mut self, k: usize, a: Ask) {
+    pub(crate) fn say(&mut self, k: usize, a: Ask) {
         let now = self.now();
         let late = self.delay / 1000.0;
         self.riders[k].up.put(now, late, ask::write(&a));
     }
 
     // As the game asks for it: a wish, which netplay says.
-    fn board(&mut self, k: usize, id: u32, place: u8) {
+    pub(crate) fn board(&mut self, k: usize, id: u32, place: u8) {
         self.riders[k].led.wishes.push(Wish::Board { id: id, home: Home { kind: CAR, cx: 0, cy: 0, n: 0 }, place: place });
     }
 
-    fn board_home(&mut self, k: usize, h: Home, place: u8) {
+    pub(crate) fn board_home(&mut self, k: usize, h: Home, place: u8) {
         self.riders[k].led.wishes.push(Wish::Board { id: 0, home: h, place: place });
     }
 
@@ -470,7 +472,7 @@ impl Run {
     }
 
     // The player walks to there.
-    fn walk_to(&mut self, k: usize, to: (f64, f64), most: f64) -> bool {
+    pub(crate) fn walk_to(&mut self, k: usize, to: (f64, f64), most: f64) -> bool {
         let from = self.riders[k].led.feet.place();
         let r = &mut self.riders[k];
         r.world.settle((from[0] / 1000.0).floor() as i32, (from[1] / 1000.0).floor() as i32, 3);
@@ -515,7 +517,7 @@ impl Run {
     }
 
     // What it drives comes to stand, and it gets out. (Leave at speed is refused, so asked again.)
-    fn get_out(&mut self, k: usize) -> bool {
+    pub(crate) fn get_out(&mut self, k: usize) -> bool {
         self.riders[k].dice_drives = false;
         self.riders[k].press = keys(128, 128, BRAKE, self.riders[k].press.yaw);
         self.until(8.0, |s| s.riders[k].led.ride.map_or(true, |r| of(&r).2 == 0.0));
@@ -532,7 +534,7 @@ fn lines_of(r: &Rider) -> String {
 }
 
 // What a driver's own prediction was worth: no Ride other than its own but where the server had let inputs go.
-fn judged(check: &mut Check, r: &Rider, least: u32, what: &str) {
+pub(crate) fn judged(check: &mut Check, r: &Rider, least: u32, what: &str) {
     let led = &r.led;
     let ok = led.checked >= least && r.wrong() <= r.let_go;
     check.timed(ok, &format!("{}: of {} Rides {} were others than its own, on foot {} of {} ({} of them after the server let inputs go)", what, led.checked, led.off_wheel, led.corrected - led.off_wheel, led.walked, r.let_go));
@@ -548,7 +550,7 @@ struct Spot {
 }
 
 // Is the way from a to b free of everything that stops a walker?
-fn free(world: &World, a: (f64, f64), b: (f64, f64), near: &mut Vec<Obstacle>) -> bool {
+pub(crate) fn free(world: &World, a: (f64, f64), b: (f64, f64), near: &mut Vec<Obstacle>) -> bool {
     let n = ((b.0 - a.0).hypot(b.1 - a.1) / 8.0).ceil() as u32 + 1;
     let mut z = world.footing(a.0, a.1);
     for i in 0..n + 1 {
@@ -697,11 +699,11 @@ fn find_bike(world: &mut World, eyes: &[[i32; 2]], by: (f64, f64), near: &mut Ve
     best.map(|b| b.1)
 }
 
-fn line_of(h: &Home) -> String {
+pub(crate) fn line_of(h: &Home) -> String {
     format!("{} {} {} {}", h.kind, h.cx, h.cy, h.n)
 }
 
-fn home_in(line: &str) -> Home {
+pub(crate) fn home_in(line: &str) -> Home {
     let w: Vec<i32> = line.split(' ').map(|n| n.parse().unwrap()).collect();
     Home { kind: w[0] as u8, cx: w[1], cy: w[2], n: w[3] as u16 }
 }

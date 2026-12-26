@@ -31,6 +31,7 @@ mod crews;
 mod ground;
 mod horde;
 mod ladder;
+mod loose;
 mod loot;
 mod rides;
 mod standin;
@@ -1039,6 +1040,12 @@ fn main() {
     }
     if args[1] == "rides" {
         return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
+    }
+    if args[1] == "loose-carry" {
+        return loose::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "loose" {
+        return loose::run(stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
     }
     if args[1] == "wheels" {
         return wheels::part(world, stamp, &args[2..]);
