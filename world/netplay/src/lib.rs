@@ -16,12 +16,12 @@ use worldlib::company::Company;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::felled::Thing;
 use worldlib::fleet;
-use worldlib::led::{Cargo, Led, Wish};
+use worldlib::led::{Led, Wish};
 use worldlib::throng::{Throng, Told};
 use worldlib::walker::{Feet, Press, Seen};
 use worldlib::world::World;
 
-pub const PROTOCOL: u16 = 12;
+pub const PROTOCOL: u16 = 13;
 
 // Who wants to play: `key` is what the server gave this player at the first time, or nothing.
 #[derive(Clone)]
@@ -180,15 +180,7 @@ impl Session {
                 led.bag.list = listed(&pieces);
                 led.told = true;
             }
-            Tell::Cargo { id, there, pieces } => {
-                // (an answer about a garment that one has turned from since is let be)
-                if id == led.looking {
-                    led.cargo = if there == 1 { Some(Cargo { id: id, list: listed(&pieces) }) } else { None };
-                    if there != 1 {
-                        led.looking = 0;
-                    }
-                }
-            }
+            Tell::Cargo { id, there, pieces } => led.hears_cargo(id, there == 1, listed(&pieces)),
             Tell::Herd { step, area_x, area_y, list } => {
                 let them: Vec<Told> = list.iter().map(|z| Told { id: z.id, at: [near::whole(z.x, area_x), near::whole(z.y, area_y), near::whole_up(z.z)], turn: z.turn, kind: z.kind, state: z.state }).collect();
                 self.throng.told(step, &them);

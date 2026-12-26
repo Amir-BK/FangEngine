@@ -5,7 +5,7 @@
 use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT, KEY_UP};
 use fang::pad::{Pad, PAD_LB, PAD_LT, PAD_NORTH, PAD_RB, PAD_RIGHT, PAD_SOUTH};
 use fang::rng::Rng;
-use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
+use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SECOND, SHOULDER, SHOWN, SIDE, TOP, VEST};
 use survival::item::{self, ItemId, Kind};
 use worldlib::game::Game;
 use worldlib::invwin::{self, Held, Layout, Rect, Spot, Window};
@@ -108,20 +108,24 @@ fn garments(c: &mut Check) {
     let back = on(&g, TOP) == Some(item::JACKET) && count(&g, item::BEANS) == 1 && count(&g, item::BANDAGE) == 3 && survival(&g).loot.ground.is_empty();
     c.line(back && g.ch.outfit.top == people::TOP_JACKET, "E picks it up and puts it on, with all that is in it");
 
-    // open where it lies
+    // shown with its grid where it lies
     act(&mut g, Action::Drop(Cell::on(TOP)));
+    let shut = survival(&g).lying(0).is_none() && !survival(&g).ui_open();
     tap(&mut g, KEY_I);
-    let open = survival(&g).lying().map_or(false, |t| t.stack.item == item::JACKET && t.cargo.len() == 2);
-    c.line(open && survival(&g).ui_open(), "I opens the bag and, beside it, the jacket that lies there");
+    let open = survival(&g).lying(0).map_or(false, |t| t.stack.item == item::JACKET && t.cargo.len() == 2);
+    c.line(shut && open && survival(&g).ui_open(), "I opens the bag, and beside it the jacket that lies there shows what is in it");
+    let id = survival(&g).loot.shown[0];
     let at = survival(&g).covering(LYING, 0, 0);
     if let Some(cell) = at {
         act(&mut g, Action::Move { from: cell, to: Cell::new(INSIDE + LEGS, 0, 0), turned: false, count: 1 });
     }
     c.line(at.is_some() && count(&g, item::BEANS) == 1 && lying_holds(&g, item::JACKET, item::BEANS) == 0, "a thing is dragged out of it");
-    act(&mut g, Action::TakeAll);
-    c.line(count(&g, item::BANDAGE) == 3 && survival(&g).lying().map_or(false, |t| t.cargo.len() == 0), "and take all empties it");
-    tap(&mut g, KEY_E);
-    c.line(survival(&g).lying().is_none(), "E shuts an empty one");
+    act(&mut g, Action::TakeLying(id));
+    c.line(count(&g, item::BANDAGE) == 3 && survival(&g).lying(0).map_or(false, |t| t.cargo.len() == 0), "take all empties it, and its section stays");
+    tap(&mut g, KEY_I);
+    c.line(survival(&g).lying(0).is_none() && !survival(&g).ui_open(), "I shuts the window, and with it the section");
+    tap(&mut g, KEY_I);
+    c.line(survival(&g).lying(0).is_none() && survival(&g).ui_open(), "an empty one is a thing like any other: it has none");
 
     // changing a hoodie and a jacket
     let mut g = game(Bag::empty());
@@ -591,18 +595,18 @@ fn window(c: &mut Check) {
     let jacket = lay(&mut g, item::JACKET, 1);
     let mut win = Window::new();
     press(&mut g, &mut win, KEY_I);
-    let shut = survival(&g).loot.opened.is_none();
+    let shut = survival(&g).loot.shown == [0; SHOWN];
     point(&mut g, &mut win, Spot::Near(jacket), 0);
     point(&mut g, &mut win, Spot::Near(jacket), BUTTON_LEFT);
     drive(&mut g, &mut win, &input(0, 0));
     drive(&mut g, &mut win, &input(0, 0));
-    let opened = survival(&g).loot.opened == Some(jacket);
+    let opened = survival(&g).loot.shown[0] == jacket;
     let mut i = input(0, 0);
     i.buttons = BUTTON_LEFT;
     drive(&mut g, &mut win, &i);
     drive(&mut g, &mut win, &input(0, 0));
     drive(&mut g, &mut win, &input(0, 0));
-    c.line(shut && opened && on_ground(survival(&g), jacket) == 0 && count(&g, item::JACKET) == 1, "window: a click on a garment on the ground opens it, a double click takes it");
+    c.line(shut && opened && on_ground(survival(&g), jacket) == 0 && count(&g, item::JACKET) == 1, "window: a click on an empty garment on the ground makes a section of it, a double click takes it");
 
     // a loose thing: the click takes it, and a second one on its heels takes nothing that moved under the pointer
     let mut g = game(Bag::new());
@@ -703,6 +707,132 @@ fn window(c: &mut Check) {
     c.line(fits, "window: in frames from 640 x 360 to 2560 x 1080, and in a narrow one, nothing overlaps or leaves the frame");
 }
 
+// The thing of a kind that lies there: its id and how many of `what` are in it.
+fn lies_as(g: &Game, garment: ItemId, what: ItemId) -> (u32, u32) {
+    let id = survival(g).loot.ground.iter().find(|t| t.stack.item == garment).map_or(0, |t| t.id);
+    (id, lying_holds(g, garment, what))
+}
+
+// The cell of the first of a kind in the section of a garment, and a free one of its grid for a thing of one cell.
+fn in_section(g: &Game, id: u32, what: ItemId) -> Cell {
+    let s = survival(g);
+    let k = s.loot.shown.iter().position(|&i| i == id).unwrap_or(0);
+    s.lying(k).and_then(|t| t.cargo.iter().find(|e| e.item == what).map(|e| Cell::new(LYING + k as u8, e.x, e.y))).unwrap_or(Cell::on(HANDS))
+}
+
+fn free_in(g: &Game, id: u32) -> Cell {
+    let s = survival(g);
+    let k = s.loot.shown.iter().position(|&i| i == id).unwrap_or(0);
+    let place = LYING + k as u8;
+    let (w, h) = s.lying(k).map_or((0, 0), |t| bag::grid(t.stack.item));
+    for y in 0..h {
+        for x in 0..w {
+            if s.covering(place, x, y).is_none() {
+                return Cell::new(place, x, y);
+            }
+        }
+    }
+    Cell::on(HANDS)
+}
+
+fn sections(c: &mut Check) {
+    let mut g = game(Bag::new());
+    give(&mut g, item::NAILS, 7);
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    survival_mut(&mut g).drop_parted(&filled(item::HIKING_PACK, &[(item::BEANS, 2), (item::WATER, 1)]), x, y, z);
+    survival_mut(&mut g).drop_parted(&filled(item::DAYPACK, &[(item::BANDAGE, 3), (item::CEREAL, 1)]), x, y, z);
+    frame(&mut g, &input(0, 0));
+    let (hiking, _) = lies_as(&g, item::HIKING_PACK, item::BEANS);
+    let (day, _) = lies_as(&g, item::DAYPACK, item::BANDAGE);
+    c.line(!survival(&g).ui_open() && survival(&g).loot.shown == [0; SHOWN], "full packs that lie there change nothing while the window is shut");
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    let both = {
+        let view = survival(&g).window_view(people::Outfit::default());
+        let l = win.layout(&view, FRAME.0, FRAME.1, hot_keys());
+        let heads = l.tiles.iter().filter(|t| t.head).count();
+        let tiles = l.tiles.iter().filter(|t| !t.head).count();
+        view.shown.len() == 2 && l.pane(LYING).is_some() && l.pane(LYING + 1).is_some() && heads == 2 && tiles == 0 && l.all.len() == 2 && l.all.iter().all(|a| l.spot_at(a.1.x + 2, a.1.y + 2, false) == Some(Spot::All(a.0)))
+    };
+    c.line(both, "window: two full packs show what is in them without a click, each with a head and a \"take all\"");
+
+    // from one into the other and back
+    let from = in_section(&g, hiking, item::WATER);
+    let to = free_in(&g, day);
+    drag(&mut g, &mut win, Spot::Cell(from), Spot::Cell(to), 0);
+    let over = lying_holds(&g, item::DAYPACK, item::WATER) == 1 && lying_holds(&g, item::HIKING_PACK, item::WATER) == 0;
+    let from = in_section(&g, day, item::WATER);
+    let to = free_in(&g, hiking);
+    drag(&mut g, &mut win, Spot::Cell(from), Spot::Cell(to), 0);
+    let back = lying_holds(&g, item::DAYPACK, item::WATER) == 0 && lying_holds(&g, item::HIKING_PACK, item::WATER) == 1;
+    c.line(over && back && count(&g, item::WATER) == 0, "window: a thing is dragged from one into the other and back");
+
+    // a container's thing goes into a section
+    let mut items: Vec<Stack> = Vec::new();
+    items.push(Stack { item: item::BATTERIES, count: 1 });
+    survival_mut(&mut g).loot.container = Some(Container { title: "a box", items: items });
+    frame(&mut g, &input(0, 0));
+    let to = free_in(&g, day);
+    drag(&mut g, &mut win, Spot::Found(0), Spot::Cell(to), 0);
+    let empty = survival(&g).loot.container.as_ref().map_or(false, |b| b.items.is_empty());
+    c.line(empty && lying_holds(&g, item::DAYPACK, item::BATTERIES) == 1 && count(&g, item::BATTERIES) == 0, "window: and one of a container into a section, both open beside each other");
+    survival_mut(&mut g).loot.container = None;
+    survival_mut(&mut g).bag_open = true;
+    frame(&mut g, &input(0, 0));
+
+    // E on a thing of one's own uses it, though full packs lie there
+    let nails = survival(&g).bag.find(item::NAILS).unwrap_or(Cell::on(HANDS));
+    let lay = state(survival(&g));
+    win.mark = Spot::Cell(nails);
+    press(&mut g, &mut win, KEY_E);
+    c.line(on(&g, HANDS) == Some(item::NAILS) && lying_holds(&g, item::DAYPACK, item::BANDAGE) == 3 && lying_holds(&g, item::HIKING_PACK, item::BEANS) == 2 && lay != state(survival(&g)), "window: E on a marked thing of one's own uses it, and takes nothing from the ground");
+    // and in a section takes all of that one
+    win.mark = Spot::Cell(in_section(&g, day, item::CEREAL));
+    press(&mut g, &mut win, KEY_E);
+    let taken = count(&g, item::BANDAGE) == 3 && count(&g, item::CEREAL) == 1 && lying_holds(&g, item::HIKING_PACK, item::BEANS) == 2 && count(&g, item::BEANS) == 0;
+    c.line(taken, "window: E in a section takes all of that one and nothing of the other");
+    let emptied = {
+        let view = survival(&g).window_view(people::Outfit::default());
+        let l = win.layout(&view, FRAME.0, FRAME.1, hot_keys());
+        view.shown.len() == 2 && l.all.len() == 1
+    };
+    c.line(emptied, "window: an emptied section stays, without a \"take all\"");
+
+    // slots stay when the first is taken
+    let before = survival(&g).loot.shown;
+    let first = before[0];
+    let kept = before[1];
+    act(&mut g, Action::PickUp(first));
+    let s = survival(&g);
+    c.line(s.loot.shown[0] == 0 && s.loot.shown[1] == kept && s.loot.ground.iter().all(|t| t.id != first), "a garment keeps its slot when the one before it is taken");
+
+    // one that is let fall with things in it is a section at once
+    let worn = survival(&g).bag.find(item::HIKING_PACK).or(survival(&g).bag.find(item::DAYPACK));
+    if let Some(cell) = worn {
+        act(&mut g, Action::Drop(cell));
+    }
+    let s = survival(&g);
+    let fallen = s.loot.ground.iter().any(|t| t.cargo.len() > 0 && s.loot.shown[0] == t.id);
+    c.line(worn.is_some() && fallen, "one that is let fall with things in it has a section at once");
+    press(&mut g, &mut win, KEY_I);
+    c.line(!survival(&g).ui_open() && survival(&g).loot.shown == [0; SHOWN], "and I shuts the window as ever");
+
+    // nine within reach that have things: eight sections, and a click takes the last slot for the ninth
+    let mut g = game(Bag::new());
+    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+    for _n in 0..SHOWN + 1 {
+        survival_mut(&mut g).drop_parted(&filled(item::DAYPACK, &[(item::BEANS, 1)]), x, y, z);
+    }
+    let mut win = Window::new();
+    press(&mut g, &mut win, KEY_I);
+    let s = survival(&g);
+    let rest = s.loot.ground.iter().map(|t| t.id).find(|id| !s.loot.shown.contains(id)).unwrap_or(0);
+    let full = s.loot.shown.iter().all(|&i| i != 0);
+    act(&mut g, Action::Open(rest));
+    frame(&mut g, &input(0, 0));
+    c.line(full && rest != 0 && survival(&g).loot.shown[SHOWN - 1] == rest, "with eight sections a click on a ninth takes the last slot");
+}
+
 // How many of each item there are: on the body and in its clothes, on the ground and in what lies there.
 fn totals(s: &Survival) -> Vec<u32> {
     let mut n: Vec<u32> = Vec::new();
@@ -738,10 +868,11 @@ fn some_cell(rng: &mut Rng, s: &Survival) -> Cell {
         return Cell::of(&e);
     }
     if pick < 7 {
-        if let Some(t) = s.lying() {
+        let k = below(rng, 4) as usize;
+        if let Some(t) = s.lying(k) {
             if t.cargo.len() > 0 {
                 let e = t.cargo[below(rng, t.cargo.len() as u32) as usize];
-                return Cell::new(LYING, e.x, e.y);
+                return Cell::new(LYING + k as u8, e.x, e.y);
             }
         }
     }
@@ -749,7 +880,7 @@ fn some_cell(rng: &mut Rng, s: &Survival) -> Cell {
     if place < PLACES {
         return Cell::on(place);
     }
-    let place = if place < PLACES + 8 { INSIDE + place - PLACES } else { LYING };
+    let place = if place < PLACES + 8 { INSIDE + place - PLACES } else { LYING + below(rng, 4) as u8 };
     Cell::new(place, below(rng, 8) as u8, below(rng, 10) as u8)
 }
 
@@ -863,12 +994,14 @@ fn many(c: &mut Check) {
     let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
     survival_mut(&mut g).drop_parted(&filled(item::DAYPACK, &[(item::BEANS, 1), (item::AMMO_9, 20), (item::MEDKIT, 1)]), x, y, z);
     survival_mut(&mut g).drop_parted(&filled(item::CARGO_PANTS, &[(item::BANDAGE, 2)]), x, y, z);
+    survival_mut(&mut g).drop_parted(&filled(item::HIKING_PACK, &[(item::NAILS, 40), (item::WATER, 1)]), x, y, z);
     frame(&mut g, &input(0, 0));
 
     let mut want = totals(survival(&g));
     let mut rng = Rng::new(0x1ee7);
     let (mut moved, mut refused, mut picked, mut dropped, mut used, mut bad) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     let (mut asked, mut wrong, mut boxed, mut heaped) = (0u32, 0u32, 0u32, 0u32);
+    let (mut across, mut most_shown) = (0u32, 0usize);
     for k in 0..6000u32 {
         // hungry, thirsty and hurt, so that eating and mending can happen; no wound, which would make rags of clothes
         {
@@ -897,6 +1030,20 @@ fn many(c: &mut Check) {
             let from = some_cell(&mut rng, s);
             let to = some_cell(&mut rng, s);
             if what < 7 {
+                // (with two sections or more, often from one into another)
+                let held: Vec<usize> = (0..SHOWN).filter(|&k| s.lying(k).is_some()).collect();
+                let (mut from, mut to) = (from, to);
+                if held.len() > 1 && below(&mut rng, 3) == 0 {
+                    let a = held[below(&mut rng, held.len() as u32) as usize];
+                    let b = held[below(&mut rng, held.len() as u32) as usize];
+                    if let Some(t) = s.lying(a) {
+                        if t.cargo.len() > 0 {
+                            let e = t.cargo[below(&mut rng, t.cargo.len() as u32) as usize];
+                            from = Cell::new(LYING + a as u8, e.x, e.y);
+                            to = Cell::new(LYING + b as u8, below(&mut rng, 4) as u8, below(&mut rng, 4) as u8);
+                        }
+                    }
+                }
                 let n = s.thing_in(from).map_or(1, |e| e.count);
                 let n = if below(&mut rng, 3) == 0 { 1 + below(&mut rng, n as u32) as u16 } else { n };
                 let turned = below(&mut rng, 2) == 0;
@@ -984,6 +1131,12 @@ fn many(c: &mut Check) {
         if layout(s) != before {
             moved += 1;
         }
+        most_shown = most_shown.max((0..SHOWN).filter(|&k| s.lying(k).is_some()).count());
+        if let Some(Action::Move { from, to, .. }) = a {
+            if from.place >= LYING && to.place >= LYING && from.place != to.place && state(s) != was {
+                across += 1;
+            }
+        }
         if s.loot.container.is_some() {
             boxed += 1;
         } else if !taking {
@@ -1030,10 +1183,12 @@ fn many(c: &mut Check) {
     }
     println!("      6000 actions: {} changed what is where, {} had no room, {} picked up, {} dropped, {} used up", moved, refused, picked, dropped, used);
     println!("      the window was asked {} times; a container was open after {}", asked, boxed);
+    println!("      as many as {} garments showed their things; {} moves went from one into another", most_shown, across);
     c.line(bad == 0, "no thing is made or lost by 6000 random actions, on the body, on the ground and in containers");
     c.line(heaped == 0, "and no stack grows past a stack");
     c.line(asked > 1000 && wrong == 0, "the window says no exactly when doing it would change nothing");
     c.line(moved > 200 && refused > 0 && picked > 50 && dropped > 50 && used > 3 && boxed > 200, "which moved, refused, picked up, dropped and used");
+    c.line(most_shown > 2 && across > 10, "also between garments that lie there");
 }
 
 pub fn run(c: &mut Check) {
@@ -1042,5 +1197,6 @@ pub fn run(c: &mut Check) {
     slung(c);
     taking(c);
     window(c);
+    sections(c);
     many(c);
 }

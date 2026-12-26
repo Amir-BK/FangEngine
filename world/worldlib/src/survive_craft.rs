@@ -8,7 +8,7 @@
 use fang::batch::{Batch, MAT_LIT, MAT_PLAIN, MAT_WOOD};
 use fang::color::Color;
 use fang::math::{cos, sin};
-use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, LYING, PLACES};
+use survival::bag::{self, Cell, Entry, Stack, HANDS, INSIDE, PLACES};
 use survival::craft::{self, Output, MAX_PARTS, PROP_CAMPFIRE, PROP_SPIKES, PROP_WORKBENCH, PROP_WORK_LIGHT, SURFACE_BENCH, SURFACE_GROUND, SURFACE_TABLE};
 use survival::item::{self, ItemId};
 use worldgen::civic;
@@ -339,7 +339,8 @@ impl Survival {
         };
         let bp = self.craft.blueprints[bi];
         let r = craft::def(bp.recipe);
-        if cell.place != LYING {
+        let k = bag::lies(cell.place);
+        if k.is_none() {
             if cell.place < PLACES && place_filled(&self.bag.list, cell.place) {
                 self.craft.say("Empty garment first");
                 return false;
@@ -371,7 +372,8 @@ impl Survival {
             self.event(EventKind::CraftPart, part_pos[0], part_pos[1], part_pos[2], e.item as f64);
             return true;
         }
-        let mut list = match self.lying_list() {
+        let k = k.unwrap_or(0);
+        let mut list = match self.lying_list(k) {
             Some(l) => l,
             None => return false,
         };
@@ -396,7 +398,7 @@ impl Survival {
         if took == 0 {
             return false;
         }
-        self.set_lying(&list);
+        self.set_lying(k, &list);
         self.craft.blueprints[bi].filled[pi] += took;
         let part_pos = Craft::part_world(&bp, r.parts[pi].off);
         self.event(EventKind::CraftPart, part_pos[0], part_pos[1], part_pos[2], e.item as f64);
@@ -439,9 +441,9 @@ impl Survival {
         let bp = self.craft.blueprints[bi];
         let r = craft::def(bp.recipe);
         for g_idx in 0..self.loot.ground.len() {
-            let (g_id, gx, gy, gz, g_item, g_count, has_cargo) = {
+            let (gx, gy, gz, g_item, g_count, has_cargo) = {
                 let g = &self.loot.ground[g_idx];
-                (g.id, g.x, g.y, g.z, g.stack.item, g.stack.count, !g.cargo.is_empty())
+                (g.x, g.y, g.z, g.stack.item, g.stack.count, !g.cargo.is_empty())
             };
             if has_cargo || flat_dist(bp.x, bp.y, gx, gy) > craft::LOOSE_PULL || (bp.z - gz).abs() > 45.0 {
                 continue;
@@ -454,9 +456,6 @@ impl Survival {
                 }
                 if take == g_count {
                     self.loot.ground.remove(g_idx);
-                    if self.loot.opened == Some(g_id) {
-                        self.loot.opened = None;
-                    }
                 } else {
                     self.loot.ground[g_idx].stack.count -= take;
                 }

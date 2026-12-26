@@ -220,7 +220,7 @@ pub struct TreeInstance {
 pub const TREE_INSTANCE_BYTES: usize = 12;
 
 // One branching tree of a list (gpu/grove.rs): the layout of the per-instance vertex binding that shaders/grove.vert reads (40 bytes, no
-// padding).
+// padding). A negative height is a felled tree, which is turned and leans; what the fields mean then is told in the shader.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct GroveInstance {

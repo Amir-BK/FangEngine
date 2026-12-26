@@ -687,11 +687,7 @@ impl Survival {
                 let part = g.stack.count.min(need - came);
                 came += part;
                 if part == g.stack.count {
-                    let gone = g.id;
                     self.loot.ground.remove(n);
-                    if self.loot.opened == Some(gone) {
-                        self.loot.opened = None;
-                    }
                 } else {
                     g.stack.count -= part;
                 }

@@ -13,8 +13,9 @@
 #   bash tools/check-together.sh --only boats         only that of the boats and the ferry (netwalk's crews.rs)
 #   bash tools/check-together.sh --only boatlive      only that of the game itself in them (netwalk's boatlive.rs)
 #   bash tools/check-together.sh --only loose         only that of the loose ends of the cars (netwalk's loose.rs)
+#   bash tools/check-together.sh --only window        only that of the inventory window (netwalk's window.rs)
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,16p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,17p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
@@ -143,9 +144,22 @@ loose() {
   kill $s; wait $s
   return $rc
 }
+# (and a port and a save of its own: what the inventory window asks for and what its colours say, against the server's own rules; `--only window`: this alone)
+window() {
+  local url=ws://127.0.0.1:$((PORT + 2))/ s rc
+  : > "$O/window-server.txt"
+  "$O/netwalk" window-save tools/fixtures/save3-full.bin "$T/window" || return 1
+  build/worldserver --listen 127.0.0.1:$((PORT + 2)) --word sesame --caught stay --save "$T/window" --steps 7200 --log 900 > "$O/window-server.txt" 2>&1 &
+  s=$!
+  for _ in $(seq 300); do grep -q 'listening on' "$O/window-server.txt" && break; sleep 0.1; done
+  timeout 220 "$O/netwalk" window $url sesame 200 > "$O/window.txt"; rc=$?
+  kill $s; wait $s
+  return $rc
+}
 if [ "${1:-}" = --only ]; then
-  case "${2:-}" in air|live|boats|boatlive|loose) "$2"; exit;; esac
-  echo "usage: check-together.sh --only air|live|boats|boatlive|loose" >&2; exit 2
+  # (the window's lane writes into its file, the others here)
+  case "${2:-}" in air|live|boats|boatlive|loose) "$2"; exit;; window) window; rc=$?; cat "$O/window.txt"; exit $rc;; esac
+  echo "usage: check-together.sh --only air|live|boats|boatlive|loose|window" >&2; exit 2
 fi
 air > "$O/air.txt" 2>&1 &
 air=$!
@@ -173,18 +187,6 @@ again() {
 }
 again &
 again=$!
-# and on a third, with a save of its own: what the inventory window asks for and what its colours say, against the server's own rules
-window() {
-  local url=ws://127.0.0.1:$((PORT + 2))/ s rc
-  : > "$O/window-server.txt"
-  "$O/netwalk" window-save tools/fixtures/save3-full.bin "$T/window" || return 1
-  build/worldserver --listen 127.0.0.1:$((PORT + 2)) --word sesame --caught stay --save "$T/window" --steps 7200 > "$O/window-server.txt" 2>&1 &
-  s=$!
-  for _ in $(seq 300); do grep -q 'listening on' "$O/window-server.txt" && break; sleep 0.1; done
-  timeout 220 "$O/netwalk" window $url sesame 200 > "$O/window.txt"; rc=$?
-  kill $s; wait $s
-  return $rc
-}
 window &
 window=$!
 start() {

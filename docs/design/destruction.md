@@ -42,6 +42,8 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
 - A log counts as something in the way only once it lies. Feet go over it as over a hump, up to 46 units; cars, boats, aircraft and parachutists meet boxes along it; sight and shots meet the trunk, never the leaves; a stump stops neither. Bots look for a way round where a trunk is a wall.
 - Felled trees stay felled in a new life, and so do their logs. A tree that is put back (the console's `undo`) takes its log with it.
 - 120 logs with 120 walkers cost about 25 microseconds a step; with none felled nothing is asked and every picture is as before.
+- The tree that lies there is the one that stood: `grove.vert` turns the same shape about its foot, presses the boughs that would be under the ground flat onto it and leaves out the lengths that have been taken. Stump, cut faces with their rings, splinters, a birch's marks and the axe's notch are `worldvk/src/timberdraw.rs`; the plain look and the software renderer draw a felled tree of boxes (`logdraw.rs`). Thirty lying about the camera cost about 1 ms a frame, one that is cut through 1.2 ms in its first frame.
+- In a shared world a tree that a car knocks down still falls as before and vanishes (`splinters.rs`): the server knows no logs yet.
 
 ## Houses
 

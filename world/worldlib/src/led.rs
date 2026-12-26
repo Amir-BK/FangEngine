@@ -80,19 +80,19 @@ struct Kept {
 pub enum Wish {
     Door { name: DoorName, open: bool },
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 }, // a thing of a house, or a front of one (shelves.rs, FRONT_ID): 1 opens it, 0 shuts it
-    // `n` of what is in a cell go to another one. A cell of place bag::LYING is one of the garment `id` that is open where it lies (else 0).
+    // `n` of what is in a cell go to another one. A cell of place bag::ON_LINE is one of the garment `id` that lies on the ground (else 0).
     Move { id: u32, from: Cell, to: Cell, turned: bool, n: u16 },
     Drop { from: Cell }, // what is in a cell of one's own, to lie on the ground with all that is in it
     Pick { id: u32, to: Option<(Cell, bool)> }, // a thing on the ground: into that cell (turned or not), or wherever there is room
-    Open { id: u32 }, // what is in a garment on the ground is to be told; 0: no more
+    Open { id: u32 }, // what is in this garment on the ground is to be told as well (of bag::SHOWN at most); 0: of none any more
     // Into a car or onto a bicycle, or over to another place of the one that one sits in: a record by its number, or (`id` 0) the seed's
     // own by its home. `place` 255: the first that is free.
     Board { id: u32, home: Home, place: u8 },
     Leave, // out of it
 }
 
-// What is in the garment that one looks into where it lies, as the server says: first the garment, in the hands, then its things, each in
-// its cell of the grid INSIDE + HANDS. (bag::LYING names those cells in a Wish.)
+// What is in a garment that one looks into where it lies, as the server says: first the garment, in the hands, then its things, each in
+// its cell of the grid INSIDE + HANDS. (bag::ON_LINE names those cells in a Wish.)
 #[derive(Clone)]
 pub struct Cargo {
     pub id: u32,
@@ -163,8 +163,10 @@ pub struct Led {
     pub shelves: Shelves, // what lies in the houses, as the server says
     pub bag: Bag, // and what the player wears and carries, as the server says (the keys of `hot` are the client's: invshared.rs)
     pub told: bool, // it has said so since the line is open
-    pub looking: u32, // the garment on the ground that one has asked to look into (0: none),
-    pub cargo: Option<Cargo>, // and what the server says is in it
+    pub looking: Vec<u32>, // the garments on the ground that one has asked to look into,
+    pub cargo: Vec<Cargo>, // what the server says is in those that it has told of,
+    pub refused: Vec<u32>, // those that it has said it will not tell of, until invshared has seen to them,
+    pub clicked: u32,      // and one that the window wants a section of (invshared.rs; 0: none)
     pub bag_open: bool, // its window is: E does nothing then
     pub strikes: bool, // the player wants a blow with the fists: it comes in the next step if it may (standin.rs)
     pub blows: Blows, // those there have been
@@ -211,7 +213,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), splinters: Splinters::new(), broke: Vec::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: Vec::new(), cargo: Vec::new(), refused: Vec::new(), clicked: 0, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), splinters: Splinters::new(), broke: Vec::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -229,8 +231,10 @@ impl Led {
         self.bag = Bag::empty();
         self.bag.hot = hot;
         self.told = false;
-        self.looking = 0;
-        self.cargo = None;
+        self.looking.clear();
+        self.cargo.clear();
+        self.refused.clear();
+        self.clicked = 0;
         self.convoy.forget();
         self.splinters.forget();
         self.slow = false;
@@ -319,8 +323,10 @@ impl Led {
         self.wishes.clear();
         self.door = None;
         self.target = None;
-        self.looking = 0;
-        self.cargo = None;
+        self.looking.clear();
+        self.cargo.clear();
+        self.refused.clear();
+        self.clicked = 0;
         // (whoever sat somewhere has been told that it is out of it before this)
         self.convoy.mine = None;
         self.leave_wheel();
@@ -392,22 +398,56 @@ impl Led {
 
     // ---- what one asks to have done with one's things (the server does it, and tells what is so then)
 
-    // What is in one cell goes to another: a move, a stack onto its like, onto the body (worn) or into the hands (held). Cells of place
-    // bag::LYING are those of the garment that is open where it lies.
+    // What is in one cell of one's own goes to another: a move, a stack onto its like, onto the body (worn) or into the hands (held).
+    // (What is done with a garment that lies on the ground is asked for by invshared.rs.)
     pub fn drag(&mut self, from: Cell, to: Cell, turned: bool, n: u16) {
-        let id = if from.place == bag::LYING || to.place == bag::LYING { self.looking } else { 0 };
-        self.wishes.push(Wish::Move { id: id, from: from, to: to, turned: turned, n: n });
+        self.wishes.push(Wish::Move { id: 0, from: from, to: to, turned: turned, n: n });
     }
 
-    // Looks into the garment `id` that lies on the ground; 0: no more.
+    // Looks into the garment `id` that lies on the ground as well, while there are fewer than bag::SHOWN; 0: into none any more.
     pub fn look_into(&mut self, id: u32) {
-        if id != self.looking {
-            self.cargo = None;
-        }
-        if id != 0 || self.looking != 0 {
+        if id == 0 {
+            if !self.looking.is_empty() {
+                self.wishes.push(Wish::Open { id: 0 });
+            }
+            self.looking.clear();
+            self.cargo.clear();
+        } else if self.looking.len() < bag::SHOWN && !self.looking.contains(&id) {
+            self.looking.push(id);
             self.wishes.push(Wish::Open { id: id });
         }
-        self.looking = id;
+    }
+
+    // Looks into `id` in the place of `other`, with all places taken: the line has no word for "no more of that one", so all are ended and
+    // the rest asked for again. What has been told of them stays.
+    pub fn look_instead(&mut self, id: u32, other: u32) {
+        self.looking.retain(|&i| i != other);
+        self.cargo.retain(|c| c.id != other);
+        self.looking.push(id);
+        self.wishes.push(Wish::Open { id: 0 });
+        for &i in self.looking.iter() {
+            self.wishes.push(Wish::Open { id: i });
+        }
+    }
+
+    // The server tells what is in a garment, or (`there` false) that it will not: it is gone, or out of reach. (An answer about one that
+    // one has turned from since is let be.)
+    pub fn hears_cargo(&mut self, id: u32, there: bool, list: Vec<Entry>) {
+        if !self.looking.contains(&id) {
+            return;
+        }
+        self.cargo.retain(|c| c.id != id);
+        if there {
+            self.cargo.push(Cargo { id: id, list: list });
+        } else {
+            self.looking.retain(|&i| i != id);
+            self.refused.push(id);
+        }
+    }
+
+    // What is in a garment that one looks into, the garment first; None: not told.
+    pub fn cargo_of(&self, id: u32) -> Option<&[Entry]> {
+        self.cargo.iter().find(|c| c.id == id).map(|c| &c.list[..])
     }
 
     // How many inputs waited at the server when it last answered.

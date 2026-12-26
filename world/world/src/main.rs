@@ -12,6 +12,7 @@ use fang::render::Renderer;
 
 use worldlib::chute;
 use worldlib::game::{Game, FOG, SKY_TOP};
+use worldlib::logdraw;
 use worldlib::onslaught::Figure;
 use worldlib::world;
 
@@ -217,6 +218,20 @@ fn main() {
             }
         }
         game.onslaught.draw(&mut r, game.ox, game.oy);
+        // the felled trees and their notches (logdraw.rs)
+        let notches = match &game.survival {
+            Some(s) => s.notches(),
+            None => Vec::new(),
+        };
+        if game.world.logs.any() || !notches.is_empty() {
+            let mut timber = Batch::new();
+            game.world.draw_logs(game.cam.x, game.cam.y, game.ox, game.oy, &mut timber);
+            for n in notches.iter() {
+                logdraw::notch(n, game.world.footing(n.x, n.y), game.ox, game.oy, &mut timber);
+            }
+            timber.finish();
+            r.draw_batch(&timber, Vec3::ZERO);
+        }
         if let Some(s) = &game.survival {
             let mut props = Batch::new();
             s.props(game.ox, game.oy, &mut props);
