@@ -297,12 +297,14 @@ write_settings "$D/noplans.txt" blueprints=0
 run noplans "$(keys $LAUNCH)" -- --launcher & six=$!
 write_settings "$D/plans.txt" mode=hardcore blueprints=0
 run plans "$(keys $LAUNCH)" FANG_BLUEPRINT_BUILD=1 -- --launcher & seven=$!
-# ... and, at the other end of the list: Battle Royale one step to the left of arcade, the Test Map two
+# ... and, at the other end of the list: Zombie Royale one step to the left of arcade, Battle Royale two, the Test Map three
 write_settings "$D/royale.txt"
-run royale "$(keys $LEFT $LAUNCH)" -- --launcher & nine=$!
+run royale "$(keys $LEFT $LEFT $LAUNCH)" -- --launcher & nine=$!
 write_settings "$D/testmap.txt"
-run testmap "$(keys $LEFT $LEFT $LAUNCH)" -- --launcher & eight=$!
+run testmap "$(keys $LEFT $LEFT $LEFT $LAUNCH)" -- --launcher & eight=$!
 wait $six $seven $eight $nine
+write_settings "$D/undead.txt"
+run undead "$(keys $LEFT $LAUNCH)" -- --launcher
 logged arcade "session open .* survival=arcade .* blueprints=1" "launcher session: arcade builds with blueprints"
 logged noplans "session open .* survival=arcade .* blueprints=0" "launcher session: not with Blueprint Building off"
 logged plans "session open .* survival=hardcore .* blueprints=1" "launcher session: FANG_BLUEPRINT_BUILD=1 wins over the setting"
@@ -314,6 +316,7 @@ check hard "launcher: hardcore is kept"
 logged arcade "session open mode=survival .* survival=arcade ballistics=0" "launcher session: a kept mode=survival is arcade, whatever the switch says"
 logged royale "session open mode=royale .* survival=royale .* blueprints=0" "launcher session: Battle Royale, without building"
 if grep -q "no town has room" "$D/royale.log"; then fail "launcher session: no town for a round"; else pass "launcher session: a town has room for the round"; fi
+logged undead "session open mode=zombie-royale .* survival=zombie-royale .* blueprints=0" "launcher session: Zombie Royale, without building"
 logged testmap "session open mode=testmap .* survival=arcade" "launcher session: the Test Map, by arcade's rules"
 if grep -q "the test map has no" "$D/testmap.log"; then fail "launcher session: something has no place on the Test Map"; else pass "launcher session: all has its place on the Test Map"; fi
 logged hardenv "session open .* survival=hardcore ballistics=1" "window: FANG_HARDCORE=1 is hardcore"

@@ -2,27 +2,36 @@
 // who is inside is not; twenty begin in the aeroplane with nothing, over another island each round, all of them come down on dry ground out of
 // doors before the circle's clock begins, and nobody else ever comes; a round ends with one winner within its time; a death is told with its
 // place, and winning is told; the same seed plays the same; and bots far from where the player stands still walk and fight.
+// royalezombies, royalesiege - Zombie Royale, the same with zombies about.
 
-use fang::host::{KEY_E, KEY_FIRE, KEY_RESTART};
+use fang::host::{BUTTON_LEFT, KEY_E, KEY_FIRE, KEY_RESTART};
+use survival::foe;
 use survival::item;
-use survival::mode::{self, ROYALE};
-use survival::needs::End;
+use survival::mode::{self, ROYALE, ZOMBIE_ROYALE};
+use survival::needs::{End, Needs};
 use survival::npc::{Nature, Role};
 use survival::royale::{self, Ring, SEATS, STAGES, TABLE};
+use survival::senses::Mind;
 use survival::weapon;
 use worldlib::airdrop::Air;
 use worldlib::flight::GU;
 use worldlib::game::Game;
+use worldlib::housewalk;
 use worldlib::royale::{By, Round};
+use worldlib::survive::EventKind;
 use worldlib::survive_npcs::{AWAKE, PLAYER};
 use worldlib::world::World;
 
-use crate::harness::{input, survival, survival_mut, Check};
+use crate::harness::{input, seen, survival, survival_mut, Check};
 
 const STEP: f32 = 1.0 / 30.0;
 
 // As worldvk starts it, with `view` chunks of view distance.
 fn start_seeing(seed: u32, view: i32) -> (Game, bool) {
+    start_as(seed, view, ROYALE)
+}
+
+fn start_as(seed: u32, view: i32, mode: mode::Mode) -> (Game, bool) {
     let mut g = Game::with_options(worldlib::royale::VIEW, true, true, true);
     g.world.set_detail(16);
     g.world.radius = view;
@@ -31,7 +40,7 @@ fn start_seeing(seed: u32, view: i32) -> (Game, bool) {
     g.enable_cars();
     g.set_sea(true);
     g.set_roads(true);
-    g.mode = ROYALE;
+    g.mode = mode;
     g.arms_on = true;
     g.newcomers = true;
     g.begin_royale(seed);
@@ -594,6 +603,7 @@ pub fn run_loot(c: &mut Check) {
     let (mut homes, mut armed, mut open, mut guns, mut fed) = (0, 0, 0, 0, 0);
     let mut farthest: f64 = 0.0;
     let (mut tried, mut took) = (0, 0);
+    let mut cupboards = [(0, 0); 2]; // (there, with something in it): in homes, in public buildings
     for seed in [1, 5, 9] {
         let (mut g, _) = start(seed);
         survival_mut(&mut g).npcs.ghost = true;
@@ -616,11 +626,20 @@ pub fn run_loot(c: &mut Check) {
             for slot in g.world.slots.iter() {
                 for h in slot.open.iter() {
                     let key = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
-                    if !worldgen::civic::homes(h.spec.civic) || seen.contains(&key) {
+                    if seen.contains(&key) {
                         continue;
                     }
                     if let Some(things) = survival(&g).things_in(&h.spec) {
                         seen.push(key);
+                        let home = worldgen::civic::homes(h.spec.civic);
+                        for o in survival(&g).openings_in(&h.spec).iter().flat_map(|l| l.iter()) {
+                            let c = &mut cupboards[!home as usize];
+                            c.0 += 1;
+                            c.1 += things.iter().any(|t| t.inside && t.piece == o.key) as i32;
+                        }
+                        if !home {
+                            continue;
+                        }
                         let n = things.iter().filter(|t| gun(t.stack.item)).count();
                         homes += 1;
                         guns += n;
@@ -653,7 +672,159 @@ pub fn run_loot(c: &mut Check) {
     }
     c.line(tried >= 6 && took == tried, &format!("a gun that lies in a house and its rounds are taken with E and it is in the hands ({} of {})", took, tried));
     c.line(homes >= 40 && open * 100 >= homes * 95 && fed == 0, &format!("in a round nearly every house has a gun that lies open: {} of {}, {} have one at all, {:.1} guns a house, {} things to eat", open, homes, armed, guns as f64 / homes.max(1) as f64, fed));
+    let share = |c: (i32, i32)| c.1 * 100 / c.0.max(1);
+    c.line(share(cupboards[0]) >= 25 && share(cupboards[1]) >= 25, &format!("cupboards and drawers are worth opening: {} of 100 hold something in homes, {} in public buildings", share(cupboards[0]), share(cupboards[1])));
     c.line(farthest * 0.03 < 250.0, &format!("and the nearest gun is never far from where one comes down: {:.0} m at most", farthest * 0.03));
+}
+
+// Zombies that go to look at something, or are after somebody, within `far` of the player.
+fn called(g: &Game, far: f64) -> usize {
+    let s = survival(g);
+    s.foes.list.iter().filter(|z| z.alive() && (z.x - s.player.x).abs().max((z.y - s.player.y).abs()) < far && z.mind != Mind::Idle && z.mind != Mind::Wander).count()
+}
+
+// The player in a house of the town with a rifle that he fires now and then, all bots but two gone: how many are on their way a second after the first shot, how often
+// they strike or climb into the house, and whether he is told what killed him.
+fn siege(seed: u32, gunfire: f64, seconds: u32) -> Option<(usize, u32, u32, bool)> {
+    let mut m = ZOMBIE_ROYALE;
+    m.gunfire = gunfire;
+    let (mut g, _) = start_as(seed, 8, m);
+    while round(&g).drops() > 0.0 {
+        run_on(&mut g, 1, 0);
+        survival_mut(&mut g).needs = Needs::new(); // (they may be where he comes down)
+    }
+    let at = round(&g).at;
+    let mut far: Vec<(f64, u32)> = survival(&g).npcs.list.iter().map(|n| ((n.place()[0] - at[0]).powi(2) + (n.place()[1] - at[1]).powi(2), n.id)).collect();
+    far.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for n in survival_mut(&mut g).npcs.list.iter_mut().filter(|n| !far[..2].iter().any(|f| f.1 == n.id)) {
+        n.needs.health = 0.0;
+    }
+    g.teleport(at[0], at[1], 0.0);
+    for _ in 0..60 {
+        run_on(&mut g, 1, 0);
+        survival_mut(&mut g).needs = Needs::new();
+    }
+    let mut best: Option<(f64, worldlib::town::HouseSpec)> = None;
+    for h in g.world.slots.iter().flat_map(|s| s.open.iter()).filter(|h| worldgen::civic::homes(h.spec.civic)) {
+        let d = (h.spec.lcx - at[0]).powi(2) + (h.spec.lcy - at[1]).powi(2);
+        if best.as_ref().map_or(true, |b| d < b.0) {
+            best = Some((d, h.spec));
+        }
+    }
+    let spec = best?.1;
+    let floor = spec.base + housewalk::GROUND_UP;
+    let (mut x, mut y) = housewalk::to_world(&spec, spec.door(), spec.front_b - 60.0);
+    g.world.push_houses(&mut x, &mut y, 14.0, floor);
+    g.ch.place(x, y, 0.0);
+    g.ch.z = floor;
+    let them = std::mem::take(&mut survival_mut(&mut g).foes.list);
+    crate::fight::arm(&mut g, weapon::GARAND);
+    survival_mut(&mut g).foes.list = them;
+    run_on(&mut g, 30, 0);
+    let (mut came, mut struck, mut inside) = (0, 0, 0);
+    for k in 0..30 * seconds {
+        if k % 300 == 0 {
+            survival_mut(&mut g).fight.loaded[weapon::GARAND as usize] = 8;
+        }
+        let mut i = input(0, if k % 300 == 1 { BUTTON_LEFT } else { 0 });
+        i.dt = STEP;
+        g.update(&i);
+        g.update_horde(&i);
+        if k == 30 {
+            came = called(&g, 3000.0);
+        }
+        struck += seen(&g, EventKind::DoorHit);
+        inside += seen(&g, EventKind::Climbs) + seen(&g, EventKind::DoorBroken);
+        if k + 30 * 15 < 30 * seconds {
+            survival_mut(&mut g).needs = Needs::new();
+        }
+        if survival(&g).dead {
+            break;
+        }
+    }
+    // (whoever is left bites him to death)
+    let p = (g.ch.x, g.ch.y, g.ch.z);
+    survival_mut(&mut g).needs.health = 1.0;
+    survival_mut(&mut g).foes.spawn(foe::WALKER, p.0 + 20.0, p.1, p.2, 0.0, Mind::Hunt, true);
+    let mut k = 0;
+    while !survival(&g).dead && k < 300 {
+        run_on(&mut g, 1, 0);
+        k += 1;
+    }
+    Some((came, struck, inside, round(&g).done.map_or(false, |d| d.by == By::Zombies)))
+}
+
+// Zombie Royale: they are all over the island from the start and in the last circles too, they and the bots kill each other, a round still ends in
+// its time, and nobody eats. (That there are none in the other is seen by `rounds` and `idle`.)
+pub fn run_zombies(c: &mut Check) {
+    let refused = mode::find("zombie-royale").is_none() && mode::numbered(ZOMBIE_ROYALE.number).is_none() && !ZOMBIE_ROYALE.with_voxel_build(Some(true)).builds();
+    c.line(refused && ZOMBIE_ROYALE.round && !ZOMBIE_ROYALE.hunts, "it is a round like the other, and a server does not offer it");
+    let (mut few, mut most, mut crowded, mut late, mut long, mut open) = (usize::MAX, 0, 0, usize::MAX, 0.0f64, 0);
+    let (mut bitten, mut shot, mut food) = (0, 0, 0);
+    let mut told: Vec<String> = Vec::new();
+    for seed in [1, 3, 5] {
+        let (mut g, _) = start_as(seed, 8, ZOMBIE_ROYALE);
+        let up = survival(&g).foes.list.len();
+        let (a, b) = (round(&g).at, 500.0 * GU);
+        let country = survival(&g).foes.list.iter().filter(|z| (z.x - a[0]).abs().max((z.y - a[1]).abs()) > b).count();
+        few = few.min(up);
+        most = most.max(up);
+        crowded = crowded.max(up - country);
+        open += (country > 20) as i32;
+        land(&mut g);
+        perish(&mut g);
+        let mut counted: Vec<u32> = Vec::new();
+        let mut within = usize::MAX;
+        while round(&g).winner.is_none() && round(&g).t < 730.0 {
+            run_on(&mut g, 10, 0);
+            let s = survival(&g);
+            for n in s.npcs.list.iter().filter(|n| n.dead) {
+                if !counted.contains(&n.id) {
+                    counted.push(n.id);
+                    let p = n.place();
+                    shot += (n.killer != 0) as i32;
+                    bitten += (n.killer == 0 && round(&g).outside(p[0], p[1]).is_none()) as i32;
+                }
+            }
+            // (the 100 m circle, until it begins to close)
+            if round(&g).now.stage == 3 && !round(&g).now.closing {
+                let r = round(&g).placed(round(&g).now.current);
+                within = within.min(s.foes.list.iter().filter(|z| z.alive() && (z.x - r[0]).powi(2) + (z.y - r[1]).powi(2) < r[2] * r[2]).count());
+            }
+        }
+        if within != usize::MAX {
+            late = late.min(within);
+        }
+        long = long.max(if round(&g).winner.is_some() { round(&g).t } else { 9999.0 });
+        // what the dead of the island have on them: nothing to eat
+        for n in 0..400 {
+            food += survival(&g).body_holds(n, foe::WALKER).iter().filter(|st| item::def(st.item).food > 0.0 || item::def(st.item).water > 0.0).count();
+        }
+        told.push(format!("seed {}: {} up", seed, up));
+    }
+    c.line(few >= 150 && most < 700 && open == 3, &format!("they live all over the island from the start ({}, at most {} near the town)", told.join(", "), crowded));
+    c.line(bitten >= 4 && shot >= 12, &format!("the bots fall to them and to each other ({} and {} in 3 rounds)", bitten, shot));
+    c.line(long <= 730.0, &format!("a round still ends with a winner, at the latest after {:.0} s", long));
+    c.line(late >= 8, &format!("they follow into the last circles (at least {} within the one of 100 m)", if late == usize::MAX { 0 } else { late }));
+    c.line(food == 0, "nothing to eat on them");
+}
+
+// Shots bring them to the house that they came from.
+pub fn run_siege(c: &mut Check) {
+    let (mut far, mut near, mut struck, mut inside, mut by, mut houses) = (0, 0, 0, 0, 0, 0);
+    for seed in [1, 2, 3] {
+        if let (Some(a), Some(b)) = (siege(seed, ZOMBIE_ROYALE.gunfire, 75), siege(seed, 1.0, 2)) {
+            houses += 1;
+            far += a.0;
+            near += b.0;
+            struck += a.1;
+            inside += a.2;
+            by += a.3 as i32;
+        }
+    }
+    c.line(houses == 3 && far >= 40 && far >= near * 2, &format!("shots in the town have brought many, more than twice those they bring elsewhere ({} and {}, 3 houses)", far, near));
+    c.line(struck >= 15 && inside >= 4, &format!("they beat on that house and get in ({} blows at doors, {} times through one or a window)", struck, inside));
+    c.line(by == 3, &format!("that zombies killed him is told ({} of 3)", by));
 }
 
 // The long ones, parts of their own so that they run beside the others.

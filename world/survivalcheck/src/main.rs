@@ -112,6 +112,8 @@ fn main() {
     if part("royale") { royale::run(&mut c); }
     if part("royaleidle") { royale::run_out(&mut c); }
     if part("royaleloot") { royale::run_loot(&mut c); }
+    if part("royalezombies") { royale::run_zombies(&mut c); }
+    if part("royalesiege") { royale::run_siege(&mut c); }
     if part("royalefar") { royale::run_far(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }

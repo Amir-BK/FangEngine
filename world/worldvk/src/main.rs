@@ -1394,7 +1394,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     // FANG_RELIEF=0: no mountains
     let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
-    let royale = survival && if from_launcher { mode == settings::GameMode::Royale } else { env_on("FANG_ROYALE") };
+    // FANG_ROYALE_ZOMBIES=1 beside that, or the launcher's Zombie Royale: with zombies
+    let royale = survival && if from_launcher { mode.royale() } else { env_on("FANG_ROYALE") };
+    let undead = royale && if from_launcher { mode == settings::GameMode::ZombieRoyale } else { env_on("FANG_ROYALE_ZOMBIES") };
     if royale {
         max_view = worldlib::royale::VIEW; // (all of the round's island is loaded at once)
     }
@@ -1534,7 +1536,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if want_survival {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
-        game.mode = if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        game.mode = if undead { survival::mode::ZOMBIE_ROYALE } else if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
