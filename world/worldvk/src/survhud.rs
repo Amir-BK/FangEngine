@@ -4,14 +4,14 @@
 // screen slice. Screen holds one, gives it every frame's input and size and draws it in its clean overlay.
 //
 // Test switches (environment), for scripted runs without a person: FANG_SURVHUD_LOG=1 writes what happened, and the bag, to
-// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,dressed,litter,nomap,nogps makes a state that nothing in a script can reach
+// stderr. FANG_SURVHUD_DEMO=found,search,low,die,carry,dressed,litter,packs,nomap,nogps makes a state that nothing in a script can reach
 // yet, once, on the first frame: a searched container, a search under way, a hurt and bleeding player, a dead one, a daypack and a
 // few things, the largest clothes with things in them (instead of carry), a jacket, a full hiking pack and loose things at the
-// feet (`jacket`: the jacket alone), no map, no GPS.
+// feet (`jacket`: the jacket alone; `packs`: a filled hiking pack and jacket, an empty daypack and a few things), no map, no GPS.
 
 use fang::host::{Input, BUTTON_LEFT, KEY_CTRL};
 use fang::math::{cos, sin};
-use survival::bag::{self, Bag, Cell, Stack, BACK, FITTED, HANDS, INSIDE, LYING, PLACES, TOP};
+use survival::bag::{self, Bag, Cell, Stack, BACK, FITTED, HANDS, INSIDE, PLACES, TOP};
 use survival::item;
 use survival::weapon;
 use worldlib::game::Game;
@@ -150,7 +150,7 @@ pub fn window_words(win: &Window) -> String {
         Spot::Cell(c) => cell_words(c),
         Spot::Near(id) => format!("near {}", id),
         Spot::Found(i) => format!("found {}", i),
-        Spot::All => "all".to_string(),
+        Spot::All(place) => format!("all{}", all_words(place)),
         Spot::Ground => "ground".to_string(),
         Spot::Key(k) => format!("key {}", k + 1),
     };
@@ -165,27 +165,33 @@ pub fn layout_words(l: &invwin::Layout) -> String {
     }
     for t in l.tiles.iter() {
         let name = match t.spot {
+            Spot::Near(id) if t.head => format!("head{}", id),
             Spot::Near(id) => format!("near{}", id),
             Spot::Found(i) => format!("found{}", i),
             _ => "tile".to_string(),
         };
         parts.push_str(&format!(" {}={},{}", name, t.at.x, t.at.y));
     }
-    if let Some(a) = l.all {
-        parts.push_str(&format!(" all={},{}", a.x, a.y));
+    for &(place, a) in l.all.iter() {
+        parts.push_str(&format!(" all{}={},{}", all_words(place), a.x, a.y));
     }
     parts.push_str(&format!(" ground={},{} key1={},{}", l.ground.x, l.ground.y, l.keys[0].x, l.keys[0].y));
     parts
 }
 
-// A cell in the log: "legs", "in-legs@2,0", "lying@0,0".
+// Whose "take all": the container's (nothing), or a section's by its slot.
+fn all_words(place: u8) -> String {
+    bag::lies(place).map_or(String::new(), |k| k.to_string())
+}
+
+// A cell in the log: "legs", "in-legs@2,0", "lying0@0,0" (of the garment shown in slot 0).
 fn cell_words(cell: Cell) -> String {
     if cell == NOWHERE {
         "vicinity".to_string()
     } else if cell.place < PLACES {
         PLACE_WORDS[cell.place as usize].to_string()
-    } else if cell.place == LYING {
-        format!("lying@{},{}", cell.x, cell.y)
+    } else if let Some(k) = bag::lies(cell.place) {
+        format!("lying{}@{},{}", k, cell.x, cell.y)
     } else if cell.place == FITTED {
         format!("fitted@{}", cell.x)
     } else {
@@ -456,7 +462,7 @@ impl SurvHud {
             self.craft.shut(input);
             return;
         }
-        if s.loot.container.is_none() && s.loot.opened.is_none() {
+        if s.loot.container.is_none() {
             if let Some(bp_id) = s.craft.active {
                 self.win.shut(input);
                 self.craft.update(input, game, self.width, self.height, bp_id);
@@ -472,7 +478,7 @@ impl SurvHud {
         {
             let view = s.window_view(outfit);
             self.win.update(input, &view, self.width, self.height, keys, &mut asks);
-            if s.loot.container.is_none() && s.loot.opened.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
+            if s.loot.container.is_none() && pressed_left && self.win.drag.is_none() && self.win.by_mouse {
                 let inv_l = self.win.layout(&view, self.width, self.height, keys);
                 if let Some(panel) = crate::craftdraw::sketches_rect(&inv_l, survival::craft::count(s.arms)) {
                     for ri in 0..survival::craft::count(s.arms) {
@@ -551,10 +557,12 @@ impl SurvHud {
                 line.push_str(&format!(" {}x{}", item::WORDS[st.item as usize], st.count));
             }
         }
-        if let Some(g) = s.lying() {
-            line.push_str(&format!(" | lying {}", item::WORDS[g.stack.item as usize]));
-            for e in g.cargo.iter() {
-                line.push_str(&format!(" {},{}:{}x{}", e.x, e.y, item::WORDS[e.item as usize], e.count));
+        for k in 0..bag::SHOWN {
+            if let Some(g) = s.lying(k) {
+                line.push_str(&format!(" | lying {}", item::WORDS[g.stack.item as usize]));
+                for e in g.cargo.iter() {
+                    line.push_str(&format!(" {},{}:{}x{}", e.x, e.y, item::WORDS[e.item as usize], e.count));
+                }
             }
         }
         line.push_str(&format!(" | ground {}", s.loot.ground.len()));
@@ -626,6 +634,26 @@ fn demo(s: &mut Survival, what: &str) {
             s.drop_parted(&jacket, x, y, z);
             s.drop_parted(&pack, x, y, z);
             for (what, n) in [(item::WATER, 1), (item::BEANS, 2), (item::AMMO_308, 12), (item::MOSIN, 1), (item::CAP, 1), (item::BANDAGE, 6)] {
+                s.drop_stack(Stack { item: what, count: n }, x, y, z);
+            }
+        } else if part == "packs" {
+            // a filled hiking pack, a filled jacket, an empty daypack and a few loose things
+            let (x, y, z) = (s.player.x, s.player.y, s.player.z);
+            let mut full = bag::Bag::empty();
+            full.add(item::HIKING_PACK, 1);
+            for (what, n) in [(item::MOSIN, 1), (item::HATCHET, 1), (item::MEDKIT, 1), (item::BEANS, 3), (item::WATER, 2), (item::CEREAL, 1), (item::WOOD, 5), (item::NAILS, 40)] {
+                full.add(what, n);
+            }
+            let pack = full.lift(Cell::on(BACK));
+            let mut with = bag::Bag::empty();
+            with.add(item::JACKET, 1);
+            for (what, n) in [(item::BEANS, 1), (item::BANDAGE, 2), (item::AMMO_9, 30)] {
+                with.add(what, n);
+            }
+            let jacket = with.lift(Cell::on(TOP));
+            s.drop_parted(&pack, x, y, z);
+            s.drop_parted(&jacket, x, y, z);
+            for (what, n) in [(item::DAYPACK, 1), (item::WATER, 1), (item::APPLE, 2), (item::AMMO_308, 12), (item::CAP, 1)] {
                 s.drop_stack(Stack { item: what, count: n }, x, y, z);
             }
         } else if part == "dressed" {

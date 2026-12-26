@@ -36,13 +36,13 @@ pub enum Ask {
     /// Takes a thing (`want` 1), or opens (1) or shuts (0) a front, by its number in the house.
     Take { lot_x: u64, lot_y: u64, id: u64, want: u8 },
     /// Drags `count` of what is in a cell to another cell, `turned` (1) or not (0). Places are gamerules' ones (the hands 0, the body 1 to 7,
-    /// 16 and up the grid of the garment at that place) and 24, the cells of the garment that is open where it lies, `id`.
+    /// 16 and up the grid of the garment at that place) and 24, the cells of the garment `id` that lies on the ground.
     Move { id: u32, from_place: u8, from_x: u8, from_y: u8, to_place: u8, to_x: u8, to_y: u8, turned: u8, count: u16 },
     /// Puts what is in a cell of one's own down on the ground, with all that is in it.
     Drop { place: u8, x: u8, y: u8 },
     /// Picks up a thing that lies on the ground: into that cell, or anywhere (place 255) as much of it as there is room for.
     Pick { id: u32, place: u8, x: u8, y: u8, turned: u8 },
-    /// Looks into the garment `id` that lies on the ground, until another Open, or closes it (0).
+    /// Looks into the garment `id` that lies on the ground, as well as into those already looked into (8 at most), or (0) into none any more.
     Open { id: u32 },
     /// Gets into a vehicle, at `place` of it (255: the first that is free). `id` is its record's number; or 0: the seed's one of that kind, chunk
     /// (each number plus 32768) and place among the chunk's. With another `id` those four do not count.

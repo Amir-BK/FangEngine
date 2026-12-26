@@ -5,11 +5,17 @@
 // `does` is the server's work (world/worldserver island.rt: drag, change_clothes, drop_down, pick_up; world/areas carry.rt, ground.rt)
 // by the same rules of the list, on copies. The window's colours and the wishes both come from it, so that they cannot disagree;
 // that the server agrees with it is checked by world/netwalk (window.rs).
+//
+// The garments that lie within reach are shown with their grids, as in single player (survive_bag.rs): the client asks to be told what is
+// in each while the window is open (as many as bag::SHOWN, the server's most too). One that it has not been told of yet is a thing like
+// any other, and counts as not looked into. A cell of a section is bag::LYING + its slot here and bag::ON_LINE, beside the garment's id,
+// in the wish: the one is turned into the other where the wish is made. A wish names one garment, so what goes from one into another goes
+// by way of a free cell of one's own.
 
-use survival::bag::{self, Bag, Cell, Entry, Verdict, HANDS, INSIDE, LYING, PLACES};
+use survival::bag::{self, Bag, Cell, Entry, Verdict, HANDS, INSIDE, LYING, ON_LINE, PLACES, SHOWN};
 use survival::item::ItemId;
 
-use crate::invwin::{Held, Near, Opened, Shared, Spot, View, NOWHERE};
+use crate::invwin::{Held, Near, Shared, Shown, Spot, View, NOWHERE};
 use crate::led::{Led, Wish};
 use crate::obstacle::Obstacle;
 use crate::people::Outfit;
@@ -21,8 +27,9 @@ use crate::world::World;
 const PATIENCE: f32 = 2.0; // seconds without the server's word that a wish was done: it was not
 const SAID: f32 = 4.0; // seconds a message stays
 const LATER_MOST: usize = 4; // asked for while wishes are under way
+const ASK_AGAIN: f32 = 0.5; // seconds before a garment that the server would not tell of is asked for again
 
-// A loose thing on the ground within reach. (What is in one is only known of the one that is open.)
+// A thing on the ground within reach.
 #[derive(Clone, Copy)]
 pub struct Thing {
     pub id: u32,
@@ -30,81 +37,130 @@ pub struct Thing {
     pub count: u16,
 }
 
-// What is about: the things that can be reached, and the garment among them that is open where it lies.
+// What is about: the things that can be reached, which of the garments among them have sections in the window, and what the server has
+// told of what is in them.
 pub struct Around {
     pub near: Vec<Thing>,
-    pub open: u32,          // its id, 0: none is open,
-    pub what: ItemId,       // what it is,
-    pub cargo: Vec<Entry>,  // and its things, in place INSIDE
+    pub shown: [u32; SHOWN],          // by slot: the garments that have sections, or will have when told of (0: free)
+    pub told: Vec<(u32, Vec<Entry>)>, // of those within reach that the server has told of: their things, in place INSIDE
+    wait: Vec<(u32, f32)>,            // those that it would not tell of, and for how long they are not asked for
     scratch: Vec<Obstacle>,
 }
 
 impl Around {
     pub fn new() -> Around {
-        Around { near: Vec::new(), open: 0, what: 0, cargo: Vec::new(), scratch: Vec::new() }
+        Around { near: Vec::new(), shown: [0; SHOWN], told: Vec::new(), wait: Vec::new(), scratch: Vec::new() }
     }
 
-    // As things stand: what the figure can reach by the server's own test (walker::reaches_lying).
-    pub fn look(&mut self, led: &Led, world: &World) {
+    // As things stand: what the figure can reach by the server's own test (walker::reaches_lying), and the sections: all that are told to
+    // have something in them, the nearest first as they come, and what the window has been clicked for. One keeps its slot while it can be
+    // reached and the window is open.
+    pub fn look(&mut self, led: &mut Led, world: &World) {
         self.near.clear();
-        self.open = 0;
-        self.cargo.clear();
+        self.told.clear();
         for i in 0..led.shelves.lying.len() {
             let l = led.shelves.lying[i];
             if led.placed && !led.in_air() && walker::reaches_lying(world, &led.feet, l.at, &mut self.scratch) {
                 self.near.push(Thing { id: l.id, item: l.stack.item, count: l.stack.count });
             }
         }
-        if let Some(c) = &led.cargo {
+        for c in led.cargo.iter() {
             if c.list.len() > 0 && self.near.iter().any(|t| t.id == c.id) {
-                self.open = c.id;
-                self.what = c.list[0].item;
-                for e in c.list.iter() {
-                    if e.place == INSIDE {
-                        self.cargo.push(*e);
-                    }
+                self.told.push((c.id, c.list.iter().filter(|e| e.place == INSIDE).cloned().collect()));
+            }
+        }
+        let clicked = std::mem::replace(&mut led.clicked, 0);
+        if !led.bag_open {
+            self.shown = [0; SHOWN];
+            return;
+        }
+        for k in 0..SHOWN {
+            if !self.near.iter().any(|t| t.id == self.shown[k]) {
+                self.shown[k] = 0;
+            }
+        }
+        if !self.shown.contains(&clicked) && self.near.iter().any(|t| t.id == clicked && bag::grid(t.item).0 > 0) {
+            let k = self.shown.iter().position(|&id| id == 0).unwrap_or(SHOWN - 1);
+            self.shown[k] = clicked;
+        }
+        let full: Vec<u32> = self.garments(led).into_iter().filter(|id| self.told.iter().any(|t| t.0 == *id && t.1.len() > 0)).collect();
+        for id in full {
+            if !self.shown.contains(&id) {
+                if let Some(k) = self.shown.iter().position(|&id| id == 0) {
+                    self.shown[k] = id;
                 }
             }
         }
     }
 
-    // The nearest thing with room inside that can be reached; 0: there is none.
-    pub fn garment_near(&self, led: &Led) -> u32 {
+    // The things with room inside that can be reached, the nearest first.
+    fn garments(&self, led: &Led) -> Vec<u32> {
         let [x, y, _] = led.feet.place();
-        let mut best = 1.0e18;
-        let mut found = 0;
+        let mut found: Vec<(f64, u32)> = Vec::new();
         for t in self.near.iter() {
             if bag::grid(t.item).0 == 0 {
                 continue;
             }
             for l in led.shelves.lying.iter() {
-                let d = (l.x - x) * (l.x - x) + (l.y - y) * (l.y - y);
-                if l.id == t.id && d < best {
-                    best = d;
-                    found = t.id;
+                if l.id == t.id {
+                    found.push(((l.x - x) * (l.x - x) + (l.y - y) * (l.y - y), t.id));
                 }
             }
         }
-        found
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|f| f.1).collect()
     }
 
-    // The open garment shuts when it can no longer be reached, when somebody takes it, and with the window.
-    pub fn keep(&self, led: &mut Led) {
-        if led.looking != 0 && (!led.bag_open || !self.near.iter().any(|t| t.id == led.looking)) {
-            led.look_into(0);
+    // With the window open every garment within reach is asked for; with it shut none is looked into. (Once a frame.)
+    pub fn keep(&mut self, led: &mut Led, dt: f32) {
+        for w in self.wait.iter_mut() {
+            w.1 -= dt;
         }
+        self.wait.retain(|w| w.1 > 0.0);
+        for id in led.refused.drain(..) {
+            self.wait.push((id, ASK_AGAIN));
+        }
+        if !led.bag_open {
+            led.look_into(0);
+            return;
+        }
+        let waits = |wait: &[(u32, f32)], id: u32| wait.iter().any(|w| w.0 == id);
+        for id in self.garments(led) {
+            if !waits(&self.wait, id) {
+                led.look_into(id);
+            }
+        }
+        // (one that has been clicked for, with all places taken, takes that of one that has no section)
+        for k in 0..SHOWN {
+            let id = self.shown[k];
+            if id == 0 || led.looking.contains(&id) || waits(&self.wait, id) {
+                continue;
+            }
+            if let Some(other) = led.looking.iter().rev().cloned().find(|i| !self.shown.contains(i)) {
+                led.look_instead(id, other);
+            }
+        }
+    }
+
+    fn told_of(&self, id: u32) -> Option<&[Entry]> {
+        self.told.iter().find(|t| t.0 == id).map(|t| &t.1[..])
     }
 
     // What the window shows, of one's own bag.
     pub fn view<'a>(&'a self, bag: &'a Bag, swims: bool, outfit: Outfit, home: Option<Cell>, mark: Cell) -> View<'a> {
         let mut near: Vec<Near> = Vec::new();
         for t in self.near.iter() {
-            let cargo: &[Entry] = if t.id == self.open { &self.cargo } else { &self.cargo[..0] };
-            near.push(Near { id: t.id, item: t.item, count: t.count, cargo: cargo });
+            let told = self.told_of(t.id);
+            near.push(Near { id: t.id, item: t.item, count: t.count, cargo: told.unwrap_or(&[]), known: bag::grid(t.item).0 == 0 || told.is_some() });
         }
-        let opened = if self.open != 0 { Some(Opened { id: self.open, item: self.what, cargo: &self.cargo }) } else { None };
+        let mut shown: Vec<Shown> = Vec::new();
+        for k in 0..SHOWN {
+            if let (Some(t), Some(cargo)) = (self.near.iter().find(|t| t.id == self.shown[k]), self.told_of(self.shown[k])) {
+                shown.push(Shown { slot: k as u8, id: t.id, item: t.item, cargo: cargo });
+            }
+        }
         // (`bag_open` false: X is then the window's own, as beside a container)
-        View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, opened: opened, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
+        View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, shown: shown, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
     }
 }
 
@@ -138,7 +194,7 @@ pub fn same(a: &[Entry], b: &[Entry], but: u8) -> bool {
 pub struct Step {
     pub wish: Wish,
     bag: Vec<Entry>,
-    lying: Option<Vec<Entry>>, // the open garment's list, if the wish is about it
+    lying: Option<(u32, Vec<Entry>)>, // the garment that the wish is about, and its list
     thing: Option<(u32, u16)>, // a thing picked up: done when it is another than it was (its id and count)
     unseen: u8,                // the grid of a garment picked up whose things were not known (0: none)
     any: bool,                 // and where it goes is the server's to find,
@@ -149,9 +205,8 @@ pub struct Step {
 // What the server has, as far as it is known here, after the wishes so far.
 struct State {
     bag: Bag,
-    open: u32,
-    lying: Option<Vec<Entry>>, // the open garment in the hands, its things in place INSIDE (as led.cargo has it)
-    near: Vec<(Thing, Vec<Entry>)>,
+    near: Vec<(Thing, Vec<Entry>, bool)>, // each with its things, in place INSIDE, and whether they are known
+    shown: [u32; SHOWN],                  // the window's sections, by slot
     swims: bool,
 }
 
@@ -159,15 +214,15 @@ impl State {
     fn new(view: &View) -> State {
         let mut list: Vec<Entry> = Vec::new();
         list.extend_from_slice(view.list);
-        let mut near: Vec<(Thing, Vec<Entry>)> = Vec::new();
+        let mut near: Vec<(Thing, Vec<Entry>, bool)> = Vec::new();
         for n in view.near.iter() {
-            near.push((Thing { id: n.id, item: n.item, count: n.count }, copy_of(n.cargo)));
+            near.push((Thing { id: n.id, item: n.item, count: n.count }, copy_of(n.cargo), n.known));
         }
-        let (open, lying) = match view.opened {
-            Some(o) => (o.id, bag::held_list(o.item, 1, o.cargo)),
-            None => (0, None),
-        };
-        State { bag: Bag { list: list, hot: view.hot }, open: open, lying: lying, near: near, swims: view.shared.map_or(false, |s| s.swims) }
+        let mut shown = [0; SHOWN];
+        for o in view.shown.iter() {
+            shown[o.slot as usize] = o.id;
+        }
+        State { bag: Bag { list: list, hot: view.hot }, near: near, shown: shown, swims: view.shared.map_or(false, |s| s.swims) }
     }
 
     fn near_at(&self, id: u32) -> Option<usize> {
@@ -179,11 +234,27 @@ impl State {
         None
     }
 
+    // A garment that lies there and is looked into, in the hands, its things in place INSIDE (as led.cargo has it).
+    fn list_of(&self, id: u32) -> Option<Vec<Entry>> {
+        let i = self.near_at(id)?;
+        if !self.near[i].2 || bag::grid(self.near[i].0.item).0 == 0 {
+            return None;
+        }
+        bag::held_list(self.near[i].0.item, 1, &self.near[i].1)
+    }
+
+    // What is in it from now on.
+    fn keeps(&mut self, id: u32, list: &[Entry]) {
+        if let Some(i) = self.near_at(id) {
+            self.near[i].1 = list.iter().filter(|e| e.place == INSIDE).cloned().collect();
+        }
+    }
+
     fn step(&self, wish: Wish) -> Step {
         Step { wish: wish, bag: copy_of(&self.bag.list), lying: None, thing: None, unseen: 0, any: false, maybe: false, bind: None }
     }
 
-    // A garment changes with the one worn on a taken place (ground.rt `dress`): from a cell of one's own, of the open garment, or
+    // A garment changes with the one worn on a taken place (ground.rt `dress`): from a cell of one's own, of the garment `id`, or
     // (None) the thing `id` itself. False: nothing was done.
     fn change(&mut self, id: u32, from: Option<Cell>, place: u8) -> bool {
         if bag::index_in(&self.bag.list, Cell::on(place)).is_none() {
@@ -194,15 +265,15 @@ impl State {
         let mut at = 0;
         let parted = match from {
             Some(c) => {
-                if c.place != LYING {
+                if c.place != ON_LINE {
                     if c.place == place {
                         return false;
                     }
                     mine.lift(c)
                 } else {
-                    rest = match &self.lying {
-                        Some(l) if id == self.open => copy_of(l),
-                        _ => return false,
+                    rest = match self.list_of(id) {
+                        Some(l) => l,
+                        None => return false,
                     };
                     match bag::index_in(&rest, there(c)) {
                         Some(i) => bag::part(&mut rest, i),
@@ -234,8 +305,8 @@ impl State {
         self.bag.list = mine.list;
         match from {
             Some(c) => {
-                if c.place == LYING {
-                    self.lying = Some(rest);
+                if c.place == ON_LINE {
+                    self.keeps(id, &rest);
                 }
             }
             None => {
@@ -246,18 +317,18 @@ impl State {
     }
 
     // A drag (ground.rt `drag`, carry.rt `rearrange` and `across`).
-    fn drag(&mut self, from: Cell, to: Cell, turned: bool, n: u16) -> bool {
-        if from.place != LYING && to.place != LYING {
+    fn drag(&mut self, id: u32, from: Cell, to: Cell, turned: bool, n: u16) -> bool {
+        if from.place != ON_LINE && to.place != ON_LINE {
             return bag::shift_in(&mut self.bag.list, from, to, turned, n);
         }
-        let mut other = match &self.lying {
-            Some(l) => copy_of(l),
+        let mut other = match self.list_of(id) {
+            Some(l) => l,
             None => return false,
         };
         let mut mine = copy_of(&self.bag.list);
-        let done = if from.place == LYING && to.place == LYING {
+        let done = if from.place == ON_LINE && to.place == ON_LINE {
             bag::shift_in(&mut other, there(from), there(to), turned, n)
-        } else if to.place == LYING {
+        } else if to.place == ON_LINE {
             bag::transfer(&mut mine, from, n, &mut other, there(to), turned)
         } else {
             match bag::index_in(&other, there(from)) {
@@ -270,7 +341,7 @@ impl State {
             return false;
         }
         self.bag.list = mine;
-        self.lying = Some(other);
+        self.keeps(id, &other);
         true
     }
 
@@ -278,22 +349,22 @@ impl State {
     fn does(&mut self, wish: Wish) -> Option<Step> {
         match wish {
             Wish::Move { id, from, to, turned, n } => {
-                let about = from.place == LYING || to.place == LYING;
-                if about && (id == 0 || id != self.open) {
+                let about = from.place == ON_LINE || to.place == ON_LINE;
+                if about && self.list_of(id).is_none() {
                     return None;
                 }
-                let done = (n == 1 && on_body(to.place) && self.change(id, Some(from), to.place)) || self.drag(from, to, turned, n);
+                let done = (n == 1 && on_body(to.place) && self.change(id, Some(from), to.place)) || self.drag(id, from, to, turned, n);
                 if !done {
                     return None;
                 }
                 let mut step = self.step(wish);
                 if about {
-                    step.lying = self.lying.as_ref().map(|l| copy_of(l));
+                    step.lying = self.list_of(id).map(|l| (id, l));
                 }
                 Some(step)
             }
             Wish::Drop { from } => {
-                if from.place >= LYING || self.swims || self.bag.lift(from).len() == 0 {
+                if from.place == ON_LINE || from.place == bag::FITTED || bag::lies(from.place).is_some() || self.swims || self.bag.lift(from).len() == 0 {
                     return None;
                 }
                 Some(self.step(wish))
@@ -307,7 +378,7 @@ impl State {
         let at = self.near_at(id)?;
         let thing = self.near[at].0;
         let (w, h) = bag::grid(thing.item);
-        let known = w == 0 || h == 0 || id == self.open;
+        let known = w == 0 || h == 0 || self.near[at].2;
         let parted = bag::held_list(thing.item, thing.count, &self.near[at].1)?;
         let mut unseen = 0;
         let mut any = false;
@@ -389,18 +460,28 @@ impl Planner {
         }
     }
 
-    fn moved(&mut self, from: Cell, to: Cell, turned: bool, n: u16) -> bool {
-        let id = if from.place == LYING || to.place == LYING { self.state.open } else { 0 };
-        self.wish(Wish::Move { id: id, from: from, to: to, turned: turned, n: n })
+    // The garment whose section a place is; 0: it is a place of one's own (or a section of none).
+    fn id_of(&self, place: u8) -> u32 {
+        bag::lies(place).map_or(0, |k| self.state.shown[k])
     }
 
-    // What is named by a cell, one's own or of the open garment.
+    // One wish: between cells of one's own and of one garment at most.
+    fn moved(&mut self, from: Cell, to: Cell, turned: bool, n: u16) -> bool {
+        let (a, b) = (self.id_of(from.place), self.id_of(to.place));
+        if a != 0 && b != 0 && a != b {
+            return false;
+        }
+        let on_line = |c: Cell| if bag::lies(c.place).is_some() { Cell::new(ON_LINE, c.x, c.y) } else { c };
+        self.wish(Wish::Move { id: if a != 0 { a } else { b }, from: on_line(from), to: on_line(to), turned: turned, n: n })
+    }
+
+    // What is named by a cell, one's own or of a shown garment.
     fn thing(&self, cell: Cell) -> Option<Entry> {
-        if cell.place != LYING {
+        if bag::lies(cell.place).is_none() {
             return self.state.bag.get(cell);
         }
-        let list = self.state.lying.as_ref()?;
-        match bag::index_in(list, there(cell)) {
+        let list = self.state.list_of(self.id_of(cell.place))?;
+        match bag::index_in(&list, there(cell)) {
             Some(i) => Some(list[i]),
             None => None,
         }
@@ -513,13 +594,38 @@ impl Planner {
                 }
             }
         }
+        let (a, b) = (self.id_of(from.place), self.id_of(to.place));
+        if a != 0 && b != 0 && a != b {
+            return self.across(from, to, turned, count, e);
+        }
         if self.moved(from, to, turned, count) {
             Ok(())
-        } else if (from.place == LYING && to.place != LYING) || into_hands {
+        } else if (a != 0 && b == 0) || into_hands {
             Err(Some(e.item))
         } else {
             Err(None)
         }
+    }
+
+    // From one garment into another: by way of a free cell of one's own, and what has no room there goes back.
+    fn across(&mut self, from: Cell, to: Cell, turned: bool, count: u16, e: Entry) -> Result<(), No> {
+        let s = match bag::spot(&self.state.bag.list, e.item) {
+            Some(s) => s,
+            None => return Err(Some(e.item)),
+        };
+        let temp = Cell::of(&s);
+        if !self.moved(from, temp, s.turned, count) {
+            return Err(Some(e.item));
+        }
+        if !self.moved(temp, to, turned, count) {
+            return Err(None);
+        }
+        if let Some(left) = self.state.bag.get(temp).filter(|l| l.item == e.item) {
+            if !self.moved(temp, from, e.turned, left.count) {
+                return Err(Some(e.item));
+            }
+        }
+        Ok(())
     }
 
     // `n` of what is in a cell fall: all of one's own, or else by way of a free cell.
@@ -528,7 +634,7 @@ impl Planner {
             Some(e) if count > 0 => e,
             _ => return Err(None),
         };
-        if count >= e.count && cell.place != LYING {
+        if count >= e.count && bag::lies(cell.place).is_none() {
             return if self.wish(Wish::Drop { from: cell }) { Ok(()) } else { Err(None) };
         }
         let s = match bag::spot(&self.state.bag.list, e.item) {
@@ -543,11 +649,12 @@ impl Planner {
         }
     }
 
-    // All of the open garment that there is room for, each where single player would put it.
-    fn take_all(&mut self) -> Result<(), No> {
-        let list = match &self.state.lying {
-            Some(l) => copy_of(l),
-            None => return Err(None),
+    // All of a shown garment that there is room for, each where single player would put it.
+    fn take_all(&mut self, id: u32) -> Result<(), No> {
+        let k = self.state.shown.iter().position(|&s| s == id && id != 0);
+        let (k, list) = match (k, self.state.list_of(id)) {
+            (Some(k), Some(l)) => (k as u8, l),
+            _ => return Err(None),
         };
         let mut i = list.len();
         while i > 1 {
@@ -559,7 +666,7 @@ impl Planner {
                 self.full = Some(e.item);
             }
             if got > 0 {
-                self.spread(&with.list, e.item, Cell::new(LYING, e.x, e.y));
+                self.spread(&with.list, e.item, Cell::new(LYING + k, e.x, e.y));
             }
         }
         if self.steps.len() == 0 {
@@ -576,7 +683,7 @@ impl Planner {
             None => return Err(None),
         };
         // (nothing goes into itself)
-        if to.place == LYING && self.state.open == id {
+        if self.id_of(to.place) == id {
             return Err(None);
         }
         let full = Some(thing.item);
@@ -595,12 +702,12 @@ impl Planner {
                 }
             }
         }
-        if whole && to.place != LYING && self.wish(Wish::Pick { id: id, to: Some((to, turned)) }) {
+        if whole && bag::lies(to.place).is_none() && self.wish(Wish::Pick { id: id, to: Some((to, turned)) }) {
             return Ok(());
         }
         // a free cell to take it to, clear of where it is to go
         let mut probe = copy_of(&self.state.bag.list);
-        if to.place != LYING {
+        if bag::lies(to.place).is_none() {
             let _ = bag::join(&mut probe, &[bag::loose(thing.item, 1)], to.place, to.x, to.y, turned);
         }
         let s = match bag::spot(&probe, thing.item) {
@@ -664,7 +771,7 @@ pub fn plan(view: &View, a: Action) -> Plan {
             }
         }
         Action::DropPart(cell, count) => p.drop_part(cell, count),
-        Action::TakeAll => p.take_all(),
+        Action::TakeLying(id) => p.take_all(id),
         Action::PickUp(id) => p.pick_up(id),
         Action::KeyGround { id, key } => {
             let what = p.state.near_at(id).map(|i| p.state.near[i].0.item);
@@ -704,8 +811,8 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
         Spot::Near(id) => Action::TakeGround { id: id, to: to, turned: held.turned, count: n },
         _ => return Verdict::No,
     };
-    let taken = if to.place == LYING {
-        view.opened.map_or(false, |o| bag::held_list(o.item, 1, o.cargo).map_or(false, |l| bag::index_in(&l, there(to)).is_some()))
+    let taken = if bag::lies(to.place).is_some() {
+        view.shown_in(to.place).map_or(false, |o| bag::held_list(o.item, 1, o.cargo).map_or(false, |l| bag::index_in(&l, there(to)).is_some()))
     } else {
         bag::index_in(view.list, to).is_some()
     };
@@ -758,9 +865,9 @@ pub struct Asking {
     steps: Vec<Step>, // the first one is under way, or the next to go
     sent: bool,
     before: Vec<Entry>,                // what one had when it went,
-    before_lying: Option<Vec<Entry>>,  // and what was in the open garment
+    before_lying: Option<Vec<Entry>>,  // and what was in the garment that it is about
     waited: f32,
-    later: Vec<(Asked, Option<ItemId>)>, // asked for meanwhile, with the thing it is about
+    later: Vec<(Asked, About)>, // asked for meanwhile, with what it is about
     home: Option<Cell>,
     seen: Vec<Entry>, // the bag as it was last looked at, for the keys
     pub selected: Cell,
@@ -769,13 +876,8 @@ pub struct Asking {
     pub given_up: u32,   // and rows of them that were dropped (for the checks)
 }
 
-// The cargo of the led, if it is that of a garment.
-fn cargo_of(led: &Led) -> Option<&[Entry]> {
-    match &led.cargo {
-        Some(c) => Some(&c.list),
-        None => None,
-    }
-}
+// What an asking is about: the thing, and the garments whose sections its cells are in (0: none).
+type About = (Option<ItemId>, u32, u32);
 
 impl Asking {
     pub fn new() -> Asking {
@@ -803,17 +905,19 @@ impl Asking {
         self.waited = 0.0;
     }
 
-    // The thing that an asking is about: it is let be if another is there by the time its turn comes.
-    fn about(view: &View, a: Asked) -> Option<ItemId> {
-        let cell = match a {
-            Asked::Act(Action::Use(c)) | Asked::Act(Action::Hold(c)) | Asked::Act(Action::Drop(c)) | Asked::Act(Action::DropPart(c, _)) => c,
-            Asked::Act(Action::Move { from, .. }) => from,
-            Asked::Act(Action::PickUp(id)) | Asked::Act(Action::TakeGround { id, .. }) | Asked::Act(Action::KeyGround { id, .. }) => return view.near_of(id).map(|t| t.item),
-            Asked::Act(Action::TakeAll) => return view.opened.map(|o| o.item),
-            Asked::Act(_) => return None,
-            Asked::Key(n) => return view.hot[n],
+    // What an asking is about: it is let be if something else is there by the time its turn comes.
+    fn about(view: &View, a: Asked) -> About {
+        let of = |place: u8| view.shown_in(place).map_or(0, |o| o.id);
+        let near = |id: u32| view.near_of(id).map(|t| t.item);
+        let (cell, to) = match a {
+            Asked::Act(Action::Use(c)) | Asked::Act(Action::Hold(c)) | Asked::Act(Action::Drop(c)) | Asked::Act(Action::DropPart(c, _)) => (c, 0),
+            Asked::Act(Action::Move { from, to, .. }) => (from, of(to.place)),
+            Asked::Act(Action::TakeGround { id, to, .. }) => return (near(id), of(to.place), 0),
+            Asked::Act(Action::PickUp(id)) | Asked::Act(Action::KeyGround { id, .. }) | Asked::Act(Action::TakeLying(id)) => return (near(id), 0, 0),
+            Asked::Act(_) => return (None, 0, 0),
+            Asked::Key(n) => return (view.hot[n], 0, 0),
         };
-        view.thing(cell).map(|e| e.item)
+        (view.thing(cell).map(|e| e.item), of(cell.place), to)
     }
 
     // What the window asks for (invwin.rs): what is one's own is done here, the rest goes to the server.
@@ -825,7 +929,7 @@ impl Asking {
                     led.bag.bind(key, e.item);
                 }
             }
-            Action::Open(id) => led.look_into(id),
+            Action::Open(id) => led.clicked = id,
             Action::Close => led.bag_open = false,
             _ => self.ask(view, Asked::Act(a)),
         }
@@ -881,7 +985,7 @@ impl Asking {
         let hand = |list: &[Entry]| bag::index_in(list, Cell::on(HANDS)).map(|i| list[i].item);
         match step.wish {
             Wish::Move { from, to, .. } if to.place == HANDS && from.place != HANDS => {
-                self.home = if from.place == LYING { None } else { Some(from) };
+                self.home = if from.place == ON_LINE { None } else { Some(from) };
             }
             _ => {
                 if hand(&self.before) != hand(&led.bag.list) {
@@ -927,7 +1031,7 @@ impl Asking {
                 same(&led.bag.list, &step.bag, step.unseen)
             };
             let lying = match &step.lying {
-                Some(l) => cargo_of(led).map_or(false, |c| same(c, l, 0)),
+                Some((id, l)) => led.cargo_of(*id).map_or(false, |c| same(c, l, 0)),
                 None => true,
             };
             let gone = match step.thing {
@@ -944,7 +1048,7 @@ impl Asking {
                 // neither as it was nor as it was to be: somebody else has been at it
                 let other_bag = !got && !step.any && !same(&led.bag.list, &self.before, step.unseen);
                 let other_lying = !lying
-                    && match (&self.before_lying, cargo_of(led)) {
+                    && match (&self.before_lying, step.lying.as_ref().and_then(|l| led.cargo_of(l.0))) {
                         (Some(b), Some(c)) => !same(b, c, 0),
                         _ => true,
                     };
@@ -971,7 +1075,7 @@ impl Asking {
         if !self.sent && self.steps.len() > 0 {
             led.wishes.push(self.steps[0].wish);
             self.before = copy_of(&led.bag.list);
-            self.before_lying = cargo_of(led).map(|c| copy_of(c));
+            self.before_lying = self.steps[0].lying.as_ref().and_then(|l| led.cargo_of(l.0)).map(|c| copy_of(c));
             self.sent = true;
             self.waited = 0.0;
         }

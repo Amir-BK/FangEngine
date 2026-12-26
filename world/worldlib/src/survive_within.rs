@@ -2,7 +2,7 @@
 // where the player stands, whichever way one faces: on the floor, on a table, in a wardrobe whose doors stand open. What is behind a shut front is not
 // among them. (Single player: the window of a shared world lists the ground alone, for there the server says what is taken.)
 
-use survival::bag::{self, Cell, Stack, HANDS, LYING};
+use survival::bag::{self, Cell, Stack, HANDS};
 use survival::loot;
 
 use crate::shelves::{distance_to, Key, Thing};
@@ -75,14 +75,14 @@ impl Survival {
             Some(l) => l,
             None => return,
         };
-        let left = if to.place == LYING {
-            let mut lying = match self.lying_list() {
+        let left = if let Some(k) = bag::lies(to.place) {
+            let mut lying = match self.lying_list(k) {
                 Some(l) => l,
                 None => return,
             };
             let went = bag::move_across(&mut self.bag, Some(&mut list), from, Some(&mut lying), Cell::new(bag::INSIDE, to.x, to.y), turned, count, &mut self.hand_from);
             if went.is_some() {
-                self.set_lying(&lying);
+                self.set_lying(k, &lying);
             }
             went
         } else {

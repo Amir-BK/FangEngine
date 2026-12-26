@@ -5,7 +5,7 @@
 use gamerules::pack::{add, at, filled, join, loose, neat, part, shift, spot, take, Entry};
 use gamerules::things::{slot, stack, BACK, HANDS, HEAD, INSIDE, LEGS, TOP};
 
-/// The place of the cells of the garment that is open where it lies, in what is asked for. In its own list they are place INSIDE.
+/// The place of the cells of a garment that lies there (the one whose id is in the wish), in what is asked for. In its own list they are place INSIDE.
 pub const LYING: u8 = 24;
 
 /// The clothes of one who is new: a T-shirt and jeans; and the pack that one of the old pockets gets.
