@@ -17,6 +17,7 @@ const OPEN_SIDES: usize = 2; // or when so many of its sides have none left
 pub const CRACKS: f64 = 3.0; // it cracks so long before it falls: time to get out of any room on the ground floor
 pub const TAKES: f64 = 1.6; // until all of it is down
 pub const MOST: usize = 60; // heaps of rubble in a world; the farthest from the player goes for one more
+pub const GROAN_AGAIN: f64 = 2.0; // seconds before a house that loses another piece is heard to groan again
 
 pub const GROAN_HEARD: f64 = 500.0;
 pub const FALL_HEARD: f64 = 2400.0;

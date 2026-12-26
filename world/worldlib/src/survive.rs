@@ -32,6 +32,7 @@ use crate::onslaught::{Figure, Onslaught, Tracer};
 use crate::ragdoll::Doll;
 use crate::survive_crate::Drops;
 use crate::survive_break::Breaking;
+use crate::survive_collapse::Collapses;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
 use crate::survive_fortify::Fortify;
@@ -364,6 +365,7 @@ pub struct Survival {
     pub drops: Drops, // supply crates
     pub debris: Debris,
     pub breaking: Breaking,
+    pub collapse: Collapses, // houses that give way (survive_collapse.rs)
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
@@ -486,6 +488,7 @@ impl Survival {
             drops: Drops::new(seed ^ 0xc4a7e),
             debris: Debris::new(seed ^ 0xdeb),
             breaking: Breaking::new(),
+            collapse: Collapses::new(),
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
@@ -842,6 +845,7 @@ impl Survival {
             }
         }
         self.rounds_step(dt, world);
+        self.collapse_ask(world); // after all the step's blows
         // the figure wears what is worn (what was chosen for it gives the colours)
         ch.wear(crate::clothes::worn(&self.bag.list, &ch.chosen));
         // last, so that whoever was hit in this step is already falling in this frame's picture

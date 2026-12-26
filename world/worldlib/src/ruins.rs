@@ -13,6 +13,7 @@ use crate::collide;
 use crate::game::Game;
 use crate::housewalk::{to_local, to_world, Block, Cut, GROUND_UP, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_STAND};
+use crate::survive_fortify::Fort;
 use crate::things;
 use crate::town::{self, HouseSpec};
 use crate::world::World;
@@ -35,7 +36,9 @@ pub struct Ruin {
     pub y: f64,
     pub foot: f64,       // the foot of its outer walls, under the ground
     pub stuff: u8,       // what they are made of (survival::breaking)
-    pub placed: bool,    // a line of the edits had put it there
+    pub placed: bool,    // a line of the edits had put it there,
+    pub was: Option<edits::Place>, // which was this one
+    pub forts: Vec<Fort>, // what the player had made it fast with (survive_collapse.rs counts what comes back of it)
     pub age: f64,        // seconds since it gave way
     pub told: u8,        // FALLS, HEARD or LANDED: what survive_collapse.rs has made of it
     pub holes: Vec<Cut>, // the pieces of its walls that were out by then, for the picture of its fall
@@ -338,6 +341,7 @@ impl World {
         }
         let (x, y) = town::house_centre(s);
         let lines = e.places.len();
+        let was = e.places.iter().find(|p| p.kind == edits::HOUSE && p.x == s.lcx && p.y == s.lcy).copied();
         e.places.retain(|p| p.kind != edits::HOUSE || p.x != s.lcx || p.y != s.lcy);
         let placed = e.places.len() < lines;
         if !placed {
@@ -349,6 +353,7 @@ impl World {
                 holes.push(h.cut);
             }
         }
+        let forts = self.doors.forts.iter().filter(|f| f.lot_x == s.lcx && f.lot_y == s.lcy).copied().collect();
         let ctx = Ctx::new(&self.seed, &mut self.cache, chunk_of(s.lcx), chunk_of(s.lcy));
         let mut foot = s.base;
         for k in 0..4 {
@@ -358,7 +363,7 @@ impl World {
             foot = foot.min(ctx.ground(px, py));
         }
         let roof = town::far_rise(s);
-        let r = Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: placed, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) };
+        let r = Ruin { spec: *s, x: x, y: y, foot: foot - 10.0, stuff: stuff, placed: placed, was: was, forts: forts, age: 0.0, told: FALLS, holes: holes, high: collapse::heap(s.top() - s.base + 0.5 * roof), seed: hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) };
         self.ruins.cracks.retain(|c| c.spec.lcx != s.lcx || c.spec.lcy != s.lcy);
         if let Some((gx, gy)) = self.ruins.add(r, near.0, near.1) {
             for c in self.slots.iter_mut() {
