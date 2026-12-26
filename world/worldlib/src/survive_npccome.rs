@@ -110,7 +110,8 @@ impl Survival {
         if self.npcs.comes.look_t <= 0.0 {
             self.npcs.comes.look_t = EVERY;
             self.npcs_forget();
-            if self.npcs.comes.age > QUIET && self.npcs.list.len() < MOST {
+            // (nobody lives on the test map: only who is called comes)
+            if self.npcs.comes.age > QUIET && self.npcs.list.len() < MOST && !self.foes.nobody {
                 self.strangers(s, world);
             }
         }
@@ -268,7 +269,7 @@ impl Survival {
             }
             return;
         }
-        if !self.mode.raids && self.npcs.comes.raid_in > 0.0 {
+        if (!self.mode.raids || self.foes.nobody) && self.npcs.comes.raid_in > 0.0 {
             return;
         }
         self.npcs.comes.raid_in -= s.dt;

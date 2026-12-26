@@ -37,55 +37,52 @@ pub struct Command {
     pub when: When,
 }
 
-const fn row(group: &'static str, word: &'static str, usage: &'static str, when: When, help: &'static str) -> Command {
-    Command { word: word, group: group, usage: usage, help: help, when: when }
-}
-
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
+// (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
 pub const COMMANDS: [Command; 42] = [
-    row("GO", "tp", "PLACE, or X Y", When::Always, "go to a place: a town, an airfield, a marker, or coordinates"),
-    row("GO", "heli", "", When::Always, "to the nearest airfield, beside the helicopter"),
-    row("GO", "plane", "", When::Always, "to the nearest airfield, beside the aeroplane"),
-    row("GO", "jump", "METRES", When::Always, "skydive from so many metres up (600); Space opens"),
-    row("GO", "towns", "", When::Always, "the towns around, nearest first"),
-    row("GO", "markers", "", When::Always, "the map's markers; a right click on the map sets one"),
-    row("GO", "where", "", When::Always, "where you are, in the units of tp X Y"),
-    row("GO", "map", "", When::Always, "open or close the map (M)"),
-    row("DRIVE", "car", "TYPE PAINT", When::Always, "drive a car; the paint is 0 to 7"),
-    row("DRIVE", "bike", "", When::Bikes, "a bicycle beside you"),
-    row("SKY", "time", "HH:MM", When::Clock, "set the time of day (; types a colon)"),
-    row("SKY", "weather", "KIND", When::Look, "hold a weather; auto: the world's own"),
-    row("FIGHT", "give", "ITEM COUNT", When::Survival, "put an item into the bag"),
-    row("FIGHT", "fit", "PART", When::Survival, "fit a part to the gun in the hands; none takes all off"),
-    row("FIGHT", "heal", "", When::Survival, "full health, food and water"),
-    row("FIGHT", "night", "", When::Survival, "night falls now"),
-    row("FIGHT", "npc", "WHO", When::Survival, "people: bandit, scavenger, builder, a level, how many; list, clear"),
-    row("FIGHT", "zombies", "COUNT", When::Survival, "zombies come at you (6, at most 40)"),
-    row("FIGHT", "band", "", When::Hunts, "a band comes now"),
-    row("FIGHT", "brute", "", When::Hunts, "a brute comes now"),
-    row("FIGHT", "horde", "", When::Hunts, "a horde comes now"),
-    row("FIGHT", "stalker", "", When::Hunts, "something follows you"),
-    row("FIGHT", "crate", "", When::Crates, "a supply crate is dropped"),
-    row("FIGHT", "tower", "on or off", When::Beacon, "the radio tower's power"),
-    row("FIGHT", "fly", "", When::Survival, "fly freely, and back"),
-    row("FIGHT", "onslaught", "", When::Open, "the zombie horde begins (O)"),
-    row("BUILD", "place", "THING X Y turn D size S", When::Always, "put a thing where you look, or at X Y"),
-    row("BUILD", "remove", "KIND X Y within R", When::Always, "take away what you look at, or what is there"),
-    row("BUILD", "what", "", When::Always, "what you look at"),
-    row("BUILD", "undo", "", When::Always, "take back the last change to the world"),
-    row("BUILD", "save", "FILE", When::Always, "write the changes; no FILE: where they came from"),
-    row("BUILD", "edits", "", When::Always, "how many changes there are, and which file"),
-    row("BUILD", "edit", "", When::Always, "edit mode, on or off: aim and click (F2)"),
-    row("BUILD", "craft", "RECIPE", When::Survival, "plan something to craft; list, feed, finish, clear"),
-    row("BUILD", "fort", "PIECE", When::Blueprints, "plan what makes a house fast; list"),
-    row("LOOK", "outfit", "PART VALUE", When::Always, "what you wear; random, reset"),
-    row("LOOK", "pack", "KIND", When::Always, "the pack on your back"),
-    row("LOOK", "hat", "KIND", When::Always, "the hat on your head"),
-    row("OTHER", "help", "COMMAND", When::Always, "what a command does and takes; help edit: changing the world"),
-    row("OTHER", "clear", "", When::Always, "empty the console"),
-    row("OTHER", "settings", "", When::Always, "the settings menu (Esc)"),
-    row("OTHER", "crash", "later", When::Always, "end the game, for tests"),
+    Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
+    Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
+    Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
+    Command { group: "GO", word: "jump", usage: "METRES", when: When::Always, help: "skydive from so many metres up (600); Space opens" },
+    Command { group: "GO", word: "towns", usage: "", when: When::Always, help: "the towns around, nearest first" },
+    Command { group: "GO", word: "markers", usage: "", when: When::Always, help: "the map's markers; a right click on the map sets one" },
+    Command { group: "GO", word: "where", usage: "", when: When::Always, help: "where you are, in the units of tp X Y" },
+    Command { group: "GO", word: "map", usage: "", when: When::Always, help: "open or close the map (M)" },
+    Command { group: "DRIVE", word: "car", usage: "TYPE PAINT", when: When::Always, help: "drive a car; the paint is 0 to 7" },
+    Command { group: "DRIVE", word: "bike", usage: "", when: When::Bikes, help: "a bicycle beside you" },
+    Command { group: "SKY", word: "time", usage: "HH:MM", when: When::Clock, help: "set the time of day (; types a colon)" },
+    Command { group: "SKY", word: "weather", usage: "KIND", when: When::Look, help: "hold a weather; auto: the world's own" },
+    Command { group: "FIGHT", word: "give", usage: "ITEM COUNT", when: When::Survival, help: "put an item into the bag" },
+    Command { group: "FIGHT", word: "fit", usage: "PART", when: When::Survival, help: "fit a part to the gun in the hands; none takes all off" },
+    Command { group: "FIGHT", word: "heal", usage: "", when: When::Survival, help: "full health, food and water" },
+    Command { group: "FIGHT", word: "night", usage: "", when: When::Survival, help: "night falls now" },
+    Command { group: "FIGHT", word: "npc", usage: "WHO", when: When::Survival, help: "people: bandit, scavenger, builder, a level, how many; list, clear" },
+    Command { group: "FIGHT", word: "zombies", usage: "COUNT", when: When::Survival, help: "zombies come at you (6, at most 40)" },
+    Command { group: "FIGHT", word: "band", usage: "", when: When::Hunts, help: "a band comes now" },
+    Command { group: "FIGHT", word: "brute", usage: "", when: When::Hunts, help: "a brute comes now" },
+    Command { group: "FIGHT", word: "horde", usage: "", when: When::Hunts, help: "a horde comes now" },
+    Command { group: "FIGHT", word: "stalker", usage: "", when: When::Hunts, help: "something follows you" },
+    Command { group: "FIGHT", word: "crate", usage: "", when: When::Crates, help: "a supply crate is dropped" },
+    Command { group: "FIGHT", word: "tower", usage: "on or off", when: When::Beacon, help: "the radio tower's power" },
+    Command { group: "FIGHT", word: "fly", usage: "", when: When::Survival, help: "fly freely, and back" },
+    Command { group: "FIGHT", word: "onslaught", usage: "", when: When::Open, help: "the zombie horde begins (O)" },
+    Command { group: "BUILD", word: "place", usage: "THING X Y turn D size S", when: When::Always, help: "put a thing where you look, or at X Y" },
+    Command { group: "BUILD", word: "remove", usage: "KIND X Y within R", when: When::Always, help: "take away what you look at, or what is there" },
+    Command { group: "BUILD", word: "what", usage: "", when: When::Always, help: "what you look at" },
+    Command { group: "BUILD", word: "undo", usage: "", when: When::Always, help: "take back the last change to the world" },
+    Command { group: "BUILD", word: "save", usage: "FILE", when: When::Always, help: "write the changes; no FILE: where they came from" },
+    Command { group: "BUILD", word: "edits", usage: "", when: When::Always, help: "how many changes there are, and which file" },
+    Command { group: "BUILD", word: "edit", usage: "", when: When::Always, help: "edit mode, on or off: aim and click (F2)" },
+    Command { group: "BUILD", word: "craft", usage: "RECIPE", when: When::Survival, help: "plan something to craft; list, feed, finish, clear" },
+    Command { group: "BUILD", word: "fort", usage: "PIECE", when: When::Blueprints, help: "plan what makes a house fast; list" },
+    Command { group: "LOOK", word: "outfit", usage: "PART VALUE", when: When::Always, help: "what you wear; random, reset" },
+    Command { group: "LOOK", word: "pack", usage: "KIND", when: When::Always, help: "the pack on your back" },
+    Command { group: "LOOK", word: "hat", usage: "KIND", when: When::Always, help: "the hat on your head" },
+    Command { group: "OTHER", word: "help", usage: "COMMAND", when: When::Always, help: "what a command does and takes; help edit: changing the world" },
+    Command { group: "OTHER", word: "clear", usage: "", when: When::Always, help: "empty the console" },
+    Command { group: "OTHER", word: "settings", usage: "", when: When::Always, help: "the settings menu (Esc)" },
+    Command { group: "OTHER", word: "crash", usage: "later", when: When::Always, help: "end the game, for tests" },
 ];
 
 // A way a word could go on.
@@ -265,6 +262,10 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             let ry = floor_div((y / OMT_F + 0.5).floor() as i32 + TOWN_REGION / 2, TOWN_REGION);
             let name = town_name(&game.world.seed, rx, ry).to_english();
             add(&mut out, &format!("{}", i + 1), &format!("{}, {}", name, metres(far)));
+        }
+    } else if first == "tp" && second == "boat" && n == 2 {
+        if game.boats.is_some() && game.world.island != 0 {
+            add(&mut out, "ferry", "in the water beside the nearest ferry known here");
         }
     } else if first == "tp" && second == "marker" {
         for i in game.markers.here(&world_of(&game.world)).iter() {

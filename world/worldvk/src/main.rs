@@ -1362,10 +1362,14 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     }
     // Island mode: on by default in survival; FANG_ISLAND=0 turns it off, FANG_ISLAND=1 or FANG_ISLAND_KM=k turns it on anywhere.
     let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
+    // FANG_TEST_MAP=1 beside FANG_SURVIVAL=1, or the launcher's Test Map: a small island with one of everything (worldlib's testmap.rs)
+    let test_map = survival && if from_launcher { mode == settings::GameMode::TestMap } else { env_on("FANG_TEST_MAP") };
     if env_off("FANG_ISLAND") {
         game.set_island(0);
     } else if let Some(km) = env_float("FANG_ISLAND_KM") {
         game.set_island(worldgen::island::radius_from_km(km));
+    } else if test_map {
+        game.set_island(worldgen::island::radius_from_km(worldlib::testmap::KM));
     } else if env_on("FANG_ISLAND") || survival {
         game.set_island(worldgen::island::DEFAULT_RADIUS);
     }
@@ -1505,6 +1509,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
         game.npcs_on = settings::full("FANG_NPCS", false);
+        if test_map && !game.begin_test_map() {
+            eprintln!("worldvk: the test map has no airfield to lay things out on");
+        }
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             for w in s.npcs.skills.tune(&std::env::var("FANG_NPC_TUNE").unwrap_or(String::new())).iter() {
@@ -1522,6 +1529,10 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     // bicycles stand where cars are (bikes.rs); a tape from before them has none
     if game.cars.is_some() && settings::full("FANG_BIKES", false) {
         game.enable_bikes();
+    }
+    let missing = game.lay_test_map();
+    if missing > 0 {
+        eprintln!("worldvk: the test map has no place for {} things", missing);
     }
     weather::from_env(&mut game, look_on);
     game
