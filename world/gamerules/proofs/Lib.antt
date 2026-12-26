@@ -448,30 +448,30 @@ pack-part-returns-clause-counted known k =
   let gone = count_but k old i e found in
   let fewer : count_in k list ≡ count_in k (but old i) = ap (count_in k) removed in
   let head : held k (lifted e) ≡ held k e = refl in
-  let now : count_in k known.args.list.new ≡ count_in k known.if-place-lt8.list = ap (count_in k) known.end-list in
-  elim known.if-place-lt8.branch [
+  let now : count_in k known.args.list.new ≡ count_in k known.if-place-lt10.list = ap (count_in k) known.end-list in
+  elim known.if-place-lt10.branch [
     | inl way ↦
         let inside = way.inside.result in
         let j = way.loop-j.j in
-        let past : way.len-then-place-lt8.result ≤ j = way.loop-j-test.is in
-        let seen : way.len-then-place-lt8.result ≡ length list = grind (way.len-then-place-lt8.ensures.value) in
+        let past : way.len-then-place-lt10.result ≤ j = way.loop-j-test.is in
+        let seen : way.len-then-place-lt10.result ≡ length list = grind (way.len-then-place-lt10.ensures.value) in
         let done : drop j list ≡ [] = drop_all list j (omega (past, seen)) in
         let out : way.loop-j.out ≡ lifted e ∷ all_to 16 (those inside list) =
           sym (append-nil way.loop-j.out) ∙ ap (λ l. way.loop-j.out ++ all_to 16 (those inside l)) (sym done) ∙ way.loop-j.invariant.0 in
         let kept : way.loop-j.kept ≡ others inside list =
           sym (append-nil way.loop-j.kept) ∙ ap (λ l. way.loop-j.kept ++ others inside l) (sym done) ∙ way.loop-j.invariant.1 in
-        let handed : count_in k known.if-place-lt8.out ≡ held k (lifted e) + count_in k (all_to 16 (those inside list)) =
+        let handed : count_in k known.if-place-lt10.out ≡ held k (lifted e) + count_in k (all_to 16 (those inside list)) =
           ap (count_in k) (way.out-is ∙ out) in
-        let stayed : count_in k known.if-place-lt8.list ≡ count_in k (others inside list) = ap (count_in k) (way.list-is ∙ kept) in
+        let stayed : count_in k known.if-place-lt10.list ≡ count_in k (others inside list) = ap (count_in k) (way.list-is ∙ kept) in
         let all = count_all_to k 16 (those inside list) in
         let both = count_split k inside list in
         omega (gone, fewer, head, now, handed, stayed, all, both)
     | inr way ↦
-        let out : known.if-place-lt8.out ≡ [ lifted e ] =
+        let out : known.if-place-lt10.out ≡ [ lifted e ] =
           way.out-is ∙ known.push.ensures.value ∙ ap (λ l. l ++ [ lifted e ]) known.new-out.ensures.value in
-        let handed : count_in k known.if-place-lt8.out ≡ count_in k [ lifted e ] = ap (count_in k) out in
+        let handed : count_in k known.if-place-lt10.out ≡ count_in k [ lifted e ] = ap (count_in k) out in
         let alone : count_in k [ lifted e ] ≡ held k (lifted e) = grind in
-        let stayed : count_in k known.if-place-lt8.list ≡ count_in k list = ap (count_in k) way.list-is in
+        let stayed : count_in k known.if-place-lt10.list ≡ count_in k list = ap (count_in k) way.list-is in
         omega (gone, fewer, head, now, handed, alone, stayed)
   ]
 
@@ -488,13 +488,13 @@ pack-join-loop-i-preserved known =
   let rest = drop (i + 1) parted in
   let split : drop i parted ≡ t ∷ rest = drop_next parted i known.element-parted-2.is in
   let next : known.i.result ≡ i + 1 = known.i.is in
-  let there : known.if-place-lt8.value ≡ inside = elim known.if-place-lt8.branch [
+  let there : known.if-place-lt10.value ≡ inside = elim known.if-place-lt10.branch [
     | inl w ↦
-        let is : known.if-place-lt8.value ≡ place + 16 = w.value-is in
-        grind (is, w.if-place-lt8.is)
+        let is : known.if-place-lt10.value ≡ place + 16 = w.value-is in
+        grind (is, w.if-place-lt10.is)
     | inr w ↦
-        let is : known.if-place-lt8.value ≡ 16 = w.value-is in
-        grind (is, w.if-place-lt8.is)
+        let is : known.if-place-lt10.value ≡ 16 = w.value-is in
+        grind (is, w.if-place-lt10.is)
   ] in
   let new : known.borrow-push-2.new ≡ list ++ [ placed inside t ] =
     known.push-2.ensures.value ∙ ap (λ p. list ++ [ placed p t ]) there in
@@ -666,7 +666,7 @@ pack-take-returns-clause-neat known neat =
   let found : get_elem? old i ≡ Some e = subst (λ l. get_elem? l i ≡ Some e) seen known.element-value.is in
   let also : known.deref.result.now ≡ old = grind (known.deref.ensures.value) in
   let new : known.args.list.new ≡ but old i = known.remove.ensures.rest ∙ but_is old i in
-  let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
+  let empty : e.place < 10 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
     λ small. subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) also (known.filled.ensures.empty known.if-filled.is small) in
   subst Neat (sym new) (neat_but old i e found empty neat)
 
@@ -700,7 +700,7 @@ pack-shift-returns-then-count-most-clause-neat known neat =
     | inr way ↦
         let new : known.args.list.new ≡ but (set old j q) i =
           way.remove.ensures.rest ∙ ap (λ l. take i l ++ drop (i + 1) l) mid ∙ but_is (set old j q) i in
-        let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) (set old j q) =
+        let empty : e.place < 10 → Every (λ z. z.place ≡ e.place + 16 → ⊥) (set old j q) =
           λ small.
             let none : Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
               subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) also (known.filled.ensures.empty known.if-filled.is small) in
@@ -761,18 +761,18 @@ pack-shift-returns-clause-neat known neat =
   let clear : Clear old e.item place x y turned (Some i) =
     subst (λ l. Clear l e.item place x y turned (Some i)) also
       (known.room-else-full.ensures.clear known.if-not-room-else-full.is) in
-  let pocket : e.place < 8 → place ≡ e.place + 16 → ⊥ = λ small is. elim known.not-then-place-lt8.branch [
-    | inl w ↦ absurd (omega (small, w.if-place-lt8.is))
+  let pocket : e.place < 10 → place ≡ e.place + 16 → ⊥ = λ small is. elim known.not-then-place-lt10.branch [
+    | inl w ↦ absurd (omega (small, w.if-place-lt10.is))
     | inr w ↦ w.if-place-place.is is
   ] in
-  let bare-inside : known.filled-full.result ≡ false → e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
+  let bare-inside : known.filled-full.result ≡ false → e.place < 10 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old =
     λ none small. subst (Every (λ z. z.place ≡ e.place + 16 → ⊥)) looked (known.filled-full.ensures.empty none small) in
   elim known.after-if-full.branch [
     | inl way ↦
-        let worn : e.place < 8 = known.filled-full.ensures.body way.if-full-2.is in
-        let small : place < 8 = elim known.not-then-full.branch [
+        let worn : e.place < 10 = known.filled-full.ensures.body way.if-full-2.is in
+        let small : place < 10 = elim known.not-then-full.branch [
           | inl w ↦ absurd (grind (w.if-full.is, way.if-full-2.is))
-          | inr w ↦ w.if-place-ge8.is
+          | inr w ↦ w.if-place-ge10.is
         ] in
         let elsewhere : e.place ≡ place → ⊥ = λ is. way.if-place-place-then-full.is (sym is) in
         let new : known.args.list.new ≡ relabelled (e.place + 16) (place + 16) (set old i u) =
@@ -786,7 +786,7 @@ pack-shift-returns-clause-neat known neat =
                 (neat_move old i e place x y turned first fits clear pocket (bare-inside w.if-full-2.is) neat)
           | inr w ↦
               -- a full garment to where it is already: nothing changes
-              let worn : e.place < 8 = known.filled-full.ensures.body w.if-full-2.is in
+              let worn : e.place < 10 = known.filled-full.ensures.body w.if-full-2.is in
               let same : place ≡ e.place = w.if-place-place-then-full.is in
               let now = fits.0 (omega (same, worn)) in
               let before = (every_get (Stands old) old i e neat.0 first).1.0 (omega (worn)) in
@@ -803,14 +803,14 @@ pack-part-returns-clause-neat known neat =
   let list = known.borrow-remove.new in
   let found : get_elem? old i ≡ Some e = known.remove-e.ensures.value in
   let removed : list ≡ but old i = known.remove-e.ensures.rest ∙ but_is old i in
-  elim known.if-place-lt8.branch [
+  elim known.if-place-lt10.branch [
     | inl way ↦
         let inside = way.inside.result in
         let j = way.loop-j.j in
-        let worn : e.place < 8 = way.if-place-lt8.is in
+        let worn : e.place < 10 = way.if-place-lt10.is in
         let q : inside ≡ e.place + 16 = way.inside.is in
-        let past : way.len-then-place-lt8.result ≤ j = way.loop-j-test.is in
-        let seen : way.len-then-place-lt8.result ≡ length list = grind (way.len-then-place-lt8.ensures.value) in
+        let past : way.len-then-place-lt10.result ≤ j = way.loop-j-test.is in
+        let seen : way.len-then-place-lt10.result ≡ length list = grind (way.len-then-place-lt10.ensures.value) in
         let done : drop j list ≡ [] = drop_all list j (omega (past, seen)) in
         let out : way.loop-j.out ≡ lifted e ∷ all_to 16 (those inside list) =
           sym (append-nil way.loop-j.out) ∙ ap (λ l. way.loop-j.out ++ all_to 16 (those inside l)) (sym done) ∙ way.loop-j.invariant.0 in
@@ -818,17 +818,17 @@ pack-part-returns-clause-neat known neat =
           sym (append-nil way.loop-j.kept) ∙ ap (λ l. way.loop-j.kept ++ others inside l) (sym done) ∙ way.loop-j.invariant.1 in
         let new : known.args.list.new ≡ others (e.place + 16) (but old i) =
           known.end-list ∙ way.list-is ∙ kept ∙ ap (λ p. others p list) q ∙ ap (λ l. others (e.place + 16) l) removed in
-        let given : known.if-place-lt8.out ≡ lifted e ∷ all_to 16 (those (e.place + 16) (but old i)) =
+        let given : known.if-place-lt10.out ≡ lifted e ∷ all_to 16 (those (e.place + 16) (but old i)) =
           way.out-is ∙ out ∙ ap (λ p. lifted e ∷ all_to 16 (those p list)) q
             ∙ ap (λ l. lifted e ∷ all_to 16 (those (e.place + 16) l)) removed in
         ( subst Neat (sym new) (neat_others old i e found neat)
         , subst Loose (sym given) (loose_all old i e found worn neat) )
     | inr way ↦
-        let high : 8 ≤ e.place = way.if-place-lt8.is in
+        let high : 10 ≤ e.place = way.if-place-lt10.is in
         let new : known.args.list.new ≡ but old i = known.end-list ∙ way.list-is ∙ removed in
-        let given : known.if-place-lt8.out ≡ [ lifted e ] =
+        let given : known.if-place-lt10.out ≡ [ lifted e ] =
           way.out-is ∙ known.push.ensures.value ∙ ap (λ l. l ++ [ lifted e ]) known.new-out.ensures.value in
-        let empty : e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old = λ small. absurd (omega (small, high)) in
+        let empty : e.place < 10 → Every (λ z. z.place ≡ e.place + 16 → ⊥) old = λ small. absurd (omega (small, high)) in
         let some : 0 < e.count = (every_get (Stands old) old i e neat.0 found).0 in
         ( subst Neat (sym new) (neat_but old i e found empty neat)
         , subst Loose (sym given) (loose_one e some) )
@@ -859,8 +859,8 @@ pack-join-returns-clause-neat known neat loose =
     subst (λ l. Clear l e.item place x y turned None) also (known.room.ensures.clear known.if-not-room.is) in
   let split : parted ≡ e ∷ rest = head_split parted e known.element-parted.is in
   let holds : Loose (e ∷ rest) = subst Loose split loose in
-  let cases : (place < 8) ⊎ (8 ≤ place) = omega in
-  let shape : (0 < length rest → place < 8) × (all_to inside rest ≡ all_to (place + 16) rest) = elim cases [
+  let cases : (place < 10) ⊎ (10 ≤ place) = omega in
+  let shape : (0 < length rest → place < 10) × (all_to inside rest ≡ all_to (place + 16) rest) = elim cases [
     | inl small ↦
         let is : inside ≡ place + 16 = grind (small) in
         (λ _. small, ap (λ p. all_to p rest) is)
@@ -869,7 +869,7 @@ pack-join-returns-clause-neat known neat loose =
           | inl w ↦
               let n : known.len-2.result ≡ length parted = grind (known.len-2.ensures.value) in
               omega (w.if-len-gt1.is, n)
-          | inr w ↦ absurd (omega (w.if-place-ge8.is, high))
+          | inr w ↦ absurd (omega (w.if-place-ge10.is, high))
         ] in
         let none : rest ≡ [] = drop_all parted 1 short in
         ( λ long. absurd (omega (long, ap length none))
@@ -1001,8 +1001,8 @@ pack-spot_in-returns-clause-none known = λ _ x y turned fits clear.
 
 pub pack-spot-returns-clause-none {𝓁} : pack-spot-returns-clause-none-goal {𝓁}
 pack-spot-returns-clause-none known = λ _.
-  let past : 7 ≤ known.loop-i.i = known.loop-i-test.is in
+  let past : 9 ≤ known.loop-i.i = known.loop-i-test.is in
   let looked = known.loop-i.invariant.1 in
-  ( looked 0 6 (omega (past)) refl, looked 1 7 (omega (past)) refl, looked 2 18 (omega (past)) refl
-  , looked 3 19 (omega (past)) refl, looked 4 20 (omega (past)) refl, looked 5 21 (omega (past)) refl
-  , looked 6 0 (omega (past)) refl )
+  ( looked 0 6 (omega (past)) refl, looked 1 8 (omega (past)) refl, looked 2 9 (omega (past)) refl
+  , looked 3 7 (omega (past)) refl, looked 4 18 (omega (past)) refl, looked 5 19 (omega (past)) refl
+  , looked 6 20 (omega (past)) refl, looked 7 21 (omega (past)) refl, looked 8 0 (omega (past)) refl )

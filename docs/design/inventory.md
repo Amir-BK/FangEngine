@@ -12,7 +12,7 @@ Written on 25 December 2026, before any of it. The owner wants "something very s
 
 ## How it plays
 
-- **Worn:** head, top, vest, legs, back. **Carried:** hands, a long gun on the shoulder, a long blade or bat at the side. One thing in each.
+- **Worn:** head, top, vest, legs, back. **Carried:** hands, two long guns on the shoulders, a sidearm, a blade or bat (since 26 December; "Places for weapons" below). One thing in each.
 - **Pockets:** a garment has a grid of its own or none. Things take cells, and can be turned. What has no room stays where it lies.
 - **Hands** are a real place: what is in them is the weapon. A pack can be carried in them with all that is in it.
 - **Keys 1 to 9** name a kind of thing, not a pocket: 3 is "bandages", wherever they are. A thing dragged onto a key binds it; the first weapon, food, drink and bandage bind themselves to free keys. A weapon's key takes it in hand and puts
@@ -58,7 +58,7 @@ in p. A thing lies in cell `x, y` (its upper left), and since no two overlap, **
 | `size(item)`, `grid(item)`, `slot(item)`, `stack(item)` | the table (`things.rt`) |
 | `at(list, place, x, y) -> Option<usize>` | the entry whose upper left cell that is |
 | `room(list, item, place, x, y, turned, but) -> bool` | may it lie there: the place takes it, inside the grid, on nothing but `but` |
-| `add(list, item, count) -> u16` | onto stacks, then the first free cells of top, vest, legs, back (both ways round), then shoulder, side, hands; how many went in |
+| `add(list, item, count) -> u16` | onto stacks, then the first free cells of top, vest, legs, back (both ways round), then hands; before all of them the places for weapons; how many went in |
 | `shift(list, i, count, place, x, y, turned) -> bool` | moves, splits or merges; false: nothing was done |
 | `take(list, i, count) -> u16`, `spend(list, item, n) -> u16`, `count(list, item) -> u64` | |
 | `part(list, i) -> Vec<Entry>` | an entry with all that is in it leaves: it first, its things behind |
@@ -162,3 +162,19 @@ Measured with `survivalcheck clothes` (276 homes, 12 games): homes searched, one
 | garments | 0.50 (4.5 %) | 1.45 (12.2 %) |
 
 The balance check (`tools/survival-balance.sh`) searches no house and gives the same lines. In the window, garments, hats and packs have the figure's colours (`Pictures::tint`, by what was chosen in the launcher); the lying shapes are as they were.
+
+## Places for weapons (26 December 2026)
+
+The owner could not pick up a long gun with a pistol in hand: there was one place for a long gun, the submachine gun had none, and what has no place needs room in the grids, which starting clothes do not have. Asked for: two long guns and a sidearm in places of their own, outside the grids.
+
+| Place | Number | Takes |
+|---|---|---|
+| shoulder, shoulder 2 (`SHOULDER`, `SECOND`) | 6, 8 | shotgun, rifles, Winchester, AK-47, service rifle, crossbow, submachine gun |
+| sidearm (`HOLSTER`) | 9 | pistol, revolver, sawn-off shotgun |
+| melee (`SIDE`) | 7 | what it took: bats, hatchet, spear, machete, crowbar, axe, sledgehammer. A knife is one cell wide and stays in the grids |
+
+- `slot(item)` names one place; `kind(place)` says whose things a place takes, and the second long gun's takes the shoulder's. Every old list is still in order, so saves are read as before (format 5), and a new thing looks for its place in the order 6, 8, 9, 7, the grids, the hands.
+- The hands are a place as before. Whoever picks up a third long gun while the first is in the hands can hold it but has nowhere to put it: one has to be dropped.
+- The place of the open garment on the line stays 24 (`LYING`). A client of before is refused by `survive_loot::rules`, which has every item's place in it, so the protocol keeps its number; page and server go up together.
+- The figure does not show what is on the shoulders yet.
+- Checked: `survivalcheck inventory` (every pair of long guns with every sidearm in hand and full pockets, by E; the wheel through four weapons), `check-pack.sh`, `check-survhud.sh` ("armed").
