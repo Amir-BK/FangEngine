@@ -55,13 +55,14 @@ pub const STOPS_BELOW: f64 = 8.0 * U; // slower it only stops at what it runs in
 pub const FALLS_HARD: f64 = 13.0 * U; // and above this it hurts more
 pub const GET_OFF: f64 = 3.0 * U; // F gets off below this
 pub const LOCK: f64 = 0.675; // the front wheel's angle at full lock (34 degrees), as its tangent
+const SHOWN: f64 = 0.27; // and it is never drawn turned by less than this at full lock (15 degrees): at speed the true angle, 3 to 5, is not seen
 const CORNER: f64 = 5.0 * U; // how hard it is turned at the most (a second squared): so much up to CORNER_FROM,
 const CORNER_FAST: f64 = 8.5 * U; // and so much from CORNER_TO on
 const CORNER_FROM: f64 = 4.0 * U;
 const CORNER_TO: f64 = 12.0 * U;
-pub const LEANS_FROM: f64 = 5.0 * U; // slower it stays upright and only the front wheel turns; from here on it leans into a turn more and more
-const LEANS_TO: f64 = 13.0 * U;
-const LEANS: f64 = 0.65; // and then so much of what the turn would ask of a real one,
+pub const LEANS_FROM: f64 = 9.0 * U; // slower it stays upright and only the front wheel turns; from here on it leans into a turn a little, the more the faster
+const LEANS_TO: f64 = 16.0 * U;
+const LEANS: f64 = 0.3; // and then so much of what the turn would ask of a real one,
 const LEAN_IN: f64 = 7.0; // a second
 pub const G: f64 = 9.81 * U;
 const ACCEL: f64 = 6.5 * U; // from a stand; near the speed that is pedalled for less than a third of it
@@ -1601,8 +1602,9 @@ fn turned(s: &BikeState) -> f32 {
     turned_by(s.steer, s.speed)
 }
 
-fn turned_by(steer: f64, speed: f64) -> f32 {
-    atan2(tan_wheel(steer, speed) as f32, 1.0)
+// The front wheel's angle as it is drawn, radians: so much that one sees it steer (SHOWN). No part of the step.
+pub fn turned_by(steer: f64, speed: f64) -> f32 {
+    atan2((steer * tan_wheel(1.0, speed).max(SHOWN)) as f32, 1.0)
 }
 
 // What the keys say, as walker::Press has it.

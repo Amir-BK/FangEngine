@@ -116,7 +116,7 @@ F beside one gets on, F below 3 m/s gets off and leaves it standing there. W ped
 | Off the road | 0.75 of that on grass, so that it still beats a runner, and a sprinter when pedalled hard; 0.65 on sand; none in water deeper than a hand: it stops |
 | Hills | up a slope of 1 in 10 about 0.6 of the speed; down it rolls by itself (on a road at 1 in 10 up to about 9 m/s), and never faster than 19 m/s |
 | Coasting and braking | from 10 m/s it rolls about 70 m; the brakes stop it in 6 m |
-| Turning | it goes where the front wheel points, and the rear one follows. Upright up to 5 m/s; faster it leans into the turn more and more, about 17 degrees when cruising and 27 at the most. The radius is 1.6 m at walking speed, 13 m when cruising and 23 m when pedalling hard |
+| Turning | it goes where the front wheel points, and the rear one follows. Upright up to 9 m/s, and as good as upright when cruising (under 1 degree); pedalled hard it leans about 10 degrees, 12 at the most downhill. The radius is 1.6 m at walking speed, 13 m when cruising and 23 m when pedalling hard |
 | Footprint | 1.75 m by 0.5 m. Doors are too narrow for it with a rider; gaps between trees are not |
 | Running into something | below 8 m/s it stops. Faster one comes off: the bicycle lies there, the figure is on its feet a moment later; survival: 4 of 100 health, 10 above 13 m/s |
 | Heard | survival: a fifth as far as walking on the same ground at cruising speed, as far as walking when pedalled hard |
@@ -178,8 +178,8 @@ The owner: riding is not satisfying, slow beside running, and the leaning in tur
 and leaned the full 35 degrees from 3.7 m/s on.
 
 - **Speed:** the numbers above; most of the push is at the start (`ACCEL`, 6.5 m/s a second, falling to a third near the speed that is pedalled; a third more when pedalled hard).
-- **Steering** (`tan_wheel`): the handlebar turns the front wheel by up to 34 degrees, less the faster it goes. The rear wheel rolls along the frame and the frame turns about it. What is drawn is that same angle, and `bikecheck` (`t.wheels`) measures that each wheel goes where it points.
-- **Lean:** 0.65 of what the turn would ask of a real one, times how fast it is (nothing up to 5 m/s, all of it from 13 on), and eased.
+- **Steering** (`tan_wheel`): the handlebar turns the front wheel by up to 34 degrees, less the faster it goes. The rear wheel rolls along the frame and the frame turns about it. `bikecheck` (`t.wheels`) measures that each wheel goes where it points. What is drawn is that angle, but at full lock never less than 15 degrees (`turned_by`): the true one is 5 degrees when cruising and 3 when pedalling hard, which nobody sees.
+- **Lean:** 0.3 of what the turn would ask of a real one, times how fast it is (nothing up to 9 m/s, all of it from 16 on), and eased. At first it was 0.65, from 5 m/s on: 17 degrees when cruising beside a wheel turned by 5. The owner, in a round of Battle Royale the same day: "it turned by leaning".
 - **The camera** falls back a little at speed and sees up to 16 % more (`Bikes::hurry`, `Game::fov`). No part of the step.
 
 ## V3. The same bits
