@@ -51,11 +51,13 @@ const ARRIVE_X: f32 = -3.2; // where the figure stands when it arrives (G): mode
 const ARRIVE_Z: f32 = -4.2;
 const DOOR_X: f32 = -2.7; // where it steps out (F): beside the door, behind the wing
 const DOOR_Z: f32 = 2.0;
-const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
+pub(crate) const LEAVE_KMH: f32 = 5.0; // F leaves the plane on the ground below this speed
 pub const JUMP_HOLD: f32 = 0.5; // seconds F is held to jump out in the air
 const JUMP_AGL: f32 = 3.0; // metres: lower than this nobody jumps (a bounce on the runway is no flight)
-const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
-const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+pub(crate) const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's lever begins to creep back,
+pub(crate) const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
+// what a helicopter does that nobody holds: the cyclic lies over, the collective sinks
+pub(crate) const LET_GO: HeliControls = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
 pub const NEW_AFTER: f32 = 600.0; // seconds after a crash a new one stands on the spot,
 pub const NEW_CLEAR: f64 = 150.0; // if the player is farther from it than this, metres
 // What of the mouse moves the stick: none of it while freelook is held.
@@ -1063,8 +1065,7 @@ impl Flight {
             plane.fall(dt, floor);
             let before = plane;
             if rotor {
-                let hc = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
-                plane.step_helicopter(dt, &hc, &g);
+                plane.step_helicopter(dt, &LET_GO, &g);
             } else {
                 let mut c = Controls::new();
                 c.throttle = self.lever[k] * clamp(1.0 - (self.alone_for[k] - IDLES_AFTER) / IDLES_OVER, 0.0, 1.0);

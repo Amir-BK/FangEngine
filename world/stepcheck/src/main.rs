@@ -451,6 +451,7 @@ fn main() {
     let ridden = rides::run(&mut check, &mut t.many, &mut t.ring, land);
     rides::dives(&mut check, &mut t.many, &mut t.ring, land);
     rides::bicycles(&mut check, &mut t.many, &mut t.ring, land);
+    rides::adrift(&mut check, &mut t.many, &mut t.ring, land);
     // (worlds of its own: what is above stays as it was)
     fleet::run(&mut check, land, s1, r1);
     if times {
