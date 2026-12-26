@@ -63,7 +63,7 @@ pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one count
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
 const SPOILS: u16 = 15; // rounds for as many from a car, and every other time a bandage
-const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
+pub(crate) const CAR_SHELTER: f64 = 0.45; // of a bite gets through to who sits in a car
 const FIRST_MINUTE: f64 = 60.0; // seconds of a first life in which
 const NEARLY: f64 = 32.0; // health below which bites do less,
 const NEARLY_BITES: f64 = 0.7;
@@ -771,6 +771,7 @@ impl Survival {
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
+        self.timber_step(world);
         let thrown = on_foot && !climbing && !self.hid && !self.ui_open() && !self.player.lying && !self.lie_between && pressed & KEY_G != 0;
         self.fire_step(&s, world, thrown);
         self.door = None;

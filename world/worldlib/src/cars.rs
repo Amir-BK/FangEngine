@@ -17,6 +17,7 @@ use fang::host::{Input, BUTTON_LEFT};
 use fang::math::{atan2, clamp, cos, sin, Mat4, Vec3, PI, TWO_PI};
 use fang::render::Renderer;
 use fang::skin::SkinMesh;
+use survival::timber;
 use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
@@ -140,6 +141,7 @@ pub struct CarView {
 }
 
 pub(crate) const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+const TURNED: (f64, f64) = (0.3420201433256687, 0.9396926207859084); // cos and sin of 70 degrees: how a tree it fells turns off its way
 const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
@@ -154,6 +156,12 @@ pub struct Smashed {
     pub long: f64,
     pub green: bool, // a hedge or a shrub
     pub metal: bool, // a street lamp
+}
+
+// The pieces that fly from what a car went through.
+fn smashed(o: &Obstacle, metal: bool) -> Smashed {
+    let round = !o.is_box();
+    Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: metal }
 }
 
 // One of the others' cars that rolls, as it is kept from frame to frame.
@@ -1030,26 +1038,41 @@ impl Cars {
         let next = CarState { x: ahead.0, y: ahead.1, angle: car.angle, speed: car.speed, steer: car.steer };
         world.obstacles_near(next.x, next.y, 160.0, &mut self.scratch);
         let mut at: Vec<(f64, f64, u8)> = Vec::new();
+        let mut trees: Vec<Obstacle> = Vec::new();
         for i in 0..self.scratch.len() {
             let o = self.scratch[i];
             let fast = push || car.speed.abs() > cardrive::LAMP_FROM;
             let heavy = cardrive::is_heavy(&o) && fast;
             let lamp = cardrive::is_lamp(&o) && fast;
             if (cardrive::breaks(&o) || lamp || heavy) && cardrive::hits_obstacle(&next, &o) {
+                if o.kind == crate::obstacle::KIND_TRUNK {
+                    trees.push(o);
+                    continue;
+                }
                 at.push((o.x, o.y, o.kind));
-                let round = !o.is_box();
-                self.smashed.push(Smashed { x: o.x, y: o.y, ux: o.ux, uy: o.uy, long: if round { 10.0 } else { o.hu * 2.0 }, green: o.kind == crate::obstacle::KIND_TRUNK || !round && o.hv > 9.0 && o.top - o.z0 < 47.0 && o.top - o.z0 > 43.0, metal: lamp });
+                self.smashed.push(smashed(&o, lamp));
             }
         }
-        if at.is_empty() {
-            return;
+        if !at.is_empty() {
+            if world.break_things(&at) {
+                for _k in 0..at.len() {
+                    car.speed *= cardrive::SMASH_KEEPS;
+                }
+            } else {
+                self.smashed.clear();
+            }
         }
-        if world.break_things(&at) {
-            for _k in 0..at.len() {
+        // a tree falls (logs.rs) to the side it is on, 70 degrees from the car's way, so that the car does not run into its own log
+        let back = if car.speed.abs() > 1.0 { car.speed < 0.0 } else { throttle < 0.0 };
+        let (c, s) = (cos(car.angle as f32) as f64, sin(car.angle as f32) as f64);
+        let (hx, hy) = if back { (-c, -s) } else { (c, s) };
+        for o in trees {
+            let side = if (o.x - car.x) * -hy + (o.y - car.y) * hx >= 0.0 { 1.0 } else { -1.0 };
+            let way = (hx * TURNED.0 - hy * side * TURNED.1, hy * TURNED.0 + hx * side * TURNED.1);
+            if world.fell_tree(&o, way, timber::STUMP.0, (car.x, car.y)) {
+                self.smashed.push(smashed(&o, false));
                 car.speed *= cardrive::SMASH_KEEPS;
             }
-        } else {
-            self.smashed.clear();
         }
     }
 

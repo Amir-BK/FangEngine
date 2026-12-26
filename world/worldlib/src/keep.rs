@@ -16,21 +16,30 @@
 //   felled KIND X Y R
 //   lies COUNT X Y Z NAME
 //   in COUNT X Y TURNED NAME                                a thing in the garment of the `lies` line before it, and its cell there
+//   log X Y Z UX UY R CUT HIGH CROWN CROWNR REST GONE AT LEFT
+//       [TX TY H HEIGHT SPREAD SPECIES VARIANT TURN LEAFR LEAFG LEAFB BARKR BARKG BARKB THIN]
+//                                                           a felled tree (logs.rs) on one line, the second part for a branching one;
+//                                                           it is there only with its `felled` line, and it has come down
 
 use std::str::SplitWhitespace;
 
+use fang::color::Color;
 use survival::bag::{self, Entry, Stack, INSIDE};
 use survival::building;
 use survival::craft;
 use survival::item;
 use survival::structure;
+use survival::timber;
 use worldgen::edits;
 
 use crate::blocks::Built;
 use crate::breakwall::WallHole;
 use crate::doors::DoorRecord;
+use crate::eztree;
 use crate::game::Game;
+use crate::grove::GroveTree;
 use crate::housewalk::Cut;
+use crate::logs::{Log, FALLS};
 use crate::survive_craft::{Blueprint, CraftProp};
 use crate::survive_fortify::Fort;
 use crate::survive_loot::Ground;
@@ -154,6 +163,59 @@ fn packed_of(w: &mut SplitWhitespace) -> Option<Entry> {
     let turned = flag(w)?;
     let id = item_of(w)?;
     if count > 0 && count <= bag::stack(id) { Some(Entry { item: id, count: count, place: INSIDE, x: x, y: y, turned: turned }) } else { None }
+}
+
+fn colour_of(w: &mut SplitWhitespace) -> Option<Color> {
+    Some(Color { r: whole(w, 255.0)? as u8, g: whole(w, 255.0)? as u8, b: whole(w, 255.0)? as u8 })
+}
+
+fn tree_of(w: &mut SplitWhitespace) -> Option<GroveTree> {
+    let t = GroveTree {
+        x: number(w)? as f32,
+        y: number(w)? as f32,
+        h: number(w)? as f32,
+        height: number(w)? as f32,
+        spread: number(w)? as f32,
+        species: whole(w, (eztree::SPECIES - 1) as f64)? as u8,
+        variant: whole(w, (eztree::VARIANTS - 1) as f64)? as u8,
+        turn: whole(w, 255.0)? as u8,
+        leaf: colour_of(w)?,
+        bark: colour_of(w)?,
+        thin: number(w)? as f32,
+    };
+    let sound = t.height > 0.0 && t.height < 2000.0 && t.spread > 0.0 && t.spread < 100.0 && t.thin >= 0.0 && t.thin <= 1.0;
+    if sound { Some(t) } else { None }
+}
+
+fn log_of(w: &mut SplitWhitespace) -> Option<Log> {
+    let (x, y, z) = (number(w)?, number(w)?, number(w)?);
+    let (ux, uy) = (number(w)?, number(w)?);
+    let (r, cut, high) = (number(w)?, number(w)?, number(w)?);
+    let (crown, crown_r, rest) = (number(w)?, number(w)?, number(w)?);
+    let sound = (ux * ux + uy * uy - 1.0).abs() < 1.0e-3 && r > 0.0 && r < 200.0 && cut >= timber::STUMP.0 && cut <= timber::STUMP.1 && high >= 40.0 && high < 3000.0;
+    if !sound || crown < 0.0 || crown > high || crown_r < 0.0 || crown_r > 1000.0 || rest < 0.05 || rest > 2.3 {
+        return None;
+    }
+    let n = timber::lengths(high);
+    let gone = whole(w, ((1u32 << (n as u16)) - 1) as f64)? as u16;
+    let at = whole(w, (n - 1) as f64)? as u8;
+    let left = number(w)?;
+    if left < 0.0 || left > 1.0 {
+        return None;
+    }
+    let mut rest_of = w.clone();
+    let tree = if rest_of.next().is_some() { Some(tree_of(w)?) } else { None };
+    Some(Log { x: x, y: y, z: z, ux: ux, uy: uy, r: r, cut: cut, high: high, crown: crown, crown_r: crown_r, rest: rest, takes: 0.0, age: 0.0, told: FALLS, n: n, gone: gone, at: at, left: left, tree: tree }.landed())
+}
+
+fn log_text(l: &Log) -> String {
+    let mut s = format!("log {} {} {} {} {} {} {} {} {} {} {} {} {} {}", l.x, l.y, l.z, l.ux, l.uy, l.r, l.cut, l.high, l.crown, l.crown_r, l.rest, l.gone, l.at, l.left);
+    if let Some(t) = &l.tree {
+        s.push_str(&format!(" {} {} {} {} {} {} {} {}", t.x as f64, t.y as f64, t.h as f64, t.height as f64, t.spread as f64, t.species, t.variant, t.turn));
+        s.push_str(&format!(" {} {} {} {} {} {} {}", t.leaf.r, t.leaf.g, t.leaf.b, t.bark.r, t.bark.g, t.bark.b, t.thin as f64));
+    }
+    s.push('\n');
+    s
 }
 
 // Puts it into the garment, if it goes there: no line makes a pack that could not have been packed.
@@ -306,6 +368,11 @@ impl Game {
                 s.push_str(&format!("felled {} {} {} {}\n", r.kind, r.x, r.y, r.r));
             }
         }
+        for l in w.logs.list.iter() {
+            if w.is_kept(l.x, l.y) {
+                s.push_str(&log_text(l));
+            }
+        }
         if let Some(v) = &self.survival {
             for p in v.craft.props.iter() {
                 // (its age in steps, or the file would be written again and again for a fire that burns)
@@ -336,6 +403,7 @@ impl Game {
         let mut walls: Vec<WallHole> = Vec::new();
         let mut pieces: Vec<Wreck> = Vec::new();
         let mut felled: Vec<edits::Removal> = Vec::new();
+        let mut logs: Vec<Log> = Vec::new();
         let mut lying: Vec<Ground> = Vec::new();
         let mut forts: Vec<Fort> = Vec::new();
         let mut props: Vec<CraftProp> = Vec::new();
@@ -360,6 +428,7 @@ impl Game {
                 "prop" => props.extend(prop_of(&mut w)),
                 "plan" => plans.extend(plan_of(&mut w)),
                 "felled" => felled.extend(felled_of(&mut w)),
+                "log" => logs.extend(log_of(&mut w)),
                 "lies" => {
                     let g = lying_of(&mut w);
                     open = g.is_some();
@@ -378,8 +447,16 @@ impl Game {
             return 0;
         }
         self.world.put_kept(blocks, doors, walls, pieces, forts);
+        // a log without its `felled` line is dropped, and one whose tree the world does not take away
+        logs.retain(|l| felled.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y));
         if felled.len() > 0 {
             self.world.fell_again(felled);
+        }
+        for l in logs {
+            let down = self.world.cache.edits.removals.iter().any(|r| r.kind == edits::TREE && r.x == l.x && r.y == l.y);
+            if down && !self.world.logs.list.iter().any(|q| q.x == l.x && q.y == l.y) {
+                self.world.logs.add(l, self.ch.x, self.ch.y);
+            }
         }
         if let Some(v) = self.survival.as_mut() {
             for g in lying {

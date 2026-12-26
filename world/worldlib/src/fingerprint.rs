@@ -151,6 +151,19 @@ fn doors(g: &Game) -> u64 {
         m.long(b.z);
         m.long(b.left);
     }
+    // (nothing where no tree has been felled)
+    for l in g.world.logs.list.iter() {
+        m.long(l.x);
+        m.long(l.y);
+        m.long(l.ux);
+        m.long(l.uy);
+        m.long(l.rest);
+        m.long(l.age);
+        m.int(l.told as i64);
+        m.int(l.gone as i64);
+        m.int(l.at as i64);
+        m.long(l.left);
+    }
     m.get()
 }
 

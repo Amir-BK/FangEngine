@@ -149,6 +149,8 @@ pub mod survive_steady;
 pub mod survive_director;
 pub mod survive_crate;
 pub mod survive_break;
+pub mod survive_harm; // what breaks without a blow of the player's
+pub mod survive_timber; // what a felled tree does
 pub mod survive_build;
 pub mod survive_craft;
 pub mod survive_fortify;

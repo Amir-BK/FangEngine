@@ -49,6 +49,7 @@ mod sight;
 mod sights;
 mod signal;
 mod thrill;
+mod timber;
 mod sites;
 mod steady;
 mod swim;
@@ -92,6 +93,7 @@ fn main() {
     if part("lying") { lying::run(&mut c); }
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
+    if part("timber") { timber::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }
