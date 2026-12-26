@@ -1381,6 +1381,12 @@ impl World {
         if let Some(r) = self.raft_surface(x, y, z) {
             best = Some(best.map_or(r, |h| h.max(r)));
         }
+        if self.logs.any() {
+            // (and a felled tree that lies: logwalk.rs)
+            if let Some(l) = self.logs.surface(self, x, y, z) {
+                best = Some(best.map_or(l, |h| h.max(l)));
+            }
+        }
         if !self.houses {
             return best;
         }

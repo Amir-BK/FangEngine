@@ -2637,6 +2637,7 @@ impl Survival {
             if mx * mx + my * my > 0.0 || storey_off {
                 wading = world.footing(z.x, z.y) < world.water(z.x, z.y) - 2.0 && world.house_surface(z.x, z.y, z.z).is_none();
                 let pace = if wading { WADE } else { 1.0 };
+                let pace = pace * world.logs.pace(world, z.x, z.y, z.z);
                 if z.mind == Mind::Wander {
                     mx *= pace;
                     my *= pace;

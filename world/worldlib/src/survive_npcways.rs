@@ -205,6 +205,10 @@ fn gather(world: &World, lo: [f64; 2], hi: [f64; 2], z: f64, walls: bool, houses
         world.blocks.obstacles(mx, my, half * 1.5, out);
         out.retain(|o| o.kind != KIND_BLOCK || o.z0 < z + HEAD && o.top > z + STEP_UP);
     }
+    if world.logs.any() {
+        // (a felled tree is clambered over; only where it is a wall is it gone round: logwalk.rs)
+        world.logs.ways(world, mx, my, half * 1.5, z, out);
+    }
     world.open_houses_near(mx, my, half, houses);
     for k in 0..houses.len() {
         let h = &world.slots[houses[k].0].open[houses[k].1];

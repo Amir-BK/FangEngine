@@ -28,6 +28,7 @@ mod island;
 mod ladders;
 mod lens;
 mod life;
+mod logs;
 mod loot;
 mod lying;
 mod motion;
@@ -95,6 +96,7 @@ fn main() {
     if part("steady") { steady::run(&mut c); }
     if part("breaking") { breaking::run(&mut c); }
     if part("timber") { timber::run(&mut c); }
+    if part("logs") { logs::run(&mut c); }
     if part("building") { building::run(&mut c); }
     if part("wreck") { wreck::run(&mut c); }
     if part("keep") { keep::run(&mut c); }

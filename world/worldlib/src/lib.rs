@@ -21,6 +21,7 @@ pub mod bridge;
 pub mod carbody;
 pub mod blocks;
 pub mod logs; // the trees that have been felled
+pub mod logwalk; // and a log as something in the way
 pub mod keep; // what stays of the world round what the player has built
 pub mod breakwall;
 pub mod wreck; // broken furniture and doors

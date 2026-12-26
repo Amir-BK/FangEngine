@@ -11,6 +11,7 @@ use survival::timber;
 use crate::collide;
 use crate::game::Game;
 use crate::grove::GroveTree;
+use crate::logwalk::Squares;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
 use crate::skydive;
 use crate::world::World;
@@ -140,11 +141,12 @@ impl Log {
 pub struct Logs {
     pub list: Vec<Log>,
     pub stamp: u64, // another whenever one is felled, has settled, loses a length or goes: for who keeps something made of them
+    pub(crate) squares: Squares, // which of them are about a place (logwalk.rs): made again by `touch`
 }
 
 impl Logs {
     pub fn none() -> Logs {
-        Logs { list: Vec::new(), stamp: 0 }
+        Logs { list: Vec::new(), stamp: 0, squares: Squares::none() }
     }
 
     pub fn any(&self) -> bool {
@@ -153,6 +155,7 @@ impl Logs {
 
     pub fn touch(&mut self) {
         self.stamp = self.stamp.wrapping_add(1);
+        self.sort();
     }
 
     pub fn clear(&mut self) {
