@@ -451,7 +451,7 @@ impl Rides {
         who
     }
 
-    /// The vehicles that move with nobody at the wheel, by their numbers. `lines`: who has a line; a driver without one is nobody.
+    /// The vehicles that move with no input for them, by their numbers. `lines`: who has a line.
     #[unconfined]
     pub fn roll(&mut self, world: &mut World, lines: &[u16], near: &mut Vec<Obstacle>, late: &mut u32) {
         let mut k = 0;
@@ -465,7 +465,11 @@ impl Rides {
                 }
             }
             if !u.rests && (driver == 0 || !lines.contains(&driver)) {
-                let _ = self.step_one(world, k, 0, None, near, late);
+                // A car or bicycle whose driver has no line rolls out as one with nobody at the wheel: that does no harm on the ground. An
+                // aircraft let go of would fall, so it flies on as with nothing pressed for as long as its pilot keeps the stick (15 s, island.rt).
+                let held = u.ride.still(&fleetair::still_flying());
+                let press = if driver != 0 && flies_at_all(u.ride.kind()) { Some(&held) } else { None };
+                let _ = self.step_one(world, k, 0, press, near, late);
             }
             k += 1;
         }

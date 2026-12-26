@@ -88,6 +88,24 @@ impl Gang {
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
+    // The line of `k` breaks, and nothing more goes from him.
+    pub fn drop_line(&mut self, k: usize) {
+        self.all[k].socket = None;
+        self.all[k].who = 0;
+    }
+
+    // And he comes again with the key that he has: what he is told then says where and what he is.
+    pub fn come_back(&mut self, k: usize, url: &str) {
+        let w = &mut self.all[k];
+        w.socket = Socket::open(url).ok();
+        w.greeted = false;
+        w.id = 0;
+        w.place = 0;
+        w.own = None;
+        w.ride = None;
+        w.stands.clear();
+    }
+
     pub fn now(&self) -> f64 {
         self.from.elapsed().as_secs_f64()
     }
