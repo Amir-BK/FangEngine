@@ -46,9 +46,10 @@ pub enum GameMode {
     Online,
     TestMap, // worldlib's testmap.rs
     Royale,  // worldlib's royale.rs
+    ZombieRoyale, // the same with zombies
 }
 
-pub const MODE_COUNT: i32 = 9;
+pub const MODE_COUNT: i32 = 10;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
@@ -62,6 +63,7 @@ impl GameMode {
             GameMode::Online => 6,
             GameMode::TestMap => 7,
             GameMode::Royale => 8,
+            GameMode::ZombieRoyale => 9,
         }
     }
 
@@ -76,7 +78,8 @@ impl GameMode {
             5 => GameMode::Onslaught,
             6 => GameMode::Online,
             7 => GameMode::TestMap,
-            _ => GameMode::Royale,
+            8 => GameMode::Royale,
+            _ => GameMode::ZombieRoyale,
         }
     }
 
@@ -95,6 +98,7 @@ impl GameMode {
             GameMode::Online => "Online",
             GameMode::TestMap => "Test Map",
             GameMode::Royale => mode::ROYALE.name,
+            GameMode::ZombieRoyale => mode::ZOMBIE_ROYALE.name,
         }
     }
 
@@ -109,6 +113,7 @@ impl GameMode {
             GameMode::Online => "Walk the island together with other players",
             GameMode::TestMap => "A small island with every vehicle and item, no zombies",
             GameMode::Royale => "Jump over an island with 19 bots: the last one alive wins",
+            GameMode::ZombieRoyale => "Battle Royale among the dead: every shot calls them",
         }
     }
 
@@ -123,12 +128,18 @@ impl GameMode {
             GameMode::Online => "online",
             GameMode::TestMap => "testmap",
             GameMode::Royale => mode::ROYALE.key,
+            GameMode::ZombieRoyale => mode::ZOMBIE_ROYALE.key,
         }
     }
 
     // One of the ways to play the survival game?
     pub fn survival(&self) -> bool {
-        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap || *self == GameMode::Royale
+        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap || self.royale()
+    }
+
+    // Rounds of last one standing?
+    pub fn royale(&self) -> bool {
+        *self == GameMode::Royale || *self == GameMode::ZombieRoyale
     }
 
     pub fn from_key(s: &str) -> Option<GameMode> {
@@ -151,6 +162,8 @@ impl GameMode {
             Some(GameMode::TestMap)
         } else if t == mode::ROYALE.key {
             Some(GameMode::Royale)
+        } else if t == mode::ZOMBIE_ROYALE.key {
+            Some(GameMode::ZombieRoyale)
         } else {
             None
         }

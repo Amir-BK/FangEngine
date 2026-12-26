@@ -27,6 +27,7 @@ use worldgen::zones::{spot_biome, zone_for_chunk, Lobes, ZONE_FOREST};
 use crate::chunk::surf;
 use crate::doors::Doors;
 use crate::gfx::Pal;
+use crate::hedge;
 use crate::housewalk::HouseWalk;
 use crate::nightlights::{self, Lamp, LAMP_PORCH, LAMP_STREET};
 use crate::obstacle::{Obstacle, KIND_FENCE, KIND_POLE};
@@ -811,7 +812,7 @@ fn style_kind(style: u8) -> u8 {
 
 fn style_width(style: u8) -> f64 {
     if style == S_HEDGE {
-        18.0
+        hedge::WIDE
     } else {
         8.0
     }
@@ -1628,7 +1629,7 @@ fn fence_height(kind: u8) -> f64 {
     if kind == PROP_PICKET {
         33.0
     } else if kind == PROP_HEDGE {
-        34.0
+        hedge::HIGH
     } else if kind == PROP_RAIL {
         30.0
     } else {
@@ -1718,38 +1719,7 @@ fn draw_fence(b: &mut Batch, pal: &Pal, hn: &[f32; 121], l: &Local, p: &Prop) {
     let g0 = surf(hn, l.x - l.ux * half, l.y - l.uy * half);
     let g1 = surf(hn, l.x + l.ux * half, l.y + l.uy * half);
     if p.kind == PROP_HEDGE {
-        // a little higher or lower at each end, so that a long hedge is not a wall
-        let j0 = (draw(p.seed, 1, 350) - 0.5) * 6.0;
-        let j1 = (draw(p.seed, 2, 350) - 0.5) * 6.0;
-        let col = pick(pal, [0x4f7a37, 0x456e33, 0x5b8440, 0x4a7536], (draw(p.seed, 3, 350) * 4.0) as u8);
-        b.mat = MAT_FOLIAGE;
-        let w = p.wid * 0.5;
-        let w2 = w * 0.72;
-        let h0 = g0 + 34.0 + j0;
-        let h1 = g1 + 34.0 + j1;
-        let inside = l.at(0.0, 0.0, (g0 + g1) * 0.5 + 16.0);
-        for s in 0..2 {
-            let sg = if s == 0 { -1.0 } else { 1.0 };
-            let foot0 = l.at(-half, sg * w, g0 - 3.0);
-            let foot1 = l.at(half, sg * w, g1 - 3.0);
-            let mid0 = l.at(-half, sg * w, h0 - 8.0);
-            let mid1 = l.at(half, sg * w, h1 - 8.0);
-            let top0 = l.at(-half, sg * w2, h0);
-            let top1 = l.at(half, sg * w2, h1);
-            quad_pts(b, foot0, foot1, mid1, mid0, inside, col);
-            quad_pts(b, mid0, mid1, top1, top0, inside, col);
-        }
-        quad_pts(b, l.at(-half, -w2, h0), l.at(half, -w2, h1), l.at(half, w2, h1), l.at(-half, w2, h0), inside, col);
-        for e in 0..2 {
-            if e == 1 && !last {
-                continue;
-            }
-            let a = if e == 0 { -half } else { half };
-            let g = if e == 0 { g0 } else { g1 };
-            let h = if e == 0 { h0 } else { h1 };
-            quad_pts(b, l.at(a, -w, g - 3.0), l.at(a, w, g - 3.0), l.at(a, w2, h), l.at(a, -w2, h), inside, col);
-        }
-        b.mat = MAT_PLAIN;
+        hedge::Run { x: l.x, y: l.y, ox: p.x - l.x, oy: p.y - l.y, ux: l.ux, uy: l.uy, half: half }.draw(b, pal, hn, last);
         return;
     }
     let col = if p.kind == PROP_PICKET {

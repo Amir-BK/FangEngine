@@ -165,6 +165,7 @@ impl PlantField {
         let ch = &game.world.slots[i];
         groundcover::cover(&game.world.seed, &game.world.pal, ch, game.world.organic, &mut self.list);
         groundcover::crowns(&game.world.seed, &game.world.pal, ch, &mut self.list); // appends
+        worldlib::hedge::leaves(&game.world.pal, ch, &mut self.list); // and so does this
         self.slots[i] = Resident { live: true, cx: ch.cx, cy: ch.cy, epoch: game.world.epoch, made: ch.made, batch: [None; KINDS], turf: [[0; RANKS]; TILES], span: [[0.0; 2]; TILES], upto: [[0; RANKS]; KINDS] };
         self.live.push(i);
         for k in 0..KINDS {

@@ -324,6 +324,17 @@ pub const ROUND_GUNS: Chances = &[(item::PISTOL, 20), (item::REVOLVER, 9), (item
 // And what else.
 pub const ROUND_THINGS: Chances = &[(item::BANDAGE, 26), (item::MEDKIT, 9), (item::AMMO_9, 12), (item::SHELLS, 8), (item::AMMO_762, 6), (item::AMMO_556, 6), (item::AMMO_308, 6), (item::FIRE_BOTTLE, 5), (item::BAT, 3), (item::HATCHET, 3), (item::MACHETE, 3), (item::RED_DOT, 4), (item::SCOPE, 3), (item::BIG_MAGAZINE, 3), (item::FOREGRIP, 2), (item::SUPPRESSOR, 2), (item::HIKING_PACK, 3)];
 
+// And behind the fronts of the cupboards, wardrobes and drawers, each of which has its own draw: small things mostly, rounds first.
+pub const ROUND_SHUT: Chances = &[(item::AMMO_9, 22), (item::SHELLS, 12), (item::AMMO_762, 9), (item::AMMO_556, 9), (item::AMMO_308, 8), (item::AMMO_44, 5), (item::BOLTS, 2), (item::BANDAGE, 17), (item::MEDKIT, 3), (item::FIRE_BOTTLE, 4), (item::SUPPRESSOR, 2), (item::RED_DOT, 2), (item::SCOPE, 2), (item::BIG_MAGAZINE, 2), (item::VEST, 2), (item::TACTICAL_PACK, 1), (item::PISTOL, 2), (item::REVOLVER, 1)];
+// Of 100 of them, those that have something: it is inside in six of ten, else on top (worldlib's spots.rs). (The owner opened many and found all of
+// them empty: 5 of 100 were not, when only the room's few things lay in them.)
+pub const ROUND_SHUT_PERCENT: f64 = 60.0;
+
+// A piece with fronts that open (worldlib's furniture::opens).
+fn has_fronts(piece: u8) -> bool {
+    piece == WARDROBE || piece == FRIDGE || piece == COUNTER || piece == SINK || piece == SHOE_CABINET || piece == DRESSER || piece == NIGHTSTAND || piece == TV
+}
+
 // One of a list by weight.
 fn drawn(rng: &mut Rng, list: Chances) -> item::ItemId {
     let all: u32 = list.iter().map(|e| e.1).sum();
@@ -374,6 +385,14 @@ pub fn round_room(seed: u32, sure: bool, room: u8, pieces: &[u8], out: &mut Vec<
         if is {
             let d = item::def(what);
             out.push(Rolled { stack: Stack { item: what, count: if d.kind == item::Kind::Ammo { d.pickup * 2 } else { d.pickup } }, at: place(open, pick) });
+        }
+    }
+    // (after all the others, by dice of their own)
+    let mut rng = Rng::new(seed ^ 0x51D3_0A2F);
+    for p in 0..pieces.len() {
+        let (is, what) = (roll(&mut rng) * 100.0 < ROUND_SHUT_PERCENT, drawn(&mut rng, ROUND_SHUT));
+        if is && has_fronts(pieces[p]) && !out.iter().any(|o| o.at == p) {
+            out.push(Rolled { stack: Stack { item: what, count: item::def(what).pickup }, at: p });
         }
     }
 }
