@@ -7,6 +7,10 @@
 // uploaded once by the Vulkan host), and their collision boxes are put into the chunk's obstacle list, so that walkers, zombies, the
 // aeroplane and the driven car all stop at them. A car the player has taken is remembered as gone from its chunk, and one that was left
 // stands where it was left for as long as the program runs (in the world of its seed and town layout).
+//
+// In a world shared with others (`shared`) the server has the cars: what stands in a chunk is what World::fleet_in says (fleet.rs), and
+// the obstacle lists are fleet.rs's too. Here they are only drawn: the standing ones, one's own as the server has it, and the others
+// that roll (convoy.rs), with what a report does not say of them, the turn of the wheels and the engine.
 
 use fang::batch::Batch;
 use fang::host::{Input, BUTTON_LEFT};
@@ -25,6 +29,7 @@ use crate::convoy::{Convoy, Rolling};
 use crate::drivetrain::{self, Drivetrain, Rules};
 use crate::editfile;
 use crate::fingerprint::Mix;
+use crate::fleet::{Standing, CAR};
 use crate::flight::Flight;
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
@@ -45,6 +50,10 @@ const CAM_BACK: f64 = 460.0; // the chase camera: its distance from a point abov
 const CAM_UP: f64 = 75.0;
 const CAM_PITCH: f32 = -0.22;
 const LOOK_HOLD: f32 = 2.5; // seconds after the mouse was last moved before the view comes back behind the car
+const STRIDE: f64 = 300.0;  // farther than this in one frame and one of the others' was put elsewhere: its wheels do not spin for it
+const STARTS: f64 = 20.0;   // game units a second gained in a second: slower than STARTS_FROM and gaining no more, a car is not being driven off
+const STARTS_FROM: f64 = 5.0;
+const ROLLS_OUT: f64 = -150.0; // losing more than this a second, the throttle is shut (cardrive::COAST is 300)
 
 // A car that stands somewhere in a chunk.
 #[derive(Clone, Copy)]
@@ -71,6 +80,7 @@ struct Group {
     stamp: u32,  // changes whenever the batch does
     dirty: bool, // the chunk's obstacles do not have this list of cars yet
     stale: bool, // an edit has touched the chunk: its cars are to be worked out again, and stand as they are until then
+    mark: u64,   // shared: World::fleet_mark as it was when the chunk was asked
 }
 
 #[derive(Clone, Copy)]
@@ -142,9 +152,54 @@ pub struct Smashed {
     pub metal: bool, // a street lamp
 }
 
+// One of the others' cars that rolls, as it is kept from frame to frame.
+#[derive(Clone, Copy)]
+struct Other {
+    id: u32,
+    x: f64,
+    y: f64,
+    spin: f64,  // how far its wheels have turned, radians
+    pace: f64,  // game units a second, either way,
+    gains: f64, // and what it gains of them in a second, evened out
+    train: Drivetrain,
+}
+
+// What its driver presses, as far as the way it goes tells, -1 to 1 (for drivetrain.rs): the brake when its lamps are lit, nothing when
+// it only rolls out, else what holds its speed and more the faster it gathers it.
+pub fn pedal_of(speed: f64, gains: f64, slows: bool) -> f32 {
+    let way: f64 = if speed < 0.0 { -1.0 } else { 1.0 };
+    if slows {
+        return -way as f32;
+    }
+    if (speed.abs() < STARTS_FROM && gains < STARTS) || gains < ROLLS_OUT {
+        return 0.0;
+    }
+    (way * (0.35 + gains / 400.0).max(0.2).min(1.0)) as f32
+}
+
+// Is there a mesh that looks so?
+fn drawn_as(looks: &[u8; 3]) -> bool {
+    (looks[0] as usize) < ALL_STYLES && (looks[1] as usize) < carbody::LOOKS && (looks[2] as usize) < PAINTS
+}
+
+// The bones of a car whose wheels are steered and have turned so far.
+fn bones_of(steer: f64, spin: f64) -> Vec<Mat4> {
+    let steer = (steer as f32) * STEER_LOCK;
+    let spin = Mat4::rotation_z(-(spin as f32));
+    let mut bones: Vec<Mat4> = Vec::new();
+    bones.push(Mat4::IDENTITY);
+    for b in 1..BONES {
+        let turn = if b <= 2 { Mat4::rotation_y(steer) } else { Mat4::IDENTITY };
+        bones.push(Mat4::translation(bone_rest(b)).mul(&turn).mul(&spin));
+    }
+    bones
+}
+
 pub struct Cars {
     pub shared: bool, // the server has them: what stands where is fleet.rs's, what rolls convoy.rs's, and nothing here moves one
     under: u32,       // the record of the one that is shown as one's own there
+    fleet: u32,       // World::fleet_version as the groups have it there
+    others: Vec<Other>,
     pub smash: bool,           // fences give way (survival)
     pub smashed: Vec<Smashed>, // in this frame
     pub stuck: f32,            // seconds the driver has been on the pedals and the car has not moved
@@ -321,11 +376,13 @@ impl Cars {
         }
         let mut groups: Vec<Group> = Vec::new();
         for _i in 0..(RING * RING) {
-            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
+            groups.push(Group { live: false, cx: 0, cy: 0, parked: Vec::new(), cars: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false, mark: 0 });
         }
         Cars {
             shared: false,
             under: 0,
+            fleet: 0,
+            others: Vec::new(),
             meshes: meshes,
             rich: false,
             shapes: Vec::new(),
@@ -503,8 +560,13 @@ impl Cars {
                 cars.push(car_at(world, l.state, l.style, l.paint, l.look, -1, l.id));
             }
         }
-        let ox = (cx as f64) * 1000.0;
-        let oy = (cy as f64) * 1000.0;
+        self.bake_group(i, cars);
+    }
+
+    // The standing cars of group i are these: their triangles.
+    fn bake_group(&mut self, i: usize, cars: Vec<Car>) {
+        let ox = (self.groups[i].cx as f64) * 1000.0;
+        let oy = (self.groups[i].cy as f64) * 1000.0;
         let mut b = Batch::new();
         let mut far = Batch::new();
         for k in 0..cars.len() {
@@ -526,6 +588,42 @@ impl Cars {
         g.far = far;
         g.stamp = self.stamps;
         g.dirty = true;
+    }
+
+    // The cars standing in the chunk of group i in a shared world: what the server has there (World::fleet_in). A chunk that is not there
+    // any more is asked again when it is.
+    fn ask(&mut self, i: usize, world: &mut World) {
+        let (cx, cy) = (self.groups[i].cx, self.groups[i].cy);
+        if !Cars::ready(world, cx, cy) {
+            self.groups[i].live = false;
+            return;
+        }
+        let mut standing: Vec<Standing> = Vec::new();
+        world.fleet_in(cx, cy, &mut standing);
+        let mut cars: Vec<Car> = Vec::new();
+        for s in standing.iter() {
+            let t = &s.stand;
+            if t.home.kind == CAR && drawn_as(&[t.style, t.look, t.paint]) {
+                let state = CarState::at(f64::from_bits(t.x), f64::from_bits(t.y), f64::from_bits(t.angle));
+                cars.push(car_at(world, state, t.style, t.paint, t.look, -1, s.id));
+            }
+        }
+        self.groups[i].mark = world.fleet_mark(cx, cy);
+        self.bake_group(i, cars);
+    }
+
+    // When the server's records have changed, the chunks that they reach are asked again, at once: a car that is driven off is gone from
+    // its place in the frame in which it is drawn rolling.
+    fn follow(&mut self, world: &mut World) {
+        if world.fleet_version() == self.fleet {
+            return;
+        }
+        self.fleet = world.fleet_version();
+        for i in 0..self.groups.len() {
+            if self.groups[i].live && world.fleet_mark(self.groups[i].cx, self.groups[i].cy) != self.groups[i].mark {
+                self.ask(i, world);
+            }
+        }
     }
 
     // Puts group i's cars into its chunk's obstacle list where they are not there (a chunk built again has lost them).
@@ -583,6 +681,15 @@ impl Cars {
 
     fn fill(&mut self, world: &mut World, cx: i32, cy: i32) {
         let i = Cars::slot(cx, cy);
+        if self.shared {
+            let g = &mut self.groups[i];
+            g.live = true;
+            g.stale = false;
+            g.cx = cx;
+            g.cy = cy;
+            self.ask(i, world);
+            return;
+        }
         let seed = world.seed;
         let ctx = Ctx::new(&seed, &mut world.cache, cx, cy);
         {
@@ -624,6 +731,9 @@ impl Cars {
     // Once a frame, after the world has streamed: the nearest chunks without their cars, or with stale ones, get them, a few at a time.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
         self.retag(world);
+        if self.shared {
+            self.follow(world);
+        }
         let rad = CAR_RADIUS.min(world.radius - 1);
         let mut filled = 0;
         for ring in 0..(rad + 1) {
@@ -999,8 +1109,85 @@ impl Cars {
         self.chase(&d, input, mouse_sens);
     }
 
-    // Once a frame in a shared world, after `stream`: the others' cars that roll.
-    pub fn others(&mut self, _world: &World, _convoy: &Convoy, _dt: f32) {}
+    // Once a frame in a shared world, after `stream`: the others' cars that roll. Their wheels turn by the way they have gone, and their
+    // engines by the drivetrain that the driven one has. (The convoy is the one of the frame before: what is drawn is asked of it anew.)
+    pub fn others(&mut self, _world: &World, convoy: &Convoy, dt: f32) {
+        let mut next: Vec<Other> = Vec::new();
+        for v in convoy.rolling.iter() {
+            if v.kind != CAR || !drawn_as(&v.looks) {
+                continue;
+            }
+            if self.rich {
+                self.ensure(v.looks[1], v.looks[2]);
+            }
+            let rules = rules_of(v.looks[0]);
+            let mut o = match self.others.iter().find(|o| o.id == v.id) {
+                Some(o) => *o,
+                None => Other { id: v.id, x: v.x, y: v.y, spin: 0.0, pace: v.speed.abs(), gains: 0.0, train: Drivetrain::new(rules) },
+            };
+            if dt > 0.0 {
+                let state = CarState::at(v.x, v.y, v.angle);
+                let h = world_point(&state, 1.0, 0.0);
+                let along = (v.x - o.x) * (h.0 - v.x) + (v.y - o.y) * (h.1 - v.y);
+                if along.abs() < STRIDE {
+                    o.spin = wrap64(o.spin + along / WHEEL_R);
+                }
+                let pace = v.speed.abs();
+                o.gains += ((pace - o.pace) / (dt as f64) - o.gains) * (5.0 * dt as f64).min(1.0);
+                o.pace = pace;
+                o.train.step(rules, v.speed as f32, cardrive::vehicle_spec(v.looks[0]).max_speed as f32, pedal_of(v.speed, o.gains, v.slows), v.steer as f32, dt);
+            }
+            o.x = v.x;
+            o.y = v.y;
+            next.push(o);
+        }
+        self.others = next;
+    }
+
+    // The record of the car that is shown as one's own in a shared world: it is not one of the others, though the convoy may have it too.
+    pub fn own(&self) -> Option<u32> {
+        if self.shared && self.driven.is_some() { Some(self.under) } else { None }
+    }
+
+    // The engine of one of the others', as `others` has it.
+    pub fn other_train(&self, id: u32) -> Option<Drivetrain> {
+        self.others.iter().find(|o| o.id == id).map(|o| o.train)
+    }
+
+    // One of the others' as it is drawn, relative to the renderer's origin (ox, oy); `far`: with less to it (the richer look only).
+    // None: not a car, or its mesh has yet to be made (`others` does that).
+    pub fn other_view(&self, v: &Rolling, far: bool, ox: f64, oy: f64) -> Option<CarView> {
+        if v.kind != CAR || !drawn_as(&v.looks) {
+            return None;
+        }
+        let mesh = if self.rich {
+            let i = shape_index(v.looks[1], v.looks[2], far);
+            if self.shapes.get(i).map_or(true, |m| m.indices.len() == 0) {
+                return None;
+            }
+            i
+        } else {
+            (v.looks[0] as usize) * PAINTS + (v.looks[2] as usize)
+        };
+        let spin = self.others.iter().find(|o| o.id == v.id).map_or(0.0, |o| o.spin);
+        let state = CarState::at(v.x, v.y, v.angle);
+        Some(CarView { mesh: mesh, bones: bones_of(v.steer, spin), model: model_matrix(&state, v.z, v.pitch, v.roll, ox, oy), braking: v.slows })
+    }
+
+    // The standing cars that the server has a record of, in the chunks that are drawn (as `group` has them): the record and the place.
+    pub fn standing_records(&self, ccx: i32, ccy: i32, radius: i32, out: &mut Vec<(u32, f64, f64)>) {
+        let r = CAR_RADIUS.min(radius);
+        for g in self.groups.iter() {
+            if !self.shared || !g.live || (g.cx - ccx).abs() > r || (g.cy - ccy).abs() > r {
+                continue;
+            }
+            for c in g.cars.iter() {
+                if c.left != 0 {
+                    out.push((c.left, c.state.x, c.state.y));
+                }
+            }
+        }
+    }
 
     // The chase camera: its heading eases after the car's, the mouse turns and tilts it, and it comes back when the mouse rests.
     fn chase(&mut self, d: &Driven, input: &Input, mouse_sens: f32) {
@@ -1087,14 +1274,7 @@ impl Cars {
             Some(d) => d,
             None => return None,
         };
-        let steer = (d.state.steer as f32) * STEER_LOCK;
-        let spin = Mat4::rotation_z(-(d.spin as f32));
-        let mut bones: Vec<Mat4> = Vec::new();
-        bones.push(Mat4::IDENTITY);
-        for b in 1..BONES {
-            let turn = if b <= 2 { Mat4::rotation_y(steer) } else { Mat4::IDENTITY };
-            bones.push(Mat4::translation(bone_rest(b)).mul(&turn).mul(&spin));
-        }
+        let bones = bones_of(d.state.steer, d.spin);
         let mesh = if self.rich { shape_index(d.look, d.paint, false) } else { (d.style as usize) * PAINTS + (d.paint as usize) };
         Some(CarView { mesh: mesh, bones: bones, model: model_matrix(&d.state, d.z, d.pitch, d.roll, ox, oy), braking: d.braking })
     }
