@@ -165,7 +165,7 @@ vec3 lk_haze(vec3 col, vec3 rel, vec3 l, float start, float end) {
     if (day.haze.x > 0.0) {
         share += (1.0 - share) * wx_haze(dir, dist);
     }
-    return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), share);
+    return wx_misted(mix(col, lk_sky(lk_air_way(dir), l), share), dir, dist, l);
 #else
     return mix(col, lk_sky(normalize(vec3(dir.x, 0.0, dir.z)), l), lk_haze_share(dist, start, end));
 #endif

@@ -35,7 +35,7 @@ const HELP: [&str; 13] = [
     "towns          the towns around, nearest first    markers: the map's, right click on it sets one",
     "map            the map, open or closed (as M does)    where: where you are",
     "time 21:30     the time of day (with the richer look)",
-    "weather rain   or clear, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
+    "weather rain   or clear, mist, windy, storm, snow, blizzard, auto (the world's own), off (richer look)",
     "onslaught      the zombie horde begins (as O does)",
     "settings       the settings menu (or Esc)    help edit: changing the world; edit (F2): aim and click",
 ];

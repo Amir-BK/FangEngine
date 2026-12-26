@@ -9,8 +9,8 @@
 use fang::batch::{Batch, MAT_ENAMEL, MAT_LAMP, MAT_LIT, MAT_PLAIN};
 use fang::color::Color;
 use fang::host::Input;
-use fang::math::{cos, exp2, log2, sin, Vec3, PI};
-use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_STARS};
+use fang::math::{cos, sin, Vec3, PI};
+use fangvk::gpu::{Environment, Gpu, DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS};
 use fangvk::mesh::{push_batch, Vertex};
 use worldlib::cardrive::HALF_LENGTH;
 use worldlib::statuepark_hall;
@@ -35,13 +35,6 @@ const STREET_LAMPS: usize = 32; // the nearest of each kind that light the world
 const PORCH_LAMPS: usize = DAY_LAMPS - STREET_LAMPS;
 const STREET_REACH: f32 = 75.0; // and no farther than this from the point the camera looks at, renderer units (3 m)
 const PORCH_REACH: f32 = 36.0;
-const MIST_FROM: f32 = 5.0; // where the mist of the night begins, renderer units of 3 m,
-const MIST_TO: f32 = 62.0; // and where nothing is seen through it
-const MIST_UNDER: f32 = 8.0; // it lies on the ground: a camera higher over it than this begins to see over the mist,
-const MIST_OVER: f32 = 50.0; // and from here it is gone,
-const FLYER_UNDER: f32 = 1.5; // but who flies, or hangs under a parachute, looks out over it as soon as they are off the ground: they find the way by it,
-const FLYER_OVER: f32 = 8.0; // at dusk and at night too
-const MIST_EASE: f32 = 0.04; // of the way in a frame, as the ground under the camera rises and falls
 const FIRE_FLAMES: usize = 34; // of one fire
 const FLAME_SEEN: f32 = 60.0; // the park's flame lights and moves this near
 const FIRE_LAMPS: usize = 12; // burning zombies give light while fewer lamps than this are taken
@@ -225,7 +218,6 @@ pub struct Daylight {
     label: f32, // seconds the time is still shown
     inside: f32, // how far the player has gone indoors, for the torch
     used: f32, // how used the eyes are to the dark, 0 to 1
-    risen: f32, // how far the camera has come out of the mist, 0 to 1
     block: Vec<f32>,
     street: Nearest,
     porch: Nearest,
@@ -280,7 +272,6 @@ impl Daylight {
             label: 0.0,
             inside: 0.0,
             used: 0.0,
-            risen: 0.0,
             block: vec![0.0; DAY_FLOATS],
             street: Nearest { cap: STREET_LAMPS, list: Vec::new() },
             porch: Nearest { cap: PORCH_LAMPS, list: Vec::new() },
@@ -404,6 +395,11 @@ impl Daylight {
         k
     }
 
+    // The hour and how many midnights have gone by, for what the weather does with them.
+    pub fn when(&self) -> (f32, f32) {
+        (self.hours, self.days)
+    }
+
     // How far the lamps are on, 0 to 1 (a driven car's head lamps with them): 0 while no time of day is set. For the dashboard.
     pub fn lamps_on(&self) -> f32 {
         if self.on { self.light(self.hours, 0.0)[26] } else { 0.0 }
@@ -441,7 +437,8 @@ impl Daylight {
             for i in 1..4 {
                 k[i] *= 1.0 - DARK_MOON * night;
             }
-            for i in 5..11 {
+            // (the glow round the sun with it: alone in a darkened sky it was a red wall)
+            for i in 5..14 {
                 k[i] *= 1.0 - DARK_SKY * night;
             }
             for i in 14..23 {
@@ -494,6 +491,9 @@ impl Daylight {
             let w = a.block(camera_at.y);
             for i in 0..8 {
                 self.block[44 + i] = w[i];
+            }
+            for i in 0..4 {
+                self.block[DAY_MIST * 4 + i] = a.mist[i];
             }
         }
         self.block[46] = camera_at.y; // the air thins with the height, weather or not
@@ -565,18 +565,6 @@ impl Daylight {
 
         env.light_dir = light_direction(h, phase.behind);
         env.fog_color = finished(k[8], k[9], k[10], exposure);
-        if game.survival.is_some() {
-            // mist: thick at night and in the first hours of the morning
-            let much = night.max(1.0 - smooth(8.5, 10.5, h)).max(smooth(17.5, 19.5, h));
-            let x = (camera_at.x as f64) * 100.0 + game.ox;
-            let y = (camera_at.z as f64) * 100.0 + game.oy;
-            let over = camera_at.y - (game.world.surface(x, y).max(game.world.water(x, y)) * 0.01) as f32;
-            let (under, out) = if game.aboard() || game.dive.is_some() { (FLYER_UNDER, FLYER_OVER) } else { (MIST_UNDER, MIST_OVER) };
-            self.risen += (smooth(under, out, over) - self.risen) * MIST_EASE;
-            let much = much * (1.0 - self.risen);
-            env.fog_start *= exp2(log2(MIST_FROM / env.fog_start.max(MIST_FROM)) * much);
-            env.fog_end *= exp2(log2(MIST_TO / env.fog_end.max(MIST_TO)) * much);
-        }
         env.sky_top = finished(k[5], k[6], k[7], exposure);
         env.sun_glow *= (1.0 - night) * clear;
         gpu.look_day(Some(&self.block))
