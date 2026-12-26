@@ -244,9 +244,11 @@ fn ferry(check: &mut Check, s: &mut Live) {
     s.press(1, KEY_F, 0.1);
     s.run(2.5);
     check.line(slow && s.place(1).is_none() && s.swims(1), "F gets the one at the rail off while the other is aboard: he swims");
+    let before = s.led(0).corrected;
     s.press(0, KEY_F, 0.1);
     s.run(3.0);
     check.line(s.place(0).is_none() && up(s, 0), &format!("the last one off stands on her deck, {:.0} units over the sea", s.led(0).feet.place()[2] - WATER_Y));
+    check.timed(s.led(0).corrected == before, &format!("and getting off there corrects nothing: {} corrections, the worst of {:.2} units", s.led(0).corrected - before, s.led(0).worst));
     let (was, wrong) = (s.led(0).feet.place(), s.led(0).corrected);
     s.press(0, KEY_UP, 1.0);
     s.run(0.8);
