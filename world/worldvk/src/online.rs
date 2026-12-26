@@ -23,7 +23,7 @@ use survival::weapon::FISTS;
 
 use crate::figures::Figures;
 use crate::onlinebag::BagView;
-use crate::onlinefleet::FleetView;
+use crate::onlinefleet::{figure_in, FleetView};
 use crate::screen;
 use crate::survhud_draw::PROMPT;
 
@@ -376,11 +376,24 @@ impl Online {
                     eprintln!("worldvk: online: {} wears {}", company.list[i].name, wears.summary());
                 }
             }
-            // Who sits in a vehicle is not on foot: a cyclist rides his bicycle, and who is in a car is named over its roof.
-            let seated = game.led.as_ref().and_then(|l| l.convoy.seat_of(who).and_then(|(id, _)| l.convoy.stand(id).map(|s| (id, s.home.kind))));
-            if let Some((id, kind)) = seated.filter(|s| s.1 == CAR || s.1 == BIKE) {
+            // Who sits in a vehicle is not on foot: a cyclist rides his bicycle, and who is in a car sits on its seats, behind the glass.
+            let seated = game.led.as_ref().and_then(|l| l.convoy.seat_of(who).and_then(|(id, place)| l.convoy.stand(id).map(|s| (id, place, s.home.kind))));
+            if let Some((id, place, kind)) = seated.filter(|s| s.2 == CAR || s.2 == BIKE) {
                 b.seen = false;
-                if kind == BIKE {
+                if (kind == BIKE && b.ch.seated()) || (kind == CAR && b.ch.riding()) {
+                    b.ch.place(b.ch.x, b.ch.y, b.ch.yaw); // from the one into the other
+                }
+                if kind == CAR {
+                    if let Some((s, at)) = figure_in(game, id, place) {
+                        let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
+                        b.far = (dx * dx + dy * dy).sqrt();
+                        b.ch.sit(s, dt);
+                        b.ch.x = at[0];
+                        b.ch.y = at[1];
+                        b.ch.z = at[2];
+                        b.seen = true;
+                    }
+                } else {
                     let rolls = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id));
                     if let Some(p) = rolls.and_then(|v| game.bikes.as_ref().and_then(|bikes| bikes.other_pedals(v))) {
                         let (dx, dy) = (p.x - game.cam.x, p.y - game.cam.y);
@@ -393,8 +406,8 @@ impl Online {
             }
             b.seen = shown.is_some();
             if let Some(s) = shown {
-                if b.ch.riding() {
-                    b.ch.place(s.at[0], s.at[1], s.yaw); // it has got off
+                if b.ch.riding() || b.ch.seated() {
+                    b.ch.place(s.at[0], s.at[1], s.yaw); // it has got off, or out
                 }
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
                 b.far = (dx * dx + dy * dy).sqrt();
@@ -435,7 +448,7 @@ impl Online {
         let p = led.shown().at;
         let mut others = String::new();
         for b in self.bodies.iter() {
-            if b.seen {
+            if b.seen && !b.ch.seated() {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
@@ -496,7 +509,8 @@ impl Online {
             let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
             let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
             for b in self.bodies.iter() {
-                if !b.seen || b.far > NAMED {
+                if !b.seen || b.far > NAMED || b.ch.seated() {
+                    // (who sits in a car is named in the car's line)
                     continue;
                 }
                 let v = place(game, b.ch.x, b.ch.y, b.ch.z + (PLAYER_HEIGHT as f64) * 1.2) - camera.position;

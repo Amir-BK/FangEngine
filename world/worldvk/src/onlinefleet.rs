@@ -7,10 +7,13 @@ use fang::color::Color;
 use fang::math::{tan, Mat4, Vec3};
 use fangvk::gpu::Gpu;
 use fangvk::mesh::{push_skinned, Vertex, VERTEX_BYTES};
+use worldlib::boats::{Pose, Seated};
+use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
 use worldlib::fleet::{BIKE, CAR};
 use worldlib::game::Game;
+use worldlib::rigdata;
 
 use crate::cardraw;
 
@@ -22,6 +25,7 @@ const LAMPS_ON: f32 = 0.3; // the day's lamps are on from here (Daylight::lamps_
 const OVER_ROOF: f64 = 85.0; // game units from the road to the names over a car
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
+const SEEN_INSIDE: f64 = 3000.0; // game units (90 m): farther off nothing is made out through a car's glass
 
 fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(((x - game.ox) * 0.01) as f32, (z * 0.01) as f32, ((y - game.oy) * 0.01) as f32)
@@ -31,6 +35,37 @@ fn place(game: &Game, x: f64, y: f64, z: f64) -> Vec3 {
 fn near(game: &Game, x: f64, y: f64) -> bool {
     let r = CAR_RADIUS.min(game.world.radius);
     ((x / 1000.0).floor() as i32 - game.ccx).abs() <= r && ((y / 1000.0).floor() as i32 - game.ccy).abs() <= r
+}
+
+// The figure of one who sits at `place` of the car with record `id`, where that car is drawn (one's own as its keeper has it, another's
+// as the convoy has it), and the car's place. None: no such car is drawn, or too far off to be looked into.
+pub fn figure_in(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> {
+    let own = game.cars.as_ref().filter(|c| c.own() == Some(id)).and_then(|c| c.driven.as_ref().map(|d| ([d.state.x, d.state.y, d.z], d.state.angle, d.pitch, d.roll, d.look)));
+    let other = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id && v.kind == CAR).map(|v| ([v.x, v.y, v.z], v.angle, v.pitch, v.roll, v.looks[1])));
+    let (at, angle, pitch, roll, look) = match own.or(other) {
+        Some(c) => c,
+        None => return None,
+    };
+    let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
+    if (look as usize) >= carbody::LOOKS || dx * dx + dy * dy > SEEN_INSIDE * SEEN_INSIDE {
+        return None;
+    }
+    let s = match carbody::seat_at(look, place) {
+        Some(s) => s,
+        None => return None,
+    };
+    let (x, y, z) = (s[0], s[1], s[2]);
+    // (the car's x, y, z are the renderer's x, z, y) the driver's hands on the wheel's rim, another's in his lap
+    let hand = |side: f32| {
+        if place == 0 {
+            Vec3::new((x + 16.5) * 0.01, 0.36, (y + 7.0 * side) * 0.01)
+        } else {
+            Vec3::new((x + 9.0) * 0.01, (z + 3.0) * 0.01, (y + 6.0 * side) * 0.01)
+        }
+    };
+    let clip = if place == 0 { rigdata::CLIP_DRIVE } else { rigdata::CLIP_SIT };
+    let seated = Seated { clip: clip, x: at[0], y: at[1], angle: angle, pose: Pose { z: at[2], pitch: pitch, roll: roll }, seat: Vec3::new(x * 0.01, z * 0.01, y * 0.01), floor: 0.13, aft: false, left: hand(-1.0), right: hand(1.0), lean: -0.15 };
+    Some((seated, at))
 }
 
 // A vehicle in use, where it is drawn: one of the others', or one's own.
@@ -152,10 +187,16 @@ impl FleetView {
             if text.is_empty() || d < 0.3 || v.length() > NAMED {
                 continue;
             }
+            // (with how far it is, as the name of one on foot has it)
+            let (dx, dy) = (car.x - game.cam.x, car.y - game.cam.y);
+            let far = (dx * dx + dy * dy).sqrt();
+            if far > 1500.0 {
+                text = format!("{}  {} m", text, (far * 0.03) as i32);
+            }
             let x = 0.5 * (w as f32) + v.dot(right) / d * focal - 0.5 * (gpu.hud_label_width(size, &text) as f32);
             let y = 0.5 * (h as f32) - v.dot(up) / d * focal - 7.0 * (size as f32);
             if x > -200.0 && x < w as f32 && y > 0.0 && y < h as f32 {
-                gpu.hud_label(x as i32, y as i32, size, WHITE, 0.9, &text);
+                gpu.hud_label(x as i32, y as i32, size, WHITE, if far > 1500.0 { 0.6 } else { 0.9 }, &text);
             }
         }
     }
