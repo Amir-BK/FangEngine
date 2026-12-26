@@ -1585,7 +1585,7 @@ fn sideboard(st: &Storey, plan: &HousePlan, room: &mut Room) {
         }
     }
     if let Some((x, y)) = at {
-        if let Some(d) = near_wall(st, plan, room, DRESSER, 46.0, 16.0, 25.0, x, y, 24.0) {
+        if let Some(d) = near_wall(st, plan, room, DRESSER, 44.0, 16.0, 25.0, x, y, 24.0) {
             picture(st, plan, room, Some(d));
         }
     }
