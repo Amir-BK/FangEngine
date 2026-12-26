@@ -1407,10 +1407,10 @@ fn round_furniture(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) 
 
 // What one that hunts knows beside the doors: windows it can climb through, and a way round the furniture.
 pub(crate) struct Wits<'a> {
-    sills: bool,
-    pathed: bool,
-    rooms: &'a mut Rooms,
-    scratch: &'a mut Vec<Obstacle>,
+    pub(crate) sills: bool,
+    pub(crate) pathed: bool,
+    pub(crate) rooms: &'a mut Rooms,
+    pub(crate) scratch: &'a mut Vec<Obstacle>,
 }
 
 // The same as inside_the_house round the furniture. None on a stair and close before one, or if no way was found.
