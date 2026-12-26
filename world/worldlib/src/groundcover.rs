@@ -33,8 +33,10 @@ pub const TURF: usize = 9; // a patch of thin blades: what makes a meadow of the
 pub const SHRUB: usize = 10; // a bush of the wood's edge, waist high
 pub const SPRAY: usize = 11; // leaves on a broadleaf crown
 pub const NEEDLES: usize = 12; // drooping points on a pine's tiers
-pub const KINDS: usize = 13;
-pub const FIRST_CROWN: usize = SPRAY; // kinds from here on are on the trees
+pub const HEDGE_SIDE: usize = 13; // leaves on the side of a hedge (hedge.rs)
+pub const HEDGE_TOP: usize = 14; // and on its top
+pub const KINDS: usize = 15;
+pub const FIRST_CROWN: usize = SPRAY; // kinds from here on are on the trees and the hedges
 
 pub const PATCHES: i32 = 4; // of turf, at most, to a spot
 pub const STEP: f64 = 26.0; // one spot for a plant in every square of this side, game units
@@ -304,6 +306,38 @@ fn needles(b: &mut Batch) {
     }
 }
 
+// A patch of the small leaves of a clipped hedge: on its side, facing +x and hanging down from its place (what lies below that keeps still
+// in the wind, so that no storm lifts the leaves off the hedge), or on its top, along x.
+fn clipped(b: &mut Batch, top: bool) {
+    b.mat = MAT_LEAF;
+    let s = if top { 17 } else { 16 };
+    for i in 0..24 {
+        // evenly over the patch: how far out of the hedge, and where on it
+        let u = 1.9 * (((i as f64) + 0.5) / 24.0 - 0.5);
+        let v = 1.9 * ((0.618034 * (i as f64) + 0.1 * roll(i, s, 123)) % 1.0 - 0.5);
+        // (over the edges of a top they follow the hedge down)
+        let out = 0.02 + 0.16 * roll(i, s, 124) - if top { 0.9 * (v.abs() - 0.45).max(0.0) } else { 0.0 };
+        let t = around(roll(i, s, 125));
+        let (long, wide) = (0.30 + 0.12 * roll(i, s, 126), 0.13);
+        let lift = (if top { 0.02 } else { 0.05 }) + 0.20 * roll(i, s, 127);
+        let f = 0.78 + 0.40 * roll(i, s, 128);
+        // (out, along, up the side) to the shape's own axes
+        let place = |o: f64, a: f64, c: f64| if top { (a, o, c) } else { (o, c - 0.55, a) };
+        let n = place(1.0, 0.9 * (roll(i, s, 129) - 0.5), 0.9 * (roll(i, s, 130) - 0.5));
+        let n = Vec3::new(n.0 as f32, (if top { 1.0 } else { n.1 + 0.95 }) as f32, n.2 as f32);
+        let mut put = |o: f64, along: f64, side: f64, f: f64| {
+            let p = place(o, u + t.0 * along - t.1 * side, v + t.1 * along + t.0 * side);
+            vert(b, p.0, p.1, p.2, n, factor(f))
+        };
+        let root = put(out - 0.10, -0.5 * long, 0.0, f * 0.80);
+        let l = put(out + 0.4 * lift, 0.0, wide, f);
+        let r = put(out + 0.4 * lift, 0.0, -wide, f * 0.94);
+        let tip = put(out + lift, 0.5 * long, 0.0, f * 1.10);
+        b.add_tri(root, l, tip, Color::WHITE);
+        b.add_tri(root, tip, r, Color::WHITE);
+    }
+}
+
 // The shape of one kind of plant.
 pub fn template(kind: usize) -> Batch {
     let mut b = Batch::new();
@@ -347,6 +381,8 @@ pub fn template(kind: usize) -> Batch {
         shrub(&mut b);
     } else if kind == SPRAY {
         spray(&mut b);
+    } else if kind == HEDGE_SIDE || kind == HEDGE_TOP {
+        clipped(&mut b, kind == HEDGE_TOP);
     } else {
         needles(&mut b);
     }
@@ -737,7 +773,7 @@ pub fn cover(seed: &Seed, pal: &Pal, ch: &Chunk, organic: bool, out: &mut Vec<Pl
     }
 }
 
-fn turn_of(a: f64) -> u8 {
+pub(crate) fn turn_of(a: f64) -> u8 {
     let k = -a / 6.283185307179586;
     (((k - k.floor()) * 256.0) as u32 % 256) as u8
 }

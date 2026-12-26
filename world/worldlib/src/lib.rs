@@ -82,6 +82,7 @@ pub mod game;
 pub mod gfx;
 pub mod groundcover;
 pub mod grove; // the tall branching trees (Pal::forest)
+pub mod hedge; // how a hedge looks: its body and the leaves on it
 pub mod homing; // when a vehicle that was left somewhere stands at its place again, in the game for one
 pub mod horde; // the zombies of a shared world, as the server asks for them
 pub mod throng; // the zombies of a shared world, as a client draws them

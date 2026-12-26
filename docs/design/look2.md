@@ -142,3 +142,12 @@ buildings and the places there is one of; `worldlib::samples`), and `furnishview
 - **Cost,** 1280x720 with the far view and distant trees, the look on, two runs each, before and after, in ms a frame: a flight round the airfield 5.87 and 5.66, then 7.79 and 5.78 (the 7.79 did not come back);
   flying low through a wood 6.03 and 5.57, then 5.62 and 5.59; standing in it 5.46 and 5.83, then 5.68 and 6.24. So 0.0 to 0.4 ms. With the look off the runs differ by noise only. Placing a chunk's
   plants takes 0.15 ms on average and 0.32 ms at the worst (at most two chunks a frame); chunk builds are as before. About 0.3 to 0.5 million more triangles near woods.
+
+## Hedges, as rebuilt (2026-12-26)
+
+- `world/worldlib/src/hedge.rs` draws them; townprops.rs still says where they stand and gives them the same plain box to stop people. A hedge is laid in runs of at most 80 that do not know of each
+  other, so its height, bulges and colour are functions of the place in the world: runs that meet have one outline there, without steps or gaps.
+- The body is in the chunk (a cross-section about every 20). Within some 84 m clusters of small leaves stand on it, two kinds of plant (`HEDGE_SIDE`, `HEDGE_TOP`) in the lists of groundcover.rs, which thin
+  out with distance as the crowns' did. They are read from the chunk's obstacles, so a hedge that is knocked down loses them with it.
+- A side cluster hangs down from its place, because plant.vert bends only what is above it: a storm must not blow the leaves off the hedge.
+- **Check:** `plantcheck` (above): every cluster is on a hedge.
