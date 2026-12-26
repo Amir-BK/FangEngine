@@ -1632,10 +1632,12 @@ fn run_shell(mut shell: Shell) {
 }
 
 // A page has no desktop to quit to: there quitting leads to the launcher.
+const QUIT_ENDS: bool = !IN_PAGE;
+
 #[cfg(target_arch = "wasm32")]
-const QUIT_ENDS: bool = false;
+const IN_PAGE: bool = true;
 #[cfg(not(target_arch = "wasm32"))]
-const QUIT_ENDS: bool = true;
+const IN_PAGE: bool = false;
 
 // The launcher's screen rests between its frames; a browser paces them itself, and its thread cannot sleep.
 #[cfg(target_arch = "wasm32")]
@@ -2237,6 +2239,19 @@ fn open_window(width: i32, height: i32, headless: bool) -> Window {
     window
 }
 
+// The program's window, filling the screen if it did when the program was last left. (A page may only ask for that on a click: its
+// launcher does, with the click that launches.)
+fn open_first_window(width: i32, height: i32, headless: bool, settings: &settings::Settings) -> Window {
+    let mut window = open_window(width, height, headless);
+    if settings.fullscreen && !headless && !IN_PAGE {
+        if let Err(e) = window.set_fullscreen(true) {
+            eprintln!("worldvk: fullscreen: {}", e);
+        }
+        let _ = window.poll();
+    }
+    window
+}
+
 // One frame of a screen, and what it came to: None while it goes on. The step owns all that its screen has, the Gpu included.
 type LauncherStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<bool>>;
 type SessionStep = Box<dyn FnMut(&mut Window, &mut settings::Settings) -> Option<SessionOutcome>>;
@@ -2400,10 +2415,18 @@ impl Shell {
 
     // One frame; false: the run is over.
     fn step(&mut self) -> bool {
-        // a browser leaves full screen by itself on Escape: the setting follows, or the next change of another one would go back in
         let full = self.window.fullscreen();
-        if self.was_full && !full {
-            self.settings.fullscreen = false;
+        if self.was_full != full {
+            if !full {
+                // a browser leaves full screen by itself on Escape: the setting follows, or the next change of another one would go back in
+                self.settings.fullscreen = false;
+            }
+            // whoever switched it, a key or the menu: the next start is as this one was left
+            if let Some(p) = self.save_path.as_ref() {
+                if let Err(e) = self.settings.save_fullscreen(p, full) {
+                    eprintln!("worldvk: fullscreen: {}", e);
+                }
+            }
         }
         self.was_full = full;
         let ends = QUIT_ENDS || !self.interactive;
@@ -2469,8 +2492,9 @@ fn run_launcher(width: i32, height: i32, explicit_size: bool) {
         settings.height = height;
     }
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
-    let window = open_window(init_w, init_h, headless);
-    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    let window = open_first_window(init_w, init_h, headless, &settings);
+    let was_full = window.fullscreen();
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: was_full };
     shell.open_launcher();
     run_shell(shell);
 }
@@ -2485,9 +2509,10 @@ fn run_online(width: i32, height: i32, explicit_size: bool) {
         settings.height = height;
     }
     let (w, h) = settings.window_size();
-    let window = open_window(w, h, headless);
+    let window = open_first_window(w, h, headless, &settings);
     let save_path = settings::settings_path(interactive);
-    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    let was_full = window.fullscreen();
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: was_full };
     shell.open_session();
     run_shell(shell);
 }
@@ -2498,14 +2523,9 @@ fn run_window(width: i32, height: i32, explicit_size: bool) {
     let save_path = settings::settings_path(interactive);
     let settings = settings::Settings::for_window(width, height, explicit_size, interactive);
     let (init_w, init_h) = if explicit_size { (width, height) } else { settings.window_size() };
-    let mut window = open_window(init_w, init_h, headless);
-    if settings.fullscreen && !headless {
-        if let Err(e) = window.set_fullscreen(true) {
-            eprintln!("worldvk: fullscreen: {}", e);
-        }
-        let _ = window.poll();
-    }
-    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: false };
+    let window = open_first_window(init_w, init_h, headless, &settings);
+    let was_full = window.fullscreen();
+    let mut shell = Shell { stage: Stage::Nothing, window: window, settings: settings, explicit_size: explicit_size, headless: headless, interactive: interactive, save_path: save_path, was_full: was_full };
     shell.open_session();
     run_shell(shell);
 }

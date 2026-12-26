@@ -15,7 +15,7 @@ use crate::flight::{self, PlaneView, GU};
 use crate::flightshown;
 use crate::game::Game;
 use crate::skydive::{self, Dive, Landed, Pull};
-use crate::survive::Survival;
+use crate::survive::{Survival, MAX_DT};
 use crate::survive_npcs::{Npc, STEP};
 use crate::world::World;
 
@@ -225,8 +225,10 @@ impl Game {
     // One frame aboard: the mouse looks round, Space or F jumps once the coast is passed, and at the far coast everybody is out.
     // The speed over the ground, game units a second.
     pub(crate) fn carried_frame(&mut self, input: &Input, jumps: bool) -> f32 {
+        // (the round's clock moves on only after this, in survival's step, and the aeroplane and who falls round it are drawn by it then: the
+        // camera is where it will be, or the aeroplane would shake before it as much as one frame is longer than the next)
         let (line, t) = match self.carried() {
-            Some(c) => c,
+            Some(c) => (c.0, c.1 + (input.dt as f64).max(0.0).min(MAX_DT)),
             None => return 0.0,
         };
         let (dx, dy) = (input.mouse_dx(), input.mouse_dy());

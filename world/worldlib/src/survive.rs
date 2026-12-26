@@ -58,7 +58,7 @@ use crate::world::World;
 
 pub const CHEST: f64 = 42.0; // game units above the feet: where blows and shots come from and go to
 pub const AIM_RANGE: f64 = 2800.0; // as far as the ray through the middle of the frame is followed
-const MAX_DT: f64 = 0.1;
+pub(crate) const MAX_DT: f64 = 0.1;
 pub const STREAK: f64 = 6.0; // seconds after a kill in which the next one counts with it
 const STREAK_DRIVING: f64 = 9.0; // and at the wheel
 const CRATE_EVERY: u32 = 10; // kills in a row that bring a crate
