@@ -10,9 +10,10 @@ use fangnet::{Socket, State};
 use netplay::PROTOCOL;
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Roll, Tell};
-use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, LIES_LEFT, LIES_RIGHT, ROLLS, STANDS};
+use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, DIVER, GONE, HELICOPTER, LIES_LEFT, LIES_RIGHT, PLANE, ROLLS, STANDS};
+use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
-use worldlib::ride;
+use worldlib::ride::{self, DiveRide};
 use worldlib::throng::{HUNTS, LOOKS, LUNGES, SEES, WINDS};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
@@ -278,6 +279,163 @@ fn stands_of(r: &Ride, t: &Told) -> Stand {
     fleet::stands(r, &t.home, t.looks)
 }
 
+// ---- what a ride's bits are held against
+
+// What one player's inputs step: the ride that it drives, or itself in the air.
+#[derive(Clone, Copy)]
+pub enum Body {
+    Sits(Ride),
+    Falls(DiveRide),
+}
+
+impl Body {
+    fn of(kind: u8, bits: &[u8]) -> Option<Body> {
+        if kind == DIVER { DiveRide::get(bits).map(Body::Falls) } else { Ride::from_bytes(kind, bits).map(Body::Sits) }
+    }
+
+    // What an input counts as when what was pressed in it does not count.
+    fn still(&self, press: &Press) -> Press {
+        match self {
+            Body::Sits(r) => r.still(press),
+            Body::Falls(d) => fleetair::still_diving(d),
+        }
+    }
+
+    // `press` None: nobody at the wheel, which only what stays on the ground or the water can be stepped with.
+    fn step(&mut self, world: &mut World, press: Option<&Press>, near: &mut Vec<Obstacle>) {
+        match self {
+            Body::Sits(r) => {
+                let c = r.chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                let _ = fleet::step(world, r, press, near);
+            }
+            Body::Falls(d) => {
+                let press = match press {
+                    Some(p) => p,
+                    None => return,
+                };
+                let c = fleetair::feet_of(d).chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                let _ = fleetair::dive(world, d, press);
+            }
+        }
+    }
+
+    // Does the server go on pressing nothing for it (in the air), and not leave the wheel to nobody?
+    fn holds(&self) -> bool {
+        match self {
+            Body::Sits(r) => r.kind() == PLANE || r.kind() == HELICOPTER,
+            Body::Falls(_) => true,
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Body::Sits(r) => r.bytes(),
+            Body::Falls(d) => d.bytes(),
+        }
+    }
+}
+
+// The ride or the dive of one player, as this program makes it from his inputs.
+pub struct Replay {
+    pub k: usize,  // the player
+    pub id: u32,   // of the vehicle; 0: in the air
+    pub body: Option<Body>,
+    turn: u8,
+    upto: u32, // the last input that is in it
+    pub seen: usize,
+    judged: u32,
+    wrong: u32,
+    let_go: u32, // the server had more inputs than it keeps, and let some go: not judged
+}
+
+impl Replay {
+    // Taken up anew: the next that is told is where it starts.
+    pub fn new(g: &Gang, k: usize, id: u32) -> Replay {
+        Replay { k: k, id: id, body: None, turn: g.all[k].turn, upto: 0, seen: g.all[k].ridden.len(), judged: 0, wrong: 0, let_go: 0 }
+    }
+
+    pub fn take(&mut self, world: &mut World, w: &Wheel) {
+        while self.seen < w.ridden.len() {
+            let r = &w.ridden[self.seen];
+            self.seen += 1;
+            if r.id != self.id || (r.kind == DIVER) != (self.id == 0) {
+                continue;
+            }
+            let mut body = match self.body {
+                Some(body) => body,
+                None => {
+                    self.body = Body::of(r.kind, &r.bits);
+                    self.upto = r.answered;
+                    continue;
+                }
+            };
+            // the inputs that have come into it since
+            let new: Vec<(Press, u8)> = w.pressed.iter().filter(|p| p.0 > self.upto && p.0 <= r.answered).map(|p| (p.1, p.2)).collect();
+            self.upto = r.answered;
+            if new.len() > 12 {
+                self.body = Body::of(r.kind, &r.bits);
+                self.let_go += 1;
+                continue;
+            }
+            for (&id, t) in w.stands.iter() {
+                world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: t.tilt.0, pitch: t.tilt.1, roll: t.tilt.2 });
+            }
+            let mut near = Vec::new();
+            for (press, turn) in new {
+                let press = if turn == self.turn { press } else { body.still(&press) };
+                body.step(world, Some(&press), &mut near);
+            }
+            self.judged += 1;
+            if body.bytes() != r.bits {
+                self.wrong += 1;
+                self.body = Body::of(r.kind, &r.bits);
+            } else {
+                self.body = Some(body);
+            }
+        }
+    }
+
+    // The line of this one's player breaks: what is pressed from here on does not reach the server.
+    pub fn breaks(&mut self, g: &mut Gang) {
+        self.upto = g.all[self.k].seq;
+        g.drop_line(self.k);
+    }
+
+    // Inputs did not reach the server for a while: how many steps with nothing pressed give the next that is told? None of up to 900: not so.
+    pub fn over_a_gap(&mut self, world: &mut World, g: &mut Gang) -> Option<u32> {
+        let (mut body, k, seen) = (self.body?, self.k, self.seen);
+        if !g.until(10.0, move |g| g.all[k].ridden.len() > seen) {
+            return None;
+        }
+        let r = &g.all[k].ridden[self.seen];
+        self.seen += 1;
+        // (the server's count of inputs starts anew with a line)
+        self.upto = self.upto.max(r.answered);
+        let mut near = Vec::new();
+        for n in 0..900 {
+            if body.bytes() == r.bits {
+                self.body = Some(body);
+                self.turn = g.all[k].turn;
+                return Some(n);
+            }
+            let press = body.still(&fleetair::still_flying());
+            let held = if body.holds() { Some(&press) } else { None };
+            body.step(world, held, &mut near);
+        }
+        self.wrong += 1;
+        self.body = Body::of(r.kind, &r.bits);
+        self.turn = g.all[k].turn;
+        None
+    }
+
+    pub fn says(&self, check: &mut Check, what: &str, least: u32) {
+        let ok = self.wrong == 0 && self.judged > least && self.let_go * 10 < self.judged;
+        check.line(ok, &format!("{}: every Ride that is told is bit for bit what this program makes of the inputs: {} told, {} not so, {} not judged", what, self.judged, self.wrong, self.let_go));
+    }
+}
+
 // ---- before a check: where the vehicles are that the players are put beside
 
 // So far a car gets from where it stands with nothing but the throttle, in three seconds.
@@ -518,7 +676,7 @@ pub fn told_line(id: u32, t: &Told, how: u8, at: [u64; 3]) -> String {
 }
 
 // Is somebody who stands there inside a vehicle, by the records that he was told and what the seed has?
-fn inside(world: &mut World, stands: &HashMap<u32, Told>, at: [f64; 3]) -> bool {
+pub fn inside(world: &mut World, stands: &HashMap<u32, Told>, at: [f64; 3]) -> bool {
     settle_round(world, (at[0], at[1]), 2);
     for (&id, t) in stands {
         world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2], z: 0, pitch: 0, roll: 0 });
