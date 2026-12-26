@@ -166,6 +166,11 @@ fn frame(geo: &FloorGeo, floor: usize, room: usize, x0: f64, y0: f64, dx: f64, d
     }
     for n in 0..geo.stairs.len() {
         let q = geo.stairs[n];
+        // (one in the hall may stand right against the wall: this side of it nothing is in the way)
+        let (u, v) = (((q.r.x0 + q.r.x1) * 0.5 - x0) * dx, ((q.r.y0 + q.r.y1) * 0.5 - y0) * dy);
+        if u < 0.0 || u > w || v < 0.0 || v > d {
+            continue;
+        }
         r.stairs.push(q.r.grown(4.0));
         r.stairs.push(q.foot);
         r.stairs.push(q.head);
