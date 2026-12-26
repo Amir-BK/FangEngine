@@ -1,14 +1,21 @@
 // Houses that give way: how many pieces and blows they bear, what does not count, the warning, and a world that takes no more changes.
 
+use fang::host::KEY_UP;
+use fang::math::atan2;
 use survival::breaking;
 use survival::collapse;
+use survival::foe;
 use survival::needs::Needs;
+use survival::npc::{Level, Nature, Role};
+use survival::senses::Mind;
 use survival::weapon;
 use worldgen::edits;
 use worldlib::game::Game;
 use worldlib::housewalk::{to_world, HouseWalk};
+use worldlib::ruins;
 use worldlib::survive::EventKind;
 use worldlib::survive_harm::{By, Harmed};
+use worldlib::survive_npcs::Newcomer;
 use worldlib::town::HouseSpec;
 
 use crate::harness::{frame, input, new_game, seen, survival, survival_mut, Check};
@@ -358,6 +365,159 @@ fn no_change_left(c: &mut Check, g: &mut Game) {
     c.line(cracks == 0 && groans > 1 && g.world.ruins.list.is_empty() && walk(g, (s.lcx, s.lcy)).is_some() && !g.world.may_raze(&s), &format!("in a world that takes no more changes a house with all its {} columns out stands on and groans ({} times)", order.len(), groans));
 }
 
+// A point of the house: `u`, `v` of the way across and through its footprint (0 to 1), and `out` units before its front.
+fn point(s: &HouseSpec, u: f64, v: f64, out: f64) -> (f64, f64) {
+    to_world(s, s.shift + (u - 0.5) * s.w, s.front_b - (1.0 - v) * s.d + out)
+}
+
+// The player stands there with its feet at z, unhurt. `roof`: perched there, as after a jump from the air.
+fn stand_at(g: &mut Game, at: (f64, f64), z: f64, roof: bool) {
+    g.teleport(at.0, at.1, 0.0);
+    g.ch.z = z;
+    g.ch.perched = roof;
+    quiet(g);
+}
+
+// The house cracks and comes down, and lies; no need is filled on the way, so that what it costs shows.
+fn bring_down(g: &mut Game, s: &HouseSpec) -> bool {
+    if !g.world.crack(s, 0.05) {
+        return false;
+    }
+    for _n in 0..600 {
+        frame(g, &input(0, 0));
+        if g.world.ruins.list.iter().any(|r| r.spec.lcx == s.lcx && r.spec.lcy == s.lcy && r.told == ruins::LANDED) {
+            return true;
+        }
+    }
+    false
+}
+
+// The house stands again, as after `undo` in the console.
+fn raise(g: &mut Game) {
+    g.world.change_edits(edits::Edits::none());
+    g.ch.perched = false;
+    wait(g, 20);
+}
+
+// Does the figure stand on what is there now, not in it?
+fn on_top(g: &Game) -> bool {
+    g.world.ruins.top(g.ch.x, g.ch.y).map_or(true, |top| g.ch.z > top - 2.0)
+}
+
+// Walks towards `to` until it is out of the house's footprint. False: it does not get there.
+fn walks_off(g: &mut Game, s: &HouseSpec) -> bool {
+    let (dx, dy) = (g.ch.x - (s.lcx + s.fx * (s.front_b - s.d * 0.5)), g.ch.y - (s.lcy + s.fy * (s.front_b - s.d * 0.5)));
+    // (by the nearest side)
+    let to = worldlib::housechange::beside(s, g.ch.x, g.ch.y, 40.0);
+    let (ex, ey) = if dx == 0.0 && dy == 0.0 { (s.fx, s.fy) } else { (to.0 - g.ch.x, to.1 - g.ch.y) };
+    g.boom.yaw = atan2(-(ex as f32), -(ey as f32));
+    for _n in 0..900 {
+        survival_mut(g).needs = Needs::new();
+        frame(g, &input(KEY_UP, 0));
+        if !worldlib::housechange::over(s, g.ch.x, g.ch.y, 0.0) {
+            return true;
+        }
+    }
+    false
+}
+
+fn a_home(g: &mut Game, storeys: i32) -> Option<HouseSpec> {
+    typical(g, breaking::SIDING, storeys).or_else(|| typical(g, breaking::RENDER, storeys)).or_else(|| typical(g, breaking::BRICK, storeys))
+}
+
+// What it costs the player to be in it, on it or by it.
+fn the_player(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 2) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home of two storeys"),
+    };
+    let (ground, upstairs) = match walk(g, (s.lcx, s.lcy)) {
+        Some(h) => (h.floor_z(0), h.floor_z(1)),
+        None => return c.line(false, "it has rooms"),
+    };
+    let mid = point(&s, 0.5, 0.5, 0.0);
+    let places = [("in it", mid, ground, false, collapse::INSIDE), ("upstairs", mid, upstairs, false, collapse::INSIDE), ("on its roof", mid, s.top() + 80.0, true, collapse::INSIDE * 0.5),
+        ("50 units before it", point(&s, 0.5, 1.0, 50.0), ground, false, collapse::BESIDE), ("70 units before it", point(&s, 0.5, 1.0, 70.0), ground, false, 0.0)];
+    let mut told = String::new();
+    let mut ok = true;
+    for (name, at, z, roof, cost) in places {
+        stand_at(g, at, z, roof);
+        survival_mut(g).needs = Needs::new();
+        let from = (g.ch.x, g.ch.y, g.ch.z);
+        let had = survival(g).needs.health;
+        let down = bring_down(g, &s);
+        wait_on(g, 60);
+        let lost = had - survival(g).needs.health;
+        ok = ok && down && (lost - cost).abs() < 1.0 && on_top(g) && survival(g).needs.bleeding == 0;
+        told = format!("{}{}{} {:.0} (from {:.0} to {:.0} over the floor)", told, if told.is_empty() { "" } else { ", " }, name, lost, from.2 - ground, g.ch.z - ground);
+        survival_mut(g).needs = Needs::new();
+        raise(g);
+    }
+    c.line(ok, &format!("whom it falls on loses health, falls onto the rubble and pays nothing more: {}", told));
+
+    // twelve places in it, on both floors: nobody is left below the rubble or unable to walk off it
+    let (mut good, mut bad) = (0, String::new());
+    for n in 0..12 {
+        let (u, v) = (0.2 + 0.2 * (n % 4) as f64, 0.25 + 0.25 * (n / 4) as f64);
+        stand_at(g, point(&s, u, v, 0.0), if n % 3 == 2 { upstairs } else { ground }, false);
+        survival_mut(g).needs = Needs::new();
+        let down = bring_down(g, &s);
+        wait_on(g, 60);
+        let up = on_top(g);
+        let off = walks_off(g, &s);
+        if down && up && off {
+            good += 1;
+        } else {
+            bad = format!("{} (place {}: down {}, on top {}, off {})", bad, n, down, up, off);
+        }
+        survival_mut(g).needs = Needs::new();
+        raise(g);
+    }
+    c.line(good == 12, &format!("from 12 places in it one stands on the rubble and walks off it: {}{}", good, bad));
+}
+
+fn wait_on(g: &mut Game, frames: u32) {
+    for _n in 0..frames {
+        frame(g, &input(0, 0));
+    }
+}
+
+// The zombies and the people in it, and by it.
+fn others(c: &mut Check, g: &mut Game) {
+    let s = match a_home(g, 0) {
+        Some(s) => s,
+        None => return c.line(false, "there is a home"),
+    };
+    let floor = walk(g, (s.lcx, s.lcy)).map(|h| h.floor_z(0)).unwrap_or(s.base);
+    stand_at(g, point(&s, 0.5, 1.0, 600.0), floor, false);
+    let mut ids = Vec::new();
+    for n in 0..11 {
+        let at = point(&s, 0.2 + 0.2 * (n % 4) as f64, 0.25 + 0.25 * (n / 4) as f64, 0.0);
+        let kind = if n == 10 { foe::BRUTE } else { foe::WALKER };
+        ids.push(survival_mut(g).foes.spawn(kind, at.0, at.1, floor, 0.0, Mind::Idle, false));
+    }
+    let by = point(&s, 0.3, 1.0, 45.0);
+    let z = g.world.footing(by.0, by.1);
+    let near = survival_mut(g).foes.spawn(foe::WALKER, by.0, by.1, z, 0.0, Mind::Idle, false);
+    let at = point(&s, 0.5, 0.5, 0.0);
+    let who = Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Veteran, band: 0, number: 0, at: [at.0, at.1, floor], indoors: true, yaw: 0.0, kit: false };
+    let npc = match g.survival.as_mut() {
+        Some(sv) => sv.npc_spawn(&g.world, who),
+        None => 0,
+    };
+    let kills = survival(g).kills;
+    let down = bring_down(g, &s);
+    let sv = survival(g);
+    let left = sv.foes.list.iter().filter(|z| ids.contains(&z.id)).count();
+    let hurt = sv.foes.list.iter().find(|z| z.id == near).map(|z| (z.alive(), foe::def(foe::WALKER).hp - z.hp));
+    let killed = sv.kills - kills;
+    let man = sv.npcs.at(npc).map(|i| (sv.npcs.list[i].dead, sv.npcs.list[i].needs.health, sv.npcs.list[i].within));
+    let tenth = foe::def(foe::WALKER).hp * 0.1;
+    c.line(down && left == 0 && killed == 11, &format!("ten walkers and a brute in it are dead and gone: {} left, {} kills", left, killed));
+    c.line(hurt.map_or(false, |h| h.0 && (h.1 - tenth).abs() < 0.001), &format!("one that stood 45 units before it loses a tenth of a walker's health: {:?}", hurt));
+    c.line(man.map_or(false, |m| !m.0 && (m.1 - (100.0 - collapse::INSIDE)).abs() < 1.0 && !m.2), &format!("a person in it is hurt as the player is, and is in no house after: {:?}", man));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -367,4 +527,8 @@ pub fn run(c: &mut Check) {
     warning(c, &mut g);
     let mut g = game();
     no_change_left(c, &mut g);
+    let mut g = game();
+    the_player(c, &mut g);
+    let mut g = game();
+    others(c, &mut g);
 }

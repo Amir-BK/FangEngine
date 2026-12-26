@@ -597,6 +597,7 @@ impl Survival {
         // E and the bag work on a bicycle that stands
         let stands = self.ride.map_or(false, |r| r.speed < bikes::REST);
         let was_in = self.player.indoors && self.player.on_foot; // (before this frame, in which its house may be another)
+        let before = (self.player.x, self.player.y, self.player.z);
         self.player.x = ch.x;
         self.player.y = ch.y;
         self.player.z = ch.z;
@@ -765,6 +766,7 @@ impl Survival {
         let aim = self.aim(world, cam, ch);
         let s = Step { dt: dt, keys: keys, aim: aim, crowd: crowd, cars: cars, flight: flight };
         world.step_doors(dt);
+        self.collapse_falls(world, ch, before);
         self.follow_houses(world, ch, was_in);
         self.follow_furniture(world);
         self.stalk_step(&s, world);
@@ -889,7 +891,8 @@ impl Survival {
         }
         self.foes.follow_houses(world, &mut change);
         self.loot_follow_houses(world, &mut change);
-        if self.caught_in && self.player.on_foot && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
+        // (on the rubble of a house that came down one falls to it, as on any: game.rs)
+        if self.caught_in && self.player.on_foot && !world.ruins.over(ch.x, ch.y) && change.over(world, ch.x, ch.y, 0.0, false).is_some() {
             ch.z = world.floor_under(ch.x, ch.y, ch.z);
             ch.drop = 0.0;
             self.player.z = ch.z;

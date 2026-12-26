@@ -88,7 +88,7 @@ pub struct Loot {
     pub shelves: Shelves,             // the things and fronts of the houses
     pub(crate) started: bool,         // the things near the start are there
     target: Option<Target>,           // what E would do
-    source: Option<Target>,           // of the search or the window
+    pub(crate) source: Option<Target>, // of the search or the window
     pending: Vec<Stack>,              // what the search under way will find
     from_x: f64,                      // where it began
     from_y: f64,
