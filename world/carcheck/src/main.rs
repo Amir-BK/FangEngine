@@ -27,7 +27,7 @@ use worldlib::cars::{Car, Cars};
 use worldlib::character::Boom;
 use worldlib::chunk::WATER_Y;
 use worldlib::convoy::Rolling;
-use worldlib::fleet::{Home, Stand, BIKE, CAR, ROLLS, STANDS};
+use worldlib::fleet::{Home, Stand, Standing, BIKE, CAR, ROLLS, STANDS};
 use worldlib::game::{Game, HudText, SEEDS};
 use worldlib::obstacle::{Obstacle, KIND_BOX, KIND_CAR};
 use worldlib::parkedcars::{parked_cars, Parked, CAR_GAP, MAX_PER_CHUNK, STATION_N};
@@ -1381,6 +1381,37 @@ fn check_shared(rep: &mut Report) {
     stream_cars(&mut g);
     let moved = parked_at(&g, 5, x - 700.0);
     rep.check("s.records", taken && there && gone && moved, "what stands is what the records say, at once", &format!("taken {}, there {}, gone when it rolls {}, left elsewhere {}", taken, there, gone, moved));
+
+    // the seed's own, in a town that netwalk's drivers start from: chunk by chunk what fleet_in says, and nothing else
+    let (tx, ty) = (-125300.0f64, -198290.0f64);
+    g.cam.x = tx;
+    g.cam.y = ty;
+    g.world.stream(chunk_of(tx), chunk_of(ty), 3, 0);
+    for _i in 0..60 {
+        stream_cars(&mut g);
+    }
+    let (mut said, mut drawn, mut same) = (0, 0, true);
+    for dy in -2..3 {
+        for dx in -2..3 {
+            // (the keeper fills the chunks within the world's radius less one)
+            let (cx, cy) = (chunk_of(tx) + dx, chunk_of(ty) + dy);
+            let mut list: Vec<Standing> = Vec::new();
+            g.world.fleet_in(cx, cy, &mut list);
+            let mut some: Vec<Car> = Vec::new();
+            cars(&g).standing(cx, cy, &mut some);
+            let want: Vec<(u64, u64)> = list.iter().filter(|s| s.stand.home.kind == CAR).map(|s| (s.stand.x, s.stand.y)).collect();
+            said += want.len();
+            drawn += some.len();
+            same = same && want.len() == some.len() && some.iter().all(|c| want.contains(&(c.state.x.to_bits(), c.state.y.to_bits())));
+        }
+    }
+    rep.check("s.seed", said > 0 && same, "the parked cars of the seed stand as the server has them", &format!("{} said, {} drawn", said, drawn));
+    g.cam.x = x;
+    g.cam.y = y;
+    g.world.stream(chunk_of(x), chunk_of(y), 3, 0);
+    for _i in 0..60 {
+        stream_cars(&mut g);
+    }
 
     // one's own, as the server has it
     let mut once = Once::new();
