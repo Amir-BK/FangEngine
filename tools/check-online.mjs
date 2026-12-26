@@ -50,9 +50,9 @@ const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.
 const what = (thing) => thing.split(':')[1];
 // (the word for a thing, as the label of what would be taken has it, which is not the short one of item.rs: survive_loot.rs, `word`)
 const WORDS = [...readFileSync('world/worldlib/src/survive_loot.rs', 'utf8').match(/const SHORT[^=]*= \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].replaceAll(' ', '_'));
-// What does not go into the jeans' 5 by 2 cells (gamerules' things.rt), as a medkit, a hoodie or a submachine gun, has no other place to go from the
-// hands of one who wears nothing else with pockets.
-const BULKY = [13, 18, 19, 28, 29, 30, 41, 42, 43, 44, 48, 49, 50, 51, 52, 60, 61, 64, 66, 68];
+// What does not go into the jeans' 5 by 2 cells as it lies (gamerules' things.rt; a drag here does not turn it), as a medkit, a hoodie or a bottle of
+// water, has no other place to go from the hands of one who wears nothing else with pockets.
+const BULKY = [9, 10, 11, 13, 14, 16, 18, 19, 23, 28, 29, 30, 41, 42, 43, 44, 48, 49, 50, 51, 52, 56, 57, 60, 61, 64, 65, 66, 67, 68];
 const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && BULKY.includes(Number(what(p).split('x')[0])));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 let failed = 0, unlucky = false, unjudged = false;
