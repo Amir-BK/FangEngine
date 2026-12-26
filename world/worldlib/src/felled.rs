@@ -46,6 +46,18 @@ impl World {
         &self.felled
     }
 
+    // That thing as it stands in a chunk that is there.
+    pub fn standing(&self, t: &Thing) -> Option<Obstacle> {
+        for s in self.slots.iter() {
+            if s.live && t.near(s.cx, s.cy) {
+                if let Some(o) = s.obs.iter().find(|o| t.is(o)) {
+                    return Some(*o);
+                }
+            }
+        }
+        None
+    }
+
     // A thing lies from now on (`down`), or stands again. False: it is so already, or there is no room for one more.
     pub fn fell(&mut self, t: &Thing, down: bool) -> bool {
         let (x, y) = t.at();

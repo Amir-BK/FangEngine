@@ -36,6 +36,10 @@ pub struct Player {
 pub const BELL: u8 = 1;
 pub const FALL: u8 = 2;
 pub const CRASH: u8 = 3;
+pub const THUD: u8 = 5; // a car hits a zombie
+// Not the server's: this game's own word for something that breaks near (worldlib's splinters.rs).
+pub const CRACK: u8 = 254;
+pub const CLANG: u8 = 255;
 const HEARD_MOST: usize = 16; // that wait to be taken
 
 #[derive(Clone, Copy, PartialEq)]
@@ -222,9 +226,7 @@ impl Session {
             }
             // A fence or the like lies from now on, or stands again: out of what is solid here in the same step as there, as a door.
             Tell::Broke { how, kind, x, y } => {
-                if world.fell(&Thing { kind: kind, x: x, y: y }, how != 0) {
-                    led.rewalk(world, body);
-                }
+                led.broke(world, body, how, &Thing { kind: kind, x: x, y: y });
             }
             Tell::Now { step, answered, waiting, own, others } => {
                 if self.stage != Stage::Welcome && self.stage != Stage::Here {

@@ -22,6 +22,7 @@ use crate::chunk::WATER_Y;
 use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
+use crate::felled::Thing;
 use crate::fleet::{self, Home, Ride, Way};
 use crate::fleetair::{self, air_of, DIVER};
 use crate::obstacle::Obstacle;
@@ -29,6 +30,7 @@ use crate::ride::{self, BikeRide, BoatRide, CarRide, DiveRide, Flown, ASSIST, BR
 use crate::shared::Nearby;
 use crate::shelves::{Shelves, Target};
 use crate::skydive::{self, Landed};
+use crate::splinters::Splinters;
 use crate::standin::Blows;
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
@@ -167,6 +169,8 @@ pub struct Led {
     pub strikes: bool, // the player wants a blow with the fists: it comes in the next step if it may (standin.rs)
     pub blows: Blows, // those there have been
     pub convoy: Convoy, // what one sits in, and the vehicles that roll
+    pub splinters: Splinters, // what is seen of what cars go through
+    broke: Vec<Obstacle>, // that one's own has, in the input just taken
     pub(crate) pressed: bool,   // E was down in the last frame,
     pub(crate) pressed_r: bool, // and R
     pub(crate) nearby: Option<Nearby>, // the vehicle that F would take (shared.rs)
@@ -207,7 +211,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), splinters: Splinters::new(), broke: Vec::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -228,6 +232,7 @@ impl Led {
         self.looking = 0;
         self.cargo = None;
         self.convoy.forget();
+        self.splinters.forget();
         self.slow = false;
         self.queue = 0;
         self.turn = 0;
@@ -461,6 +466,7 @@ impl Led {
         if went.fell && !matches!(ride, Ride::Air(_)) {
             self.fell = Some(seq);
         }
+        self.broke = way.broke;
         self.ride = Some(ride);
         (After::Wheel(ride), went.bump)
     }
@@ -579,8 +585,12 @@ impl Led {
         }
         self.seq += 1;
         let (seq, turn) = (self.seq, self.turn.wrapping_add(self.askew));
+        self.broke.clear();
         let (after, bump) = self.take(world, body, seq, turn, &press);
         self.bump = self.bump.max(bump);
+        if let (After::Wheel(ride), false) = (&after, self.broke.is_empty()) {
+            self.splinters.went_through(world, &self.broke, ride);
+        }
         self.kept.push(Kept { seq: seq, press: press, turn: turn, after: after });
         self.out.push((seq, press, turn));
         true
@@ -599,6 +609,7 @@ impl Led {
         }
         self.off_turn *= k;
         self.blows.age(dt);
+        self.splinters.debris.step(world, dt as f64);
         if !self.placed {
             return;
         }
@@ -776,6 +787,17 @@ impl Led {
             self.ease_from(was);
         }
         true
+    }
+
+    // The server says of a thing that cars knock down how it is: 0 it stands again, 1 it has just been broken, 2 it lies.
+    pub fn broke(&mut self, world: &mut World, body: &mut Character, how: u8, t: &Thing) {
+        if how == 1 {
+            let at = self.feet.place();
+            self.splinters.told(world, t, &self.convoy, (at[0], at[1]));
+        }
+        if world.fell(t, how != 0) {
+            self.rewalk(world, body);
+        }
     }
 
     // A door or a vehicle is another way now: what has been walked or driven since the last answer is done again, as the server will have it.

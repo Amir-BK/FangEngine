@@ -3076,7 +3076,8 @@ fn open_session(
         }
         let game_us = micros(t);
         if let Some(o) = scene.online.as_mut() {
-            sound.told(&game, &o.heard()); // another's bell, fall or crash
+            let list = o.heard(&mut game); // another's bell, fall or crash
+            sound.told(&game, &list);
         }
         sound.frame(&game, if paused { dt } else { input.dt });
         // the chunks beyond the 3 x 3: for about stream_ms a frame, the nearest missing one (or the nearest of the wrong variant) first, and at least

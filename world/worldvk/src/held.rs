@@ -27,7 +27,10 @@ impl Held {
             Some(s) => s.props(game.ox, game.oy, &mut batch),
             None => match &game.led {
                 // (a shared world: nothing is in anybody's hands yet)
-                Some(l) => l.shelves.draw(game.ch.x, game.ch.y, game.ox, game.oy, l.target.as_ref(), &mut batch),
+                Some(l) => {
+                    l.shelves.draw(game.ch.x, game.ch.y, game.ox, game.oy, l.target.as_ref(), &mut batch);
+                    l.splinters.debris.draw(game.ox, game.oy, &mut batch);
+                }
                 None => {
                     if let Some(m) = self.block_mesh.take() {
                         gpu.release_mesh(m);

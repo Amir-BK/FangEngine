@@ -2,7 +2,7 @@
 # Pictures of a shared world's boats with no server (world/worldvk/src/seascene.rs), by day and by night, offscreen through tools/shot.sh,
 # after tools/build-vk-rustc.sh.
 # Usage (Git Bash): bash tools/sea-shots.sh [SCENE ...]     writes build/shots/sea-SCENE-day.png and -night.png; no SCENE: all of them
-#   SCENE rowing motor ferry shore oars helm bench rail
+#   SCENE rowing motor ferry shore oars helm bench rail; and by name only: fence (a car through a fence in a town: FRAMES=602 has the planks, 640 the gap)
 #   TIMES=day or night (environment): only that one; FRAMES as shot.sh takes it, default 600; FANG_SHORE_PLACE=1..7 the passenger's place
 [ "$1" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."

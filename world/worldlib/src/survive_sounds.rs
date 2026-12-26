@@ -80,6 +80,9 @@ pub enum Told {
     Bell,
     Fall,
     Crash,
+    Thud,  // a car hits a zombie
+    Crack, // and something of wood, or of metal, that cars knock down
+    Clang,
 }
 
 pub struct Once {
@@ -885,6 +888,15 @@ impl Once {
             }
             Told::Crash => {
                 self.ring(game, "blow", "hit_car", (at[0], at[1], at[2] + 30.0), 8.0, 1.0);
+            }
+            Told::Thud => {
+                self.ring(game, "blow", "hit_blunt", (at[0], at[1], at[2] + 30.0), 9.0, 1.0);
+            }
+            Told::Crack => {
+                self.ring(game, "door", "broken", (at[0], at[1], at[2] + 20.0), 12.0, 1.0);
+            }
+            Told::Clang => {
+                self.ring(game, "blow", "hit_car", (at[0], at[1], at[2] + 20.0), 10.0, 1.0);
             }
         }
     }
