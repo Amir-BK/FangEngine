@@ -19,6 +19,7 @@ pub const KIND_BLOCK: u8 = 8; // what the player has built (blocks.rs), for cars
 pub const KIND_BIKE: u8 = 9; // a bicycle that stands or lies (bikes.rs puts them in as cars.rs does): a low, narrow box
 
 pub const KIND_PLANE: u8 = 10; // the fuselage of an aircraft that stands in a world for several (fleetair.rs): three circles
+pub const KIND_CAMP: u8 = 11; // a crate, a barrel or a workbench that was crafted (survive_camp.rs): a low box
 
 pub const KIND_LOG: u8 = 12; // a length of a felled tree that lies (logwalk.rs), for vehicles and the falling; walkers and sight ask the logs themselves
 
@@ -77,7 +78,7 @@ impl Obstacle {
 
     // Is the footprint a rectangle (else a circle)?
     pub fn is_box(&self) -> bool {
-        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND || self.kind == KIND_BLOCK || self.kind == KIND_BIKE || self.kind == KIND_LOG
+        self.kind == KIND_BOX || self.kind == KIND_CAR || self.kind == KIND_FENCE || self.kind == KIND_BOAT || self.kind == KIND_STAND || self.kind == KIND_BLOCK || self.kind == KIND_BIKE || self.kind == KIND_LOG || self.kind == KIND_CAMP
     }
 
     // The farthest the obstacle reaches from its centre in plan (a crown counts).

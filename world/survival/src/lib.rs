@@ -24,6 +24,7 @@ pub mod npcmind;
 pub mod royale;
 pub mod senses;
 pub mod signal;
+pub mod camp;
 pub mod structure;
 pub mod timber;
 pub mod weapon;

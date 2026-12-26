@@ -35,6 +35,7 @@ use crate::survive_break::Breaking;
 use crate::survive_collapse::Collapses;
 use crate::survive_build::Building;
 use crate::survive_craft::Craft;
+use crate::survive_camp::Camp;
 use crate::survive_fortify::Fortify;
 use crate::survive_debris::Debris;
 use crate::survive_director::Director;
@@ -370,6 +371,8 @@ pub struct Survival {
     pub building: Building,
     pub craft: Craft,
     pub fort: Fortify,
+    pub camp: Camp, // what was crafted to stand in the world: what is in it, and what is done at it
+    pub rain: f64, // how hard it rains, 0 to 1 (skies.rs); 0 without weather
     pub shove_wait: f64, // seconds until the next shove
     pub guide_from: (f64, f64), // where the player was a step ago (door_guide)
     pub beset: bool,     // one of them is within arm's reach
@@ -493,6 +496,8 @@ impl Survival {
             building: Building::new(),
             craft: Craft::new(),
             fort: Fortify::new(),
+            camp: Camp::new(),
+            rain: 0.0,
             shove_wait: 0.0,
             guide_from: (0.0, 0.0),
             beset: false,
@@ -760,7 +765,7 @@ impl Survival {
             reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             // (at a window it waits for whether it is held: survive_window.rs)
-            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none()),
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.crate_open().is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
@@ -775,6 +780,7 @@ impl Survival {
         self.knock_doors(world);
         self.thump_blocks(world);
         self.bash_forts(world);
+        self.thump_camp(world);
         self.npcs_step(&s, world);
         self.royale_step(s.dt, world);
         self.hide_dragged(ch);
@@ -817,8 +823,9 @@ impl Survival {
                 self.fight.age(dt);
             }
             self.fort_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
+            self.camp_step(&s, world, on_foot && !busy && self.hide.is_none(), input.keys & KEY_B != 0);
             let bar = on_foot && !climbing && !self.hid && pressed & KEY_B != 0;
-            let bar = bar && !self.fort_bar_key(world);
+            let bar = bar && !self.fort_bar_key(world) && !self.camp_key();
             self.bar_step(world, bar, dt);
             let shot = self.events.iter().any(|e| e.kind == EventKind::Shot);
             self.wildlife.step(world, &self.player, self.seed, dt, shot, &mut self.loot);
@@ -1218,6 +1225,7 @@ impl Survival {
         self.fire_props(ox, oy, out);
         self.build_props(ox, oy, out);
         self.craft_solid_props(ox, oy, out);
+        self.camp_props(ox, oy, out);
     }
 
     // ---- words ----------------------------------------------------------------------------------------------------------
