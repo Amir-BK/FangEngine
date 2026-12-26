@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 use fangnet::{Socket, State};
 use netplay::PROTOCOL;
+use survival::foe::CAR_SLOWING;
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Roll, Tell};
+use worldlib::cardrive::Way;
 use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, DIVER, GONE, HELICOPTER, LIES_LEFT, LIES_RIGHT, PLANE, ROLLS, STANDS};
 use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
@@ -72,6 +74,7 @@ pub struct Wheel {
     pub heard: Vec<(u8, u8, [f64; 2])>, // what was heard once: what, how fast, where
     pub heard_rides: Vec<usize>,        // and how many Rides had come before each
     pub herd: Vec<horde::Z>,            // the zombies as he was told of them last
+    pub fell: HashSet<u32>,             // and every one that he has been told of as it falls
     pub said: Vec<Said>,
     pub closed: bool,
 }
@@ -87,7 +90,7 @@ pub struct Gang {
 
 impl Gang {
     pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
-        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, away: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), heard_rides: Vec::new(), herd: Vec::new(), said: Vec::new(), closed: false }).collect();
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, away: false, seq: 0, turn: 0, pitch: 16384, pressed: Vec::new(), ridden: Vec::new(), rolls: HashMap::new(), rolls_far: 0.0, others: Vec::new(), keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), heard: Vec::new(), heard_rides: Vec::new(), herd: Vec::new(), fell: HashSet::new(), said: Vec::new(), closed: false }).collect();
         Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
     }
 
@@ -222,6 +225,7 @@ impl Wheel {
         while let Some(m) = s.next() {
             if m[0] == horde::HERD {
                 self.herd = horde::Report::of(0.0, &m).list;
+                self.fell.extend(self.herd.iter().filter(|z| z.state == DOWN).map(|z| z.id));
                 continue;
             }
             match tell::read(&m) {
@@ -462,8 +466,17 @@ fn runway(world: &mut World, stand: &Stand, near: &mut Vec<Obstacle>) -> f64 {
     far
 }
 
-// Straight ahead with the throttle held down (a bicycle pedalled hard), does it run into something (the rider come off) within 5 s?
+// Straight ahead with the throttle held down (a bicycle pedalled hard), does it run into something (the rider come off) within 10 s? A car
+// with a way, as the server drives it (through a fence or a post, which is no crash), and within 5 s also when a zombie that it runs over on the way
+// has slowed it: a little slower is soon a glance where it was a crash.
 fn hits(world: &mut World, stand: &Stand) -> bool {
+    if stand.home.kind == BIKE {
+        return hits_from(world, stand, 0, 300);
+    }
+    [0, 30, 60].iter().all(|&slowed| hits_from(world, stand, slowed, 150))
+}
+
+fn hits_from(world: &mut World, stand: &Stand, slowed: u32, most: u32) -> bool {
     let mut near = Vec::new();
     let mut ride = fleet::starts(world, stand);
     world.fleet_put(1, &Stand { how: ROLLS, ..*stand });
@@ -471,10 +484,15 @@ fn hits(world: &mut World, stand: &Stand) -> bool {
     let held = if stand.home.kind == BIKE { walker::SPRINT } else { 0 };
     let press = Press { ahead: 255, aside: 128, held: held, yaw: 0, pitch: 16384 };
     let mut hit = false;
-    for _ in 0..300 {
+    for step in 0..most {
         let c = ride.chunk();
         world.settle(c[0], c[1], walker::NEAR);
-        let went = fleet::step(world, &mut ride, Some(&press), &mut near);
+        if step > 0 && step == slowed {
+            if let Ride::Car(r) = &mut ride {
+                r.speed = (f64::from_bits(r.speed) * CAR_SLOWING).to_bits();
+            }
+        }
+        let went = fleet::step_on(world, &mut ride, Some(&press), &mut Way::new(None), &mut near);
         if if stand.home.kind == BIKE { went.fell } else { went.bump > 0.0 } {
             hit = true;
             break;
@@ -926,7 +944,6 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     // (for 10 s after one has come no zombie takes notice)
     g.run(11.0);
     let thuds = |w: &Wheel| w.heard.iter().filter(|h| h.0 == 5).count();
-    let mut fallen: [HashSet<u32>; 2] = [HashSet::new(), HashSet::new()];
     let (end_by, mut choose_at) = (g.now() + 75.0, 0.0);
     while g.now() < end_by && (thuds(&g.all[0]) == 0 || thuds(&g.all[1]) == 0) {
         if g.now() >= choose_at && thuds(&g.all[0]) == 0 {
@@ -944,19 +961,18 @@ fn runs(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
             }
         }
         g.run(0.03);
-        for k in 0..2 {
-            fallen[k].extend(g.all[k].herd.iter().filter(|z| z.state == DOWN).map(|z| z.id));
-        }
     }
-    g.run(0.5);
-    for k in 0..2 {
-        fallen[k].extend(g.all[k].herd.iter().filter(|z| z.state == DOWN).map(|z| z.id));
+    // (the thud comes with its step, the herd that shows the fall with one of the next: it is told of for 2 s)
+    let after = g.now();
+    while g.now() < after + 0.5 || (g.now() < after + 2.0 && (g.all[0].fell.len() < thuds(&g.all[0]) || g.all[1].fell != g.all[0].fell)) {
+        g.run(0.03);
     }
     g.all[0].keys = (128, 128, ride::BRAKE, 0);
     g.run(1.0);
     let both_heard = thuds(&g.all[0]) > 0 && thuds(&g.all[1]) == thuds(&g.all[0]);
-    check.line(!fallen[0].is_empty() && fallen[0] == fallen[1], &format!("a car driven into them: {} fall, as the driver and the one beside him see", fallen[0].len()));
-    check.line(both_heard && thuds(&g.all[0]) == fallen[0].len(), &format!("each is heard once, by the driver too ({} thuds)", thuds(&g.all[0])));
+    let fallen = g.all[0].fell.len();
+    check.line(fallen > 0 && g.all[0].fell == g.all[1].fell, &format!("a car driven into them: {} fall, as the driver and the one beside him see", fallen));
+    check.line(both_heard && thuds(&g.all[0]) == fallen, &format!("each is heard once, by the driver too ({} thuds)", thuds(&g.all[0])));
     // (a car that speeds up wins back in two steps what it has lost: held against where its own inputs would have taken it from the Ride before)
     // (how many Rides had come when the first thud was heard: the Ride of its step is the last of those, or the next)
     let heard_at = g.all[0].heard.iter().zip(g.all[0].heard_rides.iter()).find(|(h, _)| h.0 == 5).map(|(_, &n)| n);
