@@ -207,6 +207,11 @@ for size in 1280x720 1920x1080 500x900; do
   S="[[10,0],[1,$I],[8,0]]"
   run look-pack-$size dressed,litter "$S" $size
 done
+# (a filled hiking pack, a filled jacket, an empty daypack and loose things at one's feet)
+for size in 1280 1920; do
+  S="[[10,0],[1,$I],[8,0]]"
+  run packs-$size carry,packs "$S" ${size}x$((size * 9 / 16))
+done
 # (the pointer's way in each frame, from the hands to the daypack's bottle, and on to a free cell of the pack or onto the jeans)
 drags() { # SIZE HX HY BX BY FX FY RX RY
   begin; CX=$2; CY=$3; go $4 $5; hold $6 $7; S+="]"; run green-$1 low,carry "$S" $1
@@ -220,5 +225,5 @@ for size in 1280x720 1920x1080 500x900; do
 done
 wait
 for a in "${ASKED[@]}"; do eval "$a"; done
-echo "pictures: build/survhud/{look-armed,look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png"
+echo "pictures: build/survhud/{look-armed,look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png, packs-{1280,1920}.png"
 exit $failed
