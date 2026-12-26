@@ -250,7 +250,7 @@ that kill, and a better aim is little help. All of 24 builders live through an h
 **In the game** (`soak`, six walks of 20 minutes through towns): 12 to 15 come, the first is met after five and a half to eight and a half minutes, then up to 5 scavengers, now and then a builder, and 3 to 8 bandits. A step of the survival
 part takes 0.06 ms on average, one in a thousand over 2 ms, with NPCs and without.
 
-**What they cost the machine** (`npccheck cost`): a step of 16 in a fight takes under 0.1 ms, thirty times a second. In a town with 120 zombies hunting, 12 NPCs among them take the survival step of a frame from 0.13 to 0.30 ms on average, and from 0.6 to 1.5 ms at worst. With NPCs off nothing changes, by the count
+**What they cost the machine** (`npccheck cost`): a step of 16 in a fight takes under 0.1 ms, thirty times a second. In a town with 120 zombies hunting, 12 NPCs among them take the survival step of a frame from 0.11 to 0.26 ms on average, and from 0.4 to 0.8 ms at worst. With NPCs off nothing changes, by the count
 of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a frame, most of it bending their skin.
 
 ## Not yet
