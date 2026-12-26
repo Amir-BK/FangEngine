@@ -546,7 +546,16 @@ fn check_table(rep: &mut Report) {
             }
             rep.check("t.turn", ok && last > 30.0 && quickest < 2.2, "a tight circle when slow, growing with the speed", &format!("{}at the most {} rad/s", text, fx(quickest, 2)));
             rep.check("t.wheels", wheels < 0.02, "the front wheel goes where it points and the rear one follows the frame", &format!("{} rad off at the most", fx(wheels, 4)));
-            rep.check("t.lean", leans[2] == 0.0 && leans[3] < 8.0 && leans[4] > 10.0 && leans[4] < 20.0 && leans[5] > leans[4] && leans[6] < 30.0, "upright up to 5 m/s, and it leans into a turn only when it is fast", &text);
+            rep.check("t.lean", leans[3] == 0.0 && leans[4] < 2.0 && leans[5] > 5.0 && leans[5] < 12.0 && leans[6] < 15.0, "as good as upright up to cruising, and a little lean only when it is pedalled hard", &text);
+            // what is seen turn is the front wheel: more than the frame leans, at every speed, to the side that is steered to
+            let mut seen = String::new();
+            let mut shows = true;
+            for (k, v) in [1.5, 4.0, 4.8, 7.5, 10.0, 14.0, 19.0].iter().enumerate() {
+                let drawn = bikes::turned_by(1.0, v * U) as f64 * 57.29577951308232;
+                shows = shows && drawn > 14.0 && drawn > leans[k] && bikes::turned_by(-1.0, v * U) == -bikes::turned_by(1.0, v * U) && bikes::turned_by(0.0, v * U) == 0.0;
+                seen.push_str(&format!("{} m/s: {} deg; ", fx(*v, 1), fx(drawn, 1)));
+            }
+            rep.check("t.shown", shows, "one sees the front wheel turn, more than the frame leans", &seen);
         }
     }
     match grass {
