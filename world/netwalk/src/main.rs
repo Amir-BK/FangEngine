@@ -16,6 +16,7 @@
 //   netwalk air-carry SAVE KEPT   the first four beside an An-2 (after `come` with four), for tools/check-online-vehicles.mjs
 //   netwalk airmen keep URL WORD KEPT OUT, airmen back URL WORD KEPT OUT   killed while one flies and one falls (after `come` with five)
 //   netwalk crews carry SAVE KEPT, crews run URL WORD KEPT   boats and the ferry (after `come` with nine), see crews.rs; crews keep|back URL WORD KEPT OUT
+//   netwalk boatlive URL WORD KEPT row|ferry   the game itself rows and takes the ferry off (after `crews carry`), see boatlive.rs
 //   netwalk airlive URL WORD KEPT plane|heli   the game itself flies and jumps on the server (after `come` with five, `airmen carry`), see airlive.rs
 //   netwalk air [keys|circuit|circuit-bad|jumps|wrong|handover]   aircraft, jumps and parachutes, with a stand-in for the server, see air.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
@@ -24,6 +25,7 @@
 
 mod air;
 mod airlive;
+mod boatlive;
 mod airmen;
 mod crews;
 mod ground;
@@ -1040,6 +1042,9 @@ fn main() {
     }
     if args[1] == "wheels" {
         return wheels::part(world, stamp, &args[2..]);
+    }
+    if args[1] == "boatlive" {
+        return boatlive::run(stamp, &args[2], &args[3], &args[4], &args[5]);
     }
     if args[1] == "airlive" {
         return airlive::run(stamp, &args[2], &args[3], &args[4], &args[5]);

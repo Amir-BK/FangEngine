@@ -10,6 +10,7 @@
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 #   bash tools/check-together.sh --only air|live      only the lane of aircraft and jumps (netwalk's airmen.rs), or that of the game itself in them (airlive.rs)
 #   bash tools/check-together.sh --only boats         only that of the boats and the ferry (netwalk's crews.rs)
+#   bash tools/check-together.sh --only boatlive      only that of the game itself in them (netwalk's boatlive.rs)
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,13p' "$0"; exit 0; }
 set -uo pipefail
@@ -98,9 +99,31 @@ live() {
   kill $s; wait $s
   return $rc
 }
+# (and the game itself in them, with its own prediction: two at the rowing boat and two on the ferry, side by side, see netwalk's boatlive.rs; `--only boatlive`: this alone)
+boatlive() {
+  local url=ws://127.0.0.1:$((PORT + 8))/ kept=$O/boatlive-kept.txt s rc ferry
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 8)) --word sesame --caught stay --save "$T/boatlive" --steps "$2" --log 900 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  rm -f "$T/boatlive" "$T"/boatlive.*
+  serve boatlive-come 3000
+  timeout 120 "$O/netwalk" come $url sesame "$kept" 9; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" crews carry "$T/boatlive" "$kept" || return 1
+  serve boatlive 9000
+  NETWALK_SERVER=$s timeout 280 "$O/netwalk" boatlive $url sesame "$kept" ferry > "$O/boatlive-ferry.txt" & ferry=$!
+  NETWALK_SERVER=$s timeout 280 "$O/netwalk" boatlive $url sesame "$kept" row; rc=$?
+  wait $ferry || rc=1
+  cat "$O/boatlive-ferry.txt"
+  kill $s; wait $s
+  return $rc
+}
 if [ "${1:-}" = --only ]; then
-  case "${2:-}" in air|live|boats) "$2"; exit;; esac
-  echo "usage: check-together.sh --only air|live|boats" >&2; exit 2
+  case "${2:-}" in air|live|boats|boatlive) "$2"; exit;; esac
+  echo "usage: check-together.sh --only air|live|boats|boatlive" >&2; exit 2
 fi
 air > "$O/air.txt" 2>&1 &
 air=$!
