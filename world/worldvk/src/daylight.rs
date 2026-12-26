@@ -727,7 +727,7 @@ impl Daylight {
                     }
                 }
                 if soft {
-                    self.smoke(foot + Vec3::new(0.0, 0.34, 0.0), t * 0.7, seed, 6, 1.1, 0.14, 0.28, Color::rgb(128, 122, 116));
+                    self.smoke(foot + Vec3::new(0.0, 0.34, 0.0), t * 0.7, seed, 6, 1.1, 0.14, 0.42, Color::rgb(104, 98, 92));
                 }
                 n = self.glow(n, foot + Vec3::new(0.0, 0.36, 0.0), 0.72 + 0.10 * sin(t * 11.0));
             } else if p.kind == survival::craft::PROP_WORK_LIGHT && n < DAY_LAMPS {
@@ -752,7 +752,13 @@ impl Daylight {
                 let wide = if z.alive() { 0.10 } else { 0.28 };
                 let at = foot + Vec3::new(cos(turn) * wide, up * tall * fall, sin(turn) * wide);
                 if soft {
-                    self.puffs.push(Puff::flame(at, 0.075 + 0.01 * (k % 3) as f32, 0.24 + 0.05 * (k % 4) as f32, 0.95, (z.id % 97) as f32 * 11.0 + k as f32 * 37.3));
+                    // every other one on the side of it that is seen, smaller: it burns all round, not behind
+                    let front = k % 2 == 1;
+                    let to = eye - foot;
+                    let flat = (to.x * to.x + to.z * to.z).sqrt().max(0.001);
+                    let at = if front { at + Vec3::new(to.x / flat, 0.0, to.z / flat) * 0.16 } else { at };
+                    let (half, high) = if front { (0.05, 0.15 + 0.04 * (k % 4) as f32) } else { (0.075 + 0.01 * (k % 3) as f32, 0.24 + 0.05 * (k % 4) as f32) };
+                    self.puffs.push(Puff::flame(at, half, high, 0.95, (z.id % 97) as f32 * 11.0 + k as f32 * 37.3));
                 } else {
                     self.flame(eye, at, t + z.id as f32, k, 0.26, 0.036);
                 }
