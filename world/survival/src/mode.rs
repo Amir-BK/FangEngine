@@ -24,10 +24,14 @@ pub struct Mode {
     pub flesh: f64,    // the health that one point of a weapon's damage takes from a person (npc.rs: harm)
     pub markers: bool, // the map's markers stand in the world too (worldvk's markdraw.rs); a player may choose otherwise
     pub blueprint_build: bool, // and with world blueprints (structure.rs); the switch FANG_BLUEPRINT_BUILD=0 or 1 says otherwise
+    pub round: bool,  // a round of last one standing (royale.rs): no building, whatever a switch or a setting says, and nothing is kept
 }
 
-pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, company: 240.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true };
-pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, company: 0.0, raids: false, flesh: 26.0, markers: true, blueprint_build: true };
+pub const ARCADE: Mode = Mode { number: 0, key: "arcade", name: "Survival Arcade", hunts: true, crates: true, beacon: true, rewards: true, mercy: true, guides: true, ballistics: false, fast: true, sway: 0.6, appetite: 1.0, voxel_build: true, strangers: 1.0, company: 240.0, raids: true, flesh: 18.0, markers: true, blueprint_build: true, round: false };
+pub const HARDCORE: Mode = Mode { number: 1, key: "hardcore", name: "Hardcore Survival", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: true, fast: false, sway: 1.0, appetite: 0.5, voxel_build: false, strangers: 0.6, company: 0.0, raids: false, flesh: 26.0, markers: true, blueprint_build: true, round: false };
+// Battle Royale, alone against bots: arcade's numbers for the body and the guns, and nothing else is sent. Food and water do not run down (appetite 0).
+// Not in ALL: a server looks its `--mode` up there, and cannot play this one yet.
+pub const ROYALE: Mode = Mode { number: 2, key: "royale", name: "Battle Royale", hunts: false, crates: false, beacon: false, rewards: false, mercy: false, guides: false, ballistics: false, fast: true, sway: 0.6, appetite: 0.0, voxel_build: false, strangers: 0.0, company: 0.0, raids: false, flesh: 18.0, markers: true, blueprint_build: false, round: true };
 
 // Where the number stands in the options that a server tells (wire's Here and Welcome): bits 1 to 3. Bit 0 says that a password is asked for.
 pub fn to_options(m: Mode) -> u16 {
@@ -44,7 +48,7 @@ impl Mode {
     // The same with Voxel Build Mode on or off, if somebody asked for that (`asked`: what the switch says).
     pub fn with_voxel_build(self, asked: Option<bool>) -> Mode {
         let mut m = self;
-        m.voxel_build = asked.unwrap_or(self.voxel_build);
+        m.voxel_build = !self.round && asked.unwrap_or(self.voxel_build);
         m
     }
 
@@ -56,7 +60,7 @@ impl Mode {
     // The same of building with blueprints.
     pub fn with_blueprint_build(self, asked: Option<bool>) -> Mode {
         let mut m = self;
-        m.blueprint_build = asked.unwrap_or(self.blueprint_build);
+        m.blueprint_build = !self.round && asked.unwrap_or(self.blueprint_build);
         m
     }
 }

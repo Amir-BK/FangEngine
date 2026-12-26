@@ -30,7 +30,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 ## Choosing one
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
-- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map (below).
+- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map, `FANG_ROYALE=1` Battle Royale (both below).
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
 - **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint Building" in the options (Audio & HUD) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
@@ -41,13 +41,40 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 
 ## The Test Map
 
-For trying things out without looking for them: the last Game Mode in the launcher, `tools\testmap.cmd`, or `FANG_TEST_MAP=1` beside `FANG_SURVIVAL=1`. It is not a `Mode` of its own, so a server does not have it: it is arcade's rules with nobody sent
+For trying things out without looking for them: Test Map in the launcher, `tools\testmap.cmd`, or `FANG_TEST_MAP=1` beside `FANG_SURVIVAL=1`. It is not a `Mode` of its own, so a server does not have it: it is arcade's rules with nobody sent
 after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FANG_ISLAND_KM` still makes it larger.
 
 - **At the start,** on the airfield's apron: every car shape, every bicycle, a full stack of every item in rows by kind, and the aircraft the airfield has. A new item or bicycle lies there by itself; a new car shape needs its line in `CARS`, or `survivalcheck testmap` fails.
 - **At the nearest shore** that suits them, a few hundred metres away: a rowing boat, a motor boat and the ferry. `tp boat` and `tp boat ferry` in the console (F1) lead there, `tp spawn` back.
 - **Nobody lives there** and nobody comes at night; `zombies 6` brings some. Hunger, thirst and wounds are as in arcade.
 - **After a death** all of it is laid out again.
+
+## Battle Royale, alone against bots
+
+The launcher's last Game Mode, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
+bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
+
+- **A round.** The player and 11 bots ([npcs.md](npcs.md); of 100, about 35 rookies, 35 regulars, 20 veterans, 10 elites) begin with a jacket, trousers and a daypack, evenly spaced on a ring of 176 m round a village or town, the player at a seat drawn
+  by lot. Weapons lie about (24 places: a gun with its rounds, at every third a bandage and a bat or hatchet), and the houses have their loot. All of them are awake wherever the player stands, and a house that has opened stays open within 420 m.
+- **The circle** (`world/survival/src/royale.rs`: pure, integers, a seed and a time say everything, so that it can become plain Rattle). Each next circle lies wholly in the last.
+
+| Stage | It stands | It closes | to a radius of | Outside, health a second |
+|---|---|---|---|---|
+| start | | | 200 m | |
+| 1 | 100 s | 60 s | 120 m | 1 |
+| 2 | 70 s | 50 s | 65 m | 2 |
+| 3 | 45 s | 40 s | 25 m | 4 |
+| 4 | 30 s | 30 s | nothing | 8 |
+
+  A round is over after 7 minutes 18 at the latest. How large the first circle is sets the pace: at 110 m half of the bots were gone after about 30 s, before most had found a weapon. At 200 m, in 12 rounds of bots
+  alone, half were gone after 2 min 30 to 4 min 45 (the middle one 2 min 55) and one was left after 5 min 10 to 6 min 55 (5 min 50). A player who stands idle mostly lives until the circle takes him, after about 3 min.
+- **The end.** A death gives the place (bots left, and one) and who did it: a bot's name, level and weapon, or the circle. The last one alive is told that he won. Should the last bots and the player fall in the same step, the player has won.
+  Enter begins the next round, in another town with other loot.
+- **On the screen:** no food and water; how many are alive, the player's kills, when the circle moves or stops, and outside it the way back; on the map (which opens at its nearest) this circle in white and the next in orange; in the world a see-through wall 18 m high (`royaledraw.rs`).
+- **Seeds.** `FANG_ROYALE_SEED=N` names the first round's; without it a window takes the clock's and a picture or check 1. A tape has it.
+- **Checked** by `survivalcheck royale`.
+- **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the choice of a town and its seats, which needs chunks loaded and so a host of its own;
+  the HUD, map rings and wall (R3) as they are. Not from here: everything about other players (R1, R4, R5).
 
 ## Adding a mode
 
@@ -56,8 +83,8 @@ says "another mode" and can still join, so a mode whose rules an old game would 
 
 ## Battle royale: a plan, nothing built
 
-Written on 24 December 2026, from what the server could do that day. It is a mode of a server only: 2, `royale`. There is nobody to play it against alone.
-(Since 26 December there are bots, [npcs.md](npcs.md): levels of skill that can be mixed, and `tools/npc-arena.sh royale` plays rounds with them alone, circle and all, in the 180 m round one eye. They are in the game for one; a server has none yet.)
+Written on 24 December 2026, from what the server could do that day. It was to be a mode of a server only: 2, `royale`, since there was nobody to play it against alone.
+(Since 26 December there are bots, [npcs.md](npcs.md), and one plays it alone against them: above. A server has none yet, and what follows is the plan for playing it on one.)
 
 **What a round is.** Players gather, are dropped over a part of the island without anything, find weapons in the houses, and are pressed together by a zone that shrinks. The last one alive wins, and the next round begins,
 round another town and with other loot.
