@@ -82,6 +82,20 @@ from above or all kinds in rows. Neither is in the default list of `tools/build-
 - A room of the planner may be in two parts, each with its own door; the walking test holds for each part. In some houses the walls and
   stair alone do not connect all doors of a room for a body of 14 (furnishcheck prints how many rooms); furniture cuts nothing more.
 
+#### Rooms with a purpose
+
+The look is simple, what a room is for is not: somebody lived or worked there. `tools/check-rooms.sh` looks at the rooms of every kind of building as a visitor does (homes, flats, public
+buildings and the places there is one of; `worldlib::samples`), and `furnishview kind NAME N` draws any of them with the roof off.
+
+- **Nothing in the way.** A window has nothing taller than its sill before it, and pictures and mirrors keep 10 clear of its frame and of a door's. Furniture may not shut off floor: what one could
+  get to in the empty room one still gets to, through ways 34 wide. What stands is used from its front: a bed has a free long side (a double bed both, if there is room), a chair is pulled out, a fridge opens.
+- **By use, not by the metre.** Each room has its own group first: the bed with its stands, wardrobe and drawers with a mirror; a sofa that looks at the tv from 60 to 165, out on the floor in a deep
+  room; the kitchen's run with an island in a large one; shoes and coats by the front door. A room with floor to spare gets corners for other uses (`corner`: a place to read, shelves, a desk, two
+  armchairs by a window, a table), one for every 15 000 square units, at most seven. New kinds of rooms: add a corner or a group, not pieces along the walls.
+- **Deserted.** Baths, basins and sinks are empty.
+- **Moved furniture is another world's.** What a cupboard has given is kept by the piece's place in the list, and a player's own changes name a piece by where it stands: a server's save from
+  before a change of the furnishing does not fit after it, and client and server go up together.
+
 ### 3. The screen
 
 - **Chain** (`fangvk/src/gpu/post.rs`): the scene goes into an image of its own with a sampleable depth, then distance (R32F), occlusion at half size, two blur passes, a glow at quarter size and one composing pass into the old colour image, with the text on top. Readback, resizing and the window blit see the same image as before. With the look off nothing of this is made.
