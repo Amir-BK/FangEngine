@@ -44,8 +44,8 @@ dt { color: var(--dim); font-size: .85rem; }
 dd { margin: 0; font-weight: 600; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { border-top: 1px solid var(--line); padding: 8px 0; }
-#here li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
-#here .who { flex: 1 1 220px; min-width: 0; }
+#here li, #vehicles li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; }
+#here .who, #vehicles .who { flex: 1 1 220px; min-width: 0; }
 .name { font-weight: 600; unicode-bidi: isolate; }
 .confirm { flex-basis: 100%; }
 summary { cursor: pointer; padding: 6px 0; }
@@ -58,7 +58,7 @@ svg { display: block; width: 100%; height: auto; }
 .graphs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
 .graphs svg { height: 48px; border-bottom: 1px solid var(--line); }
 polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-#log { max-height: 320px; overflow: auto; }
+#vehicles, #log { max-height: 320px; overflow: auto; }
 #log li { display: flex; gap: 10px; }
 #log time { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 </style>
@@ -99,6 +99,12 @@ polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: no
       <ul id="here"></ul>
       <p class="say" id="offSay" role="status"></p>
       <details id="goneBox" hidden><summary id="goneText"></summary><ul id="gone"></ul></details>
+    </section>
+    <section aria-labelledby="hVehicles">
+      <h2 id="hVehicles">Vehicles</h2>
+      <p class="dim" id="untouched">Nobody has touched one.</p>
+      <ul id="vehicles"></ul>
+      <p class="say" id="homeSay" role="status"></p>
     </section>
     <section aria-labelledby="hMap">
       <h2 id="hMap">Map</h2>
@@ -231,6 +237,7 @@ async function run(s) {
           if (first) connected(s, c);
           showStatus(status);
           showPlayers(await ask(c, s.secret, 'players'));
+          showVehicles(await ask(c, s.secret, 'vehicles'));
         } else if (now - lastLog >= 5000) {
           lastLog = now;
           showLog(await ask(c, s.secret, 'log'));
@@ -340,9 +347,10 @@ function connected(s, c) {
     $('open').hidden = true;
     $('console').hidden = $('bar').hidden = false;
     $('secret').value = '';
-    for (const id of ['here', 'gone', 'log', 'status']) $(id).replaceChildren();
-    for (const id of ['saySay', 'wordSay', 'offSay', 'restartSay']) $(id).textContent = '';
+    for (const id of ['here', 'gone', 'vehicles', 'log', 'status']) $(id).replaceChildren();
+    for (const id of ['saySay', 'wordSay', 'offSay', 'homeSay', 'restartSay']) $(id).textContent = '';
     rows.clear();
+    parked.clear();
     seen.length = 0;
     players = [];
     hideWord();
@@ -357,7 +365,7 @@ function disconnected(pause) {
   $('link').className = 'bad';
   // nothing that was pressed is said again to the server that comes next
   wishes = [];
-  for (const id of ['saySay', 'wordSay', 'offSay', 'restartSay']) {
+  for (const id of ['saySay', 'wordSay', 'offSay', 'homeSay', 'restartSay']) {
     if ($(id).textContent === 'Asking...') $(id).textContent = 'The line broke: see whether it was done.';
   }
   $('restartAsk').hidden = true;
@@ -405,6 +413,7 @@ function showStatus(lines) {
     ['Things on the ground', v.ground],
     ['Zombies about', v.zombies],
     ['Zombies dead', v.dead],
+    ['Vehicles touched', v.vehicles],
     ['Last saved', v.saved === undefined ? undefined : /^\d+$/.test(v.saved) ? `${duration(+v.saved)} ago` : v.saved === 'not kept' ? 'never: this server keeps nothing' : v.saved, v.saved === 'not kept'],
     ['Chunks of the world', v.chunks],
     ['Connections', v.lines],
@@ -488,6 +497,39 @@ function showPlayers(lines) {
     return li;
   }));
   showMap();
+}
+
+// ---- vehicles
+const parked = new Map(); // number -> the elements of one that somebody has touched
+function parkedRow(number) {
+  const r = { li: el('li'), name: el('div', '', 'name'), more: el('div', '', 'dim'), home: el('button', 'Send home', 'act') };
+  const who = el('div', undefined, 'who');
+  r.home.type = 'button';
+  r.home.title = 'Back to where the island has it, at once, whoever is near.';
+  who.append(r.name, r.more);
+  r.li.append(who, r.home);
+  r.home.addEventListener('click', () => wish(`home ${number}`, 'goes home', 'homeSay', `The ${r.name.textContent} goes home.`));
+  parked.set(number, r);
+  return r;
+}
+function showVehicles(lines) {
+  const all = lines.map(l => {
+    const [number, kind, east, south, how, seconds, names] = l.split('\t');
+    return { number, kind, east: +east, south: +south, how, seconds: +seconds, names };
+  });
+  for (const [number, r] of parked) {
+    if (!all.some(v => v.number === number)) { r.li.remove(); parked.delete(number); }
+  }
+  all.forEach((v, i) => {
+    const r = parked.get(v.number) ?? parkedRow(v.number);
+    r.name.textContent = `${v.kind} ${v.number}`;
+    r.more.textContent = [v.how, place(v), `last used ${duration(v.seconds)} ago`, v.names ? `in it: ${v.names}` : ''].filter(Boolean).join(' · ');
+    r.home.hidden = !!v.names;
+    r.home.setAttribute('aria-label', `Send home ${v.kind} ${v.number}`);
+    r.home.disabled = !line;
+    if ($('vehicles').children[i] !== r.li) $('vehicles').insertBefore(r.li, $('vehicles').children[i] ?? null);
+  });
+  $('untouched').hidden = all.length > 0;
 }
 
 // ---- the map: the island is a circle of 10 km round the middle, in metres, north up

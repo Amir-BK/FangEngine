@@ -1282,6 +1282,24 @@ impl Rides {
         Some(told(v, how, s.x, s.y, s.angle, tilt))
     }
 
+    /// The record at `i`, for the keeper.
+    #[unconfined]
+    pub fn about(&self, i: usize) -> Option<About> {
+        let all = self.records.all();
+        if i >= all.len() {
+            return None;
+        }
+        let v = &all[i];
+        let (ride, how) = match self.ride_of(v.id) {
+            Some(ride) => (ride, if self.held_at(v.id).is_some() { rules::HELD } else { rules::ROLLS }),
+            None => (Ride::from_bytes(v.home.kind, &v.ride)?, v.how),
+        };
+        let s = rules::stands(&ride, &seeds(v.home), [v.style, v.look, v.paint]);
+        // (a vehicle's place is kept as a figure's is, and the walker says how far that is from the middle)
+        let at = Feet { x: s.x, y: s.y, z: 0, road: 0, depth: 0, yaw: 0, speed: 0, aside: 0, legs: 0, state: 0 }.metres();
+        Some(About { id: v.id, kind: v.home.kind, style: v.style, how, at, touched: v.touched, seats: v.seats.clone() })
+    }
+
     /// For a driver: the bits of its vehicle after the inputs that are answered.
     #[unconfined]
     pub fn ride_told(&self, who: u16, step: u32, answered: u32) -> Option<Tell>
@@ -1316,6 +1334,19 @@ impl Rides {
         }
         list
     }
+}
+
+/// One record as the keeper reads it: where its vehicle is now, in metres east and south of the island's middle, and who sits in its places.
+#[derive(Drop)]
+pub struct About {
+    pub id: u32,
+    pub kind: u8,
+    pub style: u8,
+    pub how: u8,
+    pub at: [i32; 2],
+    /// Since when nobody has been in it, or when the last one got in or out: the second since 1970.
+    pub touched: u64,
+    pub seats: Vec<u16>,
 }
 
 /// The list of records and nothing else, so that its field is private also to the rest of this file.

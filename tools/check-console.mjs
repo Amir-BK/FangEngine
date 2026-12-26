@@ -1,6 +1,7 @@
 // Checks the server's management console (world/worldserver/console.html) in a hidden Chrome or Edge against the proved server, with scripted
 // players: a wrong and the right secret, the table, saying something, the password, sending off, a restart it finds back from, what it keeps,
-// and a phone's width. Usage (Git Bash or PowerShell): node tools/check-console.mjs     about 40 s; writes pictures to build/console/
+// a phone's width, and the vehicles of a save and sending one home. Usage (Git Bash or PowerShell): node tools/check-console.mjs     about
+// 2 min (it builds netwalk for that save); writes pictures to build/console/
 //   first: bash tools/wsl.sh tools/build-server.sh   (FANG_BROWSER=path for another browser)
 import { spawn } from 'node:child_process';
 import net from 'node:net';
@@ -10,7 +11,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-console.mjs', 'utf8').split('\n').slice(0, 4).join('\n'));
+  console.log(readFileSync('tools/check-console.mjs', 'utf8').split('\n').slice(0, 5).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/console';
@@ -233,6 +234,25 @@ try {
   await open(SECRET);
   await until('an answer about nobody', 20, async () => /Nobody answers/.test(await textOf('openSay')));
   check('an address where nobody answers is said to be that', !(await shown('console')));
+
+  // what somebody has driven: the car and the bicycle of a save (tools/check-saves.sh's), made this island's
+  await stopServer();
+  const made = wsl(`bash tools/check-together.sh --build && build/together/netwalk restamp tools/fixtures/save6-vehicles.bin ${OUT}/vehicles.bin && bash tools/server-parts.sh ${OUT} load ${PORT} ${OUT}/vehicles.bin`);
+  if ((await made.over) !== 0) throw new Error(`the save with vehicles was not made: ${made.text.slice(-400)}`);
+  server = await startServer();
+  await page.goto(at);
+  await open(SECRET);
+  await until('the console with vehicles', 15, async () => (await shown('console')) && (await js(`${$('vehicles')}.children.length`)) === 2);
+  const lines = await textOf('vehicles');
+  check('the vehicles that somebody has touched are listed: what each is, where and how', /car 1stands · \d+ m (north|south), \d+ m (west|east) · last used/.test(lines) && /bicycle 2/.test(lines), lines);
+  check('and how many there are', /Vehicles touched\s*2/.test(await textOf('status')), await textOf('status'));
+  await picture('vehicles-phone-light', 375, 800, 'light');
+  await picture('vehicles-wide-dark', 1280, 900, 'dark');
+  await js(`[...${$('vehicles')}.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Send home car 1').click()`);
+  await until('the car to go home', 10, async () => /car 1 goes home/.test(await textOf('homeSay')) && (await js(`${$('vehicles')}.children.length`)) === 1);
+  check('one button sends a vehicle home, and it is listed no more', /bicycle 2/.test(await textOf('vehicles')), await textOf('vehicles'));
+  await until('the log', 10, async () => (await textOf('log')).includes('vehicle 1 was sent home'));
+  check('and the log says so', true);
 
   const wrong = page.log.filter((l) => /^(exception|error|warning)/.test(l));
   check('no errors in the page', wrong.length === 0, wrong.slice(0, 5));
