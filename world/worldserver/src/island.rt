@@ -420,9 +420,10 @@ pub fn index_of(players: &[Player], who: u16) -> Option<usize>
     None
 }
 
-/// A text of the save, no longer than it may be.
+/// A text of the save, no longer than it may be: all of it, or nothing if it is longer.
 pub fn up_to_32(bytes: &[u8]) -> Vec<u8>
-    ensures { length result ≤ 32 }
+    ensures short { length result ≤ 32 }
+    ensures whole { length bytes.now ≤ 32 → result ≡ bytes.now }
 {
     let mut v: Vec<u8> = Vec::new();
     if bytes.len() <= 32 {
