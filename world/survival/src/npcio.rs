@@ -271,6 +271,7 @@ pub const CONTACT: u8 = 3; // to the band
 pub const RELOADS: u8 = 4;
 pub const FLEES: u8 = 5;
 pub const WORDS: usize = 6;
+pub const HURT: u8 = WORDS as u8; // what was that for? Not a driver's: the body says it when it is struck by somebody who was no foe
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Controls {

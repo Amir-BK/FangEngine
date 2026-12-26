@@ -8,7 +8,7 @@ use survival::ballistics;
 use survival::needs;
 use survival::night;
 use survival::npc::{Nature, Role};
-use survival::npcio::{self, wrap, Air, Band, Contact, Me, Noise, Place, Way, Zone, AWAY, BARE, COVER, FOE, FRIEND, KNOWN, LAST_SEEN, LEADER, NOISES, NOWHERE, PERSON, PLACES, POST, STRANGER, WAYS, ZOMBIE, ZONE};
+use survival::npcio::{self, wrap, Air, Band, Contact, Me, Noise, Place, Way, Zone, AWAY, BARE, COVER, FOE, FRIEND, GUN, KNOWN, LAST_SEEN, LEADER, NOISES, NOWHERE, PERSON, PLACES, POST, STRANGER, WAYS, ZOMBIE, ZONE};
 use survival::senses;
 
 use crate::survive::{Survival, CHEST};
@@ -26,9 +26,14 @@ const CLOSE: f64 = 65.0; // nearer than this it needs no eyes
 const JUDGE: f64 = 0.25; // seconds in which it gets how fast somebody goes
 const OWN_WORK: f64 = 110.0; // units: a noise this near to one who is at work is that work
 const EAR: f64 = 0.12; // by what share of the distance a noise is put wrong
+const SHOT_FROM: f64 = 150.0; // units: whoever strikes from farther off has a gun, seen or not
 const TALK: f64 = 1200.0; // units over which a band tells each other of a foe
 const NOISE_KEPT: f64 = 12.0; // seconds
 const RUN_TO: f64 = 900.0; // units from a foe is away
+const SHUNS: f64 = 900.0; // whoever ran from somebody goes nowhere past where that one was, by so many units,
+const SHUNS_FOR: f64 = 120.0; // for so many seconds
+const MINDS: f64 = 12.0; // seconds even a beginner keeps in mind whom it runs from,
+const LOOKS_ROUND: f64 = 3.0; // and it runs until so long after it last made for the way out: it may be looking back
 const ON_ITS_WAY: f64 = 300.0; // units: a leader who has so far to go is on its way somewhere, else it is at something here
 const COVER_FAR: f64 = 520.0;
 
@@ -74,6 +79,8 @@ pub struct Eyes {
     pub struck_at: [f64; 3], // from where
     pub passed: f64,       // and since a round last went close by
     pub passed_at: [f64; 3],
+    pub shuns: Option<([f64; 3], f64)>, // where the one was from whom it ran, and for how long it still keeps away from there
+    runs: f64,             // seconds since it was last on its way out
     pub room: [f32; WAYS], // survive_npcways.rs: along the yaws of 0, a 16th of a turn, ...
     noises: Vec<Rumour>,
     post: Option<Spot>,
@@ -83,7 +90,7 @@ pub struct Eyes {
 
 impl Eyes {
     pub fn new() -> Eyes {
-        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
+        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], shuns: None, runs: 1.0e6, room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
     }
 
     // Place `k` of the last View.
@@ -92,13 +99,13 @@ impl Eyes {
     }
 
     // Hurt by `by` (0: nobody in particular) from there: whoever does that is a foe, and one looks where it came from.
-    pub fn was_struck(&mut self, by: u32, from: [f64; 3]) {
+    pub fn was_struck(&mut self, by: u32, from: [f64; 3], here: [f64; 3]) {
         self.struck = 0.0;
         self.struck_at = from;
         self.look_t = 0.0;
         if by != 0 {
             self.bears(by);
-            self.told(by, from, 0.4);
+            self.told(by, from, 0.4, if flat(here, from) > SHOT_FROM { GUN } else { BARE });
         }
     }
 
@@ -109,7 +116,7 @@ impl Eyes {
         self.look_t = 0.0;
         if by != 0 && !friend {
             self.bears(by);
-            self.told(by, from, 1.0);
+            self.told(by, from, 1.0, GUN);
         }
     }
 
@@ -119,10 +126,13 @@ impl Eyes {
         }
     }
 
-    // It learns that person `who` is, or was `since` seconds ago, at a place, without seeing it.
-    pub fn told(&mut self, who: u32, at: [f64; 3], since: f64) {
+    // It learns that person `who` is, or was `since` seconds ago, at a place, without seeing it, and what that one has in hand (BARE: that is not known).
+    pub fn told(&mut self, who: u32, at: [f64; 3], since: f64, holds: u8) {
         for k in self.known.iter_mut() {
             if k.what == PERSON && k.id == who {
+                if !k.seen && holds != BARE {
+                    k.holds = holds;
+                }
                 if !k.seen && k.since > since {
                     k.at = at;
                     k.since = since;
@@ -132,7 +142,7 @@ impl Eyes {
                 return;
             }
         }
-        self.known.push(Known { what: PERSON, id: who, at: at, v: [0.0, 0.0], seen: false, since: since, sure: 1.0, stature: 1.0, open: 0.0, holds: BARE, aims: false });
+        self.known.push(Known { what: PERSON, id: who, at: at, v: [0.0, 0.0], seen: false, since: since, sure: 1.0, stature: 1.0, open: 0.0, holds: holds, aims: false });
     }
 }
 
@@ -146,6 +156,14 @@ fn bearing(look: f32, dx: f64, dy: f64) -> f32 {
 
 fn flat(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])).sqrt()
+}
+
+// Does the straight way from `here` to `at` go past `from`, nearer than one likes who ran from there? (Away from it one may always go.)
+fn past(here: [f64; 3], at: [f64; 3], from: [f64; 3]) -> bool {
+    let (dx, dy) = (at[0] - here[0], at[1] - here[1]);
+    let long = dx * dx + dy * dy;
+    let u = if long > 1.0 { (((from[0] - here[0]) * dx + (from[1] - here[1]) * dy) / long).max(0.0).min(1.0) } else { 0.0 };
+    flat([here[0] + dx * u, here[1] + dy * u, 0.0], from) < SHUNS.min(flat(here, from) * 0.9)
 }
 
 // What `other` is to `n`, as far as it knows.
@@ -199,6 +217,7 @@ impl Survival {
     pub(crate) fn npc_senses(&mut self, world: &World, n: &mut Npc) {
         n.eyes.struck += STEP;
         n.eyes.passed += STEP;
+        n.eyes.shuns = n.eyes.shuns.map(|s| (s.0, s.1 - STEP)).filter(|s| s.1 > 0.0);
         for r in n.eyes.noises.iter_mut() {
             r.age += STEP;
         }
@@ -224,7 +243,9 @@ impl Survival {
 
     // Those in sight are followed with the eyes between two looks; the others grow old.
     fn npc_follows(&mut self, n: &mut Npc) {
-        let memory = n.skill.memory;
+        // (whoever runs from somebody does not forget him before he has looked round)
+        n.eyes.runs = if n.going.goal.map_or(false, |g| g.what == AWAY) { 0.0 } else { n.eyes.runs + STEP };
+        let memory = if n.eyes.runs < LOOKS_ROUND { n.skill.memory.max(MINDS) } else { n.skill.memory };
         for k in n.eyes.known.iter_mut() {
             let mut there: Option<([f64; 3], f64, u8)> = None;
             if k.what == PERSON {
@@ -424,7 +445,7 @@ impl Survival {
                     if !o.eyes.grudges.contains(&k.id) {
                         o.eyes.grudges.push(k.id);
                     }
-                    o.eyes.told(k.id, k.at, 0.3);
+                    o.eyes.told(k.id, k.at, 0.3, k.holds);
                 }
             }
         }
@@ -484,6 +505,10 @@ impl Survival {
         let mut spots: Vec<Spot> = Vec::new();
         let worst = self.npc_worst(n);
         if let Some(k) = worst {
+            // (a bandit falls back, and comes again)
+            if n.nature != Nature::Hostile && n.going.goal.map_or(false, |g| g.what == AWAY) {
+                n.eyes.shuns = Some((k.at, SHUNS_FOR));
+            }
             let mut covers: Vec<Spot> = Vec::new();
             self.npc_cover(world, here, [k.at[0], k.at[1], k.at[2] + 54.0], COVER_FAR, &mut covers);
             for c in covers.iter().take(3) {
@@ -551,6 +576,9 @@ impl Survival {
             self.npc_errands(world, n, &mut spots);
             // (whoever has a house stays about it)
             if !n.day.settled() {
+                if let Some((from, _)) = n.eyes.shuns {
+                    spots.retain(|s| !(s.what == npcio::THING || s.what == npcio::BODY || s.what == npcio::HOUSE) || !past(here, s.at, from));
+                }
                 self.npc_post(world, n, &mut spots);
             }
         }
@@ -562,8 +590,9 @@ impl Survival {
     // Somewhere to go when there is nothing else: a place some way off, until it has been there.
     fn npc_post(&mut self, world: &World, n: &mut Npc, spots: &mut Vec<Spot>) {
         let here = n.place();
+        let shuns = n.eyes.shuns;
         let done = match n.eyes.post {
-            Some(p) => flat(here, p.at) < 60.0 || n.going.lost && n.going.goal == Some(p) || self.npcs.zone.map_or(false, |z| flat(p.at, [z.x, z.y, 0.0]) > z.radius * 0.8),
+            Some(p) => shuns.map_or(false, |s| past(here, p.at, s.0)) || flat(here, p.at) < 60.0 || n.going.lost && n.going.goal == Some(p) || self.npcs.zone.map_or(false, |z| flat(p.at, [z.x, z.y, 0.0]) > z.radius * 0.8),
             None => true,
         };
         if done {
@@ -576,7 +605,7 @@ impl Survival {
                     let r = z.radius * 0.7 * n.rng.next_f32() as f64;
                     at = [z.x + cos(turn) as f64 * r, z.y + sin(turn) as f64 * r, 0.0];
                 }
-                if !world.has((at[0] / 1000.0).floor() as i32, (at[1] / 1000.0).floor() as i32) || world.water_over(at[0], at[1]) > 0.0 {
+                if !world.has((at[0] / 1000.0).floor() as i32, (at[1] / 1000.0).floor() as i32) || world.water_over(at[0], at[1]) > 0.0 || shuns.map_or(false, |s| past(here, at, s.0)) {
                     continue;
                 }
                 at[2] = world.footing(at[0], at[1]);

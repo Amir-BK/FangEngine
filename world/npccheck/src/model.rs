@@ -240,7 +240,7 @@ pub fn rows(args: &[String]) {
         let gun = GUNS[(dice.next_u32() % GUNS.len() as u32) as usize];
         let size = 1 + (dice.next_u32() % 3) as usize;
         let side = || Side { levels: vec![level; size], gun: Some(gun.1) };
-        let f = Fight { metres: gun.2[(dice.next_u32() % 3) as usize], flying: flying, limit: 60.0, seed: 40000 + k, prey: None };
+        let f = Fight { metres: gun.2[(dice.next_u32() % 3) as usize], flying: flying, limit: 60.0, seed: 40000 + k, prey: None, bandits: false };
         fight_watched(&mut g, &at, &[side(), side()], &f, &mut |n| {
             bytes.extend_from_slice(&(k as f32).to_le_bytes());
             bytes.extend_from_slice(&(n.id as f32).to_le_bytes());

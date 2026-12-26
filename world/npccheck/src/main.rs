@@ -14,6 +14,7 @@ mod lives;
 mod mind;
 mod model;
 mod senses;
+mod struck;
 mod walk;
 mod ways;
 
@@ -78,6 +79,7 @@ fn main() {
             "royale" => return arena::royale(&args[2..]),
             "lives" => return lives::run(&args[2..]),
             "soak" => return comes::soak(&args[2..]),
+            "struck" => return struck::table(&args[2..]),
             "rows" if args.len() > 3 => return model::rows(&args[2..]),
             _ => {}
         }
@@ -107,6 +109,9 @@ fn main() {
     }
     if part("hands") {
         hands::run(&mut t);
+    }
+    if part("struck") {
+        struck::run(&mut t);
     }
     if part("alone") {
         lives::check(&mut t);

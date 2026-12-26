@@ -7,7 +7,7 @@ use survival::ballistics::{self, Hold};
 use survival::foe;
 use survival::needs::{End, SWING_COST};
 use survival::npc;
-use survival::npcio::{wrap, Arm, Controls, Fall, Hand, LONG_AGO, PERSON, ZOMBIE};
+use survival::npcio::{wrap, Arm, Controls, Fall, Hand, FRIEND, HURT, LONG_AGO, PERSON, STRANGER, ZOMBIE};
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
@@ -15,12 +15,16 @@ use crate::fingerprint::Mix;
 use crate::lying;
 use crate::survive::{EventKind, Survival, CHEST};
 use crate::survive_fight::BOLT_BACK;
+use crate::survive_npceyes::side;
 use crate::survive_npcs::{Npc, PLAYER, STEP};
 use crate::world::World;
 
 const DRAW: f64 = 0.5; // seconds to take another weapon in hand
 const MOVES: f64 = 5.0; // units a second: faster, and it shoots as one who walks
+const CRY: f64 = 1.6; // seconds its words stand over it when somebody strikes it out of nowhere:
+const PEACE: f64 = 8.0; // it has not shot or struck for so long itself
 const PASS_NEAR: f64 = 60.0; // a round that goes by this close is noticed
+const HELPS: f64 = 300.0; // units: with a zombie this near to somebody a stranger's round that only goes by him was meant for that
 const MARK_OFF: f64 = 0.15; // radians: nobody farther from the line of the gun is what a shot was meant for
 const MUZZLE: f64 = 24.0; // units in front of its chest, for the tracer
 
@@ -450,8 +454,10 @@ impl Survival {
             let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / if long > 0.0 { long } else { 1.0 }).max(0.0).min(1.0);
             let e = [p[0] - a[0] - d[0] * t, p[1] - a[1] - d[1] * t, p[2] - a[2] - d[2] * t];
             if e[0] * e[0] + e[1] * e[1] + e[2] * e[2] <= PASS_NEAR * PASS_NEAR {
-                let friend = n.band != 0 && n.band == by.band;
-                n.eyes.was_passed(by.by, by.from, friend);
+                // (a stranger's; one who is a foe already shoots at him, zombie or not)
+                let is = side(n, by.by, by.band);
+                let helps = is == STRANGER && self.foes.list.iter().any(|z| z.alive() && (z.x - p[0]).abs() < HELPS && (z.y - p[1]).abs() < HELPS);
+                n.eyes.was_passed(by.by, by.from, helps || is == FRIEND);
             }
         }
     }
@@ -564,9 +570,16 @@ impl Survival {
             if bleed {
                 n.needs.bleed();
             }
-            n.eyes.was_struck(if band != 0 && band == n.band { 0 } else { by }, from);
+            let friend = band != 0 && band == n.band;
+            let out_of_nowhere = by != 0 && !friend && side(&n, by, band) == STRANGER && n.hands.shot.min(n.hands.swung) > PEACE;
             let p = n.place();
+            n.eyes.was_struck(if friend { 0 } else { by }, from, p);
             self.event(EventKind::NpcHurt, p[0], p[1], p[2], harm);
+            if out_of_nowhere && !n.needs.dead() {
+                n.said = HURT;
+                n.said_t = CRY;
+                self.event(EventKind::NpcSays, p[0], p[1], p[2], HURT as f64);
+            }
             if n.needs.dead() {
                 self.npc_dies(&mut n, by);
             }

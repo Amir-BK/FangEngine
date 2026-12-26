@@ -9,6 +9,7 @@ use fang::rng::Rng;
 use survival::mode::{self, Mode};
 use survival::needs::Needs;
 use survival::npc::{Level, Nature, Role};
+use survival::npcio::ZOMBIE;
 use worldlib::game::Game;
 use worldlib::npcshow::DRAWN;
 use worldlib::obstacle::Obstacle;
@@ -48,6 +49,7 @@ struct Life {
     stuck: Vec<String>,
     idle: Vec<String>, // who stood in one place for two minutes, and what for
     gone: Vec<String>, // who was there in one step and not in the next, where the player could see it
+    torn: Vec<String>, // who changed his mind five times within a second
 }
 
 fn start(mode: Mode, npcs: bool) -> Game {
@@ -62,10 +64,11 @@ fn start(mode: Mode, npcs: bool) -> Game {
 
 // So many minutes, in which `moves` puts the player where he is next. He cannot die.
 fn life(g: &mut Game, minutes: f64, moves: &mut dyn FnMut(&mut Game, f64)) -> Life {
-    let mut l = Life { guests: Vec::new(), raids: Vec::new(), most: 0, shots: 0, lost: 0.0, lived: 0, slow: Vec::new(), stuck: Vec::new(), idle: Vec::new(), gone: Vec::new() };
+    let mut l = Life { guests: Vec::new(), raids: Vec::new(), most: 0, shots: 0, lost: 0.0, lived: 0, slow: Vec::new(), stuck: Vec::new(), idle: Vec::new(), gone: Vec::new(), torn: Vec::new() };
     let mut there: Vec<(u32, [f64; 3])> = Vec::new(); // the living of the last step
     let mut walks: Vec<(u32, [f64; 2], f64, f64)> = Vec::new(); // who, where it was, its age at the last look, how long it has walked since it was there
     let mut since: Vec<f64> = Vec::new(); // and its age when it came there
+    let mut minds: Vec<(&'static str, f64, u32)> = Vec::new(); // its mood, and how often that has changed since when
     let mut scratch = Vec::new();
     let i = Input::idle(DT);
     let mut time = 0.0;
@@ -117,6 +120,7 @@ fn life(g: &mut Game, minutes: f64, moves: &mut dyn FnMut(&mut Game, f64)) -> Li
                     l.guests.push(Guest { id: n.id, role: n.role, band: n.band, at: time, far: d, shown: shown, near: d, met: -1.0, dead: false, killer: 0, told: String::new() });
                     walks.push((n.id, [p[0], p[1]], n.age, 0.0));
                     since.push(n.age);
+                    minds.push((n.mood(), time, 0));
                     l.guests.len() - 1
                 }
             };
@@ -132,6 +136,18 @@ fn life(g: &mut Game, minutes: f64, moves: &mut dyn FnMut(&mut Game, f64)) -> Li
             o.near = o.near.min(d);
             if d < MET && o.met < 0.0 {
                 o.met = time;
+            }
+            let m = &mut minds[k];
+            if time - m.1 > 1.0 {
+                *m = (m.0, time, 0);
+            }
+            if n.mood() != m.0 {
+                m.2 += 1;
+                if m.2 == 5 {
+                    let near = n.eyes.known.iter().map(|o| format!("{} {:.0} m off", if o.what == ZOMBIE { "a zombie" } else { "somebody" }, ((o.at[0] - p[0]) * (o.at[0] - p[0]) + (o.at[1] - p[1]) * (o.at[1] - p[1])).sqrt() * 0.03)).collect::<Vec<String>>().join(", ");
+                    l.torn.push(format!("{} {} {}, {} or {}, health {:.0}, breath {:.0}, {} at {:.0} s", n.id, n.level.name(), n.role.name(), m.0, n.mood(), n.needs.health, n.needs.stamina, near, time));
+                }
+                m.0 = n.mood();
             }
             // whoever walks for a minute gets somewhere (its age stands still while it sleeps)
             let w = &mut walks[k];
@@ -171,6 +187,7 @@ pub fn run(t: &mut Tally) {
     t.line(l.raids.len() == 1 && at > 899.0 && at < 960.0 && near < 1300.0, &format!("a raid sets out after {} s and comes as near as {} m", at.round(), (near * 0.03).round()));
     t.line(l.most <= MOST && l.stuck.len() == 0, &format!("never more than {} at a time ({}), and whoever walks gets somewhere", MOST, l.most));
     t.line(l.gone.len() == 0, &format!("nobody vanishes where the player can see it ({})", l.gone.join("; ")));
+    t.line(l.torn.len() == 0, &format!("and nobody is of two minds, five times in a second ({})", l.torn.join("; ")));
     full(t);
     let h = life(&mut start(mode::HARDCORE, true), 20.0, &mut stands);
     t.line(h.raids.len() == 0 && h.guests.len() < l.guests.len(), &format!("hardcore: no raid, and {} came in 20 minutes", h.guests.len()));
@@ -282,10 +299,10 @@ pub fn soak(args: &[String]) {
     order.sort_by(|a, b| a.total_cmp(b));
     let all: f64 = l.slow.iter().map(|v| *v as f64).sum();
     println!(
-        "{:3} {} {} min, {}: {} raids, {} came, at most {} at a time; met {} scavengers, {} builders, {} bandits, the first after {} s; {} dead, {} by others; {} shots; the player lost {:.0} health; a step {:.3} ms, one in a thousand over {:.1}, the worst {:.1}; got nowhere: {}, stood about: {}, vanished in sight: {}{}",
+        "{:3} {} {} min, {}: {} raids, {} came, at most {} at a time; met {} scavengers, {} builders, {} bandits, the first after {} s; {} dead, {} by others; {} shots; the player lost {:.0} health; a step {:.3} ms, one in a thousand over {:.1}, the worst {:.1}; got nowhere: {}, stood about: {}, vanished in sight: {}, of two minds: {}{}",
         seed, mode.key, minutes, if speed == BY_CAR { "by car" } else if speed == 0.0 { "standing" } else { "on foot" }, l.raids.len(), l.guests.len(), l.most, met(Role::Scavenger), met(Role::Builder), met(Role::Bandit),
-        if first < 1.0e8 { format!("{}", first.round()) } else { "-".to_string() }, dead, by, l.shots, l.lost, all / l.slow.len() as f64, order[order.len() - 1 - order.len() / 1000], order[order.len() - 1], l.stuck.len(), l.idle.len(), l.gone.len(),
-        l.stuck.iter().chain(l.idle.iter()).chain(l.gone.iter()).map(|w| format!("\n    {}", w)).collect::<Vec<String>>().join("")
+        if first < 1.0e8 { format!("{}", first.round()) } else { "-".to_string() }, dead, by, l.shots, l.lost, all / l.slow.len() as f64, order[order.len() - 1 - order.len() / 1000], order[order.len() - 1], l.stuck.len(), l.idle.len(), l.gone.len(), l.torn.len(),
+        l.stuck.iter().chain(l.idle.iter()).chain(l.gone.iter()).chain(l.torn.iter()).map(|w| format!("\n    {}", w)).collect::<Vec<String>>().join("")
     );
     if args.iter().any(|a| a == "who") {
         for o in l.guests.iter() {

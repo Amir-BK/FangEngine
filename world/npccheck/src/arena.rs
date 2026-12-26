@@ -67,6 +67,7 @@ pub struct Fight {
     pub limit: f64, // seconds
     pub seed: u32,
     pub prey: Option<fn(&View, &mut Vec<f32>) -> Controls>, // what the first side does instead of fighting
+    pub bandits: bool, // the second side are bandits, who may run; otherwise everybody fights to the end
 }
 
 #[derive(Clone, Copy)]
@@ -117,7 +118,8 @@ pub fn fight_watched(g: &mut Game, at: &Ground, sides: &[Side; 2], f: &Fight, ea
             let y = at.y + at.along[1] * away * f.metres * M + at.along[0] * out;
             let (dx, dy) = (-at.along[0] * away, -at.along[1] * away);
             let yaw = fang::math::atan2(-(dx as f32), -(dy as f32));
-            let id = s.npc_spawn(&g.world, Newcomer { role: Role::Fighter, nature: Nature::Hostile, level: sides[k].levels[i], band: k as u32 + 1, number: i as u8, at: [x, y, 0.0], indoors: false, yaw: yaw, kit: sides[k].gun.is_none() });
+            let role = if k == 1 && f.bandits { Role::Bandit } else { Role::Fighter };
+            let id = s.npc_spawn(&g.world, Newcomer { role: role, nature: Nature::Hostile, level: sides[k].levels[i], band: k as u32 + 1, number: i as u8, at: [x, y, 0.0], indoors: false, yaw: yaw, kit: sides[k].gun.is_none() });
             if let Some(gun) = sides[k].gun {
                 s.npc_gives(id, &[(gun, 1), rounds_for(gun), (item::KNIFE, 1), (item::BANDAGE, 2)]);
             }
@@ -207,7 +209,7 @@ pub fn duel(g: &mut Game, at: &Ground, pair: (usize, usize), gun: ItemId, metres
         let mut levels = [ALL_LEVELS[pair.0], ALL_LEVELS[pair.0]];
         levels[better] = ALL_LEVELS[pair.1];
         let sides = [Side { levels: vec![levels[0]], gun: Some(gun) }, Side { levels: vec![levels[1]], gun: Some(gun) }];
-        let o = fight(g, at, &sides, &Fight { metres: metres, flying: flying, limit: 90.0, seed: 1000 + k * 77 + metres as u32, prey: None });
+        let o = fight(g, at, &sides, &Fight { metres: metres, flying: flying, limit: 90.0, seed: 1000 + k * 77 + metres as u32, prey: None, bandits: false });
         if o.winner == better as i32 {
             c.won += 1.0;
         } else if o.winner < 0 {
@@ -260,6 +262,8 @@ pub fn bands(args: &[String]) {
     let flying = args.len() > 1 && args[1] == "flying";
     let town = args.len() > 2 && args[2] == "town";
     let times = if args.len() > 3 { args[3].parse::<u32>().unwrap_or(12) } else { 12 };
+    // (as they come in the game: they may run, and who is still alive after two minutes has got rid of them)
+    let bandits = args.len() > 4 && args[4] == "bandits";
     let mut g = arena(0.0, 0.0);
     let at = if town { town_ground(&mut g) } else { open_ground(&mut g) };
     if !goes_to(&mut g, &at) {
@@ -271,17 +275,23 @@ pub fn bands(args: &[String]) {
         for size in 1..6 {
             let mut won = 0.0;
             let mut time = 0.0;
+            let mut runs = 0.0;
             for k in 0..times {
                 let mut dice = fang::rng::Rng::new(5000 + k * 131 + size as u32);
                 let mut band: Vec<Level> = Vec::new();
                 for i in 0..size {
                     band.push(survival::npc::of_group(nights, i, size, dice.next_f32() as f64));
                 }
-                let o = fight(&mut g, &at, &[Side { levels: vec![level], gun: None }, Side { levels: band, gun: None }], &Fight { metres: 40.0, flying: flying, limit: 120.0, seed: 9000 + k * 53 + size as u32, prey: prey });
-                won += if o.winner == 0 { 1.0 } else if o.winner < 0 { 0.5 } else { 0.0 };
+                let mut ran = false;
+                let o = fight_watched(&mut g, &at, &[Side { levels: vec![level], gun: None }, Side { levels: band, gun: None }], &Fight { metres: 40.0, flying: flying, limit: 120.0, seed: 9000 + k * 53 + size as u32, prey: prey, bandits: bandits }, &mut |n| ran = ran || n.band == 2 && n.mood() == "flees");
+                won += if o.winner == 0 { 1.0 } else if o.winner < 0 { if bandits { 1.0 } else { 0.5 } } else { 0.0 };
                 time += o.time;
+                runs += ran as u32 as f64;
             }
             line.push_str(&format!(" | {} : {:>3} % {:>3} s", size, (won * 100.0 / times as f64).round() as i32, (time / times as f64).round() as i32));
+            if bandits {
+                line.push_str(&format!(", {:>3} % run", (runs * 100.0 / times as f64).round() as i32));
+            }
         }
         println!("{}", line);
     }
@@ -413,7 +423,7 @@ pub fn quick(g: &mut Game) -> f64 {
     }
     let sides = [Side { levels: vec![Level::Regular; 8], gun: Some(item::AK) }, Side { levels: vec![Level::Regular; 8], gun: Some(item::AK) }];
     let start = std::time::Instant::now();
-    let o = fight(g, &at, &sides, &Fight { metres: 60.0, flying: true, limit: 8.0, seed: 3, prey: None });
+    let o = fight(g, &at, &sides, &Fight { metres: 60.0, flying: true, limit: 8.0, seed: 3, prey: None, bandits: false });
     let steps = (o.time / STEP).max(1.0);
     let _ = survival(g);
     start.elapsed().as_secs_f64() * 1.0e6 / steps

@@ -5,6 +5,7 @@
 use fang::batch::Batch;
 use fang::math::{atan2, cos, sin, Quat, Vec3, PI};
 use survival::fit::SLOTS;
+use survival::npc::Nature;
 use survival::npcio;
 use survival::weapon;
 
@@ -95,14 +96,16 @@ pub fn dress(n: &Npc) -> Outfit {
     clothes::worn(&n.bag.list, &chosen).clamped()
 }
 
-// What one says (npcio::WARN ...), two or three ways each.
-pub fn words(said: u8, id: u32) -> Option<&'static str> {
+// What one says (npcio::WARN ...), three ways each. A `victim`, who never meant to fight and was attacked, runs with other words than a bandit.
+pub fn words(said: u8, id: u32, victim: bool) -> Option<&'static str> {
     let ways: [&'static str; 3] = match said {
         npcio::WARN => ["That's close enough!", "Stay back!", "Not another step!"],
         npcio::GREET => ["Hey there.", "Easy, friend.", "Still alive, then?"],
         npcio::CONTACT => ["Over there!", "I see one!", "Contact!"],
         npcio::RELOADS => ["Reloading!", "Loading, cover me!", "Changing!"],
+        npcio::FLEES if victim => ["Leave me alone!", "Please, don't!", "Help! Somebody!"],
         npcio::FLEES => ["I'm out of here!", "Falling back!", "Not worth it!"],
+        npcio::HURT => ["Hey! What was that for?", "Are you out of your mind?", "I've done nothing to you!"],
         _ => return None,
     };
     Some(ways[(id % 3) as usize])
@@ -250,7 +253,7 @@ impl NpcShow {
             let up = if dead { 0.4 } else { 1.2 - 0.3 * f.ch.crouch as f64 };
             let mut at = [f.ch.x, f.ch.y, f.ch.z + (PLAYER_HEIGHT as f64) * up];
             let said = if self.act.say { npcio::WARN } else if n.said_t > 0.0 { n.said } else { npcio::NOTHING };
-            if let Some(w) = words(said, n.id) {
+            if let Some(w) = words(said, n.id, n.nature != Nature::Hostile && !n.eyes.grudges.is_empty()) {
                 if !dead && f.far <= HEARD {
                     all.push((at, w.to_string(), false));
                     at[2] += 9.0; // (the other line above it)
