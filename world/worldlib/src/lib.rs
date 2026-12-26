@@ -151,6 +151,7 @@ pub mod survive_npcday;
 pub mod survive_npceyes;
 pub mod survive_npchands;
 pub mod survive_npcways;
+pub mod npcshow; // their figures in the picture
 pub mod survive_rounds;
 pub mod survive_signal;
 pub mod survive_sounds;
