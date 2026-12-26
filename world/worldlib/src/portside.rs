@@ -223,8 +223,11 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(COUNTER, 130.0, 278.0, 130.0, 24.0, 28.0, 0);
         put(CHAIR, 130.0, 250.0, 15.0, 15.0, 30.0, 0);
         put(BOOKSHELF, wall, 215.0, 46.0, 12.0, 70.0, 1);
-        put(SOFA, w - 32.0, 344.0, 62.0, 28.0, 27.0, 3);
+        put(SOFA, w - 32.0, 340.0, 62.0, 28.0, 27.0, 3);
+        // a table to fill in papers at
         put(TABLE, 330.0, 210.0, 62.0, 34.0, 25.0, 0);
+        put(CHAIR, 330.0, 184.0, 15.0, 15.0, 30.0, 0);
+        put(CHAIR, 330.0, 236.0, 15.0, 15.0, 30.0, 2);
         put(COAT_STAND, 28.0, d - 30.0, 12.0, 12.0, 54.0, 2);
     } else if kind == FILES && s.civic == HARBOUR_OFFICE {
         for x in [46.0, 188.0] {
@@ -238,7 +241,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(DESK, 300.0, d - 38.0, 60.0, 28.0, 26.0, 2);
         put(CHAIR, 300.0, d - 66.0, 15.0, 15.0, 30.0, 0);
         put(WARDROBE, OUTER_T + 11.0, 230.0, 38.0, 20.0, 62.0, 1);
-        put(COUNTER, w - OUTER_T - 14.0, 344.0, 62.0, 26.0, 27.0, 3);
+        put(COUNTER, w - OUTER_T - 14.0, 340.0, 62.0, 26.0, 27.0, 3);
         put(BOOKSHELF, w - OUTER_T - 6.5, 200.0, 46.0, 12.0, 60.0, 3); // clear of the window at 290
     } else if kind == RADIO {
         put(DESK, 70.0, 30.0, 70.0, 28.0, 26.0, 0); // the set stands on it
@@ -278,7 +281,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
             }
         }
         put(COUNTER, 390.0, OUTER_T + 14.0, 90.0, 26.0, 27.0, 0);
-        put(FRIDGE, 468.0, d - OUTER_T - 14.0, 26.0, 24.0, 58.0, 2);
+        put(FRIDGE, 175.0, OUTER_T + 14.0, 26.0, 24.0, 58.0, 0);
     } else if kind == COLD {
         for x in [520.0, 580.0, 640.0] {
             put(BOOKSHELF, x, OUTER_T + 8.0, 54.0, 16.0, 66.0, 0);

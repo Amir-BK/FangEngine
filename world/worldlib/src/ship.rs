@@ -123,7 +123,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     let wall = crate::housewalk::OUTER_T;
     if kind == HOLD {
         piece(seed, floor, room, WARDROBE, 300.0, wall + 11.0, [38.0, 20.0, 62.0], 0, out); // between the portholes at 260 and 340
-        piece(seed, floor, room, WARDROBE, w - wall - 11.0, 240.0, [38.0, 20.0, 62.0], 3, out); // against the side wall
+        piece(seed, floor, room, WARDROBE, wall + 11.0, 200.0, [38.0, 20.0, 62.0], 1, out); // against the wall away from the cargo
         piece(seed, floor, room, COUNTER, 96.0, d - wall - 14.0, [96.0, 26.0, 27.0], 2, out);
     } else if kind == CABIN {
         piece(seed, floor, room, BED, 56.0, d - wall - 22.0, [40.0, 80.0, 18.0], 1, out);

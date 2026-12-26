@@ -168,7 +168,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     };
     if kind == SKIS {
         for k in 0..3 {
-            // (the third stands clear of the window at 124: the lot of the wall beyond it)
+            // (the third beyond the window at 124)
             let y = if k == 2 { 172.0 } else { 40.0 + (k as f64) * 40.0 };
             add(WARDROBE, w - OUTER_T - 11.0, y, 38.0, 20.0, 62.0, 3);
         }
@@ -180,9 +180,9 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         add(ARMCHAIR, 318.0, 470.0, 30.0, 28.0, 25.0, 0);
         add(COFFEE_TABLE, 318.0, 510.0, 34.0, 20.0, 13.0, 0);
         add(ARMCHAIR, 318.0, 550.0, 30.0, 28.0, 25.0, 2);
-        add(BOOKSHELF, 222.0, 590.0, 46.0, 12.0, 60.0, 1);
-        add(BOOKSHELF, 343.0, 612.0, 46.0, 12.0, 60.0, 3);
-        add(PLANT, 224.0, 420.0, 14.0, 14.0, 30.0, 0);
+        add(BOOKSHELF, 230.0, 590.0, 46.0, 12.0, 60.0, 1);
+        add(BOOKSHELF, 343.0, 590.0, 46.0, 12.0, 60.0, 3);
+        add(PLANT, 232.0, 420.0, 14.0, 14.0, 30.0, 0);
         add(DRESSER, 343.0, 170.0, 40.0, 17.0, 25.0, 3);
         return;
     }

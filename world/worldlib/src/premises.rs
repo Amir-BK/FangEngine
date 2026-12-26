@@ -276,8 +276,8 @@ fn furnish_shop(s: &HouseSpec, room: usize, p: &mut Put) {
         // the till beside the way in, across from the door (its front to the door, as the way in), with its chair behind it; goods on a
         // table under the other window. It stands clear of the windows (the front ones reach from the corners to beside the door).
         let till = w * 0.5 + 100.0;
-        p.add(COUNTER, till, d - 70.0, 68.0, 26.0, 27.0, 0);
-        p.add(CHAIR, till, d - 100.0, 15.0, 15.0, 30.0, 0);
+        p.add(COUNTER, till, d - 60.0, 68.0, 26.0, 27.0, 0);
+        p.add(CHAIR, till, d - 86.0, 15.0, 15.0, 30.0, 0);
         p.add(TABLE, w * 0.25, d - 46.0, 62.0, 34.0, 25.0, 0);
     } else if room == 1 {
         p.shelves(face, OUTER_T + 4.0, back - 7.0, 60.0, 1);
