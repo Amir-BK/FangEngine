@@ -828,6 +828,18 @@ pub fn score_of(d: f64, facing: f64) -> Option<f64> {
     }
 }
 
+// Can somebody who is not the player (survive_npcday.rs), feet at (x, y, z), get at thing `t`, with what it is behind open: within an arm and `slack`
+// more, and nothing between?
+pub(crate) fn arm_reaches(world: &World, t: &Thing, x: f64, y: f64, z: f64, slack: f64, near_by: &mut Vec<Obstacle>) -> bool {
+    let (at, to) = t.grasp(1.0);
+    if distance_to(at.0, at.1, x, y) > loot::REACH + slack || t.z - z < HAND_LOW || t.z - z > HAND_HIGH {
+        return false;
+    }
+    let d = distance_to(to.0, to.1, x, y);
+    let back = if d > 6.0 { 3.0 / d } else { 0.0 };
+    world.sight_blocked([x, y, z + EYE], [to.0 + (x - to.0) * back, to.1 + (y - to.1) * back, t.z + (t.tall * 0.6).max(4.0)], near_by).is_none()
+}
+
 // May the player reach (x, y, z), `level` above or below the feet at most? A clear line from its eyes, to a point a little on this
 // side of it.
 fn reaches(world: &World, who: &Seeker, what: u8, x: f64, y: f64, z: f64, up: f64, near_by: &mut Vec<Obstacle>) -> bool {

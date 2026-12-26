@@ -155,7 +155,7 @@ impl Survival {
         };
         for z in self.foes.list.iter_mut() {
             let d = ((z.x - h.x) * (z.x - h.x) + (z.y - h.y) * (z.y - h.y)).sqrt();
-            if !z.alive() {
+            if !z.alive() || z.after != 0 {
                 continue;
             }
             if z.mind == Mind::Chase && z.sees && d < SEEN_FROM {
@@ -214,6 +214,6 @@ impl Survival {
 
     // Does nobody know where the player is?
     pub fn unseen(&self) -> bool {
-        self.hide.map(|h| !h.found).unwrap_or(false)
+        self.npcs.ghost || self.hide.map(|h| !h.found).unwrap_or(false)
     }
 }

@@ -10,19 +10,23 @@ use survival::weapon;
 use crate::lying;
 use crate::onslaught::Tracer;
 use crate::survive::{EventKind, Survival, CHEST};
+use crate::survive_npchands::{beside, Aimed, Shooter, Struck};
+use crate::survive_npcs::PLAYER;
 use crate::world::World;
 
 pub const WIND_FULL: f64 = 600.0; // units a second of a wind of strength 1: 18 m/s
 const MOST: usize = 64; // rounds in the air: seven shells
+const MOST_OTHERS: usize = 128; // and of all who are no players: theirs never take the place of the player's
 const GROUND_STEP: f64 = 30.0; // between two looks for the ground along a way
 const TRACER: f32 = 0.02; // seconds a step's way is seen: one frame, so that one sees it fly
 
 #[derive(Clone, Copy)]
 pub struct Flying {
     pub round: Round,
-    from: [f64; 2],   // the shooter, when it was fired
+    by: Shooter,      // whose it is, and where that one stood when it was fired
     muzzle: [f64; 3], // where its first way is drawn from
     fresh: bool,      // it has not moved yet
+    mark: Option<Aimed>, // an NPC's: whom it was meant for, until it has seen where it went
 }
 
 impl Survival {
@@ -32,11 +36,26 @@ impl Survival {
         for _k in 0..load.pellets {
             let rolls = (self.fight.rng.next_f32() as f64, self.fight.rng.next_f32() as f64);
             let round = ballistics::fire(w, at, yaw, pitch, zero, rolls, load.pattern);
-            if self.fight.rounds.len() >= MOST {
-                self.fight.rounds.remove(0);
-            }
-            self.fight.rounds.push(Flying { round: round, from: [self.player.x, self.player.y], muzzle: muzzle, fresh: true });
+            let by = self.player_shooter();
+            self.fly(round, by, muzzle, None);
         }
+    }
+
+    // One more in the air: the player's or an NPC's.
+    pub(crate) fn fly(&mut self, round: Round, by: Shooter, muzzle: [f64; 3], mark: Option<Aimed>) {
+        let mine = by.by == PLAYER;
+        let mut flying = 0;
+        let mut oldest = 0;
+        for k in (0..self.fight.rounds.len()).rev() {
+            if (self.fight.rounds[k].by.by == PLAYER) == mine {
+                flying += 1;
+                oldest = k;
+            }
+        }
+        if flying >= if mine { MOST } else { MOST_OTHERS } {
+            self.fight.rounds.remove(oldest);
+        }
+        self.fight.rounds.push(Flying { round: round, by: by, muzzle: muzzle, fresh: true, mark: mark });
     }
 
     // The distances in metres that the sights on gun `w` can be set to: its own, and through a fitted scope the hunting rifle's. (One on a
@@ -90,7 +109,7 @@ impl Survival {
         }
         let hit = match self.pressed_against(f, d, world) {
             Some(i) => Some((i, weapon::ZONE_BODY, 0.0)),
-            None => self.on_way(a, b, t),
+            None => self.on_way(f.by.by, a, b, t),
         };
         let end = match hit {
             Some((_, _, s)) => s,
@@ -102,7 +121,20 @@ impl Survival {
         if f.round.weapon != weapon::CROSSBOW {
             self.fight.tracers.push(Tracer { ax: seen[0], ay: seen[1], az: seen[2] as f32, bx: to[0], by: to[1], bz: to[2] as f32, ttl: TRACER });
         }
-        if let Some((i, zone, _)) = hit {
+        let met = hit.map(|h| h.0);
+        self.npc_passed(a, to, &f.by, met);
+        self.round_told(f, a, to, met, met.is_some() || stopped);
+        if let Some((Struck::Person(who), zone, _)) = hit {
+            let w = f.round.weapon;
+            let o = self.person_place(who);
+            self.person_hit(who, ballistics::damage(&f.round), zone == weapon::ZONE_HEAD, to, &f.by);
+            self.fight.mark(to, true);
+            if w == weapon::CROSSBOW {
+                self.bolt_of(world, [o[0], o[1], o[2] + 8.0], &f.by);
+            }
+            return true;
+        }
+        if let Some((Struck::Zombie(i), zone, _)) = hit {
             let w = f.round.weapon;
             let z = self.foes.list[i];
             let head = zone == weapon::ZONE_HEAD;
@@ -110,30 +142,52 @@ impl Survival {
             // a head shot counts two and a half times and no vest helps against it
             let damage = if head { full * weapon::HEADSHOT_MULT } else { full };
             let push = if z.kind == foe::BRUTE { weapon::KNOCK_BRUTE } else { weapon::def(w).push };
-            if self.hurt_zombie(world, i, damage, !head, f.from[0], f.from[1], weapon::def(w).stagger, push) && head {
+            if self.hurt_zombie_by(world, i, damage, !head, f.by.from[0], f.by.from[1], weapon::def(w).stagger, push, f.by.by) && head && f.by.by == PLAYER {
                 self.event(EventKind::Headshot, z.x, z.y, z.z, z.kind as f64);
             }
             self.fight.mark(to, true);
             if w == weapon::CROSSBOW {
-                self.bolt_back(world, [z.x, z.y, z.z + 8.0]);
+                self.bolt_of(world, [z.x, z.y, z.z + 8.0], &f.by);
             }
             return true;
         }
         if stopped {
             self.fight.mark(to, false);
             if ground && f.round.weapon == weapon::CROSSBOW {
-                self.bolt_back(world, to);
+                self.bolt_of(world, to, &f.by);
             }
-            if !ground && long > 0.0 {
-                // a wall or a tree wears by what force it has left
+            if !ground && long > 0.0 && f.by.by == PLAYER {
+                // a wall or a tree wears by what force it has left (only the player's rounds do that)
                 self.chip_by(world, to, [d[0] / long, d[1] / long, d[2] / long], ballistics::damage(&f.round));
             }
         }
         stopped
     }
 
-    // The first zombie on the way from a to b, no farther along it than `t`: which, where and at what share.
-    fn on_way(&self, a: [f64; 3], b: [f64; 3], t: f64) -> Option<(usize, u8, f64)> {
+    // An NPC's round: once it is as far as its mark, or ends before that, its shooter sees where it went.
+    fn round_told(&mut self, f: &mut Flying, a: [f64; 3], to: [f64; 3], met: Option<Struck>, ends: bool) {
+        let m = match f.mark {
+            Some(m) => m,
+            None => return,
+        };
+        let from = [f.by.from[0], f.by.from[1], f.by.chest];
+        let at = self.mark_now(&m);
+        let flat = |p: [f64; 3]| ((p[0] - from[0]) * (p[0] - from[0]) + (p[1] - from[1]) * (p[1] - from[1])).sqrt();
+        let hit = met.map_or(false, |s| self.is_mark(&m, s));
+        let (far, near, end) = (flat(at), flat(a), flat(to));
+        if !hit && !ends && end < far {
+            return; // (not there yet)
+        }
+        // where it was as it got as far as the mark
+        let s = if end > far && end > near { ((far - near) / (end - near)).max(0.0) } else { 1.0 };
+        let p = [a[0] + (to[0] - a[0]) * s, a[1] + (to[1] - a[1]) * s, a[2] + (to[2] - a[2]) * s];
+        let (aside, over) = beside(from, at, p);
+        self.npc_saw_fall(f.by.by, hit, aside, over);
+        f.mark = None;
+    }
+
+    // The first zombie or person on the way from a to b of a round of `by`, no farther along it than `t`: which, where and at what share.
+    fn on_way(&self, by: u32, a: [f64; 3], b: [f64; 3], t: f64) -> Option<(Struck, u8, f64)> {
         let mut targets: Vec<weapon::Target> = Vec::new();
         let mut index: Vec<usize> = Vec::new();
         for i in 0..self.foes.list.len() {
@@ -144,34 +198,62 @@ impl Survival {
                 index.push(i);
             }
         }
+        let mut people: Vec<weapon::Target> = Vec::new();
+        let mut who: Vec<u32> = Vec::new();
+        self.npc_targets(by, &mut people, &mut who);
+        let mut them: Vec<u32> = Vec::new();
+        for k in 0..people.len() {
+            let o = people[k];
+            if weapon::segment_distance(o.x, o.y, a[0], a[1], b[0], b[1]) <= o.radius + weapon::HIT_SLACK {
+                targets.push(o);
+                them.push(who[k]);
+            }
+        }
         match ballistics::met(&targets, a, b) {
-            Some((k, zone, s)) if s <= t => Some((index[k], zone, s)),
+            Some((k, zone, s)) if s <= t => Some((if k < index.len() { Struck::Zombie(index[k]) } else { Struck::Person(them[k - index.len()]) }, zone, s)),
             _ => None,
         }
     }
 
     // A round starts abreast of the figure, to its right: one that is pressed against the shooter, in front and with no wall between, gets it all
     // the same, as without ballistics.
-    fn pressed_against(&mut self, f: &Flying, d: [f64; 3], world: &World) -> Option<usize> {
+    fn pressed_against(&mut self, f: &Flying, d: [f64; 3], world: &World) -> Option<Struck> {
         let flat = (d[0] * d[0] + d[1] * d[1]).sqrt();
         if !f.fresh || flat < 1.0e-6 {
             return None;
         }
         let (ux, uy) = (d[0] / flat, d[1] / flat);
-        let chest = [f.from[0], f.from[1], self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)];
+        let from = f.by.from;
+        let (feet, up) = if f.by.by == PLAYER { (self.player.z, self.player.lowered(self.player.z + CHEST, lying::CHEST_UP)) } else { (from[2], f.by.chest) };
+        let chest = [from[0], from[1], up];
         let mut near = 1.0e9;
         let mut which = None;
         for i in 0..self.foes.list.len() {
             let z = self.foes.list[i];
             let kind = foe::def(z.kind);
-            let (dx, dy) = (z.x - f.from[0], z.y - f.from[1]);
+            let (dx, dy) = (z.x - from[0], z.y - from[1]);
             let far = dx * dx + dy * dy;
-            if !z.alive() || far >= near || (z.z - self.player.z).abs() > 40.0 || !weapon::point_blank(dx, dy, ux, uy, kind.radius) {
+            if !z.alive() || far >= near || (z.z - feet).abs() > 40.0 || !weapon::point_blank(dx, dy, ux, uy, kind.radius) {
                 continue;
             }
             if world.sight_blocked(chest, [z.x, z.y, z.z + CHEST * kind.scale], &mut self.scratch).is_none() {
                 near = far;
-                which = Some(i);
+                which = Some(Struck::Zombie(i));
+            }
+        }
+        let mut people: Vec<weapon::Target> = Vec::new();
+        let mut who: Vec<u32> = Vec::new();
+        self.npc_targets(f.by.by, &mut people, &mut who);
+        for k in 0..people.len() {
+            let o = people[k];
+            let (dx, dy) = (o.x - from[0], o.y - from[1]);
+            let far = dx * dx + dy * dy;
+            if far >= near || (o.z - feet).abs() > 40.0 || !weapon::point_blank(dx, dy, ux, uy, o.radius) {
+                continue;
+            }
+            if world.sight_blocked(chest, [o.x, o.y, o.z + CHEST * o.scale], &mut self.scratch).is_none() {
+                near = far;
+                which = Some(Struck::Person(who[k]));
             }
         }
         which

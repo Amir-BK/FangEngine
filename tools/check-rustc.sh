@@ -18,7 +18,7 @@ room=$(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) / 300000))
 JOBS=${JOBS:-$((cores < room ? cores : room))}
 [ "$JOBS" -ge 1 ] || JOBS=1
 
-PROGRAMS="survivalcheck walkcheck civiccheck aircheck editcheck flightcheck carcheck housecheck weathercheck posecheck namecheck planecheck opencheck rivercheck reliefcheck furnishcheck airbasecheck"
+PROGRAMS="survivalcheck npccheck walkcheck civiccheck aircheck editcheck flightcheck carcheck housecheck weathercheck posecheck namecheck planecheck opencheck rivercheck reliefcheck furnishcheck airbasecheck"
 start=$(date +%s)
 if [ $BUILD = 1 ]; then
   for p in $PROGRAMS; do rm -f build/$p-rustc; done   # a build that fails must not pass on the last binary
@@ -30,6 +30,7 @@ fi
 runs() {
   local p k s
   for p in $(grep -o 'if part("[a-z]*")' world/survivalcheck/src/main.rs | cut -d'"' -f2); do echo "survival-$p survivalcheck $p"; done
+  for p in $(grep -o 'if part("[a-z]*")' world/npccheck/src/main.rs | cut -d'"' -f2) straight flying; do echo "npc-$p npccheck $p"; done
   echo "walk-moves walkcheck moves"
   for k in $(seq 0 $(($(build/walkcheck-rustc part) - 1))); do echo "walk-$k walkcheck part $k"; done
   for k in $(seq 0 $(($(build/civiccheck-rustc part) - 1))); do echo "civic-$k civiccheck part $k"; done

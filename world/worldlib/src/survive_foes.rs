@@ -32,6 +32,8 @@ use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
+use crate::survive_npceyes::Heard;
+use crate::survive_npcs::PLAYER;
 use crate::survive_rooms::{on_stairs, Rooms};
 use crate::survive_sill::Sill;
 use crate::town::HouseSpec;
@@ -45,6 +47,7 @@ const SEE_RISE: f64 = 260.0; // nor sees something this much higher or lower (an
 const EYE: f64 = 50.0; // a zombie's eyes above its feet, times its size
 const LOOK_EVERY: f64 = 0.2; // seconds between two looks (and ears) of one zombie
 const SIM_FAR: f64 = 2000.0; // farther than this from the player they notice nothing (sim/zombies.js) and only stand and stroll
+const TURNS_AT: f64 = 0.7; // of the way to whom it is after: so much nearer somebody else has to be, and it turns to that one
 const HALT: f32 = 0.9; // cycles a second at which one that stops brings its feet together
 const IDLE_RATE: f64 = 0.24; // idle cycles a second
 const SWAY: f32 = 0.05; // radians one that stands about sways forwards and back
@@ -169,11 +172,17 @@ pub struct Zombie {
     pub sill: Sill,     // the window it climbs through
     pub pathed: bool,   // it finds its way round the furniture of the house it is in (survive_rooms.rs)
     pub anim: Anim,     // how it holds itself (the richer look; drawing only, in no fingerprint)
+    pub after: u32,     // whom it is after: 0 the player, else the number of one who is no player (survive_npcs.rs)
 }
 
 impl Zombie {
     pub fn alive(&self) -> bool {
         self.down < 0.0
+    }
+
+    // Is it after the player, and not after one of the others?
+    pub fn after_player(&self) -> bool {
+        self.after == 0 && (self.mind == Mind::Chase || self.mind == Mind::Hunt)
     }
 
     pub fn climbs(&self) -> bool {
@@ -233,7 +242,7 @@ pub(crate) fn blank(id: u32, kind: FoeKind, x: f64, y: f64, z: f64, yaw: f32, sp
         0.0
     };
     let side = if id & 1 == 0 { 1.0 } else { -1.0 };
-    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none() }
+    Zombie { id: id, kind: kind, x: x, y: y, z: z, yaw: yaw, hp: foe::def(kind).hp, speed: speed, mind: mind, goal_x: x, goal_y: y, timer: senses::IDLE_MIN, act: Move::Free, act_t: 0.0, bitten: false, recover: 0.0, stagger: 0.0, phase: 0.0, standing: true, pack: pack, down: -1.0, hunt: hunt, face_x: -(sin(yaw) as f64), face_y: -(cos(yaw) as f64), sees: false, look_t: ((id % 12) as f64) / 60.0, ready: 0.0, dir_x: 0.0, dir_y: 0.0, moved: 0.0, stuck: 0.0, side: side, anchor_x: x, anchor_y: y, idle: 0.0, rest: 0.0, knock: 0.0, car_wait: 0.0, rush: -RUSH_REST, burn: 0.0, resident: false, home_x: x, home_y: y, inside: OUTDOORS, lot_x: 0.0, lot_y: 0.0, way_x: x, way_y: y, way_t: 0.0, bash: Bash::none(), kept: 0.0, rung: GROUNDED, sill: Sill::none(), pathed: false, anim: Anim::none(), after: 0 }
 }
 
 #[derive(Clone, Copy)]
@@ -291,6 +300,9 @@ fn mix_zombie(z: &Zombie, m: &mut Mix) {
     if z.in_window() {
         m.long(z.sill.t);
     }
+    if z.after != 0 {
+        m.int(z.after as i64);
+    }
 }
 
 pub struct Foes {
@@ -343,8 +355,10 @@ pub struct Foes {
     near: Vec<(f64, usize)>,    // working space
 }
 
-// What all zombies are told about the player in a step.
+// What all zombies are told about the player in a step, and about each of the people who are not players.
+#[derive(Clone, Copy)]
 struct Prey {
+    who: u32, // as Zombie::after: 0 the player
     x: f64,
     y: f64,
     z: f64,
@@ -1391,10 +1405,10 @@ fn round_furniture(h: &HouseWalk, p: (f64, f64), q: (f64, f64), z: f64, r: f64) 
 
 // What one that hunts knows beside the doors: windows it can climb through, and a way round the furniture.
 pub(crate) struct Wits<'a> {
-    sills: bool,
-    pathed: bool,
-    rooms: &'a mut Rooms,
-    scratch: &'a mut Vec<Obstacle>,
+    pub(crate) sills: bool,
+    pub(crate) pathed: bool,
+    pub(crate) rooms: &'a mut Rooms,
+    pub(crate) scratch: &'a mut Vec<Obstacle>,
 }
 
 // The same as inside_the_house round the furniture. None on a stair and close before one, or if no way was found.
@@ -1886,11 +1900,17 @@ impl Survival {
             self.foes.noise(p.x, p.y, p.z, p.loud);
             self.foes.step_t = senses::STEP_EVERY;
         }
-        let prey = Prey { x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot || self.ride.is_some() { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, lying: p.lying, mid: p.lowered(p.z + CHEST, lying::CHEST_UP), light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
+        let prey = Prey { who: 0, x: p.x, y: p.y, z: p.z, alive: !self.dead && !self.unseen(), in_reach: p.in_reach, girth: if p.on_foot || self.ride.is_some() { 0.0 } else { VEHICLE_GIRTH }, sneaking: p.sneaking, lying: p.lying, mid: p.lowered(p.z + CHEST, lying::CHEST_UP), light: self.seen_by(), house: house_at(world, p.x, p.y, p.z), perch: if p.on_foot { world.a_ladder(p.x, p.y, p.z, !p.climbing) } else { None } };
+        let others = self.foes_others(world, dt);
         self.foes_grid();
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
-                self.foe_step(s, world, i, &prey);
+                self.foe_step(s, world, i, &prey, &others);
+            }
+        }
+        if self.npcs.on {
+            for n in self.foes.noises.iter() {
+                self.npcs.heard.push(Heard { x: n.x, y: n.y, z: n.z, radius: n.radius });
             }
         }
         // all have been heard (those of the slices after this one come at the next step)
@@ -1906,6 +1926,25 @@ impl Survival {
             stored += self.foes.records[r].waiting.len();
         }
         self.foes.stored = stored;
+    }
+
+    // The people who are not players that the zombies may go for: those alive and awake. None, and nothing is done, without them.
+    fn foes_others(&mut self, world: &World, dt: f64) -> Vec<Prey> {
+        let mut out: Vec<Prey> = Vec::new();
+        if !self.npcs.on {
+            return out;
+        }
+        let light = survival::night::sight_scale(self.clock.hour);
+        let (px, py, reach) = (self.player.x, self.player.y, self.npcs.reach);
+        for n in self.npcs.list.iter_mut() {
+            n.hands.bite_wait = (n.hands.bite_wait - dt).max(0.0);
+            let p = n.place();
+            if n.dead || (p[0] - px) * (p[0] - px) + (p[1] - py) * (p[1] - py) > reach * reach || !surrounded(world, chunk_of(p[0]), chunk_of(p[1])) {
+                continue;
+            }
+            out.push(Prey { who: n.id, x: p[0], y: p[1], z: p[2], alive: true, in_reach: true, girth: 0.0, sneaking: n.crouch > 0.5, lying: false, mid: n.chest()[2], light: light, house: house_at(world, p[0], p[1], p[2]), perch: None });
+        }
+        out
     }
 
     // The dead lie their time out; above the cap the oldest goes first.
@@ -1961,6 +2000,7 @@ impl Survival {
                     z.hunt = 0.0;
                     z.stagger = 0.0;
                     z.knock = 0.0;
+                    z.after = 0;
                     z.let_go();
                     let at = self.foes.record_at(chunk_of(z.x), chunk_of(z.y));
                     self.foes.records[at].waiting.push(z);
@@ -2137,8 +2177,12 @@ impl Survival {
                 z.knock = foe::DOWN_SECONDS + foe::GET_UP_SECONDS;
                 z.mind = Mind::Hunt;
                 z.hunt = z.hunt.max(senses::HUNT_MEMORY);
+                z.after = 0;
             }
             self.foes.list[i] = z;
+        }
+        if self.npcs.on {
+            self.npc_run_over(d.state.x, d.state.y, d.z, fx, fy, speed.abs());
         }
     }
 
@@ -2226,17 +2270,64 @@ impl Survival {
 
     // Does it see the player: near enough, in its view, and nothing in between?
     fn foes_sees(&mut self, world: &World, z: &Zombie, prey: &Prey) -> bool {
+        if !self.foes_in_view(z, prey) {
+            return false;
+        }
+        let eye = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
+        world.sight_blocked(eye, [prey.x, prey.y, prey.mid], &mut self.scratch).is_none()
+    }
+
+    // The same but for what may be in between.
+    fn foes_in_view(&self, z: &Zombie, prey: &Prey) -> bool {
         if (prey.z - z.z).abs() > SEE_RISE {
             return false;
         }
         // one that is already after the player does not lose him for his lying down
         let flat = prey.lying && z.mind != Mind::Chase && z.mind != Mind::Hunt;
         let range = if flat { senses::sight_range_lying(prey.light * self.senses.0) } else { senses::sight_range(prey.sneaking, prey.light * self.senses.0) };
-        if !senses::in_view(prey.x - z.x, prey.y - z.y, -(sin(z.yaw) as f64), -(cos(z.yaw) as f64), range) {
-            return false;
+        senses::in_view(prey.x - z.x, prey.y - z.y, -(sin(z.yaw) as f64), -(cos(z.yaw) as f64), range)
+    }
+
+    // At a look of a zombie that is after `cur`, with people about: whether it turns to another, who has to be seen. One that knows nobody takes the
+    // nearest it sees; one that knows somebody turns only to one much nearer, unless its own is dead or out of reach. Sets `after` and `sees`, with
+    // one line of sight more than without them at most.
+    fn foes_turns(&mut self, world: &World, z: &mut Zombie, cur: Prey, player: &Prey, others: &[Prey]) -> Prey {
+        let knows = z.sees || z.mind == Mind::Chase || z.mind == Mind::Hunt;
+        let lost = !cur.alive || (!cur.in_reach && !z.pack);
+        let mine = flat(z.x, z.y, cur.x, cur.y);
+        let mut near = if !knows || lost { FOREVER } else { TURNS_AT * mine };
+        let mut best: Option<Prey> = None;
+        for k in 0..others.len() + 1 {
+            let p = if k == 0 { *player } else { others[k - 1] };
+            let d = flat(z.x, z.y, p.x, p.y);
+            if p.who != cur.who && p.alive && (p.in_reach || z.pack) && d < near && self.foes_in_view(z, &p) {
+                near = d;
+                best = Some(p);
+            }
         }
-        let eye = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
-        world.sight_blocked(eye, [prey.x, prey.y, prey.mid], &mut self.scratch).is_none()
+        // (its own first, if that one is nearer still)
+        let own = !knows && !lost && best.is_some() && mine <= near;
+        if own && self.foes_sees(world, z, &cur) {
+            z.sees = true;
+            return cur;
+        }
+        if let Some(p) = best {
+            if self.foes_sees(world, z, &p) {
+                z.after = p.who;
+                z.sees = true;
+                return p;
+            }
+        }
+        z.sees = !own && cur.alive && self.foes_sees(world, z, &cur);
+        cur
+    }
+
+    // May zombie `z` land a bite now, on whom it is after?
+    fn foe_may_bite(&self, z: &Zombie) -> bool {
+        if z.after == 0 {
+            return self.foes.bite_wait <= 0.0 && !(self.fight.coming > 0.0 && self.fight.warded == z.id);
+        }
+        self.npcs.at(z.after).map_or(false, |i| !self.npcs.list[i].dead && self.npcs.list[i].hands.bite_wait <= 0.0)
     }
 
     // Is nothing between the two bodies, so that a blow can land?
@@ -2364,20 +2455,41 @@ impl Survival {
     }
 
     // One living zombie's step: senses, mind, attack, walking.
-    fn foe_step(&mut self, s: &Step, world: &World, i: usize, prey: &Prey) {
+    fn foe_step(&mut self, s: &Step, world: &World, i: usize, player: &Prey, others: &[Prey]) {
         let dt = s.dt;
         let mut z = self.foes.list[i];
         let def = foe::def(z.kind);
-        let dx = prey.x - z.x;
-        let dy = prey.y - z.y;
-        let d = (dx * dx + dy * dy).sqrt();
+        // whom it is after: the player, unless there are people who are not
+        let mut prey = *player;
+        if z.after != 0 {
+            match others.iter().find(|o| o.who == z.after) {
+                Some(o) => prey = *o,
+                None => {
+                    // dead or gone: it knows nobody, and looks at once
+                    z.after = 0;
+                    z.sees = false;
+                    z.hunt = 0.0;
+                    z.look_t = 0.0;
+                    if z.mind == Mind::Chase || z.mind == Mind::Hunt {
+                        z.mind = Mind::Idle;
+                        z.timer = senses::IDLE_MIN;
+                    }
+                }
+            }
+        }
+        let mut dx = prey.x - z.x;
+        let mut dy = prey.y - z.y;
+        let mut d = (dx * dx + dy * dy).sqrt();
         z.ready -= dt;
         z.car_wait -= dt;
         z.rest -= dt;
         z.way_t -= dt;
-        if d > SIM_FAR && !z.pack && z.mind != Mind::Hunt && !z.climbs() && !z.in_window() {
+        // (far from the player is not far from everybody)
+        let by_somebody = others.len() > 0 && (flat(z.x, z.y, player.x, player.y) <= SIM_FAR || others.iter().any(|o| flat(z.x, z.y, o.x, o.y) <= SIM_FAR));
+        if d > SIM_FAR && !by_somebody && !z.pack && z.mind != Mind::Hunt && !z.climbs() && !z.in_window() {
             z.act = Move::Free;
             z.sees = false;
+            z.after = 0;
             self.foe_far(s, world, &mut z);
             self.foes.list[i] = z;
             return;
@@ -2403,7 +2515,7 @@ impl Survival {
             return;
         }
         if z.climbs() {
-            self.foe_climbs(s, world, i, &mut z, prey);
+            self.foe_climbs(s, world, i, &mut z, &prey);
             self.foes.list[i] = z;
             return;
         }
@@ -2415,8 +2527,6 @@ impl Survival {
             }
             z.rung = GROUNDED;
         }
-        let level = (prey.z - z.z).abs() < RISE_LIMIT;
-        let bites = prey.alive && prey.in_reach;
         // ---- senses: eyes in turns, ears whenever there is something to hear
         z.look_t -= dt;
         let mut heard: Option<(f64, f64)> = None;
@@ -2425,12 +2535,21 @@ impl Survival {
         } else {
             if z.look_t <= 0.0 {
                 z.look_t += LOOK_EVERY;
-                z.sees = prey.alive && self.foes_sees(world, &z, prey);
+                if others.len() > 0 && z.act == Move::Free {
+                    prey = self.foes_turns(world, &mut z, prey, player, others);
+                    dx = prey.x - z.x;
+                    dy = prey.y - z.y;
+                    d = (dx * dx + dy * dy).sqrt();
+                } else {
+                    z.sees = prey.alive && self.foes_sees(world, &z, &prey);
+                }
             }
             if !z.sees && z.mind != Mind::Hunt && z.mind != Mind::Chase {
                 heard = self.foes_hears(world, &z);
             }
         }
+        let level = (prey.z - z.z).abs() < RISE_LIMIT;
+        let bites = prey.alive && prey.in_reach;
         // ---- a brute that sees the player from some way off charges, and is out of breath after it
         if z.kind == foe::BRUTE {
             z.rush -= dt;
@@ -2471,7 +2590,7 @@ impl Survival {
             self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_NOTICE);
         }
         // ---- the ladder it makes for, if any
-        let by = self.foe_ladder(world, &z, prey);
+        let by = self.foe_ladder(world, &z, &prey);
         if let Some((h, _, _, up)) = by {
             if z.act == Move::Free && self.foe_takes_hold(world, i, &z, &h, up) {
                 z.rung = if up { GOES_UP } else { GOES_DOWN };
@@ -2484,7 +2603,7 @@ impl Survival {
         let reach = foe::PLAYER_RADIUS + def.radius + prey.girth;
         let mut lunge = 0.0;
         if z.act == Move::Free {
-            if z.ready <= 0.0 && bites && level && (d < reach || (d <= def.attack.start_range && z.sees)) && self.foes_clear(world, &z, prey) {
+            if z.ready <= 0.0 && bites && level && (d < reach || (d <= def.attack.start_range && z.sees)) && self.foes_clear(world, &z, &prey) {
                 z.act = Move::Windup;
                 z.act_t = 0.0;
                 z.moved = 0.0;
@@ -2600,6 +2719,17 @@ impl Survival {
                 y = prey.y + uy * least;
             }
         }
+        // nor inside the player, on its way to somebody else
+        if z.after != 0 && player.alive && player.in_reach && (player.z - z.z).abs() < RISE_LIMIT {
+            let least = foe::PLAYER_RADIUS + def.radius + player.girth - foe::PLAYER_OVERLAP;
+            let e = flat(player.x, player.y, x, y);
+            if e < least {
+                let ux = if e > 1.0e-6 { (x - player.x) / e } else { -z.face_x };
+                let uy = if e > 1.0e-6 { (y - player.y) / e } else { -z.face_y };
+                x = player.x + ux * least;
+                y = player.y + uy * least;
+            }
+        }
         let mut shored = false; // the water is in its way
         if world.sea && z.act == Move::Free && world.water_over(ox, oy) > most_deep(z.kind) {
             let out = wade_out(world, ox, oy, z.speed * dt * WADE);
@@ -2617,15 +2747,20 @@ impl Survival {
             z.moved += intended;
             // ---- the bite
             let near = flat(z.x, z.y, prey.x, prey.y);
-            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foes.bite_wait <= 0.0 && !(self.fight.coming > 0.0 && self.fight.warded == z.id) && self.foes_clear(world, &z, prey) {
+            if !z.bitten && z.act_t >= def.attack.hit_delay && near < reach && bites && level && self.foe_may_bite(&z) && self.foes_clear(world, &z, &prey) {
                 z.bitten = true;
                 z.act = Move::Recover;
                 z.act_t = 0.0;
                 z.recover = def.attack.recover_hit;
                 z.ready = def.attack.recover_hit;
-                self.foes.bite_wait = foe::BITE_GAP;
                 let bleed = (self.foes.rng.next_f32() as f64) < def.bleed;
-                self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                if z.after == 0 {
+                    self.foes.bite_wait = foe::BITE_GAP;
+                    self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                } else if let Some(k) = self.npcs.at(z.after) {
+                    self.npcs.list[k].hands.bite_wait = foe::BITE_GAP;
+                    self.npc_wounded(z.after, def.damage, bleed, 0, [z.x, z.y, z.z]);
+                }
             } else if z.act_t >= def.attack.lunge_time || z.moved >= def.attack.lunge_distance - 1.0e-6 {
                 z.act = Move::Recover;
                 z.act_t = 0.0;
@@ -2965,6 +3100,11 @@ impl Survival {
 
     // A blow or a bullet lands on zombie `i` (foes.list), from (from_x, from_y): damage, the reel, the push. True if that killed it.
     pub fn hurt_zombie(&mut self, world: &World, i: usize, damage: f64, bullet: bool, from_x: f64, from_y: f64, stagger: f64, push: f64) -> bool {
+        self.hurt_zombie_by(world, i, damage, bullet, from_x, from_y, stagger, push, PLAYER)
+    }
+
+    // The same by `by`: PLAYER, or the number of one who is no player, whose hits and kills give the player nothing and tell him nothing.
+    pub(crate) fn hurt_zombie_by(&mut self, world: &World, i: usize, damage: f64, bullet: bool, from_x: f64, from_y: f64, stagger: f64, push: f64, by: u32) -> bool {
         if i >= self.foes.list.len() || !self.foes.list[i].alive() {
             return false;
         }
@@ -2976,6 +3116,7 @@ impl Survival {
         z.hp -= done;
         z.stagger = z.stagger.max(if z.kind == foe::BRUTE { stagger * BRUTE_REELS } else { stagger });
         // it knows who did that
+        z.after = if by == PLAYER { 0 } else { by };
         z.mind = Mind::Hunt;
         z.hunt = z.hunt.max(senses::HUNT_MEMORY);
         z.rest = 0.0;
@@ -2998,15 +3139,19 @@ impl Survival {
             let (ux, uy) = ((dx / d) as f32, (dy / d) as f32);
             z.anim.hit(-ux * cos(z.yaw) + uy * sin(z.yaw), -ux * sin(z.yaw) - uy * cos(z.yaw));
         }
-        self.event(EventKind::Hit, z.x, z.y, z.z, done);
+        if by == PLAYER {
+            self.event(EventKind::Hit, z.x, z.y, z.z, done);
+        }
         let killed = z.hp <= 1.0e-6; // three fists of 0.7 are a walker's 2.1, whatever the rounding says
         if killed {
             z.down = 0.0;
-            self.kills += 1;
-            if self.mode.rewards {
-                self.needs.stamina = (self.needs.stamina + survival::needs::KILL_STAMINA).min(survival::needs::MAX);
+            if by == PLAYER {
+                self.kills += 1;
+                if self.mode.rewards {
+                    self.needs.stamina = (self.needs.stamina + survival::needs::KILL_STAMINA).min(survival::needs::MAX);
+                }
+                self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
             }
-            self.event(EventKind::ZombieDied, z.x, z.y, z.z, z.kind as f64);
             // it goes down the way the blow went, the head first
             let v = 50.0 + 6.0 * push.max(0.0) as f32;
             let (ux, uy) = if d > 0.001 { (dx / d, dy / d) } else { (-z.face_x, -z.face_y) };

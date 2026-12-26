@@ -3,7 +3,7 @@
 // commands itself. A command added there (or in the editor, or in survive.rs's `command`) gets its row in COMMANDS, and is then
 // listed, explained and completed. No renderer: editcheck drives it.
 
-use survival::{craft, fit, item, structure};
+use survival::{craft, fit, item, npc, structure};
 use worldgen::edits;
 use worldgen::roads::{floor_div, OMT_F, TOWN_REGION};
 use worldgen::townname::town_name;
@@ -40,7 +40,7 @@ pub struct Command {
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
 // (written out, not made by a `const fn`: the proof build of the server and of prove.sh takes none here)
-pub const COMMANDS: [Command; 41] = [
+pub const COMMANDS: [Command; 42] = [
     Command { group: "GO", word: "tp", usage: "PLACE, or X Y", when: When::Always, help: "go to a place: a town, an airfield, a marker, or coordinates" },
     Command { group: "GO", word: "heli", usage: "", when: When::Always, help: "to the nearest airfield, beside the helicopter" },
     Command { group: "GO", word: "plane", usage: "", when: When::Always, help: "to the nearest airfield, beside the aeroplane" },
@@ -57,6 +57,7 @@ pub const COMMANDS: [Command; 41] = [
     Command { group: "FIGHT", word: "fit", usage: "PART", when: When::Survival, help: "fit a part to the gun in the hands; none takes all off" },
     Command { group: "FIGHT", word: "heal", usage: "", when: When::Survival, help: "full health, food and water" },
     Command { group: "FIGHT", word: "night", usage: "", when: When::Survival, help: "night falls now" },
+    Command { group: "FIGHT", word: "npc", usage: "WHO", when: When::Survival, help: "people: bandit, scavenger, builder, a level, how many; list, clear" },
     Command { group: "FIGHT", word: "zombies", usage: "COUNT", when: When::Survival, help: "zombies come at you (6, at most 40)" },
     Command { group: "FIGHT", word: "band", usage: "", when: When::Hunts, help: "a band comes now" },
     Command { group: "FIGHT", word: "brute", usage: "", when: When::Hunts, help: "a brute comes now" },
@@ -313,6 +314,32 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         for k in 0..structure::KINDS {
             add(&mut out, structure::key(k), structure::name(k));
         }
+    } else if first == "npc" && n == 1 {
+        for r in npc::ROLES {
+            add(&mut out, r.name(), &format!("one comes; {} if nothing else is said", r.usual().name()));
+        }
+        add(&mut out, "raid", "a band comes looking for you");
+        add(&mut out, "list", "who is awake, and what they do");
+        add(&mut out, "watch", "what each knows and does, over its head");
+        add(&mut out, "tune", "a number of a level, for those who come from now on");
+        add(&mut out, "clear", "all gone");
+    } else if first == "npc" && second == "tune" {
+        if n == 2 {
+            for l in npc::ALL_LEVELS {
+                add(&mut out, l.name(), "");
+            }
+            add(&mut out, "all", "every level");
+        } else if n == 3 {
+            add_all(&mut out, &npc::NAMES, "");
+        }
+    } else if first == "npc" && npc::Role::find(second).is_some() {
+        for l in npc::ALL_LEVELS {
+            add(&mut out, l.name(), "its level");
+        }
+        for t in npc::NATURES {
+            add(&mut out, t.name(), "how it meets you");
+        }
+        add_all(&mut out, &["2", "3", "4", "5"], "how many: a band");
     } else if first == "crash" && n == 1 {
         add(&mut out, "later", "when the frame is drawn");
     } else if first == "outfit" && n == 1 {

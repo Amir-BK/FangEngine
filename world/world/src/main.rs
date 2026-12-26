@@ -127,6 +127,7 @@ fn main() {
         game.newcomers = true;
         game.sights_on = env_on("FANG_SIGHTS");
         game.arms_on = env_on("FANG_ARMS");
+        game.npcs_on = env_on("FANG_NPCS");
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             s.set_clock(std::env::var("FANG_TIME").ok(), std::env::var("FANG_DAY").ok());

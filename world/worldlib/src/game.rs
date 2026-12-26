@@ -164,6 +164,7 @@ pub struct Game {
     pub ballistics: Option<bool>, // whether its rounds fly, whatever the mode says (set_ballistics)
     pub survival: Option<Survival>, // the survival game (survive.rs); present with FANG_SURVIVAL=1 (enable_survival)
     pub sights_on: bool, // a tap of the right button looks down the gun's sights (survive_sights.rs; FANG_SIGHTS)
+    pub npcs_on: bool, // people who are not players (docs/design/npcs.md; FANG_NPCS): set before enable_survival
     pub arms_on: bool, // lying down, guns that wander, the newer weapons and what is fitted to them (docs/design/arms.md; FANG_ARMS): set it before enable_survival
     pub led: Option<Led>, // a server decides where the figure is (shared.rs); present in a world shared with others (enable_shared)
     pub mob: Option<Mob>, // ... and the server's zombies there, to be drawn and heard (mob.rs)
@@ -245,6 +246,7 @@ impl Game {
             ballistics: None,
             survival: None,
             sights_on: false,
+            npcs_on: false,
             arms_on: false,
             led: None,
             mob: None,
@@ -582,7 +584,10 @@ impl Game {
         s.set_mode(self.mode);
         s.ballistics = self.ballistics.unwrap_or(self.mode.ballistics);
         s.arms = self.arms_on;
+        s.npcs.on = self.npcs_on;
         if let Some(old) = &self.survival {
+            s.npcs.skills = old.npcs.skills; // (as they have been tuned)
+            s.npcs.watch = old.npcs.watch;
             s.clock = old.clock_at_start;
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;

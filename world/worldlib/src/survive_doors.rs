@@ -64,12 +64,12 @@ impl Survival {
         }
     }
 
-    // Does the player or a living zombie stand in a doorway?
+    // Does the player, a living zombie or an NPC (but the one whose step it is) stand in a doorway?
     fn in_door(&self, world: &World, at: DoorAt) -> bool {
         doorways::in_door(world, at, self.player.x, self.player.y, self.player.z, BODY - 1.0)
     }
 
-    fn occupied(&self, world: &World, at: DoorAt) -> bool {
+    pub(crate) fn occupied(&self, world: &World, at: DoorAt) -> bool {
         let h = &world.slots[at.slot].open[at.house];
         let b = hole(&h.cuts[h.doors[at.n].cut]);
         if self.in_door(world, at) {
@@ -85,7 +85,7 @@ impl Survival {
                 return true;
             }
         }
-        false
+        self.npc_in(&b, &h.spec)
     }
 
     // E on a door.
