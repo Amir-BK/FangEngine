@@ -1415,16 +1415,16 @@ impl Survival {
             }
         } else if self.loot.opened.is_some() {
             // a garment open where it lies: it shuts when it is out of reach; E takes what there is room for, or shuts an empty one
-            let at = self.opened_at();
-            let (far, empty) = match at {
-                Some(i) => {
-                    let g = &self.loot.ground[i];
-                    (!self.reaches(g), g.cargo.len() == 0)
-                }
+            // (so does a crate)
+            let (far, empty) = match self.lying() {
+                Some(g) => (if self.crate_open().is_some() { !self.crate_near(g) } else { !self.reaches(g) }, g.cargo.len() == 0),
                 None => (true, true),
             };
             let struck = self.events.iter().any(|e| e.kind == EventKind::Hurt && (e.x != self.player.x || e.y != self.player.y));
             if far || struck || s.keys.attack || (s.keys.interact && empty) {
+                if self.crate_open().is_some() {
+                    self.bag_open = false; // (E opened both)
+                }
                 self.loot.opened = None;
             } else if s.keys.interact {
                 self.take_all_lying();
@@ -1439,6 +1439,7 @@ impl Survival {
         } else if !self.bag_open {
             let (target, score) = self.find_target(world, &s.aim);
             self.loot.target = target;
+            self.camp.aside = target.is_some() && score < 0.0;
             // a door that is nearer than that, or not much farther: bodies lie in doorways, and the door is what matters then (what one
             // looks straight at goes before any door)
             let score = if score < 0.0 { score } else { score + DOOR_FIRST };
@@ -1478,8 +1479,8 @@ impl Survival {
         if let Some(c) = &self.loot.container {
             return Some(if c.items.is_empty() { "Close".to_string() } else { "Take all".to_string() });
         }
-        if let Some(i) = self.opened_at() {
-            return Some(if self.loot.ground[i].cargo.len() == 0 { "Close".to_string() } else { "Take all".to_string() });
+        if let Some(g) = self.lying() {
+            return Some(if g.cargo.len() == 0 { "Close".to_string() } else { "Take all".to_string() });
         }
         if self.bag_open || self.loot.search.is_some() {
             return None;

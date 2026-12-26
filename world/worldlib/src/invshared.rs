@@ -102,7 +102,7 @@ impl Around {
             let cargo: &[Entry] = if t.id == self.open { &self.cargo } else { &self.cargo[..0] };
             near.push(Near { id: t.id, item: t.item, count: t.count, cargo: cargo });
         }
-        let opened = if self.open != 0 { Some(Opened { id: self.open, item: self.what, cargo: &self.cargo }) } else { None };
+        let opened = if self.open != 0 { Some(Opened { id: self.open, title: None, item: self.what, cargo: &self.cargo }) } else { None };
         // (`bag_open` false: X is then the window's own, as beside a container)
         View { list: &bag.list, hot: bag.hot, home: home, bag_open: false, found: None, opened: opened, near: near, outfit: outfit, mark: mark, gun: None, shared: Some(Shared { swims: swims }) }
     }

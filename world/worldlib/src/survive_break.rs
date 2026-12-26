@@ -141,6 +141,16 @@ impl Survival {
                 return true;
             }
         }
+        // a crate, a barrel or a bench of one's own
+        if let Some((t, id)) = world.camp_met(a, b, self.player.z) {
+            if t <= tw.min(tt) && stop > t - 0.08 {
+                if posts {
+                    return false;
+                }
+                self.camp_hack(world, id, w, [a[0] + fx * reach * t, a[1] + fy * reach * t, a[2] + slope * reach * t], (fx, fy));
+                return true;
+            }
+        }
         // a door, or a piece of furniture
         let door = world.door_met(a, b);
         let piece = world.furniture_met(a, b);

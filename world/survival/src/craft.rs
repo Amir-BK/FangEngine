@@ -12,14 +12,18 @@ pub const PROP_CAMPFIRE: u8 = 0;
 pub const PROP_WORK_LIGHT: u8 = 1;
 pub const PROP_SPIKES: u8 = 2;
 pub const PROP_WORKBENCH: u8 = 3;
+pub const PROP_BARREL: u8 = 4;
+pub const PROP_CRATE: u8 = 5;
+pub const PROPS: u8 = 6;
 
 pub const MAX_PARTS: usize = 3;
-pub const COUNT: usize = 13;
+pub const COUNT: usize = 15;
+const MUFFLER: usize = 12; // the recipe that makes a part for a gun
 
 pub const REACH: f64 = 120.0;          // game units from player to work a blueprint or prop
 pub const LOOSE_PULL: f64 = 85.0;      // radius around a blueprint from which loose world items can be fed directly
 pub const MAX_BLUEPRINTS: usize = 24;
-pub const MAX_PROPS: usize = 48;
+pub const MAX_PROPS: usize = 96;
 pub const CAMPFIRE_SECONDS: f64 = 300.0;
 pub const LIGHT_SECONDS: f64 = 600.0;
 pub const SPIKE_HP: f64 = 12.0;
@@ -73,6 +77,8 @@ pub fn prop_name(kind: u8) -> &'static str {
         PROP_WORK_LIGHT => "Scrap work light",
         PROP_SPIKES => "Spike barricade",
         PROP_WORKBENCH => "Field workbench",
+        PROP_BARREL => "Rain barrel",
+        PROP_CRATE => "Storage crate",
         _ => "Prop",
     }
 }
@@ -97,12 +103,21 @@ fn make3(id: u8, key: &'static str, name: &'static str, surface: u8, out: Output
     Recipe { id: id, key: key, name: name, surface: surface, out: out, parts: [a, b, c], part_count: 3, seconds: seconds, noise: noise, outdoor_only: outdoor_only }
 }
 
-// How many of them there are: the last makes a part for a gun, so without guns that take parts (Survival::arms) it is not among them.
+// How many of them there are: one makes a part for a gun, so without guns that take parts (Survival::arms) it is not among them.
 pub fn count(arms: bool) -> usize {
     if arms { COUNT } else { COUNT - 1 }
 }
 
-// All 13 crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
+// Recipe `i` of those there are then. (A recipe keeps its number, which is in kept bases.)
+pub fn nth(i: usize, arms: bool) -> u8 {
+    (if !arms && i >= MUFFLER { i + 1 } else { i }) as u8
+}
+
+pub fn is_there(id: u8, arms: bool) -> bool {
+    (id as usize) < COUNT && (arms || id as usize != MUFFLER)
+}
+
+// All 15 crafting recipes. Ground recipes work anywhere flat; Table recipes work on house tables/counters/desks (or benches);
 // Bench recipes require a barn/hangar workbench or a player-built Field workbench.
 pub fn def(id: u8) -> Recipe {
     match id {
@@ -195,6 +210,21 @@ pub fn def(id: u8) -> Recipe {
             part(item::SCRAP, 2, 10.0, 2.0, 0.0, 0.4),
             part(item::TWINE, 1, 0.0, 8.0, 0.0, -0.2),
             2.8, 440.0, false,
+        ),
+        13 => make3(
+            13, "rain_barrel", "Rain barrel", SURFACE_GROUND,
+            Output::Prop(PROP_BARREL),
+            part(item::WOOD, 3, -12.0, 0.0, 0.0, 0.1),
+            part(item::CLOTH, 2, 12.0, 4.0, 0.0, 0.3),
+            part(item::TAPE, 1, 4.0, -10.0, 0.0, -0.2),
+            2.8, 170.0, true,
+        ),
+        14 => make2(
+            14, "storage_crate", "Storage crate", SURFACE_GROUND,
+            Output::Prop(PROP_CRATE),
+            part(item::WOOD, 3, -8.0, 0.0, 0.0, 0.0),
+            part(item::NAILS, 6, 12.0, 4.0, 0.0, 0.4),
+            3.0, 210.0, false,
         ),
         _ => make2(
             12, "muffler", "Scrap suppressor", SURFACE_BENCH,
