@@ -10,7 +10,7 @@
 #   royale  last one standing: 12 of mixed levels in the first town, who begin with nothing: TIMES rounds of each kind of ballistics
 #   lives   scavengers alone among the zombies: how long they live, and what they die of
 #   soak    20 minutes (MINUTES=n) of the whole game as it comes, TIMES over, round somebody who cannot die: whom one meets, what a step takes (`off`: without NPCs),
-#           whether anybody gets stuck or vanishes in sight; `who`: everybody who came, and what he was at every ten seconds. 10 s
+#           whether anybody gets stuck, vanishes in sight or changes his mind five times in a second; `who`: everybody who came, and what he was at every ten seconds. 10 s
 #   FANG_NPC_TUNE=veteran:reaction:0.3,all:sight:2000 tries other numbers. Everything is in build/npc-arena/. It runs 6 at a time (JOBS=n), at low priority.
 [ "$1" = "--help" ] || [ -z "$1" ] && { sed -n '2,14p' "$0"; exit 0; }
 cd "$(dirname "$0")/.."

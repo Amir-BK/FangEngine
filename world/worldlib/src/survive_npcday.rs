@@ -1182,7 +1182,7 @@ impl Survival {
             return;
         }
         let held = match task {
-            Task::Use(_) => true,
+            Task::Use(_) => !c.sprint, // (whoever would rather run than eat drops it)
             _ => c.act,
         };
         if off || !held {

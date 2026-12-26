@@ -2,8 +2,9 @@
 // buttons, walks up to him and strikes or shoots for as long as there is anybody to strike (docs/design/npcs.md, "Fight or flight").
 //   npccheck struck             the checks
 //   npccheck struck TIMES [open|town]   the table: what every level does with a gun, a blade and bare hands against fists, a bat and a pistol
-//   npccheck struck watch LEVEL gun|blade|nothing|kit fists|bat|knife|pistol|rifle [SEED [BLOWS [friendly|wary [METRES]]]]   one of them, a line a third of a
-//                              second; after BLOWS he is let go; from METRES away the player stands and shoots
+//   npccheck struck watch LEVEL gun|blade|nothing|kit fists|bat|knife|pistol|rifle [SEED [BLOWS [friendly|wary [METRES [follows [LATE]]]]]]   one of them, a line
+//                              a third of a second; after BLOWS he is let go, or followed and struck once more LATE seconds after he ran; from METRES away the player stands and shoots
+//   npccheck struck follow LEVEL TIMES   struck twice and then followed, with one more blow at any moment of his flight: does he stand there, does he dither
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_THRUST, KEY_UP};
 use fang::math::{atan2, sin};
@@ -45,7 +46,9 @@ pub struct Attack {
     pub has: Has,
     pub with: Option<ItemId>, // the player's weapon; None: his fists
     pub metres: f64,          // from which he shoots, standing there; 0: he comes up to him
-    pub blows: u32,           // that meet, and then the player lets him go and stands where he is
+    pub blows: u32,           // that meet, and then the player lets him go and stands where he is,
+    pub follows: bool,        // or stays at his heels and strikes no more,
+    pub late: f64,            // but for one blow so many seconds after he first ran; 0: none
     pub flying: bool,
     pub seed: u32,
 }
@@ -59,7 +62,8 @@ pub struct Taken {
     pub fell: f64,   // seconds from the first blow until he was dead; below 0: he lives
     pub beat: bool,  // the player would be dead
     pub far: f64,    // metres between the two at the end
-    pub still: f64,  // the longest he stood, in seconds, while he ran from a player less than 10 m off
+    pub still: f64,  // the longest he stood, in seconds, with the player less than 10 m off, from when he first ran and whatever he was at, but not to fight him
+    pub dithers: u32, // how often he took to his heels, or to his fists, for less than half a second
     pub whole: bool, // at the end he lives and does not bleed
     pub again: f64,  // metres: the nearest he came to the player again, from the fifteenth second on
     pub said: [bool; 16],
@@ -103,7 +107,7 @@ fn ready(g: &mut Game, a: &Attack) {
 
 // One attack. `each` sees him in every step.
 pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game, usize, f64)) -> Taken {
-    let mut out = Taken { began: false, stood: false, ran: 0.0, back: 0.0, fell: -1.0, beat: false, far: 0.0, still: 0.0, whole: false, again: 1.0e3, said: [false; 16] };
+    let mut out = Taken { began: false, stood: false, ran: 0.0, back: 0.0, fell: -1.0, beat: false, far: 0.0, still: 0.0, dithers: 0, whole: false, again: 1.0e3, said: [false; 16] };
     g.teleport(at.x, at.y, 0.0);
     ready(g, a);
     let gun = a.with.map_or(false, |w| weapon::def(item::def(w).weapon).gun);
@@ -126,7 +130,8 @@ pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game,
     let mut struck = -1.0;
     let (mut fights, mut runs) = (0.0, 0.0);
     let mut shot = 0.0;
-    let (mut met, mut flight, mut still) = (0, 0.0, 0.0);
+    let (mut met, mut flight, mut still, mut away, mut late) = (0, 0.0, 0.0, 0.0, a.late);
+    let (mut was, mut held) = (false, 1.0);
     let lasts = if a.blows < GOES_ON { AFTER } else { LASTS };
     while time < lasts + 6.0 {
         time += DT as f64;
@@ -147,13 +152,14 @@ pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game,
         g.boom.yaw = wrap(g.boom.yaw + off.max(-0.25).min(0.25));
         shot -= DT as f64;
         // (half a second in peace first: he has seen who comes)
-        if time > 0.6 && met < a.blows {
+        let strikes = met < a.blows;
+        if time > 0.6 && (strikes || a.follows) {
             if gun {
                 i.buttons |= BUTTON_RIGHT;
                 let flat = ((p[0] - g.cam.x) * (p[0] - g.cam.x) + (p[1] - g.cam.y) * (p[1] - g.cam.y)).sqrt();
                 let pitch = atan2((p[2] + 38.0 - g.cam.alt) as f32, flat as f32);
                 g.boom.tilt -= (pitch - g.cam.pitch) * 0.4;
-                if off.abs() < (if sniper { 0.004 } else { 0.05 }) && shot <= 0.0 && time > 1.2 {
+                if strikes && off.abs() < (if sniper { 0.004 } else { 0.05 }) && shot <= 0.0 && time > 1.2 {
                     i.buttons |= BUTTON_LEFT;
                     shot = if sniper { 1.5 } else { 0.45 };
                 }
@@ -166,7 +172,7 @@ pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game,
                 if d > reach * 0.7 {
                     i.keys |= KEY_UP | if d > 4.0 * M { KEY_THRUST } else { 0 };
                 }
-                if d < reach && off.abs() < 0.5 && shot <= 0.0 {
+                if strikes && d < reach && off.abs() < 0.5 && shot <= 0.0 {
                     i.buttons |= BUTTON_LEFT;
                     shot = 0.2;
                 }
@@ -214,8 +220,17 @@ pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game,
                 out.ran += DT as f64;
             }
             // (a second to turn round in)
+            if flees || away > 0.0 {
+                away += DT as f64;
+            }
             flight = if flees { flight + DT as f64 } else { 0.0 };
-            still = if flight > 1.0 && d < 10.0 * M && n.speed() < SLOW { still + DT as f64 } else { 0.0 };
+            still = if away > 0.0 && !deals && !(flees && flight < 1.0) && d < 10.0 * M && n.speed() < SLOW { still + DT as f64 } else { 0.0 };
+            if flees != was {
+                out.dithers += (held < 0.5) as u32;
+                held = 0.0;
+            }
+            was = flees;
+            held += DT as f64;
             out.still = out.still.max(still);
             out.whole = n.needs.bleeding == 0;
             if time - struck < FIRST {
@@ -233,6 +248,11 @@ pub fn attack(g: &mut Game, at: &Ground, a: &Attack, each: &mut dyn FnMut(&Game,
             }
         }
         let q = n.place();
+        if late > 0.0 && away >= late {
+            let from = [s.player.x, s.player.y, s.player.z];
+            s.npc_hurt(id, 4.0, PLAYER, from);
+            late = 0.0;
+        }
         out.far = ((q[0] - s.player.x) * (q[0] - s.player.x) + (q[1] - s.player.y) * (q[1] - s.player.y)).sqrt() / M;
         each(g, k, time - struck.max(0.0));
     }
@@ -271,7 +291,7 @@ pub fn many(g: &mut Game, at: &Ground, level: Level, has: Has, with: Option<Item
     let mut sum = Sum { of: 0, stood: 0, hurt: 0, beat: 0, fell: 0, back: 0.0, ran: 0.0 };
     for k in 0..times {
         let nature = if k % 2 == 0 { Nature::Friendly } else { Nature::Wary };
-        let a = Attack { role: Role::Scavenger, nature: nature, level: level, has: has, with: with, metres: 0.0, blows: GOES_ON, flying: k % 4 > 1, seed: 100 + k * 7 + level.index() as u32 * 1000 };
+        let a = Attack { role: Role::Scavenger, nature: nature, level: level, has: has, with: with, metres: 0.0, blows: GOES_ON, follows: false, late: 0.0, flying: k % 4 > 1, seed: 100 + k * 7 + level.index() as u32 * 1000 };
         let o = attack(g, at, &a, &mut |_g, _k, _t| {});
         if !o.began {
             continue;
@@ -291,9 +311,43 @@ fn ground(g: &mut Game, name: &str) -> Ground {
     if name == "town" { town_ground(g) } else { open_ground(g) }
 }
 
+// Those who run with the player at their heels, and one more blow at any moment of the first ten seconds: does one of them stand there all the same?
+fn followed(level: Level, times: u32) {
+    let mut g = arena(0.0, 0.0);
+    let at = open_ground(&mut g);
+    goes_to(&mut g, &at);
+    let (mut of, mut ran, mut stops, mut dither, mut most) = (0, 0, 0, 0, 0.0f64);
+    for tenth in 0..50 {
+        for k in 0..times {
+            let nature = if k % 2 == 0 { Nature::Friendly } else { Nature::Wary };
+            let late = tenth as f64 * 0.2;
+            let a = Attack { role: Role::Scavenger, nature: nature, level: level, has: Has::Nothing, with: Some(item::BAT), metres: 0.0, blows: 2, follows: true, late: late, flying: false, seed: 100 + k * 7 };
+            let o = attack(&mut g, &at, &a, &mut |_g, _k, _t| {});
+            of += 1;
+            ran += (o.ran > 0.0) as u32;
+            if o.dithers > 2 {
+                dither += 1;
+                if dither < 6 {
+                    println!("  {:8} seed {} struck again after {:.1} s: dithers {} times", level.name(), a.seed, late, o.dithers);
+                }
+            }
+            if o.still > 0.7 {
+                stops += 1;
+                println!("  {:8} seed {} struck again after {:.1} s: stands for {:.1} s", level.name(), a.seed, late, o.still);
+            }
+            most = most.max(o.still);
+        }
+    }
+    println!("FOLLOWED {:8} {} of {} ran; {} of them stood for more than 0.7 s with him behind them ({:.1} s at most), {} dithered", level.name(), ran, of, stops, most, dither);
+}
+
 pub fn table(args: &[String]) {
     if args.len() > 3 && args[0] == "watch" {
         return watch(args);
+    }
+    if args.len() > 1 && args[0] == "follow" {
+        let level = ALL_LEVELS.iter().copied().find(|l| l.name() == args[1]).unwrap_or(Level::Rookie);
+        return followed(level, args.get(2).and_then(|n| n.parse().ok()).unwrap_or(4));
     }
     let times: u32 = args[0].parse().unwrap_or(8);
     let where_to = if args.len() > 1 { args[1].as_str() } else { "open" };
@@ -337,10 +391,12 @@ fn watch(args: &[String]) {
     let blows: u32 = if args.len() > 5 { args[5].parse().unwrap_or(GOES_ON) } else { GOES_ON };
     let nature = if args.len() > 6 && args[6] == "wary" { Nature::Wary } else { Nature::Friendly };
     let metres: f64 = if args.len() > 7 { args[7].parse().unwrap_or(0.0) } else { 0.0 };
+    let follows = args.len() > 8 && args[8] == "follows";
+    let late: f64 = if args.len() > 9 { args[9].parse().unwrap_or(0.0) } else { 0.0 };
     let mut g = arena(0.0, 0.0);
     let at = open_ground(&mut g);
     goes_to(&mut g, &at);
-    let a = Attack { role: Role::Scavenger, nature: nature, level: level, has: has, with: with, metres: metres, blows: blows, flying: false, seed: seed };
+    let a = Attack { role: Role::Scavenger, nature: nature, level: level, has: has, with: with, metres: metres, blows: blows, follows: follows, late: late, flying: false, seed: seed };
     let mut told = 0.0;
     let mut last = String::new();
     let o = attack(&mut g, &at, &a, &mut |g, k, t| {
@@ -352,7 +408,11 @@ fn watch(args: &[String]) {
                 told = 0.0;
                 let p = n.place();
                 let d = ((p[0] - s.player.x) * (p[0] - s.player.x) + (p[1] - s.player.y) * (p[1] - s.player.y)).sqrt() / M;
-                println!("{:5.1} s  {:16} {:5.1} m off, health {:3.0}, {} loaded {}, says {}; you {:3.0}   {:3.0} u/s, breath {:3.0}{}, ahead {:.1} aside {:.1}{}", t, now, d, n.needs.health, weapon::def(n.hands.weapon).name, n.hands.loaded[n.hands.weapon as usize], n.said, s.needs.health, n.speed(), n.needs.stamina, if n.needs.can_sprint() { "" } else { " gone" }, n.controls.ahead, n.controls.aside, if n.sprints { " sprints" } else { "" });
+                let knows = match n.eyes.known.iter().find(|k| k.id == PLAYER) {
+                    Some(k) => format!("{} {:.1} s ago, {:.0} m off", if k.seen { "sees you" } else { "saw you" }, k.since, ((p[0] - k.at[0]) * (p[0] - k.at[0]) + (p[1] - k.at[1]) * (p[1] - k.at[1])).sqrt() / M),
+                    None => "knows of nobody".to_string(),
+                };
+                println!("{:5.1} s  {:16} {:5.1} m off, health {:3.0}, {} loaded {}, says {}; you {:3.0}   {:3.0} u/s, breath {:3.0}{}, ahead {:.1} aside {:.1}{}; {}", t, now, d, n.needs.health, weapon::def(n.hands.weapon).name, n.hands.loaded[n.hands.weapon as usize], n.said, s.needs.health, n.speed(), n.needs.stamina, if n.needs.can_sprint() { "" } else { " gone" }, n.controls.ahead, n.controls.aside, if n.sprints { " sprints" } else { "" }, knows);
                 last = now;
             }
         }
@@ -378,7 +438,7 @@ pub fn run(t: &mut Tally) {
     let mut g = arena(0.0, 0.0);
     let at = open_ground(&mut g);
     goes_to(&mut g, &at);
-    let a = |level: Level, has: Has, with: Option<ItemId>| Attack { role: Role::Scavenger, nature: Nature::Friendly, level: level, has: has, with: with, metres: 0.0, blows: GOES_ON, flying: false, seed: 300 };
+    let a = |level: Level, has: Has, with: Option<ItemId>| Attack { role: Role::Scavenger, nature: Nature::Friendly, level: level, has: has, with: with, metres: 0.0, blows: GOES_ON, follows: false, late: 0.0, flying: false, seed: 300 };
     let (gun, bat) = (a(Level::Rookie, Has::Gun, Some(item::BAT)), a(Level::Regular, Has::Blade, Some(item::BAT)));
     let stand = [count(&mut g, &at, &gun, 8, &|o| o.stood).0, count(&mut g, &at, &bat, 8, &|o| o.stood).0];
     let hurt = [count(&mut g, &at, &gun, 8, &|o| o.back > 1.0).0, count(&mut g, &at, &bat, 8, &|o| o.back > 1.0).0];
@@ -394,6 +454,25 @@ pub fn run(t: &mut Tally) {
     let (far, _) = count(&mut g, &at, &a(Level::Rookie, Has::Blade, Some(item::PISTOL)), 8, &|o| !o.stood);
     t.line(none >= 6 && far >= 6, &format!("but whoever has no chance runs: {} of 8 rookies with bare hands from a bat, {} of 8 with a bat from a pistol", none, far));
     t.line(still < 0.7, &format!("and does not stop with the other behind him ({:.1} s at most)", still));
+
+    // the player at his heels strikes once more just when he would look round, or when he is out of breath, and only runs after him then
+    let (mut of, mut worst, mut dither) = (0, 0.0f64, 0);
+    for level in [Level::Rookie, Level::Regular] {
+        for late in [3.0, 3.2, 3.4, 3.6, 3.8, 8.8, 9.0, 9.6] {
+            let mut heels = a(level, Has::Nothing, Some(item::BAT));
+            heels.blows = 2;
+            heels.follows = true;
+            heels.late = late;
+            for seed in [100, 107, 114] {
+                heels.seed = seed;
+                let o = attack(&mut g, &at, &heels, &mut |_g, _k, _t| {});
+                of += (o.ran > 0.0) as u32;
+                worst = worst.max(o.still);
+                dither += (o.dithers > 2) as u32;
+            }
+        }
+    }
+    t.line(of == 48 && worst < 0.7 && dither == 0, &format!("nor when the other stays at his heels: of {} who ran nobody stood there ({:.1} s at most), and {} were of two minds", of, worst, dither));
 
     let mut from_afar = a(Level::Veteran, Has::Blade, Some(item::RIFLE));
     from_afar.metres = 60.0;

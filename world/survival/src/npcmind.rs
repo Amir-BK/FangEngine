@@ -42,6 +42,11 @@ const RUNS_ON: f32 = 5.0; // seconds one who runs does not look round,
 const WEAVES: f32 = 0.5; // radians to either side of its way, with a gun behind it,
 const LOOKS_BACK: f32 = 0.5; // and how long it then looks where he should be, before it thinks itself safe
 const RID_OF: f32 = 8.0; // out of sight for so long he is gone, and whoever ran from him does not go to look
+const CAUGHT: f32 = 220.0; // out of breath, with the one behind it this near, it turns on him,
+const GETS_OFF: f32 = 300.0; // and runs again when it has its breath back or he is this far off,
+const STANDS: f32 = 2.5; // but not before so many seconds;
+const IN_THE_WAY: f32 = 75.0; // and on a zombie this near that it runs into, or that has caught up with it,
+const CUTS_DOWN: f32 = 1.0; // for so long
 const LEASH: f32 = 450.0; // whoever follows somebody begins nothing farther than this from that one's side,
 const SLACK: f32 = 1.4; // and leaves what it is at when that is so many times as far;
 const BESIDE: f32 = 60.0; // so near is beside him,
@@ -94,6 +99,7 @@ pub struct Script {
     fled: u32,  // the person it last ran from,
     ran: f32,   // seconds it has run since it last looked round,
     back: f32,  // and how long it has been looking back now
+    corner: f32, // seconds it still stands its ground, whatever the odds
 }
 
 impl Script {
@@ -132,6 +138,7 @@ impl Script {
             fled: 0,
             ran: 0.0,
             back: 0.0,
+            corner: 0.0,
         }
     }
 
@@ -145,6 +152,7 @@ impl Script {
         self.strafe_t -= dt;
         self.plan_t -= dt;
         self.look_t -= dt;
+        self.corner -= dt;
         for l in self.lost.iter_mut() {
             l.2 -= dt;
         }
@@ -244,11 +252,14 @@ impl Script {
         let mut most = 0.0;
         for k in 0..KNOWN {
             let o = v.known[k];
-            if !o.is() || o.sure < 1.0 || !self.is_foe(&o) || (o.what == PERSON && o.id == self.fled && o.age > RID_OF) {
+            // (rid of him, but not before it has looked round)
+            let gone = o.what == PERSON && o.id == self.fled && o.age > RID_OF && (self.mood != Mood::Flee || self.back >= LOOKS_BACK);
+            if !o.is() || o.sure < 1.0 || !self.is_foe(&o) || gone {
                 continue;
             }
             let mut s = if o.what == ZOMBIE {
-                if o.age > 0.0 || o.distance > ZOMBIE_NEAR || self.leaves(&o) {
+                // (the one it has to do with already must get a little farther off, or it would be of two minds about each that stands just there)
+                if o.age > 0.0 || o.distance > ZOMBIE_NEAR * if (ZOMBIE, o.id) == self.foe { 1.2 } else { 1.0 } || self.leaves(&o) {
                     continue;
                 }
                 4.0 * (1.0 - o.distance / 420.0)
@@ -336,14 +347,19 @@ impl Script {
             let weak = v.me.health < self.skill.flee as f32 && (o.what == PERSON || self.zombies(v) > 1);
             let run = !fighter && (weak || (o.what == PERSON && self.odds(v, o.distance) < need) || (o.what == ZOMBIE && self.zombies(v) >= HORDE));
             if self.mood == Mood::Flee {
-                // once it runs it runs, unless it is caught
-                if self.t > 6.0 && !run || o.what == ZOMBIE && o.distance < 75.0 || (v.me.winded && o.distance < 220.0 && seen) {
+                // once it runs it runs, unless it is caught or the odds are others now (and not only because it has not seen him for so long)
+                let knows = o.age < RID_OF || self.back >= LOOKS_BACK;
+                let caught = o.what == PERSON && v.me.winded && o.distance < CAUGHT && seen;
+                let blocked = o.what == ZOMBIE && o.distance < IN_THE_WAY && (v.me.winded || self.t > 0.8 && o.bearing.abs() < 1.2);
+                if self.t > 6.0 && !run && knows || caught || blocked {
                     self.fled = 0;
+                    self.corner = if caught { STANDS } else if blocked { CUTS_DOWN } else { 0.0 };
                     self.to(Mood::Fight);
                 }
                 return;
             }
-            if run && (self.place(v, AWAY).is_some() || o.what == ZOMBIE) && !(o.distance < 90.0 && v.me.winded) {
+            let stands = in_it && self.corner > 0.0 && o.distance < GETS_OFF || v.me.winded && o.distance < if in_it { GETS_OFF } else { 90.0 };
+            if run && (self.place(v, AWAY).is_some() || o.what == ZOMBIE) && !stands {
                 self.fled = if o.what == PERSON && self.nature != Nature::Hostile { o.id } else { 0 };
                 self.to(Mood::Flee);
                 self.says(c, FLEES, 8.0);

@@ -83,16 +83,18 @@ better by one level (`npc::of_group`). A round of battle royale would have a mix
 ## Fight or flight
 
 Whoever is struck or shot at takes the one who did it for a foe from then on, whatever his nature. Out of nowhere he cries out first ("Hey! What was that for?": `npcio::HURT`, which the body says; no driver has it among its words). A round that only goes by is held against
-the shooter too, but not with a zombie within 9 m of him: then it was meant for that.
+the shooter too, with one exception: a stranger's, where a zombie stands within 9 m, was meant for the zombie. A bandit, and whoever is the shooter's foe already, takes it as meant for him.
 
 `Script::odds` weighs what he has against what the other holds. A gun counts 0.8 wherever the other is, a blade 0.45 and bare hands 0.25 within 7 m, and farther off as little as a quarter of that. His own side counts for more with his level, his health and with every one of his band near by; health down to nothing
 takes only half of it, or else nobody would stand after the first blow. Whoever hits from more than 4.5 m away has a gun, seen or not. He runs when the odds are worse than 1.1 less his `courage`, and three things bend that:
 
 - **Heart.** Each has up to 0.2 more or less courage than his level, for life: one rookie runs from what the next stands up to.
 - **In a fight already** he leaves it only at odds 0.2 worse; but nobody stands at odds under 0.25.
-- **Under `flee`** in health he runs from any person, unless he is out of breath and caught.
+- **Under `flee`** in health he runs from any person.
 
-Whoever runs has no eyes in his back. He goes on for five seconds after he last saw the other, then turns his head while he goes on backwards, and only when nobody is there does he stop to bandage himself. With a gun behind him he does not run straight. After six seconds he turns and fights if the odds
+Out of breath, with the other in sight within 6.6 m, he turns on him for at least two and a half seconds, whatever the odds, and runs on when he has his breath back. In front of a zombie that bars his way he stands for one second.
+
+Whoever runs has no eyes in his back. He goes on for five seconds after he last saw the other, then turns round while he goes on backwards, and only when nobody is there does he stop to bandage himself (until then even a beginner does not forget from whom he runs; and one who has begun with a bandage drops it to run). With a gun behind him he does not run straight. After six seconds he turns and fights if the odds
 have changed (his gun against a bat that is now far off). Once the other has been out of sight for eight seconds he goes on with his day, does not look for him, and for two minutes goes nowhere past the place where he was. Bandits do: they fall back, and come again.
 
 How many of 100 stand up for themselves in the first four seconds, and how many hurt the player before it is over (`struck open 80`: half of them friendly and half wary scavengers; the one with a pistol shoots from 9 m):
@@ -205,7 +207,7 @@ While it knows of no foe, an NPC is offered errands (`survive_npcday.rs`), and w
 - **Who goes with others** keeps behind and beside the one who leads, by where that one walks (in a house and in narrow places at its heels). While the leader is at something, or has less than 9 m to go, the others look for themselves at what
   lies within 13 m; when it walks on they come after it. What one of them goes for, the others leave to it. Builders who came together share a house and work each for themselves.
 - **A zombie that gets no nearer** for 6 s, because it stands behind a fence or in the next room, is not waited for: it is left alone for 45 s, unless it gets through or either strikes.
-- **Eating, drinking, dressing wounds** takes 1.5 to 2.5 s, and a blow or a shot of its own stops it, as it does any errand.
+- **Eating, drinking, dressing wounds** takes 1.5 to 2.5 s, and a blow, a shot of its own or running off stops it, as it does any errand.
 - **One without a weapon** that knows of a foe looks for something to fight with first (`Mood::Arm`): what lies nearer to it than to the foe, a body, a house. It fights with its fists only when the foe is at its throat (7 m).
 
 `npccheck day` tries each errand with a driver of its own; `npccheck alone` lets builders, a scavenger who begins with nothing and two who go together live as the game drives them, and `npccheck comes` watches who comes by in 20 minutes.
@@ -233,10 +235,10 @@ The arena needs no window and no graphics card:
 |---|---|
 | `duels` | win share, hit share and time to kill for every pair of levels, by weapon, distance and ballistics |
 | `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights: all fight to the end, or with `bandits` as its last word they may run, as in the game |
-| `struck` | the player, played by his own keys, goes for somebody who did him no harm: who stands up for himself, who runs, what it costs the player. `build/npccheck-rustc struck watch rookie kit bat 3` follows one |
+| `struck` | the player, played by his own keys, goes for somebody who did him no harm: who stands up for himself, who runs, what it costs the player. `build/npccheck-rustc struck watch rookie kit bat 3` follows one, `struck follow rookie 4` stays at the heels of 200 who run |
 | `royale` | last one standing: 12 of mixed levels who begin with nothing, weapons lying about in a small town, and a circle that closes: who wins, how long, who kills whom with what |
 | `lives` | a scavenger alone: how long it lives, what it dies of, and the longest it stood in one place. `build/npccheck-rustc lives SEED MINUTES builder watch` follows one, a line a second: what it does, needs and could do |
-| `soak` | the whole game as it comes, 20 minutes at a time (`MINUTES=60` longer), round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck, stands about or vanishes in sight (`who`: everybody, every ten seconds) |
+| `soak` | the whole game as it comes, 20 minutes at a time (`MINUTES=60` longer), round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck, stands about, vanishes in sight or changes his mind five times in a second (`who`: everybody, every ten seconds) |
 
 The last two found what no short check had: a builder with nothing left but crackers who died of thirst about to eat them, survivors who waited eleven minutes for a zombie behind a fence, builders who starved in their own house, and that after half an hour nobody
 came any more. Run them after every change to what NPCs do all day or to who comes, `soak` once with `MINUTES=60`.

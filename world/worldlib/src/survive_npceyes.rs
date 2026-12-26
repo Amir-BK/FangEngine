@@ -32,6 +32,8 @@ const NOISE_KEPT: f64 = 12.0; // seconds
 const RUN_TO: f64 = 900.0; // units from a foe is away
 const SHUNS: f64 = 900.0; // whoever ran from somebody goes nowhere past where that one was, by so many units,
 const SHUNS_FOR: f64 = 120.0; // for so many seconds
+const MINDS: f64 = 12.0; // seconds even a beginner keeps in mind whom it runs from,
+const LOOKS_ROUND: f64 = 3.0; // and it runs until so long after it last made for the way out: it may be looking back
 const ON_ITS_WAY: f64 = 300.0; // units: a leader who has so far to go is on its way somewhere, else it is at something here
 const COVER_FAR: f64 = 520.0;
 
@@ -78,6 +80,7 @@ pub struct Eyes {
     pub passed: f64,       // and since a round last went close by
     pub passed_at: [f64; 3],
     pub shuns: Option<([f64; 3], f64)>, // where the one was from whom it ran, and for how long it still keeps away from there
+    runs: f64,             // seconds since it was last on its way out
     pub room: [f32; WAYS], // survive_npcways.rs: along the yaws of 0, a 16th of a turn, ...
     noises: Vec<Rumour>,
     post: Option<Spot>,
@@ -87,7 +90,7 @@ pub struct Eyes {
 
 impl Eyes {
     pub fn new() -> Eyes {
-        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], shuns: None, room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
+        Eyes { known: Vec::new(), grudges: Vec::new(), spots: Vec::new(), sent: None, struck: 1.0e6, struck_at: [0.0; 3], passed: 1.0e6, passed_at: [0.0; 3], shuns: None, runs: 1.0e6, room: [npcio::ROOM; WAYS], noises: Vec::new(), post: None, look_t: 0.0, places_t: 0.0 }
     }
 
     // Place `k` of the last View.
@@ -240,7 +243,9 @@ impl Survival {
 
     // Those in sight are followed with the eyes between two looks; the others grow old.
     fn npc_follows(&mut self, n: &mut Npc) {
-        let memory = n.skill.memory;
+        // (whoever runs from somebody does not forget him before he has looked round)
+        n.eyes.runs = if n.going.goal.map_or(false, |g| g.what == AWAY) { 0.0 } else { n.eyes.runs + STEP };
+        let memory = if n.eyes.runs < LOOKS_ROUND { n.skill.memory.max(MINDS) } else { n.skill.memory };
         for k in n.eyes.known.iter_mut() {
             let mut there: Option<([f64; 3], f64, u8)> = None;
             if k.what == PERSON {

@@ -7,7 +7,7 @@ use survival::ballistics::{self, Hold};
 use survival::foe;
 use survival::needs::{End, SWING_COST};
 use survival::npc;
-use survival::npcio::{wrap, Arm, Controls, Fall, Hand, HURT, LONG_AGO, PERSON, STRANGER, ZOMBIE};
+use survival::npcio::{wrap, Arm, Controls, Fall, Hand, FRIEND, HURT, LONG_AGO, PERSON, STRANGER, ZOMBIE};
 use survival::senses::{NOISE_MELEE, NOISE_SHOT};
 use survival::weapon;
 
@@ -24,7 +24,7 @@ const MOVES: f64 = 5.0; // units a second: faster, and it shoots as one who walk
 const CRY: f64 = 1.6; // seconds its words stand over it when somebody strikes it out of nowhere:
 const PEACE: f64 = 8.0; // it has not shot or struck for so long itself
 const PASS_NEAR: f64 = 60.0; // a round that goes by this close is noticed
-const HELPS: f64 = 300.0; // units: with a zombie this near to somebody a round that only goes by him was meant for that
+const HELPS: f64 = 300.0; // units: with a zombie this near to somebody a stranger's round that only goes by him was meant for that
 const MARK_OFF: f64 = 0.15; // radians: nobody farther from the line of the gun is what a shot was meant for
 const MUZZLE: f64 = 24.0; // units in front of its chest, for the tracer
 
@@ -453,8 +453,10 @@ impl Survival {
             let t = (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / if long > 0.0 { long } else { 1.0 }).max(0.0).min(1.0);
             let e = [p[0] - a[0] - d[0] * t, p[1] - a[1] - d[1] * t, p[2] - a[2] - d[2] * t];
             if e[0] * e[0] + e[1] * e[1] + e[2] * e[2] <= PASS_NEAR * PASS_NEAR {
-                let helps = self.foes.list.iter().any(|z| z.alive() && (z.x - p[0]).abs() < HELPS && (z.y - p[1]).abs() < HELPS);
-                n.eyes.was_passed(by.by, by.from, helps || n.band != 0 && n.band == by.band);
+                // (a stranger's; one who is a foe already shoots at him, zombie or not)
+                let is = side(n, by.by, by.band);
+                let helps = is == STRANGER && self.foes.list.iter().any(|z| z.alive() && (z.x - p[0]).abs() < HELPS && (z.y - p[1]).abs() < HELPS);
+                n.eyes.was_passed(by.by, by.from, helps || is == FRIEND);
             }
         }
     }
