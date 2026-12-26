@@ -588,8 +588,7 @@ pub fn stuff_of(o: &Obstacle) -> Option<(u8, f64)> {
         return None;
     }
     if o.kind == KIND_FENCE {
-        // (townprops.rs: a hedge is as high as no fence is, and thick)
-        return Some((if (high - 46.0).abs() < 0.5 && o.hv > 5.0 { breaking::LEAVES } else { breaking::PLANKS }, 1.0));
+        return Some((if crate::hedge::is_hedge(o) { breaking::LEAVES } else { breaking::PLANKS }, 1.0));
     }
     Some((if (high - 35.0).abs() < 0.5 { breaking::LEAVES } else { breaking::POST }, 1.0))
 }
