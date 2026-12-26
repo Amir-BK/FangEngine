@@ -32,7 +32,7 @@ m="[1,$M],[2,0]"; i="[1,$I],[2,0]"; less="[1,$LESS],[2,0]"; more="[1,$MORE],[2,0
 NEAR="FANG_VK_VIEW=3" # what lies round it is not looked at: a run is up in half the time
 # one life with the map: M opens it; the wheel zooms it out, a click does not fire; the left button drags it; M closes it and a click
 # fires; opened anew it is back on the player; I puts the bag in its place, where M moves a water bottle two cells on in the daypack; I closes that
-run keys carry "[[5,0],$m,[1,0,0,0,0,-1],[2,0],[5,0,0,0,1],[5,0],[1,0,100,40,1],[5,0],$m,[2,0],[2,0,0,0,1],[5,0],$m,[2,0],$i,[2,0],[1,$UP],[2,0],[1,2],[2,0],[1,$UP],[2,0],[1,$UP],[2,0],$m,[1,2],[2,0],[1,2],[2,0],$m,$i,[5,0]]" $NEAR
+run keys carry "[[5,0],$m,[1,0,0,0,0,-1],[2,0],[5,0,0,0,1],[5,0],[1,0,100,40,1],[5,0],$m,[2,0],[2,0,0,0,1],[5,0],$m,[2,0],$i,[2,0],[1,$UP],[2,0],[1,2],[2,0],[1,2],[2,0],[1,$UP],[2,0],[1,$UP],[2,0],$m,[1,2],[2,0],[1,2],[2,0],$m,$i,[5,0]]" $NEAR
 # what `keys` says of the wheel can fail: with the map closed the wheel does change the weapon
 run wheel carry "[[5,0],[1,0,0,0,0,-1],[5,0]]" $NEAR
 # without the richer look there is no map to draw: M must not take the mouse away
