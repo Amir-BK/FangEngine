@@ -12,7 +12,7 @@
 #   bash tools/check-together.sh --only boats         only that of the boats and the ferry (netwalk's crews.rs)
 #   bash tools/check-together.sh --only boatlive      only that of the game itself in them (netwalk's boatlive.rs)
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,13p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,14p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
