@@ -93,8 +93,8 @@ buildings and the places there is one of; `worldlib::samples`), and `furnishview
   room; the kitchen's run with an island in a large one; shoes and coats by the front door. A room with floor to spare gets corners for other uses (`corner`: a place to read, shelves, a desk, two
   armchairs by a window, a table), one for every 15 000 square units, at most seven. New kinds of rooms: add a corner or a group, not pieces along the walls.
 - **Deserted.** Baths, basins and sinks are empty.
-- **Moved furniture is another world's.** What a cupboard has given is kept by the piece's place in the list, and a player's own changes name a piece by where it stands: a server's save from
-  before a change of the furnishing does not fit after it, and client and server go up together.
+- **When furniture moves**, what lies in the houses does too, and `walker::rules` is another number: a client and a server from the two sides of the change do not play together, so they go up
+  together. A server's save keeps its doors and bags, and its houses are full again (`world/worldserver/README.md`, "Other loot tables").
 
 ### 3. The screen
 
