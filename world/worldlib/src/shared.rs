@@ -143,7 +143,7 @@ fn speed_of(led: &Led) -> f64 {
 // A passenger in an aircraft that rolls and of which no report is at hand (just after a new line, or with the reports late): whether it is up
 // is not known, so F is neither offered nor taken.
 fn unseen(led: &Led, m: Mine) -> bool {
-    m.place != 0 && led.convoy.stand(m.id).map_or(false, |s| s.how == ROLLS) && !led.convoy.rolling.iter().any(|r| r.id == m.id)
+    m.place != 0 && led.convoy.stand(m.id).map_or(false, |s| s.in_use()) && !led.convoy.rolling.iter().any(|r| r.id == m.id)
 }
 
 // Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car, bicycle or boat (or there is no word of it

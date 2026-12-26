@@ -1,0 +1,136 @@
+//! The fences, posts, lamps and the like that cars have knocked down (docs/design/vehicles.md, "Through fences"). What can lie, and what is
+//! solid then, is worldlib's (felled.rs), which the clients ask too: here is when each fell and where, what everybody is to be told of it, and when it
+//! stands again. None of it is in the save: a server that is started anew has them all standing.
+
+use areas::resets::{self, Eye};
+use wire::tell::Tell;
+use worldlib::felled::Thing;
+use worldlib::walker::Feet;
+use worldlib::world::World;
+
+use crate::island::shifted;
+
+ghost { from Rattle.wire.types use tell-Tell as ToldTell };
+
+/// wire's Broke: it stands again, it has just been broken, it lies.
+const STANDS_AGAIN: u8 = 0;
+const BROKEN: u8 = 1;
+const LIES: u8 = 2;
+/// How many of those that lie are looked at in a step for one that may stand again.
+const LOOKS: usize = 64;
+
+/// One that lies: in which chunk, and since which second.
+#[derive(Clone, Copy)]
+struct Down {
+    what: Thing,
+    area_x: u16,
+    area_y: u16,
+    at: u64,
+}
+
+/// What everybody is to hear of one.
+#[derive(Clone, Copy)]
+struct Told {
+    how: u8,
+    what: Thing,
+}
+
+#[derive(Drop)]
+pub struct Fences {
+    down: Vec<Down>,
+    news: Vec<Told>,
+    turn: usize,
+}
+
+/// In which chunk it is: its place is kept as a figure's is, and the walker says where that lies.
+#[unconfined]
+fn chunk_of(what: &Thing) -> [i32; 2] {
+    Feet { x: what.x, y: what.y, z: 0, road: 0, depth: 0, yaw: 0, speed: 0, aside: 0, legs: 0, state: 0 }.chunk()
+}
+
+fn broke(how: u8, what: &Thing) -> Tell
+    ensures { specs.tell_short result }
+{
+    Tell::Broke { how, kind: what.kind, x: what.x, y: what.y }
+}
+
+impl Fences {
+    pub fn new() -> Fences {
+        Fences { down: Vec::new(), news: Vec::new(), turn: 0 }
+    }
+
+    /// What has been run into in this step lies from now on. Only when everybody has moved: the lists of what is solid change here.
+    #[unconfined]
+    pub fn fell(&mut self, world: &mut World, hit: Vec<Thing>, now: u64) {
+        for what in hit.iter() {
+            // (no: it lies already, or there are as many as there may be)
+            if world.fell(what, true) {
+                let c = chunk_of(what);
+                self.down.push(Down { what: *what, area_x: shifted(c[0]), area_y: shifted(c[1]), at: now });
+                self.news.push(Told { how: BROKEN, what: *what });
+            }
+        }
+    }
+
+    /// One that has lain for `after` seconds with nobody near stands again, one a step at the most. A car that was left in its
+    /// place is in it then, which does not stop it (cardrive.rs).
+    #[unconfined]
+    pub fn stand_again(&mut self, world: &mut World, eyes: &[Eye], after: u64, now: u64) -> bool {
+        let mut looks = 0;
+        while looks < LOOKS && looks < self.down.len() {
+            if self.turn >= self.down.len() {
+                self.turn = 0;
+            }
+            let d = self.down[self.turn];
+            if resets::is_due(eyes, d.area_x, d.area_y, d.at, after, now) {
+                let _ = world.fell(&d.what, false);
+                let _ = self.down.remove(self.turn);
+                self.news.push(Told { how: STANDS_AGAIN, what: d.what });
+                return true;
+            }
+            self.turn = self.turn.wrapping_add(1);
+            looks += 1;
+        }
+        false
+    }
+
+    pub fn has_news(&self) -> bool {
+        self.news.len() > 0
+    }
+
+    /// How many messages of news there are.
+    pub fn news_len(&self) -> usize {
+        self.news.len()
+    }
+
+    #[unconfined]
+    pub fn news_at(&self, k: usize) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        if k >= self.news.len() {
+            return None;
+        }
+        Some(broke(self.news[k].how, &self.news[k].what))
+    }
+
+    /// Everybody has been told.
+    pub fn told_all(&mut self) {
+        self.news.clear();
+    }
+
+    /// How many lie.
+    pub fn len(&self) -> usize {
+        self.down.len()
+    }
+
+    /// The `i`th that lies, for whoever comes in.
+    #[unconfined]
+    pub fn lies_at(&self, i: usize) -> Option<Tell>
+        ensures { (t : ToldTell) → result ≡ Some t → specs.tell_short t }
+    {
+        if i >= self.down.len() {
+            return None;
+        }
+        Some(broke(LIES, &self.down[i].what))
+    }
+}

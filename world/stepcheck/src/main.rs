@@ -10,6 +10,7 @@
 
 mod air;
 mod boats;
+mod fences;
 mod fleet;
 mod rides;
 
@@ -298,6 +299,11 @@ fn main() {
 
     // the first arrivals: round the landing, and round the island's middle
     let land = walker::landing(&t.many);
+    if std::env::args().nth(1).unwrap_or_default() == "fences" {
+        // (that part alone, while one works on it)
+        fences::alone(&mut check, land);
+        return;
+    }
     println!("      the landing: {:.0} {:.0}", land.0, land.1);
     let mut walks = Tour::new();
     let mut n = 0;

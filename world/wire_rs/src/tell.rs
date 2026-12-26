@@ -145,8 +145,11 @@ pub enum Tell {
     /// nobody).
     Stands { id: u32, kind: u8, area_x: u16, area_y: u16, n: u16, how: u8, x: u64, y: u64, angle: u64, style: u8, look: u8, paint: u8, z: u32, pitch: u16, roll: u16, seats: Vec<u16> },
     /// Something near one that is heard once, at a place as Other has it: 1 a bicycle's bell, 2 somebody comes off a bicycle, 3 a car hits
-    /// something. `loud`: how fast it was, in metres a second.
+    /// something, 4 an aircraft crashes, 5 a car hits a zombie. `loud`: how fast it was, in metres a second.
     Heard { what: u8, loud: u8, x: u32, y: u32, z: u32 },
+    /// A fence, a post or another such thing that cars knock down is so from now on: `how` 0 it stands again, 1 it has just been broken, 2 it lies.
+    /// Which one: its kind and the bits of its place, as the game has them.
+    Broke { how: u8, kind: u8, x: u64, y: u64 },
 }
 
 fn put_own(out: &mut Vec<u8>, o: &Own) {
@@ -431,6 +434,13 @@ pub fn write(tell: &Tell) -> Vec<u8> {
             put_u32(&mut out, *x);
             put_u32(&mut out, *y);
             put_u32(&mut out, *z);
+        }
+        Tell::Broke { how, kind, x, y } => {
+            out.push(22);
+            out.push(*how);
+            out.push(*kind);
+            put_u64(&mut out, *x);
+            put_u64(&mut out, *y);
         }
     }
     out
@@ -739,6 +749,17 @@ fn heard(mut r: Rest) -> Option<Tell> {
     Some(Tell::Heard { what, loud, x, y, z })
 }
 
+fn broke(mut r: Rest) -> Option<Tell> {
+    let how = r.u8()?;
+    let kind = r.u8()?;
+    let x = r.u64()?;
+    let y = r.u64()?;
+    if !r.done() {
+        return None;
+    }
+    Some(Tell::Broke { how, kind, x, y })
+}
+
 /// The message these bytes are, if they are one, to the last byte.
 pub fn read(bytes: &[u8]) -> Option<Tell> {
     let mut r = Rest::of(bytes);
@@ -764,6 +785,7 @@ pub fn read(bytes: &[u8]) -> Option<Tell> {
         19 => return rolling(r),
         20 => return stands(r),
         21 => return heard(r),
+        22 => return broke(r),
         _ => return None,
     }
 }

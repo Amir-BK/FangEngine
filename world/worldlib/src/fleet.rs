@@ -9,6 +9,7 @@
 // it, which may be the next chunk's. World::settle puts them into the chunks within `near` - 1 of the one asked for (those whose ring it
 // has just made), World::stream_many into the chunks round every eye.
 
+use survival::foe;
 use worldgen::organic_rng::{js_cos, js_sin};
 use worldgen::terrain::Ctx;
 
@@ -17,10 +18,11 @@ use crate::boatmodel;
 use crate::boats::{self, Boat};
 use crate::bikes::{self, BikeState, Placed};
 use crate::carbody;
-use crate::cardrive::{self, car_obstacle, world_point, CarState};
+use crate::cardrive::{self, car_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
+pub use crate::cardrive::Way;
 use crate::carmodel::{self, roof_top, ALL_STYLES, SPORTS, WHEEL_X, WHEEL_Y};
 use crate::cars;
-use crate::character::BODY_RADIUS;
+use crate::character::{Character, BODY_RADIUS};
 use crate::chunk::WATER_Y;
 use crate::fingerprint::Mix;
 use crate::fleetair::{self, air_of};
@@ -43,6 +45,7 @@ pub const LIES_LEFT: u8 = 2;
 pub const LIES_RIGHT: u8 = 3;
 pub const ROLLS: u8 = 4; // or flies
 pub const WRECK: u8 = 5; // an aircraft that has crashed and lies
+pub const HELD: u8 = 6; // a car that has stood for a while with somebody in it: in use as one that ROLLS, but solid to everybody but itself (Way::own)
 
 // Home::n of a car: the number of a kerb's or a car park's car as parkedcars.rs has it (Parked::n, below MAX_PER_CHUNK). Parked::n of a
 // police car or of one that waits for the ferry does not fit: those are SPECIAL_N and on, as far above it as they are above STATION_N (a
@@ -168,12 +171,18 @@ impl Stand {
         match self.how {
             STANDS | ROLLS => is_kind(self.home.kind),
             LIES_LEFT | LIES_RIGHT => self.home.kind == CAR || self.home.kind == BIKE,
+            HELD => self.home.kind == CAR,
             WRECK => fleetair::is_aircraft(self.home.kind),
             _ => false,
         }
     }
 
-    // Does it stand or lie in a chunk, and in which?
+    // Is somebody in it, or does it still move? Then it is drawn as what rolls, and not with what stands in its chunk.
+    pub fn in_use(&self) -> bool {
+        self.how == ROLLS || self.how == HELD
+    }
+
+    // Is it solid in a chunk, and in which?
     fn listed_in(&self) -> Option<[i32; 2]> {
         if self.how == GONE || self.how == ROLLS {
             return None;
@@ -196,8 +205,17 @@ fn boat_boxes(world: &World, s: &Stand) -> Vec<([i32; 2], Obstacle)> {
     fleetboat::solid(&fleetboat::lying(world, s.style, s.paint, x, y, angle))
 }
 
+// How a bicycle leans that stands or lies.
+pub(crate) fn lean_of(how: u8) -> f32 {
+    match how {
+        LIES_LEFT => -(bikes::LYING as f32),
+        LIES_RIGHT => bikes::LYING as f32,
+        _ => bikes::ON_ITS_STAND,
+    }
+}
+
 // The number of a parked car in Home.
-fn car_number(n: i32) -> Option<u16> {
+pub(crate) fn car_number(n: i32) -> Option<u16> {
     if n >= 0 && n < MAX_PER_CHUNK as i32 {
         return Some(n as u16);
     }
@@ -409,10 +427,10 @@ impl World {
     pub fn fleet_mark(&self, cx: i32, cy: i32) -> u64 {
         let mut m = Mix::new();
         for (id, s) in self.fleet.list.iter() {
-            let stands = s.listed_in() == Some([cx, cy]);
+            let stands = !s.in_use() && s.listed_in() == Some([cx, cy]);
             if stands || (s.home.cx == cx && s.home.cy == cy) {
                 m.word(*id as u64);
-                m.word(((s.how as u64) << 1) | (stands as u64));
+                m.word(((if s.in_use() { ROLLS } else { s.how } as u64) << 1) | (stands as u64));
                 for v in [s.x, s.y, s.angle] {
                     m.word(if stands { v } else { 0 });
                 }
@@ -441,13 +459,8 @@ impl World {
             }
         }
         for (id, s) in self.fleet.list.iter() {
-            if s.listed_in() == Some([cx, cy]) {
-                let lean = match s.how {
-                    _ if s.home.kind != BIKE => 0.0,
-                    LIES_LEFT => -(bikes::LYING as f32),
-                    LIES_RIGHT => bikes::LYING as f32,
-                    _ => bikes::ON_ITS_STAND,
-                };
+            if !s.in_use() && s.listed_in() == Some([cx, cy]) {
+                let lean = if s.home.kind == BIKE { lean_of(s.how) } else { 0.0 };
                 out.push(Standing { id: *id, stand: *s, lean: lean });
             }
         }
@@ -456,9 +469,24 @@ impl World {
         }
     }
 
+    // Is this a shared world, whose vehicles are here?
+    pub fn fleet_is_on(&self) -> bool {
+        self.fleet.on
+    }
+
+    // The records of what stands or lies.
+    pub(crate) fn fleet_standing(&self) -> impl Iterator<Item = Stand> + '_ {
+        self.fleet.list.iter().filter(|r| !r.1.in_use() && r.1.how != GONE).map(|r| r.1)
+    }
+
     // The records of the aircraft, with their numbers: those that stand, lie, or fly.
     pub fn fleet_aircraft(&self) -> impl Iterator<Item = &(u32, Stand)> {
         self.fleet.list.iter().filter(|r| fleetair::is_aircraft(r.1.home.kind))
+    }
+
+    // Where the box of a car in use stands while it is HELD: what Way::own takes, on the server and at its driver.
+    pub fn fleet_own(&self, id: u32) -> Option<(u64, u64)> {
+        self.fleet.list.iter().find(|r| r.0 == id && r.1.how == HELD).map(|r| (r.1.x, r.1.y))
     }
 
     // Is there a record of the seed's vehicle with this home, so that it is not where the seed has it?
@@ -476,7 +504,7 @@ impl World {
     }
 
     // The chunk in slot i without its vehicles.
-    fn fleet_strip(&mut self, i: usize) {
+    pub(crate) fn fleet_strip(&mut self, i: usize) {
         self.slots[i].obs.retain(|o| !is_vehicle(o));
         self.slots[i].fleeted = false;
     }
@@ -539,7 +567,7 @@ impl World {
                 }
             } else if s.listed_in() == Some([cx, cy]) {
                 let (x, y, angle) = s.at();
-                records.push((s.home.kind, box_of(self, s.home.kind, x, y, angle, s.style, s.how != STANDS)));
+                records.push((s.home.kind, box_of(self, s.home.kind, x, y, angle, s.style, s.how != STANDS && s.how != HELD)));
             }
         }
         self.fleet_strip(i);
@@ -639,7 +667,7 @@ pub fn seeded(world: &mut World, home: &Home) -> Option<Stand> {
 // May this figure get in (on) from where it is? The reach of the game for one. One that does not roll has to be in its chunk's list, so the
 // chunks round the figure have to be settled.
 pub fn reaches(world: &World, feet: &Feet, s: &Stand, near: &mut Vec<Obstacle>) -> bool {
-    if s.how == GONE || s.how > ROLLS || !s.sound() || !is_kind(s.home.kind) {
+    if s.how == GONE || (s.how > ROLLS && s.how != HELD) || !s.sound() || !is_kind(s.home.kind) {
         return false;
     }
     let [x, y, _] = feet.place();
@@ -836,8 +864,14 @@ pub fn still(press: &Press) -> Press {
 // World::settle has to have been asked for walker::NEAR chunks round the ride's chunk. (`world` is changed only in its caches: which
 // airfield an aircraft is over.)
 pub fn step(world: &mut World, ride: &mut Ride, press: Option<&Press>, near: &mut Vec<Obstacle>) -> Went {
+    step_on(world, ride, press, &mut Way::new(None), near)
+}
+
+// The same, and what a car has knocked down in it comes into `way`: nothing in the step changes the world, so whoever keeps it has it felled
+// (felled.rs) when everybody has moved. `way.own`: where the car's own box stands while it is HELD.
+pub fn step_on(world: &mut World, ride: &mut Ride, press: Option<&Press>, way: &mut Way, near: &mut Vec<Obstacle>) -> Went {
     match ride {
-        Ride::Car(r) => drive(world, r, press, near),
+        Ride::Car(r) => drive(world, r, press, way, near),
         Ride::Bike(r) => match press {
             Some(p) => pedal(world, r, p, near),
             None => riderless(world, r, near),
@@ -852,7 +886,7 @@ pub fn step(world: &mut World, ride: &mut Ride, press: Option<&Press>, near: &mu
 
 const NOT_TAKEN: Went = Went { bump: 0.0, fell: false, rests: true };
 
-fn drive(world: &World, r: &mut CarRide, press: Option<&Press>, near: &mut Vec<Obstacle>) -> Went {
+fn drive(world: &World, r: &mut CarRide, press: Option<&Press>, way: &mut Way, near: &mut Vec<Obstacle>) -> Went {
     // without a driver it rolls out, no pedal pressed and the handbrake on
     let press = match press {
         Some(p) => *p,
@@ -860,7 +894,7 @@ fn drive(world: &World, r: &mut CarRide, press: Option<&Press>, near: &mut Vec<O
     };
     let was = f64::from_bits(r.speed);
     let mut body = Car { state: CarState::at(0.0, 0.0, 0.0), style: 0, pose: (0.0, 0.0, 0.0) };
-    if !ride::drive(world, &mut body, r, &press, near) {
+    if !ride::drive_on(world, &mut body, r, &press, Some(way), near) {
         return NOT_TAKEN;
     }
     let now = f64::from_bits(r.speed);
@@ -1114,6 +1148,139 @@ pub fn push_off(world: &World, x: &mut f64, y: &mut f64, z: f64, near: &mut Vec<
             o.push_out(x, y, BODY_RADIUS);
         }
     }
+}
+
+// ---------------------------------------------------------------- a car against what is in its way: the server's to say, and nobody goes ahead by it
+
+// The state of a car, with its height; None: it is another vehicle.
+fn car_of(ride: &Ride) -> Option<(CarState, f64, u8)> {
+    let f = f64::from_bits;
+    match ride {
+        Ride::Car(r) => Some((CarState { x: f(r.x), y: f(r.y), angle: f(r.angle), speed: f(r.speed), steer: f(r.steer) }, f(r.z), r.style)),
+        _ => None,
+    }
+}
+
+// Has it stayed where it was in a step in which it was driven? (cars.rs's STILL.)
+pub fn stayed(was: &Ride, now: &Ride) -> bool {
+    match (car_of(was), car_of(now)) {
+        (Some(a), Some(b)) => (a.0.x - b.0.x).abs() + (a.0.y - b.0.y).abs() <= cars::STILL * DT,
+        _ => false,
+    }
+}
+
+// Is a press one that would drive a car, and which way? The handbrake holds it.
+pub fn pushes(press: &Press) -> Option<bool> {
+    if press.held & ride::BRAKE != 0 || press.ahead == 128 {
+        return None;
+    }
+    Some(press.ahead > 128)
+}
+
+// Steps of driving in vain after which a car pushes over what it leans on, and after which it is put on free ground (cars.rs's PUSHES and WORKS_FREE).
+pub const LEANS: u8 = 11;
+pub const FREED: u8 = 30;
+
+// What a car that is driven in vain leans on and pushes over: at the end that it is driven to.
+pub fn leans_on(world: &World, ride: &Ride, ahead: bool, near: &mut Vec<Obstacle>) -> Vec<Obstacle> {
+    let mut out: Vec<Obstacle> = Vec::new();
+    if let Some((car, _, _)) = car_of(ride) {
+        let to = world_point(&car, if ahead { LEAN } else { -LEAN }, 0.0);
+        let next = CarState { x: to.0, y: to.1, ..car };
+        world.obstacles_near(next.x, next.y, 160.0, near);
+        for o in near.iter() {
+            if cardrive::can_give(o) && cardrive::hits_obstacle(&next, o) {
+                out.push(*o);
+            }
+        }
+    }
+    out
+}
+
+const LEAN: f64 = 10.0;
+
+// A car that has been driven in vain for long, at rest on the nearest free ground with room to go on (`own`: as in Way). None: there is none near,
+// or it is no car. The chunks round it have to be settled.
+pub fn works_free(world: &World, ride: &Ride, ahead: bool, own: Option<(u64, u64)>, near: &mut Vec<Obstacle>) -> Option<Ride> {
+    let (car, _, style) = car_of(ride)?;
+    let at = cars::free_ground(world, None, &car, if ahead { 1.0 } else { -1.0 }, own, near)?;
+    Some(Ride::Car(Car::at(world, at.x, at.y, at.angle, style).ride()))
+}
+
+// Are two cars in each other? One that waits is not solid (HELD) before the other is out of it.
+pub fn meets(a: &Ride, b: &Ride) -> bool {
+    match (car_of(a), car_of(b)) {
+        (Some(a), Some(b)) => cardrive::hits_obstacle(&a.0, &car_obstacle(&b.0, b.1, 0.0)),
+        _ => false,
+    }
+}
+
+// A car that moves, as whoever is in its way has it.
+#[derive(Clone, Copy)]
+pub struct Bumper {
+    car: CarState,
+    ahead: (f64, f64), // the way it faces
+    z: f64,
+}
+
+const FLOOR: f64 = 60.0; // one so much higher or lower than the car is not in its way (survive_foes.rs)
+const ASIDE: f64 = 3.0; // game units a step that one is pushed aside, and half of what the car goes in it
+
+// None: it is no car, or it stands.
+pub fn bumper(ride: &Ride) -> Option<Bumper> {
+    let (car, z, _) = car_of(ride)?;
+    if car.speed == 0.0 {
+        return None;
+    }
+    let to = world_point(&car, 1.0, 0.0);
+    Some(Bumper { car: car, ahead: (to.0 - car.x, to.1 - car.y), z: z })
+}
+
+impl Bumper {
+    // Does it knock down a zombie that it meets (foe.rs), or only push it?
+    pub fn knocks(&self) -> bool {
+        self.car.speed.abs() >= foe::CAR_MIN_HIT
+    }
+
+    // The way it faces and how fast it goes along it.
+    pub fn going(&self) -> (f64, f64, f64) {
+        (self.ahead.0, self.ahead.1, self.car.speed)
+    }
+
+    // How far a body of radius `r` at a place is to the side of its middle line; None: the car does not touch it.
+    pub fn touches(&self, x: f64, y: f64, z: f64, r: f64) -> Option<f64> {
+        let (dx, dy) = (x - self.car.x, y - self.car.y);
+        let along = dx * self.ahead.0 + dy * self.ahead.1;
+        let side = dy * self.ahead.0 - dx * self.ahead.1;
+        if (z - self.z).abs() > FLOOR || along.abs() >= HALF_LENGTH + r || side.abs() >= HALF_WIDTH + r {
+            return None;
+        }
+        Some(side)
+    }
+
+    // Where it pushes such a body in this step: aside, off its middle line, and no farther than beside it.
+    pub fn aside(&self, x: f64, y: f64, z: f64, r: f64) -> Option<(f64, f64)> {
+        let side = self.touches(x, y, z, r)?;
+        let far = (ASIDE + 0.5 * self.car.speed.abs() * DT).min(HALF_WIDTH + r - side.abs()) * if side < 0.0 { -1.0 } else { 1.0 };
+        Some((x - self.ahead.1 * far, y + self.ahead.0 * far))
+    }
+}
+
+// A figure on foot in the way of a car, after the step in which the car has come: where it is then. None: it is not in its way, or cannot be
+// pushed (it climbs or swims). Walls stop it, and then the car goes through it.
+pub fn pushed(world: &World, body: &mut Character, feet: &Feet, by: &Bumper, near: &mut Vec<Obstacle>) -> Option<Feet> {
+    if feet.state & (walker::CLIMBS | walker::SWIMS) != 0 {
+        return None;
+    }
+    let [x, y, z] = feet.place();
+    let to = by.aside(x, y, z, BODY_RADIUS)?;
+    body.stand_as(feet, world);
+    body.x = to.0;
+    body.y = to.1;
+    body.collide(x, y, world, near);
+    body.ground(world);
+    let next = body.feet();
+    if next.sound() { Some(next) } else { None }
 }
 
 // The chunks that have to be there by the time the vehicle comes: those of Feet::chunks_soon, and those along the way of the next second.

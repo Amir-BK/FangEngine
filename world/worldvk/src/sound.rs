@@ -252,6 +252,9 @@ impl Sound {
                 netplay::BELL => Told::Bell,
                 netplay::FALL => Told::Fall,
                 netplay::CRASH => Told::Crash,
+                netplay::THUD => Told::Thud,
+                netplay::CRACK => Told::Crack,
+                netplay::CLANG => Told::Clang,
                 _ => continue,
             };
             self.once.told(game, what, h.at);

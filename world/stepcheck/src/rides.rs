@@ -516,7 +516,7 @@ impl Rides {
             self.cost[plan.kind].steps += 1;
             let ok2 = self.step(1, ring, &mut b, &p);
             match &mut straight {
-                Live::Car(c) => c.go(ring, &p, &mut near),
+                Live::Car(c) => c.go(ring, &p, None, &mut near),
                 Live::Boat(s) => s.go(ring, &p, &mut near),
                 Live::Air(s) => s.go(ring, &p, &mut near),
             }
@@ -609,7 +609,7 @@ impl Rides {
 }
 
 // A thing of a kind round the island's towns with a clear way to it from (x, y) for a car heading `angle`.
-fn run_at(many: &mut World, want: &dyn Fn(&Obstacle) -> bool) -> Option<(f64, f64, f64, Obstacle)> {
+pub(crate) fn run_at(many: &mut World, want: &dyn Fn(&Obstacle) -> bool) -> Option<(f64, f64, f64, Obstacle)> {
     let towns = towns_of(&many.seed);
     let mut near: Vec<Obstacle> = Vec::new();
     for q in towns.iter().take(30) {

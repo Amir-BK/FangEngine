@@ -27,11 +27,14 @@ use flightlib::pilot::{heading_rudder, wrap_pi, Pilot};
 use flightlib::player::{Keys, Player, key_stick};
 use flightlib::units;
 use worldgen::airfield::{Airfield, HALF_LEN, HALF_WID};
+use worldgen::island::{islet, Islet, ISLETS, ISLET_AIR};
 use worldgen::terrain::Ctx;
 
 use crate::character::{eased_back, wrap_angle};
+use crate::fleetair::TOLD_FROM;
 use crate::flightshown::Sky;
 use crate::game::MOUSE_SENS;
+use crate::homing;
 use crate::obstacle::Obstacle;
 use crate::world::World;
 
@@ -59,6 +62,7 @@ pub(crate) const IDLES_AFTER: f32 = 10.0; // seconds after the jump the An-2's l
 pub(crate) const IDLES_OVER: f32 = 30.0; // over this long, so that it comes down in the end
 // what a helicopter does that nobody holds: the cyclic lies over, the collective sinks
 pub(crate) const LET_GO: HeliControls = HeliControls { pitch: 0.1, roll: 0.3, yaw: 0.0, collective: -0.5, trim_notches: 0, auto_hover: false };
+const COMES_NEAR: f64 = 25000.0; // game units off the islet's shore: the aircraft are there before its airfield can be seen
 pub const NEW_AFTER: f32 = 600.0; // seconds after a crash a new one stands on the spot,
 pub const NEW_CLEAR: f64 = 150.0; // if the player is farther from it than this, metres
 // What of the mouse moves the stick: none of it while freelook is held.
@@ -447,6 +451,24 @@ impl<'a> Ground for AloneGround<'a> {
     }
 }
 
+// The large islet that (x, y) is on or comes to, and its airfield, if it has one.
+fn islet_at(world: &mut World, x: f64, y: f64) -> Option<(Islet, Airfield)> {
+    let seed = world.seed;
+    for i in 0..ISLETS {
+        let e = islet(seed.sh, seed.island, i);
+        if e.kind != ISLET_AIR || homing::apart((x, y), (e.x, e.y), e.r + COMES_NEAR) {
+            continue;
+        }
+        if let Some(af) = world.airfield_near(e.x, e.y) {
+            let p = spot(&af, false);
+            if !homing::apart(p, (e.x, e.y), e.r) {
+                return Some((e, af));
+            }
+        }
+    }
+    None
+}
+
 pub struct Flight {
     pub an2: An2,
     pub heli_mesh: SkinMesh,
@@ -488,7 +510,10 @@ pub struct Flight {
     adrift: [bool; 2],  // jumped out of and not yet down
     alone_for: [f32; 2], // seconds since the jump,
     lever: [f32; 2],    // the power lever as it was left,
-    wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in
+    wrecked: [f32; 2],  // seconds it has been a wreck that nobody sits in,
+    left_for: [f32; 2], // seconds it has stood where somebody left it,
+    fresh: [bool; 2],   // and whether nobody has been in it since it was put on a spot
+    looks_in: f32,      // seconds until it is seen again to where the two belong
     pub(crate) jump: f32, // seconds F has been held in the air; negative: not held since it was pressed there
     far: [Option<(i32, i32, Ctx)>; 2], // the generator's ground under an aircraft adrift far away, one for each kind
 }
@@ -536,6 +561,9 @@ impl Flight {
             alone_for: [0.0; 2],
             lever: [0.0; 2],
             wrecked: [0.0; 2],
+            left_for: [0.0; 2],
+            fresh: [true; 2],
+            looks_in: 0.0,
             jump: -1.0,
             far: [None, None],
         }
@@ -546,6 +574,8 @@ impl Flight {
         self.aboard = false;
         self.adrift = [false; 2];
         self.wrecked = [0.0; 2];
+        self.left_for = [0.0; 2];
+        self.fresh = [true; 2];
         self.jump = -1.0;
         self.far = [None, None];
         if self.rotor {
@@ -656,6 +686,7 @@ impl Flight {
         let mut along = !self.placed || (!self.adrift[other] && from_axis(self.other.rotor, &self.other.plane, self.other.origin, p.0, p.1) < CROWDED * GU);
         self.adrift[self.rotor as usize] = false;
         self.wrecked[self.rotor as usize] = 0.0;
+        self.fresh[self.rotor as usize] = true;
         self.jump = -1.0;
         if let Some(h) = self.home {
             along = along || h.cx != af.cx || h.cy != af.cy;
@@ -666,6 +697,7 @@ impl Flight {
             self.other.origin = origin;
             self.adrift[other] = false;
             self.wrecked[other] = 0.0;
+            self.fresh[other] = true;
         }
         self.rebase_at(p.0, p.1);
         self.plane = parked(world, af, self.rotor).0;
@@ -749,6 +781,7 @@ impl Flight {
     // The player boards: the engine runs, the parking brake is on, the assist is on, the camera is the chase.
     pub fn board(&mut self) {
         self.aboard = true;
+        self.fresh[self.rotor as usize] = false;
         self.settled = false;
         self.ctl = Controls::new();
         self.ctl.assist = !self.rotor;
@@ -1043,10 +1076,24 @@ impl Flight {
     }
 
     // Once a frame, whoever flies: what is adrift flies on, and a wreck that has lain for NEW_AFTER is replaced on its spot, unless the
-    // player (at px, py) is near that. Nothing at all happens while neither is so.
+    // player (at px, py) is near that. One that was left somewhere goes back after homing::AFTER, and on the large islet, which one could not get
+    // away from without one, both wait for whoever comes there without them.
     pub fn step_alone(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
         if self.shared {
             return;
+        }
+        self.looks_in -= dt;
+        let mut looks = self.looks_in <= 0.0;
+        let mut islet = None;
+        if looks {
+            self.looks_in = 1.0;
+            islet = islet_at(world, px, py);
+            if islet.is_some() && !self.placed {
+                // (whoever comes over the sea without having seen the airfield at home: from nowhere to here, below)
+                self.find_home(world);
+                self.placed = true;
+            }
+            looks = self.placed;
         }
         for rotor in [false, true] {
             let k = rotor as usize;
@@ -1054,20 +1101,46 @@ impl Flight {
                 self.fly_alone(world, rotor, dt);
             }
             let crashed = if rotor == self.rotor { self.plane.crashed() } else { self.other.plane.crashed() };
-            if !self.placed || !crashed || (self.aboard && rotor == self.rotor) {
+            if !self.placed || self.adrift[k] || (self.aboard && rotor == self.rotor) {
+                self.left_for[k] = 0.0;
                 continue;
             }
-            self.wrecked[k] += dt;
-            if self.wrecked[k] >= NEW_AFTER {
-                self.replace(&mut *world, rotor, px, py);
+            if crashed {
+                self.wrecked[k] += dt;
+            } else {
+                self.left_for[k] += dt;
+            }
+            if looks && if crashed { self.wrecked[k] >= NEW_AFTER } else { self.belongs_elsewhere(rotor, &islet, px, py) } {
+                let field = islet.map(|i| i.1).or(self.home);
+                self.replace(&mut *world, rotor, field, px, py);
             }
         }
     }
 
-    // A new one of a kind on its spot: once the player is away from it and the other one is not on it. Where the spot's chunk is not loaded
-    // it stands on the generator's height, and nothing is built for it.
-    fn replace(&mut self, world: &mut World, rotor: bool, px: f64, py: f64) {
-        let af = match self.home {
+    // Does one that stands go back to a spot now? Never one that the player could see go.
+    fn belongs_elsewhere(&self, rotor: bool, islet: &Option<(Islet, Airfield)>, px: f64, py: f64) -> bool {
+        let k = rotor as usize;
+        let (plane, origin) = if rotor == self.rotor { (&self.plane, self.origin) } else { (&self.other.plane, self.other.origin) };
+        let at = ((origin.0 + plane.pos.x as f64) * GU, (origin.1 + plane.pos.z as f64) * GU);
+        if !homing::apart(at, (px, py), homing::CLEAR_LARGE) {
+            return false;
+        }
+        let long = self.left_for[k] as f64 >= homing::AFTER;
+        if let Some((e, _)) = islet {
+            // (one that is over there already is only fetched when it has been left for long)
+            return long || homing::apart(at, (e.x, e.y), e.r);
+        }
+        let home = match &self.home {
+            Some(a) => spot(a, rotor),
+            None => return false,
+        };
+        (long || self.fresh[k]) && homing::apart(at, home, AT_SPOT * GU)
+    }
+
+    // A new one of a kind on its spot of `field`: once the player is away from it and the other one is not on it. Where the spot's chunk is not
+    // loaded it stands on the generator's height, and nothing is built for it.
+    fn replace(&mut self, world: &mut World, rotor: bool, field: Option<Airfield>, px: f64, py: f64) {
+        let af = match field {
             Some(a) => a,
             None => return,
         };
@@ -1094,6 +1167,8 @@ impl Flight {
         }
         self.adrift[rotor as usize] = false;
         self.wrecked[rotor as usize] = 0.0;
+        self.left_for[rotor as usize] = 0.0;
+        self.fresh[rotor as usize] = true;
     }
 
     // One frame of an aircraft with nobody at the stick. The An-2 goes on as it was with the stick let go and its lever creeping back;
@@ -1207,8 +1282,8 @@ impl Flight {
         self.cam_yaw = atan2(-d.x, -d.z);
     }
 
-    // The plane as the renderer draws it this frame, or None when it is not in view: not placed, its chunk not loaded (while no one is
-    // aboard), or farther than the fog lets it be seen. `cam` is the camera in game units, (ox, oy) the renderer's origin, `reach` the view
+    // The plane as the renderer draws it this frame, or None when it is not in view: not placed, its chunk not loaded (while it stands and no one is
+    // aboard), or farther than it is seen. `cam` is the camera in game units, (ox, oy) the renderer's origin, `reach` the view
     // distance in renderer units.
     pub fn view(&self, world: &World, ox: f64, oy: f64, cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
         let rpm = if self.settled { 0.0 } else { self.plane.rpm };
@@ -1227,6 +1302,22 @@ impl Flight {
         self.view_of(world, self.other.rotor, &self.other.plane, self.other.origin, adrift, rpm, true, (ox, oy), cam, reach)
     }
 
+    // The two that stand or lie where neither of these draws them: which it is, how it is, and its origin (afar.rs).
+    pub(crate) fn beyond(&self, world: &World, cam: (f64, f64, f64), reach: f32) -> Vec<(bool, Plane, (f64, f64))> {
+        let mut out: Vec<(bool, Plane, (f64, f64))> = Vec::new();
+        if !self.placed || self.shared {
+            return out;
+        }
+        if !self.aboard && !self.adrift[self.rotor as usize] && self.view(world, 0.0, 0.0, cam, reach).is_none() {
+            out.push((self.rotor, self.plane, self.origin));
+        }
+        if !self.adrift[self.other.rotor as usize] && self.view_other(world, 0.0, 0.0, cam, reach).is_none() {
+            out.push((self.other.rotor, self.other.plane, self.other.origin));
+        }
+        out
+    }
+
+    // (`aboard`: or in the air with nobody at the stick, which is seen from as far as in a shared world)
     fn view_of(&self, world: &World, rotor: bool, plane: &Plane, origin: (f64, f64), aboard: bool, rpm: f32, prop: bool, (ox, oy): (f64, f64), cam: (f64, f64, f64), reach: f32) -> Option<PlaneView> {
         if !self.placed {
             return None;
@@ -1240,7 +1331,7 @@ impl Flight {
         let dy = py - cam.1;
         let dz = pz - cam.2;
         let d2 = dx * dx + dy * dy + dz * dz;
-        let lim = (reach as f64) * 100.0 + 800.0;
+        let lim = if aboard { TOLD_FROM as f64 } else { (reach as f64) * 100.0 + 800.0 };
         if d2 > lim * lim {
             return None;
         }

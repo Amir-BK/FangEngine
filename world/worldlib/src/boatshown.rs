@@ -342,6 +342,11 @@ impl Boats {
         out
     }
 
+    // Does a shared world's chunk have its boats here, so that `shown` has them?
+    pub(crate) fn has_chunk(&self, cx: i32, cy: i32) -> bool {
+        self.shared.as_ref().map_or(false, |s| s.chunks.iter().any(|c| c.cx == cx && c.cy == cy))
+    }
+
     // The record of the boat that is shown as one's own: it is not one of the others, though the convoy may have it too.
     pub fn own(&self) -> Option<u32> {
         self.shared.as_ref().filter(|s| self.driven.is_some() && s.own != 0).map(|s| s.own)

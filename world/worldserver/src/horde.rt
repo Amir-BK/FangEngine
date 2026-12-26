@@ -18,7 +18,7 @@ use worldlib::world::World;
 
 use crate::dice::Dice;
 use crate::island::{shifted, Player};
-use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD, WRECK_HEARD};
+use crate::rides::{Moving, Rides, BELL_HEARD, CRASH_HEARD, WRECK_HEARD};
 use crate::standin::{self, Quarry as Prey, Standin};
 
 /// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
@@ -529,9 +529,37 @@ impl Horde {
         }
     }
 
+    /// Who is in the way of a car that moves is pushed aside by a slow one and falls as after a punch before a faster one, which is the slower for
+    /// it (rides.rt tells it). What is heard of that is as loud as a crash.
+    #[unconfined]
+    fn runs_over(&mut self, world: &World, rides: &mut Rides, cars: &[Moving], now: u64) {
+        // (from the last, so that those still to be looked at keep their numbers)
+        let mut i = self.list.len();
+        while i > 0 {
+            i -= 1;
+            for m in cars.iter() {
+                if i >= self.list.len() {
+                    break;
+                }
+                let mut z = self.list[i];
+                if !self.herd.run_into(world, i, &mut z.body, &m.by) {
+                    self.list[i] = z;
+                    continue;
+                }
+                let z = self.list.remove(i);
+                let _ = graves::bury(&mut self.graves, z.body.id, z.home.0, z.home.1, now);
+                self.standin.falls(z.body);
+                rides.ran_into(m);
+                let s = m.at.seen();
+                self.noise(Place { x: s.x, y: s.y, z: s.z }, SHRIEK);
+                break;
+            }
+        }
+    }
+
     /// One step of all of them. `landing`: nobody lives near where players arrive.
     #[unconfined]
-    pub fn step(&mut self, world: &World, players: &[Player], rides: &Rides, landing: &Feet) {
+    pub fn step(&mut self, world: &World, players: &[Player], rides: &mut Rides, landing: &Feet, now: u64) {
         self.clock = self.clock.wrapping_add(1);
         self.standin.begins();
         let figures = Horde::figures(players, rides);
@@ -549,6 +577,8 @@ impl Horde {
             self.act(world, &figures, i, count);
             i += 1;
         }
+        let cars = rides.moving(world);
+        self.runs_over(world, rides, &cars, now);
         let mut kept: Vec<Noise> = Vec::new();
         let mut n = count;
         while n < self.noises.len() {

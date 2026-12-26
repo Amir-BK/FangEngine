@@ -25,13 +25,16 @@ use crate::boatmodel::{self, at_rest, beam_at, boat_mesh, hull, Moving, FERRY, K
 use crate::character::BODY_RADIUS;
 use crate::chunk::{surf, WATER_Y};
 use crate::fingerprint::Mix;
+use crate::homing::{self, Clock};
 use crate::rigdata;
 use crate::obstacle::{Obstacle, KIND_BOAT};
 use crate::town;
 use crate::waves;
 use crate::world::{Raft, World};
 
-pub const BOAT_RADIUS: i32 = 7; // boats are settled and drawn this many chunks around the camera (less when the view is smaller)
+pub const BOAT_RADIUS: i32 = 7; // boats are solid and drawn from here this many chunks around the camera (less when the view is smaller); beyond it afar.rs has them
+const SETTLED: i32 = 100; // and there from so many chunks off (3 km),
+const FERRY_SETTLED: i32 = 200; // the ferry, which is 40 m long, from 6 km
 pub(crate) const ENTER_RANGE: f64 = 60.0; // F takes a boat from this near its outline
 pub const EXIT_SPEED: f64 = 90.0; // F gets out below this speed
 const STANDING_DEPTH: f64 = 40.0; // water one gets out into standing up
@@ -114,7 +117,8 @@ pub const AT_ISLET: u8 = 4;
 pub const AT_FERRY: u8 = 5; // the ferry at the main island's landing
 pub const AT_QUAY: u8 = 6; // a boat made fast beside a pier: its number in MOORED is Berth::of
 // Those: the quay (worldgen::places), what kind, where its middle lies in the quay's frame, and its paint. Their bows look out to sea.
-pub const MOORED: [(u8, u8, f64, f64, u8); 3] = [(places::PORT, MOTOR, 2320.0, 1404.0, 0), (places::FISHERS, MOTOR, 1250.0, -122.0, 1), (places::FISHERS, ROW, 860.0, 112.0, 2)];
+pub const MOORED: [(u8, u8, f64, f64, u8); 4] = [(places::PORT, MOTOR, 2320.0, 1404.0, 0), (places::FISHERS, MOTOR, 1250.0, -122.0, 1), (places::FISHERS, ROW, 860.0, 112.0, 2),
+    (places::FERRY_ISLE, MOTOR, 1250.0, 607.0, 3)]; // (so that whoever is over there without the ferry gets back)
 // Where she lies there, in the landing's frame: her bow to the end of the ramp, the walkway along her port side.
 pub const FERRY_BERTH_A: f64 = 1318.0; // her bow
 pub const FERRY_BERTH_O: f64 = 230.0; // her middle line
@@ -244,6 +248,9 @@ pub struct Boats {
     pub berths: Vec<Berth>,
     pub(crate) standing: Vec<Standing>,
     pub(crate) left: Vec<Boat>,
+    homes: Vec<(Option<usize>, f64)>, // in the game for one, of each of `left`: the one of `standing` that it was, and since when (of `clock`) it lies there
+    from: Option<usize>, // the one of `standing` that the driven one was
+    clock: Clock,
     pub driven: Option<Driven>,
     pub left_at: Option<(f64, f64)>, // where the boat the player got out of last lies (the map)
     start: (f64, f64),
@@ -753,11 +760,19 @@ pub(crate) fn box_chunk(b: &Boat, t: &Obstacle) -> (i32, i32) {
 // ---------------------------------------------------------------- where they lie
 
 // The ground as the chunk generator makes it, chunk by chunk as it is asked for.
-struct Ground {
+pub(crate) struct Ground {
     chunks: Vec<Ctx>,
 }
 
 impl Ground {
+    pub(crate) fn new() -> Ground {
+        Ground { chunks: Vec::new() }
+    }
+
+    pub(crate) fn with(ctx: Ctx) -> Ground {
+        Ground { chunks: vec![ctx] }
+    }
+
     fn at_chunk(&mut self, world: &mut World, cx: i32, cy: i32) -> usize {
         for i in 0..self.chunks.len() {
             if self.chunks[i].cx == cx && self.chunks[i].cy == cy {
@@ -770,7 +785,7 @@ impl Ground {
     }
 
     // The height of the ground's mesh and of the still water at (x, y).
-    fn heights(&mut self, world: &mut World, x: f64, y: f64) -> (f64, f64) {
+    pub(crate) fn heights(&mut self, world: &mut World, x: f64, y: f64) -> (f64, f64) {
         let (cx, cy) = (chunk(x), chunk(y));
         let i = self.at_chunk(world, cx, cy);
         let c = &self.chunks[i];
@@ -1297,7 +1312,7 @@ impl Boats {
                 meshes.push(boat_mesh(k as u8, p as u8, true));
             }
         }
-        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), driven: None, left_at: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new(), shared: None }
+        Boats { meshes: meshes, berths: Vec::new(), standing: Vec::new(), left: Vec::new(), homes: Vec::new(), from: None, clock: Clock::new(), driven: None, left_at: None, start: (0.0, 0.0), tag: 0, stamps: 0, wake: Vec::new(), wake_wait: 0.0, off: [0.0, 0.0, 0.0], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, cam_yaw: 0.0, cam_pitch: 0.0, scratch: Vec::new(), shared: None }
     }
 
     // For a world that several play in (Game::enable_shared): the boats that lie are the server's records' and the seed's.
@@ -1347,6 +1362,8 @@ impl Boats {
         self.berths = survey(world, self.start);
         self.standing.clear();
         self.left.clear();
+        self.homes.clear();
+        self.from = None;
         self.left_at = None;
         self.driven = None;
         self.wake.clear();
@@ -1481,8 +1498,8 @@ impl Boats {
             }
             let b = &self.berths[i];
             // an islet's spots go all round it
-            let more = if b.what == AT_ISLET { 40 } else { 0 };
-            if !b.settled && (chunk(b.x) - ccx).abs() <= rad + more && (chunk(b.y) - ccy).abs() <= rad + more {
+            let rad = if b.what == AT_FERRY { FERRY_SETTLED } else { SETTLED };
+            if !b.settled && (chunk(b.x) - ccx).abs() <= rad && (chunk(b.y) - ccy).abs() <= rad {
                 self.settle_berth(world, i);
                 done += 1;
             }
@@ -1631,8 +1648,10 @@ impl Boats {
             }
             self.standing[i].taken = true;
             b = self.standing[i].boat;
+            self.from = Some(i);
         } else if i - self.standing.len() < self.left.len() {
             b = self.left.swap_remove(i - self.standing.len());
+            self.from = self.homes.swap_remove(i - self.standing.len()).0;
         } else {
             return;
         }
@@ -1649,6 +1668,7 @@ impl Boats {
     pub fn put_driven(&mut self, world: &World, x: f64, y: f64, angle: f64, kind: u8, paint: u8) {
         self.retag(world);
         let b = Boat { kind: kind, paint: paint, x: x, y: y, angle: angle, pose: resting(world, kind, x, y, angle) };
+        self.from = None;
         self.begin(&b);
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
@@ -1853,10 +1873,47 @@ impl Boats {
         };
         let s = d.state;
         self.left.push(Boat { kind: d.kind, paint: d.paint, x: s.x, y: s.y, angle: s.angle, pose: resting(world, d.kind, s.x, s.y, s.angle) });
+        self.homes.push((self.from.take(), self.clock.now));
         self.left_at = Some((s.x, s.y));
         self.driven = None;
         self.wake.clear();
         self.refloat(world);
+    }
+
+    // Once a frame in the game for one, the player at (px, py): a boat that was left somewhere lies at its berth again, by homing.rs.
+    pub fn go_home(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
+        if self.shared.is_some() || !self.clock.tick(dt) {
+            return;
+        }
+        let mut n = 0;
+        while n < self.left.len() && n < self.homes.len() {
+            let (b, (home, since)) = (self.left[n], self.homes[n]);
+            let k = match home {
+                Some(k) if k < self.standing.len() && self.clock.is_due(since) => k,
+                _ => {
+                    n += 1;
+                    continue;
+                }
+            };
+            let h = self.standing[k].boat;
+            let clear = if b.kind == FERRY { homing::CLEAR_LARGE } else { homing::CLEAR };
+            let near = |a: &Boat| !homing::apart((a.x, a.y), (h.x, h.y), hull(a.kind).bow as f64 + hull(h.kind).bow as f64);
+            let away = homing::apart((b.x, b.y), (px, py), clear) && homing::apart((h.x, h.y), (px, py), clear);
+            if !away || self.left.iter().enumerate().any(|(i, a)| i != n && near(a)) {
+                n += 1;
+                continue;
+            }
+            Boats::unlist(world, &b);
+            self.left.remove(n);
+            self.homes.remove(n);
+            if self.left_at == Some((b.x, b.y)) {
+                self.left_at = None;
+            }
+            // (as a new one: the triangles of the old one went when they were on the graphics card)
+            let berth = self.standing[k].berth;
+            self.launch(h, berth);
+            self.refloat(world);
+        }
     }
 
     // Where the player gets out.
@@ -1892,6 +1949,10 @@ impl Boats {
     }
 
     // ---------------------------------------------------------------- drawing
+
+    pub fn far_mesh(&self, kind: u8, paint: u8) -> &SkinMesh {
+        self.mesh(mesh_index(kind, paint, true))
+    }
 
     pub fn mesh(&self, i: usize) -> &SkinMesh {
         &self.meshes[i]
@@ -1979,6 +2040,15 @@ impl Boats {
 
     pub fn group_count(&self) -> usize {
         self.standing.len()
+    }
+
+    // Those that lie farther off than `group` and `left_views` draw them (afar.rs).
+    pub(crate) fn beyond(&self, ccx: i32, ccy: i32, radius: i32, ox: f64, oy: f64) -> Vec<Boat> {
+        let r = BOAT_RADIUS.min(radius);
+        let reach = (radius as f64) * 1000.0;
+        let mut out: Vec<Boat> = self.standing.iter().filter(|s| !s.taken && ((chunk(s.boat.x) - ccx).abs() > r || (chunk(s.boat.y) - ccy).abs() > r)).map(|s| s.boat).collect();
+        out.extend(self.left.iter().filter(|b| (b.x - ox).abs() > reach || (b.y - oy).abs() > reach));
+        out
     }
 
     // Standing boat i when its chunk is within `radius` chunks (and BOAT_RADIUS) of (ccx, ccy), as Cars::group.
