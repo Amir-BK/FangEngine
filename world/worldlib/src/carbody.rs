@@ -209,6 +209,25 @@ fn shape(body: u8) -> Shape {
     }
 }
 
+// Where the figure of one who sits at `place` (fleet.rs: 0 at the wheel, 1 beside him, 2 and 3 behind) is put, in the car's space (x
+// ahead, y to the driver's side, z up): on the seats that `inside` builds, but sunk into them far enough that his head stays under the
+// roof, as a standing figure is large for these cabins. None: that body has no such seat that can be seen.
+pub fn seat_at(look: u8, place: u8) -> Option<[f32; 3]> {
+    let s = shape(look % WORN);
+    let y = if place == 0 || place == 2 { 18.0 } else { -18.0 };
+    let z = s.roof_z - 39.0;
+    if place < 2 {
+        let front = s.cab[3] - 2.0;
+        let sx = if s.bed { -6.0 } else if s.box_rear { s.cab[0] + 18.0 } else if front > 45.0 { 22.0 } else { 0.0 };
+        return Some([sx + 5.5, y, z]);
+    }
+    if s.bed || s.box_rear || place > 3 {
+        return None;
+    }
+    let bx = if s.cab[0] > -70.0 { s.cab[0] + 17.0 } else { -48.0 };
+    Some([bx + 5.5, y, z])
+}
+
 fn belt(s: &Shape, x: f32) -> f32 {
     let n = s.top.len();
     if x <= s.top[0].0 {

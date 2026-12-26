@@ -21,7 +21,7 @@ use fangsynth::mix::{doppler, place, Heard, Mixer, Spot, MAX_INPUTS};
 use fangsynth::{parse_patch, parse_presets, wav, RATE};
 use worldlib::game::Game;
 use worldlib::sounding::{self, Emitter};
-use worldlib::survive_sounds::{name_of, Once};
+use worldlib::survive_sounds::{name_of, Once, Told};
 
 const PATCHES: [&str; 21] = ["motor", "tyres", "wind", "gun", "step", "door", "blow", "handling", "voice", "rain", "gale", "thunder", "oar", "fire", "siren", "radio", "river", "chute", "flutter", "bicycle", "bell"];
 #[cfg(not(target_arch = "wasm32"))]
@@ -240,6 +240,22 @@ impl Sound {
             out.push(Heard { key: e.key, patch: patch, preset: named(&names.presets, e.preset).unwrap_or(0), spot: spot, inputs: inputs });
         }
         out
+    }
+
+    // In a shared world, what the server says is heard once (netplay's Session::heard), before the frame's sounds.
+    pub fn told(&mut self, game: &Game, list: &[netplay::Heard]) {
+        if self.player.is_none() {
+            return;
+        }
+        for h in list {
+            let what = match h.what {
+                netplay::BELL => Told::Bell,
+                netplay::FALL => Told::Fall,
+                netplay::CRASH => Told::Crash,
+                _ => continue,
+            };
+            self.once.told(game, what, h.at);
+        }
     }
 
     // Once a frame, after the game's update.

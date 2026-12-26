@@ -450,6 +450,17 @@ and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; w
 
 **Checks:** `check-together` with `Led` at the wheel: the lines of the lane stay word for word as they are, and a deliberate break in `Led` is shown to be caught, since the test and what it tests change together here. `check-online`: the first browser drives off, the second sits beside, the Windows exe looks on; all three have the car in one place, and the exe has a picture of it. `check-cars`, `check-bikes`, `check-frames`: the game for one is as it was, to the picture. By eye: a parked street, a car that goes by, a cyclist, two in a car, by day and at night.
 
+#### As built: seen and heard (piece two)
+
+- **What stands and lies:** a chunk's group asks `fleet_in` when `shared` and keeps the chunk's `fleet_mark`; `stream` re-asks, at once, the groups whose mark is another one after `fleet_version` has moved. `others()` keeps what turns (wheels, cranks, a car's drivetrain), by record.
+- **What rolls** (`worldvk/src/onlinefleet.rs`): cars and bicycles of the convoy, the nearest first, in the chunks that cars are drawn in, none behind the camera. When the frame's vertex buffer runs short the farthest are left out; 1.5 MB is kept free, so that the buffer still grows when vehicles fill it. Every other kind is skipped. 16 cars near are about 125,000 vertices of 20 bytes (2.5 MB), far 77,000; 16 bicycles near 44,000, far 7,000. No frame times were taken.
+- **Lamps:** by night the head and tail lamps of those that roll glow, by their vertices' material. The light that falls on the road stays one's own car's; no shader changed.
+- **In a car** the figures sit, seen through the glass, faintly, and looked for within 90 m only. The seats are `carbody::seat_at`, sunk so that no head comes through a roof. Pickup, truck and ambulance have no rear bench: those two places are named and not drawn. One's own figure is not drawn in one's own car, as in the game for one.
+- **Names:** one line over a car, with the distance as for one on foot. Lines of cars that stand close can overlap.
+- **Sounds:** the nearest three others within 250 m. One's own engine, tyres and freewheel are heard in a shared world as they are. One's own bell rings as it is: `Game::update` calls `Bikes::bell` in a shared world too, so it rings once `show` has put one in the saddle. One's own fall is heard only through `Bikes::spill`, which only the game for one calls: **piece one has to call it** when one comes off. One's own car rings once when `show` is first given a `bump` above 0.
+- **The log:** `worldvk: online: wheels sits=ID:PLACE@X,Y car=ID@X,Y:WHO+WHO bike=ID@X,Y:lies` (`sits=-` on foot; who `-` for nobody). It names what rolls and is drawn, and what stands or lies with a record.
+- **Checked:** `check-cars` has the keepers, the sounds and what is told in a shared world. `tools/check-online-vehicles.mjs` (two in a car, a third who looks on; `FANG_CHECK_VEHICLES=1 node tools/check-online.mjs`) waits for piece one: today only its first check passes, that the three come beside a car.
+
 #### Aircraft, jumps and parachutes (V4c)
 
 Everything of V4a and V4b holds; this says what is different in the air. The physics is V1's and V3's (`ride::fly`, `ride::dive`) and is not touched.

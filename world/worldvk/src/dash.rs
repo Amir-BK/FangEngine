@@ -44,6 +44,11 @@ pub struct Gauges {
     pub damage: Option<f32>,
 }
 
+// Does one sit beside who drives (a shared world)? A passenger has no dials.
+pub fn passenger(game: &Game) -> bool {
+    game.led.as_ref().and_then(|l| l.convoy.mine).map_or(false, |m| m.place != 0)
+}
+
 pub struct Dash {
     pub enabled: bool,
     pub gauges: Gauges,
@@ -106,7 +111,7 @@ impl Dash {
                 return true;
             }
         }
-        if game.driving() {
+        if game.driving() && !passenger(game) {
             if let Some(c) = &game.cars {
                 if let Some(d) = &c.driven {
                     self.car(gpu, d.state.speed as f32, d.style, c.driven_label(), u);

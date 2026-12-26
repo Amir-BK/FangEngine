@@ -1,5 +1,5 @@
 // sounding - what makes a sound in the world this frame: the engine and tyres of the driven car, the player's aeroplane, the nearest of
-// the others, the air, the weather (weather_sounds.rs), and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
+// the others, in a shared world the nearest cars and bicycles that others roll, the air, the weather (weather_sounds.rs), and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
 // presets and inputs by their words. Whoever plays it (worldvk's sound.rs) looks them up.
 //
 // Places are metres from the camera, in the renderer's axes (x east, y up, z south); `motion` is how fast the thing moves away from
@@ -12,6 +12,8 @@ use worldgen::biome::{biome_at, DESERT, SWAMP};
 use crate::bikemodel;
 use crate::boatmodel::{FERRY, MOTOR};
 use crate::cars::heavy;
+use crate::convoy::Rolling;
+use crate::fleet::{BIKE as KIND_BIKE, CAR as KIND_CAR};
 use crate::flight::GU;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
@@ -44,6 +46,8 @@ const CLOTH: u32 = 13; // the parachute over one's head
 const BIKE: u32 = 14;  // the bicycle ridden, and its tyres
 const BIKE_TYRES: u32 = 15;
 const BIKE_NEAR: f32 = 5.0; // (its camera is 6 m off)
+const ROLLING: u32 = 0x4000_0000; // and twice the record's number: the others' vehicles of a shared world, 1 more for the tyres
+const ROLLING_FAR: f32 = 250.0; // metres: none of them is heard from farther off
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -298,6 +302,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
     }
 
     let (walls, keeps) = if indoors { (HOUSE, HOUSE_KEEPS) } else { (passes, 1.0) };
+    rolling(game, &from_camera, ear, walls, keeps, out);
     rivers(game, cam, walls, keeps, out);
     radio(game, &from_camera, out);
 
@@ -318,6 +323,59 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
         out.push(Emitter { key: r.key, patch: r.patch, preset: r.preset, at: from_camera(r.x, r.y, r.z), motion: Vec3::ZERO, near: r.near, gain: gain, passes: if through { HOUSE } else { passes }, side: None, once: Some(r.age), inputs: r.inputs.clone() });
     }
     once.scratch = scratch;
+}
+
+// In a shared world, the nearest three of the cars and bicycles that others roll: a car's engine as its keeper's drivetrain has it
+// (cars.rs), its tyres, a bicycle's freewheel or chain, and theirs. `ear`: how fast the camera moves, so that one that goes by is heard to.
+fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3, passes: f32, keeps: f32, out: &mut Vec<Emitter>) {
+    let led = match &game.led {
+        Some(l) => l,
+        None => return,
+    };
+    let own_car = game.cars.as_ref().and_then(|c| c.own());
+    let own_bike = game.bikes.as_ref().and_then(|b| b.own());
+    let mut near: Vec<(f32, &Rolling)> = Vec::new();
+    for v in led.convoy.rolling.iter() {
+        let another = (v.kind == KIND_CAR && own_car != Some(v.id)) || (v.kind == KIND_BIKE && own_bike != Some(v.id));
+        let far = from_camera(v.x, v.y, v.z).length();
+        if !another || far > ROLLING_FAR {
+            continue;
+        }
+        let mut k = 0;
+        while k < near.len() && near[k].0 <= far {
+            k += 1;
+        }
+        near.insert(k, (far, v));
+        near.truncate(NEAREST);
+    }
+    for &(far, v) in near.iter() {
+        let speed = (v.speed / GU) as f32;
+        let a = v.angle as f32;
+        let motion = Vec3::new(fang::math::cos(a) * speed, 0.0, fang::math::sin(a) * speed) - ear;
+        let gain = keeps * unit((1.0 - far / ROLLING_FAR) * 4.0); // no edge at the end of the range
+        let key = ROLLING | ((v.id & 0x0fff_ffff) << 1);
+        let at = from_camera(v.x, v.y, v.z + 15.0);
+        let g = ground(&game.world, v.x, v.y);
+        if v.kind == KIND_CAR {
+            let preset = if heavy(v.looks[0]) { "pickup" } else { "car" };
+            if let Some(t) = game.cars.as_ref().and_then(|c| c.other_train(v.id)) {
+                out.push(Emitter { key: key, patch: "motor", preset: preset, at: at, motion: motion, near: CAR_NEAR, gain: 0.8 * gain, passes: passes, side: None, once: None, inputs: vec![("rpm", t.rpm), ("load", t.load), ("pop", t.pop)] });
+                let mut e = tyres(key + 1, preset, at, motion, CAR_NEAR, speed.abs(), t.skid, g);
+                e.gain = gain;
+                e.passes = passes;
+                out.push(e);
+            }
+        } else {
+            let pedals = game.bikes.as_ref().map_or(false, |b| b.other_pedalling(v));
+            let pedal = if pedals { speed.abs() / CRANK_METRES } else { 0.0 };
+            let kind = if v.looks[0] == bikemodel::RUSTY { "rusty" } else { "ride" };
+            out.push(Emitter { key: key, patch: "bicycle", preset: kind, at: at, motion: motion, near: BIKE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("speed", speed.max(0.0)), ("pedal", pedal)] });
+            let mut e = tyres(key + 1, "bicycle", at, motion, BIKE_NEAR, speed.abs(), 0.0, g);
+            e.gain = gain;
+            e.passes = passes;
+            out.push(e);
+        }
+    }
 }
 
 // The radio tower's signal (survive_signal.rs): from the car's radio, which has no place, or from the tower and the hall.
