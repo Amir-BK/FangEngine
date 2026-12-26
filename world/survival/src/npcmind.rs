@@ -32,6 +32,7 @@ const WARN_AIMED: f32 = 1500.0; // or this far off when a gun is laid on it,
 const TOO_NEAR: f32 = 260.0; // and shoots who comes nearer than this all the same
 const WARN_FOR: f32 = 2.0; // seconds after its warning
 const AT_THROAT: f32 = 240.0; // a foe nearer than this is fought with whatever there is
+const SOME_WAY: f32 = 200.0; // a place nearer than this is no way out for one without a weapon
 const HOLDS_FIRE: f32 = 6.0; // seconds without a shot after which any chance is good enough
 const GIVEN_UP: usize = 6; // places it remembers not to have reached
 const GIVE_UP: f32 = 40.0; // seconds it does not try them again
@@ -487,7 +488,8 @@ impl Script {
     }
 
     // Where to: what does most good for the way there. It keeps to its choice unless there is something clearly better. `from`: with this foe about and nothing
-    // to fight with, what may hold a weapon comes first, then anywhere else to look for one, away from the foe at the least; and nothing that lies beyond the foe.
+    // to fight with, what may hold a weapon comes first, then anywhere else some way off, away from the foe at the least; and nothing that lies beyond the foe.
+    // (To stand at a post, or in the middle of the circle, helps nobody: with nowhere to go it fights or runs.)
     fn chooses(&self, v: &View, from: Option<&Contact>) -> Option<usize> {
         let mut best: Option<usize> = None;
         let mut most = -1.0e9;
@@ -498,10 +500,14 @@ impl Script {
             }
             let mut less = 0.0;
             if let Some(o) = from {
-                if p.what == LAST_SEEN || p.distance > o.distance * 0.8 && wrap(p.bearing - o.bearing).abs() < 0.7 || (v.zone.on && v.zone.outside && p.what != ZONE) {
+                let finds = p.what == THING || p.what == BODY || p.what == HOUSE;
+                let beyond = p.distance > o.distance * 0.8 && wrap(p.bearing - o.bearing).abs() < 0.7;
+                let outside = v.zone.on && v.zone.outside;
+                // (outside of the circle nothing but its middle, and inside anything but that)
+                if p.what == LAST_SEEN || beyond || outside != (p.what == ZONE) || (!finds && !outside && p.distance < SOME_WAY) {
                     continue;
                 }
-                less = if p.what == THING || p.what == BODY || p.what == HOUSE { 0.0 } else if p.what == AWAY { 4.0 } else { 2.0 };
+                less = if finds { 0.0 } else if p.what == AWAY { 4.0 } else { 2.0 };
             }
             // (a noise: whoever looks for a fight goes to see, the others would rather not)
             if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {

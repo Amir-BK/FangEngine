@@ -267,7 +267,7 @@ pub fn bands(args: &[String]) {
     }
     for nights in [0, 3, 7] {
         let mut line = format!("{:<8} {:<8} {:<4} night {}", args[0], if flying { "flying" } else { "straight" }, if town { "town" } else { "open" }, nights);
-        for size in 1..5 {
+        for size in 1..6 {
             let mut won = 0.0;
             let mut time = 0.0;
             for k in 0..times {
@@ -351,7 +351,7 @@ pub fn royale(args: &[String]) {
     s.npcs.zone = Some(Circle { x: at.x, y: at.y, radius: 2700.0, shrinks: 2500.0 / 360.0, least: 120.0, hurts: 2.0 });
     let mut time = 0.0;
     let mut deaths: Vec<String> = Vec::new();
-    let mut dead: Vec<u32> = Vec::new();
+    let mut dead: Vec<(u32, u32, f64)> = Vec::new(); // who, by whom, when
     let mut armed: Vec<u32> = Vec::new();
     let mut first = 0.0;
     let mut shots = 0;
@@ -364,8 +364,8 @@ pub fn royale(args: &[String]) {
                 armed.push(n.id);
                 first = if armed.len() == 1 { time } else { first };
             }
-            if n.dead && !dead.contains(&n.id) {
-                dead.push(n.id);
+            if n.dead && !dead.iter().any(|d| d.0 == n.id) {
+                dead.push((n.id, n.killer, time));
                 let by = levels.iter().find(|l| l.0 == n.killer).map(|l| l.1.name()).unwrap_or("the circle");
                 let gun = s.npcs.list.iter().find(|o| o.id == n.killer).map(|o| survival::weapon::def(o.hands.weapon).name).unwrap_or("-");
                 deaths.push(format!("{} s {} by {} ({})", time.round() as i32, n.level.name(), by, gun));
@@ -379,6 +379,12 @@ pub fn royale(args: &[String]) {
             let far = ((p[0] - at.x) * (p[0] - at.x) + (p[1] - at.y) * (p[1] - at.y)).sqrt();
             println!("  still there: {} {}, {} health, {} from the middle, {} up, {}, {} to go to", n.level.name(), n.mood(), n.needs.health.round(), far.round(), (p[2] - g.world.footing(p[0], p[1])).round(), if n.within { "in a house" } else { "outdoors" }, n.eyes.spots.len());
         }
+    }
+    // one line for each who played, for the sums of tools/npc-arena.sh: level, won, found a gun, kills, seconds lived
+    for (id, l) in levels.iter() {
+        let end = dead.iter().find(|d| d.0 == *id);
+        let kills = dead.iter().filter(|d| d.1 == *id).count();
+        println!("seat {} {} {} {} {}", l.name(), if end.is_none() { 1 } else { 0 }, if armed.contains(id) { 1 } else { 0 }, kills, end.map_or(time, |d| d.2).round() as i32);
     }
     println!(
         "ROYALE {} {} winner {} after {} s; {} of {} found a gun, the first after {} s, {} shots; {}",

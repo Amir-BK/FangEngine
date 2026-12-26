@@ -532,7 +532,8 @@ impl Survival {
                 spots.push(s);
             }
         }
-        if worst.is_none() {
+        // (and with a foe about for whoever has no gun: it may look for one first)
+        if worst.is_none() || !n.view.arm.has_gun {
             self.npc_errands(world, n, &mut spots);
             self.npc_post(world, n, &mut spots);
         }

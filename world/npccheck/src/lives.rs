@@ -2,11 +2,15 @@
 // [MINUTES] [ROLE]`; its level is SEED's place in the list of levels. The player is a ghost that goes where it goes, so that the world is there.
 
 use fang::host::Input;
+use fang::math::atan2;
+use survival::bag::Stack;
 use survival::item;
 use survival::needs::End;
-use survival::npc::{Level, Role, ALL_LEVELS};
-use worldlib::survive_npcs::Newcomer;
+use survival::npc::{Level, Nature, Role, ALL_LEVELS};
+use survival::npcio::{Controls, View};
+use worldlib::survive_npcs::{Driver, Newcomer};
 
+use crate::arena::{goes_to, open_ground};
 use crate::{arena, step, survival, Tally, DT};
 
 // By themselves, as the game drives them, in a town where nobody is after them: a builder boards up its house, and a scavenger who begins with nothing finds
@@ -43,6 +47,40 @@ pub fn check(t: &mut Tally) {
     t.line(wonders * 10 < steps, &format!("and it does not go looking for its own hammer: {} % of the time it looks where a noise was", wonders * 100 / steps));
     let n = &s.npcs.list[s.npcs.at(c).unwrap()];
     t.line(n.bag.list.len() >= had + 2 && n.day.has_looked() > 0, &format!("a scavenger who begins with nothing has {} things more after it, from {} houses", n.bag.list.len() - had, n.day.has_looked()));
+    drop(g);
+    arms(t);
+}
+
+fn stands(_v: &View, _s: &mut Vec<f32>) -> Controls {
+    Controls::still()
+}
+
+// One with bare hands who sees a foe with a gun from the first moment on goes for the gun that lies to the side, not for the foe.
+fn arms(t: &mut Tally) {
+    let mut g = arena(0.0, 0.0);
+    let at = open_ground(&mut g);
+    if !goes_to(&mut g, &at) {
+        return t.line(false, "there is open ground");
+    }
+    let (u, w) = (at.along, [-at.along[1], at.along[0]]);
+    let there = Newcomer { role: Role::Fighter, nature: Nature::Hostile, level: Level::Elite, band: 0, number: 0, at: [at.x, at.y, 0.0], indoors: false, yaw: atan2(-u[0] as f32, -u[1] as f32), kit: false };
+    let s = g.survival.as_mut().unwrap();
+    s.npcs_reset(5);
+    s.loot.ground.clear();
+    let foe = s.npc_spawn(&g.world, Newcomer { at: [at.x + u[0] * 1200.0, at.y + u[1] * 1200.0, 0.0], kit: true, ..there });
+    let one = s.npc_spawn(&g.world, there);
+    let k = s.npcs.at(foe).unwrap();
+    s.npcs.list[k].driver = Driver::Own(stands, Vec::new());
+    let (x, y) = (at.x + w[0] * 350.0, at.y + w[1] * 350.0);
+    let _ = s.loot.lay(x, y, g.world.footing(x, y), Stack { item: item::PISTOL, count: 1 }, Vec::new());
+    let mut knew = 0.0;
+    let mut time = 0.0;
+    while time < 12.0 && !s.npcs.list[s.npcs.at(one).unwrap()].view.arm.has_gun {
+        s.npcs_alone(&mut g.world);
+        time += DT;
+        knew += if s.npcs.list[s.npcs.at(one).unwrap()].eyes.known.iter().any(|k| k.id == foe) { DT } else { 0.0 };
+    }
+    t.line(time < 6.0 && knew > time * 0.6, &format!("one with bare hands and a foe in sight ({} of {} s) goes for the gun that lies to the side", (knew * 10.0).round() / 10.0, (time * 10.0).round() / 10.0));
 }
 
 pub fn run(args: &[String]) {

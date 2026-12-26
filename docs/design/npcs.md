@@ -77,7 +77,8 @@ A **nature** bends the nerve and says how it meets the player: *friendly* (never
 A **role** is what it does with its day: *scavenger* (goes from house to house and takes what is useful, for real: it is then gone), *builder* (picks a house, boards up its windows, bars its doors and stays in it), *bandit* (with a band: its
 leader goes, the others keep near it, spread and flank), *fighter* (only fights: for the arena).
 
-A **mix** is a share for each level. A band draws each member from its mix and its leader from one level higher; a mode has one, which grows harder with the nights lived; a round of battle royale would have one for all its bots.
+A **mix** is a share for each level: `rookie:3,elite:1`. Who comes by themselves is drawn from one that grows harder with the nights lived (`Mix::after`: 60 % rookies at first, 10 % after a week). A band's grows a third as fast, and after the first night its leader is
+better by one level (`npc::of_group`). A round of battle royale would have a mix for all its bots.
 
 ## Aim, in both kinds of ballistics
 
@@ -96,10 +97,9 @@ shotgun's cloud at 50 m), and one who waits long for a good shot takes a worse o
 
 The cone, bloom, climb and sway of the gun come on top, from the body, as for a player.
 
-**What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds. The duels of the arena will ask the same of whole fights.
+**What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds. The duels of the arena ask the same of whole fights ("What they are worth").
 
 Why `burst` and `pause` are what they are: with much longer pauses a better level gets off fewer rounds a second than a rookie, and with shorter ones a pistol never comes back to rest between two shots.
-shots), and `lead` 0.65 for a regular.
 
 ## What a weapon does to a person
 
@@ -141,7 +141,7 @@ and times 24 walking (the times are printed, not judged).
 
 - **Strangers** live on the island, few of them: scavengers, builders in a house of their own, bandits here and there. They belong to a chunk, by the world's seed (one chunk in 60 with a house, one in 260 without), turn up out of sight and
   not nearer than 50 m, and are awake within 126 m of the player; the others stand still where they were, like the zombies. Their levels are drawn by the nights the player has lived through. They are not kept over a saved game.
-- **Raids** are bands of 2 to 5 bandits sent after the player: from out of sight, 70 to 90 m off, to about where he is. The screen says from which side. They search for four minutes and go away when they find nobody.
+- **Raids** are bands of bandits sent after the player: from out of sight, 70 to 90 m off, to about where they are. The screen says from which side. They search for four minutes and go away when they find nobody.
 - Zombies hear, hunt and bite NPCs as they do the player, and NPCs shoot them; a kill by an NPC is not the player's.
 - A dead one lies there with its bag, to be searched like any body.
 - An NPC says little, in words over its head: a wary one warns before it shoots.
@@ -149,7 +149,7 @@ and times 24 walking (the times are printed, not judged).
 | `mode.rs` | Arcade | Hardcore |
 |---|---|---|
 | `strangers`: how many live there (1: as designed) | 1 | 0.6 |
-| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes; two at first, four or five after four nights (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
+| `raids`: bands are sent after the player | yes: a quarter of an hour into a life, then every 10 to 17 minutes; two at first, three or four after three nights, four or five after six (`npc::raiders`) | no: somebody sent after the player is not hardcore's way |
 | `flesh`: health one point of a weapon's damage takes | 18 | 26 |
 
 These are first settings for the owner to change.
@@ -158,15 +158,16 @@ These are first settings for the owner to change.
 
 While it knows of no foe, an NPC is offered errands (`survive_npcday.rs`), and what it takes is gone for the player.
 
-- **Things** on the ground within 700 units, seen or in the house with it, and in the house it is in (a front is opened first): a gun better than its own or its first, rounds for it, something to strike with if it has nothing, or no gun and this is better, bandages under 3, food and drink by how empty it is and how
-  few it carries (under 5), a bigger backpack, wood and nails for a builder. Everything else stays.
+- **Things** on the ground within 700 units, seen or in the house with it, and in the house it is in (a front is opened first): a gun better than its own or its first, rounds for it up to four magazines, something to strike with if it has nothing, or no gun and this is better, bandages under 3, food and drink by how
+  empty it is and how few it carries (under 5), a bigger backpack, wood and nails for a builder. Everything else stays.
 - **Bodies** within 700 units, of zombies and NPCs, once each: 2.5 s, then the same rule. A dead NPC has all it carried on it, the rounds in its guns beside them, for as long as it lies there; the player searches it with E like any body.
 - **Houses** within 1500 units whose things are laid out (those round the player): it goes in, and is done with it when nothing useful is left or after 25 s. It remembers the last 24.
 - **A builder** takes the nearest dwelling for its own, boards up the ground floor windows and bars the outer doors but one, at the player's cost in wood, nails and time, then keeps watch inside. Short of materials, food or water it goes
   out, no farther than 1500 units from home.
 - **Eating, drinking, dressing wounds** takes 1.5 to 2.5 s, and a blow or a shot of its own stops it, as it does any errand.
+- **One without a weapon** that knows of a foe looks for something to fight with first (`Mood::Arm`): what lies nearer to it than to the foe, a body, a house. It fights with its fists only when the foe is at its throat (7 m).
 
-Not yet: windows of upper floors, metal on a beam or plates, airdrop crates, and houses far from the player (their things are not laid out).
+`npccheck day` tries each errand with a driver of its own; `npccheck alone` lets a builder and a scavenger who begins with nothing live as the game drives them.
 
 ## How they look
 
@@ -183,18 +184,58 @@ smoothly at any frame rate, and nothing of the picture is read back: a tape play
 
 ## Trying them out
 
-Console: `npc bandit veteran 3`, `npc bandit rookie:3,elite:1 4`, `npc scavenger`, `npc builder wary`, `npc raid`, `npc list`, `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what they are about, over their heads).
+Console: `npc bandit veteran 3`, `npc bandit rookie:3,elite:1 4`, `npc scavenger`, `npc builder wary`, `npc raid`, `npc list` (each with its place, for `tp X Y`), `npc clear`, `npc tune LEVEL NAME VALUE`, `npc watch` (what they are about, over their heads).
 
 The arena needs no window and no graphics card:
 
 | `bash tools/npc-arena.sh` | Answers |
 |---|---|
 | `duels` | win share, hit share and time to kill for every pair of levels, by weapon, distance and ballistics |
-| `bands` | how often a lone player of each level lives through a band of each size and mix |
-| `royale` | last one standing, among bots of mixed levels who start with nothing in a small town and a zone that shrinks: who wins, how long, what with |
+| `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights |
+| `royale` | last one standing: 12 of mixed levels who begin with nothing, weapons lying about in a small town, and a circle that closes: who wins, how long, who kills whom with what |
 | `lives` | a scavenger alone: how long it lives, and what it dies of |
 
-**What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered.
+**What the arena does not say yet.** Its world is the ring of chunks round one eye, about 180 m each way. A round of battle royale 3 km across needs the world of a server (`World::for_many`) and is not covered. And a bot is not a person: what a level is worth against
+somebody at a keyboard has to be played.
+
+## What they are worth
+
+Measured on 26 December 2026. After a change of a number run the table again (15 s each).
+
+**Duels**, one against one, 16 at each of three distances for six guns, in the open: how many the better one wins, and the seconds until then.
+
+| | regular against rookie | veteran against regular | elite against veteran | elite against rookie |
+|---|---|---|---|---|
+| rounds at once | 83 % 24 s | 83 % 13 s | 74 % 7 s | 96 % 9 s |
+| flying rounds | 86 % 23 s | 85 % 12 s | 73 % 6 s | 98 % 7 s |
+
+By distance they differ more: with an AK two elites are done in a second at 15 m and in half a minute at 80 m.
+
+**Raids**, in a town, from 40 m, both sides knowing of each other: won by the lone one with rounds at once / flying, and how long somebody lives who only stands there.
+
+| Nights lived, bandits | regular | veteran | elite | stands there |
+|---|---|---|---|---|
+| 0: two | 33 / 21 % | 83 / 71 % | 88 / 79 % | 42 s |
+| 3: three | 0 / 0 % | 25 / 13 % | 33 / 42 % | 9 s |
+| 3: four | 0 / 0 % | 17 / 0 % | 25 / 13 % | 10 s |
+| 7: four | 0 / 0 % | 13 / 0 % | 25 / 13 % | 8 s |
+| 7: five | 0 / 0 % | 4 / 4 % | 17 / 13 % | 10 s |
+
+So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. It is the guns at once that kill: with the levels of a
+band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.
+
+**Last one standing**, 8 rounds of 12 in each kind of ballistics: all end with one, after 144 s (at once) and 166 s (flying) on average. Veterans win 9 of 16, regulars 4, rookies 3, and the single elite of most rounds none: who finds a gun first matters more
+than the level. 5 to 9 of the 12 find one.
+
+**Lives**: of 24 scavengers for half an hour among the zombies of a town, 0 of 6 rookies, 1 of 6 regulars, 5 of 6 veterans and 4 of 6 elites are alive at the end.
+
+## Not yet
+
+- They cannot lie down, drive, throw anything, or use a crate from the sky. Their hits wear no walls.
+- A house far from the player has no things laid out, so nobody searches it. A builder boards up ground floor windows and bars doors with one beam, nothing above and no metal.
+- Cover is offered outdoors only, and fences and hedges do not hide anybody (`sight_blocked`). Whether they can use the ladders is not tried.
+- No sound when one searches or picks something up; no flinch when hit; a weapon a dead one held is not drawn, but it is in the bag.
+- They are not saved: a game loaded again has others.
 
 ## Hooking up a model
 
@@ -261,3 +302,5 @@ NPCs are in the game for one and in the arena. A server has no fights yet (slice
 | B | shots, blows, harm between all, the aim, `duels` | the table of duels rises with the level in both ballistics |
 | C | scavenger, builder, bandits, strangers and raids, zombies that hunt NPCs, bodies to search, figures and sounds | seen in pictures and in `npccheck` |
 | D | `bands`, `royale`, `lives`, writing down View and Controls, and how to hook up a model | the guide's example runs |
+
+All four are done. Next, when they are wanted: bots on the server once it has fights, a round of battle royale with them, and a first model that decides only where to go.

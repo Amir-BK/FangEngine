@@ -3,7 +3,7 @@
 
 use fang::math::{atan2, cos, sin};
 use survival::npc::{Level, Nature, Role, Skill};
-use survival::npcio::{self, wrap, Contact, Controls, Hand, Place, View, AWAY, COVER, FOE, FRIEND, GUN, HOUSE, LAST_SEEN, PERSON, STRANGER, ZOMBIE};
+use survival::npcio::{self, wrap, Contact, Controls, Hand, Place, View, AWAY, COVER, FOE, FRIEND, GUN, HOUSE, LAST_SEEN, PERSON, POST, STRANGER, ZOMBIE, ZONE};
 use survival::npcmind::{Mood, Script};
 use survival::weapon;
 
@@ -195,6 +195,18 @@ pub fn run(t: &mut Tally) {
     s.others[0].y = s.y;
     s.step();
     t.line(there && looked && s.mind.mood == Mood::Fight, "one with bare hands looks for a weapon first, not beyond its foe, and hits back when that one is at its throat");
+
+    // and with nothing to find: it does not stand at a post or in the middle of the circle to be shot
+    let mut s = stage(Role::Fighter, Nature::Hostile, Level::Elite);
+    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, cone: 0.02, has_gun: false, has_blade: false };
+    s.v.zone.on = true;
+    s.v.zone.radius = 2000.0;
+    s.others.push(person(FOE, 1, 0.0, -700.0));
+    s.places.push((ZONE, 1, 0.0, 30.0, 0.1));
+    s.places.push((POST, 2, 60.0, 0.0, 0.2));
+    s.runs(3.0);
+    let left = s.sees(0.0, -700.0).1;
+    t.line(s.mind.mood == Mood::Fight && left < 400.0, &format!("with nothing to find it goes for its foe, not to a post or the middle of the circle to wait ({} of 700 units left)", left.round()));
 
     let mut s = stage(Role::Bandit, Nature::Hostile, Level::Elite);
     s.others.push(person(FOE, 1, 0.0, -700.0));

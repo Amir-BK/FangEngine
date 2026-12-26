@@ -3,7 +3,7 @@
 # Usage (Git Bash or Linux, after `EXAMPLES=npccheck tools/build-rustc.sh`): bash tools/npc-arena.sh duels|bands|royale|lives [open|town] [TIMES]
 #        or: bash tools/npc-arena.sh rows build/FILE LEVEL straight|flying [FIGHTS]   what the scripted driver sees and does, to train a model on
 #   duels   every gun at three distances, in both kinds of ballistics: how many of its duels the better level wins, how long they take, hits in 100 shots (worse:better). About 1 min
-#   bands   a lone one of each level against bands of 1 to 4 of the first night, the fourth and the eighth
+#   bands   a lone one of each level against bands of 1 to 5 as they come after no night, 3 and 7 (npc::of_group); `stands`: one who only stands there. 15 s
 #   royale  last one standing: 12 of mixed levels in the first town, who begin with nothing: TIMES rounds of each kind of ballistics
 #   lives   scavengers alone among the zombies: how long they live, and what they die of
 #   FANG_NPC_TUNE=veteran:reaction:0.3,all:sight:2000 tries other numbers. Everything is in build/npc-arena/. It runs 6 at a time (JOBS=n), at low priority.
@@ -18,7 +18,7 @@ out=build/npc-arena; mkdir -p $out; rm -f $out/$what-*.txt
 parts=()
 case "$what" in
   duels) for how in straight flying; do for gun in pistol shotgun smg ak rifle mosin; do parts+=("$gun $how $ground ${times:-16}"); done; done ;;
-  bands) for how in straight flying; do for l in rookie regular veteran elite; do parts+=("$l $how $ground ${times:-12}"); done; done ;;
+  bands) for how in straight flying; do for l in stands rookie regular veteran elite; do parts+=("$l $how $ground ${times:-24}"); done; done ;;
   royale) for how in straight flying; do for k in $(seq 1 ${times:-8}); do parts+=("$k $how"); done; done ;;
   lives) for k in $(seq 1 ${times:-8}); do parts+=("$k"); done ;;
   *) sed -n '2,9p' "$0"; exit 1 ;;
@@ -32,7 +32,10 @@ case "$what" in
   duels) echo "                              | rookie:regular | regular:veteran | veteran:elite | rookie:elite     (won by the better one in 100, seconds, hits in 100 shots)" ;;
   bands) echo "                                | size of the band : won by the lone one, seconds" ;;
 esac
-cat $out/$what-*.txt
+cat $out/$what-*.txt | grep -v "^seat"
 if [ "$what" = royale ]; then
   for how in straight flying; do echo "$how: won by $(cat $out/royale-*.txt | awk -v h=$how '$3 == h { w[$5]++; t += $7; n++ } END { for (k in w) printf "%s %d, ", k, w[k]; printf "after %d s", t / (n ? n : 1) }')"; done
+  for l in rookie regular veteran elite; do
+    cat $out/royale-*.txt | awk -v l=$l '$1 == "seat" && $2 == l { n++; w += $3; g += $4; k += $5; t += $6 } END { if (n) printf "%-8s %4d places: %3d %% win, %3d %% find a gun, %.2f kills, live %d s\n", l, n, w * 100 / n + 0.5, g * 100 / n + 0.5, k / n, t / n }'
+  done
 fi

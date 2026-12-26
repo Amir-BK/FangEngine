@@ -396,15 +396,19 @@ pub fn kit(role: Role, level: Level, newer: bool, rolls: [f64; 3]) -> Vec<(ItemI
 
 // ---- groups ---------------------------------------------------------------------------------------------------------------------------------------
 
-// How many come in a raid after so many nights lived through: two at first, four or five from the fourth night on.
+// How many come in a raid after so many nights lived through: two at first, four or five from the sixth night on.
 pub fn raiders(nights: u32, roll: f64) -> usize {
-    2 + (nights as usize / 2).min(2) + if nights > 0 && roll < 0.4 { 1 } else { 0 }
+    2 + (nights as usize / 3).min(2) + if nights > 0 && roll < 0.4 { 1 } else { 0 }
 }
 
-// The level of number `k` of a group of `count` then, drawn by `roll`: whoever leads one is better by one, but for the very first ones.
+// The level of number `k` of a group of `count` then, drawn by `roll`. Those of a band get better a third as fast as one who is alone: several guns at once
+// are what kills (docs/design/npcs.md, "What they are worth"). Whoever leads one is better by one, but for the very first ones.
 pub fn of_group(nights: u32, k: usize, count: usize, roll: f64) -> Level {
-    let drawn = Mix::after(nights).draw(roll);
-    if k == 0 && count > 1 && nights > 0 { drawn.up() } else { drawn }
+    if count < 2 {
+        return Mix::after(nights).draw(roll);
+    }
+    let drawn = Mix::after(nights / 3).draw(roll);
+    if k == 0 && nights > 0 { drawn.up() } else { drawn }
 }
 
 // What one wears in place of the jacket, the cargo pants and the daypack everybody has, and something on its head.
