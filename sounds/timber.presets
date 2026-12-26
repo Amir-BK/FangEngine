@@ -17,7 +17,7 @@ grows 2.8
 preset down
 label It hits the ground
 thump 1
-level 0.55
+level 0.47
 crash 1
 swish 1
 settle 1

@@ -1,7 +1,7 @@
 // treesounds - the three events of a felled tree (survive.rs: TreeCreaks, TreeFalls, TreeDown) each ring their preset of sounds/timber.patch,
 // at the tree's place, heard the farther the taller it is.
 
-use worldlib::sounding;
+use worldlib::sounding::{self, Emitter};
 use worldlib::survive::{Event, EventKind};
 use worldlib::survive_sounds::Once;
 
@@ -23,7 +23,7 @@ pub fn run(c: &mut Check) {
             let mut once = Once::new();
             let mut out = Vec::new();
             sounding::sounds(&g, &mut once, DT, &mut out);
-            let heard: Vec<_> = out.iter().filter(|e| e.patch == "timber").collect();
+            let heard: Vec<&Emitter> = out.iter().filter(|e| e.patch == "timber").collect();
             let rang = once.rings.iter().filter(|r| r.patch == "timber").count();
             ok = ok && rang == 1 && heard.len() == 1 && heard[0].preset == preset && (heard[0].near - near * grown).abs() < 0.01;
             ok = ok && heard.len() == 1 && heard[0].inputs.iter().any(|i| i.0 == "size" && (i.1 - size).abs() < 0.001);

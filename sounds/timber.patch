@@ -29,8 +29,8 @@ quick   = drift    seconds=0.02 seed=4
 
 # the standing trunk: two creaks, each a little faster as it goes, rung in thick wood
 moan1   = envelope at=0.02 attack=0.14*slow hold=0.06*slow decay=0.24*slow
-moan2   = envelope at=0.36*slow attack=0.11*slow hold=0.08*slow decay=0.24*slow
-pace    = groan_hz*vary*max(0.6,min(1.7,1+0.35*uneven+0.2*quick+0.5*max(0,t-0.36*slow)))
+moan2   = envelope at=0.33*slow attack=0.1*slow hold=0.07*slow decay=0.19*slow
+pace    = groan_hz*vary*max(0.6,min(1.7,1+0.35*uneven+0.2*quick+0.5*max(0,t-0.33*slow)))
 grip    = pulse    hz=pace*(1-0.15*size) width=0.07
 bole1   = bandpass in=grip hz=190*deep*vary q=7
 bole2   = bandpass in=grip hz=390*deep*vary*(1+0.2*t) q=9
