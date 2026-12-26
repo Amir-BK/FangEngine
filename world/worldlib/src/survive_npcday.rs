@@ -22,7 +22,7 @@ use crate::breakwall::same;
 use crate::doors::SWING_TIME;
 use crate::housewalk::{to_world, Cut, HouseWalk};
 use crate::shelves::{arm_reaches, house_key, Thing};
-use crate::survive::{EventKind, Survival};
+use crate::survive::{EventKind, Survival, BY_ANOTHER};
 use crate::survive_fortify::{Fort, EVENT, WIDE};
 use crate::survive_loot::{mix, NPC_BODY};
 use crate::survive_npceyes::in_order;
@@ -41,7 +41,8 @@ const OFFERS: usize = 6;
 const RAYS: usize = 8; // lines of sight for things and bodies not yet offered, in one asking
 const ARM: f64 = 30.0; // it reaches so much farther than the player: it has "got there" some way off the place
 const ROOM: f64 = 11.0; // it needs round it to stand (a walker on a way through a house is taken to be so wide)
-const BANDAGES: u32 = 3; // it looks for more while it has fewer
+const MAGAZINES: u32 = 4; // of rounds for a gun: it looks for more while it has fewer
+const BANDAGES: u32 = 3; // the same
 const MEALS: u32 = 5; // and for food and drink
 const HUNGRY: f64 = 70.0; // a builder with nothing to eat or drink goes out below this
 const WOOD: u32 = 24; // what a builder carries at most
@@ -226,7 +227,9 @@ fn useful(n: &Npc, what: ItemId) -> f64 {
         let gun = n.bag.list.iter().any(|e| gun_of(e.item).is_some());
         if best <= 0.0 { if gun { 0.35 } else { 0.9 } } else if !gun && bite(w) > best * 1.25 { 0.5 } else { 0.0 }
     } else if n.bag.list.iter().any(|e| gun_of(e.item).map_or(false, |g| weapon::def(g).ammo == what)) {
-        0.8
+        // (the rest is left for others, the player for one)
+        let most = n.bag.list.iter().filter_map(|e| gun_of(e.item)).filter(|g| weapon::def(*g).ammo == what).map(|g| weapon::def(g).magazine as u32 * MAGAZINES).max().unwrap_or(0);
+        if n.bag.count(what) < most.max(20) { 0.8 } else { 0.0 }
     } else if d.kind == Kind::Heal {
         if carried(&n.bag, Kind::Heal) < BANDAGES { 0.7 } else { 0.0 }
     } else if d.kind == Kind::Food || d.kind == Kind::Drink {
@@ -716,7 +719,7 @@ impl Survival {
                 if t.inside && !self.loot.shelves.is_open(hx, hy, t.piece) {
                     let _ = self.loot.shelves.turn(hx, hy, t.piece);
                     self.npc_rummages(n);
-                    self.event(EventKind::Opened, t.front.0, t.front.1, t.z, 1.0);
+                    self.event(EventKind::Opened, t.front.0, t.front.1, t.z, BY_ANOTHER);
                     n.day.work += SWING_TIME;
                 }
             }

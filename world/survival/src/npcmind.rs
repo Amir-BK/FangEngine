@@ -17,6 +17,7 @@ pub enum Mood {
     Day,    // about its business
     Wonder, // has heard or felt something: stands and looks
     Warn,   // a stranger comes too near
+    Arm,    // a foe is about, and it has nothing to fight with: it looks for something
     Fight,  // has a foe before it
     Hide,   // behind cover, or on the way there
     Peek,   // steps out of it
@@ -30,6 +31,7 @@ const WARN_AT: f32 = 520.0; // a wary one speaks up this near,
 const WARN_AIMED: f32 = 1500.0; // or this far off when a gun is laid on it,
 const TOO_NEAR: f32 = 260.0; // and shoots who comes nearer than this all the same
 const WARN_FOR: f32 = 2.0; // seconds after its warning
+const AT_THROAT: f32 = 240.0; // a foe nearer than this is fought with whatever there is
 const HOLDS_FIRE: f32 = 6.0; // seconds without a shot after which any chance is good enough
 const GIVEN_UP: usize = 6; // places it remembers not to have reached
 const GIVE_UP: f32 = 40.0; // seconds it does not try them again
@@ -122,6 +124,7 @@ impl Script {
             Mood::Day => self.day(v, &mut c),
             Mood::Wonder => self.wonders(v, &mut c),
             Mood::Warn => self.warns(v, &mut c),
+            Mood::Arm => self.arms(v, foe, &mut c),
             Mood::Fight => self.fights(v, foe, &mut c),
             Mood::Hide => self.hides(v, foe, &mut c),
             Mood::Peek => self.peeks(v, foe, &mut c),
@@ -261,6 +264,11 @@ impl Script {
                 self.says(c, FLEES, 8.0);
                 return;
             }
+            // with nothing to fight with it looks for something first, for as long as nobody is at its throat
+            if self.unarmed(v, &o) && o.distance > if self.mood == Mood::Arm { AT_THROAT * 0.7 } else { AT_THROAT } && self.chooses(v, Some(&o)).is_some() {
+                self.to(Mood::Arm);
+                return;
+            }
             match self.mood {
                 Mood::Hide | Mood::Peek => {
                     if o.what == ZOMBIE {
@@ -298,7 +306,7 @@ impl Script {
                 }
                 return;
             }
-            Mood::Fight | Mood::Hide | Mood::Peek | Mood::Search => self.to(Mood::Day),
+            Mood::Fight | Mood::Hide | Mood::Peek | Mood::Search | Mood::Arm => self.to(Mood::Day),
             _ => {}
         }
         // hurt, or shot at, by nobody it knows of; or a noise
@@ -322,6 +330,11 @@ impl Script {
         if self.mood == Mood::Wonder && self.t > 1.5 + 2.5 * self.skill.caution as f32 {
             self.to(Mood::Day);
         }
+    }
+
+    // Is it no match for this one with what it has: bare hands, or, where it fights for its life, a blade against a gun that is far off?
+    fn unarmed(&self, v: &View, o: &Contact) -> bool {
+        o.what == PERSON && !v.arm.has_gun && (!v.arm.has_blade || (self.role == Role::Fighter && o.holds == GUN && o.distance > 500.0))
     }
 
     // Under fire, hurt or with an empty gun, and something to stand behind.
@@ -443,32 +456,7 @@ impl Script {
                 }
             }
         }
-        // where to: what does most good for the way there. It keeps to its choice unless there is something clearly better
-        let mut best: Option<usize> = None;
-        let mut most = -1.0e9;
-        for k in 0..PLACES {
-            let p = v.places[k];
-            if p.what == NOWHERE || p.what == COVER || p.what == AWAY || self.gave_up(p.what, p.id) {
-                continue;
-            }
-            // (a noise: whoever looks for a fight goes to see, the others would rather not)
-            if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
-                continue;
-            }
-            // one near its leader minds its own business
-            if p.what == LEADER && p.distance < 90.0 && self.plan.0 != LEADER {
-                continue;
-            }
-            let mut s = p.worth - p.distance / 5000.0;
-            if (p.what, p.id) == self.plan {
-                s += 0.12;
-            }
-            if s > most {
-                most = s;
-                best = Some(k);
-            }
-        }
-        let k = match best {
+        let k = match self.chooses(v, None) {
             Some(k) => k,
             None => {
                 self.looks_about(v, c);
@@ -495,6 +483,60 @@ impl Script {
                     }
                 }
             }
+        }
+    }
+
+    // Where to: what does most good for the way there. It keeps to its choice unless there is something clearly better. `from`: with this foe about and nothing
+    // to fight with, only what may hold a weapon counts, and nothing that lies beyond the foe.
+    fn chooses(&self, v: &View, from: Option<&Contact>) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        let mut most = -1.0e9;
+        for k in 0..PLACES {
+            let p = v.places[k];
+            if p.what == NOWHERE || p.what == COVER || p.what == AWAY || self.gave_up(p.what, p.id) {
+                continue;
+            }
+            if let Some(o) = from {
+                if (p.what != THING && p.what != BODY && p.what != HOUSE) || (p.distance > o.distance * 0.8 && wrap(p.bearing - o.bearing).abs() < 0.7) {
+                    continue;
+                }
+            }
+            // (a noise: whoever looks for a fight goes to see, the others would rather not)
+            if p.what == LAST_SEEN && !(self.nature == Nature::Hostile || self.role == Role::Fighter) {
+                continue;
+            }
+            // one near its leader minds its own business
+            if p.what == LEADER && p.distance < 90.0 && self.plan.0 != LEADER {
+                continue;
+            }
+            let mut s = p.worth - p.distance / 5000.0;
+            if (p.what, p.id) == self.plan {
+                s += 0.12;
+            }
+            if s > most {
+                most = s;
+                best = Some(k);
+            }
+        }
+        best
+    }
+
+    // To where there may be something to fight with, at a run.
+    fn arms(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
+        let o = match foe {
+            Some(k) => v.known[k],
+            None => return,
+        };
+        let k = match self.chooses(v, Some(&o)) {
+            Some(k) => k,
+            None => return,
+        };
+        if self.goes(v, k, c) {
+            c.act = true;
+            self.looks_about(v, c);
+        } else if c.ahead != 0.0 || c.aside != 0.0 {
+            self.face(v, v.way.bearing, 0.8, c);
+            c.sprint = v.me.stamina > 20.0;
         }
     }
 
@@ -888,6 +930,7 @@ pub fn mood_name(m: Mood) -> &'static str {
         Mood::Day => "day",
         Mood::Wonder => "wonders",
         Mood::Warn => "warns",
+        Mood::Arm => "wants a weapon",
         Mood::Fight => "fights",
         Mood::Hide => "hides",
         Mood::Peek => "peeks",

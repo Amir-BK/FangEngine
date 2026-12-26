@@ -552,6 +552,9 @@ impl Survival {
         };
         let mut n = std::mem::replace(&mut self.npcs.list[i], Npc::nobody());
         if !n.dead {
+            if by != 0 {
+                n.hurt_by = (by, n.age);
+            }
             n.needs.hurt(harm);
             if n.needs.dead() {
                 n.needs.end = End::Killed;

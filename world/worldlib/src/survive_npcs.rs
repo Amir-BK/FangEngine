@@ -10,7 +10,7 @@
 use fang::rng::Rng;
 use survival::bag::Bag;
 use survival::item::{self, ItemId};
-use survival::needs::{End, Exertion, Needs};
+use survival::needs::{End, Exertion, Needs, BLEED_CLOT};
 use survival::npc::{self, Level, Nature, Role, Skill, Skills};
 use survival::npcio::{Controls, View, BARE, BLADE, GO_ON, GUN, NOTHING, PLACES, STAY};
 use survival::npcmind::{self, Script};
@@ -84,6 +84,7 @@ pub struct Npc {
     pub dead: bool,
     pub down: f64, // seconds since
     pub killer: u32, // who did it: PLAYER, another's number, or 0
+    pub hurt_by: (u32, f64), // who hurt it last, and when (age)
     // ---- the head
     pub eyes: Eyes,
     pub going: Going,
@@ -124,6 +125,7 @@ impl Npc {
             dead: true,
             down: 0.0,
             killer: 0,
+            hurt_by: (0, 0.0),
             eyes: Eyes::new(),
             going: Going::new(),
             day: Day::new(),
@@ -650,7 +652,9 @@ impl Survival {
             if n.needs.end == End::Alive {
                 n.needs.end = End::Killed;
             }
-            self.npc_dies(n, 0);
+            // (who bleeds to death was killed by whoever gave it the wound)
+            let by = if n.needs.end == End::Bleeding && n.age - n.hurt_by.1 < BLEED_CLOT * 3.0 { n.hurt_by.0 } else { 0 };
+            self.npc_dies(n, by);
         }
     }
 

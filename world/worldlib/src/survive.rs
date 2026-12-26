@@ -77,6 +77,8 @@ const WIND_EVERY: u32 = 3;
 const WIND_HEALTH: f64 = 8.0;
 const HOTBAR_KEYS: [u64; 9] = [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9];
 
+pub const BY_ANOTHER: f64 = 2.0; // the amount of a door or a cupboard that somebody other than the player has opened: their figure keeps still
+
 // What happened. `x, y, z` is where, `amount` what it says below.
 #[derive(Clone, Copy, PartialEq)]
 pub enum EventKind {
@@ -91,7 +93,7 @@ pub enum EventKind {
     Attack,       // a zombie began a wind-up: its kind
     ZombieDied,   // its kind
     Headshot,     // and of a bullet in the head: its kind
-    Door,         // a door opened or closed: 1 open, 0 closed
+    Door,         // a door opened or closed: 1 open, 0 closed, BY_ANOTHER open and not by the player
     DoorHit,      // a zombie struck a door: the damage
     DoorBroken,   // and broke it down
     CrateComes,   // supply crate number `amount` is on its way down
@@ -139,7 +141,7 @@ pub enum EventKind {
     Barred,       // a hammer blow of barring a door: 1, or its bars taken off: 0
     SearchStarted,
     SearchDone,   // how many things were found
-    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut
+    Opened,       // a piece of furniture was opened or shut, x y z is its front: 1 open, 0 shut, BY_ANOTHER as with a door
     PickedUp,     // the item, x y z is where it lay
     Used,         // the item eaten, drunk or used
     Dropped,      // the item

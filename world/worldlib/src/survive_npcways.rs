@@ -8,7 +8,7 @@ use survival::npcio::{COVER, ROOM, WAYS};
 use crate::character::BODY_RADIUS;
 use crate::housewalk::{to_local, to_world, Block, Cut, HouseWalk, HEAD, STEP_UP};
 use crate::obstacle::{Obstacle, KIND_BLOCK, KIND_BOX, KIND_CAR, KIND_FENCE, KIND_ROCK, KIND_STAND, KIND_TRUNK};
-use crate::survive::{EventKind, Survival};
+use crate::survive::{EventKind, Survival, BY_ANOTHER};
 use crate::survive_foes::{house_at, route, Graph, Wits};
 use crate::survive_npcs::{Npc, Spot, STEP};
 use crate::survive_rooms::Rooms;
@@ -753,7 +753,7 @@ impl Survival {
                 if n.going.door >= DOOR_WAIT {
                     let (x, y, z) = world.door_place(at);
                     world.set_door(at, true);
-                    self.event(EventKind::Door, x, y, z, 1.0);
+                    self.event(EventKind::Door, x, y, z, BY_ANOTHER);
                     n.going.door = 0.0;
                 }
                 true

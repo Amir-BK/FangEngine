@@ -18,6 +18,7 @@ struct Other {
     y: f32,
     v: [f32; 2],
     seen: bool,
+    holds: u8,
 }
 
 struct Stage {
@@ -64,7 +65,7 @@ impl Stage {
                 let o = self.others[k];
                 let (b, d) = self.sees(o.x, o.y);
                 let old = self.v.known[k].age;
-                self.v.known[k] = Contact { what: o.what, side: o.side, id: o.id, bearing: b, rise: 0.0, distance: d, across: 0.0, towards: 0.0, age: if o.seen { 0.0 } else { old + 1.0 }, sure: 1.0, stature: 1.0, open: 1.0, holds: GUN, aims: false };
+                self.v.known[k] = Contact { what: o.what, side: o.side, id: o.id, bearing: b, rise: 0.0, distance: d, across: 0.0, towards: 0.0, age: if o.seen { 0.0 } else { old + 1.0 }, sure: 1.0, stature: 1.0, open: 1.0, holds: o.holds, aims: false };
             }
         }
         for k in 0..npcio::PLACES {
@@ -114,7 +115,7 @@ impl Stage {
 }
 
 fn person(side: u8, id: u32, x: f32, y: f32) -> Other {
-    Other { what: PERSON, side: side, id: id, x: x, y: y, v: [0.0, 0.0], seen: true }
+    Other { what: PERSON, side: side, id: id, x: x, y: y, v: [0.0, 0.0], seen: true, holds: GUN }
 }
 
 pub fn run(t: &mut Tally) {
@@ -178,6 +179,23 @@ pub fn run(t: &mut Tally) {
     f.runs(3.0);
     t.line(ran && f.mind.mood != Mood::Flee, &format!("a rookie who is badly hurt runs ({} units in 3 seconds); a fighter of the arena never does", s.y.round()));
 
+    // nothing in its hands, one with a gun ahead, a house to the side and one behind that one
+    let mut s = stage(Role::Fighter, Nature::Hostile, Level::Regular);
+    s.v.arm = npcio::Arm { weapon: weapon::FISTS, gun: false, loaded: 0, magazine: 0, spare: 0, reload: 0.0, wait: 0.0, cone: 0.02, has_gun: false, has_blade: false };
+    s.others.push(person(FOE, 1, 0.0, -700.0));
+    s.places.push((HOUSE, 4, 0.0, -900.0, 0.45));
+    s.places.push((HOUSE, 5, 600.0, 200.0, 0.45));
+    let mut there = false;
+    for _ in 0..150 {
+        s.step();
+        there = there || (s.goal.map_or(false, |g| g.1 == 5) && s.sees(600.0, 200.0).1 < 30.0);
+    }
+    let looked = s.mind.mood == Mood::Arm;
+    s.others[0].x = s.x + 100.0;
+    s.others[0].y = s.y;
+    s.step();
+    t.line(there && looked && s.mind.mood == Mood::Fight, "one with bare hands looks for a weapon first, not beyond its foe, and hits back when that one is at its throat");
+
     let mut s = stage(Role::Bandit, Nature::Hostile, Level::Elite);
     s.others.push(person(FOE, 1, 0.0, -700.0));
     s.places.push((COVER, 9, 150.0, 40.0, 0.8));
@@ -219,7 +237,7 @@ pub fn run(t: &mut Tally) {
     t.line(acts, "a scavenger goes to the house rather than nowhere in particular, and sets to work there");
 
     // zombies: one is for the blade, a crowd is for the gun or for the legs
-    let zombie = |id: u32, x: f32, y: f32| Other { what: ZOMBIE, side: FOE, id: id, x: x, y: y, v: [0.0, 0.0], seen: true };
+    let zombie = |id: u32, x: f32, y: f32| Other { what: ZOMBIE, side: FOE, id: id, x: x, y: y, v: [0.0, 0.0], seen: true, holds: npcio::BARE };
     let mut s = stage(Role::Scavenger, Nature::Wary, Level::Regular);
     s.others.push(zombie(1, 0.0, -150.0));
     let one = s.runs(1.0);

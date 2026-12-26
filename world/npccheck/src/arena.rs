@@ -4,9 +4,10 @@
 
 use survival::item::{self, ItemId};
 use survival::npc::{Level, Mix, Nature, Role, Skills, ALL_LEVELS};
+use survival::npcio::{Controls, View};
 use worldlib::game::Game;
 use worldlib::survive::EventKind;
-use worldlib::survive_npcs::{Circle, Newcomer, Npc, STEP};
+use worldlib::survive_npcs::{Circle, Driver, Newcomer, Npc, STEP};
 
 use crate::{arena, step, survival, Tally};
 
@@ -63,6 +64,7 @@ pub struct Fight {
     pub flying: bool,
     pub limit: f64, // seconds
     pub seed: u32,
+    pub prey: Option<fn(&View, &mut Vec<f32>) -> Controls>, // what the first side does instead of fighting
 }
 
 #[derive(Clone, Copy)]
@@ -81,6 +83,18 @@ fn rounds_for(gun: ItemId) -> (ItemId, u16) {
 
 pub fn fight(g: &mut Game, at: &Ground, sides: &[Side; 2], f: &Fight) -> Outcome {
     fight_watched(g, at, sides, f, &mut |_| {})
+}
+
+// Stands there and does nothing, or walks up and down across.
+fn idle(_v: &View, _s: &mut Vec<f32>) -> Controls {
+    Controls::still()
+}
+
+fn strolls(v: &View, s: &mut Vec<f32>) -> Controls {
+    s[0] += v.dt;
+    let mut c = Controls::still();
+    c.walk(if (s[0] / 3.0).floor() as i32 % 2 == 0 { 1.5708 } else { -1.5708 }, 1.0);
+    c
 }
 
 // The same, and `each` is shown everybody who is alive after every step.
@@ -104,6 +118,9 @@ pub fn fight_watched(g: &mut Game, at: &Ground, sides: &[Side; 2], f: &Fight, ea
             let id = s.npc_spawn(&g.world, Newcomer { role: Role::Fighter, nature: Nature::Hostile, level: sides[k].levels[i], band: k as u32 + 1, number: i as u8, at: [x, y, 0.0], indoors: false, yaw: yaw, kit: sides[k].gun.is_none() });
             if let Some(gun) = sides[k].gun {
                 s.npc_gives(id, &[(gun, 1), rounds_for(gun), (item::KNIFE, 1), (item::BANDAGE, 2)]);
+            }
+            if let (0, Some(how), Some(at)) = (k, f.prey, s.npcs.at(id)) {
+                s.npcs.list[at].driver = Driver::Own(how, vec![0.0]);
             }
             of.push((id, k));
         }
@@ -188,7 +205,7 @@ pub fn duel(g: &mut Game, at: &Ground, pair: (usize, usize), gun: ItemId, metres
         let mut levels = [ALL_LEVELS[pair.0], ALL_LEVELS[pair.0]];
         levels[better] = ALL_LEVELS[pair.1];
         let sides = [Side { levels: vec![levels[0]], gun: Some(gun) }, Side { levels: vec![levels[1]], gun: Some(gun) }];
-        let o = fight(g, at, &sides, &Fight { metres: metres, flying: flying, limit: 90.0, seed: 1000 + k * 77 + metres as u32 });
+        let o = fight(g, at, &sides, &Fight { metres: metres, flying: flying, limit: 90.0, seed: 1000 + k * 77 + metres as u32, prey: None });
         if o.winner == better as i32 {
             c.won += 1.0;
         } else if o.winner < 0 {
@@ -233,9 +250,11 @@ pub fn duels(args: &[String]) {
 
 // ---- one against a band --------------------------------------------------------------------------------------------------------------------------
 
-// `npccheck bands LEVEL straight|flying open|town [TIMES]`: how often a lone one of a level, with what such a one carries, outlives a band.
+// `npccheck bands LEVEL straight|flying open|town [TIMES]`: how often a lone one of a level, with what such a one carries, outlives a band. LEVEL may be `stands` or
+// `strolls`: one that does nothing about it, or walks to and fro. The seconds then say how long somebody has who is caught in the open.
 pub fn bands(args: &[String]) {
     let level = Level::find(&args[0]).unwrap_or(Level::Regular);
+    let prey: Option<fn(&View, &mut Vec<f32>) -> Controls> = if args[0] == "stands" { Some(idle) } else if args[0] == "strolls" { Some(strolls) } else { None };
     let flying = args.len() > 1 && args[1] == "flying";
     let town = args.len() > 2 && args[2] == "town";
     let times = if args.len() > 3 { args[3].parse::<u32>().unwrap_or(12) } else { 12 };
@@ -247,7 +266,7 @@ pub fn bands(args: &[String]) {
     }
     for nights in [0, 3, 7] {
         let mix = Mix::after(nights);
-        let mut line = format!("{:<8} {:<8} {:<4} night {}", level.name(), if flying { "flying" } else { "straight" }, if town { "town" } else { "open" }, nights);
+        let mut line = format!("{:<8} {:<8} {:<4} night {}", args[0], if flying { "flying" } else { "straight" }, if town { "town" } else { "open" }, nights);
         for size in 1..5 {
             let mut won = 0.0;
             let mut time = 0.0;
@@ -258,7 +277,7 @@ pub fn bands(args: &[String]) {
                     let l = mix.draw(dice.next_f32() as f64);
                     band.push(if i == 0 && size > 1 { l.up() } else { l });
                 }
-                let o = fight(&mut g, &at, &[Side { levels: vec![level], gun: None }, Side { levels: band, gun: None }], &Fight { metres: 40.0, flying: flying, limit: 120.0, seed: 9000 + k * 53 + size as u32 });
+                let o = fight(&mut g, &at, &[Side { levels: vec![level], gun: None }, Side { levels: band, gun: None }], &Fight { metres: 40.0, flying: flying, limit: 120.0, seed: 9000 + k * 53 + size as u32, prey: prey });
                 won += if o.winner == 0 { 1.0 } else if o.winner < 0 { 0.5 } else { 0.0 };
                 time += o.time;
             }
@@ -299,23 +318,35 @@ pub fn royale(args: &[String]) {
         levels.push((id, l));
     }
     s.npcs.zone = Some(Circle { x: at.x, y: at.y, radius: 2700.0, shrinks: 2500.0 / 360.0, least: 120.0, hurts: 2.0 });
+    let stock = (s.loot.shelves.houses.len(), s.loot.shelves.houses.iter().map(|h| h.things.iter().filter(|t| survival::weapon::def(item::def(t.stack.item).weapon).gun).count()).sum::<usize>());
     let mut time = 0.0;
     let mut deaths: Vec<String> = Vec::new();
     let mut dead: Vec<u32> = Vec::new();
+    let mut armed: Vec<u32> = Vec::new();
+    let mut first = 0.0;
+    let mut shots = 0;
     while time < 600.0 && s.npcs.alive() > 1 {
         s.npcs_alone(&mut g.world);
         time += STEP;
+        shots += s.events.iter().filter(|e| e.kind == EventKind::NpcShot).count();
         for n in s.npcs.list.iter() {
+            if n.view.arm.has_gun && !armed.contains(&n.id) {
+                armed.push(n.id);
+                first = if armed.len() == 1 { time } else { first };
+            }
             if n.dead && !dead.contains(&n.id) {
                 dead.push(n.id);
-                let by = levels.iter().find(|l| l.0 == n.killer).map(|l| l.1.name()).unwrap_or("circle");
+                let by = levels.iter().find(|l| l.0 == n.killer).map(|l| l.1.name()).unwrap_or("the circle");
                 let gun = s.npcs.list.iter().find(|o| o.id == n.killer).map(|o| survival::weapon::def(o.hands.weapon).name).unwrap_or("-");
                 deaths.push(format!("{} s {} by {} ({})", time.round() as i32, n.level.name(), by, gun));
             }
         }
     }
     let winner = s.npcs.list.iter().find(|n| !n.dead).map(|n| n.level.name()).unwrap_or("nobody");
-    println!("ROYALE {} {} winner {} after {} s; {}", seed, if flying { "flying" } else { "straight" }, winner, time.round() as i32, deaths.join(", "));
+    println!(
+        "ROYALE {} {} winner {} after {} s; {} of {} found a gun, the first after {} s, {} shots ({} guns in {} houses); {}",
+        seed, if flying { "flying" } else { "straight" }, winner, time.round() as i32, armed.len(), count, first.round() as i32, shots, stock.1, stock.0, deaths.join(", ")
+    );
 }
 
 // ---- what has to hold ----------------------------------------------------------------------------------------------------------------------------
@@ -368,7 +399,7 @@ pub fn quick(g: &mut Game) -> f64 {
     }
     let sides = [Side { levels: vec![Level::Regular; 8], gun: Some(item::AK) }, Side { levels: vec![Level::Regular; 8], gun: Some(item::AK) }];
     let start = std::time::Instant::now();
-    let o = fight(g, &at, &sides, &Fight { metres: 60.0, flying: true, limit: 8.0, seed: 3 });
+    let o = fight(g, &at, &sides, &Fight { metres: 60.0, flying: true, limit: 8.0, seed: 3, prey: None });
     let steps = (o.time / STEP).max(1.0);
     let _ = survival(g);
     start.elapsed().as_secs_f64() * 1.0e6 / steps
