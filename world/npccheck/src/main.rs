@@ -12,6 +12,7 @@ mod hands;
 mod lives;
 mod mind;
 mod model;
+mod senses;
 mod walk;
 mod ways;
 
@@ -86,6 +87,9 @@ fn main() {
     }
     if part("mind") {
         mind::run(&mut t);
+    }
+    if part("senses") {
+        senses::run(&mut t);
     }
     if part("model") {
         model::run(&mut t);
