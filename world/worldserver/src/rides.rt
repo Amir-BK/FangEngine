@@ -474,7 +474,6 @@ impl Rides {
     }
 
     /// Everybody who sits in the vehicle `id` is aboard one that has crashed.
-    #[unconfined]
     fn sat_in(&mut self, id: u32) {
         if let Some(i) = fleet::find(self.records.all(), id) {
             let all = self.records.all();
@@ -491,7 +490,6 @@ impl Rides {
     }
 
     /// Who was aboard what has crashed since this was asked last.
-    #[unconfined]
     pub fn crashed(&mut self) -> Vec<u16> {
         let mut who: Vec<u16> = Vec::new();
         std::mem::swap(&mut who, &mut self.crashed);

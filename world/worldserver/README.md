@@ -164,7 +164,7 @@ However one leaves while off the ground (a line gone 15 s, the keeper, a place m
 Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. A pilot whose line is gone keeps the stick until then, and the aircraft flies on as with nothing pressed (let go of, it would fall); after that it is alone, and who sits beside takes the stick by moving over (13, place 0), also in the air. The records are in the save, with their places empty after a restart.
 
 **Aircraft** are the An-2 and the helicopter of each airfield, and vehicles like the others: who is at the stick flies with his inputs, and one whose input does not count (it was pressed in another turn) still looks where it looked.
-One that crashes carries off everybody aboard, exactly as a zombie does whom it has caught (16, why 2). The wreck falls until it lies, and nobody gets into it; what lies there is told to everybody with its height and tilt (20), stays solid, and is gone after 10 minutes.
+One that crashes carries off everybody aboard, exactly as a zombie does whom it has caught (16, why 2). The wreck falls until it lies, and nobody gets into it; what lies there is told to everybody with its height and tilt (20), stays solid, and is gone 10 minutes after it has come to lie.
 
 A record that nobody uses goes after two hours ([below](#on-the-ground-and-again)), and everybody is told (20, gone). When the list is full and somebody gets into one more, the record that has been unused the longest goes at once, of those that nobody is near; if there is none, one does not get in.
 

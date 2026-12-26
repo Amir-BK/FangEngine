@@ -5,7 +5,7 @@
 # by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
 # through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs); and eight fly an An-2
 # and a helicopter and jump from them (netwalk's airmen.rs). And, with no server, the game itself flies and jumps against a stand-in for it in
-# the same program (netwalk's air.rs). Nine minutes, nearly all of them the flights of those last two, side by side.
+# the same program (netwalk's air.rs). About six minutes, nearly all of them the flights of those last two, side by side.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 #   bash tools/check-together.sh --only air           only the lane of aircraft and jumps (netwalk's airmen.rs)
