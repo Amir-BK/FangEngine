@@ -19,6 +19,7 @@
 // is inside the chunk square, so every chunk that a pad can touch gathers it and all of them see the same numbers.
 
 use crate::hash::Seed;
+use crate::known::Share;
 use crate::relief::{range_near, AIR_MARGIN};
 use crate::rng::MixRng;
 use crate::roads::{floor_div, lattice_of, organic_radius, town_at, Town, TownCache, LAND_MIN_X, OMT, OMT_F, TOWN_REGION, VILLAGE, WN};
@@ -306,6 +307,7 @@ pub struct AirCache {
     pub fixed: Vec<Airfield>, // the rolling land's, kept for good: also what the island's network found for all towns (Cache::ready_isle)
     was_towns: Vec<TownCache>, // one of each once asked for: the towns and lakes of the island without its rivers (the caches do not know of
     was_lakes: Vec<LakeCache>, // `Seed::rivers`, so the two worlds may not share them)
+    pub known: Option<Share>, // what other worlds of the program found (known.rs)
 }
 
 impl AirCache {
@@ -314,7 +316,7 @@ impl AirCache {
         for _i in 0..AIR_SLOTS {
             slots.push(Entry { live: false, af: Airfield::none(0, 0, 0), stamp: 0 });
         }
-        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)), fixed: Vec::new(), was_towns: Vec::new(), was_lakes: Vec::new() }
+        AirCache { on: false, slots: slots, tick: 0, job: Job::new(0, &Town::none(0, 0)), fixed: Vec::new(), was_towns: Vec::new(), was_lakes: Vec::new(), known: None }
     }
 
     // The rolling land's airfield of a town.
@@ -334,11 +336,11 @@ impl AirCache {
                 self.was_lakes.push(LakeCache::new());
             }
             self.was_towns[0].organic = towns.organic;
-            af = compute(&old, &mut self.was_towns[0], &mut self.was_lakes[0], t);
+            af = found(&self.known, &old, &mut self.was_towns[0], &mut self.was_lakes[0], t);
             if af.ok {
                 level(seed, &Vec::new(), &mut af);
                 if af.range > ROLL_KEEP {
-                    let new = compute(seed, towns, lakes, t);
+                    let new = found(&self.known, seed, towns, lakes, t);
                     if new.ok {
                         af = new;
                     }
@@ -386,7 +388,7 @@ impl AirCache {
             self.work(seed, towns, lakes, ALL);
             return self.job.af;
         }
-        let mut af = if t.ok && t.class >= VILLAGE { compute(seed, towns, lakes, t) } else { Airfield::none(seed.sh, t.tx, t.ty) };
+        let mut af = if t.ok && t.class >= VILLAGE { found(&self.known, seed, towns, lakes, t) } else { Airfield::none(seed.sh, t.tx, t.ty) };
         af.island = seed.island;
         self.put(af);
         af
@@ -822,6 +824,22 @@ fn level(seed: &Seed, around: &Vec<(i32, i32, Lake)>, af: &mut Airfield) {
     if seed.rivers {
         af.bank = BANK.max(af.range * ROLL_BANK);
     }
+}
+
+// The same as compute, unless another world of the program has done it.
+fn found(known: &Option<Share>, seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {
+    if let Some(k) = known {
+        if let Some(a) = k.lock().ok().and_then(|k| k.field(seed, towns.organic, t)) {
+            return a;
+        }
+    }
+    let a = compute(seed, towns, lakes, t);
+    if let Some(k) = known {
+        if let Ok(mut k) = k.lock() {
+            k.keep_field(seed, towns.organic, t, &a);
+        }
+    }
+    a
 }
 
 fn compute(seed: &Seed, towns: &mut TownCache, lakes: &mut LakeCache, t: &Town) -> Airfield {

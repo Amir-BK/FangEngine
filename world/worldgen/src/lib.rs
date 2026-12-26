@@ -24,6 +24,7 @@ pub mod housewalls;
 pub mod housewfc;
 pub mod island;
 pub mod keymap;
+pub mod known;
 pub mod noise;
 pub mod opensimplex;
 pub mod organic;

@@ -129,6 +129,7 @@ pub mod pointer;
 mod pointer_rooms;
 pub mod ragdoll;
 pub mod reach; // arms and legs put where they have to be
+pub mod reuse; // worlds that share what they have worked out, for the check programs
 pub mod ride; // one step of a vehicle, the same for a server and its clients
 pub mod royale; // a round of last one standing, alone against bots
 pub mod rig; // the rules of the skeleton: hands, joints, looking round

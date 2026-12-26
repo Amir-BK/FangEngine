@@ -94,6 +94,7 @@ struct Place {
     gates: Vec<u32>,
 }
 
+#[derive(Clone)]
 pub struct IsleRoads {
     // what it was made from
     pub sh: u32,
@@ -130,6 +131,7 @@ struct Laid<'a> {
 }
 
 // Things by the tile their middle is in, so that a chunk finds those near it.
+#[derive(Clone)]
 struct Shelf {
     n: i64, // tiles each way
     start: Vec<u32>,

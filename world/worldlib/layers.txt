@@ -8,7 +8,7 @@
 
 # Shapes, colours, numbers and models that know of no world.
 layer base
-angles bikemodel boatmodel body cam carbody cardents carmodel chute clock cyrillic digest drivetrain feet gfx homing obstacle people provisions rigdata seeds shapes skies
+angles bikemodel boatmodel body cam carbody cardents carmodel chute clock cyrillic digest drivetrain feet gfx homing obstacle people provisions reuse rigdata seeds shapes skies
 waves zombie_pose
 
 # What the seed has, as geometry and as what stops one: ground, plants, roads, towns, buildings and their rooms. One piece for now: its modules use each other in circles.

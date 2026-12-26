@@ -267,6 +267,7 @@ impl World {
         }
         c.towns.organic = self.organic;
         c.air.on = self.airfield;
+        c.share(&crate::reuse::share());
         c
     }
 
