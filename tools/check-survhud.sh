@@ -54,9 +54,9 @@ hold()  { S+=",[2,0,0,0,1],[1,0,$(($1 - CX)),$(($2 - CY)),1],[4,0,0,0,1]"; CX=$1
 wheel() { S+=",[1,0,0,0,0,$1],[3,0]"; }
 shut()  { S+=",[1,$I],[5,0]]"; }
 
-# Middles at 1280 x 720. The places: head 555,74; top 555,157; side 793,240; hands 674,426. A cell (x, y) of the jeans' grid:
+# Middles at 1280 x 720. The places: head 555,74; top 555,157; melee 796,426; hands 674,426. A cell (x, y) of the jeans' grid:
 # 861+34x, 69+34y; of the daypack's: 861+34x, 167+34y. A key k of the hotbar (1 to 9): 430+42k, 655.
-# The start (demo "carry"): a pistol in hand, a bat on the side; beans (two cans), bandages (3) and rounds (45) in the jeans, two
+# The start (demo "carry"): a pistol in hand, a bat in the place for blades; beans (two cans), bandages (3) and rounds (45) in the jeans, two
 # water bottles in a daypack. Keys: 1 pistol, 2 beans, 3 water, 4 bandages. The player is hungry, thirsty and hurt ("low").
 
 begin; go 861 69; twice; go 861 201; drag 963 269; press $X; shut
@@ -67,9 +67,9 @@ expect mouse "bag .*in-back@3,2:waterx1 .*mark in-back@3,2" "a drag moves the wa
 expect mouse "event dropped: Water bottle" "X drops the marked thing"
 last mouse "open 0 \| ground" "I closes, and it lies on the ground"
 
-# keys only: up to the legs, right into the daypack, up to the water, up again to the beans in the jeans, E eats; down to the water,
+# keys only: up to the legs, right to the sidearm's place and into the daypack, up to the water, up again to the beans in the jeans, E eats; down to the water,
 # M picks it up, right twice, M puts it down; X drops it
-begin; press $UP; press $RIGHT; press $UP; press $UP; press $UP; press $E; press $DOWN; press $M; press $RIGHT; press $RIGHT; press $M; press $X; shut
+begin; press $UP; press $RIGHT; press $RIGHT; press $UP; press $UP; press $UP; press $E; press $DOWN; press $M; press $RIGHT; press $RIGHT; press $M; press $X; shut
 run keys low,carry "$S"
 expect keys "event used: Canned beans" "E eats the beans"
 expect keys "bag .*in-back@2,[0-9]:waterx1 .*mark in-back@2" "M, right, right, M moves the water"
@@ -82,11 +82,17 @@ run hover low,carry "$S"
 expect hover "mark in-legs@0,0 open 1" "the mark goes with the pointer"
 expect hover "event used: Canned beans" "E uses what the pointer is on"
 
-# a double click on the bat takes it in hand, and the pistol goes where there is room
-begin; go 793 240; twice; shut
+# a double click on the bat takes it in hand, and the pistol goes into the sidearm's place
+begin; go 796 426; twice; shut
 run hold carry "$S"
-expect hold "bag .*hands:batx1.*mark side open 1" "a double click takes the bat in hand"
-expect hold "bag .*in-back@[0-9],[0-9]:pistolx1.*hands:batx1|bag .*hands:batx1.*in-back@[0-9],[0-9]:pistolx1" "the pistol goes into the pack"
+expect hold "bag .*hands:batx1.*mark melee open 1" "a double click takes the bat in hand"
+expect hold "bag .*sidearm:pistolx1.*hands:batx1|bag .*hands:batx1.*sidearm:pistolx1" "the pistol goes into its own place"
+
+# every weapon in a place of its own: two long guns, a sidearm, an axe, and one in the hands; a double click changes the hands' with the sidearm
+begin; go 793 323; twice; shut
+run armed armed "$S"
+expect armed "bag .*hands:pistolx1.*sidearm:revolverx1.*shoulder:akx1.*shoulder 2:smgx1.*melee:fire_axex1" "two long guns, a sidearm and an axe are outside the grids"
+last armed "bag .*(hands:revolverx1.*sidearm:pistolx1|sidearm:pistolx1.*hands:revolverx1)" "a double click changes the two sidearms"
 
 # R turns what is dragged; Ctrl takes half a stack; a drag onto a key of the hotbar binds it
 begin
@@ -192,6 +198,7 @@ refuse floor "event picked up" "E leaves the floor alone"
 # thing on its way over a cell that takes it (green) and one that does not (red)
 for size in 1280x720 1920x1080 500x900; do
   begin; S+=",[5,0]]"
+  run look-armed-$size armed "$S" $size
   run look-bag-$size low,carry "$S" $size
   S="[[10,0],[8,0]]"
   run look-found-$size found,dressed "$S" $size
@@ -211,5 +218,5 @@ for size in 1280x720 1920x1080 500x900; do
 done
 wait
 for a in "${ASKED[@]}"; do eval "$a"; done
-echo "pictures: build/survhud/{look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png"
+echo "pictures: build/survhud/{look-armed,look-bag,look-found,look-pack,green,red}-{1280x720,1920x1080,500x900}.png"
 exit $failed
