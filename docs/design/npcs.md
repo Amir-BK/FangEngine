@@ -53,7 +53,7 @@ A **contact** is whom it knows of: what (person, zombie), which side (foe, stran
 aims at the one who looks. Of one out of sight it is the last place, which grows old and is forgotten.
 
 A **place** is something to do or somewhere to be: cover from the worst contact (with the side to look round), a thing to take, a body to search, a house not yet looked through, an opening to board up, a post to watch from, the leader, where a
-foe was last known, a way out, the middle of the zone.
+foe was last known, a way out, the middle of the zone. For two minutes after it ran from somebody it is offered no thing, body, house or post whose way leads past where that one was (bandits are).
 
 **Controls**: ahead and aside (-1 to 1), turn and tilt (radians in this step), sprint, sneak, aim, fire, reload, act (E: take, open, search, work), which hand (keep, gun, blade, bandage, food), and which place it goes to.
 
@@ -79,6 +79,38 @@ leader goes, the others keep near it, spread and flank), *fighter* (only fights:
 
 A **mix** is a share for each level: `rookie:3,elite:1`. Who comes by themselves is drawn from one that grows harder with the nights lived (`Mix::after`: 60 % rookies at first, 10 % after a week). A band's grows a third as fast, and after the first night its leader is
 better by one level (`npc::of_group`). A round of battle royale would have a mix for all its bots.
+
+## Fight or flight
+
+Whoever is struck or shot at takes the one who did it for a foe from then on, whatever his nature. Out of nowhere he cries out first ("Hey! What was that for?": `npcio::HURT`, which the body says; no driver has it among its words). A round that only goes by is held against
+the shooter too, but not with a zombie within 9 m of him: then it was meant for that.
+
+`Script::odds` weighs what he has against what the other holds. A gun counts 0.8 wherever the other is, a blade 0.45 and bare hands 0.25 within 7 m, and farther off as little as a quarter of that. His own side counts for more with his level, his health and with every one of his band near by; health down to nothing
+takes only half of it, or else nobody would stand after the first blow. Whoever hits from more than 4.5 m away has a gun, seen or not. He runs when the odds are worse than 1.1 less his `courage`, and three things bend that:
+
+- **Heart.** Each has up to 0.2 more or less courage than his level, for life: one rookie runs from what the next stands up to.
+- **In a fight already** he leaves it only at odds 0.2 worse; but nobody stands at odds under 0.25.
+- **Under `flee`** in health he runs from any person, unless he is out of breath and caught.
+
+Whoever runs has no eyes in his back. He goes on for five seconds after he last saw the other, then turns his head while he goes on backwards, and only when nobody is there does he stop to bandage himself. With a gun behind him he does not run straight. After six seconds he turns and fights if the odds
+have changed (his gun against a bat that is now far off). Once the other has been out of sight for eight seconds he goes on with his day, does not look for him, and for two minutes goes nowhere past the place where he was. Bandits do: they fall back, and come again.
+
+How many of 100 stand up for themselves in the first four seconds, and how many hurt the player before it is over (`struck open 80`: half of them friendly and half wary scavengers; the one with a pistol shoots from 9 m):
+
+| Struck with | He has | rookie | regular | veteran | elite |
+|---|---|---|---|---|---|
+| fists | what he came with | 100 / 96 | 100 / 100 | 100 / 100 | 100 / 100 |
+| fists | a pistol | 100 / 92 | 100 / 100 | 100 / 100 | 100 / 100 |
+| fists | a bat | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
+| fists | bare hands | 84 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
+| a bat | what he came with | 78 / 95 | 100 / 94 | 100 / 100 | 100 / 100 |
+| a bat | a pistol | 100 / 91 | 100 / 100 | 100 / 100 | 100 / 100 |
+| a bat | a bat | 60 / 94 | 100 / 100 | 100 / 100 | 100 / 100 |
+| a bat | bare hands | 1 / 26 | 60 / 96 | 100 / 100 | 100 / 100 |
+| a pistol | what he came with | 16 / 15 | 78 / 55 | 99 / 89 | 100 / 96 |
+| a pistol | a pistol | 64 / 38 | 89 / 81 | 100 / 96 | 99 / 100 |
+| a pistol | a bat | 0 / 10 | 46 / 26 | 91 / 79 | 100 / 89 |
+| a pistol | bare hands | 0 / 9 | 0 / 8 | 8 / 9 | 14 / 11 |
 
 ## Aim, in both kinds of ballistics
 
@@ -200,7 +232,8 @@ The arena needs no window and no graphics card:
 | `bash tools/npc-arena.sh` | Answers |
 |---|---|
 | `duels` | win share, hit share and time to kill for every pair of levels, by weapon, distance and ballistics |
-| `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights |
+| `bands` | how often a lone one of each level, and how long somebody who only stands there, lives through a band of 1 to 5 as it comes after 0, 3 and 7 nights: all fight to the end, or with `bandits` as its last word they may run, as in the game |
+| `struck` | the player, played by his own keys, goes for somebody who did him no harm: who stands up for himself, who runs, what it costs the player. `build/npccheck-rustc struck watch rookie kit bat 3` follows one |
 | `royale` | last one standing: 12 of mixed levels who begin with nothing, weapons lying about in a small town, and a circle that closes: who wins, how long, who kills whom with what |
 | `lives` | a scavenger alone: how long it lives, what it dies of, and the longest it stood in one place. `build/npccheck-rustc lives SEED MINUTES builder watch` follows one, a line a second: what it does, needs and could do |
 | `soak` | the whole game as it comes, 20 minutes at a time (`MINUTES=60` longer), round somebody who cannot die and goes about the towns on foot or by car: whom one meets and when, what a step takes, who gets stuck, stands about or vanishes in sight (`who`: everybody, every ten seconds) |
@@ -233,6 +266,16 @@ By distance they differ more: with an AK two elites are done in a second at 15 m
 | 3: four | 2 / 0 % | 19 / 11 % | 45 / 29 % | 11 s |
 | 7: four | 1 / 0 % | 15 / 10 % | 40 / 25 % | 8 s |
 | 7: five | 0 / 0 % | 6 / 3 % | 19 / 15 % | 8 s |
+
+That is a fight to the end. Bandits in the game may break off, and mostly some do: with them (`bands town 96 bandits`) a lone one is alive after two minutes in
+
+| Nights lived, bandits | regular | veteran | elite | somebody runs |
+|---|---|---|---|---|
+| 0: two | 50 / 48 % | 80 / 78 % | 97 / 91 % | 79 % |
+| 3: three | 6 / 5 % | 51 / 39 % | 70 / 65 % | 65 % |
+| 3: four | 0 / 2 % | 28 / 20 % | 60 / 44 % | 67 % |
+| 7: four | 0 / 2 % | 25 / 16 % | 49 / 35 % | 59 % |
+| 7: five | 0 / 0 % | 15 / 11 % | 41 / 24 % | 68 % |
 
 So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. Several guns at once are what kills: with the levels
 of a band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.

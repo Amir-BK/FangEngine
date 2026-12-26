@@ -275,6 +275,24 @@ fn gunfire(t: &mut Tally, g: &mut Game, lane: Lane) {
                 let k = index(g, b);
                 let passed = survival(g).npcs.list[k].eyes.passed;
                 t.line(passed < 2.0 && health(g, b) > 99.0, &format!("({}) a round that goes by is noticed", how));
+                // and with a zombie beside him it is not held against the one who shot
+                let minds = survival(g).npcs.list[k].eyes.grudges.contains(&a);
+                survival(g).npcs.list[k].eyes.grudges.clear();
+                survival(g).npcs.list[k].eyes.passed = 1.0e6;
+                let (zx, zy) = lane.at(far + 40.0, -120.0);
+                let z = zombie(g, zx, zy, lane.yaw);
+                survival(g).npcs.list[0].hands.wait = 0.0;
+                lay(g, a, at, atan2(35.0, far as f32), 0.0);
+                controls(g, a, aiming(true));
+                for f in 0..20 {
+                    if f == 2 {
+                        controls(g, a, aiming(false));
+                    }
+                    step(g, &[z]);
+                }
+                let k = index(g, b);
+                let e = &survival(g).npcs.list[k].eyes;
+                t.line(minds && e.passed < 2.0 && e.grudges.is_empty(), &format!("({}) and makes an enemy, but not where a zombie stands beside him", how));
             }
         }
     }
