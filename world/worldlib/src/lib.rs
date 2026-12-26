@@ -4,6 +4,7 @@
 pub mod airbase;
 pub mod airfield;
 pub mod barn;
+pub mod samples; // one building of every kind, for the tools
 pub mod bikemodel;
 pub mod bikepose;
 pub mod bikes;
