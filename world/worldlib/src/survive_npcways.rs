@@ -114,7 +114,8 @@ impl Going {
 // What the searches work in, for all of them.
 pub struct Ways {
     pub plans: u32, // ways searched outdoors, ever,
-    pub legs: u32,  // and next points asked for in houses
+    pub legs: u32,  // next points asked for in houses,
+    pub looked: u32, // and squares looked at
     walls: Vec<Obstacle>,
     houses: Vec<(usize, usize)>,
     spare: Vec<Obstacle>,
@@ -130,7 +131,7 @@ pub struct Ways {
 
 impl Ways {
     pub fn new() -> Ways {
-        Ways { plans: 0, legs: 0, walls: Vec::new(), houses: Vec::new(), spare: Vec::new(), cells: Vec::new(), cost: Vec::new(), back: Vec::new(), open: Vec::new(), graphs: Vec::new(), graph_tick: 0, forgot: 0, rooms: Rooms::new() }
+        Ways { plans: 0, legs: 0, looked: 0, walls: Vec::new(), houses: Vec::new(), spare: Vec::new(), cells: Vec::new(), cost: Vec::new(), back: Vec::new(), open: Vec::new(), graphs: Vec::new(), graph_tick: 0, forgot: 0, rooms: Rooms::new() }
     }
 }
 
@@ -448,14 +449,35 @@ impl Ways {
                 }
             }
         }
-        let start = field.cell(from);
+        // one who is hard against something may stand in a square that leads nowhere: then the search begins a little way off, where a straight line leads
+        let mut start = field.cell(from);
+        let mut exit: Option<[f64; 2]> = None;
+        if self.cells[field.index(start)] == WALL {
+            let mut near = 1.0e12;
+            for far in [30.0, 48.0, 66.0] {
+                for k in 0..WAYS {
+                    let yaw = k as f32 * TWO_PI / WAYS as f32;
+                    let q = [from[0] + cos(yaw) as f64 * far, from[1] + sin(yaw) as f64 * far];
+                    let c = field.cell(q);
+                    if flat(q, aim) < near && field.free(world, &mut self.cells, c) && line_free(world, &self.walls, from, q, swims) {
+                        near = flat(q, aim);
+                        exit = Some(q);
+                    }
+                }
+                if let Some(q) = exit {
+                    start = field.cell(q);
+                    break;
+                }
+            }
+        }
         self.cells[field.index(start)] = FREE;
         // where the goal's own square is not free, the nearest that is
         let mut goal = field.cell(aim);
         if !field.free(world, &mut self.cells, goal) {
             let mut near = 1.0e12;
             let want = goal;
-            for r in 1..5 {
+            // (as far out as the middle of a house is from its walls)
+            for r in 1..15 {
                 for dy in -r..(r + 1) {
                     for dx in -r..(r + 1) {
                         let c = (want.0 + dx, want.1 + dy);
@@ -522,6 +544,7 @@ impl Ways {
                 }
             }
         }
+        self.looked = self.looked.wrapping_add(looked);
         // the squares of the way, from the far end back
         let mut trail: Vec<[f64; 2]> = Vec::new();
         let mut c = best;
@@ -529,6 +552,9 @@ impl Ways {
             trail.push(field.middle(c));
             let (dx, dy, _) = ROUND[self.back[field.index(c)] as usize];
             c = (c.0 - dx, c.1 - dy);
+        }
+        if let Some(q) = exit {
+            trail.push(q);
         }
         trail.reverse();
         let whole = best == goal && share >= 1.0;

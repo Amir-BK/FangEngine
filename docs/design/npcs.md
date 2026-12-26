@@ -97,7 +97,7 @@ the number battle royale's first step (players hurt players, [modes.md](modes.md
 **The way.** Outdoors it is searched in squares of 24 units round the walker and the goal (at most 96 a side; a goal farther off is made for half the way). What stands about is grown by the body; water too deep to wade is a wall; the
 ground's slope stops nobody, as `walker::walk` has it. The way is pulled straight, and `next` is its first corner. A house is one box out there: who has to get in or out picks an outer door that is not barred or boarded up, and inside it
 goes as the zombies do (`route`: the doorways, the stairs, round the furniture), with a cache of its own, so that the zombies' stays what it was. A shut door in the way is opened after 0.4 s; a barred one is a wall. One who gets nowhere for
-a second steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors.
+a second steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors. A gap narrower than 50 units may be taken for shut: it need not have the middle of a square in it.
 
 `indoors` is said only of one who is 18 units or more within the walls. The reason is `npc_awake`: it lets one stand still who was indoors and no longer is (its house shut up round it), and who has just stepped out must not count.
 
@@ -106,7 +106,8 @@ a second steps aside, and after five times, or where there is no way at all, say
 **Cover.** Places behind houses, cars, trunks, rocks and posts, where one who crouches (30 and 43 units up) is hidden from the eye, and a step of 40 units to one side gives the line again (`side`: 1 its left, -1 its right, 0 over the top). They
 are looked for where the shadows of these things begin. Only outdoors: the walls inside a house are not offered. Fences and hedges hide nobody, because `sight_blocked` does not know them.
 
-`npccheck ways` walks 60 ways in two towns, walks every free direction for a second, makes 200 fights for cover, bars a house, and times 24 walking.
+`npccheck ways` walks 60 ways in two towns, goes to places of cover and on from them, walks two longer than one search reaches, walks every free direction for a second, makes up fights for cover, bars a house, plants narrow dead ends and a wood with rocks and fences,
+and times 24 walking (the times are printed, not judged).
 
 ## In the game
 
