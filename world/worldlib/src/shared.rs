@@ -41,12 +41,13 @@ pub(crate) struct Nearby {
 // in, as it is drawn.
 fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy) -> Option<Nearby> {
     let [x, y, _] = feet.place();
-    let c = feet.chunk();
     let mut there: Vec<(u32, Stand)> = Vec::new();
     let mut list: Vec<Standing> = Vec::new();
-    for dy in -1..2 {
-        for dx in -1..2 {
-            world.fleet_in(c[0] + dx, c[1] + dy, &mut list);
+    // (the chunks that come that near, one to four of them)
+    let chunk = |v: f64| (v / 1000.0).floor() as i32;
+    for cy in chunk(y - NEAR_BY)..chunk(y + NEAR_BY) + 1 {
+        for cx in chunk(x - NEAR_BY)..chunk(x + NEAR_BY) + 1 {
+            world.fleet_in(cx, cy, &mut list);
             there.extend(list.iter().map(|s| (s.id, s.stand)));
         }
     }
