@@ -384,6 +384,16 @@ impl World {
         }
     }
 
+    // The records of the aircraft, with their numbers: those that stand, lie, or fly.
+    pub fn fleet_aircraft(&self) -> impl Iterator<Item = &(u32, Stand)> {
+        self.fleet.list.iter().filter(|r| fleetair::is_aircraft(r.1.home.kind))
+    }
+
+    // Is there a record of the seed's vehicle with this home, so that it is not where the seed has it?
+    pub fn fleet_takes(&self, home: &Home) -> bool {
+        self.fleet.hides(home)
+    }
+
     // No records any more: a client that joins is told them all anew.
     pub fn reset_fleet(&mut self) {
         while self.fleet.list.len() > 0 {

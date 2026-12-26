@@ -6,7 +6,7 @@
 //                       into a parked car and at a lake, F gets out, and the car is still there after the player has been far away; at a
 //                       petrol station (towns with their public buildings) it drives from the street under the canopy past the pumps
 //                       and back out, and into a pump; in a shared world, what the keepers draw of the server's records, and what is heard of
-//                       one's own and the others' vehicles;
+//                       one's own and the others' vehicles, and of the aircraft and jumpers (sky.rs);
 //   carcheck streets    a tool, not a check: where the parked cars round the spawn are (grid and organic towns), for taking pictures;
 //   carcheck route N [S]  a tool: the input script (for bridge/snapshot.mjs, mouse and keys only) that walks the real binaries from the
 //                       spawn to the nearest parked car (of style S), gets in and drives N frames along its street (N = 0: stops short
@@ -14,6 +14,8 @@
 // The word `look` among the arguments runs the check, or the route, with the richer look on (towns have fences, lamps and gardens).
 // Every number is printed as an integer, a fixed-point text built by hand or the hex of its bits, so the text is the same from every
 // build; tools/check-cars.sh compares them. Exit status 1 if anything fails.
+
+mod sky;
 
 use fang::host::{Input, KEY_ALT, KEY_DOWN, KEY_F, KEY_FIRE, KEY_LEFT, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use fang::math::{atan2, PI, TWO_PI};
@@ -1367,7 +1369,7 @@ fn check_shared(rep: &mut Report) {
     g.world.reset_fleet();
     g.world.set_fleet(true);
     let (x, y) = (g.cam.x, g.cam.y);
-    let stand = |how: u8, x: f64| Stand { home: Home { kind: CAR, cx: 3000, cy: 3000, n: 0 }, how: how, x: x.to_bits(), y: y.to_bits(), angle: 0.0f64.to_bits(), style: 0, look: 0, paint: 1 };
+    let stand = |how: u8, x: f64| Stand { home: Home { kind: CAR, cx: 3000, cy: 3000, n: 0 }, how: how, x: x.to_bits(), y: y.to_bits(), angle: 0.0f64.to_bits(), style: 0, look: 0, paint: 1, z: 0, pitch: 0, roll: 0 };
     for _i in 0..60 {
         stream_cars(&mut g);
     }
@@ -1509,6 +1511,7 @@ fn main() {
         }
         check_police(&mut rep);
         check_shared(&mut rep);
+        sky::check(&mut rep);
     }
     if !rich {
         check_camera(&mut rep);

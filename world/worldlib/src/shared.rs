@@ -1,25 +1,32 @@
 // shared - the game in a world shared with others (docs/design/multiplayer.md): the figure goes on foot by the server's step (led.rs), with the keys of
 // survival, and nothing is here that the server does not have: no boats and aeroplanes to get into, no editing. E works the door in front, a cupboard,
 // a thing in a house or one on the ground: the server is asked, and does it. F gets into a car or onto a bicycle and out of it, which the server does
-// too (docs/design/vehicles.md, "Piece one: going ahead"); what one drives goes ahead of the server as the figure does (led.rs).
+// too (docs/design/vehicles.md, "Piece one: going ahead"); what one drives goes ahead of the server as the figure does (led.rs). Aircraft are
+// the same ("Aircraft, jumps and parachutes"): F gets in and out, held in the air it jumps, and one who has jumped falls ahead of the server
+// too. What is seen of an aircraft and a fall is flightshown.rs.
 
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_CTRL, KEY_E};
 use fang::math::PI;
+use flightlib::helicopter;
+use flightlib::model::{self, VirtualStick};
 use survival::weapon::FISTS;
 
 use crate::bikes::{self, BikeState, Bikes, Saddle};
 use crate::cardrive::{self, CarState};
 use crate::cars::{self, Cars};
-use crate::flight::Flight;
-use crate::convoy::{Convoy, Rolling};
+use crate::character::Boom;
+use crate::flight::{self, Flight, GU};
+use crate::flightshown;
+use crate::convoy::{Convoy, Mine, Rolling};
 use crate::doorways::Seeker;
-use crate::fleet::{self, Home, Stand, Standing, BIKE, CAR, ROLLS};
-use crate::game::Game;
+use crate::fleet::{self, Home, Stand, Standing, BIKE, CAR, HELICOPTER, ROLLS};
+use crate::fleetair;
+use crate::game::{Game, MOUSE_SENS};
 use crate::ladders;
 use crate::led::{Led, Wish};
 use crate::mob::Mob;
 use crate::obstacle::Obstacle;
-use crate::ride::{BELL, BRAKE};
+use crate::ride::{BELL, BRAKE, FLAPS};
 use crate::shelves::{Target, ON_GROUND};
 use crate::survive::{Aim, Gait};
 use crate::survive_loot::DOOR_FIRST;
@@ -27,7 +34,7 @@ use crate::walker::{self, Feet, Press, FACE, SNEAK, SPRINT};
 use crate::world::World;
 
 const LEVEL: f32 = crate::character::LEVEL_TILT;
-const NEAR_BY: f64 = 300.0; // game units: no vehicle whose middle is farther can be in reach
+const NEAR_BY: f64 = 400.0; // game units: no vehicle whose middle is farther can be in reach (an An-2's tail is farthest out)
 
 // The vehicle that F would take.
 #[derive(Clone, Copy)]
@@ -36,6 +43,12 @@ pub(crate) struct Nearby {
     home: Home,
     full: bool,   // there is no place free,
     driven: bool, // somebody is at the wheel
+}
+
+// How high over the ground an aircraft that the others see is, metres over where it rests (reckoned: who sits at the stick knows better).
+fn height_of(world: &World, r: &Rolling) -> f32 {
+    let rest = if r.kind == HELICOPTER { helicopter::SKID } else { model::rest_pose().1 };
+    ((r.z - world.footing(r.x, r.y)) / GU) as f32 - rest
 }
 
 // The nearest vehicle that the figure may get into from where it is (fleet::reaches): one that stands or lies, or one that somebody sits
@@ -53,6 +66,10 @@ fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy) -> Option<Nearby> {
         }
     }
     for r in convoy.rolling.iter() {
+        // (one that flies overhead is not one to get into, though reaches looks at the ground plan alone)
+        if fleetair::is_aircraft(r.kind) && height_of(world, r) > flight::JUMP_AGL {
+            continue;
+        }
         if let Some(s) = convoy.stand(r.id) {
             there.push((r.id, Stand { how: ROLLS, x: r.x.to_bits(), y: r.y.to_bits(), angle: r.angle.to_bits(), ..*s }));
         }
@@ -60,7 +77,7 @@ fn nearest(world: &mut World, feet: &Feet, convoy: &Convoy) -> Option<Nearby> {
     let mut near: Vec<Obstacle> = Vec::new();
     let mut best: Option<(f64, Nearby)> = None;
     for (id, s) in there.iter() {
-        if s.home.kind != CAR && s.home.kind != BIKE {
+        if s.home.kind != CAR && s.home.kind != BIKE && !fleetair::is_aircraft(s.home.kind) {
             continue;
         }
         let (dx, dy) = (f64::from_bits(s.x) - x, f64::from_bits(s.y) - y);
@@ -93,6 +110,12 @@ fn speed_of(led: &Led) -> f64 {
         };
     }
     led.convoy.rolling.iter().find(|r| r.id == m.id).map_or(0.0, |r| r.speed)
+}
+
+// A passenger in an aircraft that rolls and of which no report is at hand (just after a new line, or with the reports late): whether it is up
+// is not known, so F is neither offered nor taken.
+fn unseen(led: &Led, m: Mine) -> bool {
+    m.place != 0 && led.convoy.stand(m.id).map_or(false, |s| s.how == ROLLS) && !led.convoy.rolling.iter().any(|r| r.id == m.id)
 }
 
 // Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car and no bicycle (or there is no word of it
@@ -193,7 +216,24 @@ impl Game {
             return;
         }
         if let Some(m) = led.convoy.mine {
-            if let Some((under, _)) = getting_out(kind_of(led, m.id)) {
+            if kind_of(led, m.id).map_or(false, fleetair::is_aircraft) {
+                if unseen(led, m) {
+                    return;
+                }
+                let slow = speed_of(led).abs() / GU * 3.6 < flight::LEAVE_KMH as f64;
+                if self.flies() {
+                    // (held: aircraft_shared counts it)
+                    if let Some(f) = self.flight.as_mut() {
+                        f.jump = 0.0;
+                    }
+                } else if let Some(l) = self.led.as_mut() {
+                    if slow {
+                        l.wishes.push(Wish::Leave);
+                    } else {
+                        l.said.push("Too fast to get out");
+                    }
+                }
+            } else if let Some((under, _)) = getting_out(kind_of(led, m.id)) {
                 if speed_of(led).abs() < under {
                     led.wishes.push(Wish::Leave);
                 } else {
@@ -223,12 +263,25 @@ impl Game {
                     match n.home.kind {
                         BIKE => out.push(("F", "Ride")),
                         CAR => out.push(("F", if n.driven { "Get in" } else { "Drive" })),
+                        k if fleetair::is_aircraft(k) => out.push(("F", if n.driven { "Get in" } else { "Board" })),
                         _ => {}
                     }
                 }
                 return out;
             }
         };
+        if kind_of(led, m.id).map_or(false, fleetair::is_aircraft) {
+            if m.place != 0 && led.convoy.seats(m.id).first() == Some(&0) {
+                out.push(("R", "Take the stick"));
+            }
+            if unseen(led, m) {
+            } else if self.flies() {
+                out.push(("F", "Jump"));
+            } else if speed_of(led).abs() / GU * 3.6 < flight::LEAVE_KMH as f64 {
+                out.push(("F", "Get out"));
+            }
+            return out;
+        }
         let (under, words) = match getting_out(kind_of(led, m.id)) {
             Some(g) => g,
             None => return out,
@@ -242,10 +295,28 @@ impl Game {
         out
     }
 
-    // A frame on foot, or aboard. `sneak_key`: it was pressed just now. Returns how fast the figure, or what it sits in, goes.
+    // Is what one sits in up in the air, so that F is for jumping? At the stick the aircraft says; a passenger's is reckoned from where the
+    // others see it.
+    fn flies(&self) -> bool {
+        let led = match &self.led {
+            Some(l) => l,
+            None => return false,
+        };
+        let m = match led.convoy.mine {
+            Some(m) => m,
+            None => return false,
+        };
+        if m.place == 0 {
+            return self.flight.as_ref().map_or(false, |f| f.at_stick && f.airborne());
+        }
+        led.up
+    }
+
+    // A frame on foot, aboard or in the air. `sneak_key`: it was pressed just now. Returns how fast the figure, or what it is in, goes.
     pub(crate) fn walk_shared(&mut self, input: &Input, sneak_key: bool) -> f32 {
         match self.led.as_ref() {
             Some(l) if l.convoy.mine.is_some() => return self.ride_shared(input),
+            Some(l) if l.in_air() => return self.fall_shared(input),
             Some(l) if l.aboard && l.placed => self.got_out(),
             Some(l) if l.aboard => {
                 // (out of it, but the server has not said yet where: what one sat in is shown as it was, and the camera stands)
@@ -255,6 +326,9 @@ impl Game {
             _ => {}
         }
         self.show_ride(None, None, 0.0, 0.0, input);
+        self.show_sky(input);
+        // (the server may have had one down before it was so here)
+        self.come_down();
         let dt = input.dt;
         let led = match self.led.as_mut() {
             Some(l) => l,
@@ -410,14 +484,20 @@ impl Game {
         led.strikes = false;
         led.pressed = input.has(KEY_E);
         let r = input.key_r();
-        if r && !led.pressed_r && m.place != 0 && getting_out(kind_of(led, m.id)).is_some() && led.convoy.seats(m.id).first() == Some(&0) {
+        let kind = kind_of(led, m.id);
+        let air = kind.map_or(false, fleetair::is_aircraft);
+        led.took = led.took && r;
+        if r && !led.pressed_r && m.place != 0 && (air || getting_out(kind).is_some()) && led.convoy.seats(m.id).first() == Some(&0) {
             if let Some(s) = led.convoy.stand(m.id) {
                 let home = s.home;
                 led.wishes.push(Wish::Board { id: m.id, home: home, place: 0 });
+                led.took = true;
             }
         }
         led.pressed_r = r;
-        let kind = kind_of(led, m.id);
+        if air {
+            return self.aircraft_shared(input, m);
+        }
         let mut press = if m.place == 0 { driving_keys(input, kind) } else { driving_keys(input, None) };
         press.yaw = walker::turn_of(self.cam.yaw);
         press.pitch = walker::turn_of(self.cam.pitch + PI * 0.5);
@@ -480,6 +560,183 @@ impl Game {
         led.shelves.keep(&self.world, self.ch.x, self.ch.y);
         led.shelves.swing(&self.world, dt as f64);
         speed.abs() as f32
+    }
+
+    // A frame in an aircraft. The pilot's keys go ahead to it, as the driver's do; a passenger's are only answered. F held in the air is
+    // the way out of the door, which the server is asked for: nothing goes ahead of its word.
+    fn aircraft_shared(&mut self, input: &Input, m: Mine) -> f32 {
+        let dt = input.dt;
+        let scale = self.mouse_sens / MOUSE_SENS;
+        // (whether a passenger is in the air, which makes F a jump: said here, where the ground under the aircraft is sure to be built,
+        // for the frame's later streaming goes by the camera)
+        if m.place != 0 {
+            if let Some(l) = self.led.as_mut() {
+                l.up = match l.convoy.rolling.iter().find(|r| r.id == m.id) {
+                    Some(r) => {
+                        self.world.settle((r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32, walker::NEAR);
+                        fleetair::is_aircraft(r.kind) && height_of(&self.world, r) > flight::JUMP_AGL
+                    }
+                    None => false,
+                };
+            }
+        }
+        let flies = self.flies();
+        let (f, led) = match (self.flight.as_mut(), self.led.as_mut()) {
+            (Some(f), Some(l)) => (f, l),
+            _ => return 0.0,
+        };
+        if !input.board() || !flies {
+            f.jump = -1.0;
+        } else if f.jump >= 0.0 {
+            f.jump += dt;
+            if f.jump >= flight::JUMP_HOLD - 1.0e-4 {
+                led.wishes.push(Wish::Leave);
+                f.jump = -1.0;
+            }
+        }
+        // (newly at the stick, it is in the middle)
+        if m.place == 0 && !f.at_stick {
+            f.stick = VirtualStick::new();
+        }
+        let mut press = if m.place == 0 { f.press_of(input, scale) } else { driving_keys(input, None) };
+        if m.place != 0 {
+            press.yaw = walker::turn_of(self.cam.yaw);
+            press.pitch = walker::turn_of(self.cam.pitch + PI * 0.5);
+        }
+        if led.took {
+            // (the R that took the stick is not the flaps' R)
+            press.held &= !FLAPS;
+        }
+        led.advance(&mut self.world, &mut self.ch, &press, dt);
+        led.bump = 0.0;
+        led.jumped = false;
+        led.seen = None;
+        let stick = if m.place == 0 { led.stick_shown().map(|(before, now, part, off)| flightshown::Stick { id: m.id, before: before, now: now, part: part, off: off }) } else { None };
+        let seat = match (&stick, led.convoy.stand(m.id)) {
+            (None, Some(s)) => Some(led.convoy.rolling.iter().find(|r| r.id == m.id).cloned().unwrap_or_else(|| parked(&self.world, m.id, s, led.convoy.seats(m.id)))),
+            _ => None,
+        };
+        f.show(&mut self.world, stick.as_ref(), seat.as_ref().map(|r| (r, m.place)), input, scale);
+        let at = match (&seat, f.aboard) {
+            (Some(r), _) => Some((r.x, r.y, r.z)),
+            (None, true) => Some(f.pos_game()),
+            (None, false) => None,
+        };
+        if let Some((x, y, z)) = at {
+            self.ch.x = x;
+            self.ch.y = y;
+            self.ch.z = z;
+        }
+        self.ch.speed = 0.0;
+        if f.aboard {
+            let (x, y, alt) = f.eye_game();
+            self.cam.x = x;
+            self.cam.y = y;
+            self.cam.alt = alt;
+        }
+        self.world.step_doors(dt as f64);
+        led.shelves.wait(dt);
+        led.shelves.keep(&self.world, self.ch.x, self.ch.y);
+        led.shelves.swing(&self.world, dt as f64);
+        let speed = speed_of(led).abs() as f32;
+        self.show_ride(None, None, 0.0, 0.0, input);
+        self.show_fall(None, input);
+        speed
+    }
+
+    // Nothing of an aircraft or a fall is one's own.
+    fn show_sky(&mut self, input: &Input) {
+        if let Some(f) = self.flight.as_mut() {
+            f.jump = -1.0;
+            f.show(&mut self.world, None, None, input, self.mouse_sens / MOUSE_SENS);
+        }
+        self.show_fall(None, input);
+    }
+
+    // One has come down, here or by the server's word.
+    fn come_down(&mut self) {
+        let l = match self.led.as_mut().and_then(|l| l.landed.take()) {
+            Some(l) => l,
+            None => return,
+        };
+        self.show_landing(&l);
+    }
+
+    // A frame in the air, after a jump. The keys go ahead to the fall (led.rs); the mouse turns the camera, which says where one turns to.
+    fn fall_shared(&mut self, input: &Input) -> f32 {
+        let dt = input.dt;
+        let led = match self.led.as_mut() {
+            Some(l) => l,
+            None => return 0.0,
+        };
+        led.aboard = false;
+        led.seen = None;
+        led.nearby = None;
+        led.door = None;
+        led.target = None;
+        led.strikes = false;
+        led.pressed = input.has(KEY_E);
+        led.pressed_r = input.key_r();
+        led.bump = 0.0;
+        led.jumped = false;
+        let d = match led.falling() {
+            Some(d) => d,
+            None => {
+                // (out of the door, and no word yet of how one falls: the camera stays, and the inputs go)
+                let press = Press { ahead: 128, aside: 128, held: 0, yaw: walker::turn_of(self.cam.yaw), pitch: walker::turn_of(PI * 0.5) };
+                led.advance(&mut self.world, &mut self.ch, &press, dt);
+                self.world.step_doors(dt as f64);
+                self.show_sky(input);
+                return 0.0;
+            }
+        };
+        let was = d.dive();
+        if self.dive.is_none() {
+            // just out: the camera behind, looking as one flew
+            self.boom = Boom::new(was.yaw);
+            self.snap = true;
+            self.landed = None;
+            if let Some(f) = self.flight.as_mut() {
+                f.show(&mut self.world, None, None, input, self.mouse_sens / MOUSE_SENS);
+            }
+        }
+        self.look_in_air(input);
+        let press = self.dive_keys(&d, input);
+        let led = match self.led.as_mut() {
+            Some(l) => l,
+            None => return 0.0,
+        };
+        led.advance(&mut self.world, &mut self.ch, &press, dt);
+        let now = led.falling();
+        let shown = led.fall_shown().map(|(before, now, part, off)| flightshown::Fall { before: before, now: now, part: part, off: off });
+        let mut speed = 0.0;
+        match now {
+            Some(n) => {
+                speed = (n.dive().speed_ahead() * GU) as f32;
+                self.show_fall(shown.as_ref(), input);
+            }
+            None => {
+                self.come_down();
+                if let Some(l) = self.led.as_ref() {
+                    let s = l.shown();
+                    self.ch.show_as(&s, &self.world);
+                }
+                self.ch.animate(dt);
+                let v = self.boom.update(&self.world, &self.ch, 0.0, false, dt, self.snap, &mut self.obs_scratch);
+                self.cam.x = v.x;
+                self.cam.y = v.y;
+                self.cam.alt = v.alt;
+                self.cam.yaw = v.yaw;
+                self.cam.pitch = v.pitch;
+            }
+        }
+        self.world.step_doors(dt as f64);
+        if let Some(led) = self.led.as_mut() {
+            led.shelves.wait(dt);
+            led.shelves.keep(&self.world, self.ch.x, self.ch.y);
+            led.shelves.swing(&self.world, dt as f64);
+        }
+        speed
     }
 
     // What E would do here, as in the game for one (survive_loot.rs, loot_step); `e`: it is down.
