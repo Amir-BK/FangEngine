@@ -5,7 +5,7 @@
 //   pocket  floor that a body could stand on in the empty room and still could, but that the furniture has shut off
 //   use     a piece that cannot be got at where it is used: a bed at one of its long sides or its foot, a chair at any, others at their front
 //   back    a piece for a wall (a wardrobe, a shelf, a stove) that shows its back to the room
-//   wall    a piece that stands in a wall
+//   wall    a piece that stands in a wall or a rail
 //   bare    a room with less than BARE of its floor under furniture (not one that is only gone through)
 //   roomcheck [SEEDS [NAME]]      one line for each kind of building, then ALL PASS or how many faults; SEEDS houses of each size (default 60)
 //   roomcheck list [SEEDS [NAME]] every fault, with its place
@@ -191,7 +191,7 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
         }
         for (_, p, b) in here.iter() {
             let hung = p.kind == PICTURE || p.kind == MIRROR;
-            if !raised(p) && h.solid.iter().any(|w| w.z0 < b.z1 - 1.0 && w.z1 > b.z0 + 1.0 && meet(w, b.a0 + 0.5, b.a1 - 0.5, b.f0 + 0.5, b.f1 - 0.5)) {
+            if !raised(p) && h.solid.iter().chain(h.rails.iter().map(|r| &r.b)).any(|w| w.z0 < b.z1 - 1.0 && w.z1 > b.z0 + 1.0 && meet(w, b.a0 + 0.5, b.a1 - 0.5, b.f0 + 0.5, b.f1 - 0.5)) {
                 out.push(Fault { what: 6, text: name(p) });
             }
             for c in h.cuts.iter() {

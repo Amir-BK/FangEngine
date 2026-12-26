@@ -242,7 +242,7 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(CHAIR, 300.0, d - 66.0, 15.0, 15.0, 30.0, 0);
         put(WARDROBE, OUTER_T + 11.0, 230.0, 38.0, 20.0, 62.0, 1);
         put(COUNTER, w - OUTER_T - 14.0, 340.0, 62.0, 26.0, 27.0, 3);
-        put(BOOKSHELF, w - OUTER_T - 6.5, 200.0, 46.0, 12.0, 60.0, 3); // clear of the window at 290
+        put(BOOKSHELF, wall, 347.0, 46.0, 12.0, 60.0, 1); // in the corner past the window at 290
     } else if kind == RADIO {
         put(DESK, 70.0, 30.0, 70.0, 28.0, 26.0, 0); // the set stands on it
         put(CHAIR, 70.0, 62.0, 15.0, 15.0, 30.0, 2);
