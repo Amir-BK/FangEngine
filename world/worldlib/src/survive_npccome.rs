@@ -4,7 +4,7 @@
 // Strangers belong to a chunk, by the world's seed: when the player comes near one that has some, they are put there, out of his sight. Whoever is far off
 // stands still (Survival::npc_awake), and the farthest are forgotten when there are too many. Nobody is kept over a saved game. Owner: the NPC slice.
 
-use fang::math::{cos, sin, TWO_PI};
+use fang::math::{cos, sin, PI, TWO_PI};
 use fang::rng::Rng;
 use survival::npc::{self, Mix, Nature, Role, GIVEN};
 use survival::npcio::LAST_SEEN;
@@ -117,18 +117,64 @@ impl Survival {
         }
     }
 
-    // The console's: before the player, side by side.
+    // The console's: before the player, together, where they are seen.
     fn npcs_asked(&mut self, world: &World) {
         let asked = std::mem::replace(&mut self.npcs.comes.asked, Vec::new());
-        let ahead = [-(sin(self.gaze) as f64), -(cos(self.gaze) as f64)];
+        if asked.len() == 0 {
+            return;
+        }
+        let at = self.before_player(world, if asked[0].nature == Nature::Hostile { 900.0 } else { 220.0 });
         for k in 0..asked.len() {
             let mut c = asked[k];
-            let out = 60.0 * (k as f64 - (asked.len() as f64 - 1.0) * 0.5);
-            let far = if c.nature == Nature::Hostile { 900.0 } else { 220.0 };
-            c.at = [self.player.x + ahead[0] * far - ahead[1] * out, self.player.y + ahead[1] * far + ahead[0] * out, self.player.z];
-            c.yaw = self.gaze + 3.1415927;
+            let spot = self.beside(world, at, k);
+            c.at = [spot[0], spot[1], self.player.z];
+            c.yaw = self.gaze + PI;
             self.npc_spawn(world, c);
         }
+    }
+
+    // A place on open ground that the player sees, about `far` off: ahead if there is one, else a little to the side, else nearer.
+    fn before_player(&mut self, world: &World, far: f64) -> [f64; 2] {
+        let eye = [self.player.x, self.player.y, self.player.z + 55.0];
+        for share in [1.0, 0.75, 0.55, 0.4, 0.28, 0.2] {
+            for turn in [0.0, 0.12, -0.12, 0.25, -0.25, 0.4, -0.4, 0.6, -0.6, 0.9, -0.9] {
+                let yaw = self.gaze + turn;
+                let (x, y) = (eye[0] - sin(yaw) as f64 * far * share, eye[1] - cos(yaw) as f64 * far * share);
+                if !self.stands_free(world, x, y, 30.0) {
+                    continue;
+                }
+                if world.sight_blocked(eye, [x, y, world.footing(x, y) + 45.0], &mut self.scratch).is_none() {
+                    return [x, y];
+                }
+            }
+        }
+        [eye[0] - sin(self.gaze) as f64 * 90.0, eye[1] - cos(self.gaze) as f64 * 90.0]
+    }
+
+    // Is there dry ground with nothing on it, outdoors?
+    fn stands_free(&mut self, world: &World, x: f64, y: f64, room: f64) -> bool {
+        if !world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+            return false;
+        }
+        let z = world.footing(x, y);
+        let (mut cx, mut cy) = (x, y);
+        z >= world.water(x, y) && !world.inside_building(x, y, z + 10.0, &mut self.scratch) && !world.collide_circle(&mut cx, &mut cy, room, z, &mut self.scratch)
+    }
+
+    // Where number `k` of a group stands round the first of it.
+    fn beside(&mut self, world: &World, at: [f64; 2], k: usize) -> [f64; 2] {
+        for t in 0..6 {
+            if k == 0 {
+                break;
+            }
+            let a = (k as f32) * 2.1 + (t as f32) * 0.9;
+            let r = 55.0 + 18.0 * (k / 3) as f64;
+            let (x, y) = (at[0] + r * cos(a) as f64, at[1] + r * sin(a) as f64);
+            if self.stands_free(world, x, y, 14.0) {
+                return [x, y];
+            }
+        }
+        at
     }
 
     // Too many, or too far: the farthest go first, and never one that can be seen from where the player is.
@@ -207,21 +253,7 @@ impl Survival {
         let yaw = self.npcs.comes.rng.next_f32() * TWO_PI;
         for k in 0..count {
             let level = npc::of_group(nights, k, count, self.npcs.comes.rng.next_f32() as f64);
-            // (round the first, where it is free)
-            let mut spot = at;
-            for t in 0..6 {
-                if k == 0 {
-                    break;
-                }
-                let a = (k as f32) * 2.1 + (t as f32) * 0.9;
-                let (x, y) = (at[0] + 55.0 * cos(a) as f64, at[1] + 55.0 * sin(a) as f64);
-                let (mut cx, mut cy) = (x, y);
-                let z = world.footing(x, y);
-                if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) && z >= world.water(x, y) && !world.inside_building(x, y, z + 10.0, &mut self.scratch) && !world.collide_circle(&mut cx, &mut cy, 14.0, z, &mut self.scratch) {
-                    spot = [x, y];
-                    break;
-                }
-            }
+            let spot = self.beside(world, at, k);
             self.npc_spawn(world, Newcomer { role: role, nature: nature, level: level, band: band, number: k as u8, at: [spot[0], spot[1], 0.0], indoors: false, yaw: yaw, kit: true });
         }
         band
@@ -375,11 +407,12 @@ impl Survival {
         if all.len() == 0 { "nobody".to_string() } else { all.join("; ") }
     }
 
-    // One of them in a few words.
+    // One of them in a few words, with its place as `tp X Y` takes it.
     pub fn npc_told(&self, n: &Npc) -> String {
         let p = n.place();
         let far = ((p[0] - self.player.x) * (p[0] - self.player.x) + (p[1] - self.player.y) * (p[1] - self.player.y)).sqrt() * 0.03;
         let state = if n.dead { "dead".to_string() } else { format!("hp {}", n.needs.health.ceil() as i64) };
-        format!("{} ({} {} {}) {} m, {}, {}, {}", GIVEN[n.name as usize], n.nature.name(), n.level.name(), n.role.name(), far.round() as i64, state, survival::weapon::def(n.hands.weapon).name, n.mood())
+        let does = if n.dead { "" } else { n.mood() };
+        format!("{} ({} {} {}) {} m, at {} {}, {}, {}, {}", GIVEN[n.name as usize], n.nature.name(), n.level.name(), n.role.name(), far.round() as i64, p[0] as i64, p[1] as i64, state, survival::weapon::def(n.hands.weapon).name, does)
     }
 }

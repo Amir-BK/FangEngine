@@ -103,6 +103,9 @@ fn main() {
     if part("hands") {
         hands::run(&mut t);
     }
+    if part("alone") {
+        lives::check(&mut t);
+    }
     if part("day") {
         day::run(&mut t);
     }

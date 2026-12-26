@@ -24,6 +24,7 @@ const PLACES_FIGHT: f64 = 0.4;
 const FAR_ZOMBIE: f64 = 900.0; // units: zombies farther off are nothing to it
 const CLOSE: f64 = 65.0; // nearer than this it needs no eyes
 const JUDGE: f64 = 0.25; // seconds in which it gets how fast somebody goes
+const OWN_WORK: f64 = 110.0; // units: a noise this near to one who is at work is that work
 const EAR: f64 = 0.12; // by what share of the distance a noise is put wrong
 const TALK: f64 = 1200.0; // units over which a band tells each other of a foe
 const NOISE_KEPT: f64 = 12.0; // seconds
@@ -267,8 +268,8 @@ impl Survival {
             let at = [s.x, s.y, s.z];
             let d = flat(p, at);
             let reach = s.radius * n.skill.hearing;
-            // (its own steps and shots, or somebody's at its side)
-            if d > reach || d < 24.0 {
+            // (its own steps and shots, or somebody's at its side; and its own hammer, an arm's length away)
+            if d > reach || d < 24.0 || (d < OWN_WORK && n.age - n.day.worked < 0.3) {
                 continue;
             }
             if d > reach * senses::WALL_HEARING {

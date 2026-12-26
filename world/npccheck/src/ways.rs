@@ -771,5 +771,5 @@ pub fn run(t: &mut Tally) {
     }
     t.line(all > 0 && arrived * 100 >= all * 95, &format!("{} of {} ways arrive in time", arrived, all));
     t.line(walled == 0, &format!("{} end inside a wall", walled));
-    println!("      {:.0} s", began.elapsed().as_secs_f64());
+    println!("      all of it took {:.0} ms", began.elapsed().as_secs_f64() * 1000.0);
 }

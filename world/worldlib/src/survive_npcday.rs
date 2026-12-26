@@ -92,6 +92,7 @@ struct Home {
 
 pub struct Day {
     pub work: f64,        // seconds what it is doing still takes: it stands still meanwhile
+    pub worked: f64,      // when it last was at something (Npc::age)
     pub left: Vec<Stack>, // dead: what lies on its body and the player has not searched
     task: Task,
     spent: f64, // seconds on the stage of a piece
@@ -105,11 +106,20 @@ pub struct Day {
 
 impl Day {
     pub fn new() -> Day {
-        Day { work: 0.0, left: Vec::new(), task: Task::Idle, spent: 0.0, offers: Vec::new(), searched: Vec::new(), given_up: Vec::new(), looked: Vec::new(), inside: None, home: None }
+        Day { work: 0.0, worked: -9.0, left: Vec::new(), task: Task::Idle, spent: 0.0, offers: Vec::new(), searched: Vec::new(), given_up: Vec::new(), looked: Vec::new(), inside: None, home: None }
     }
 
     pub fn busy(&self) -> bool {
         self.work > 0.0
+    }
+
+    // How many houses it has looked through, and where its own is.
+    pub fn has_looked(&self) -> usize {
+        self.looked.len()
+    }
+
+    pub fn home_at(&self) -> Option<[f64; 3]> {
+        self.home.map(|h| h.at)
     }
 
     fn gave_up(&self, what: u8, id: u32) -> bool {
@@ -938,6 +948,7 @@ impl Survival {
             return;
         }
         n.day.work -= STEP;
+        n.day.worked = n.age;
         if let Task::Board(o, piece) = task {
             if let Of::Gap(g) = o.of {
                 // the hammer is heard
