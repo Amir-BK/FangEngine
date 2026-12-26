@@ -28,7 +28,7 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
    stays leaning there. The crash is heard as today, 480 units times its size.
 4. **A stump and a log stay.** The log lies along the ground with its crown. It has one length for every 3.3 m (2 to 8). A length takes a quarter of the blows a common tree bears (a hatchet or a fire axe 2, a crowbar or a hammer 4, a bat 6); then it goes and its wood lies there: one piece, and in the first one to three lengths of the crown one more for
    the boughs. So a piece of wood costs about three blows, as before, and a tree is worth two to three times as many pieces and as many blows.
-5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
+5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. Only where a thick trunk lies too high to climb (46 units) and too low to walk under (52) does it stop a body: of 205 trees 4 % of their length, never more than 27 % of one. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
 6. **How long.** A log stays as long as its tree is gone: for the session, and beyond it near a base (a line `log` in `fang-base.txt`). At most 120; then the one farthest from the player goes.
 
 ## Houses
