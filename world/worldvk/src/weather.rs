@@ -1,4 +1,4 @@
-// weather - what the weather of the game (worldlib's skies.rs) looks like: FANG_WEATHER=auto (the seed's own spells) or clear, windy, rain, storm,
+// weather - what the weather of the game (worldlib's skies.rs) looks like: FANG_WEATHER=auto (the seed's own spells) or clear, mist, windy, rain, storm,
 // snow, blizzard (held); the console's `weather WORD`. Needs the richer look (FANG_VK_LOOK=1) and brings a time of day with it. Without it nothing here
 // does anything. FANG_REDUCE_FLASHES=1: lightning is one slow weak glow instead of a flicker.
 //
@@ -15,6 +15,7 @@ use fang::rng::Rng;
 use fangvk::gpu::Gpu;
 use flightlib::model::CameraKind;
 use fangvk::mesh::Vertex;
+use worldgen::hash::hash2;
 use worldgen::weather as rules;
 use worldlib::game::Game;
 use worldlib::obstacle::{Obstacle, KIND_BOX};
@@ -49,6 +50,10 @@ const FAIR_MORE: f32 = 0.08;
 const FAIR_SECONDS: f64 = 1500.0; // from one such change to the next
 const OVER_CLOUDS: [f32; 2] = [215.0, 300.0]; // the air is empty above this height, units
 const CLOUD_TOPS: [f32; 2] = [270.0, 400.0]; // and here one comes out of the clouds of bad weather into the sun
+const MIST: f32 = 0.034; // how dense the mist of a still night is at its thickest, by unit of way: half is hidden 60 m away
+const MIST_DEEP: f32 = 5.0; // and how deep it lies, units: about a house and a half
+const MIST_GOES: f64 = 0.15; // units a second that its banks drift
+const MIST_ROUND: f64 = 60.0; // it lies on the lowest ground this far round the camera, units, so that hills stand out of it
 const EAVES: f64 = 30.0; // how far a roof keeps the rain off beyond its walls, game units
 const LENS: f32 = 0.55; // nor nearer than this to any camera
 const CABIN: f32 = 0.9; // nothing falls nearer than this to a camera in a cockpit, units
@@ -71,6 +76,8 @@ pub struct Air {
     pub wet: f32,
     pub cover: f32,
     flash: f32,
+    pub mist: [f32; 4], // night.glsl's mist
+    mist_south: f32,    // and the last of its numbers
 }
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
@@ -103,6 +110,8 @@ impl Air {
             wet: s.wet as f32,
             cover: s.cover as f32,
             flash: s.flash(gentle).0 as f32,
+            mist: [0.0, MIST_DEEP, 0.0, 0.0],
+            mist_south: 0.0,
         }
     }
 
@@ -161,12 +170,43 @@ impl Air {
             thick = 0.0;
         }
         let reach = mix(200.0, 90.0, self.blizzard);
-        [self.wet, self.cover, self.rain, self.closed, thick, 1.0 / reach, eye, 0.0]
+        [self.wet, self.cover, self.rain, self.closed, thick, 1.0 / reach, eye, self.mist_south]
     }
 
     pub fn disc(&self) -> f32 {
         1.0 - self.grey
     }
+}
+
+// How much mist there is, 0 to 1. Not a spell of the rules, which are a port and know none: a night has it or not, by the seed and its number, and a
+// wet day brings some; it gathers after dusk, is thickest before dawn and gone by half past nine. Wind and rain drive it away.
+fn mist_of(s: &Skies, seed: u32, when: (f32, f32)) -> f32 {
+    if s.misty {
+        return 1.0;
+    }
+    if s.held == Some(rules::CLEAR) {
+        return 0.0;
+    }
+    let (h, days) = when;
+    let night = if h >= 12.0 { days as i32 + 1 } else { days as i32 };
+    let much = smooth(0.45, 0.95, hash2(seed as i32, night, 7741) as f32).max(0.6 * s.wet as f32);
+    let hour = if h >= 12.0 { 0.6 * smooth(19.5, 23.5, h) } else { (0.6 + 0.4 * smooth(0.0, 5.0, h)) * (1.0 - smooth(7.0, 9.5, h)) };
+    much * hour * (1.0 - smooth(0.30, 0.60, s.wind.strength as f32)) * (1.0 - 0.8 * s.rain.max(s.snow) as f32)
+}
+
+// The lowest ground or water round the camera, renderer units.
+fn low_ground(game: &Game) -> f32 {
+    let x = game.cam_pos.x as f64 * 100.0 + game.ox;
+    let y = game.cam_pos.z as f64 * 100.0 + game.oy;
+    let mut low = 1.0e9f64;
+    for i in 0..9 {
+        let gx = x + ((i % 3) as f64 - 1.0) * MIST_ROUND * 100.0;
+        let gy = y + ((i / 3) as f64 - 1.0) * MIST_ROUND * 100.0;
+        if game.world.get((gx / 1000.0).floor() as i32, (gy / 1000.0).floor() as i32).is_some() {
+            low = low.min(game.world.surface(gx, gy).max(game.world.water(gx, gy)));
+        }
+    }
+    if low > 1.0e8 { 0.0 } else { (low * 0.01) as f32 }
 }
 
 pub struct Weather {
@@ -177,6 +217,8 @@ pub struct Weather {
     eye: [f64; 3],       // the camera at the last frame, world, renderer units
     moves: Vec3,         // its speed, units a second, eased
     blown: [f64; 2],     // how far the wind has come since the start, renderer units, east and south
+    mist: f32,    // how much of it there is now, 0 to 1, eased
+    mist_at: f32, // and the height it lies at
     verts: Vec<Vertex>,
     roofs: Vec<Obstacle>,
     near: Vec<Obstacle>,
@@ -248,7 +290,7 @@ pub fn from_env(game: &mut Game, look: bool) {
         }
         game.skies = Skies::start(&game.world.seed, &v);
         if game.skies.is_none() {
-            eprintln!("worldvk: ignoring FANG_WEATHER={} (want auto, clear, windy, rain, storm, snow or blizzard)", v);
+            eprintln!("worldvk: ignoring FANG_WEATHER={} (want auto, clear, mist, windy, rain, storm, snow or blizzard)", v);
         }
     }
 }
@@ -265,10 +307,11 @@ pub fn command(game: &mut Game, word: &str) -> String {
         let known = s.set(word);
         game.skies = Some(s);
         if !known {
-            return "weather auto | clear | windy | rain | storm | snow | blizzard | off".to_string();
+            return "weather auto | clear | mist | windy | rain | storm | snow | blizzard | off".to_string();
         }
     }
     match &game.skies {
+        Some(s) if s.misty => "mist until you say otherwise".to_string(),
         Some(s) => match s.held {
             Some(k) => format!("{} until you say otherwise", rules::WORDS[k as usize]),
             None => format!("the world's own weather, now {}", s.word()),
@@ -315,6 +358,8 @@ impl Weather {
             fair: FAIR,
             clock: 0.0,
             force: 0.0,
+            mist: 0.0,
+            mist_at: 0.0,
         }
     }
 
@@ -333,7 +378,8 @@ impl Weather {
     }
 
     // Once a frame after the game's update: what is in the air moves on. Returns what the light needs, None without weather.
-    pub fn update(&mut self, game: &Game, dt: f32) -> Option<Air> {
+    // `when`: the hour and the midnights gone by.
+    pub fn update(&mut self, game: &Game, dt: f32, when: (f32, f32)) -> Option<Air> {
         self.clock += dt as f64;
         let to = self.fair_cover(game);
         // a change of the weather by hand takes some seconds, and the first frame has it at once
@@ -348,7 +394,20 @@ impl Weather {
                 return None;
             }
         };
-        let air = Air::new(s, self.gentle, game.cam_pos.y);
+        let mut air = Air::new(s, self.gentle, game.cam_pos.y);
+        let ease = if self.clock <= dt as f64 { 1.0 } else { 1.0 - exp2(-dt / 4.0) };
+        self.mist += (mist_of(s, game.world.seed.sh, when) - self.mist) * ease;
+        if self.mist > 0.002 {
+            let low = low_ground(game);
+            let far = (low - self.mist_at).abs() > 120.0; // somewhere else at once
+            self.mist_at += (low - self.mist_at) * (if far { 1.0 } else { ease });
+            // the banks go with the wind, very slowly; in the period of the shaders' noise
+            let go = self.clock * MIST_GOES;
+            let east = (game.ox * 0.01 + game.cam_pos.x as f64 - go) % 4096.0;
+            let south = (game.oy * 0.01 + game.cam_pos.z as f64 - 0.4 * go) % 4096.0;
+            air.mist = [MIST * self.mist, MIST_DEEP, self.mist_at, east as f32];
+            air.mist_south = south as f32;
+        }
         let step = dt as f64;
         let (rain, snow) = falls(s, &air);
         let eye = [game.ox * 0.01 + game.cam_pos.x as f64, game.cam_pos.y as f64, game.oy * 0.01 + game.cam_pos.z as f64];
