@@ -490,7 +490,7 @@ fn others(players: &[Player], at: usize) -> Vec<Other>
     let mut i = 0;
     while i < players.len() {
         let p = &players[i];
-        if i != at && p.here && p.placed && out.len() < 63 && p.feet.within(&players[at].feet, SEEN_FROM) {
+        if i != at && p.here && p.placed && p.seat.dive.is_none() && out.len() < 63 && p.feet.within(&players[at].feet, SEEN_FROM) {
             let s = p.feet.seen();
             out.push(Other { who: p.who, x: s.x, y: s.y, z: s.z, yaw: s.yaw, speed: s.speed, aside: s.aside, state: (s.state % COUNTS) + (p.fists.count % 4) * COUNTS });
         }
@@ -537,6 +537,11 @@ fn report(guests: &mut Vec<Guest>, isle: &mut Island, step: u32) {
                 g.tell(&isle.horde.told(step, shifted(c[0]), shifted(c[1])));
                 if let Some(t) = isle.rides.ride_told(p.who, step, p.answered) {
                     g.tell(&t);
+                }
+                if let Some(d) = p.seat.dive {
+                    if let Some(t) = rides::dive_told(&d, step, p.answered) {
+                        g.tell(&t);
+                    }
                 }
                 // (also the list of nobody, once, so that the last of them are taken away)
                 let had = p.seat.rolled;

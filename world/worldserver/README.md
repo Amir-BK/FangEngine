@@ -83,7 +83,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 11 pick | id u32, place u8, x u8, y u8, turned u8: what lies there into that cell; place 255: wherever there is room, as much of a stack as goes |
 | 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until another open; 0: no more, and nothing is told |
 | 13 board | kind u8 (0 car, 1 bicycle, 3 aeroplane, 4 helicopter), chunk u16, u16, which u16, id u32, place u8 (255: the first free one): into the vehicle with that record; `id` 0: into the seed's one of that kind, chunk and number (with another `id` those do not count). From a seat of the same vehicle: moving over |
-| 14 leave | nothing: out of the vehicle, if it is slow enough and there is room |
+| 14 leave | nothing: out of the vehicle, if it is slow enough and there is room; out of an aircraft that flies, from any place, into the air |
 
 | From the server | |
 |---|---|
@@ -102,9 +102,9 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 13 lies | id u32, item u8, count u16, x, y, z u32 as others have them: so a thing lies on the ground from now on; a count of 0: it is gone |
 | 14 cargo | id u32, there u8, count u8 (up to 250), entries as in 12: the garment (in the hands) and what is in it (place 16); or `there` 0 and no entries: it is gone, out of reach, or nothing to look into |
 | 15 herd | step u32, the middle chunk u16, u16, count u16, that many zombies: all within 3 chunks of it, 15 times a second |
-| 16 moved | why u8 (1: a zombie has caught it, 2: it was in an aircraft that has crashed): the player's figure has been taken away, and the next "now" has it somewhere else |
-| 17 seated | turn u8, id u32, place u8: from now on this is one's turn, and one sits in that place of that vehicle, or is on foot (`id` 0) |
-| 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it |
+| 16 moved | why u8 (1: a zombie has caught it, 2: it was in an aircraft that has crashed, 3: it came down too fast): the player's figure has been taken away, and the next "now" has it somewhere else |
+| 17 seated | turn u8, id u32, place u8: from now on this is one's turn, and one sits in that place of that vehicle, or is out (`id` 0), and then the place says how: 0 got out, 1 fell and is down, 2 was taken out, 3 jumped and is in the air, 4 has landed (the turn is the same as in the air) |
+| 18 ride | step u32, last input used u32, id u32, kind u8, then up to 200 bytes as a text: the vehicle one drives, as the game has it; or, with `id` 0 and kind 5, oneself in the air, after every "now" until one is down |
 | 19 rolls | step u32, count u8 (up to 64), that many of: id u32, x, y, z u32 as others have them, heading u16, pitch u16, roll u16, front wheels u8 (an aircraft's engine), speed u16 (25 bytes) |
 | 20 stands | id u32, kind u8, chunk u16, u16, which u16, how u8 (0 gone, 1 stands, 2 and 3 lies, 4 rolls or flies, 5 a wreck), x, y and heading as the bits of f64, style, look, paint u8, height u32, pitch u16, roll u16 (of a wreck, else 0), count u8 (up to 8), that many u16: who sits in each place (0: nobody) |
 | 21 heard | what u8 (1 a bicycle's bell, 2 somebody comes off one, 3 a car hits something or an aircraft crashes), how fast in m/s u8, x, y, z u32 as others have them: heard once, told to those within 100 m but not to who did it |
@@ -158,6 +158,9 @@ A wish to get in (13) is worked like one for a door, after everybody has moved: 
 
 Three things are heard once (21), by everybody within 100 m but the one who did it, whose own game has sounded already: a bicycle's bell (the bit `ride::BELL` going down in a rider's input that counts, at most every 12 steps), a rider coming off, and a car running into something, also one that rolls with nobody at the wheel.
 
+**Jumping.** Who leaves an aircraft that flies (off its wheels and more than 3 m up) is in the air: every input of its is one step of the fall, by the code that the game has for it, and it is told its bits (18, kind 5, `id` 0). The parachute is pulled with the held keys, or opens by itself near the ground. One in the air without a line falls on as with nothing pressed, and opens no door, picks up nothing, strikes nobody and gets into nothing. The others within 3 km are told of it among what rolls (19), under 2^31 and its number, and not among those who walk. It lands on the ground, on a roof or in the water; who comes down so fast that it would kill somebody healthy is carried off (16, why 3).
+However one leaves while off the ground (a line gone 15 s, the keeper, a place made for another), one is put on the ground below, or, over the sea or where there is no room, is looked for a spot as one who arrives.
+
 Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. A pilot whose line is gone keeps the stick until then, and the aircraft flies on as with nothing pressed (let go of, it would fall); after that it is alone, and who sits beside takes the stick by moving over (13, place 0), also in the air. The records are in the save, with their places empty after a restart.
 
 **Aircraft** are the An-2 and the helicopter of each airfield, and vehicles like the others: who is at the stick flies with his inputs, and one whose input does not count (it was pressed in another turn) still looks where it looked.
@@ -173,7 +176,7 @@ within 57 m only out of sight. Who has only just arrived is not noticed for 10 s
 One goes for the nearest of those it sees, but does not change its mind for a small difference; out of sight it still knows for 15 s where that one is. It hears steps, less through a wall and much less of who sneaks, and the cry of another one that has noticed somebody. How it chooses, sees and hears is proved (`minds`); walls, doors and ways
 are asked of `worldlib` (`horde.rs`). A shut door holds them. It is always day on a server so far.
 
-**Vehicles.** Who sits in a car or an aircraft is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
+**Vehicles.** Who sits in a car or an aircraft, or is in the air, is neither seen nor caught, but the zombies still come into the world round that one, and keep out of sight of it. On a bicycle one is seen and caught as on foot, and makes no sound of steps. A car that moves is heard from 450 to 900 game units (13.5 to 27 m) by how fast it goes (the most from 18 m/s),
 every 18 steps, also one that rolls with nobody in it, and an aircraft that moves as a car at its loudest; a car or an aircraft that runs into something from 650, a bicycle's bell from 330. A rider who comes off is heard by players and not by zombies, as in single player.
 
 **A stand-in for fights**, until the real ones come ([the design](../../docs/design/multiplayer.md#the-stand-in-until-slice-5)). A zombie near somebody whom it is after draws back and lunges, as in single player. If it has hold of the player at the end of the lunge, with nothing between, the player wakes at a landing place with all that it had. Who steps away in time, or stands behind a shut

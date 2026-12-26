@@ -1,11 +1,11 @@
-// Aircraft on the server, for tools/check-together.sh (docs/design/vehicles.md, V4c). Like the drivers of wheels.rs, whose players these are,
-// nobody here goes ahead of the server: they send what is pressed and take what the server says. Before the check the players are put beside
-// an An-2 at the end of a runway and beside a helicopter on its spot (`carry`). What the server says of the bits of a ride is held against
-// what the same code gives here, stepped with the inputs that the server says are in them.
+// Aircraft and jumps on the server, for tools/check-together.sh (docs/design/vehicles.md, V4c). Like the drivers of wheels.rs, whose players
+// these are, nobody here goes ahead of the server: they send what is pressed and take what the server says. Before the check the players are
+// put beside an An-2 at the end of a runway and beside a helicopter on its spot (`carry`). What the server says of the bits of a ride, of an
+// aircraft or of one in the air, is held against what the same code gives here, stepped with the inputs that the server says are in them.
 
 use worldlib::fleetair;
 use worldlib::fleet::{self, Home, Ride, Stand, DIVER, HELICOPTER, PLANE, STANDS, WRECK};
-use worldlib::ride::{LESS, MORE};
+use worldlib::ride::{DiveRide, LESS, MORE, OPEN};
 use worldlib::obstacle::Obstacle;
 use worldlib::walker::{self, Press, STEPS};
 use worldlib::world::World;
@@ -17,12 +17,14 @@ use crate::Check;
 const METRE: f64 = 1.0 / 0.03; // game units
 const AN2: u32 = 1; // the record that `carry` writes
 // The players.
-const PILOT: usize = 0; // of the An-2
-const SECOND: usize = 1;
+const PILOT: usize = 0; // of the An-2: at the end he leaves the parachute to the device
+const SECOND: usize = 1; // jumps from it and pulls
 const STAYS: usize = 2; // stands where they took off
 const FLIER: usize = 3; // of the helicopter
 const WITH: usize = 4;
 const RIDER: usize = 5; // sits in the helicopter to its end
+const LOW: usize = 6; // jumps from the An-2 too low
+const HIGH: usize = 7; // jumps from the helicopter and loses its line on the way down
 
 // ---- before the check
 
@@ -73,13 +75,13 @@ fn carry(mut world: World, save: &str, kept: &str) {
         if (third[0] - hatch[0]).hypot(third[1] - hatch[1]) < 220.0 * METRE {
             continue;
         }
-        let spots: Vec<(f64, f64, f64)> = [door, door, third, hatch, hatch, hatch].iter().map(|p| (p[0], p[1], p[2])).collect();
+        let spots: Vec<(f64, f64, f64)> = [door, door, third, hatch, hatch, hatch, door, hatch].iter().map(|p| (p[0], p[1], p[2])).collect();
         let moved = put_in(save, kept, &spots);
         std::fs::write(format!("{}.homes", kept), format!("{}{}", line_of(&plane), line_of(&heli))).unwrap();
         let mut records = Vec::new();
         record(&mut records, AN2, &(plane, stand, ride.bytes()), [(at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32], 0);
         let written = write_records(save, 1, &records);
-        check.line(written && moved == 6, &format!("an An-2 is written into the save at the end of a runway, and {} players put beside it and beside a helicopter", moved));
+        check.line(written && moved == 8, &format!("an An-2 is written into the save at the end of a runway, and {} players put beside it and beside a helicopter", moved));
         done = true;
         break;
     }
@@ -91,11 +93,54 @@ fn carry(mut world: World, save: &str, kept: &str) {
 
 // ---- what a ride's bits are held against
 
-// The ride that one player drives, as this program makes it from his inputs.
+// What one player's inputs step: the ride that it drives, or itself in the air.
+#[derive(Clone, Copy)]
+enum Body {
+    Sits(Ride),
+    Falls(DiveRide),
+}
+
+impl Body {
+    fn of(kind: u8, bits: &[u8]) -> Option<Body> {
+        if kind == DIVER { DiveRide::get(bits).map(Body::Falls) } else { Ride::from_bytes(kind, bits).map(Body::Sits) }
+    }
+
+    // What an input counts as when what was pressed in it does not count.
+    fn still(&self, press: &Press) -> Press {
+        match self {
+            Body::Sits(r) => r.still(press),
+            Body::Falls(d) => fleetair::still_diving(d),
+        }
+    }
+
+    fn step(&mut self, world: &mut World, press: &Press, near: &mut Vec<Obstacle>) {
+        match self {
+            Body::Sits(r) => {
+                let c = r.chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                let _ = fleet::step(world, r, Some(press), near);
+            }
+            Body::Falls(d) => {
+                let c = fleetair::feet_of(d).chunk();
+                world.settle(c[0], c[1], walker::NEAR);
+                let _ = fleetair::dive(world, d, press);
+            }
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Body::Sits(r) => r.bytes(),
+            Body::Falls(d) => d.bytes(),
+        }
+    }
+}
+
+// The ride or the dive of one player, as this program makes it from his inputs.
 struct Replay {
-    k: usize, // the player
-    id: u32,
-    ride: Option<Ride>,
+    k: usize,  // the player
+    id: u32,   // of the vehicle; 0: in the air
+    body: Option<Body>,
     turn: u8,
     upto: u32, // the last input that is in it
     seen: usize,
@@ -107,20 +152,20 @@ struct Replay {
 impl Replay {
     // Taken up anew: the next that is told is where it starts.
     fn new(g: &Gang, k: usize, id: u32) -> Replay {
-        Replay { k: k, id: id, ride: None, turn: g.all[k].turn, upto: 0, seen: g.all[k].ridden.len(), judged: 0, wrong: 0, let_go: 0 }
+        Replay { k: k, id: id, body: None, turn: g.all[k].turn, upto: 0, seen: g.all[k].ridden.len(), judged: 0, wrong: 0, let_go: 0 }
     }
 
     fn take(&mut self, world: &mut World, w: &Wheel) {
         while self.seen < w.ridden.len() {
             let r = &w.ridden[self.seen];
             self.seen += 1;
-            if r.id != self.id || r.kind == DIVER {
+            if r.id != self.id || (r.kind == DIVER) != (self.id == 0) {
                 continue;
             }
-            let mut ride = match self.ride {
-                Some(ride) => ride,
+            let mut body = match self.body {
+                Some(body) => body,
                 None => {
-                    self.ride = Ride::from_bytes(r.kind, &r.bits);
+                    self.body = Body::of(r.kind, &r.bits);
                     self.upto = r.answered;
                     continue;
                 }
@@ -129,7 +174,7 @@ impl Replay {
             let new: Vec<(Press, u8)> = w.pressed.iter().filter(|p| p.0 > self.upto && p.0 <= r.answered).map(|p| (p.1, p.2)).collect();
             self.upto = r.answered;
             if new.len() > 12 {
-                self.ride = Ride::from_bytes(r.kind, &r.bits);
+                self.body = Body::of(r.kind, &r.bits);
                 self.let_go += 1;
                 continue;
             }
@@ -138,17 +183,15 @@ impl Replay {
             }
             let mut near = Vec::new();
             for (press, turn) in new {
-                let press = if turn == self.turn { press } else { ride.still(&press) };
-                let c = ride.chunk();
-                world.settle(c[0], c[1], walker::NEAR);
-                let _ = fleet::step(world, &mut ride, Some(&press), &mut near);
+                let press = if turn == self.turn { press } else { body.still(&press) };
+                body.step(world, &press, &mut near);
             }
             self.judged += 1;
-            if ride.bytes() != r.bits {
+            if body.bytes() != r.bits {
                 self.wrong += 1;
-                self.ride = Ride::from_bytes(r.kind, &r.bits);
+                self.body = Body::of(r.kind, &r.bits);
             } else {
-                self.ride = Some(ride);
+                self.body = Some(body);
             }
         }
     }
@@ -161,7 +204,7 @@ impl Replay {
 
     // Inputs did not reach the server for a while: how many steps with nothing pressed give the next that is told? None of up to 900: not so.
     fn over_a_gap(&mut self, world: &mut World, g: &mut Gang) -> Option<u32> {
-        let (mut ride, k, seen) = (self.ride?, self.k, self.seen);
+        let (mut body, k, seen) = (self.body?, self.k, self.seen);
         if !g.until(10.0, move |g| g.all[k].ridden.len() > seen) {
             return None;
         }
@@ -171,25 +214,23 @@ impl Replay {
         self.upto = self.upto.max(r.answered);
         let mut near = Vec::new();
         for n in 0..900 {
-            if ride.bytes() == r.bits {
-                self.ride = Some(ride);
+            if body.bytes() == r.bits {
+                self.body = Some(body);
                 self.turn = g.all[k].turn;
                 return Some(n);
             }
-            let c = ride.chunk();
-            world.settle(c[0], c[1], walker::NEAR);
-            let press = ride.still(&fleetair::still_flying());
-            let _ = fleet::step(world, &mut ride, Some(&press), &mut near);
+            let press = body.still(&fleetair::still_flying());
+            body.step(world, &press, &mut near);
         }
         self.wrong += 1;
-        self.ride = Ride::from_bytes(r.kind, &r.bits);
+        self.body = Body::of(r.kind, &r.bits);
         self.turn = g.all[k].turn;
         None
     }
 
-    fn says(&self, check: &mut Check, what: &str) {
-        let ok = self.wrong == 0 && self.judged > 30 && self.let_go * 10 < self.judged;
-        check.line(ok, &format!("{}: every Ride that its pilot is told is bit for bit what this program makes of his inputs: {} told, {} not so, {} not judged", what, self.judged, self.wrong, self.let_go));
+    fn says(&self, check: &mut Check, what: &str, least: u32) {
+        let ok = self.wrong == 0 && self.judged > least && self.let_go * 10 < self.judged;
+        check.line(ok, &format!("{}: every Ride that is told is bit for bit what this program makes of the inputs: {} told, {} not so, {} not judged", what, self.judged, self.wrong, self.let_go));
     }
 }
 
@@ -206,8 +247,47 @@ fn rest_of(g: &mut Gang, k: usize) {
     g.all[k].pitch = 16384;
 }
 
+// Out of the door: true if it is in the air then, with nothing pressed yet.
+fn jumps(g: &mut Gang, k: usize) -> bool {
+    rest_of(g, k);
+    g.leave(k) && g.until(5.0, move |g| g.all[k].place == 3)
+}
+
+fn pulls(g: &mut Gang, k: usize, down: bool) {
+    g.all[k].keys.2 = if down { OPEN } else { 0 };
+}
+
+// The number among what moves of `k` in the air.
+fn diver(g: &Gang, k: usize) -> u32 {
+    fleetair::DIVERS + g.all[k].who as u32
+}
+
+// Since the mark, has `k` been told this?
+fn told(g: &Gang, k: usize, mark: usize, what: Said) -> bool {
+    g.all[k].said[mark..].contains(&what)
+}
+
 fn flat(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+// How many metres `k` is above what is below it.
+fn above(world: &mut World, g: &Gang, k: usize) -> f64 {
+    let o = g.all[k].own.unwrap_or([0.0; 3]);
+    settle_round(world, (o[0], o[1]), 1);
+    (o[2] - world.footing(o[0], o[1]).max(world.water(o[0], o[1]))) / METRE
+}
+
+// Is there dry ground below `k` and on for 180 m, along the way that it has come from `from`?
+fn dry_ahead(world: &mut World, g: &Gang, k: usize, from: [f64; 3]) -> bool {
+    let at = g.all[k].own.unwrap_or(from);
+    let far = flat(at, from).max(1.0);
+    (0..=6).all(|n| {
+        let on = n as f64 * 1000.0;
+        let p = (at[0] + (at[0] - from[0]) / far * on, at[1] + (at[1] - from[1]) / far * on);
+        settle_round(world, p, 1);
+        world.water(p.0, p.1) <= world.footing(p.0, p.1)
+    })
 }
 
 // Where `k` is told that the record stands, in game units.
@@ -221,7 +301,7 @@ fn seats(g: &Gang, k: usize, id: u32) -> Vec<u16> {
 
 // Where `k` is told that the vehicle that moves is, in game units: x, y, z.
 fn rolls_at(g: &Gang, k: usize, id: u32) -> Option<[f64; 3]> {
-    g.all[k].rolls.get(&id).map(|r| [r.x, r.y, r.z].map(|v| ((v as f64) - 2147483648.0) / 256.0))
+    g.all[k].rolls.get(&id).map(|(r, _)| [r.x, r.y, r.z].map(|v| ((v as f64) - 2147483648.0) / 256.0))
 }
 
 // ---- the check
@@ -250,29 +330,103 @@ fn ground(g: &mut Gang, check: &mut Check, an2: Home) {
     check.line(out && stood, "and out: it stands there for all, with nobody in it");
 }
 
-// Off the ground from the end of the runway: full lever, and after 20 s the nose held a little up, so that it climbs.
-fn take_off(g: &mut Gang, world: &mut World, check: &mut Check, an2: Home) -> Replay {
+// Off the ground from the end of the runway, four aboard: full lever, and after 20 s the nose held a little up, so that it climbs. One goes
+// out too low, one pulls, and the pilot leaves it to the device after the aircraft is let be.
+fn an2(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, an2: Home) {
     g.run(0.5);
-    let in_again = g.board(PILOT, an2, AN2) && g.board(SECOND, an2, AN2);
+    let in_again = g.board(PILOT, an2, AN2) && g.board(SECOND, an2, AN2) && g.board(LOW, an2, AN2);
+    check.line(in_again && g.all[PILOT].place == 0, "three get into the An-2 again");
     g.run(1.0);
     let mut replay = Replay::new(g, PILOT, AN2);
     let from = g.all[PILOT].seq;
-    let ground = g.all[PILOT].own.map_or(0.0, |o| o[2]);
-    let (mut far, mut high) = (0.0_f64, 0.0_f64);
-    let limit = g.now() + 75.0;
-    while g.now() < limit && (far < 1300.0 * METRE || high < 60.0 * METRE) {
+    let ground = height(g, PILOT);
+    let climb = |g: &mut Gang, world: &mut World, replay: &mut Replay| {
         let t = g.all[PILOT].seq - from;
-        let up = t > 20 * STEPS && t < 45 * STEPS;
-        stick(g, PILOT, if up { 96 } else { 128 }, MORE);
+        stick(g, PILOT, if t > 20 * STEPS as u32 { 96 } else { 128 }, MORE);
         g.frame();
         replay.take(world, &g.all[PILOT]);
-        if let (Some(at), Some(own)) = (rolls_at(g, STAYS, AN2), g.all[STAYS].own) {
-            far = far.max(flat(at, own));
+    };
+    // one goes out low, over dry land (water takes much of a fall)
+    let start = g.all[PILOT].own.unwrap_or([0.0; 3]);
+    let limit = g.now() + 60.0;
+    while g.now() < limit && !(height(g, PILOT) - ground >= 30.0 * METRE && dry_ahead(world, g, PILOT, start)) {
+        climb(g, world, &mut replay);
+    }
+    let mark = g.all[LOW].said.len();
+    let at = (height(g, LOW) - ground) / METRE;
+    let out = jumps(g, LOW);
+    let down = g.until(15.0, move |g| told(g, LOW, mark, Said::Moved(3)));
+    check.line(out && down, &format!("one goes out {:.0} m up and does not pull: carried off when it lands, and told why", at));
+    // (the ground rises and falls under the way out: what a parachute has room in is measured from what is below)
+    let limit = g.now() + 60.0;
+    while g.now() < limit && above(world, g, PILOT) < 80.0 {
+        climb(g, world, &mut replay);
+    }
+    // one pulls
+    let mark = g.all[SECOND].said.len();
+    let out = jumps(g, SECOND);
+    let turn = g.all[SECOND].turn;
+    let mut fall = Replay::new(g, SECOND, 0);
+    pulls(g, SECOND, true);
+    let (mut high, mut walks, mut open) = (0.0_f64, false, 0u8);
+    let limit = g.now() + 45.0;
+    // (the two hear of the landing each by his own line, so only the first seconds say something about who walks)
+    let in_the_air = g.now() + 6.0;
+    while g.now() < limit && g.all[SECOND].place == 3 {
+        climb(g, world, &mut replay);
+        fall.take(world, &g.all[SECOND]);
+        walks = walks || g.now() < in_the_air && g.all[PILOT].others.contains(&g.all[SECOND].who);
+        let id = diver(g, SECOND);
+        if let (Some(at), Some((r, _))) = (rolls_at(g, STAYS, id), g.all[STAYS].rolls.get(&id)) {
             high = high.max(at[2] - ground);
+            open = open.max(r.steer);
         }
     }
-    check.line(in_again && far >= 1300.0 * METRE && far <= 3100.0 * METRE && high >= 60.0 * METRE, &format!("it takes off: the one who stays is told of it {:.0} m away and {:.0} m up", far / METRE, high / METRE));
-    replay
+    pulls(g, SECOND, false);
+    let lands = g.all[SECOND].place == 4 && g.all[SECOND].turn == turn && !told(g, SECOND, mark, Said::Moved(3));
+    check.line(out && high > 40.0 * METRE && open == 255 && !walks, &format!("another jumps and pulls: the one who stays is told of it in the air, {:.0} m up and its canopy open ({} of 255), and nobody has it walking ({})", high / METRE, open, walks));
+    check.line(lands, "it lands, in the turn in which it jumped, and nobody carries it off");
+    fall.says(check, "its fall", 30);
+    g.run(0.5);
+    let was = g.all[SECOND].own.unwrap_or([0.0; 3]);
+    g.press(SECOND, 255, 128, 0, 1.0);
+    let went = flat(g.all[SECOND].own.unwrap_or([0.0; 3]), was) / METRE;
+    check.line(went > 0.5, &format!("and from then on it walks: {:.1} m in a second", went));
+    g.drop_line(SECOND);
+    // the pilot: up to where the device has room, the lever down, and out
+    let limit = g.now() + 90.0;
+    while g.now() < limit && above(world, g, PILOT) < 250.0 {
+        climb(g, world, &mut replay);
+    }
+    stick(g, PILOT, 128, LESS);
+    hover(g, world, &mut replay, 4.0);
+    replay.says(check, "the An-2", 300);
+    let mark = g.all[PILOT].said.len();
+    let out = jumps(g, PILOT);
+    let mut fall = Replay::new(g, PILOT, 0);
+    let free = g.until(5.0, |g| seats(g, STAYS, AN2).is_empty());
+    check.line(out && free, "the pilot jumps too: nobody is left aboard");
+    g.run(1.0);
+    fall.take(world, &g.all[PILOT]);
+    // its line breaks on the way down
+    fall.breaks(g);
+    g.run(4.0);
+    g.come_back(PILOT, url);
+    let back = g.until(10.0, |g| g.all[PILOT].who != 0 && g.all[PILOT].place == 3 && g.all[PILOT].id == 0);
+    let still = fall.over_a_gap(world, g);
+    check.line(back && still.map_or(false, |n| n > 60), &format!("its line breaks for 4 s on the way down: it has fallen on as with nothing pressed, {} steps", still.map_or(-1, |n| n as i32)));
+    let limit = g.now() + 60.0;
+    while g.now() < limit && g.all[PILOT].place == 3 {
+        g.frame();
+        fall.take(world, &g.all[PILOT]);
+    }
+    check.line(g.all[PILOT].place == 4 && !told(g, PILOT, mark, Said::Moved(3)), "it leaves the parachute to the device, and lands under it");
+    fall.says(check, "the pilot's fall", 15);
+    g.drop_line(PILOT);
+    let lies = g.until(200.0, |g| g.all[STAYS].stands.get(&AN2).map_or(false, |t| t.how == WRECK && t.tilt.0 != 0));
+    check.line(lies && seats(g, STAYS, AN2).is_empty(), "the aircraft comes down alone, and the one who stays is told that its wreck lies there");
+    let gone = g.until(40.0, |g| !g.all[STAYS].stands.contains_key(&AN2));
+    check.line(gone, "and before long that it is gone");
 }
 
 // The record of that kind that `k` is told of, if there is one: its number, how it is, and how high it lies.
@@ -287,6 +441,7 @@ fn height(g: &Gang, k: usize) -> f64 {
 
 // Frames go by, and what the one at the stick is told of his ride is held against what this program makes of it.
 fn hover(g: &mut Gang, world: &mut World, replay: &mut Replay, seconds: f64) {
+    // (the one who is at the stick, or in the air)
     let end = g.now() + seconds;
     while g.now() < end {
         g.frame();
@@ -295,8 +450,27 @@ fn hover(g: &mut Gang, world: &mut World, replay: &mut Replay, seconds: f64) {
     }
 }
 
+// One jumps from high up and loses its line: it falls on, and after 15 s it is put on the ground, out of the air.
+fn high(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, own: &mut Replay, ground: f64) {
+    let id = diver(g, HIGH);
+    let out = jumps(g, HIGH);
+    hover(g, world, own, 1.0);
+    g.drop_line(HIGH);
+    let dropped = std::time::Instant::now();
+    hover(g, world, own, 20.0);
+    let last = g.all[STAYS].rolls.get(&id).map(|(_, when)| when.saturating_duration_since(dropped).as_secs_f64());
+    let up = rolls_at(g, STAYS, id).map_or(0.0, |at| at[2] - ground);
+    check.line(out && last.map_or(false, |s| s > 13.0 && s < 18.0) && up > 30.0 * METRE, &format!("one jumps from high and loses its line: it is in the air for {:.0} s more, and then, still {:.0} m up, no more", last.unwrap_or(0.0), up / METRE));
+    g.come_back(HIGH, url);
+    let there = g.until(10.0, |g| g.all[HIGH].who != 0 && g.all[HIGH].own.is_some());
+    g.run(1.0);
+    let low = height(g, HIGH) - ground;
+    check.line(there && g.all[HIGH].id == 0 && g.all[HIGH].place != 3 && low < 20.0 * METRE, &format!("coming back it stands on the ground, {:.0} m above where the helicopter rose from", low / METRE));
+    g.drop_line(HIGH);
+}
+
 // The pilot's line breaks for 5 s, and then for longer than he keeps the stick: the other one takes it.
-fn breaks(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, replay: &mut Replay) {
+fn breaks(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, replay: &mut Replay, ground: f64) {
     let id = replay.id;
     let who = [g.all[FLIER].who, g.all[WITH].who];
     let low = height(g, WITH);
@@ -320,22 +494,22 @@ fn breaks(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, replay:
     stick(g, WITH, 128, 0);
     let mut own = Replay::new(g, WITH, id);
     hover(g, world, &mut own, 4.0);
-    own.says(check, "who took the stick");
+    own.says(check, "who took the stick", 30);
+    high(g, world, check, url, &mut own, ground);
     g.come_back(FLIER, url);
     let there = g.until(10.0, |g| g.all[FLIER].who != 0 && g.all[FLIER].own.is_some());
     g.run(1.0);
     let below = height(g, WITH) - height(g, FLIER);
     check.line(there && g.all[FLIER].id == 0 && below > 60.0 * METRE, &format!("who comes back after 20 s stands on the ground, {:.0} m under it", below / METRE));
-    // (the helicopter comes down there later: a wreck does not go while somebody is near it)
-    g.drop_line(FLIER);
 }
 
 // Two get into the helicopter and go up with it, the pilot's line breaks, and at the end the lever goes down and stays there.
 fn crash(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, heli: Home) {
+    let ground = height(g, FLIER);
     let first = g.board(FLIER, heli, 0);
     let second = g.board(WITH, heli, 0);
-    let third = g.board(RIDER, heli, 0);
-    check.line(first && second && third && g.all[FLIER].place == 0 && g.all[WITH].place == 1 && g.all[RIDER].place == 2, "three get into the helicopter");
+    let third = g.board(RIDER, heli, 0) && g.board(HIGH, heli, 0);
+    check.line(first && second && third && g.all[FLIER].place == 0 && g.all[WITH].place == 1 && g.all[RIDER].place == 2, "four get into the helicopter");
     let id = g.all[FLIER].id;
     g.run(1.0);
     let mut replay = Replay::new(g, FLIER, id);
@@ -345,8 +519,8 @@ fn crash(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, heli: Ho
         g.frame();
         replay.take(world, &g.all[FLIER]);
     }
-    breaks(g, world, check, url, &mut replay);
-    replay.says(check, "the helicopter");
+    breaks(g, world, check, url, &mut replay, ground);
+    replay.says(check, "the helicopter", 100);
     let marks = [g.all[WITH].said.len(), g.all[RIDER].said.len()];
     stick(g, WITH, 128, LESS);
     let hit = g.until(60.0, move |g| g.all[WITH].said[marks[0]..].contains(&Said::Moved(2)));
@@ -354,6 +528,10 @@ fn crash(g: &mut Gang, world: &mut World, check: &mut Check, url: &str, heli: Ho
     rest_of(g, WITH);
     let off = |g: &Gang, k: usize, mark: usize| g.all[k].said[mark..].contains(&Said::Moved(2)) && g.all[k].id == 0 && g.all[k].place == 2;
     check.line(hit && off(g, WITH, marks[0]) && off(g, RIDER, marks[1]), "the lever goes down and stays there: it comes down too hard, and both who are aboard are carried off, told why");
+    // (nobody is left near its spot, so that it can go)
+    for k in [FLIER, WITH, RIDER] {
+        g.drop_line(k);
+    }
     let lies = g.until(30.0, |g| told_of(g, STAYS, HELICOPTER).map_or(false, |(_, how, z)| how == WRECK && z != 0));
     let empty = seats(g, STAYS, id).is_empty();
     check.line(lies && empty, "the one who stays is told that its wreck lies there, how high, with nobody in it");
@@ -365,13 +543,11 @@ fn fly(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
     let mut check = Check::new();
     let homes = homes(kept);
     let mut g = Gang::new(url, word, stamp, kept);
-    check.line(g.arrive(1), "six come: two beside an An-2 at the end of a runway, one who stays there, three beside a helicopter");
+    check.line(g.arrive(1), "eight come: three beside an An-2 at the end of a runway, one who stays there, four beside a helicopter");
     g.run(1.0);
     ground(&mut g, &mut check, homes[0]);
-    let replay = take_off(&mut g, &mut world, &mut check, homes[0]);
-    replay.says(&mut check, "the An-2");
-    rest_of(&mut g, PILOT);
     crash(&mut g, &mut world, &mut check, url, homes[1]);
+    an2(&mut g, &mut world, &mut check, url, homes[0]);
     end(&check);
 }
 

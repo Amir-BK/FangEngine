@@ -11,7 +11,7 @@
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
-//   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with six), see airmen.rs
+//   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with eight), see airmen.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs

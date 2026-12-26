@@ -208,7 +208,8 @@ impl Horde {
                 let s = p.feet.seen();
                 let c = p.feet.chunk();
                 let kind = rides.kind_of(p.who);
-                let shut = kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER);
+                // (nor one who is in the air)
+                let shut = kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER) || p.seat.dive.is_some();
                 out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: shut, rides: shut || kind == Some(BIKE) });
             }
         }

@@ -3,8 +3,8 @@
 # players, with 100 ms of delay and 40 of unevenness each way: prediction, the others' figures, doors, two in one house and at one cupboard, a thing on the ground, cheats, broken lines; then the
 # server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; four do
 # by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
-# through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs); and six fly an An-2
-# and a helicopter (netwalk's airmen.rs). Four minutes.
+# through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs); and eight fly an An-2
+# and a helicopter and jump from them (netwalk's airmen.rs). Six minutes.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 #   bash tools/check-together.sh --only air           only the lane of aircraft and jumps (netwalk's airmen.rs)
@@ -33,7 +33,7 @@ mv -f "$O/netwalk.new" "$O/netwalk"
 # on a port of its own; it ends by itself after three minutes
 # (--caught stay, for all of them: whom a zombie catches stays here, for these players have to be where they are; tools/check-horde.sh has those that are carried off)
 PORT=$((20000 + RANDOM % 20000))
-# (aircraft and jumps, a port and a save of its own: six come and are put beside an An-2 and a helicopter, see netwalk's airmen.rs; `--only air`: this alone)
+# (aircraft and jumps, a port and a save of its own: eight come and are put beside an An-2 and a helicopter, see netwalk's airmen.rs; `--only air`: this alone)
 air() {
   local url=ws://127.0.0.1:$((PORT + 5))/ s rc
   serve() {
@@ -44,11 +44,11 @@ air() {
   }
   rm -f "$T/air" "$T"/air.*
   serve air-come 3000
-  timeout 120 "$O/netwalk" come $url sesame "$O/air-kept.txt" 6; rc=$?
+  timeout 120 "$O/netwalk" come $url sesame "$O/air-kept.txt" 8; rc=$?
   kill $s; wait $s
   [ $rc = 0 ] && "$O/netwalk" airmen carry "$T/air" "$O/air-kept.txt" || return 1
-  serve air 18000
-  timeout 500 "$O/netwalk" airmen fly $url sesame "$O/air-kept.txt"; rc=$?
+  serve air 21000
+  timeout 600 "$O/netwalk" airmen fly $url sesame "$O/air-kept.txt"; rc=$?
   kill $s; wait $s
   return $rc
 }

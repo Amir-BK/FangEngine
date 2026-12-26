@@ -57,7 +57,7 @@ pub struct Wheel {
     pub pitch: u16,
     pub pressed: Vec<(u32, Press, u8)>, // every input that was sent: its number, what was pressed, the turn
     pub ridden: Vec<Ridden>,
-    pub rolls: HashMap<u32, Roll>, // the last that was told of each vehicle or jumper
+    pub rolls: HashMap<u32, (Roll, Instant)>, // the last that was told of each vehicle or jumper, and when
     pub rolls_far: f64,            // the farthest one of them was from where he stood when told, game units
     pub others: Vec<u16>,          // who walks near him, by the last message of the step
     pub keys: (u8, u8, u16, u16), // ahead, aside, held, yaw
@@ -245,7 +245,7 @@ impl Wheel {
                             let at = |v: u32| ((v as f64) - 2147483648.0) / 256.0;
                             self.rolls_far = self.rolls_far.max((at(r.x) - own[0]).hypot(at(r.y) - own[1]));
                         }
-                        self.rolls.insert(r.id, r);
+                        self.rolls.insert(r.id, (r, Instant::now()));
                     }
                 }
                 Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats, z, pitch, roll }) => {
