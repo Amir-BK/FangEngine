@@ -59,7 +59,7 @@ wheels() {
 }
 heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
 driver() { wheels driver $((PORT + 7)) driver "car:0"; }
-cyclist() { wheels cyclist $((PORT + 8)) cyclist "bike:0 foot:0"; }
+cyclist() { wheels cyclist $((PORT + 8)) cyclist "bike:0 foot:0 bike:1 foot:1 bike:2 foot:2 bike:3 foot:3"; }
 meet() {
   local url=ws://127.0.0.1:$PORT/ rc=0
   gather meet $PORT 3 0 0 1 || return 1
