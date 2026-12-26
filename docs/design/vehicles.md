@@ -633,6 +633,13 @@ Protocol 12; the save stays format 6. The rules are worldlib's (`cardrive.rs`, `
 
 **The server's console**: `vehicles` (each record: its number, what, where, how, who sits in it), `home NUMBER` (that one goes back to its place if nobody sits in it, whoever is near), and their number in `status`.
 
+#### As built: the loose ends, the rules and the players' side
+
+- **The rules** are `cardrive::drive_on` with a `Way`, `fleet.rs` ("a car against what is in its way") and `felled.rs`. The game for one drives by the same function without a `Way`, and its numbers are what they were. `stepcheck fences` runs their part alone (25 s).
+- **Shown** (`splinters.rs`): planks, a falling trunk or post, and a crack, by the pieces of the game for one. One's own as soon as one's game goes ahead through it; another's on `Broke`, thrown the way of the nearest car that moves, within 100 m. If the server should not agree, the planks have flown and the fence stands.
+- **The picture** of the chunk is made again without the thing by the queue that makes chunks, so a few frames after `Broke`, twice the work of one chunk. What is solid changes at once.
+- **A picture of it** without a server: `bash tools/sea-shots.sh fence`.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").
