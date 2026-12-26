@@ -79,10 +79,11 @@ A siege is a crowd that knows where somebody is and cannot get at them. The rule
 
 **The crowd**
 
-1. **It spreads.** Everybody takes the cheapest way in, as now (way, plus what the door or the boards still bear), but a place with its front row full costs 400 more for each one who waits there. The front row: a door 3, a window 1, a hole 2, a length of wall 4. So twelve come at three to five places, not at one.
+1. **It spreads.** Until now everybody goes to the nearest outer door, however strong it is and however many stand there; only windows are weighed against it. From now on each way in has a price: the way there, 100 for each blow it still bears, 700 more for the climb through a window, and 400 for each one who waits there behind the front row. The front row: a door 3, a window 1, a hole 2, a length of wall 4. Everybody takes the cheapest and **stays with it** until it is open or something else gives way (the way is worked out anew every 0.15 s, so without that they would run to and fro between two doors). So twelve come at three to five places, not at one.
 2. **It presses.** Those who wait push: the blows on that place count 15 % more for each of them, at most double.
 3. **It breaks weak walls**, last of all, as they bear the most. In a walker's blows a piece: a fence 4, a wall between rooms 12, siding 24, render 36; brick 72, and only from brutes; concrete never. Two pieces make a way in. (A door bears 6, with a plated beam 33, a window with four planks 16.)
    Four walkers are through a wooden wall in about 25 s, a brute through a brick one in about a minute and a half.
+   The prices keep walls last by themselves: a plain door costs 600, a barred one with a plated beam 4,200, a window with planks and plate 4,700, a way through siding 4,800, through render 7,200.
 4. **A breach calls.** Where something gives way, everybody within 20 m goes there for 20 s and leaves the other places.
 
 **The course** (arcade: the night's pack and the hordes that are there now, with the numbers they have now)
