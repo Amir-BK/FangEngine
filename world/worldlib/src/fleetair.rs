@@ -80,6 +80,32 @@ fn about(world: &mut World, cx: i32, cy: i32) -> Vec<Parked> {
     out
 }
 
+// The seed's aircraft of the airfields that a square of the world touches, for the picture: into `out`. False: an airfield there is not
+// placed yet (that takes some milliseconds, and the host does it a step a frame), and `out` is as it was.
+pub fn parked_over(world: &mut World, x0: f64, y0: f64, x1: f64, y1: f64, out: &mut Vec<Parked>) -> bool {
+    let seed = world.seed;
+    if world.cache.air.missing(&seed, x0, y0, x1, y1).is_some() {
+        return false;
+    }
+    let mut fields: Vec<Airfield> = Vec::new();
+    let c = &mut world.cache;
+    c.air.near(&seed, &mut c.towns, &mut c.lakes, x0, y0, x1, y1, &mut fields);
+    out.clear();
+    on_the_aprons(&fields, out);
+    true
+}
+
+// The two on each airfield's apron.
+fn on_the_aprons(fields: &[Airfield], out: &mut Vec<Parked>) {
+    for af in fields.iter() {
+        let d = af.park_dir();
+        for rotor in [false, true] {
+            let p = flight::spot(af, rotor);
+            out.push(Parked { kind: if rotor { HELICOPTER } else { PLANE }, x: p.0, y: p.1, angle: atan2_fine(d.1, d.0) });
+        }
+    }
+}
+
 // The seed's aircraft whose spot is in a chunk: at most one of a kind.
 pub fn parked_in(world: &mut World, cx: i32, cy: i32) -> Vec<Parked> {
     let mut list = about(world, cx, cy);

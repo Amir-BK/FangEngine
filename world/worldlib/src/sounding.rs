@@ -1,5 +1,5 @@
 // sounding - what makes a sound in the world this frame: the engine and tyres of the driven car, the player's aeroplane, the nearest of
-// the others, in a shared world the nearest cars and bicycles that others roll, the air, the weather (weather_sounds.rs), and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
+// the others, in a shared world the nearest cars and bicycles that others roll and the nearest aircraft of others, the air, the weather (weather_sounds.rs), and what rings once (survive_sounds.rs: steps, shots, doors, voices). Data only: it reads the game and changes nothing, knows no synthesiser, and names patches (sounds/*.patch),
 // presets and inputs by their words. Whoever plays it (worldvk's sound.rs) looks them up.
 //
 // Places are metres from the camera, in the renderer's axes (x east, y up, z south); `motion` is how fast the thing moves away from
@@ -14,7 +14,9 @@ use crate::boatmodel::{FERRY, MOTOR};
 use crate::cars::heavy;
 use crate::convoy::Rolling;
 use crate::fleet::{BIKE as KIND_BIKE, CAR as KIND_CAR};
+use crate::fleetair;
 use crate::flight::GU;
+use crate::flightshown;
 use crate::game::Game;
 use crate::obstacle::Obstacle;
 use crate::survive_signal;
@@ -48,6 +50,9 @@ const BIKE_TYRES: u32 = 15;
 const BIKE_NEAR: f32 = 5.0; // (its camera is 6 m off)
 const ROLLING: u32 = 0x4000_0000; // and twice the record's number: the others' vehicles of a shared world, 1 more for the tyres
 const ROLLING_FAR: f32 = 250.0; // metres: none of them is heard from farther off
+const FLYING: u32 = 0x1000_0000; // and the record's number: the engines of others' aircraft in a shared world,
+const FLYING_NEAREST: usize = 2; // so many of them, the nearest,
+const FLYING_FAR: f32 = 3000.0; // heard as far as they are seen (fleetair::TOLD_FROM)
 
 #[derive(Clone)]
 pub struct Emitter {
@@ -303,6 +308,7 @@ pub fn sounds(game: &Game, once: &mut Once, dt: f32, out: &mut Vec<Emitter>) {
 
     let (walls, keeps) = if indoors { (HOUSE, HOUSE_KEEPS) } else { (passes, 1.0) };
     rolling(game, &from_camera, ear, walls, keeps, out);
+    flying(game, &from_camera, ear, walls, keeps, out);
     rivers(game, cam, walls, keeps, out);
     radio(game, &from_camera, out);
 
@@ -375,6 +381,39 @@ fn rolling<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3
             e.passes = passes;
             out.push(e);
         }
+    }
+}
+
+// In a shared world, the engines of the nearest two aircraft that others have, in the air or on the ground.
+fn flying<F: Fn(f64, f64, f64) -> Vec3>(game: &Game, from_camera: &F, ear: Vec3, passes: f32, keeps: f32, out: &mut Vec<Emitter>) {
+    let led = match &game.led {
+        Some(l) => l,
+        None => return,
+    };
+    let own = match (led.convoy.mine, &game.flight) {
+        (Some(m), Some(f)) if f.aboard => m.id,
+        _ => 0,
+    };
+    let mut near: Vec<(f32, &Rolling)> = Vec::new();
+    for v in led.convoy.rolling.iter() {
+        let far = from_camera(v.x, v.y, v.z).length();
+        if !fleetair::is_aircraft(v.kind) || v.id == own || v.steer <= 0.0 || far > FLYING_FAR {
+            continue;
+        }
+        let mut k = 0;
+        while k < near.len() && near[k].0 <= far {
+            k += 1;
+        }
+        near.insert(k, (far, v));
+        near.truncate(FLYING_NEAREST);
+    }
+    for &(far, v) in near.iter() {
+        let speed = (v.speed / GU) as f32;
+        let a = v.angle as f32;
+        let motion = Vec3::new(fang::math::cos(a) * speed, 0.0, fang::math::sin(a) * speed) - ear;
+        let gain = 0.9 * keeps * unit((1.0 - far / FLYING_FAR) * 4.0); // no edge at the end of the range
+        let turns = v.steer as f32 * flightshown::full_rpm(v.kind == fleetair::HELICOPTER);
+        out.push(Emitter { key: FLYING | (v.id & 0x0fff_ffff), patch: "motor", preset: "aeroplane", at: from_camera(v.x, v.y, v.z), motion: motion, near: PLANE_NEAR, gain: gain, passes: passes, side: None, once: None, inputs: vec![("rpm", turns), ("load", v.steer as f32), ("pop", 0.0)] });
     }
 }
 

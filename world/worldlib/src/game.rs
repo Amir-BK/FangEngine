@@ -1271,6 +1271,7 @@ impl Game {
             if let Some(v) = f.view_other(&self.world, self.ox, self.oy, cam, self.reach) {
                 out.push(v);
             }
+            f.other_views(self.ox, self.oy, cam, self.standing_reach(), &mut out);
         }
         out
     }
@@ -2148,6 +2149,10 @@ impl Game {
             b.hurry(input.dt);
         }
         if let Some(led) = &self.led {
+            let reach = self.standing_reach();
+            if let Some(f) = self.flight.as_mut() {
+                f.others(&mut self.world, &led.convoy, (self.cam.x, self.cam.y), reach, input.dt);
+            }
             if let Some(c) = self.cars.as_mut() {
                 c.others(&self.world, &led.convoy, input.dt);
             }
