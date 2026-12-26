@@ -7,6 +7,11 @@
 // "Piece one: going ahead"). The server's word for that is the ride behind each answer, held bit for bit against what was here. An input
 // is pressed in a turn (the server's count of one's getting in and out): one of another turn than one's own, or of the ones after a fall,
 // is a step with nothing pressed, here as there. Who sits beside the driver moves nothing.
+//
+// At the stick of an aircraft it is as at the wheel. Out of the door (docs/design/vehicles.md, "Aircraft, jumps and parachutes") the server
+// says so, with no guess before, and behind each answer how one falls: each input from there on is one step in the air (fleetair::dive),
+// held against the server's in the same way. Down one is by the same input on both sides (fleetair::lands), and walks from the next one on;
+// where one side has it sooner, the server's word decides.
 
 use fang::math::exp2;
 use survival::bag::{self, Bag, Cell, Entry};
@@ -17,11 +22,12 @@ use crate::character::{wrap_angle, Character};
 use crate::convoy::{Convoy, Rolling};
 use crate::doorways::DoorName;
 use crate::fleet::{self, Home, Ride};
-use crate::fleetair::air_of;
+use crate::fleetair::{self, air_of, DIVER};
 use crate::obstacle::Obstacle;
-use crate::ride::{BikeRide, CarRide};
+use crate::ride::{self, BikeRide, CarRide, DiveRide, Flown, ASSIST, BRAKE, FLAPS};
 use crate::shared::Nearby;
 use crate::shelves::{Shelves, Target};
+use crate::skydive::{self, Landed};
 use crate::standin::Blows;
 use crate::walker::{self, Feet, Press, STEP};
 use crate::world::World;
@@ -32,13 +38,28 @@ const EASE: f32 = 15.0; // halvings a second of a difference: a tenth is left af
 const QUEUE_SEEN: u32 = 15; // answers (a second): if inputs waited at the server in every one of them, the line has none left to give, and
 const SLOWER: f32 = 0.95; // the clock here goes slower until they are used up. (It may also just be a fast clock.)
 const JUMP: f64 = 200.0; // game units (6 m): a difference larger than this is not eased but shown
+const TAPS: u16 = FLAPS | ASSIST | BRAKE; // at the stick: keys that may be down for less than a step and have to be seen all the same
+
+// Tell::Seated on foot (`id` 0): how one came to be there, where that is the air.
+pub const JUMPED: u8 = 3;
+pub const LANDED: u8 = 4;
 
 // Where an input has left what it moved.
 #[derive(Clone, Copy)]
 enum After {
     Foot(Feet),
     Wheel(Ride),
+    Air(DiveRide),
     Still, // it moved nothing: a seat beside the driver, or no vehicle to move (yet, or the rider is off it)
+}
+
+// Out of the door, until the server says that one is down.
+#[derive(Clone, Copy)]
+enum Aloft {
+    No,
+    Waits,           // one has jumped, and no word yet of how one falls: an input moves nothing
+    Falls(DiveRide), // after the last input taken
+    Down,            // down here: one walks, and the server has not said so yet
 }
 
 // An input that the server has not answered: what was pressed, and the turn it was pressed in. What of it counts is worked out anew each
@@ -111,6 +132,20 @@ pub struct Led {
     fell: Option<u32>,  // the input that the rider came off with
     falls: bool,        // the server has said that it came off: the next answer names the input
     off_turn: f64,      // what is left to ease away of the vehicle's heading
+    aloft: Aloft,
+    dive_before: Option<DiveRide>, // one step earlier
+    air_base: Option<(u32, DiveRide)>,  // the server's fall, after that input
+    at_air: (u32, Option<DiveRide>),    // the input answered last in the air, and how one fell after it here
+    down_at: Option<u32>,               // the input that one came down with here
+    short: Option<DiveRide>,            // the server has one down and it is not so here: how one fell
+    amiss: bool,                        // ... and the next answer is not held against what was here: it is taken
+    told_down: Option<Landed>,          // the landing that the picture has been told of
+    pub landed: Option<Landed>,         // one has come down: for the picture (whoever shows it takes it)
+    pub off_air: u32,                   // falls of the server's that were not as here (they are in `corrected` too)
+    taps: u16,  // at the stick: what has been tapped since the last input,
+    notches: i32, // and how far the wheel has been turned
+    pub took: bool,  // the stick was taken with R, which is still down (shared.rs)
+    pub pulls: bool, // the parachute has been asked for (flightkeys.rs)
     pub bump: f64,      // the speed that one's own vehicle has run into something at, since this was last put back
     pub came_off: bool, // the server has said that one came off a bicycle (whoever shows it puts this back)
     pub said: Vec<&'static str>, // why something that was asked for is not asked of the server: to be shown
@@ -169,7 +204,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -199,6 +234,7 @@ impl Led {
         self.said.clear();
         self.nearby = None;
         self.leave_wheel();
+        self.leave_air();
     }
 
     // Nothing is driven any more, or not yet.
@@ -211,19 +247,55 @@ impl Led {
         self.off_turn = 0.0;
         self.bump = 0.0;
         self.seen = None;
+        self.taps = 0;
+        self.notches = 0;
+    }
+
+    // Nobody is in the air any more.
+    fn leave_air(&mut self) {
+        self.aloft = Aloft::No;
+        self.dive_before = None;
+        self.air_base = None;
+        self.at_air = (0, None);
+        self.down_at = None;
+        self.short = None;
+        self.amiss = false;
+        self.told_down = None;
+        self.landed = None;
+        self.pulls = false;
     }
 
     // The server's word about seats: from now on this is one's turn, in that place of that vehicle, or (`id` 0) on foot, where the next
-    // answer has the figure. `place` then says how it came to be there: 0 got out, 1 fell and is down, 2 taken out.
+    // answer has the figure. `place` then says how it came to be there: 0 got out, 1 fell and is down, 2 taken out, 3 jumped and in the
+    // air, 4 down again (the turn is as it was, and what is pressed goes on as walking).
     pub fn seated(&mut self, turn: u8, id: u32, place: u8) {
         self.turn = turn;
         self.convoy.seated(id, place);
+        if id == 0 && place == LANDED {
+            match self.aloft {
+                Aloft::Falls(d) => self.short = Some(d),
+                Aloft::Waits => {}
+                // (down here too: the next answer is held against what was walked, as any)
+                _ => {
+                    self.aloft = Aloft::No;
+                    return;
+                }
+            }
+            self.aloft = Aloft::No;
+            self.air_base = None;
+            self.amiss = true;
+            return;
+        }
         self.leave_wheel();
+        self.leave_air();
         self.nearby = None;
         if id == 0 {
             self.placed = false;
             self.falls = place == 1;
             self.came_off = self.came_off || place == 1;
+            if place == JUMPED {
+                self.aloft = Aloft::Waits;
+            }
         } else {
             // (whoever has got into something is up again)
             self.fell = None;
@@ -243,6 +315,70 @@ impl Led {
         // (whoever sat somewhere has been told that it is out of it before this)
         self.convoy.mine = None;
         self.leave_wheel();
+        self.leave_air();
+    }
+
+    // ---- what one is in the air
+
+    // Out of the door and not down: the picture is a fall's.
+    pub fn in_air(&self) -> bool {
+        matches!(self.aloft, Aloft::Waits | Aloft::Falls(_))
+    }
+
+    // How one falls, after the last input taken.
+    pub fn falling(&self) -> Option<DiveRide> {
+        match self.aloft {
+            Aloft::Falls(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    // One's own fall as it is to be drawn: after the last two inputs, how far the picture is from the one to the other, and what is left of
+    // a correction (game units).
+    pub fn fall_shown(&self) -> Option<(DiveRide, DiveRide, f64, [f64; 3])> {
+        let now = self.falling()?;
+        Some((self.dive_before.unwrap_or(now), now, (self.since / STEP).max(0.0).min(1.0) as f64, self.off))
+    }
+
+    // And one's own aircraft at the stick, the heading last in what is left.
+    pub fn stick_shown(&self) -> Option<(Flown, Flown, f64, [f64; 4])> {
+        let now = match self.ride {
+            Some(Ride::Air(r)) => r,
+            _ => return None,
+        };
+        let before = match self.ride_before {
+            Some(Ride::Air(r)) => r,
+            _ => now,
+        };
+        Some((before, now, (self.since / STEP).max(0.0).min(1.0) as f64, [self.off[0], self.off[1], self.off[2], self.off_turn]))
+    }
+
+    // The chunks that have to be there by the time what one is in comes (a world for many asks an eye for each).
+    pub fn ahead(&self) -> Vec<[i32; 2]> {
+        match (self.ride, self.falling()) {
+            (Some(r), _) => fleet::chunks_soon(&r),
+            (None, Some(d)) => fleetair::dive_soon(&d),
+            (None, None) => Vec::new(),
+        }
+    }
+
+    // Where the figure is seen, on foot or in the air.
+    fn figure_at(&self) -> [f64; 3] {
+        match self.fall_shown() {
+            Some((a, b, t, off)) => {
+                let f = f64::from_bits;
+                [mix(f(a.at[0]), f(b.at[0]), t) + off[0], mix(f(a.at[1]), f(b.at[1]), t) + off[1], mix(f(a.at[2]), f(b.at[2]), t) + off[2]]
+            }
+            None => self.shown().at,
+        }
+    }
+
+    // The picture is told of a landing once, however often the steps to it are taken.
+    fn come_down(&mut self, l: Landed) {
+        if self.told_down != Some(l) {
+            self.told_down = Some(l);
+            self.landed = Some(l);
+        }
     }
 
     // ---- what one asks to have done with one's things (the server does it, and tells what is so then)
@@ -316,16 +452,48 @@ impl Led {
         let c = ride.chunk();
         world.settle(c[0], c[1], walker::NEAR);
         let went = fleet::step(world, &mut ride, Some(press), &mut self.near);
-        if went.fell {
+        // (whoever is in an aircraft that crashes is carried off, and is not down as who comes off a bicycle is)
+        if went.fell && !matches!(ride, Ride::Air(_)) {
             self.fell = Some(seq);
         }
         self.ride = Some(ride);
         (After::Wheel(ride), went.bump)
     }
 
-    // Input `seq`, pressed in `turn`, moves what there is to move: the figure, the vehicle that one drives, or nothing.
+    // One step in the air with what counts of input `seq`; the one that comes down puts the figure on its feet.
+    fn drop_step(&mut self, world: &mut World, mut d: DiveRide, seq: u32, press: &Press) -> After {
+        let c = d.chunk();
+        world.settle(c[0], c[1], walker::NEAR);
+        self.dive_before = Some(d);
+        self.before = self.feet;
+        match fleetair::dive(world, &mut d, press) {
+            None => {
+                self.aloft = Aloft::Falls(d);
+                self.feet = fleetair::feet_of(&d);
+                After::Air(d)
+            }
+            Some(l) => {
+                self.aloft = Aloft::Down;
+                self.down_at = Some(seq);
+                self.feet = fleetair::lands(world, &l, &mut self.near);
+                self.come_down(l);
+                After::Foot(self.feet)
+            }
+        }
+    }
+
+    // Input `seq`, pressed in `turn`, moves what there is to move: the figure, the vehicle that one drives, one in the air, or nothing.
     fn take(&mut self, world: &mut World, body: &mut Character, seq: u32, turn: u8, press: &Press) -> (After, f64) {
         let counts = turn == self.turn && !self.is_down(seq);
+        match self.aloft {
+            Aloft::Waits => return (After::Still, 0.0),
+            // (in the air nothing pressed is going on as one faces: a look of 0 would turn one north)
+            Aloft::Falls(d) => {
+                let counted = if counts { *press } else { fleetair::still_diving(&d) };
+                return (self.drop_step(world, d, seq, &counted), 0.0);
+            }
+            _ => {}
+        }
         // (what "nothing pressed" is goes by what one is in: at a stick a look would be the stick)
         let counted = match (&self.ride, self.convoy.mine) {
             _ if counts => *press,
@@ -342,9 +510,20 @@ impl Led {
         }
     }
 
-    // The inputs without an answer, from where the figure is now, or the vehicle from where the server has had it.
+    // The inputs without an answer, from where the figure is now, or the vehicle or the fall from where the server has had it.
     fn walk_kept(&mut self, world: &mut World, body: &mut Character) {
         let from = match (self.convoy.mine, self.base) {
+            (None, _) if !matches!(self.aloft, Aloft::No) => match self.air_base {
+                Some((from, d)) => {
+                    self.aloft = Aloft::Falls(d);
+                    self.dive_before = Some(d);
+                    self.down_at = None;
+                    self.feet = fleetair::feet_of(&d);
+                    self.before = self.feet;
+                    from
+                }
+                None => return,
+            },
             (None, _) => 0,
             (Some(_), Some((from, ride))) => {
                 // (a fall that was still to come is looked for anew)
@@ -373,13 +552,21 @@ impl Led {
         if self.kept.len() >= KEPT_MOST {
             self.before = self.feet;
             self.ride_before = self.ride;
+            self.dive_before = self.falling();
             return false;
         }
         let mut press = *press;
-        if self.convoy.mine.is_none() {
+        if self.convoy.mine.is_none() && !self.in_air() {
             press.held |= self.blows.step(self.strikes);
         }
         self.strikes = false;
+        press.held |= self.taps;
+        self.taps = 0;
+        if self.notches != 0 {
+            let turned = ((press.held >> 8) as u8 as i8) as i32 + self.notches;
+            press.held = (press.held & 0x00ff) | ride::notches(turned.max(-127).min(127) as i8);
+            self.notches = 0;
+        }
         self.seq += 1;
         let (seq, turn) = (self.seq, self.turn.wrapping_add(self.askew));
         let (after, bump) = self.take(world, body, seq, turn, &press);
@@ -387,6 +574,11 @@ impl Led {
         self.kept.push(Kept { seq: seq, press: press, turn: turn, after: after });
         self.out.push((seq, press, turn));
         true
+    }
+
+    // In the pilot's seat of an aircraft?
+    pub fn at_stick(&self) -> bool {
+        self.convoy.mine.map_or(false, |m| m.place == 0 && self.convoy.stand(m.id).map_or(false, |s| fleetair::is_aircraft(s.home.kind)))
     }
 
     // `dt` seconds have gone by with `press` held. (A world for many must have an eye at the figure, and ahead of the vehicle.)
@@ -400,11 +592,18 @@ impl Led {
         if !self.placed {
             return;
         }
+        let mut press = *press;
+        // (frames come oftener than steps: what is tapped or turned at the stick goes with the next input, and only with that one)
+        if self.at_stick() {
+            self.taps |= press.held & TAPS;
+            self.notches += ((press.held >> 8) as u8 as i8) as i32;
+            press.held &= 0x00ff;
+        }
         let dt = dt * self.rate;
         self.since = (self.since + if self.slow { dt * SLOWER } else { dt }).min(BEHIND_MOST * STEP);
         while self.since >= STEP {
             self.since -= STEP;
-            self.input(world, body, press);
+            self.input(world, body, &press);
         }
     }
 
@@ -444,6 +643,25 @@ impl Led {
             self.before = *feet;
             return;
         }
+        if !matches!(self.aloft, Aloft::No) {
+            // (in the air as in a seat: the fall behind the answer says where one is)
+            let mut here = None;
+            for k in self.kept.iter() {
+                if let (true, After::Air(d)) = (k.seq == answered, k.after) {
+                    here = Some(d);
+                }
+            }
+            if self.at_air.0 != answered {
+                self.at_air = (answered, here);
+            }
+            self.kept.retain(|k| k.seq > answered);
+            self.settled = (answered, *feet);
+            if let Aloft::Waits = self.aloft {
+                self.feet = *feet;
+                self.before = *feet;
+            }
+            return;
+        }
         let mut here = self.settled.1;
         let mut done = 0;
         while done < self.kept.len() && self.kept[done].seq <= answered {
@@ -455,10 +673,19 @@ impl Led {
         self.kept.drain(0..done);
         self.settled = (answered, *feet);
         self.walked += 1;
-        if here == *feet {
+        let amiss = self.amiss;
+        self.amiss = false;
+        if let Some(d) = self.short.take() {
+            // (the server had one down first: the canopy lies where its figure stands)
+            let [x, y, z] = feet.place();
+            let fall = d.dive();
+            let water = f64::from_bits(feet.depth) > 0.0;
+            self.come_down(Landed { x: x, y: y, z: z, yaw: f32::from_bits(feet.yaw), on: if water { skydive::WATER } else { skydive::GROUND }, down: 0.0, ahead: fall.speed_ahead(), speed: 0.0, canopy: fall.open });
+        }
+        if here == *feet && !amiss {
             return;
         }
-        let was = self.shown().at;
+        let was = self.figure_at();
         self.feet = *feet;
         self.before = *feet;
         self.walk_kept(world, body);
@@ -470,6 +697,9 @@ impl Led {
 
     // The server's word to a driver: after input `answered` the vehicle `id` was in the state of these bits. False: they are no state.
     pub fn driven(&mut self, world: &mut World, body: &mut Character, answered: u32, id: u32, kind: u8, bits: &[u8]) -> bool {
+        if kind == DIVER {
+            return self.dived(world, body, answered, bits);
+        }
         match self.convoy.mine {
             Some(m) if m.id == id && m.place == 0 => {}
             _ => return true,
@@ -504,6 +734,40 @@ impl Led {
         true
     }
 
+    // The server's word to one in the air: after input `answered` one fell so. False: the bits are no fall.
+    fn dived(&mut self, world: &mut World, body: &mut Character, answered: u32, bits: &[u8]) -> bool {
+        if let Aloft::No = self.aloft {
+            return true;
+        }
+        let server = match DiveRide::get(bits) {
+            Some(d) if d.sound() => d,
+            _ => return false,
+        };
+        let first = matches!(self.aloft, Aloft::Waits);
+        let here = if self.at_air.0 == answered { self.at_air.1 } else { None };
+        // (down here by then, and the server still has one in the air)
+        let early = self.down_at.map_or(false, |s| s <= answered);
+        self.at_air = (answered, Some(server));
+        self.air_base = Some((answered, server));
+        let compared = !first && (here.is_some() || early);
+        self.checked += compared as u32;
+        if !first && here == Some(server) && !early {
+            return true;
+        }
+        let was = self.figure_at();
+        if compared {
+            let had = here.map_or(self.feet, |d| fleetair::feet_of(&d));
+            self.corrected += 1;
+            self.off_air += 1;
+            self.worst = self.worst.max(apart(had.place(), fleetair::feet_of(&server).place()));
+        }
+        self.walk_kept(world, body);
+        if !first {
+            self.ease_from(was);
+        }
+        true
+    }
+
     // A door or a vehicle is another way now: what has been walked or driven since the last answer is done again, as the server will have it.
     pub fn rewalk(&mut self, world: &mut World, body: &mut Character) {
         if !self.placed {
@@ -513,6 +777,12 @@ impl Led {
             let was = self.vehicle_at();
             self.walk_kept(world, body);
             self.ease_vehicle(was);
+            return;
+        }
+        if !matches!(self.aloft, Aloft::No) {
+            let was = self.figure_at();
+            self.walk_kept(world, body);
+            self.ease_from(was);
             return;
         }
         let was = self.shown().at;
@@ -594,7 +864,7 @@ impl Led {
     // What is seen of a figure that was at `was` goes over to where it is now.
     fn ease_from(&mut self, was: [f64; 3]) {
         self.off = [0.0; 3];
-        let now = self.shown().at;
+        let now = self.figure_at();
         for i in 0..3 {
             self.off[i] = was[i] - now[i];
         }
