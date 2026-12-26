@@ -57,7 +57,7 @@ struct Peer {
     body: Character,
     lost: bool,      // the line is broken
     deaf: u32,       // so many inputs are taken for nothing pressed,
-    twice: u32,      // and so many are taken two times
+    leap: u32,       // the next one is taken so many times over
     landed: u32,     // how often it has come down,
     killed: u32,     // and been carried off by a fall,
     crashed: u32,    // and by a crash
@@ -234,8 +234,8 @@ impl Host {
             self.peers[p].deaf -= 1;
             counts = false;
         }
-        let times = if self.peers[p].twice > 0 { 2 } else { 1 };
-        self.peers[p].twice = self.peers[p].twice.saturating_sub(1);
+        let times = self.peers[p].leap.max(1);
+        self.peers[p].leap = 0;
         for _ in 0..times {
             self.step_of(p, &press, counts);
         }
@@ -633,7 +633,7 @@ fn sim_of(players: usize, spots: &[usize]) -> (Sim, Field) {
         host.settle_at(chunk);
         // (on the two sides, one behind the other)
         let feet = fleet::beside(&host.world, &ride, p as u8, true, &mut host.near).expect("room beside an aircraft");
-        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, twice: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0, notches: 0, drops: 0 });
+        host.peers.push(Peer { up: Pipe::new(), down: Pipe::new(), queue: VecDeque::new(), answered: 0, turn: 0, feet: feet, seat: None, dive: None, body: Character::new(), lost: false, deaf: 0, leap: 0, landed: 0, killed: 0, crashed: 0, asked: Vec::new(), struck: 0, notches: 0, drops: 0 });
         seats.push(Seat::new());
     }
     let mut sim = Sim { host: host, seats: seats, frames: 0, wrong: 0 };
@@ -1115,7 +1115,8 @@ fn too_low(check: &mut Check) {
     check.line(pilot_stays, "too low: the pilot's seat is as it was");
 }
 
-// The server has it otherwise: it takes inputs for nothing, takes one twice, so that the two come down at different inputs, and a crash.
+// The server has it otherwise: it takes inputs for nothing, falls behind or leaps ahead, so that the two come down at different inputs, and a
+// crash.
 fn wrong(check: &mut Check) {
     for late in [true, false] {
         let what = if late { "down here first" } else { "down there first" };
@@ -1127,7 +1128,7 @@ fn wrong(check: &mut Check) {
         sim.run(1.0);
         sim.press(0, KEY_F, 0.8);
         // to the last metres under the canopy
-        let low = if late { 6.0 } else { 15.0 };
+        let low = if late { 6.0 } else { 14.0 };
         let near = sim.until(120.0, &mut |_: &mut Sim| {}, &|s: &Sim| {
             let f = s.host.peers[0].feet.place();
             s.host.peers[0].dive.is_some() && f[2] - s.host.world.footing(f[0], f[1]) < low * GU
@@ -1140,8 +1141,8 @@ fn wrong(check: &mut Check) {
             let back = sim.until(5.0, &mut |_: &mut Sim| {}, &|s: &Sim| s.led(0).in_air() && s.seats[0].game.dive.is_some() && s.host.peers[0].dive.is_some());
             check.line(here && back, &format!("{}: the server has one in the air still, and so one falls on", what));
         } else {
-            // (the server is ahead: it takes the next inputs twice)
-            sim.host.peers[0].twice = 40;
+            // (the server is down all at once, and says so while one is well up here still)
+            sim.host.peers[0].leap = 150;
             let there = sim.until(30.0, &mut |_: &mut Sim| {}, &|s: &Sim| s.host.peers[0].landed == 1);
             sim.run(0.5);
             check.line(there && !sim.led(0).in_air() && sim.seats[0].game.dive.is_none() && sim.led(0).feet.place() == sim.host.peers[0].feet.place(), &format!("{}: down here too as soon as one is told", what));
