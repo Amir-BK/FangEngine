@@ -142,7 +142,7 @@ fn moon_at(hours: f32, behind: f32) -> (f32, f32) {
 }
 
 // Where the light that casts the shadows comes from. It moves with every frame, as the disc in the sky does: in steps, however small, the end of a
-// tower's shadow is seen to jump. (Gpu::look_begin keeps the shadow maps' texels still on the ground meanwhile.)
+// tower's shadow is seen to jump. (Gpu::look_begin keeps the edges from shimmering much meanwhile.)
 fn light_direction(hours: f32, behind: f32) -> Vec3 {
     let (az, el) = if hours >= MOON_FROM && hours < MOON_TO { sun_at(hours) } else { moon_at(hours, behind) };
     direction(az, el.max(LOW_LIGHT))

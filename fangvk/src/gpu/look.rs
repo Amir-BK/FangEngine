@@ -1174,8 +1174,8 @@ impl Gpu {
 
     // At the start of a frame: where the four shadow maps lie. Each square's middle moves in whole texels, so that the edges of the
     // shadows do not crawl when the camera moves. When the sun turns, the grid of texels turns with it, but about the middle of the square
-    // and not about the origin, which can be far off (the land is up to hundreds of units above it): there it would slide over the ground
-    // by many texels a second, and every edge would shimmer. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
+    // and not about the origin, which can be far off (the land is up to hundreds of units above it): there it would slide over all of
+    // the ground by many texels a second. Away from the middle it still slides a little, so far edges creep and a few of their pixels flicker. In interactive native windowed mode (without FANG_TAPE_PLAY), cascades 2 and 3
     // alternate updates while keeping their previous matrices/centers until refreshed.
     pub(super) fn look_begin(&mut self, camera: &Camera, sun: Vec3) {
         self.look.casters.clear();
