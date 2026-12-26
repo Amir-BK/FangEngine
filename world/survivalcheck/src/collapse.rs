@@ -826,6 +826,42 @@ fn they_run(c: &mut Check, g: &mut Game) {
         s.w * 0.03, s.d * 0.03, out_at[0] as f64 / 60.0, out_at[1] as f64 / 60.0, collapse::CRACKS, who.first().map_or(0.0, |w| w.1), who.get(1).map_or(0.0, |w| w.1), who.get(2).map_or(0.0, |w| w.1)));
 }
 
+// The least of the mean times of a step over ten batches of thirty, with 120 zombies where `at` is, in seconds.
+fn step_time(g: &mut Game, at: (f64, f64)) -> f64 {
+    let s = survival_mut(g);
+    s.foes.list.clear();
+    for n in 0..120 {
+        let (x, y) = (at.0 + 90.0 * (n % 12) as f64 - 500.0, at.1 + 90.0 * (n / 12) as f64 - 450.0);
+        let z = g.world.footing(x, y);
+        let _ = survival_mut(g).foes.spawn(foe::WALKER, x, y, z, 0.0, Mind::Wander, false);
+    }
+    wait(g, 30);
+    let mut least = 1.0e9;
+    for _batch in 0..10 {
+        let from = std::time::Instant::now();
+        wait(g, 30);
+        least = f64::min(least, from.elapsed().as_secs_f64() / 30.0);
+    }
+    least
+}
+
+fn cost(c: &mut Check, g: &mut Game) {
+    let list = some_homes(g, 3000.0, 3);
+    if list.len() < 3 {
+        return c.line(false, "there are three homes");
+    }
+    let at = (list[0].lcx, list[0].lcy);
+    let street = point(&list[0], 0.5, 1.0, 900.0);
+    let z = g.world.footing(street.0, street.1);
+    stand_at(g, street, z, false);
+    wait(g, 60);
+    let whole = step_time(g, at);
+    let down = list.iter().filter(|s| g.world.raze(s, (g.ch.x, g.ch.y))).count();
+    wait(g, 200);
+    let ruins = step_time(g, at);
+    c.line(down == 3 && ruins - whole < 0.0001, &format!("a step with three ruins and 120 zombies takes {:.3} ms, one with the houses standing {:.3} ms", ruins * 1000.0, whole * 1000.0));
+}
+
 pub fn run(c: &mut Check) {
     let mut g = game();
     thresholds(c, &mut g);
@@ -849,4 +885,6 @@ pub fn run(c: &mut Check) {
     many_and_public(c, &mut g);
     let mut g = game();
     they_run(c, &mut g);
+    let mut g = game();
+    cost(c, &mut g);
 }
