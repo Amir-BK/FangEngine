@@ -4,7 +4,7 @@
 # server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; four do
 # by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
 # through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs). And, with no server (none lets anybody into an
-# aircraft yet): the game itself flies and jumps against a stand-in for it in the same program (netwalk's air.rs). Six minutes.
+# aircraft yet): the game itself flies and jumps against a stand-in for it in the same program (netwalk's air.rs). Eight minutes, nearly all of them the flight in that last one.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 # Linux; from Git Bash through tools/wsl.sh.
@@ -111,8 +111,12 @@ rides() {
     END { ok = n > 0 && worst < 33333 && over * 100 < n; printf "%s the server keeps its steps: the worst mean of %d us, %d of %d longer than a step\n", ok ? "PASS" : "FAIL", worst, over, n; exit !ok }' "$O/server-rides.txt" || rc=1
   return $rc
 }
-timeout 1800 "$O/netwalk" air > "$O/air.txt" 2>&1 &
-air=$!
+# (each part of the air lane by itself, side by side)
+airs=""
+for part in keys circuit jumps wrong handover; do
+  timeout 1800 "$O/netwalk" air $part > "$O/air-$part.txt" 2>&1 &
+  airs="$airs $!:$part"
+done
 { rides "${1:-100}" "${2:-40}"; rc=$?; [ $rc != 3 ] || { echo "     (once more)"; rides "${1:-100}" "${2:-40}"; rc=$?; }; exit $rc; } > "$O/rides.txt" 2>&1 &
 rides=$!
 for try in 1 2; do
@@ -142,8 +146,10 @@ wait $rides || rc=1
 cat "$O/rides.txt"
 wait $window || rc=1
 cat "$O/window.txt"
-wait $air || rc=1
-cat "$O/air.txt"
+for a in $airs; do
+  wait "${a%:*}" || rc=1
+  cat "$O/air-${a#*:}.txt"
+done
 [ $main != 3 ] || echo "NOT JUDGED twice: see the lines above for why (that is not a failure of the game, and not a pass)" >&2
 if [ $rc = 0 ]; then echo "OK"; else echo "FAILED (see $O/)" >&2; fi
 exit $rc
