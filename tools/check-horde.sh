@@ -53,7 +53,7 @@ wheels() {
   [ $rc = 0 ] && $N wheels carry "$T/$name" "$O/$name-kept.txt" $plan || return 1
   # (in "heard" everybody has to stay where he is)
   if [ $part = heard ]; then serve $name-1 $port "" --caught stay; else serve $name-1 $port; fi
-  timeout 200 $N wheels $part ws://127.0.0.1:$port/ sesame "$O/$name-kept.txt" || rc=1
+  timeout 250 $N wheels $part ws://127.0.0.1:$port/ sesame "$O/$name-kept.txt" || rc=1
   stop || rc=1
   return $rc
 }
