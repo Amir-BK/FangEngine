@@ -3,7 +3,7 @@
 // beside him, and the exe looks on; all three have to have the car in one place, with the same two in it.
 // It needs the client to get into a vehicle and drive it (docs/design/vehicles.md, "Piece one"). Until that is there only the first check
 // passes and the others fail, so tools/check-online.mjs runs this only with FANG_CHECK_VEHICLES=1.
-// Usage (Git Bash or PowerShell): node tools/check-online-vehicles.mjs     about a minute; writes a picture to build/online/.
+// Usage (Git Bash or PowerShell): node tools/check-online-vehicles.mjs     two to three minutes; writes a picture to build/online/.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
 import { sleep, children, watch, wsl, answer, until, standing, last, hold } from './online-page.mjs';
