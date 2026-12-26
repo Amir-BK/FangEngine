@@ -92,6 +92,9 @@ buildings and the places there is one of; `worldlib::samples`), and `furnishview
 - **By use, not by the metre.** Each room has its own group first: the bed with its stands, wardrobe and drawers with a mirror; a sofa that looks at the tv from 60 to 165, out on the floor in a deep
   room; the kitchen's run with an island in a large one; shoes and coats by the front door. A room with floor to spare gets corners for other uses (`corner`: a place to read, shelves, a desk, two
   armchairs by a window, a table), one for every 15 000 square units, at most seven. New kinds of rooms: add a corner or a group, not pieces along the walls.
+- **Public buildings** (`worldlib/src/civicrooms.rs`): `role` says what each of the four rooms of a storey is for (a dormitory, cells, the police counter, a classroom, an engine bay, a control room...), and
+  each use is laid out in the room's own frame, so that the wings mirror one another. What is no piece of furniture (cell bars, a blackboard, a wall of dials, a rack of rifles) is built in there. Never stand
+  a piece in a wall or a stair's rail, nor flush with one: `check-rooms.sh` and `check-planes.sh` find both.
 - **Deserted.** Baths, basins and sinks are empty.
 - **When furniture moves**, what lies in the houses does too, and `walker::rules` is another number: a client and a server from the two sides of the change do not play together, so they go up
   together. A server's save keeps its doors and bags, and its houses are full again (`world/worldserver/README.md`, "Other loot tables").
