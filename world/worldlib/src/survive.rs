@@ -953,8 +953,18 @@ impl Survival {
 
     // A noise the player makes. The loudest of the last seconds is told on the screen.
     pub fn loud(&mut self, radius: f64) {
+        self.loud_by(radius, 1.0);
+    }
+
+    // The same of a shot, which carries as far as the mode has it.
+    pub(crate) fn loud_shot(&mut self, radius: f64) {
+        self.loud_by(radius, self.mode.gunfire);
+    }
+
+    fn loud_by(&mut self, radius: f64, carries: f64) {
         let (x, y, z) = (self.player.x, self.player.y, self.player.z);
-        self.foes.noise(x, y, z, radius);
+        self.foes.shot(x, y, z, radius, carries);
+        let radius = radius * carries;
         if radius >= self.heard || self.heard_left <= 0.0 {
             self.heard = radius;
             self.heard_left = HEARD_TOLD;

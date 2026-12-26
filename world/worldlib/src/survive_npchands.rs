@@ -292,7 +292,7 @@ impl Survival {
         let round = n.rng.next_f32() * TWO_PI;
         yaw += off * cos(round) as f64;
         pitch += off * sin(round) as f64;
-        self.foes.noise(p[0], p[1], p[2], NOISE_SHOT * d.noise);
+        self.foes.shot(p[0], p[1], p[2], NOISE_SHOT * d.noise, self.mode.gunfire);
         self.event(EventKind::NpcShot, p[0], p[1], p[2], w as f64);
         let muzzle = [from[0] + fx * MUZZLE, from[1] + fy * MUZZLE, from[2]];
         let mark = self.npc_mark(n);

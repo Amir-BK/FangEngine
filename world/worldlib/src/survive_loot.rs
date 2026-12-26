@@ -1001,7 +1001,7 @@ impl Survival {
     }
 
     // What is on a body now: what is left of a searched one, else what a search would find.
-    pub(crate) fn body_holds(&self, id: u32, kind: FoeKind) -> Vec<Stack> {
+    pub fn body_holds(&self, id: u32, kind: FoeKind) -> Vec<Stack> {
         let key = Key { what: ON_BODY, hx: 0, hy: 0, n: id as u64 };
         if let Some(i) = self.loot.stored_at(key) {
             return self.loot.stored[i].items.clone();
@@ -1174,6 +1174,14 @@ impl Survival {
         if !out.iter().any(|st| st.item != item::DIRTY_CLOTHES && st.item != item::AMMO_556 && st.item != item::AMMO_762) {
             if let Some(id) = loot::in_pocket(mix(mix(self.seed, 0x90c7), n) % 100) {
                 loot::put_in(&mut out, Stack { item: id, count: item::def(id).pickup });
+            }
+        }
+        if self.mode.round {
+            // (nobody eats in a round: who had nothing else has a bandage)
+            let had = out.len();
+            out.retain(|st| item::def(st.item).food == 0.0 && item::def(st.item).water == 0.0);
+            if out.is_empty() && had > 0 {
+                loot::put_in(&mut out, Stack { item: item::BANDAGE, count: 1 });
             }
         }
         out

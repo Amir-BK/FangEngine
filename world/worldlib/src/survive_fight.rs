@@ -349,7 +349,7 @@ impl Survival {
         self.fight.cooldown = def.cooldown;
         self.fight.shot = 0.0;
         self.event(EventKind::Shot, px, py, pz, w as f64);
-        self.loud(NOISE_SHOT * tuned.noise);
+        self.loud_shot(NOISE_SHOT * tuned.noise);
         let d = match at {
             Some(p) => [p[0] - from[0], p[1] - from[1], p[2] - from[2]],
             None => [lx, ly, 0.0],
@@ -587,7 +587,7 @@ impl Survival {
     fn shoot(&mut self, s: &Step, world: &mut World, ch: &Character, w: u8, cone: f64) {
         let def = weapon::def(w);
         let (px, py) = (self.player.x, self.player.y);
-        self.loud(NOISE_SHOT * self.tuned(w).noise);
+        self.loud_shot(NOISE_SHOT * self.tuned(w).noise);
         let (origin, dir) = shot_ray(world, s.aim, ch.x, ch.y, ch.z, ch.lowered(ch.z + weapon::EYE_HEIGHT, lying::EYE_UP), &mut self.scratch);
         let muzzle = match self.fight.held {
             Some(h) => h.muzzle(),
