@@ -5,10 +5,12 @@
 //   pocket  floor that a body could stand on in the empty room and still could, but that the furniture has shut off
 //   use     a piece that cannot be got at where it is used: a bed at one of its long sides or its foot, a chair at any, others at their front
 //   back    a piece for a wall (a wardrobe, a shelf, a stove) that shows its back to the room
+//   wall    a piece that stands in a wall or a rail
 //   bare    a room with less than BARE of its floor under furniture (not one that is only gone through)
 //   roomcheck [SEEDS [NAME]]      one line for each kind of building, then ALL PASS or how many faults; SEEDS houses of each size (default 60)
 //   roomcheck list [SEEDS [NAME]] every fault, with its place
 // Build and run: bash tools/wsl.sh tools/check-rooms.sh
+use worldgen::houseplan::ROOM_HALL;
 use worldgen::furnish::*;
 use worldgen::hash::Seed;
 use worldgen::terrain::{Cache, Ctx};
@@ -18,10 +20,10 @@ use worldlib::samples::{samples, Sample};
 
 const BODY: f64 = 14.0;
 const STEP: f64 = 4.0;
-const POCKET: f64 = 500.0; // square units of standing room (places for a body's middle) that make a pocket
+const POCKET: f64 = 784.0; // square units of standing room (places for a body's middle) that make a pocket: a body's own width squared
 const REACH: f64 = 30.0;
 const BARE: f64 = 0.045;
-const NAMES: [&str; 6] = ["window", "door", "pocket", "use", "back", "bare"];
+const NAMES: [&str; 7] = ["window", "door", "pocket", "use", "back", "bare", "wall"];
 
 struct Grid {
     a0: f64,
@@ -189,6 +191,9 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
         }
         for (_, p, b) in here.iter() {
             let hung = p.kind == PICTURE || p.kind == MIRROR;
+            if !raised(p) && h.solid.iter().chain(h.rails.iter().map(|r| &r.b)).any(|w| w.z0 < b.z1 - 1.0 && w.z1 > b.z0 + 1.0 && meet(w, b.a0 + 0.5, b.a1 - 0.5, b.f0 + 0.5, b.f1 - 0.5)) {
+                out.push(Fault { what: 6, text: name(p) });
+            }
             for c in h.cuts.iter() {
                 if c.floor != k || p.kind == RUG || raised(p) {
                     continue;
@@ -249,8 +254,10 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
             floor_area += area;
             under += used;
             // (a stair hall, a landing and a storey of a tower are to go through)
-            let through = room.kind == worldlib::samples::LOBBY || h.stairs.iter().any(|q| q.floor == k || q.floor + 1 == k) && slot.plan.floors[k].rooms.len() == 1;
-            if area > 12000.0 && used < area * BARE && !through {
+            let through = worldlib::samples::passage(room.kind) || h.stairs.iter().any(|q| q.floor == k || q.floor + 1 == k) && slot.plan.floors[k].rooms.len() == 1;
+            // (and a home's hall needs its floor)
+            let least = if room.kind == ROOM_HALL { BARE * 0.7 } else { BARE };
+            if area > 12000.0 && used < area * least && !through {
                 out.push(Fault { what: 5, text: format!("floor {} room {} (kind {}): {:.1} percent of {:.0} square units", k, r, room.kind, used / area * 100.0, area) });
             }
         }
@@ -281,7 +288,7 @@ fn main() {
         let hands: Vec<_> = names.iter().map(|name| {
             let (all, seed, ctx) = (&all, &seed, &ctx);
             sc.spawn(move || {
-                let mut count = [0usize; 6];
+                let mut count = [0usize; 7];
                 let (mut houses, mut rooms, mut area, mut under) = (0, 0, 0.0, 0.0);
                 let mut said = String::new();
                 for s in all.iter().filter(|s| s.name == *name) {

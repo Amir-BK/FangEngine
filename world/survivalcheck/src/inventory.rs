@@ -5,7 +5,7 @@
 use fang::host::{Input, BUTTON_LEFT, KEY_1, KEY_BRAKE, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I, KEY_M, KEY_R, KEY_RIGHT};
 use fang::pad::{Pad, PAD_LB, PAD_LT, PAD_NORTH, PAD_RB, PAD_RIGHT, PAD_SOUTH};
 use fang::rng::Rng;
-use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, INSIDE, LEGS, LYING, SHOULDER, SIDE, TOP, VEST};
+use survival::bag::{Bag, Cell, Entry, Stack, Verdict, BACK, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
 use survival::item::{self, ItemId, Kind};
 use worldlib::game::Game;
 use worldlib::invwin::{self, Held, Layout, Rect, Spot, Window};
@@ -195,6 +195,7 @@ fn hands(c: &mut Check) {
     let mut g = game(Bag::new());
     give(&mut g, item::NAILS, 500);
     give(&mut g, item::PISTOL, 1);
+    give(&mut g, item::REVOLVER, 1); // in the sidearm's place
     give(&mut g, item::BAT, 1);
     act(&mut g, Action::Bind(1, Cell::on(SIDE)));
     let n = survival(&g).bag.list.len();
@@ -217,7 +218,7 @@ fn hands(c: &mut Check) {
     tap(&mut g, KEYS[0]);
     let pistol = on(&g, HANDS) == Some(item::PISTOL);
     tap(&mut g, KEYS[4]);
-    c.line(pistol && on(&g, HANDS) == Some(item::RIFLE) && place_of(&g, item::PISTOL) == Some(INSIDE + LEGS), "from the pistol to the rifle: the pistol goes back where it was");
+    c.line(pistol && on(&g, HANDS) == Some(item::RIFLE) && place_of(&g, item::PISTOL) == Some(HOLSTER), "from the pistol to the rifle: the pistol goes back where it was");
 
     // a key follows the thing
     let mut g = game(Bag::new());
@@ -227,6 +228,52 @@ fn hands(c: &mut Check) {
     survival_mut(&mut g).needs.bleed();
     frame(&mut g, &input(KEYS[0], 0));
     c.line(moved && survival(&g).needs.bleeding == 0 && count(&g, item::BANDAGE) == 1, "a key finds its thing wherever it has been moved");
+}
+
+// The places for weapons outside the grids: two long guns, a sidearm and a blade or a bat, whatever else one carries.
+fn slung(c: &mut Check) {
+    let long = [item::SHOTGUN, item::RIFLE, item::MOSIN, item::GARAND, item::WINCHESTER, item::SMG, item::AK, item::CARBINE, item::CROSSBOW];
+    let short = [item::PISTOL, item::REVOLVER, item::SAWN_OFF];
+    // with a sidearm in the hands and every pocket full, any two long guns are picked up off the ground with E
+    let mut refused: Vec<String> = Vec::new();
+    for s in short {
+        for a in long {
+            for b in long {
+                let mut g = game(Bag::new());
+                give(&mut g, s, 1);
+                give(&mut g, item::NAILS, 500);
+                for what in [a, b] {
+                    let before = count(&g, what);
+                    let (x, y, z) = (g.ch.x, g.ch.y, g.ch.z);
+                    survival_mut(&mut g).drop_stack(Stack { item: what, count: 1 }, x, y, z);
+                    frame(&mut g, &input(0, 0));
+                    tap(&mut g, KEY_E);
+                    if count(&g, what) != before + 1 || on(&g, HANDS) != Some(s) {
+                        refused.push(format!("{} with {} in hand{}", item::def(what).name, item::def(s).name, if what == b { format!(" and {}", item::def(a).name) } else { String::new() }));
+                    }
+                }
+            }
+        }
+    }
+    refused.dedup();
+    if refused.len() > 0 {
+        println!("      {} refused, first: {}", refused.len(), refused[0]);
+    }
+    c.line(refused.is_empty(), "with a sidearm in hand and the pockets full, any two long guns are picked up");
+
+    // and then one goes from each to each by the wheel and back, with no room anywhere but in the places
+    let mut g = game(Bag::new());
+    for what in [item::PISTOL, item::AK, item::SMG, item::BAT] {
+        give(&mut g, what, 1);
+    }
+    give(&mut g, item::NAILS, 500);
+    let mut held: Vec<ItemId> = Vec::new();
+    for dir in [1, 1, 1, 1, 1, -1, -1, -1, -1, -1] {
+        survival_mut(&mut g).cycle_weapon(dir);
+        held.push(on(&g, HANDS).unwrap_or(255));
+    }
+    let all = [item::PISTOL, item::AK, item::SMG, item::BAT, 255].iter().all(|w| held.iter().filter(|h| *h == w).count() == 2);
+    c.line(all && count(&g, item::PISTOL) == 1 && count(&g, item::AK) == 1 && count(&g, item::SMG) == 1 && count(&g, item::BAT) == 1, "the wheel takes each of four weapons in hand and puts it back, with the pockets full");
 }
 
 // ---- things from the ground and from a container, to where they are dragged ------------------------------------------
@@ -674,11 +721,11 @@ fn some_cell(rng: &mut Rng, s: &Survival) -> Cell {
             }
         }
     }
-    let place = below(rng, 17) as u8;
-    if place < 8 {
+    let place = below(rng, 19) as u8;
+    if place < PLACES {
         return Cell::on(place);
     }
-    let place = if place < 16 { INSIDE + place - 8 } else { LYING };
+    let place = if place < PLACES + 8 { INSIDE + place - PLACES } else { LYING };
     Cell::new(place, below(rng, 8) as u8, below(rng, 10) as u8)
 }
 
@@ -968,6 +1015,7 @@ fn many(c: &mut Check) {
 pub fn run(c: &mut Check) {
     garments(c);
     hands(c);
+    slung(c);
     taking(c);
     window(c);
     many(c);

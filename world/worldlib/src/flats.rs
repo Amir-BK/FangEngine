@@ -12,7 +12,7 @@ use fang::batch::{Batch, MAT_CONCRETE, MAT_ENAMEL, MAT_PLAIN};
 use fang::color::Color;
 use worldgen::civic::FLATS;
 use survival::loot::searchable;
-use worldgen::furnish::{floor_geo, front_of, furnish_room, rect, FloorGeo, Piece, Rect, CHAIR, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP};
+use worldgen::furnish::{floor_geo, front_of, furnish_round, rect, FloorGeo, Piece, Rect, CHAIR, DESK, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP};
 use worldgen::hash::{hash2, mix};
 use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 
@@ -38,7 +38,7 @@ const BALCONY_HALF: f64 = 46.0;
 const BALCONY_OUT: f64 = 24.0;
 const BALCONY_RAIL: f64 = 28.0; // above the balcony's floor
 const HUT_HIGH: f64 = 40.0;
-const TABLE_CLEAR: f64 = 30.0; // round a kitchen's table: its chairs, and a body past them
+const TABLE_CLEAR: f64 = 36.0; // round a kitchen's table: its chairs, and a body past them
 const EMPTY_SHARE: u32 = 50; // of the flats have been cleared out, percent
 
 pub fn is(civic: u8) -> bool {
@@ -239,7 +239,7 @@ fn passage(plan: &HousePlan, s: &HouseSpec, floor: usize, flat: usize) -> Rect {
     rect(0.0, 0.0, 0.0, 0.0)
 }
 
-// Can a body stand before this piece? (A nightstand between a bed and a wall cannot be got at.)
+// Can a body stand before this piece? (A nightstand between a bed and a wall cannot be got at. The chair at a desk is no hindrance.)
 fn faced(g: &FloorGeo, p: &Piece, others: &[Piece], floor: usize) -> bool {
     let r = p.rect();
     let (dx, dy) = front_of(p.turn);
@@ -249,7 +249,7 @@ fn faced(g: &FloorGeo, p: &Piece, others: &[Piece], floor: usize) -> bool {
         let (ex, ey) = ((r.x0 - x).max(x - r.x1).max(0.0), (r.y0 - y).max(y - r.y1).max(0.0));
         ex * ex + ey * ey < 14.0 * 14.0
     };
-    !g.walls.iter().any(|w| near(&w.r)) && !others.iter().any(|q| q.floor == floor && q.blocks && !(q.x == p.x && q.y == p.y) && near(&q.rect()))
+    !g.walls.iter().any(|w| near(&w.r)) && !others.iter().any(|q| q.floor == floor && q.blocks && q.kind != CHAIR && !(q.x == p.x && q.y == p.y) && near(&q.rect()))
 }
 
 pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: usize, out: &mut Vec<Piece>) {
@@ -257,15 +257,16 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         return;
     }
     let mut all: Vec<Piece> = Vec::new();
-    furnish_room(plan, s.w, s.d, seed, floor, room, &mut all);
     let part = (room - 1) % FLAT_ROOMS; // 0 the living room, 1 the kitchen
     let way = passage(plan, s, floor, (room - 1) / FLAT_ROOMS);
+    furnish_round(plan, s.w, s.d, seed, floor, room, &(if part < 2 { vec![way] } else { Vec::new() }), &mut all);
     let g = floor_geo(plan, s.w, s.d, floor);
     let mut kept: Vec<Piece> = Vec::new();
     for n in 0..all.len() {
         let p = all[n];
         // (a flat eats in its kitchen: a second table in the front room would be in the way of it)
-        let dining = part == 0 && (p.kind == TABLE || p.kind == CHAIR);
+        let at_desk = all.iter().any(|q| q.kind == DESK && q.rect().grown(12.0).hits(&p.rect()));
+        let dining = part == 0 && (p.kind == TABLE || (p.kind == CHAIR && !at_desk));
         if !trimmed(p.kind) && !dining && !(part < 2 && p.blocks && p.rect().grown(if p.kind == TABLE { TABLE_CLEAR } else { 0.0 }).hits(&way)) {
             kept.push(p);
         }
@@ -286,6 +287,10 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     for n in 0..kept.len() {
         let p = kept[n];
         if part == 1 && p.kind == CHAIR && !table {
+            continue;
+        }
+        // (nor does a chair stay without its desk)
+        if part != 1 && p.kind == CHAIR && !out.iter().any(|q| q.floor == floor && q.kind == DESK && q.rect().grown(12.0).hits(&p.rect())) {
             continue;
         }
         // (a table is got at from any side)

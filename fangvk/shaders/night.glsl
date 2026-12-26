@@ -22,11 +22,13 @@ layout(set = LK_SET, binding = 2) uniform LkDay {
     vec4 car_dir;   // xyz: the way it faces, w: half its length; 0: not a car but a
                     // torch in somebody's hand, at `car` and shining along this
     vec4 air;       // the weather (weather.glsl): how wet things are, how much snow lies, how much rain falls, clouds beyond a fair day's
-    vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height (always set); w unused
+    vec4 haze;      // of rain and snow: x its density at the ground, y one over its height, z the eye's height (always set); w: see mist
     vec4 who;       // xyz: the player (renderer units), w: so wide round there the scenery before the player is thinned out; 0: not
     vec4 lamp[LK_LAMPS]; // xyz: place (renderer units), w: strength, below zero for a porch lamp
     vec4 heaven;    // x: how much the moon's lit side faces us (-1 new, 1 full), y: its light (0 to 1), zw: cosine and sine of the stars' turn
     vec4 star[LK_STARS]; // the brightest stars. xyz: towards one, w: its brightness (0 to 1), plus 2 for a red one, 4 for a blue one
+    vec4 mist;      // the layer of mist on the low ground (weather.glsl): x its density by unit of way (0: none), y its depth, z the height it lies at,
+                    // w and haze.w the eye's place among its banks, which drift (east and south, in the noise's period)
 } day;
 
 vec3 lk_sun(vec3 l) {
@@ -53,6 +55,12 @@ float lk_air_path(float y, float dist) {
     float k = clamp(y * dist / 430.0, -60.0, 60.0);
     float mean = abs(k) < 1.0e-3 ? 1.0 : (1.0 - exp(-k)) / k;
     return dist * min(exp(-max(day.haze.z, 0.0) / 430.0) * mean, 1.0);
+}
+
+// The way to look for the colour of the far air in front of something in direction `dir`: by day along the horizon. With the sun low or gone the
+// horizon glows far beyond, and a mountain in its colour stood as a red cut-out before a blue sky: then it takes the colour of the sky it stands against.
+vec3 lk_air_way(vec3 dir) {
+    return normalize(vec3(dir.x, max(dir.y, 0.0) * (1.0 - smoothstep(0.04, 0.36, day.sun.y)), dir.z));
 }
 
 vec3 lk_sky(vec3 ray, vec3 l) {

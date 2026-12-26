@@ -878,6 +878,36 @@ fn settle(world: &mut World, g: &mut Ground, kind: u8, paint: u8, s: &Spot) -> O
     None
 }
 
+// A boat of `kind` afloat off a spot, her bow to the land, as near to it as she floats everywhere. None where more land lies before the shore.
+fn afloat(world: &mut World, g: &mut Ground, kind: u8, s: &Spot) -> Option<Boat> {
+    if by_quay(world, s.x, s.y) || island::cliff_share(&world.seed, s.x, s.y) > 0.0 {
+        return None;
+    }
+    for k in 1..13 {
+        let far = 1000.0 * (k as f64);
+        if island::coast_dist(&world.seed, s.x - s.ix * far, s.y - s.iy * far) >= 0.0 {
+            return None;
+        }
+    }
+    let angle = js_atan2(s.iy, s.ix);
+    let mut out = 300.0;
+    while out < 1500.0 {
+        let (x, y) = (s.x - s.ix * out, s.y - s.iy * out);
+        out += 25.0;
+        let mut deep = true;
+        for k in 0..samples(kind) {
+            let l = sample(kind, k);
+            let p = hull_point(x, y, angle, l.0, l.1);
+            let h = g.heights(world, p.0, p.1);
+            deep = deep && h.1 - h.0 >= hull(kind).draught as f64 + 2.0;
+        }
+        if deep {
+            return Some(Boat { kind: kind, paint: 0, x: x, y: y, angle: angle, pose: Pose { z: WATER_Y, pitch: 0.0, roll: 0.0 } });
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------- the survey
 
 // How far out the shore round (mx, my) is along (ux, uy), from `far` inwards: 0 if there is no land on the way.
@@ -1261,6 +1291,59 @@ impl Boats {
                 there += 1;
             }
         }
+    }
+
+    // Every boat lies where its berth is again, as nobody had ever been in one.
+    pub fn start_over(&mut self) {
+        self.tag = 0;
+    }
+
+    // One boat of each kind at the shore nearest to (x, y), apart from each other: the small ones drawn up on the beach, the ferry afloat where the open
+    // sea is before her. The answer: how many kinds found no place. (The test map, testmap.rs.)
+    pub fn lay_fleet(&mut self, world: &mut World, x: f64, y: f64) -> usize {
+        const APART: f64 = 700.0;
+        const RAYS_OUT: usize = 256;
+        self.retag(world);
+        // the shore all round, the nearest first
+        let mut shore: Vec<(f64, Spot)> = Vec::new();
+        for i in 0..RAYS_OUT {
+            let a = TAU64 * (i as f64) / (RAYS_OUT as f64);
+            let (ux, uy) = (js_cos(a), js_sin(a));
+            let mut r = 0.0;
+            while r < 60000.0 && island::coast_dist(&world.seed, x + ux * r, y + uy * r) > 0.0 {
+                r += 50.0;
+            }
+            if r < 60000.0 {
+                shore.push((r, spot_at(&world.seed, x + ux * r, y + uy * r)));
+            }
+        }
+        shore.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+        let mut g = Ground { chunks: Vec::new() };
+        let mut laid: Vec<Boat> = Vec::new();
+        for kind in [ROW, MOTOR, FERRY] {
+            for (_, s) in shore.iter() {
+                if laid.iter().any(|b| (b.x - s.x) * (b.x - s.x) + (b.y - s.y) * (b.y - s.y) < APART * APART) {
+                    continue;
+                }
+                let found = if kind == FERRY { afloat(world, &mut g, kind, s) } else { settle(world, &mut g, kind, 0, s) };
+                if let Some(b) = found {
+                    laid.push(b);
+                    break;
+                }
+            }
+        }
+        // no boat of the seed's comes to lie in one of them
+        self.berths.retain(|t| t.what == AT_QUAY || t.what == AT_FERRY || !laid.iter().any(|b| t.spots.iter().any(|s| (b.x - s.x) * (b.x - s.x) + (b.y - s.y) * (b.y - s.y) < 4.0 * APART * APART)));
+        self.standing.clear();
+        for b in self.berths.iter_mut() {
+            b.settled = false;
+        }
+        for b in laid.iter() {
+            let what = if b.kind == FERRY { AT_FERRY } else { AT_START };
+            self.berths.push(Berth { what: what, of: 0, x: b.x, y: b.y, want: 1, spots: Vec::new(), settled: true });
+            self.launch(*b, (self.berths.len() - 1) as u32);
+        }
+        KINDS - laid.len()
     }
 
     // Settles every berth at once (checks).
