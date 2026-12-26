@@ -9,12 +9,13 @@ use fang::color::Color;
 use survival::item::{self, ItemId};
 use worldgen::civic::{FISH_HALL, HARBOUR_OFFICE, LIGHT_KEEPER, WAREHOUSE};
 use worldgen::furnish::{furnish_room, Piece, BOOKSHELF, CHAIR, COAT_STAND, COUNTER, DESK, FRIDGE, SINK, SOFA, TABLE, WARDROBE};
-use worldgen::houseplan::{HousePlan, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
+use worldgen::houseplan::{FORM_STRAIGHT, HousePlan, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
 use crate::housewalk::{Block, HouseWalk, GROUND_UP, OUTER_T};
 use crate::obstacle::Obstacle;
+use crate::stairs::Flight;
 use crate::town::{Frame, HouseSpec};
 use crate::wharf::{self, piece, Make};
 
@@ -34,7 +35,7 @@ pub const GALLERY: f64 = 100.0; // over the floor
 pub const GALLERY_FROM: f64 = 640.0; // x of its edge
 pub const LORRY: [f64; 3] = [300.0, 75.0, 130.0]; // the sliding door's middle (x), half its width and its height
 pub const HIGH_SILL: f64 = 110.0; // the warehouse's windows over its floor
-pub const STEPS: usize = 10; // of the stair to the gallery
+pub const STEPS: usize = 14; // of the stair to the gallery
 // crates on the floor beside the lorry's way: x0, x1, y0, y1, height
 pub const FREIGHT: [[f64; 5]; 4] = [[238.0, 300.0, 24.0, 84.0, 44.0], [302.0, 366.0, 24.0, 84.0, 36.0], [258.0, 318.0, 30.0, 78.0, 74.0], [330.0, 390.0, 150.0, 210.0, 30.0]];
 
@@ -194,7 +195,7 @@ fn office(s: &HouseSpec, w: f64, h: f64) -> HousePlan {
         m.hole(OPEN_WINDOW, false, w, 290.0, 30.0, 0, -1);
         m.hole(OPEN_WINDOW, true, 0.0, 120.0, 24.0, 1, -1);
         if k == 0 {
-            m.stair([23.5, 4.0, 27.0, 13.0], 0);
+            m.stair([23.5, 4.0, 27.0, 13.0], 0, FORM_STRAIGHT);
             m.hole(OPEN_FRONT, true, h, s.w * 0.5, 21.0, 0, -1);
             m.hole(OPEN_BACK, true, 0.0, 320.0, 21.0, 0, -1);
             for x in [80.0, 368.0] {
@@ -308,6 +309,14 @@ pub fn tread(s: &HouseSpec, k: usize) -> Block {
     let run = (GALLERY_FROM - 480.0) / STEPS as f64;
     let x = 480.0 + (k as f64) * run;
     over_floor(s, x, x + run, OUTER_T, 62.0, 0.0, GALLERY * ((k + 1) as f64) / STEPS as f64)
+}
+
+// And the whole of it, as it is drawn.
+pub fn flight(s: &HouseSpec) -> Flight {
+    let mut q = Flight::new(0, over_floor(s, 480.0, GALLERY_FROM, OUTER_T, 62.0, 0.0, GALLERY), 1, FORM_STRAIGHT, false);
+    q.open = true;
+    q.rails = [false, true, false];
+    q
 }
 
 // The warehouse's lorry door, its windows high up, the gallery, the roof that one can walk on and the stack that leads there.

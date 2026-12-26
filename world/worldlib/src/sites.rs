@@ -24,6 +24,7 @@ use crate::interior::{self, face, FACE_A, FACE_F, FACE_H};
 use crate::nightlights;
 use crate::obstacle::Obstacle;
 use crate::shapes::{quad_pts, tri_pts};
+use crate::stairlooks;
 use crate::town::{Frame, HouseSpec};
 
 pub const CONTROL: u8 = 11; // the control tower; the codes below it are worldgen's (civic.rs, outposts.rs)
@@ -164,7 +165,7 @@ fn hut_plan(s: &HouseSpec) -> HousePlan {
     HousePlan { cw: cw, ch: ch, floors: vec![Floor { rooms: vec![room], walls: Vec::new(), openings: openings, stairs: Vec::new() }] }
 }
 
-// The tower has the fire lookout's stairs, without its windows; the hangar is one room.
+// The tower has the fire lookout's storeys, without its windows and with wider stairs; the hangar is one room.
 pub fn plan(s: &HouseSpec) -> HousePlan {
     if is_hut(s.civic) {
         return hut_plan(s);
@@ -181,6 +182,11 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
                 }
             }
             p.floors[k].openings = doors;
+            // up one wall of the shaft, across the back and up the other, round an open well; the last to the cab is narrower, for its floor
+            if let Some(q) = p.floors[k].stairs.first_mut() {
+                let last = k + 2 == s.storeys as usize;
+                q.rect = [0.0, 0.0, if last { 112.0 * (p.cw as f64) / s.w } else { p.cw as f64 }, 8.6];
+            }
         }
         let top = p.floors.len() - 1;
         p.floors[top].rooms[0].kind = SERVICE + CONTROL;
@@ -492,8 +498,8 @@ pub fn control_front(b: &mut Batch, pal: &Pal, ox: f64, oy: f64, s: &HouseSpec, 
     fr.cuboid(b, w, w + 6.0, f - 1.0, f + 5.0, sill, top + 6.0, pal.marker);
     fr.cuboid(b, -w, w, f - 1.0, f + 5.0, top, top + 6.0, pal.marker);
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f, f + 30.0, s.base - 12.0, sill, pal.kerb);
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f + 30.0, f + 46.0, s.base - 12.0, sill - 9.0, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f, f + 30.0, s.base - 12.0, sill, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, f + 28.5, f + 46.0, s.base - 12.0, sill - 9.0, pal.kerb);
 }
 
 // ---- the hangar -----------------------------------------------------------------------------------------------------------
@@ -665,7 +671,7 @@ pub fn add_hut(b: &mut Batch, ctx: &Ctx, pal: &Pal, ox: f64, oy: f64, s: &HouseS
     let u = FRONT_HALF - 1.0;
     fr.cuboid(b, -u, u, hd - 1.0, hd + 2.5, s.base + GROUND_UP, s.base + GROUND_UP + s.door_h() - 1.0, col);
     b.mat = MAT_CONCRETE;
-    fr.cuboid(b, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, hd, hd + 30.0, s.base - 12.0, s.base + GROUND_UP, pal.kerb);
+    stairlooks::doorstep(b, &fr, -FRONT_HALF - 17.0, FRONT_HALF + 17.0, hd, hd + 30.0, s.base - 12.0, s.base + GROUND_UP, pal.kerb);
 }
 
 // ---- the sheds ------------------------------------------------------------------------------------------------------------

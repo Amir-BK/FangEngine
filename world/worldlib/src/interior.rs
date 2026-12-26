@@ -15,9 +15,11 @@ use crate::barn;
 use crate::breakwall::join;
 use crate::flats;
 use crate::gfx::Pal;
-use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREADS, TREAD_RUN};
+use crate::housewalk::{Block, Cut, HouseWalk, PLATFORM, TREAD_RUN};
 use crate::premises;
 use crate::shapes::quad_pts;
+use crate::sites;
+use crate::stairlooks;
 use crate::town::Frame;
 
 pub(crate) const FACE_A: usize = 0; // a face across `a`, one across `f`, a level one
@@ -327,8 +329,10 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                     b.mat = MAT_CONCRETE | MAT_INDOOR;
                     face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.tile);
                 } else {
-                    b.mat = MAT_WOOD | MAT_INDOOR;
-                    face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, paint.wood);
+                    // (the control tower is bare concrete)
+                    let bare = h.spec.civic == sites::CONTROL;
+                    b.mat = if bare { MAT_PLASTER | MAT_INDOOR } else { MAT_WOOD | MAT_INDOOR };
+                    face(b, fr, FACE_H, fz, u0, u1, v0, v1, 1.0, if bare { pal.hex(0x8f8f8a) } else { paint.wood });
                 }
             }
             if !c.wall && !c.up_hole && !barn::is(h.spec.civic) {
@@ -379,71 +383,6 @@ fn storey(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, paint: &Paint, g:
                     }
                 }
             }
-        }
-    }
-}
-
-// The treads, each a solid step from the floor: its top, its riser, its two sides and, under the last, the back. A hung flight has an
-// underside too, in steps.
-fn stair(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
-    let s = h.stairs[n];
-    let tread_col = pal.hex(0xb07c4c);
-    let side_col = pal.hex(0x83603f);
-    let riser_col = pal.hex(0xcbb99a);
-    b.mat = MAT_WOOD | MAT_INDOOR;
-    let along_a = s.up == 1 || s.up == 3;
-    let dir = if s.up == 1 || s.up == 2 { 1.0 } else { -1.0 }; // the way it climbs, along its axis
-    for t in 0..TREADS {
-        let k = s.tread(t);
-        let under = s.b.z0 + (s.b.z1 - s.b.z0) * (t as f64) / (TREADS as f64);
-        face(b, fr, FACE_H, k.z1, k.a0, k.a1, k.f0, k.f1, 1.0, tread_col);
-        if s.hung {
-            face(b, fr, FACE_H, k.z0, k.a0, k.a1, k.f0, k.f1, -1.0, side_col);
-            if t + 1 < TREADS {
-                let next = s.tread(t + 1).z0;
-                if along_a {
-                    face(b, fr, FACE_A, if dir > 0.0 { k.a1 } else { k.a0 }, k.f0, k.f1, k.z0, next, dir, side_col);
-                } else {
-                    face(b, fr, FACE_F, if dir > 0.0 { k.f1 } else { k.f0 }, k.a0, k.a1, k.z0, next, dir, side_col);
-                }
-            }
-        }
-        // the sides stand a hair in from the walls
-        if along_a {
-            let low = if dir > 0.0 { k.a0 } else { k.a1 };
-            face(b, fr, FACE_A, low, k.f0, k.f1, under, k.z1, -dir, riser_col);
-            face(b, fr, FACE_F, k.f0 + 0.3, k.a0, k.a1, k.z0, k.z1, -1.0, side_col);
-            face(b, fr, FACE_F, k.f1 - 0.3, k.a0, k.a1, k.z0, k.z1, 1.0, side_col);
-            if t == TREADS - 1 {
-                face(b, fr, FACE_A, if dir > 0.0 { k.a1 } else { k.a0 }, k.f0, k.f1, k.z0, k.z1, dir, side_col);
-            }
-        } else {
-            let low = if dir > 0.0 { k.f0 } else { k.f1 };
-            face(b, fr, FACE_F, low, k.a0, k.a1, under, k.z1, -dir, riser_col);
-            face(b, fr, FACE_A, k.a0 + 0.3, k.f0, k.f1, k.z0, k.z1, -1.0, side_col);
-            face(b, fr, FACE_A, k.a1 - 0.3, k.f0, k.f1, k.z0, k.z1, 1.0, side_col);
-            if t == TREADS - 1 {
-                face(b, fr, FACE_F, if dir > 0.0 { k.f1 } else { k.f0 }, k.a0, k.a1, k.z0, k.z1, dir, side_col);
-            }
-        }
-    }
-}
-
-fn rail(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal, n: usize) {
-    let r = h.rails[n];
-    let k = r.b;
-    b.mat = MAT_WOOD | MAT_INDOOR;
-    fr.cuboid(b, k.a0, k.a1, k.f0, k.f1, k.z1 - 3.0, k.z1, pal.hex(0x8a5a34));
-    let (lo, hi) = if r.along_i { (k.a0, k.a1) } else { (k.f0, k.f1) };
-    let posts = (((hi - lo) / 22.0).ceil() as i32).max(1);
-    for p in 0..posts + 1 {
-        let u = lo + 1.5 + (hi - lo - 3.0) * (p as f64) / (posts as f64);
-        if r.along_i {
-            let m = (k.f0 + k.f1) * 0.5;
-            fr.cuboid(b, u - 1.5, u + 1.5, m - 1.5, m + 1.5, k.z0, k.z1 - 3.0, pal.hex(0xcbb99a));
-        } else {
-            let m = (k.a0 + k.a1) * 0.5;
-            fr.cuboid(b, m - 1.5, m + 1.5, u - 1.5, u + 1.5, k.z0, k.z1 - 3.0, pal.hex(0xcbb99a));
         }
     }
 }
@@ -530,12 +469,19 @@ pub(crate) fn steps(b: &mut Batch, fr: &Frame, h: &HouseWalk, pal: &Pal) {
         let s = h.steps[n];
         let foot = (base - 12.0).min(s.g - 4.0);
         b.mat = MAT_CONCRETE;
-        cuboid(b, fr, &s.slab(0.0, PLATFORM, 17.0, foot, sill), pal.kerb);
+        // each a slab that stands out a little over the darker stone below it
+        let below = pal.kerb.scaled(0.8);
+        let slab = |b: &mut Batch, u0: f64, u1: f64, top: f64| {
+            cuboid(b, fr, &s.slab(u0, u1 - 1.5, 15.5, foot, top - 3.0), below);
+            cuboid(b, fr, &s.slab(u0, u1, 17.0, top - 3.0, top), pal.kerb);
+        };
+        slab(b, 0.0, PLATFORM, sill);
         for m in 1..s.n + 1 {
             let top = sill - (sill - s.g) * (m as f64) / ((s.n + 1) as f64);
             let u0 = PLATFORM + TREAD_RUN * ((m - 1) as f64);
-            cuboid(b, fr, &s.slab(u0, u0 + TREAD_RUN, 17.0, foot, top), pal.kerb);
+            slab(b, u0 - 1.5, u0 + TREAD_RUN, top);
         }
+        stairlooks::outside(b, fr, pal, &s, sill);
     }
     if !h.rich || crate::sites::of_sites(h.spec.civic) || premises::is(h.spec.civic) || flats::is(h.spec.civic) || barn::is(h.spec.civic) || crate::lodge::is(h.spec.civic) || crate::wharf::is(h.spec.civic) {
         return;
@@ -669,10 +615,10 @@ pub(crate) fn draw(b: &mut Batch, pal: &Pal, fr: &Frame, h: &HouseWalk, plan: &H
         below = cells;
     }
     for n in 0..h.stairs.len() {
-        stair(b, fr, h, pal, n);
+        stairlooks::draw(b, fr, h, pal, n);
     }
     for n in 0..h.rails.len() {
-        rail(b, fr, h, pal, n);
+        stairlooks::guard(b, fr, h, pal, n);
     }
     for n in 0..h.cuts.len() {
         let c = h.cuts[n];

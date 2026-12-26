@@ -402,6 +402,7 @@ pub fn floor_geo(plan: &HousePlan, w: f64, d: f64, k: usize) -> FloorGeo {
             } else {
                 (high, low)
             };
+            let head = if s.comes_back() { foot } else { head };
             stairs.push(StairGeo { r: r, foot: foot, head: head, from_here: from == k });
         }
     }
@@ -2148,9 +2149,8 @@ pub const NO_ROOM: usize = usize::MAX;
 
 // The room of storey k that a piece with its middle at (x, y) belongs to, or NO_ROOM. `planned`: the planner made the house; a public
 // building's plan has rooms by halves of cells, which the walls' half a cell is looked up in (Floor::room_at). `over`: how far this
-// storey's walls stand out (the control tower's cab). `well`: the stairs' opening counts as floor here (the lookout's top storey,
-// whose desk the generator stands over it).
-pub fn room_of(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well: bool, k: usize, x: f64, y: f64) -> usize {
+// storey's walls stand out (the control tower's cab).
+pub fn room_of(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, k: usize, x: f64, y: f64) -> usize {
     if x < OUTER_T - over || y < OUTER_T - over || x > w + over - OUTER_T || y > d + over - OUTER_T {
         return NO_ROOM;
     }
@@ -2162,7 +2162,7 @@ pub fn room_of(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well:
         }
     }
     for n in 0..geo.stairs.len() {
-        if !well && geo.stairs[n].r.has(x, y) {
+        if geo.stairs[n].r.has(x, y) {
             return NO_ROOM;
         }
     }
@@ -2281,10 +2281,10 @@ fn cuts_off(st: &Storey, plan: &HousePlan, k: usize, pieces: &Vec<Piece>, me: us
 }
 
 // What is wrong with piece `p` where it stands in a house `w` by `d` to this plan. `pieces`: the house's list after the edits, `me`
-// the place of `p` in it (a number past the end for one that is not in it); a removed piece is in nobody's way. `planned`, `over`
-// and `well` as for room_of: what the planner did not make (a public building, a tower, a hangar) is only looked at for the footprint, the stairs
+// the place of `p` in it (a number past the end for one that is not in it); a removed piece is in nobody's way. `planned` and `over`
+// as for room_of: what the planner did not make (a public building, a tower, a hangar) is only looked at for the footprint, the stairs
 // and the other pieces. Well under a millisecond, so that a label may ask every frame.
-pub fn trouble(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well: bool, pieces: &Vec<Piece>, me: usize, p: Piece) -> Vec<Trouble> {
+pub fn trouble(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, pieces: &Vec<Piece>, me: usize, p: Piece) -> Vec<Trouble> {
     let mut out: Vec<Trouble> = Vec::new();
     let k = p.floor;
     let st = Storey { geo: floor_geo(plan, w, d, k), cells: cell_rooms(plan, k), w: w, d: d };
@@ -2314,7 +2314,7 @@ pub fn trouble(plan: &HousePlan, w: f64, d: f64, over: f64, planned: bool, well:
     }
     let mut stairs = false;
     for n in 0..st.geo.stairs.len() {
-        stairs = stairs || (!well && st.geo.stairs[n].r.hits(&r));
+        stairs = stairs || st.geo.stairs[n].r.hits(&r);
     }
     if stairs {
         out.push(Trouble { code: ON_STAIRS, other: 0 });

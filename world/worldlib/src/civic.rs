@@ -5,12 +5,13 @@ use fang::math::Vec3;
 use worldgen::civic::{DINER, FIRE, FLATS, FUEL, POLICE, POWER, SCHOOL, SHOP};
 use worldgen::outposts::{BASE, LAB, NUCLEAR, PRISON, WATCH};
 use worldgen::furnish::Piece;
-use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW};
+use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, FORM_STRAIGHT};
 use crate::barn;
 use crate::civicrooms;
 use crate::doors::FRONT_HALF;
 use crate::flats;
 use crate::gfx::Pal;
+use crate::housewalk::INNER_T;
 use crate::lodge;
 use crate::wharf;
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_POLE};
@@ -102,10 +103,9 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
             hall.rects.push([0.0, 0.0, w, 16.0]);
             if k == s.storeys - 1 {
                 hall.kind += WATCH;
-            } else if k % 2 == 0 {
-                f.stairs.push(Stair { rect: [1.0, 4.5, 5.0, 11.5], up: 0 });
             } else {
-                f.stairs.push(Stair { rect: [7.0, 4.5, 11.0, 11.5], up: 2 });
+                // up along the left wall and back: the same corner on every storey, and the rest of it floor
+                f.stairs.push(Stair { rect: [0.0, 0.0, 112.0 * w / s.w, 9.0], up: 0, form: FORM_HALF });
             }
             f.rooms.push(hall);
             for side in [0.0, 1.0] {
@@ -122,7 +122,14 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
             if k == 0 {
                 opening(&mut f, OPEN_BACK, true, 0.0, 12.0, 21.0 * w / s.w, -1, 0);
                 if s.storeys > 1 {
-                    f.stairs.push(Stair { rect: [9.5, 4.8, 12.0, 11.2], up: 0 });
+                    // two lanes and a landing, where the hall leaves a way past them to the back door
+                    let cell = s.w / w;
+                    let wide = (6.0 * cell - INNER_T - 46.0).min(104.0);
+                    if wide >= 88.0 {
+                        f.stairs.push(Stair { rect: [9.0, 4.4, 9.0 + (INNER_T * 0.5 + wide) / cell, 11.2], up: 0, form: FORM_HALF });
+                    } else {
+                        f.stairs.push(Stair { rect: [9.5, 4.8, 12.0, 11.2], up: 0, form: FORM_STRAIGHT });
+                    }
                 }
             } else {
                 opening(&mut f, OPEN_WINDOW, true, 0.0, 12.0, 1.5, -1, 0);

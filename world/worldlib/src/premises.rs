@@ -21,6 +21,7 @@ use crate::doors::{BRASS, FRONT_HALF};
 use crate::gfx::Pal;
 use crate::housewalk::{to_world, HouseWalk, GROUND_UP, INNER_T, OUTER_T};
 use crate::obstacle::{Obstacle, KIND_BOX, KIND_STAND};
+use crate::stairlooks;
 use crate::town::{rich_window, Frame, HouseSpec};
 
 // The kinds of the rooms (worldgen::houseplan's numbering is the homes'; a public building's are SERVICE and on).
@@ -568,8 +569,8 @@ pub(crate) fn closed_door(b: &mut Batch, fr: &Frame, pal: &Pal, s: &HouseSpec, k
             fr.cuboid(b, u + hw - 7.0, u + hw - 4.0, f + 2.0 * way, f + 5.0 * way, sill + 32.0, sill + 36.0, pal.hex(BRASS));
         }
         b.mat = MAT_CONCRETE;
-        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
-        fr.cuboid(b, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 30.0 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
+        stairlooks::doorstep(b, fr, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f, f + 30.0 * way, s.base - 12.0, sill, pal.kerb);
+        stairlooks::doorstep(b, fr, u - FRONT_HALF - 17.0, u + FRONT_HALF + 17.0, f + 28.5 * way, f + 46.0 * way, s.base - 12.0, s.base + 9.0, pal.kerb);
     }
 }
 

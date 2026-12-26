@@ -14,7 +14,7 @@ use worldgen::civic::FLATS;
 use survival::loot::searchable;
 use worldgen::furnish::{floor_geo, front_of, furnish_round, rect, FloorGeo, Piece, Rect, CHAIR, DESK, FLOOR_LAMP, MIRROR, PICTURE, PLANT, RUG, TABLE, TABLE_LAMP};
 use worldgen::hash::{hash2, mix};
-use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
+use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, FORM_HALF, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN, ROOM_LIVING};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
@@ -28,8 +28,9 @@ pub const FLAT_ROOMS: usize = 4; // of one flat: living room, kitchen corner, be
 
 const CELL: f64 = 14.0;
 const HALL_HALF: f64 = 73.0; // from the middle of the house to the middle of a wall of the stairwell
-const STAIR_BACK: f64 = 96.0; // the landing behind the flight, from the back wall
-const STAIR_WIDE: f64 = 60.0; // from the middle of the wall it runs along
+const STAIR_BACK: f64 = 72.0; // the way to the back door behind the stair, from the back wall
+const STAIR_FOOT: f64 = 96.0; // its foot is as far forward as if it began here
+const STAIR_WIDE: f64 = 95.0; // from the middle of the wall it runs along: two lanes
 const DOOR_FRONT: f64 = 56.0; // the middle of a flat's door from the front of the house
 const WINDOW_LOW: f64 = 44.0; // a window's sill above its storey's foot, and its height
 const WINDOW_HIGH: f64 = 38.0;
@@ -199,10 +200,10 @@ pub fn plan(s: &HouseSpec) -> HousePlan {
         for at in [l.hall, cw - l.hall] {
             m.f.walls.push(Wall { along_i: false, outer: false, at: at, from: 0.0, to: ch });
         }
-        // the stair: the flight along the first flat's wall
+        // the stair: up along the first flat's wall to a landing, and back beside it
         if k + 1 < STOREYS as usize {
             let run = (s.d * 0.4).max(144.0).min(176.0);
-            m.f.stairs.push(Stair { rect: [l.hall, STAIR_BACK / l.cy, l.hall + STAIR_WIDE / l.cx, (STAIR_BACK + run) / l.cy], up: 0 });
+            m.f.stairs.push(Stair { rect: [l.hall, STAIR_BACK / l.cy, l.hall + STAIR_WIDE / l.cx, (STAIR_FOOT + run) / l.cy], up: 0, form: FORM_HALF });
         }
         let mid = s.w * 0.5;
         if k == 0 {
