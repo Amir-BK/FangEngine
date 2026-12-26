@@ -426,21 +426,46 @@ fn tube(b: &mut Batch, p: Vec3, q: Vec3, r0: f32, r1: f32, c: Color) {
     }
 }
 
-// A post whose top is the line of sight, `half` wide to each side, from `foot` up, at x.
-fn post(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, half: f32, c: Color) {
-    slab(b, s, x - 0.2, x + 0.2, foot, line, -half, half, c);
+// How wide the sights are is told in lines of a frame of 720 (LINE: one of them, for each unit from the eye), not in the gun's units: a
+// notch 14 units from the eye and a post 45 from it then look as slim on every gun. A head is 8 lines wide at 30 m, a body 12.
+const LINE: f32 = 0.00118; // tan(IRON_FOV / 2) / 360
+const POST: f32 = 2.0; // half a front post,
+const BEAD: f32 = 3.0; // half a bead,
+const GAP: f32 = 13.0; // from the middle to an ear of the notch,
+const EAR: (f32, f32) = (4.0, 5.0); // an ear's width, and how far it stays under the line,
+const RING: (f32, f32) = (24.0, 27.5); // an aperture, inside and outside,
+const WING: (f32, f32, f32) = (7.0, 9.0, 9.0); // the wings beside a post: from, to, and how far they stay under its top
+
+// A post whose top is the line of sight, from `foot` up, at x; `one` is a line of the frame there.
+fn post(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, one: f32, c: Color) {
+    slab(b, s, x - 0.2, x + 0.2, foot, line, -POST * one, POST * one, c);
 }
 
-// A notch at x: two ears, `gap` to each side of the middle and `wide`, from `foot` to a little over the line, on a base.
-fn notch(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, gap: f32, wide: f32, c: Color) {
-    slab(b, s, x - 0.2, x + 0.2, foot - 0.4, foot, -gap - wide, gap + wide, c);
-    slab(b, s, x - 0.2, x + 0.2, foot, line + 0.04, -gap - wide, -gap, c);
-    slab(b, s, x - 0.2, x + 0.2, foot, line + 0.04, gap, gap + wide, c);
+// The two wings that guard a post. They end under its top, so that nothing stands beside what is aimed at.
+fn wings(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, one: f32, c: Color) {
+    slab(b, s, x - 0.2, x + 0.2, foot, line - WING.2 * one, -WING.1 * one, -WING.0 * one, c);
+    slab(b, s, x - 0.2, x + 0.2, foot, line - WING.2 * one, WING.0 * one, WING.1 * one, c);
 }
 
-// An aperture at x: a ring about the line of sight.
-fn peep(b: &mut Batch, s: Space, x: f32, line: f32, inner: f32, outer: f32, c: Color) {
-    let n = 20;
+// A bead about the line of sight on a stem.
+fn bead(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, one: f32, stem: Color, c: Color) {
+    let r = BEAD * one;
+    slab(b, s, x - 0.15, x + 0.15, foot, line - r, -0.4 * r, 0.4 * r, stem);
+    slab(b, s, x - 0.15, x + 0.15, line - r, line + r, -r, r, c);
+}
+
+// A notch at x: two thin ears on a base. They end a little under the line, so that the post is seen to be what one aims with.
+fn notch(b: &mut Batch, s: Space, x: f32, foot: f32, line: f32, one: f32, c: Color) {
+    let (gap, out, top) = (GAP * one, (GAP + EAR.0) * one, line - EAR.1 * one);
+    slab(b, s, x - 0.2, x + 0.2, foot - 0.4, foot, -out, out, c);
+    slab(b, s, x - 0.2, x + 0.2, foot, top, -out, -gap, c);
+    slab(b, s, x - 0.2, x + 0.2, foot, top, gap, out, c);
+}
+
+// An aperture at x: a thin ring about the line of sight.
+fn peep(b: &mut Batch, s: Space, x: f32, line: f32, one: f32, c: Color) {
+    let (inner, outer) = (RING.0 * one, RING.1 * one);
+    let n = 28;
     for i in 0..n {
         let a = TWO_PI * (i as f32) / (n as f32);
         let e = TWO_PI * ((i + 1) as f32) / (n as f32);
@@ -451,71 +476,56 @@ fn peep(b: &mut Batch, s: Space, x: f32, line: f32, inner: f32, outer: f32, c: C
 
 // The front and rear sights of this view: each gun's model has at most a lump where they go.
 fn irons(b: &mut Batch, s: Space, w: u8) {
-    let line = gun(w).line;
+    let Gun { eye, line, .. } = gun(w);
+    let one = |x: f32| (x - eye) * LINE;
     let dark = Color::rgb(30, 32, 36);
     let brass = Color::rgb(214, 170, 88);
     match w {
         weapon::PISTOL => {
-            notch(b, s, -0.8, 2.2, line, 0.18, 0.32, dark);
-            post(b, s, 4.4, 2.2, line, 0.11, dark);
+            notch(b, s, -0.8, 2.2, line, one(-0.8), dark);
+            post(b, s, 4.4, 2.2, line, one(4.4), dark);
         }
-        weapon::SHOTGUN => {
-            // a bead on a stem, at the muzzle
-            post(b, s, 23.5, 2.15, line - 0.2, 0.07, dark);
-            slab(b, s, 23.3, 23.7, line - 0.22, line + 0.22, -0.22, 0.22, brass);
-        }
+        weapon::SHOTGUN => bead(b, s, 23.5, 2.15, line, one(23.5), dark, brass), // at the muzzle
         weapon::SMG => {
-            notch(b, s, -1.8, 2.75, line, 0.16, 0.24, dark);
-            post(b, s, 9.2, 2.6, line, 0.1, dark);
+            notch(b, s, -1.8, 2.75, line, one(-1.8), dark);
+            post(b, s, 9.2, 2.6, line, one(9.2), dark);
         }
         weapon::MOSIN => {
-            notch(b, s, 7.5, 2.12, line, 0.22, 0.3, dark);
-            post(b, s, 29.35, 1.75, line, 0.17, dark);
+            notch(b, s, 7.5, 2.12, line, one(7.5), dark);
+            post(b, s, 29.35, 1.75, line, one(29.35), dark);
         }
         weapon::GARAND => {
             // the ring stands on the block at the back of the receiver
-            slab(b, s, 0.3, 0.5, 2.25, line - 0.42, -0.3, 0.3, dark);
-            peep(b, s, 0.4, line, 0.34, 0.6, dark);
-            post(b, s, 24.35, 2.2, line, 0.14, dark);
-            for side in [-1.0f32, 1.0] {
-                slab(b, s, 24.15, 24.55, 1.9, line + 0.3, side * 0.42 - 0.09, side * 0.42 + 0.09, dark);
-            }
+            peep(b, s, 0.4, line, one(0.4), dark);
+            post(b, s, 24.35, 2.2, line, one(24.35), dark);
+            wings(b, s, 24.35, 1.7, line, one(24.35), dark);
         }
         weapon::WINCHESTER => {
-            notch(b, s, 7.0, 2.2, line, 0.2, 0.3, dark);
+            notch(b, s, 7.0, 2.2, line, one(7.0), dark);
             slab(b, s, 6.8, 7.2, 1.2, 1.8, -0.2, 0.2, dark);
-            post(b, s, 21.85, 2.3, line, 0.15, dark);
+            post(b, s, 21.85, 2.3, line, one(21.85), dark);
         }
         weapon::AK => {
-            // a notch on the block over the receiver, a post in its hood at the muzzle
-            slab(b, s, 4.3, 5.1, 2.2, line - 0.36, -0.5, 0.5, dark);
-            notch(b, s, 4.6, line - 0.36, line, 0.2, 0.3, dark);
-            post(b, s, 17.5, 2.0, line, 0.11, dark);
-            for side in [-1.0f32, 1.0] {
-                slab(b, s, 17.3, 17.7, 2.0, line + 0.25, side * 0.38 - 0.08, side * 0.38 + 0.08, dark);
-            }
+            // a notch on the block over the receiver, a post between its wings at the muzzle
+            notch(b, s, 4.6, 2.55, line, one(4.6), dark);
+            post(b, s, 17.5, 2.0, line, one(17.5), dark);
+            wings(b, s, 17.5, 1.9, line, one(17.5), dark);
         }
         weapon::CARBINE => {
             // the ring on the carrying handle, the post on the tower
-            slab(b, s, -1.5, -1.1, 3.3, line - 0.45, -0.25, 0.25, dark);
-            peep(b, s, -1.3, line, 0.3, 0.56, dark);
-            post(b, s, 12.2, 3.1, line, 0.11, dark);
-            for side in [-1.0f32, 1.0] {
-                slab(b, s, 12.0, 12.4, 2.9, line + 0.25, side * 0.4 - 0.08, side * 0.4 + 0.08, dark);
-            }
+            slab(b, s, -1.5, -1.1, 3.3, line - RING.0 * one(-1.3), -0.12, 0.12, dark);
+            peep(b, s, -1.3, line, one(-1.3), dark);
+            post(b, s, 12.2, 3.1, line, one(12.2), dark);
+            wings(b, s, 12.2, 2.9, line, one(12.2), dark);
         }
         weapon::REVOLVER => {
-            notch(b, s, -0.7, 2.5, line, 0.17, 0.3, dark);
-            post(b, s, 6.65, 2.3, line, 0.11, dark);
+            notch(b, s, -0.7, 2.5, line, one(-0.7), dark);
+            post(b, s, 6.65, 2.3, line, one(6.65), dark);
         }
-        weapon::SAWN_OFF => {
-            // a bead between the two muzzles
-            post(b, s, 10.9, 1.7, line - 0.15, 0.07, dark);
-            slab(b, s, 10.75, 11.05, line - 0.18, line + 0.18, -0.18, 0.18, brass);
-        }
+        weapon::SAWN_OFF => bead(b, s, 10.9, 1.7, line, one(10.9), dark, brass), // between the two muzzles
         weapon::CROSSBOW => {
-            notch(b, s, 2.9, 2.25, line, 0.2, 0.3, dark);
-            post(b, s, 11.6, 1.9, line, 0.13, dark);
+            notch(b, s, 2.9, 2.25, line, one(2.9), dark);
+            post(b, s, 11.6, 1.9, line, one(11.6), dark);
         }
         _ => {} // the scope's rifle has none
     }
