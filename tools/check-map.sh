@@ -49,6 +49,8 @@ run walk carry "[[5,0],$m,[90,4],[5,0]]" $NEAR
 # the pointer: the mouse moves it and not the view (a walk after it still goes north), the right button sets a marker there; with the button on
 # the marker again it is gone; two are set, and the console goes to the second and says where that is
 run marker carry "[[5,0],$m,[1,0,120,60],[2,0],[1,0,0,0,2],[3,0],[1,0,0,0,2],[3,0],[1,0,0,0,2],[2,0],[1,0,-60,-200],[1,0,0,0,2],[60,4],[60,0]]" $NEAR "FANG_CMD=markers; tp marker; tp marker nowhere; tp marker -2-; where" FANG_CMD_AT=110
+# a marker to the north stands in the world, ahead, once the map is closed, and not while it is open
+run ahead carry "[[5,0],$m,[1,0,0,-120],[2,0],[1,0,0,0,2],[5,0],$m,[10,0],$i,[5,0],$i,[5,0],$m,[5,0]]" $NEAR
 # the same keys through the Windows window's own loop (never shown), if there is a build of it: M, Escape closes the map and opens no menu,
 # M again, and two M with a click between them, which does not fire
 WIN=build/worldvk.exe
@@ -68,6 +70,12 @@ if [ -f $WIN ]; then
     mv build/map/named/fang-markers.txt build/map/named/was.txt
     bash tools/tape.sh play build/map/named/tape > build/map/named.play 2>&1
     { tr -d '\r' < build/map/named.log; sed 's/^/kept: /' build/map/named.kept; sed 's/^/play: /' build/map/named.play; tail -1 build/map/named/tape | sed 's/^/tape: /'; } > build/map/named.txt; } &
+fi
+# with the setting off it does not
+if [ -f $WIN ]; then
+  mkdir -p build/map/off; echo markers=off > build/map/off/settings.txt
+  { FANG_VK_HEADLESS=1 FANG_VK_SECONDS=20 FANG_VK_FRAMES=60 FANG_PLAIN=1 FANG_VK_LOOK=1 FANG_VK_VIEW=3 FANG_VK_SIZE=1280x720 FANG_SURVHUD_LOG=1 FANG_VK_MENU=1 FANG_SETTINGS=build/map/off/settings.txt \
+      FANG_VK_SCRIPT="[[5,0],$m,[1,0,0,-120],[2,0],[1,0,0,0,2],[5,0],$m,[40,0]]" timeout 60 ./$WIN --window 2>&1 | tr -d '\r' | grep "survhud:" > build/map/off.txt; } &
 fi
 # the five zooms, each with everything on it but the runways (the nearest: those too); the three widest on the
 # endless continent, where there is most to draw; the island whole, and its shore from near
@@ -110,6 +118,8 @@ expect marker "console: which one" "tp marker asks which, if there are two"
 expect marker "console: no marker nowhere" "... and says when there is none of that name"
 set -- $(sed -n 's/.*marker set 2 at //p' build/map/marker.txt) $(sed -nE 's/.*console: (-?[0-9]+ -?[0-9]+)$/\1/p' build/map/marker.txt | tail -1)
 if [ $# = 4 ] && [ $(($1 - $3)) -ge -400 ] && [ $(($1 - $3)) -le 400 ] && [ $(($2 - $4)) -ge -400 ] && [ $(($2 - $4)) -le 400 ]; then echo "PASS  marker: tp marker NAME goes there"; else echo "FAIL  marker: tp marker went elsewhere: $*"; failed=1; fi
+expect ahead "in the world: 1 \([0-9]+ m\)" "a marker stands in the world"
+if [ "$(grep -c "in the world: 1 " build/map/ahead.txt)" = 1 ] && [ "$(grep -n "map open false" build/map/ahead.txt | sed -n 2p | cut -d: -f1)" -lt "$(grep -n "in the world: 1 " build/map/ahead.txt | cut -d: -f1)" ]; then echo "PASS  ahead: ... from when the map is closed"; else echo "FAIL  ahead: $(grep -E "in the world|map open" build/map/ahead.txt | tr '\n' ';')"; failed=1; fi
 for z in 0 1 2 3 4; do last zoom$z "map open true zoom $z .* on show true" "zoom $z is all there"; never zoom$z "full true" "... and leaves room for the rest of the screen"; done
 for z in island coast; do last $z "on show true" "the $z is all there"; never $z "full true" "... and leaves room for the rest of the screen"; done
 if [ "$(grep -c "edit: .*adds 1" build/map/edit.txt)" = 1 ]; then echo "PASS  edit: a click with the map open puts nothing down"; else echo "FAIL  edit: not one thing put down: $(grep "edit:" build/map/edit.txt | tr "\n" ";")"; failed=1; fi
@@ -122,6 +132,8 @@ if [ -f $WIN ]; then
   never window "rounds 10.45" "... and one with the map open did not"
   expect window "dragged true" "the left button drags the map"
   expect window "exit 0" "the program ends well"
+  expect off "marker set 1 at" "a marker is set with the setting Markers in World off"
+  never off "in the world: 1" "... and does not stand in the world"
   expect named "marker named home farm at" "a click on a marker and what is typed name it"
   last named "map open true" "... with an m in it, which closes nothing"
   expect named "kept: dead-signal .* home farm$" "the marker is kept in its file"

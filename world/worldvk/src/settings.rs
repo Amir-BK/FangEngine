@@ -164,6 +164,7 @@ pub struct Settings {
     pub debug_hud: bool,
     pub time_preset: usize,
     pub ballistics: Option<bool>, // on or off; None: as the way to play has it (survival's mode.rs)
+    pub markers: Option<bool>, // the map's markers in the world too, on or off; None: as the way to play has it (mode.rs)
     pub blueprints: bool, // houses are made fast with blueprints (mode.rs, blueprint_build), in every way to play
     pub from_launcher: bool,
     pub outfit: Outfit,
@@ -298,6 +299,7 @@ impl Settings {
             time_preset: 0,
             ballistics: None,
             blueprints: true,
+            markers: None,
             from_launcher: true,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -359,6 +361,7 @@ impl Settings {
             time_preset: 0,
             ballistics: None,
             blueprints: true,
+            markers: None,
             from_launcher: false,
             outfit: Outfit::default(),
             file: Vec::new(),
@@ -386,6 +389,7 @@ impl Settings {
                 s.debug_hud = loaded.debug_hud;
                 s.ballistics = loaded.ballistics;
                 s.blueprints = loaded.blueprints;
+                s.markers = loaded.markers;
                 s.outfit = loaded.outfit;
             }
         }
@@ -568,6 +572,12 @@ impl Settings {
                 } else if let Some(b) = parse_bool(val) {
                     self.ballistics = Some(b);
                 }
+            } else if key == "markers" {
+                if val == "mode" {
+                    self.markers = None;
+                } else if let Some(b) = parse_bool(val) {
+                    self.markers = Some(b);
+                }
             } else if key == "blueprints" {
                 if let Some(b) = parse_bool(val) {
                     self.blueprints = b;
@@ -641,6 +651,11 @@ impl Settings {
                 None => "mode",
             }),
             format!("blueprints={}", if self.blueprints { 1 } else { 0 }),
+            format!("markers={}", match self.markers {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "mode",
+            }),
             format!("outfit_top={}", self.outfit.top),
             format!("outfit_color={}", self.outfit.top_color),
             format!("outfit_pants={}", self.outfit.pants),
@@ -766,6 +781,11 @@ impl Settings {
         let n = TIME_PRESETS.len() as i32;
         let next = (((self.time_preset as i32) + dir) % n + n) % n;
         self.time_preset = next as usize;
+    }
+
+    // (every way to play has them, so what nobody has touched reads as on, and there are two steps, not three)
+    pub fn markers_shown(&self) -> bool {
+        self.markers.unwrap_or(true)
     }
 
     pub fn step_ballistics(&mut self, dir: i32) {

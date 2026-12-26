@@ -15,6 +15,7 @@ One set of rules, one island, and a small table that says what a mode has: `worl
 | `fast`: walkers 98 plus or minus 22 units a second, ferals 172, 14 in a hundred are ferals | yes | no: ZombieGame's own, 75 plus or minus 10, 145 and 8 in a hundred |
 | `beacon`: the radio tower's switch works: full power calls the whole night's pack there, and who holds out gets an answer and its crate ([landmarks.md](landmarks.md), "The signal") | yes | no: the tower hums and sends as ever, its switch is dead |
 | `appetite`: how fast food and water run down, beside ZombieGame's | 1: water lasts half a day of the clock (15 minutes), food two thirds | 0.5: water lasts a whole day (30 minutes), food a day and a third |
+| `markers`: the map's markers stand in the world too; the setting "Markers in World" can say otherwise | yes | yes, for now |
 | `voxel_build`: Voxel Build Mode, T builds with cubes (`survival.md`) | yes | no |
 
 **The same in both:** the zombies that live in towns and houses, what they see and hear, their cries, the two on duty in a police station; loot; doors, bars, windows, wardrobes, fire bottles, notes, sirens; dark nights and the narrow
