@@ -92,7 +92,7 @@ impl BagView {
         if led.bag_open {
             if let Some(p) = self.pics.as_mut() {
                 p.tint(ch.chosen);
-                p.dress(self.outfit);
+                p.dress(self.outfit, [None; 2]);
             }
             // E with a garment open: all of it, or shuts an empty one (without one it is the window's)
             if pressed & KEY_E != 0 && self.around.open != 0 {

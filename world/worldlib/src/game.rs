@@ -2279,6 +2279,7 @@ impl Game {
         self.speed_now = speed_now;
         self.update_traffic(dt);
         self.update_skies(dtd);
+        self.sling();
     }
 
     // The weather moves on. In survival rain hides and drowns out the player.

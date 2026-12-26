@@ -25,6 +25,7 @@ use worldlib::people::{self, Outfit};
 use worldlib::rig;
 use worldlib::rigdata;
 use worldlib::strikes;
+use worldlib::slung;
 use worldlib::survive_held::{self, Holding, StanceBlend, PALM};
 
 const DT: f32 = 1.0 / 60.0;
@@ -1034,10 +1035,123 @@ fn posed(mesh: &SoftMesh, bones: &[Mat4], model: &Mat4) -> Batch {
     b
 }
 
-fn looks() {
+// The long guns on the back: every one of them with every pack, standing, running and crouched. What of the figure (its arms left out) is
+// inside a gun, and how far the first gun hangs from what is under it, both in cm.
+fn slung_check(only: &str) -> u32 {
+    const PACKS: usize = people::PACK_COUNT as usize;
+    let mut found = [(0.0f32, [0.0f32; PACKS], (0, 0, false)); GUNS_ON_BACK.len()];
+    let asked = |w: u8| only == "" || only == "slung" || only == NAMES[w as usize];
+    if !GUNS_ON_BACK.iter().any(|w| asked(*w)) {
+        return 0;
+    }
+    for pack in 0..PACKS {
+        for pose in 0..3 {
+            let mut f = Figure::new(Vec::new());
+            f.ch.set_rich(true);
+            f.ch.set_outfit(carrying(pack as u8));
+            let mut d = STANDING;
+            d.pace = if pose == 1 { 2 } else { 0 };
+            d.sneak = pose == 2;
+            for i in 0..90 {
+                f.step(weapon::FISTS, &d);
+                if i < 50 || i % 5 != 0 {
+                    continue;
+                }
+                for g in 0..GUNS_ON_BACK.len() {
+                    for second in [false, true] {
+                        let (inside, off) = gun_in_figure(&f.ch, GUNS_ON_BACK[g], second);
+                        if inside > found[g].0 {
+                            found[g].0 = inside;
+                            found[g].2 = (pack, pose, second);
+                        }
+                        if !second && pose == 0 {
+                            found[g].1[pack] = found[g].1[pack].max(off);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut bad = 0;
+    for g in 0..GUNS_ON_BACK.len() {
+        let w = GUNS_ON_BACK[g];
+        if !asked(w) {
+            continue;
+        }
+        let (worst, far, at) = found[g];
+        // (how far off is judged on the bare back and the two widest packs: at the shoulders the others' edges slant away from under a gun)
+        let wide = [people::PACK_NONE, people::PACK_FIELD, people::PACK_HIKING];
+        let good = worst < 1.0 && wide.iter().all(|k| far[*k as usize] < 5.8);
+        println!("{}  on the back: {:<10} {:.1} cm in the figure (pack, pose, second: {:?}), off each pack {:.1?} cm", if good { "PASS" } else { "FAIL" }, NAMES[w as usize], worst, at, far);
+        if !good {
+            bad += 1;
+        }
+    }
+    bad
+}
+
+const GUNS_ON_BACK: [u8; 9] =
+    [weapon::SHOTGUN, weapon::RIFLE, weapon::MOSIN, weapon::GARAND, weapon::WINCHESTER, weapon::SMG, weapon::AK, weapon::CARBINE, weapon::CROSSBOW];
+
+fn carrying(pack: u8) -> Outfit {
+    let mut o = Outfit::default();
+    o.pack = pack;
+    o
+}
+
+fn gun_in_figure(ch: &Character, w: u8, second: bool) -> (f32, f32) {
+    let (soft, (at, x, y)) = match (ch.dressed(), slung::place(ch, w, second)) {
+        (Some(s), Some(p)) => (s, p),
+        _ => return (100.0, 100.0),
+    };
+    let z = x.cross(y);
+    let upm = ch.units_per_metre();
+    let cm = 100.0 / upm;
+    let (end, _) = survive_held::muzzle(w);
+    // half of a gun's thickness; a crossbow lies on its belly
+    let bow = w == weapon::CROSSBOW;
+    let half = if bow { 2.0 } else { 0.6 };
+    let (mut inside, mut off) = (0.0f32, 1000.0f32);
+    let point = |i: usize| {
+        let v = soft.verts[i];
+        let p = ch.bones()[v.bone[0] as usize].transform_point(v.at[0]);
+        let q = ch.bones()[v.bone[1] as usize].transform_point(v.at[1]);
+        p + (q - p) * v.weight
+    };
+    for t in 0..soft.indices.len() / 3 {
+        let i = [soft.indices[t * 3] as usize, soft.indices[t * 3 + 1] as usize, soft.indices[t * 3 + 2] as usize];
+        let b = soft.verts[i[0]].bone[0] as usize;
+        if b >= 7 && b <= 13 && b != 10 {
+            continue;
+        }
+        let p = [point(i[0]), point(i[1]), point(i[2])];
+        // points all over the triangle
+        for a in 0..7 {
+            for c in 0..(7 - a) {
+                let (u, v) = (a as f32 / 6.0, c as f32 / 6.0);
+                let r = (p[0] + (p[1] - p[0]) * u + (p[2] - p[0]) * v - at) * upm;
+                let (gx, gy, gz) = if bow { (r.dot(x), r.dot(z), r.dot(y) + 0.3) } else { (r.dot(x), r.dot(y), r.dot(z)) };
+                let (low, high) = if bow { (-0.6, 0.6) } else { (if gx > 10.0 { -0.1 } else { -1.6 }, 2.0) }; // (before the magazine there is only fore-end and barrel)
+                if gx < -9.0 || gx > end || gy < low || gy > high {
+                    continue;
+                }
+                if gz.abs() < half {
+                    // how far it would have to go to be out of the gun, by the nearest side
+                    let out = (half - gz.abs()).min(gx + 9.0).min(end - gx).min(gy - low).min(high - gy);
+                    inside = inside.max(out * cm);
+                }
+                off = off.min((gz.abs() - half).max(0.0) * cm);
+            }
+        }
+    }
+    (inside, off)
+}
+
+// The states of dress; or the guns on the back.
+fn looks(guns: bool) {
     const COLUMNS: usize = 8;
-    const ROWS: usize = 6;
-    let (wide_px, high_px) = (1600, 2100);
+    let rows_of = if guns { 4 } else { 6 };
+    let (wide_px, high_px) = (1600, if guns { 1400 } else { 2100 });
     let mut r = Renderer::new(wide_px, high_px);
     r.light_dir = Vec3::new(-0.35, 0.6, 0.7);
     r.ambient = 0.5;
@@ -1054,30 +1168,31 @@ fn looks() {
     let up = Vec3::new(0.0, fang::math::cos(pitch), -fang::math::sin(pitch));
     let tall = 2.0 * dist * fang::math::tan(r.camera.fov_y * 0.5);
     let wide = tall * wide_px as f32 / high_px as f32;
-    let scale = tall / ROWS as f32 / 0.74;
+    let scale = tall / rows_of as f32 / 0.74;
     let mut host = Host::new(wide_px, high_px);
     while host.poll().is_some() {
         r.begin_frame(Color::rgb(186, 200, 214));
-        for row in 0..ROWS {
+        for row in 0..rows_of {
             let rich = row < 4;
-            let running = row == 2 || row == 3;
+            let running = !guns && (row == 2 || row == 3);
             for c in 0..COLUMNS {
                 let mut f = Figure::new(Vec::new());
                 f.ch.set_rich(rich);
                 // the two rows of a run: eight moments of one figure
-                let o = if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
+                let o = if guns { carrying(if c < 5 { c as u8 } else if c == 6 { people::PACK_DAYPACK } else { people::PACK_NONE }) } else if running { dressed(if row == 2 { 5 } else { 6 }) } else { dressed(c) };
                 f.ch.set_outfit(o);
                 let mut d = STANDING;
-                if running || c == 7 {
+                if running || c == if guns { 5 } else { 7 } {
                     d.pace = 2;
                 }
+                d.sneak = guns && c == 6;
                 let steps = 70 + if running { c * 5 } else { 0 };
                 for _i in 0..steps {
                     f.step(weapon::FISTS, &d);
                 }
                 let front = row == 0 || row == 4;
-                let turn = if running { if c % 2 == 0 { PI * 0.5 + 0.3 } else { PI - 0.6 } } else if front { -0.12 } else { PI - 0.12 };
-                let place = Vec3::new((c as f32 + 0.5) / COLUMNS as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.93) / ROWS as f32));
+                let turn = if guns { [PI, PI - 0.8, PI * 0.5, -0.3][row] } else if running { if c % 2 == 0 { PI * 0.5 + 0.3 } else { PI - 0.6 } } else if front { -0.12 } else { PI - 0.12 };
+                let place = Vec3::new((c as f32 + 0.5) / COLUMNS as f32 * wide - wide * 0.5, 0.0, 0.0) + up * (tall * (0.5 - (row as f32 + 0.93) / rows_of as f32));
                 let m = Mat4::translation(place).mul(&Mat4::rotation_y(turn)).mul(&Mat4::scaling(scale * 0.01 * f.ch.units_per_metre()));
                 match f.ch.dressed() {
                     Some(soft) => {
@@ -1085,6 +1200,15 @@ fn looks() {
                         r.draw_batch(&b, Vec3::ZERO);
                     }
                     None => r.draw_skinned(f.ch.mesh(), f.ch.bones(), &m),
+                }
+                if guns {
+                    let two = [[weapon::AK, weapon::MOSIN], [weapon::SMG, weapon::CARBINE], [weapon::CROSSBOW, weapon::SHOTGUN]][if c == 7 { 2 } else { c % 2 }];
+                    let mut b = Batch::new();
+                    for (w, at, x, y, on) in slung::on_back(&f.ch, &m, &[Some((two[0], [None; SLOTS])), Some((two[1], [None; SLOTS]))]) {
+                        survive_held::build_fitted(&mut b, w, at, x, y, on, scale);
+                    }
+                    b.finish();
+                    r.draw_batch(&b, Vec3::ZERO);
                 }
             }
         }
@@ -1121,7 +1245,11 @@ fn read_keys() -> Vec<[f32; rig::NUMBERS]> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() > 2 && args[1] == "sheet" && args[2] == "looks" {
-        looks();
+        looks(false);
+        return;
+    }
+    if args.len() > 2 && args[1] == "sheet" && args[2] == "slung" {
+        looks(true);
         return;
     }
     if args.len() > 2 && args[1] == "sheet" {
@@ -1140,7 +1268,7 @@ fn main() {
         std::process::exit(2);
     }
     let only = if args.len() > 1 { &args[1] } else { "" };
-    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only) + bolt_check(only);
+    let bad = check(only, &read_keys()) + low_check(only) + fitted_check(only) + bolt_check(only) + slung_check(only);
     if bad > 0 {
         println!("{} FAILED", bad);
         std::process::exit(1);
