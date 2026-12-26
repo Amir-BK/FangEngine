@@ -31,6 +31,7 @@ const WORLD_VARIANTS = [
   { name: 'menu', base: ['play'], args: ['--launcher'], summary: 'The game\'s own launcher: resolution, graphics, volume and every mode' },
   { name: 'survival', base: ['survive'], summary: 'Survival Arcade on the island: hordes, brutes, supply crates; 08:00 start, 30-min day, loot, cars, map (M)' },
   { name: 'survival-hardcore', base: ['survive'], env: { FANG_HARDCORE: '1' }, summary: 'Hardcore Survival: the same island, slow and quiet; nobody is sent after you' },
+  { name: 'survival-testmap', base: ['survive'], env: { FANG_TEST_MAP: '1' }, summary: 'Test Map: a small island with every vehicle and item laid out, no zombies' },
   { name: 'survival-airlift', base: ['survive', 'airlift'], summary: 'Survival beside the helicopter, with three rifles' },
   { name: 'survival-night', base: ['survive'], env: { FANG_TIME: '19:30' }, summary: 'Survival from 19:30: the pack arrives soon' },
   { name: 'survival-fast', base: ['survive'], env: { FANG_DAY: '10' }, summary: 'Survival with a whole day in 10 minutes' },

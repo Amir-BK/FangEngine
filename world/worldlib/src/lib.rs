@@ -119,6 +119,7 @@ pub mod wildlife;
 mod animal;
 pub mod strikes; // the poses of blows
 pub mod survive;
+pub mod testmap; // a small island with one of everything
 mod survive_bag;
 pub mod survive_doors;
 pub mod survive_fight;

@@ -47,9 +47,9 @@ pack-spot_in = record {
 
 abbrev pub pack-spot {𝓁} : pack-spot-given {𝓁, _}
 pack-spot = record {
-  loop-i = λ now. (now.order ≡ [ 6, 7, 18, 19, 20, 21, 0 ])
+  loop-i = λ now. (now.order ≡ [ 6, 8, 9, 7, 18, 19, 20, 21, 0 ])
     × ((j p : ℕ) → j < now.i → get_elem? now.order j ≡ Some p → NoFree now.list.now now.item p);
-  loop-i-measure = λ now. 7 - now.i;
+  loop-i-measure = λ now. 9 - now.i;
 }
 
 abbrev pub pack-count {𝓁} : pack-count-given {𝓁, _}

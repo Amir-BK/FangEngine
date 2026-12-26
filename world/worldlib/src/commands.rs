@@ -265,6 +265,10 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
             let name = town_name(&game.world.seed, rx, ry).to_english();
             add(&mut out, &format!("{}", i + 1), &format!("{}, {}", name, metres(far)));
         }
+    } else if first == "tp" && second == "boat" && n == 2 {
+        if game.boats.is_some() && game.world.island != 0 {
+            add(&mut out, "ferry", "in the water beside the nearest ferry known here");
+        }
     } else if first == "tp" && second == "marker" {
         for i in game.markers.here(&world_of(&game.world)).iter() {
             add(&mut out, &game.markers.list[*i].name, "");
@@ -281,6 +285,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         add(&mut out, "00:00", "midnight");
     } else if first == "weather" && n == 1 {
         add_all(&mut out, &worldgen::weather::WORDS, "");
+        add(&mut out, "mist", "a misty night's, at any hour");
         add(&mut out, "auto", "the world's own");
         add(&mut out, "off", "none");
     } else if first == "give" && n == 1 {

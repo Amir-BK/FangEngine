@@ -944,7 +944,7 @@ fn strip(buf: &mut TriBuf, v: &View, s: &Strip, least: f32, c: Color) {
 }
 
 // A marker: a pin with its point at (x, y), `z` pixels wide.
-fn pin(gpu: &mut Gpu, x: f32, y: f32, z: f32) {
+pub fn pin(gpu: &mut Gpu, x: f32, y: f32, z: f32) {
     for pass in 0..2 {
         let (r, c, foot) = if pass == 0 { (0.5 * z, WHITE, y) } else { (0.5 * z - 1.5, MARK, y - 2.5) };
         let k = [c.r, c.g, c.b, 255];

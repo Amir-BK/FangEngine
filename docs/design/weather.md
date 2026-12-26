@@ -68,7 +68,19 @@ Tracks in the snow, wet or white cars that shed it, warmth, slippery roads, wind
 - **The seam to the distant ground** (`check-pop.sh --quick`): 0.7 % of its pixels differ in snow, 6.7 % on a clear day.
 
 Not done: the distant stand-in trees and the plain trees (without the richer look) stand still, and the clouds drift one way whatever the wind; puddles lie under porches too; the rain is kept off by a building's box, so a
-porch or a tree gives no shelter; there is no fog spell, as the original has none; the hour of the weather is not saved, a run starts at the seed's first spell.
+porch or a tree gives no shelter; there is no fog spell in the rules, as the original has none (mist is our own, "As built: mist"); the hour of the weather is not saved, a run starts at the seed's first spell.
+
+## As built: mist
+
+- **What was wrong.** Survival had fog every night: the linear fog of the scenery drawn in to 186 m. It hid all that stood behind it in the colour of the horizon, but not the sky. After
+  sunset the horizon glows red and the sky over it is blue, so mountains stood there as flat red cut-outs; and from an aeroplane there was no ground.
+- **A layer on the low ground** (`weather.glsl`, `wx_mist`): as thick as at its foot for 15 m down, thinner by e with every 15 m up. What a ray loses in it has a formula, so nothing is
+  marched. Three looks at a noise that drifts with the clock make banks of it. It lies over the scenery, the distant ground, the sky and the clouds alike, so hills stand out of it and
+  it is thin from above. Its foot is the lowest ground within 60 units (180 m) of the camera, eased.
+- **Its light** is that of the sky all round and of the sun or moon behind it, not the horizon's.
+- **When** (`weather.rs`, `mist_of`): about two nights in five, by the seed and the night's number, and after a wet day; it gathers after dusk, is thickest before dawn and gone by half past nine. Wind and
+  rain drive it off. `weather clear`: none; `weather mist` (or `FANG_WEATHER=mist`): all of it at any hour. The rules stay an exact port: the amount is made in `worldvk`, no rule of the game reads it.
+- **The far haze** of an evening (`lk_air_way`): with the sun low or gone a mountain takes the colour of the sky it stands against, not of the horizon under it. By day as before.
 
 ## As built: the wind, and weather that does not fly at the camera
 
