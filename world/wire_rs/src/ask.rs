@@ -19,8 +19,9 @@ pub const LINE_MOST: u8 = 250;
 pub enum Ask {
     /// The first message. `key` is the player's secret of KEY bytes, or empty for a new player.
     Hello { protocol: u16, world: u32, key: Vec<u8>, name: Vec<u8>, word: Vec<u8>, looks: Vec<u8> },
-    /// One step's input. `ahead` and `aside` are 128 for nothing, 255 for all of it; `yaw` is 65536ths of a turn.
-    Step { seq: u32, ahead: u8, aside: u8, held: u16, yaw: u16, pitch: u16 },
+    /// One step's input. `ahead` and `aside` are 128 for nothing, 255 for all of it; `yaw` is 65536ths of a turn. `turn`: the one, of Tell's
+    /// Seated, that it was pressed in (0 before the first).
+    Step { seq: u32, ahead: u8, aside: u8, held: u16, yaw: u16, pitch: u16, turn: u8 },
     /// One has changed one's clothes.
     Looks { looks: Vec<u8> },
     /// Who is there, and may I come in? Asked before any Hello, by a list of servers. This message and its answer stay as they are in every
@@ -43,6 +44,11 @@ pub enum Ask {
     Pick { id: u32, place: u8, x: u8, y: u8, turned: u8 },
     /// Looks into the garment `id` that lies on the ground, until another Open, or closes it (0).
     Open { id: u32 },
+    /// Gets into a vehicle, at `place` of it (255: the first that is free). `id` is its record's number; or 0: the seed's one of that kind, chunk
+    /// (each number plus 32768) and place among the chunk's. With another `id` those four do not count.
+    Board { kind: u8, area_x: u16, area_y: u16, n: u16, id: u32, place: u8 },
+    /// Gets out of it, or jumps.
+    Leave,
 }
 
 pub fn write(ask: &Ask) -> Vec<u8> {
@@ -57,7 +63,7 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_text(&mut out, word);
             put_text(&mut out, looks);
         }
-        Ask::Step { seq, ahead, aside, held, yaw, pitch } => {
+        Ask::Step { seq, ahead, aside, held, yaw, pitch, turn } => {
             out.push(2);
             put_u32(&mut out, *seq);
             out.push(*ahead);
@@ -65,6 +71,7 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             put_u16(&mut out, *held);
             put_u16(&mut out, *yaw);
             put_u16(&mut out, *pitch);
+            out.push(*turn);
         }
         Ask::Looks { looks } => {
             out.push(3);
@@ -125,6 +132,16 @@ pub fn write(ask: &Ask) -> Vec<u8> {
             out.push(12);
             put_u32(&mut out, *id);
         }
+        Ask::Board { kind, area_x, area_y, n, id, place } => {
+            out.push(13);
+            out.push(*kind);
+            put_u16(&mut out, *area_x);
+            put_u16(&mut out, *area_y);
+            put_u16(&mut out, *n);
+            put_u32(&mut out, *id);
+            out.push(*place);
+        }
+        Ask::Leave => out.push(14),
     }
     out
 }
@@ -145,8 +162,19 @@ fn step(mut r: Rest) -> Option<Ask> {
     let aside = r.u8()?;
     let held = r.u16()?;
     let yaw = r.u16()?;
-    let pitch = r.last_u16()?;
-    Some(Ask::Step { seq, ahead, aside, held, yaw, pitch })
+    let pitch = r.u16()?;
+    let turn = r.last_u8()?;
+    Some(Ask::Step { seq, ahead, aside, held, yaw, pitch, turn })
+}
+
+fn board(mut r: Rest) -> Option<Ask> {
+    let kind = r.u8()?;
+    let area_x = r.u16()?;
+    let area_y = r.u16()?;
+    let n = r.u16()?;
+    let id = r.u32()?;
+    let place = r.last_u8()?;
+    Some(Ask::Board { kind, area_x, area_y, n, id, place })
 }
 
 fn keep(mut r: Rest) -> Option<Ask> {
@@ -225,6 +253,8 @@ pub fn read(bytes: &[u8]) -> Option<Ask> {
         10 => return let_go(r),
         11 => return pick(r),
         12 => return Some(Ask::Open { id: r.last_u32()? }),
+        13 => return board(r),
+        14 => return if r.done() { Some(Ask::Leave) } else { None },
         _ => return None,
     }
 }

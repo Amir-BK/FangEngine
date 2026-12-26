@@ -16,7 +16,7 @@ use crate::chute::{self, Canopy, Fallen};
 use crate::flight::GU;
 use crate::game::Game;
 use crate::rigdata;
-use crate::skydive::{self, Diving};
+use crate::skydive::{self, Diving, Landed};
 use crate::survive_held::{self, Reach};
 use crate::survive_rounds;
 
@@ -216,6 +216,7 @@ impl Game {
     // The canopy as this frame has it, over the one who dives or lying where one came down: into `b`, whose coordinates are the
     // renderer's. Nothing without one. `far`: the mesh for a distance.
     pub fn parachute(&self, b: &mut Batch) {
+        self.other_canopies(b);
         if let Some(d) = &self.dive {
             if d.now.state == skydive::FALLS {
                 return;
@@ -225,27 +226,32 @@ impl Game {
             let c = Canopy { at: at, yaw: yaw, open: f.open, tip: f.tip, brakes: f.brakes, turn: f.turn, hue: self.chute_hue, time: f.time };
             chute::canopy(&c, self.ox, self.oy, false, b);
         } else if let Some((l, since)) = &self.landed {
-            if l.canopy <= 0.05 {
-                return; // never pulled
-            }
-            let f = Fallen { at: [l.x, l.y, l.z], yaw: l.yaw, wind: self.downwind(l.yaw), since: *since, hue: self.chute_hue };
-            let dx = l.x - self.cam.x;
-            let dy = l.y - self.cam.y;
-            let far = dx * dx + dy * dy > (80.0 * GU) * (80.0 * GU);
-            // on a roof it lies at the roof's height, else on the ground or the water there
-            let world = &self.world;
-            let (z, on) = (l.z, l.on);
-            let floor = |x: f64, y: f64| -> f64 {
-                if on == skydive::ROOF {
-                    z
-                } else if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
-                    world.footing(x, y).max(world.water(x, y))
-                } else {
-                    z
-                }
-            };
-            chute::fallen(&f, &floor, self.ox, self.oy, far, b);
+            self.lies(l, *since, self.chute_hue, b);
         }
+    }
+
+    // The canopy that lies where somebody came down `since` seconds ago, or nothing (never pulled, or gone).
+    pub(crate) fn lies(&self, l: &Landed, since: f32, hue: u8, b: &mut Batch) {
+        if l.canopy <= 0.05 {
+            return; // never pulled
+        }
+        let f = Fallen { at: [l.x, l.y, l.z], yaw: l.yaw, wind: self.downwind(l.yaw), since: since, hue: hue };
+        let dx = l.x - self.cam.x;
+        let dy = l.y - self.cam.y;
+        let far = dx * dx + dy * dy > (80.0 * GU) * (80.0 * GU);
+        // on a roof it lies at the roof's height, else on the ground or the water there
+        let world = &self.world;
+        let (z, on) = (l.z, l.on);
+        let floor = |x: f64, y: f64| -> f64 {
+            if on == skydive::ROOF {
+                z
+            } else if world.has((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32) {
+                world.footing(x, y).max(world.water(x, y))
+            } else {
+                z
+            }
+        };
+        chute::fallen(&f, &floor, self.ox, self.oy, far, b);
     }
 }
 

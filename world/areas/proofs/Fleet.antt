@@ -1,0 +1,415 @@
+-- Vehicles: what a list of them adds up to, one record more, one less or one changed, and that each change leaves a sound list sound.
+
+from Prim.Native.Nat use suc, zero
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use ◌≢◌
+from native.Decide use ℕ_discrete
+from RattleGenerated.Prelude use List, Some, ℕ, ⊤, [], length, ◌+◌, ◌++◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌
+from native.List use get_elem?, lengths, set, take, length-set
+from std.List use append-nil
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.areas.crate.proofs.Lists use all_of-one-more
+from Rattle.areas.specs use
+    all_of, blank, but, carried, holds, home_is, homes, id_is, ids, passes, places, reseated, sat_once, seat_is, sound_fleet, total, unseat,
+    unseated, vacant, well
+from Rattle.areas.types use fleet-Vehicle as Vehicle
+
+-- Sums.
+
+pub total-append : {A : Type 0} (f : A → ℕ) (xs ys : List A) → total f (xs ++ ys) ≡ total f xs + total f ys
+total-append f [] ys = grind
+total-append f (x ∷ xs) ys = grind (total-append f xs ys)
+
+pub total-one : {A : Type 0} (f : A → ℕ) (xs : List A) (x : A) → total f (xs ++ [ x ]) ≡ total f xs + f x
+total-one f xs x =
+  let both : total f (xs ++ [ x ]) ≡ total f xs + total f [ x ] = total-append f xs [ x ] in
+  let single : total f [ x ] ≡ f x = grind in
+  omega (both, single)
+
+pub total-set : {A : Type 0} (f : A → ℕ) (xs : List A) (i : ℕ) (x y : A) → get_elem? xs i ≡ Some x → total f (set xs i y) + f x ≡ total f xs + f y
+total-set f [] i x y found = absurd (grind (found))
+total-set f (a ∷ rest) zero x y found =
+  let same : a ≡ x = grind (found) in
+  grind (ap f same)
+total-set f (a ∷ rest) (suc i) x y found = grind (total-set f rest i x y (grind (found)))
+
+pub total-get : {A : Type 0} (f : A → ℕ) (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → f x ≤ total f xs
+total-get f [] i x found = absurd (grind (found))
+total-get f (a ∷ rest) zero x found =
+  let same : a ≡ x = grind (found) in
+  grind (ap f same)
+total-get f (a ∷ rest) (suc i) x found = grind (total-get f rest i x (grind (found)))
+
+pub total-take-one : {A : Type 0} (f : A → ℕ) (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → total f (take (suc i) xs) ≡ total f (take i xs) + f x
+total-take-one f [] i x found = absurd (grind (found))
+total-take-one f (a ∷ rest) zero x found =
+  let same : a ≡ x = grind (found) in
+  grind (ap f same)
+total-take-one f (a ∷ rest) (suc i) x found = grind (total-take-one f rest i x (grind (found)))
+
+pub total-take-all : {A : Type 0} (f : A → ℕ) (xs : List A) (n : ℕ) → length xs ≤ n → total f (take n xs) ≡ total f xs
+total-take-all f [] zero long = refl
+total-take-all f [] (suc n) long = refl
+total-take-all f (a ∷ rest) zero long = absurd (grind (lengths, long))
+total-take-all f (a ∷ rest) (suc n) long = ap (λ t. f a + t) (total-take-all f rest n (grind (lengths, long)))
+
+pub total-most : {A : Type 0} (f : A → ℕ) → ((a : A) → f a ≤ 1) → (xs : List A) → total f xs ≤ length xs
+total-most f one [] = grind
+total-most f one (a ∷ rest) =
+  let head : f a ≤ 1 = one a in
+  let tail : total f rest ≤ length rest = total-most f one rest in
+  grind (lengths, head, tail)
+
+pub total-but : {A : Type 0} (f : A → ℕ) (xs : List A) (i : ℕ) → total f (but xs i) ≤ total f xs
+total-but f [] zero = grind
+total-but f [] (suc i) = grind
+total-but f (a ∷ rest) zero = grind
+total-but f (a ∷ rest) (suc i) = grind (total-but f rest i)
+
+pub length-but : {A : Type 0} (xs : List A) (i : ℕ) → length (but xs i) ≤ length xs
+length-but [] zero = grind
+length-but [] (suc i) = grind
+length-but (a ∷ rest) zero = grind (lengths)
+length-but (a ∷ rest) (suc i) = grind (lengths, length-but rest i)
+
+-- What holds of all of a list.
+
+pub all_of-get : {A : Type 0} (P : A → Type 0) (xs : List A) (i : ℕ) (x : A) → all_of P xs → get_elem? xs i ≡ Some x → P x
+all_of-get P [] i x all found = absurd (grind (found))
+all_of-get P (a ∷ rest) zero x all found =
+  let same : a ≡ x = grind (found) in
+  subst P same all.0
+all_of-get P (a ∷ rest) (suc i) x all found = all_of-get P rest i x all.1 (grind (found))
+
+pub all_of-set : {A : Type 0} (P : A → Type 0) (xs : List A) (i : ℕ) (y : A) → all_of P xs → P y → all_of P (set xs i y)
+all_of-set P [] i y all one = tt
+all_of-set P (a ∷ rest) zero y all one = (one, all.1)
+all_of-set P (a ∷ rest) (suc i) y all one = (all.0, all_of-set P rest i y all.1 one)
+
+pub all_of-but : {A : Type 0} (P : A → Type 0) (xs : List A) (i : ℕ) → all_of P xs → all_of P (but xs i)
+all_of-but P [] zero all = tt
+all_of-but P [] (suc i) all = grind
+all_of-but P (a ∷ rest) zero all = all.1
+all_of-but P (a ∷ rest) (suc i) all =
+  let step : but (a ∷ rest) (suc i) ≡ a ∷ but rest i = grind in
+  subst (all_of P) (sym step) (all.0, all_of-but P rest i all.1)
+
+pub all_of-map : {A : Type 0} (P Q : A → Type 0) → ((a : A) → P a → Q a) → (xs : List A) → all_of P xs → all_of Q xs
+all_of-map P Q to [] all = tt
+all_of-map P Q to (a ∷ rest) all = (to a all.0, all_of-map P Q to rest all.1)
+
+-- A sum of at most 1: it is enough that each item which counts says so.
+pub one-counts : {A : Type 0} (f : A → ℕ) (ys xs : List A) → all_of (λ a. f a ≢ 0 → total f ys ≤ 1) xs → total f xs ≢ 0 → total f ys ≤ 1
+one-counts f ys [] all some = absurd (some refl)
+one-counts f ys (a ∷ rest) all some = elim (ℕ_discrete (f a) 0) [
+  | yes none ↦
+      let still : total f rest ≢ 0 = λ no. some (grind (none, no)) in
+      one-counts f ys rest all.1 still
+  | no counts ↦ all.0 counts
+]
+
+pub counted : {A : Type 0} (f : A → ℕ) (xs : List A) → all_of (λ a. f a ≢ 0 → total f xs ≤ 1) xs → total f xs ≤ 1
+counted f xs all = elim (ℕ_discrete (total f xs) 0) [
+  | yes none ↦ omega (none)
+  | no some ↦ one-counts f xs xs all some
+]
+
+-- What counts in each of the sums.
+
+pub seat_is-self : (who : ℕ) → seat_is who who ≡ 1
+seat_is-self who = grind
+
+pub seat_is-other : (who s : ℕ) → s ≢ who → seat_is who s ≡ 0
+seat_is-other who s differs = grind (differs)
+
+pub seat_is-empty : (who : ℕ) → 0 < who → seat_is who 0 ≡ 0
+seat_is-empty who some = seat_is-other who 0 (λ same. grind (same, some))
+
+pub seat_is-most : (who s : ℕ) → seat_is who s ≤ 1
+seat_is-most who s = elim (ℕ_discrete s who) [
+  | yes same ↦ grind (same)
+  | no differs ↦ grind (seat_is-other who s differs)
+]
+
+pub seat_is-means : (who s : ℕ) → seat_is who s ≢ 0 → s ≡ who
+seat_is-means who s some = elim (ℕ_discrete s who) [
+  | yes same ↦ same
+  | no differs ↦ absurd (some (seat_is-other who s differs))
+]
+
+pub id_is-self : (id : ℕ) (v : Vehicle) → v.id ≡ id → id_is id v ≡ 1
+id_is-self id v same = grind (same)
+
+pub id_is-other : (id : ℕ) (v : Vehicle) → v.id ≢ id → id_is id v ≡ 0
+id_is-other id v differs = grind (differs)
+
+pub id_is-most : (id : ℕ) (v : Vehicle) → id_is id v ≤ 1
+id_is-most id v = elim (ℕ_discrete v.id id) [
+  | yes same ↦ grind (id_is-self id v same)
+  | no differs ↦ grind (id_is-other id v differs)
+]
+
+pub id_is-means : (id : ℕ) (v : Vehicle) → id_is id v ≢ 0 → v.id ≡ id
+id_is-means id v some = elim (ℕ_discrete v.id id) [
+  | yes same ↦ same
+  | no differs ↦ absurd (some (id_is-other id v differs))
+]
+
+pub home_is-self : (k x y n : ℕ) (v : Vehicle) → v.home.kind ≡ k → v.home.area_x ≡ x → v.home.area_y ≡ y → v.home.n ≡ n → home_is k x y n v ≡ 1
+home_is-self k x y n v a b c d = grind (a, b, c, d)
+
+pub home_is-most : (k x y n : ℕ) (v : Vehicle) → home_is k x y n v ≤ 1
+home_is-most k x y n v = grind
+
+pub home_is-means : (k x y n : ℕ) (v : Vehicle) → home_is k x y n v ≢ 0 →
+  (v.home.kind ≡ k) × (v.home.area_x ≡ x) × (v.home.area_y ≡ y) × (v.home.n ≡ n)
+home_is-means k x y n v some = elim (ℕ_discrete v.home.kind k) [
+  | yes a ↦ elim (ℕ_discrete v.home.area_x x) [
+      | yes b ↦ elim (ℕ_discrete v.home.area_y y) [
+          | yes c ↦ elim (ℕ_discrete v.home.n n) [
+              | yes d ↦ (a, b, c, d)
+              | no d ↦ absurd (some (grind (d)))
+            ]
+          | no c ↦ absurd (some (grind (c)))
+        ]
+      | no b ↦ absurd (some (grind (b)))
+    ]
+  | no a ↦ absurd (some (grind (a)))
+]
+
+pub vacant-holds : (who : ℕ) (seats : List ℕ) → vacant seats → 0 < who → total (seat_is who) seats ≡ 0
+vacant-holds who [] empty some = refl
+vacant-holds who (s ∷ rest) empty some =
+  let here : seat_is who s ≡ 0 = subst (λ t. seat_is who t ≡ 0) (sym empty.0) (seat_is-empty who some) in
+  let there : total (seat_is who) rest ≡ 0 = vacant-holds who rest empty.1 some in
+  grind (here, there)
+
+pub set-keeps : (xs : List ℕ) (i j a : ℕ) → get_elem? xs j ≡ Some a → get_elem? (set xs i a) j ≡ Some a
+set-keeps [] i j a found = absurd (grind (found))
+set-keeps (x ∷ rest) zero zero a found = refl
+set-keeps (x ∷ rest) zero (suc j) a found = grind (found)
+set-keeps (x ∷ rest) (suc i) zero a found = grind (found)
+set-keeps (x ∷ rest) (suc i) (suc j) a found = grind (set-keeps rest i j a (grind (found)))
+
+-- A list that was read.
+
+pub sat-few : (fleet : List Vehicle) (who : ℕ) (seats : List ℕ) → all_of (sat_once fleet) seats → 0 < who → total (seat_is who) seats ≢ 0 →
+  places who fleet ≤ 1
+sat-few fleet who [] all some sits = absurd (sits refl)
+sat-few fleet who (s ∷ rest) all some sits = elim (ℕ_discrete s who) [
+  | yes same ↦
+      let here : places s fleet ≤ 1 = all.0 (subst (λ t. 0 < t) (sym same) some) in
+      subst (λ t. places t fleet ≤ 1) same here
+  | no differs ↦
+      let still : total (seat_is who) rest ≢ 0 = λ no. sits (grind (seat_is-other who s differs, no)) in
+      sat-few fleet who rest all.1 some still
+]
+
+pub passes-sound : (fleet : List Vehicle) → length fleet ≤ 256 → all_of (passes fleet) fleet → sound_fleet fleet
+passes-sound fleet short all =
+  ( short
+  , all_of-map (passes fleet) well (λ v p. p.0) fleet all
+  , λ id.
+      counted (id_is id) fleet
+        (all_of-map (passes fleet) (λ v. id_is id v ≢ 0 → ids id fleet ≤ 1)
+          (λ v p some. subst (λ k. ids k fleet ≤ 1) (id_is-means id v some) p.1) fleet all)
+  , λ k x y n.
+      counted (home_is k x y n) fleet
+        (all_of-map (passes fleet) (λ v. home_is k x y n v ≢ 0 → homes k x y n fleet ≤ 1)
+          (λ v p some.
+            let same = home_is-means k x y n v some in
+            let own : homes v.home.kind v.home.area_x v.home.area_y v.home.n fleet ≤ 1 = p.2 in
+            let first : homes k v.home.area_x v.home.area_y v.home.n fleet ≤ 1 =
+              subst (λ a. homes a v.home.area_x v.home.area_y v.home.n fleet ≤ 1) same.0 own in
+            let second : homes k x v.home.area_y v.home.n fleet ≤ 1 = subst (λ a. homes k a v.home.area_y v.home.n fleet ≤ 1) same.1 first in
+            let third : homes k x y v.home.n fleet ≤ 1 = subst (λ a. homes k x a v.home.n fleet ≤ 1) same.2 second in
+            subst (λ a. homes k x y a fleet ≤ 1) same.3 third)
+          fleet all)
+  , λ who some.
+      counted (holds who) fleet
+        (all_of-map (passes fleet) (λ v. holds who v ≢ 0 → places who fleet ≤ 1)
+          (λ v p sits. sat-few fleet who v.seats p.3 some sits) fleet all) )
+
+-- One record more.
+
+pub add-sound : (old : List Vehicle) (v : Vehicle) → length old < 256 → well v → vacant v.seats → ids v.id old ≡ 0 →
+  homes v.home.kind v.home.area_x v.home.area_y v.home.n old ≡ 0 → sound_fleet old → sound_fleet (old ++ [ v ])
+add-sound old v room good empty new_id new_home sound =
+  ( grind (lengths, room)
+  , all_of-one-more well old v sound.1 good
+  , λ id.
+      let both : ids id (old ++ [ v ]) ≡ ids id old + id_is id v = total-one (id_is id) old v in
+      elim (ℕ_discrete v.id id) [
+        | yes same ↦
+            let none : ids id old ≡ 0 = subst (λ k. ids k old ≡ 0) same new_id in
+            omega (both, none, id_is-most id v)
+        | no differs ↦ omega (both, id_is-other id v differs, sound.2 id)
+      ]
+  , λ k x y n.
+      let both : homes k x y n (old ++ [ v ]) ≡ homes k x y n old + home_is k x y n v = total-one (home_is k x y n) old v in
+      elim (ℕ_discrete (home_is k x y n v) 0) [
+        | yes other ↦ omega (both, other, sound.3 k x y n)
+        | no mine ↦
+            let same = home_is-means k x y n v mine in
+            let first : homes k v.home.area_x v.home.area_y v.home.n old ≡ 0 =
+              subst (λ a. homes a v.home.area_x v.home.area_y v.home.n old ≡ 0) same.0 new_home in
+            let second : homes k x v.home.area_y v.home.n old ≡ 0 = subst (λ a. homes k a v.home.area_y v.home.n old ≡ 0) same.1 first in
+            let third : homes k x y v.home.n old ≡ 0 = subst (λ a. homes k x a v.home.n old ≡ 0) same.2 second in
+            let none : homes k x y n old ≡ 0 = subst (λ a. homes k x y a old ≡ 0) same.3 third in
+            omega (both, none, home_is-most k x y n v)
+      ]
+  , λ who some.
+      let both : places who (old ++ [ v ]) ≡ places who old + holds who v = total-one (holds who) old v in
+      let none : holds who v ≡ 0 = vacant-holds who v.seats empty some in
+      omega (both, none, sound.4 who some) )
+
+-- One record changed, with its id and home.
+
+pub change-sound : (old : List Vehicle) (i : ℕ) (v w : Vehicle) → get_elem? old i ≡ Some v → ((id : ℕ) → id_is id w ≡ id_is id v) →
+  ((k x y n : ℕ) → home_is k x y n w ≡ home_is k x y n v) → well w → ((who : ℕ) → 0 < who → places who (set old i w) ≤ 1) →
+  sound_fleet old → sound_fleet (set old i w)
+change-sound old i v w found same_id same_home good once sound =
+  ( subst (λ n. n ≤ 256) (sym (length-set old i w)) sound.0
+  , all_of-set well old i w sound.1 good
+  , λ id.
+      let moved : ids id (set old i w) + id_is id v ≡ ids id old + id_is id w = total-set (id_is id) old i v w found in
+      omega (moved, same_id id, sound.2 id)
+  , λ k x y n.
+      let moved : homes k x y n (set old i w) + home_is k x y n v ≡ homes k x y n old + home_is k x y n w =
+        total-set (home_is k x y n) old i v w found in
+      omega (moved, same_home k x y n, sound.3 k x y n)
+  , once )
+
+pub enter-sound : (old : List Vehicle) (i p who now : ℕ) (v : Vehicle) → get_elem? old i ≡ Some v → get_elem? v.seats p ≡ Some 0 →
+  (all_of well old → places who old ≡ 0) → sound_fleet old → sound_fleet (set old i (reseated v (set v.seats p who) now))
+enter-sound old i p who now v found free alone sound =
+  let good : well v = all_of-get well old i v sound.1 found in
+  let w : Vehicle = reseated v (set v.seats p who) now in
+  let long : length (set v.seats p who) ≡ length v.seats = length-set v.seats p who in
+  change-sound old i v w found (λ id. refl) (λ k x y n. refl)
+    (good.0, good.1, subst (λ n. 0 < n) (sym long) good.2, subst (λ n. n ≤ 8) (sym long) good.3)
+    (λ other some.
+      let moved : places other (set old i w) + holds other v ≡ places other old + holds other w = total-set (holds other) old i v w found in
+      let inside : holds other w + seat_is other 0 ≡ holds other v + seat_is other who = total-set (seat_is other) v.seats p 0 who free in
+      let empty : seat_is other 0 ≡ 0 = seat_is-empty other some in
+      elim (ℕ_discrete who other) [
+        | yes same ↦
+            let before : places other old ≡ 0 = subst (λ t. places t old ≡ 0) same (alone sound.1) in
+            let here : seat_is other who ≡ 1 = subst (λ t. seat_is other t ≡ 1) (sym same) (seat_is-self other) in
+            omega (moved, inside, empty, before, here)
+        | no differs ↦ omega (moved, inside, empty, seat_is-other other who differs, sound.4 other some)
+      ])
+    sound
+
+pub leave-sound : (old : List Vehicle) (i p who now : ℕ) (v : Vehicle) → get_elem? old i ≡ Some v → get_elem? v.seats p ≡ Some who →
+  sound_fleet old → sound_fleet (set old i (reseated v (set v.seats p 0) now))
+leave-sound old i p who now v found sits sound =
+  let good : well v = all_of-get well old i v sound.1 found in
+  let w : Vehicle = reseated v (set v.seats p 0) now in
+  let long : length (set v.seats p 0) ≡ length v.seats = length-set v.seats p 0 in
+  change-sound old i v w found (λ id. refl) (λ k x y n. refl)
+    (good.0, good.1, subst (λ n. 0 < n) (sym long) good.2, subst (λ n. n ≤ 8) (sym long) good.3)
+    (λ other some.
+      let moved : places other (set old i w) + holds other v ≡ places other old + holds other w = total-set (holds other) old i v w found in
+      let inside : holds other w + seat_is other who ≡ holds other v + seat_is other 0 = total-set (seat_is other) v.seats p who 0 sits in
+      omega (moved, inside, seat_is-empty other some, sound.4 other some))
+    sound
+
+pub leave-gone : (old : List Vehicle) (i p who now : ℕ) (v : Vehicle) → get_elem? old i ≡ Some v → get_elem? v.seats p ≡ Some who →
+  0 < who → sound_fleet old → places who (set old i (reseated v (set v.seats p 0) now)) ≡ 0
+leave-gone old i p who now v found sits some sound =
+  let w : Vehicle = reseated v (set v.seats p 0) now in
+  let moved : places who (set old i w) + holds who v ≡ places who old + holds who w = total-set (holds who) old i v w found in
+  let inside : holds who w + seat_is who who ≡ holds who v + seat_is who 0 = total-set (seat_is who) v.seats p who 0 sits in
+  omega (moved, inside, seat_is-self who, seat_is-empty who some, sound.4 who some)
+
+pub over-sound : (old : List Vehicle) (i from to who now : ℕ) (v : Vehicle) → get_elem? old i ≡ Some v → get_elem? v.seats from ≡ Some who →
+  get_elem? v.seats to ≡ Some 0 → sound_fleet old → sound_fleet (set old i (reseated v (set (set v.seats from 0) to who) now))
+over-sound old i from to who now v found sits free sound =
+  let good : well v = all_of-get well old i v sound.1 found in
+  let empty : List ℕ = set v.seats from 0 in
+  let w : Vehicle = reseated v (set empty to who) now in
+  let still : get_elem? empty to ≡ Some 0 = set-keeps v.seats from to 0 free in
+  let long : length (set empty to who) ≡ length v.seats = length-set empty to who ∙ length-set v.seats from 0 in
+  change-sound old i v w found (λ id. refl) (λ k x y n. refl)
+    (good.0, good.1, subst (λ n. 0 < n) (sym long) good.2, subst (λ n. n ≤ 8) (sym long) good.3)
+    (λ other some.
+      let moved : places other (set old i w) + holds other v ≡ places other old + holds other w = total-set (holds other) old i v w found in
+      let out : total (seat_is other) empty + seat_is other who ≡ holds other v + seat_is other 0 =
+        total-set (seat_is other) v.seats from who 0 sits in
+      let in_again : holds other w + seat_is other 0 ≡ total (seat_is other) empty + seat_is other who =
+        total-set (seat_is other) empty to 0 who still in
+      omega (moved, out, in_again, sound.4 other some))
+    sound
+
+pub carried-sound : (old : List Vehicle) (i how x y : ℕ) (ride : List ℕ) (v : Vehicle) → get_elem? old i ≡ Some v → length ride ≤ 200 →
+  sound_fleet old → sound_fleet (set old i (carried v how ride x y))
+carried-sound old i how x y ride v found short sound =
+  let good : well v = all_of-get well old i v sound.1 found in
+  let w : Vehicle = carried v how ride x y in
+  change-sound old i v w found (λ id. refl) (λ k x y n. refl) (good.0, short, good.2, good.3)
+    (λ who some.
+      let moved : places who (set old i w) + holds who v ≡ places who old + holds who w = total-set (holds who) old i v w found in
+      let same : holds who w ≡ holds who v = refl in
+      omega (moved, same, sound.4 who some))
+    sound
+
+-- One record less.
+
+pub but-sound : (old : List Vehicle) (i : ℕ) → sound_fleet old → sound_fleet (but old i)
+but-sound old i sound =
+  ( omega (length-but old i, sound.0)
+  , all_of-but well old i sound.1
+  , λ id.
+      let less : ids id (but old i) ≤ ids id old = total-but (id_is id) old i in
+      omega (less, sound.2 id)
+  , λ k x y n.
+      let less : homes k x y n (but old i) ≤ homes k x y n old = total-but (home_is k x y n) old i in
+      omega (less, sound.3 k x y n)
+  , λ who some.
+      let less : places who (but old i) ≤ places who old = total-but (holds who) old i in
+      omega (less, sound.4 who some) )
+
+-- Nobody anywhere.
+
+pub blank-length : (seats : List ℕ) → length (blank seats) ≡ length seats
+blank-length [] = refl
+blank-length (_ ∷ rest) = ap suc (blank-length rest)
+
+pub blank-holds : (who : ℕ) → 0 < who → (seats : List ℕ) → total (seat_is who) (blank seats) ≡ 0
+blank-holds who some [] = refl
+blank-holds who some (_ ∷ rest) = grind (seat_is-empty who some, blank-holds who some rest)
+
+pub unseated-length : (old : List Vehicle) → length (unseated old) ≡ length old
+unseated-length [] = refl
+unseated-length (_ ∷ rest) = ap suc (unseated-length rest)
+
+pub unseated-ids : (id : ℕ) (old : List Vehicle) → ids id (unseated old) ≡ ids id old
+unseated-ids id [] = refl
+unseated-ids id (v ∷ rest) = ap (λ t. id_is id v + t) (unseated-ids id rest)
+
+pub unseated-homes : (k x y n : ℕ) (old : List Vehicle) → homes k x y n (unseated old) ≡ homes k x y n old
+unseated-homes k x y n [] = refl
+unseated-homes k x y n (v ∷ rest) = ap (λ t. home_is k x y n v + t) (unseated-homes k x y n rest)
+
+pub unseated-places : (who : ℕ) → 0 < who → (old : List Vehicle) → places who (unseated old) ≡ 0
+unseated-places who some [] = refl
+unseated-places who some (v ∷ rest) =
+  let here : holds who (unseat v) ≡ 0 = blank-holds who some v.seats in
+  let there : places who (unseated rest) ≡ 0 = unseated-places who some rest in
+  grind (here, there)
+
+pub unseated-well : (old : List Vehicle) → all_of well old → all_of well (unseated old)
+unseated-well [] all = tt
+unseated-well (v ∷ rest) all =
+  let long : length (blank v.seats) ≡ length v.seats = blank-length v.seats in
+  let good : well v = all.0 in
+  ( (good.0, good.1, subst (λ n. 0 < n) (sym long) good.2, subst (λ n. n ≤ 8) (sym long) good.3), unseated-well rest all.1 )
+
+pub unseated-sound : (old : List Vehicle) → sound_fleet old → sound_fleet (unseated old)
+unseated-sound old sound =
+  ( subst (λ n. n ≤ 256) (sym (unseated-length old)) sound.0
+  , unseated-well old sound.1
+  , λ id. subst (λ n. n ≤ 1) (sym (unseated-ids id old)) (sound.2 id)
+  , λ k x y n. subst (λ m. m ≤ 1) (sym (unseated-homes k x y n old)) (sound.3 k x y n)
+  , λ who some. omega (unseated-places who some old) )
