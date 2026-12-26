@@ -238,6 +238,15 @@ fn felling(c: &mut Check, g: &mut Game) {
     c.line(creaks > 0 && heard == creaks, &format!("it creaks {} times in its last quarter", heard));
     let along = g.world.logs.list.first().map(|l| l.ux * fx + l.uy * fy).unwrap_or(0.0);
     c.line(along > 0.9 && wood_lying(g, o.x, o.y, 200.0) == wood, &format!("it falls away from the blow ({:.2} along it), and no wood lies at its foot", along));
+    if let Some(l) = g.world.logs.list.first().copied() {
+        let mut lies = l;
+        lies.age = lies.takes + 1.0;
+        let at = beside(g, &lies, l.high * 0.4, 0.0);
+        let under = zombie(g, foe::WALKER, at);
+        let (landed, _n) = land(g, 0, &[under]);
+        c.line(landed && !hp(g, under.0).0, &format!("and this plain tree of {:.1} m kills a walker it comes down on", l.high * 0.03));
+        survival_mut(g).foes.list.clear();
+    }
     survival_mut(g).loot.ground.clear();
 }
 
@@ -411,7 +420,7 @@ fn fence(c: &mut Check) {
     let (landed, _n) = land(&mut g, i, &[]);
     let gone = survival(&g).breaking.broken - broken;
     let more = wood_lying(&g, f.x, f.y, 90.0) - wood;
-    c.line(landed && !there(&g, &f) && more >= 1 && gone >= 1 && gone as usize <= timber::THINGS && g.world.edits_stamp == stamp + 1, &format!("a fence under it goes and leaves its wood ({} there): {} things in one change, {} lines of edits", more, gone, g.world.edits.removals.len() - removals - 1));
+    c.line(landed && !there(&g, &f) && more >= 1 && gone >= 1 && gone as usize <= timber::THINGS && g.world.edits_stamp == stamp + 1 && survival(&g).breaking.told == 0.0, &format!("a fence under it goes and leaves its wood ({} there), and the screen says nothing: {} things in one change, {} lines of edits", more, gone, g.world.edits.removals.len() - removals - 1));
 }
 
 // The same tree standing at (x, y) instead: houses have none near enough.
@@ -436,14 +445,14 @@ fn house(c: &mut Check) {
             }
         }
     }
-    let (mut leaning, mut holed, mut most, mut safe, mut sheltered, mut bricks, mut whole) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut leaning, mut holed, mut most, mut safe, mut sheltered, mut bricks, mut whole, mut said) = (0, 0, 0, 0, 0, 0, 0, 0);
     let mut near = Vec::new();
     for (i, k) in homes {
         let tree = match tree {
             Some(t) => t,
             None => break,
         };
-        if leaning >= 6 {
+        if leaning >= 3 {
             break;
         }
         // before the side wall at its low end, on open ground, falling square at it
@@ -483,6 +492,7 @@ fn house(c: &mut Check) {
         let who = inside.map(|at| zombie(&mut g, foe::WALKER, at));
         let hold: Vec<(u32, f64, f64, f64)> = who.iter().copied().collect();
         let (landed, _f) = land(&mut g, n, &hold);
+        said += if survival(&g).breaking.told == 0.0 { 0 } else { 1 };
         let mine: Vec<_> = g.world.doors.holes[holes..].iter().filter(|w| w.lot_x == spec.lcx && w.lot_y == spec.lcy).collect();
         let rest = g.world.logs.list[n].rest;
         if landed && rest < 1.4 && who.is_some() {
@@ -500,7 +510,7 @@ fn house(c: &mut Check) {
         }
         survival_mut(&mut g).foes.list.clear();
     }
-    c.line(leaning > 0 && holed == leaning, &format!("on a house it leans, with 1 to {} pieces of the top of a wall struck ({} at most; {} out, {} of brick half broken): {} of {}", timber::PIECES, most, whole, bricks, holed, leaning));
+    c.line(leaning > 0 && holed == leaning && said == 0, &format!("on a house it leans, with 1 to {} pieces of the top of a wall struck ({} at most; {} out, {} of brick half broken): {} of {}", timber::PIECES, most, whole, bricks, holed, leaning));
     c.line(sheltered > 0 && safe == sheltered, &format!("and nobody is hurt under its roof: {} of {}", safe, sheltered));
 }
 
@@ -755,12 +765,14 @@ fn keeping(c: &mut Check, forest: bool) {
     let _ = k.take_kept(&format!("{}{}\n{}{}\n", mark, block, felled, line));
     c.line(lone == 0 && bad == 0 && k.world.logs.list.len() == 1, "lines that make no sense are passed over, and a log without its felled line is dropped");
     // a new life: what was felled stays felled for the session, and so do the logs
+    let lines = g.world.edits.removals.len();
     survival_mut(&mut g).dead = true;
     frame(&mut g, &input(KEY_RESTART, 0));
+    let begun = !survival(&g).dead;
     for _n in 0..30 {
         quiet(&mut g, 0, 0);
     }
-    let stays = g.world.logs.list.len() == 2 && !there(&g, &base.0);
+    let stays = begun && g.world.edits.removals.len() == lines && g.world.logs.list.len() == 2 && !there(&g, &base.0) && far.map_or(false, |o| !there(&g, &o));
     // (as `undo` does it for one of them)
     let mut undone = g.world.edits.clone();
     let second = g.world.logs.list.last().map(|l| (l.x, l.y)).unwrap_or((0.0, 0.0));
@@ -768,7 +780,7 @@ fn keeping(c: &mut Check, forest: bool) {
     g.world.change_edits(undone);
     let one = g.world.logs.list.len();
     g.world.set_seed("another", 1);
-    c.line(stays && one == 1 && !g.world.logs.any(), "a new life keeps the logs, the trees that stand again take theirs with them, and another world has none");
+    c.line(stays && one == 1 && !g.world.logs.any(), "in a new life the felled trees stay felled, far ones too, with their logs; a tree that stands again takes its log with it; another world has none");
 }
 
 // More than a world keeps: trees that are felled where none are drawn serve as well.
