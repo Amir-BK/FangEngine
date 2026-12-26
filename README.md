@@ -611,6 +611,7 @@ puts one beside you. `tools/check-bikes.sh` checks all of this. The numbers: [do
 ### Survival
 
 Run `tools\testmap.cmd`, or pick Test Map in the launcher, for a small island with every vehicle and item laid out and no zombies ([docs/design/modes.md](docs/design/modes.md)).
+Run `tools\royale.cmd`, or pick Battle Royale in the launcher, to begin with nothing against 11 bots in a closing circle: the last one alive wins.
 Run `tools\airlift.cmd` for a flight and rifle demo in survival. It starts you beside a helicopter with 40 shared rifle rounds.
 Use **1** for the Mosin-Nagant (bolt action), **2** for the M1 Garand (semi-automatic) or **3** for the Winchester (lever action).
 Press **R** to load, hold the right mouse button to aim and click the left button once per shot. The rifles also turn up in houses.

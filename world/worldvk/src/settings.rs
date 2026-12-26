@@ -45,9 +45,10 @@ pub enum GameMode {
     Onslaught,
     Online,
     TestMap, // worldlib's testmap.rs
+    Royale,  // worldlib's royale.rs
 }
 
-pub const MODE_COUNT: i32 = 8;
+pub const MODE_COUNT: i32 = 9;
 
 impl GameMode {
     pub fn index(&self) -> i32 {
@@ -60,6 +61,7 @@ impl GameMode {
             GameMode::Onslaught => 5,
             GameMode::Online => 6,
             GameMode::TestMap => 7,
+            GameMode::Royale => 8,
         }
     }
 
@@ -73,7 +75,8 @@ impl GameMode {
             4 => GameMode::Sandbox,
             5 => GameMode::Onslaught,
             6 => GameMode::Online,
-            _ => GameMode::TestMap,
+            7 => GameMode::TestMap,
+            _ => GameMode::Royale,
         }
     }
 
@@ -91,6 +94,7 @@ impl GameMode {
             GameMode::Onslaught => "Onslaught",
             GameMode::Online => "Online",
             GameMode::TestMap => "Test Map",
+            GameMode::Royale => mode::ROYALE.name,
         }
     }
 
@@ -104,6 +108,7 @@ impl GameMode {
             GameMode::Onslaught => "Endless zombie horde instancing arena",
             GameMode::Online => "Walk the island together with other players",
             GameMode::TestMap => "A small island with every vehicle and item, no zombies",
+            GameMode::Royale => "Against 11 bots in a closing circle: the last one wins",
         }
     }
 
@@ -117,12 +122,13 @@ impl GameMode {
             GameMode::Onslaught => "onslaught",
             GameMode::Online => "online",
             GameMode::TestMap => "testmap",
+            GameMode::Royale => mode::ROYALE.key,
         }
     }
 
     // One of the ways to play the survival game?
     pub fn survival(&self) -> bool {
-        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap
+        *self == GameMode::Survival || *self == GameMode::Hardcore || *self == GameMode::Airlift || *self == GameMode::TestMap || *self == GameMode::Royale
     }
 
     pub fn from_key(s: &str) -> Option<GameMode> {
@@ -143,6 +149,8 @@ impl GameMode {
             Some(GameMode::Online)
         } else if t == "testmap" {
             Some(GameMode::TestMap)
+        } else if t == mode::ROYALE.key {
+            Some(GameMode::Royale)
         } else {
             None
         }
