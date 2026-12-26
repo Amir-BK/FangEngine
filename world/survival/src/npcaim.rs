@@ -302,6 +302,10 @@ impl Aimer {
         }
         let worn = 1.0 + (self.waited - skill.pause - PATIENT).max(0.0) / WEARS;
         chance = (chance * worn.min(MOST_WORN)).min(1.0);
+        // (rounds that are there at once end after so many metres)
+        if !v.air.flying && far > weapon::flight(v.arm.weapon) {
+            chance = 0.0;
+        }
         // ---- no faster than it swings
         let most = skill.swing * dt;
         let length = (turn * turn + tilt * tilt).sqrt();

@@ -341,6 +341,9 @@ fn true_lay(t: &mut Tally) {
         let mut head: f64 = 1.0;
         for w in [weapon::PISTOL, weapon::RIFLE, weapon::MOSIN, weapon::AK] {
             for metres in [10.0, 25.0, 50.0] {
+                if !reaches(w, metres, flying) {
+                    continue;
+                }
                 for way in ways {
                     let mut s = scene(w, metres, false, flying);
                     s.set = true;
@@ -372,6 +375,11 @@ fn far_left(metres: f64) -> f64 {
     (metres * ballistics::METRE - 100.0) / SECONDS
 }
 
+// Do its rounds get so far? Those that are there at once end after some way (weapon::flight).
+fn reaches(w: u8, metres: f64, flying: bool) -> bool {
+    flying || metres * ballistics::METRE <= weapon::flight(w)
+}
+
 const NAMES: [(u8, &str); 6] = [(weapon::PISTOL, "pistol"), (weapon::SHOTGUN, "shotgun"), (weapon::SMG, "smg"), (weapon::AK, "ak"), (weapon::MOSIN, "mosin"), (weapon::RIFLE, "rifle")];
 
 fn table(t: &mut Tally) {
@@ -391,6 +399,10 @@ fn table(t: &mut Tally) {
                 let mut share = [[0.0; 2]; LEVELS];
                 for flying in [false, true] {
                     row.push_str(" |");
+                    if !reaches(w, metres, flying) {
+                        row.push_str(&format!("   its rounds end at {:2.0} m           ", weapon::flight(w) / ballistics::METRE));
+                        continue;
+                    }
                     let mut rates = [0.0; LEVELS];
                     let mut rookie = 0.0;
                     for l in ALL_LEVELS {
@@ -426,7 +438,7 @@ fn table(t: &mut Tally) {
                     all[1] += rates[3];
                 }
                 println!("{}", row);
-                if moving && metres >= 50.0 {
+                if moving && metres >= 50.0 && reaches(w, metres, false) {
                     for i in 0..LEVELS {
                         far_moving[i][0] += share[i][0];
                         far_moving[i][1] += share[i][1];
@@ -451,6 +463,13 @@ fn table(t: &mut Tally) {
     }
     said(t, &easier, "at 50 m and beyond a moving target is hit less with flying rounds, at every level");
     t.line(helpless.len() == 0, "a rookie hits something at 10 m with every weapon");
+    let mut wasted = 0;
+    for l in ALL_LEVELS {
+        for seed in 0..8 {
+            wasted += shoot(&Skill::of(l), scene(weapon::PISTOL, 50.0, false, false), seed).shots;
+        }
+    }
+    t.line(wasted == 0, "nobody shoots a pistol at one 50 m off whose rounds end at 29 m");
 }
 
 fn said(t: &mut Tally, wrong: &Vec<String>, what: &str) {

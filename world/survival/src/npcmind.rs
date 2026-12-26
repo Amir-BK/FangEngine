@@ -599,9 +599,11 @@ impl Script {
         }
     }
 
-    // How far off its gun is best.
-    fn best_range(w: u8) -> f32 {
-        match w {
+    // How far off its gun is best. Rounds that are there at once end after so many metres: it goes well inside of that.
+    fn best_range(v: &View) -> f32 {
+        let w = v.arm.weapon;
+        let ends = if v.air.flying { 1.0e6 } else { 0.68 * weapon::flight(w) as f32 };
+        let best: f32 = match w {
             weapon::SHOTGUN => 230.0,
             weapon::SAWN_OFF => 140.0,
             weapon::PISTOL => 480.0,
@@ -613,7 +615,8 @@ impl Script {
             weapon::WINCHESTER => 1100.0,
             weapon::GARAND => 1300.0,
             _ => 1700.0,
-        }
+        };
+        best.min(ends)
     }
 
     fn fights(&mut self, v: &View, foe: Option<usize>, c: &mut Controls) {
@@ -652,7 +655,7 @@ impl Script {
                 return;
             }
         }
-        let best = Script::best_range(v.arm.weapon) * (1.3 - 0.6 * self.skill.press as f32);
+        let best = (Script::best_range(v) * (1.3 - 0.6 * self.skill.press as f32)).min(if v.air.flying { 1.0e6 } else { 0.7 * weapon::flight(v.arm.weapon) as f32 });
         let loading = v.arm.reload > 0.0 || v.arm.loaded == 0;
         if o.distance > best * 1.35 && !loading {
             // nearer, those who know how from the side
