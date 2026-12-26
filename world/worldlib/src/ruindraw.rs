@@ -161,6 +161,7 @@ struct Piece {
     ground: bool, // of the ground floor: it tips about its foot
     kind: u8,
     side: i32, // of a wall: 0 back, 1 front, 2 and 3 the ends
+    id: i32,   // of its cell, for what is drawn by chance: the same however the house was cut
 }
 
 // A house taken to pieces.
@@ -172,8 +173,9 @@ pub struct Broken {
     litter: Soup, // the small stuff on the heap
     weak: usize,  // the side that gives way first
     pub holes: usize, // as many pieces were out of its walls
-    mound: Option<Mound>, // None: not laid yet (the second step)
-    gone: Vec<Gone>,      // till then: the stubs
+    open: bool,       // and it was cut as it is drawn open
+    mound: Option<Mound>,
+    job: Option<Job>, // the work that is left
 }
 
 fn coord(p: Vec3, axis: usize) -> f32 {
@@ -443,12 +445,15 @@ fn standing(r: &Ruin, pal: &Pal, out: &mut Soup) {
     }
 }
 
-// The house as it stands, its triangles in the house's frame: drawn open where it is open now, else closed. What an open one has within goes
-// into `inside`, but for what sits flat in an outer wall (a shut door): the floors and inner walls of the heap are made here (`within`).
-fn ghost(world: &mut World, r: &Ruin, inside: &mut Soup) -> Soup {
+fn is_open(world: &World, s: &HouseSpec) -> bool {
+    world.slots.iter().any(|c| c.live && c.open.iter().any(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy))
+}
+
+// The house as it stands, as the renderer is given it: drawn open where it is open now, else closed.
+fn ghost(world: &mut World, r: &Ruin) -> Batch {
     let s = &r.spec;
     let mut b = Batch::new();
-    let open = world.slots.iter().any(|c| c.live && c.open.iter().any(|h| h.spec.lcx == s.lcx && h.spec.lcy == s.lcy));
+    let open = is_open(world, s);
     // (its plan is put aside when it gives way: ruins.rs raze)
     let kept = if open { world.ruins.within.iter().find(|p| p.x == s.lcx && p.y == s.lcy) } else { None };
     let plan = match kept {
@@ -462,10 +467,16 @@ fn ghost(world: &mut World, r: &Ruin, inside: &mut Soup) -> Soup {
         }
         _ => town::ghost_house(&mut b, &ctx, &world.pal, r.x, r.y, s, world.doors.worked),
     }
-    let mut out = Soup::new();
+    b
+}
+
+// Its triangles from `from` to `to`, in the house's frame. What an open one has within goes into `inside`, but for what sits flat in an outer
+// wall (a shut door): the floors and inner walls of the heap are made here (`within`).
+fn turn_in(r: &Ruin, b: &Batch, from: usize, to: usize, out: &mut Soup, inside: &mut Soup) {
+    let s = &r.spec;
     let fm = s.front_b - s.d * 0.5;
     let (hw, hd) = ((s.w * 0.5) as f32, (s.d * 0.5) as f32);
-    for t in 0..b.triangle_count() {
+    for t in from..to {
         let mut p = [Vec3::ZERO; 3];
         for k in 0..3 {
             let q = b.positions[b.indices[t * 3 + k] as usize];
@@ -483,7 +494,6 @@ fn ghost(world: &mut World, r: &Ruin, inside: &mut Soup) -> Soup {
         }
         out.raw(p[0], p[1], p[2], l);
     }
-    out
 }
 
 fn root(up: &mut Vec<usize>, mut i: usize) -> usize {
@@ -665,12 +675,11 @@ impl Grid {
     }
 }
 
-// Sorts the closed house's triangles into cells: its walls' faces and its roof cut by the grid, what is small kept whole, the chimney made anew as
-// blocks, and the plinth left where it is.
-fn sort_out(g: &Grid, house: &Soup, gone: &Vec<Gone>, cells: &mut Cells, stay: &mut Soup, chimneys: &mut Vec<(Vec3, Vec3, Look)>) {
+// Sorts the house's triangles from `from` to `to` into cells: its walls' faces and its roof cut by the grid, what is not one of those into `loose`,
+// and the plinth left where it is.
+fn sort_faces(g: &Grid, house: &Soup, from: usize, to: usize, gone: &Vec<Gone>, cells: &mut Cells, stay: &mut Soup, loose: &mut Soup) {
     let (hw, hd) = (0.5 * g.w, 0.5 * g.d);
-    let mut loose = Soup::new();
-    for t in 0..house.look.len() {
+    for t in from..to {
         let l = house.look[t];
         let p = [house.pts[t * 3], house.pts[t * 3 + 1], house.pts[t * 3 + 2]];
         let c = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
@@ -702,34 +711,41 @@ fn sort_out(g: &Grid, house: &Soup, gone: &Vec<Gone>, cells: &mut Cells, stay: &
             loose.raw(p[0], p[1], p[2], l);
         }
     }
-    let bunch = bunches(&loose);
-    // the box of each bunch
+}
+
+// The box of each bunch of `loose`, at the number of the bunch.
+fn boxes(loose: &Soup, bunch: &Vec<usize>) -> Vec<(Vec3, Vec3)> {
     let n = loose.look.len();
-    let mut lo: Vec<Vec3> = Vec::new();
-    let mut hi: Vec<Vec3> = Vec::new();
+    let mut out: Vec<(Vec3, Vec3)> = Vec::new();
     for _t in 0..n {
-        lo.push(Vec3::new(f32::MAX, f32::MAX, f32::MAX));
-        hi.push(Vec3::new(f32::MIN, f32::MIN, f32::MIN));
+        out.push((Vec3::new(f32::MAX, f32::MAX, f32::MAX), Vec3::new(f32::MIN, f32::MIN, f32::MIN)));
     }
     for t in 0..n {
         let b = bunch[t];
         for k in 0..3 {
             let p = loose.pts[t * 3 + k];
-            lo[b] = Vec3::new(lo[b].x.min(p.x), lo[b].y.min(p.y), lo[b].z.min(p.z));
-            hi[b] = Vec3::new(hi[b].x.max(p.x), hi[b].y.max(p.y), hi[b].z.max(p.z));
+            let (lo, hi) = out[b];
+            out[b] = (Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)), Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)));
         }
     }
-    for t in 0..n {
+    out
+}
+
+// What is small of `loose` from `from` to `to` is kept whole in its cell, what is long is cut, and the chimney is noted to be made anew as blocks.
+fn sort_loose(g: &Grid, loose: &Soup, bunch: &Vec<usize>, around: &Vec<(Vec3, Vec3)>, from: usize, to: usize, gone: &Vec<Gone>, cells: &mut Cells, chimneys: &mut Vec<(Vec3, Vec3, Look)>) {
+    let (hw, hd) = (0.5 * g.w, 0.5 * g.d);
+    for t in from..to {
         let b = bunch[t];
         let l = loose.look[t];
         let p = [loose.pts[t * 3], loose.pts[t * 3 + 1], loose.pts[t * 3 + 2]];
-        let c = (lo[b] + hi[b]) * 0.5;
-        let size = hi[b] - lo[b];
+        let (lo, hi) = around[b];
+        let c = (lo + hi) * 0.5;
+        let size = hi - lo;
         let inside = c.x.abs() < hw - 12.0 && c.z.abs() < hd - 12.0;
         let stone = (l.mat & 31) == MAT_BRICK || (l.mat & 31) == MAT_CONCRETE;
         if stone && inside && c.y > g.top + 4.0 && size.x < 60.0 && size.z < 60.0 {
             if t == b {
-                chimneys.push((lo[b], hi[b], l));
+                chimneys.push((lo, hi, l));
             }
             continue;
         }
@@ -995,51 +1011,52 @@ fn swing(from: Vec3, to: Vec3) -> Quat {
     Quat::from_axis_angle(axis, atan2(s, c))
 }
 
-// What lies under a piece: the heap, or the ground beside it, over the base at (u, v). Sampled once for the many corners, and asked exactly where
-// it counts.
-struct Floor<'a> {
-    r: &'a Ruin,
-    ctx: &'a Ctx,
+// What lies under a piece at (u, v): the heap, or the ground beside it, over the base.
+fn under(r: &Ruin, ctx: &Ctx, u: f32, v: f32) -> f32 {
+    let s = &r.spec;
+    let (x, y) = to_world(s, s.shift + (u as f64), s.front_b - s.d * 0.5 + (v as f64));
+    let heap = match r.top(x, y, 1.0) {
+        Some(z) => z,
+        None => -1.0e9,
+    };
+    // (inside the footprint the ground is the pad's, at the base)
+    let inside = (u as f64).abs() < s.w * 0.5 && (v as f64).abs() < s.d * 0.5;
+    let ground = if inside { s.base } else { ctx.ground(x, y) };
+    (heap.max(ground) - s.base) as f32
+}
+
+// The same sampled once for the many corners; `under` is asked where it counts.
+struct Floor {
+    hu: f32, // half of what it covers
+    hv: f32,
     heights: Vec<f32>,
     across: i32,
     along: i32,
 }
 
-const GRID: f32 = 16.0;
+const GRID: f32 = 24.0;
 
-impl<'a> Floor<'a> {
-    fn new(r: &'a Ruin, ctx: &'a Ctx) -> Floor<'a> {
-        let s = &r.spec;
-        let (hw, hd) = (0.5 * s.w as f32 + 150.0, 0.5 * s.d as f32 + 150.0);
-        let across = (2.0 * hw / GRID) as i32 + 2;
-        let along = (2.0 * hd / GRID) as i32 + 2;
-        let mut f = Floor { r: r, ctx: ctx, heights: Vec::new(), across: across, along: along };
-        for j in 0..along {
-            for i in 0..across {
-                let h = f.exact(-hw + GRID * (i as f32), -hd + GRID * (j as f32));
-                f.heights.push(h);
-            }
-        }
-        f
+impl Floor {
+    fn new(s: &HouseSpec) -> Floor {
+        let (hu, hv) = (0.5 * s.w as f32 + 150.0, 0.5 * s.d as f32 + 150.0);
+        Floor { hu: hu, hv: hv, heights: Vec::new(), across: (2.0 * hu / GRID) as i32 + 2, along: (2.0 * hv / GRID) as i32 + 2 }
     }
 
-    fn exact(&self, u: f32, v: f32) -> f32 {
-        let s = &self.r.spec;
-        let (x, y) = to_world(s, s.shift + (u as f64), s.front_b - s.d * 0.5 + (v as f64));
-        let heap = match self.r.top(x, y, 1.0) {
-            Some(z) => z,
-            None => -1.0e9,
-        };
-        // (inside the footprint the ground is the pad's, at the base)
-        let inside = (u as f64).abs() < s.w * 0.5 && (v as f64).abs() < s.d * 0.5;
-        let ground = if inside { s.base } else { self.ctx.ground(x, y) };
-        (heap.max(ground) - s.base) as f32
+    // Samples `many` more of it. True: it is all there.
+    fn fill(&mut self, r: &Ruin, ctx: &Ctx, many: usize) -> bool {
+        let all = (self.across * self.along) as usize;
+        let to = (self.heights.len() + many).min(all);
+        for n in self.heights.len()..to {
+            let (i, j) = (n as i32 % self.across, n as i32 / self.across);
+            let h = under(r, ctx, -self.hu + GRID * (i as f32), -self.hv + GRID * (j as f32));
+            self.heights.push(h);
+        }
+        to == all
     }
 
     fn at(&self, u: f32, v: f32) -> f32 {
-        let s = &self.r.spec;
-        let x = ((u + 0.5 * s.w as f32 + 150.0) / GRID).max(0.0).min((self.across - 2) as f32);
-        let y = ((v + 0.5 * s.d as f32 + 150.0) / GRID).max(0.0).min((self.along - 2) as f32);
+        let x = ((u + self.hu) / GRID).max(0.0).min((self.across - 2) as f32);
+        let y = ((v + self.hv) / GRID).max(0.0).min((self.along - 2) as f32);
         let (i, j) = (x.floor() as i32, y.floor() as i32);
         let (fx, fy) = (x - i as f32, y - j as f32);
         let h = |i: i32, j: i32| self.heights[(j * self.across + i) as usize];
@@ -1050,9 +1067,10 @@ impl<'a> Floor<'a> {
 }
 
 // Where and how a piece lies.
-fn lay(r: &Ruin, floor: &Floor, p: &mut Piece, n: i32, stumps: &Vec<Gone>, weak: usize, leaners: &mut i32) {
+fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, weak: usize, leaners: &mut i32) {
     let s = &r.spec;
     let (hw, hd) = (0.5 * s.w as f32, 0.5 * s.d as f32);
+    let n = p.id;
     let draw = |k: i32| r.draw(n, k) as f32;
     let top = (s.top() - s.base) as f32;
     let high = (p.c0.y / top.max(1.0)).max(0.0).min(1.3);
@@ -1180,7 +1198,7 @@ fn lay(r: &Ruin, floor: &Floor, p: &mut Piece, n: i32, stumps: &Vec<Gone>, weak:
         gap = gap.min(d);
         over = over.max(d);
     }
-    let under_low = floor.exact(to.x + w[lowest].x, to.z + w[lowest].z);
+    let under_low = under(r, ctx, to.x + w[lowest].x, to.z + w[lowest].z);
     let mut h = (-gap - embed).min(under_low - w[lowest].y - 1.0);
     let top_rel = h + over;
     if top_rel > 38.0 {
@@ -1192,7 +1210,7 @@ fn lay(r: &Ruin, floor: &Floor, p: &mut Piece, n: i32, stumps: &Vec<Gone>, weak:
 }
 
 // Small stuff on the heap: bricks, splinters and shingles, a curtain, a pan or two.
-fn small_stuff(r: &Ruin, pal: &Pal, floor: &Floor, out: &mut Soup) {
+fn small_stuff(r: &Ruin, pal: &Pal, ctx: &Ctx, out: &mut Soup) {
     let s = &r.spec;
     let (hw, hd) = (0.5 * s.w, 0.5 * s.d);
     let many = ((s.w * s.d) / 1800.0).floor().max(100.0).min(170.0) as i32;
@@ -1201,7 +1219,7 @@ fn small_stuff(r: &Ruin, pal: &Pal, floor: &Floor, out: &mut Soup) {
         let draw = |n: i32| r.draw(k, 60 + n);
         let u = ((draw(0) - 0.5) * (2.0 * hw + 90.0)) as f32;
         let v = ((draw(1) - 0.5) * (2.0 * hd + 90.0)) as f32;
-        let at = Vec3::new(u, floor.exact(u, v) + 1.5, v);
+        let at = Vec3::new(u, under(r, ctx, u, v) + 1.5, v);
         let turn = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), 6.2831853 * draw(2) as f32).mul(Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), (draw(3) - 0.5) as f32 * 0.7));
         let what = draw(4);
         let (size, l) = if what < 0.4 {
@@ -1242,7 +1260,7 @@ fn small_stuff(r: &Ruin, pal: &Pal, floor: &Floor, out: &mut Soup) {
             for j in 0..2 {
                 let z = if j == 0 { -9.0 } else { 9.0 + 3.0 * ((i % 3) as f32) };
                 let (a, b) = (u + cu * x - su * z, v + su * x + cu * z);
-                now[j] = Vec3::new(a, floor.exact(a, b) + 2.0 + 3.0 * ((i + j) % 2) as f32, b);
+                now[j] = Vec3::new(a, under(r, ctx, a, b) + 2.0 + 3.0 * ((i + j) % 2) as f32, b);
             }
             if i > 0 {
                 out.quad(prev[0], now[0], now[1], prev[1], Vec3::new(0.0, 1.0, 0.0), l);
@@ -1255,27 +1273,74 @@ fn small_stuff(r: &Ruin, pal: &Pal, floor: &Floor, out: &mut Soup) {
         let draw = |n: i32| r.draw(400 + k, 60 + n);
         let u = ((draw(0) - 0.5) * s.w * 0.9) as f32;
         let v = ((draw(1) - 0.5) * s.d * 0.9) as f32;
-        let h = floor.exact(u, v);
+        let h = under(r, ctx, u, v);
         out.block(Vec3::new(u - 5.0, h, v - 5.0), Vec3::new(u + 5.0, h + 4.0, v + 5.0), iron, look(70, 70, 76, 0));
         out.block(Vec3::new(u + 5.0, h + 2.5, v - 1.0), Vec3::new(u + 15.0, h + 4.0, v + 1.0), iron, iron);
     }
 }
 
-// The house of `r` taken to pieces.
-pub fn break_up(world: &mut World, r: &Ruin) -> Broken {
-    let mut b = take_apart(world, r);
-    b.lay_down(world, r);
-    b
+// The cutting and laying in hand. It is done a slice at a time while the house cracks, each slice well under 2 ms.
+struct Job {
+    stage: u8,
+    at: usize,    // how far the stage has got
+    scale: usize, // a slice does this many times its share
+    drawn: Batch, // the house as the renderer is given it
+    house: Soup,  // and in its own frame
+    gone: Vec<Gone>, // the stubs, and behind them what was broken out before
+    stubs: usize,    // how many of those are stubs
+    grid: Grid,
+    cells: Cells,
+    loose: Soup, // what is no face of a wall or the roof
+    bunch: Vec<usize>,
+    around: Vec<(Vec3, Vec3)>,
+    chimneys: Vec<(Vec3, Vec3, Look)>,
+    floor: Floor,
+    leaners: i32, // so many more pieces may lean on a stub
 }
 
-// The first half of it: the pieces cut out of the house. Nothing can be drawn before lay_down.
-pub fn take_apart(world: &mut World, r: &Ruin) -> Broken {
+// The stages, in their order, and how much of each a slice does.
+const DRAW: u8 = 0;
+const TURN: u8 = 1; // triangles:
+const TURNS: usize = 4000;
+const FACES: u8 = 2;
+const FACES_DONE: usize = 1000;
+const BUNCH: u8 = 3;
+const LOOSE: u8 = 4;
+const LOOSE_DONE: usize = 1500;
+const THICKEN: u8 = 5; // cells:
+const THICKENED: usize = 150;
+const PIECES: u8 = 6;
+const SAMPLE: u8 = 7; // samples of the floor:
+const SAMPLES: usize = 600;
+const LAY: u8 = 8; // pieces:
+const LAID: usize = 150;
+const REST: u8 = 9;
+const MOUND: u8 = 10;
+
+impl Job {
+    fn next(&mut self) {
+        self.stage += 1;
+        self.at = 0;
+    }
+
+    // Goes on by `many` of `all`; true at the end, where the next stage begins.
+    fn on(&mut self, many: usize, all: usize) -> (usize, usize, bool) {
+        let (from, to) = (self.at, (self.at + many * self.scale).min(all));
+        self.at = to;
+        let done = to == all;
+        if done {
+            self.next();
+        }
+        (from, to, done)
+    }
+}
+
+// The house of `r` before anything is done to it: `step` does the work, a slice at a time.
+pub fn begin(r: &Ruin) -> Broken {
     let s = &r.spec;
-    let mut inside = Soup::new();
-    let house = ghost(world, r, &mut inside);
     let fm = s.front_b - s.d * 0.5;
     let mut gone = stumps(r);
-    let left = gone.len();
+    let stubs = gone.len();
     for c in r.holes.iter() {
         if c.side < 0 {
             continue;
@@ -1283,34 +1348,35 @@ pub fn take_apart(world: &mut World, r: &Ruin) -> Broken {
         let off = if c.along_i { s.shift } else { fm };
         gone.push(Gone { side: c.side % 4, t0: (c.lo - off) as f32, t1: (c.hi - off) as f32, h0: (c.z0 - s.base) as f32, h1: (c.z1 - s.base) as f32, hole: true });
     }
-    let grid = Grid::new(s);
-    let mut cells = Cells { list: Vec::new(), index: Vec::new() };
-    let mut stay = Soup::new();
-    let mut chimneys: Vec<(Vec3, Vec3, Look)> = Vec::new();
-    sort_out(&grid, &house, &gone, &mut cells, &mut stay, &mut chimneys);
-    for n in 0..cells.list.len() {
-        if cells.list[n].key.0 == WALL {
-            thicken_wall(&grid, &mut cells.list[n], r.stuff, civic::wall_colour(&world.pal, s));
-        } else if cells.list[n].key.0 == ROOF {
-            thicken_roof(s, &mut cells.list[n]);
-        }
-    }
-    // the chimney comes apart into blocks
-    for k in 0..chimneys.len() {
-        let (lo, hi, l) = chimneys[k];
-        let parts = (((hi.y - lo.y) / 34.0).round() as i32).max(1);
-        for i in 0..parts {
-            let a = lo.y + (hi.y - lo.y) * (i as f32) / (parts as f32);
-            let b = lo.y + (hi.y - lo.y) * ((i + 1) as f32) / (parts as f32);
-            let n = cell(&mut cells, (CHIMNEY, k as i32, i, 0, 0));
-            cells.list[n].soup.block(Vec3::new(lo.x, a, lo.z), Vec3::new(hi.x, b, hi.z), l, l);
-        }
-    }
-    within(r, &mut cells);
-    joists(r, &mut cells);
-    let weak = weak_side(r);
+    let job = Job { stage: DRAW, at: 0, scale: 1, drawn: Batch::new(), house: Soup::new(), gone: gone, stubs: stubs, grid: Grid::new(s), cells: Cells { list: Vec::new(), index: Vec::new() }, loose: Soup::new(), bunch: Vec::new(), around: Vec::new(), chimneys: Vec::new(), floor: Floor::new(s), leaners: 8 };
+    Broken { pieces: Vec::new(), stubs: Soup::new(), stay: Soup::new(), inside: Soup::new(), litter: Soup::new(), weak: weak_side(r), holes: r.holes.len(), open: false, mound: None, job: Some(job) }
+}
+
+// The house of `r` taken to pieces, all at once.
+pub fn break_up(world: &mut World, r: &Ruin) -> Broken {
+    let mut b = begin(r);
+    b.finish(world, r);
+    b
+}
+
+// For a house that only cracks yet, so that the work is done before it gives way: it is begun, and `step` goes on with it, with the heap that is
+// answered here. None: it never gives way.
+pub fn break_ahead(world: &mut World, s: &HouseSpec) -> Option<(Ruin, Broken)> {
+    let stuff = stuff_of(s)?;
+    let r = world.ruin_of(s, stuff);
+    let b = begin(&r);
+    Some((r, b))
+}
+
+// Pieces from the cells, in the order of their keys, and when each gives way: at the weak side first, away from there later.
+fn pieces_of(r: &Ruin, mut cells: Vec<Cell>, weak: usize) -> Vec<Piece> {
+    let s = &r.spec;
+    cells.sort_by(|a, b| a.key.cmp(&b.key));
+    let edge = outward(weak as i32);
+    let from = Vec3::new(edge.x * 0.5 * s.w as f32, 0.0, edge.z * 0.5 * s.d as f32);
+    let far = (s.w * s.w + s.d * s.d).sqrt() as f32;
     let mut pieces: Vec<Piece> = Vec::new();
-    for c in cells.list {
+    for c in cells {
         if c.soup.look.is_empty() {
             continue;
         }
@@ -1326,42 +1392,20 @@ pub fn take_apart(world: &mut World, r: &Ruin) -> Broken {
         for i in 0..soup.pts.len() {
             soup.pts[i] = soup.pts[i] - mid;
         }
-        let kind = c.key.0;
-        let ground = (kind == WALL || kind == INNER) && lo.y < UP + 0.6 * sites::storey(s.civic) as f32;
-        pieces.push(Piece { soup: soup, full: 0.0, off: 0.0, shell: shell, c0: mid, rest: mid, turn: Quat::IDENTITY, low: lo.y - mid.y, after: 0.0, faster: 1.0, ground: ground, kind: kind, side: c.key.1 });
-    }
-    // when each gives way: at the weak side first, away from there later
-    let edge = outward(weak as i32);
-    let at = Vec3::new(edge.x * 0.5 * s.w as f32, 0.0, edge.z * 0.5 * s.d as f32);
-    let far = (s.w * s.w + s.d * s.d).sqrt() as f32;
-    for n in 0..pieces.len() {
-        let p = &mut pieces[n];
-        let (du, dv) = (p.c0.x - at.x, p.c0.z - at.z);
+        let k = c.key;
+        let ground = (k.0 == WALL || k.0 == INNER) && lo.y < UP + 0.6 * sites::storey(s.civic) as f32;
+        let id = (((k.0 as i32 * 16 + k.1 + 1) * 128 + k.2 + 32) * 128 + k.3 + 32) * 128 + k.4 + 32;
+        let (du, dv) = (mid.x - from.x, mid.z - from.z);
         let dist = (du * du + dv * dv).sqrt();
-        let mut after = 0.02 + 0.26 * (dist / far).min(1.0) + 0.03 * r.draw(n as i32, 40) as f32;
-        if p.kind == CHIMNEY {
+        let mut after = 0.02 + 0.26 * (dist / far).min(1.0) + 0.03 * r.draw(id, 40) as f32;
+        if k.0 == CHIMNEY {
             after += 0.1;
-        } else if p.kind == ROOF {
-            after += 0.13 * r.draw(n as i32, 41) as f32 + if (if s.ridge_lat { p.c0.z.abs() } else { p.c0.x.abs() }) < 60.0 { 0.05 } else { 0.0 };
+        } else if k.0 == ROOF {
+            after += 0.13 * r.draw(id, 41) as f32 + if (if s.ridge_lat { mid.z.abs() } else { mid.x.abs() }) < 60.0 { 0.05 } else { 0.0 };
         }
-        p.after = after;
+        pieces.push(Piece { soup: soup, full: 0.0, off: 0.0, shell: shell, c0: mid, rest: mid, turn: Quat::IDENTITY, low: lo.y - mid.y, after: after, faster: 1.0, ground: ground, kind: k.0, side: k.1, id: id });
     }
-    gone.truncate(left); // the stubs alone
-    Broken { pieces: pieces, stubs: Soup::new(), stay: stay, inside: inside, litter: Soup::new(), weak: weak, holes: r.holes.len(), mound: None, gone: gone }
-}
-
-// The first step for a house that only cracks yet, so that the work is done before it gives way; lay_ahead is the second. None: it never does.
-pub fn break_ahead(world: &mut World, s: &HouseSpec) -> Option<Broken> {
-    let stuff = stuff_of(s)?;
-    let r = world.ruin_of(s, stuff);
-    Some(take_apart(world, &r))
-}
-
-pub fn lay_ahead(world: &mut World, s: &HouseSpec, b: &mut Broken) {
-    if let Some(stuff) = stuff_of(s) {
-        let r = world.ruin_of(s, stuff);
-        b.lay_down(world, &r);
-    }
+    pieces
 }
 
 fn smooth(t: f32) -> f32 {
@@ -1370,27 +1414,125 @@ fn smooth(t: f32) -> f32 {
 }
 
 impl Broken {
+    // Is the work done, so that it can be drawn?
     pub fn laid(&self) -> bool {
-        self.mound.is_some()
+        self.job.is_none()
     }
 
-    // The second step: where the pieces come to lie, when each gets there, and what lies with them.
-    pub fn lay_down(&mut self, world: &mut World, r: &Ruin) {
-        let ctx = Ctx::new(&world.seed, &mut world.cache, r.own.0, r.own.1);
-        let floor = Floor::new(r, &ctx);
-        let mut leaners = 8;
-        for n in 0..self.pieces.len() {
-            lay(r, &floor, &mut self.pieces[n], n as i32, &self.gone, self.weak, &mut leaners);
+    // Is it still the house as it stands: with no more broken out of it, and open or closed as it was when it was cut?
+    pub fn fits(&self, world: &World, s: &HouseSpec) -> bool {
+        let holes = world.doors.holes.iter().filter(|h| h.left <= 0.0 && h.lot_x == s.lcx && h.lot_y == s.lcy).count();
+        holes == self.holes && (self.job.as_ref().map_or(false, |j| j.stage == DRAW) || is_open(world, s) == self.open)
+    }
+
+    // What is left of the work, all of it now.
+    pub fn finish(&mut self, world: &mut World, r: &Ruin) {
+        if let Some(j) = self.job.as_mut() {
+            j.scale = 1000;
         }
-        let takes = collapse::TAKES as f32;
-        for p in self.pieces.iter_mut() {
-            let time = takes - 0.12 - p.after;
-            let need = p.c0.y - p.rest.y + 20.0;
-            p.faster = (need / (163.5 * time * time)).max(1.0);
+        while !self.step(world, r) {}
+    }
+
+    // One slice of the work that is left, of the house of the heap `r`. True: it is all done.
+    pub fn step(&mut self, world: &mut World, r: &Ruin) -> bool {
+        let mut j = match self.job.take() {
+            Some(j) => j,
+            None => return true,
+        };
+        let s = &r.spec;
+        match j.stage {
+            DRAW => {
+                self.open = is_open(world, s);
+                j.drawn = ghost(world, r);
+                j.next();
+            }
+            TURN => {
+                let (from, to, done) = j.on(TURNS, j.drawn.triangle_count());
+                turn_in(r, &j.drawn, from, to, &mut j.house, &mut self.inside);
+                if done {
+                    j.drawn = Batch::new();
+                }
+            }
+            FACES => {
+                let (from, to, done) = j.on(FACES_DONE, j.house.look.len());
+                sort_faces(&j.grid, &j.house, from, to, &j.gone, &mut j.cells, &mut self.stay, &mut j.loose);
+                if done {
+                    j.house = Soup::new();
+                }
+            }
+            BUNCH => {
+                j.bunch = bunches(&j.loose);
+                j.around = boxes(&j.loose, &j.bunch);
+                j.next();
+            }
+            LOOSE => {
+                let (from, to, _done) = j.on(LOOSE_DONE, j.loose.look.len());
+                sort_loose(&j.grid, &j.loose, &j.bunch, &j.around, from, to, &j.gone, &mut j.cells, &mut j.chimneys);
+            }
+            THICKEN => {
+                let wall = civic::wall_colour(&world.pal, s);
+                let (from, to, _done) = j.on(THICKENED, j.cells.list.len());
+                for n in from..to {
+                    if j.cells.list[n].key.0 == WALL {
+                        thicken_wall(&j.grid, &mut j.cells.list[n], r.stuff, wall);
+                    } else if j.cells.list[n].key.0 == ROOF {
+                        thicken_roof(s, &mut j.cells.list[n]);
+                    }
+                }
+            }
+            PIECES => {
+                // the chimney comes apart into blocks
+                for k in 0..j.chimneys.len() {
+                    let (lo, hi, l) = j.chimneys[k];
+                    let parts = (((hi.y - lo.y) / 34.0).round() as i32).max(1);
+                    for i in 0..parts {
+                        let a = lo.y + (hi.y - lo.y) * (i as f32) / (parts as f32);
+                        let b = lo.y + (hi.y - lo.y) * ((i + 1) as f32) / (parts as f32);
+                        let n = cell(&mut j.cells, (CHIMNEY, k as i32, i, 0, 0));
+                        j.cells.list[n].soup.block(Vec3::new(lo.x, a, lo.z), Vec3::new(hi.x, b, hi.z), l, l);
+                    }
+                }
+                within(r, &mut j.cells);
+                joists(r, &mut j.cells);
+                let cells = std::mem::replace(&mut j.cells.list, Vec::new());
+                self.pieces = pieces_of(r, cells, self.weak);
+                j.gone.truncate(j.stubs); // the stubs alone from here
+                j.next();
+            }
+            SAMPLE => {
+                let ctx = Ctx::new(&world.seed, &mut world.cache, r.own.0, r.own.1);
+                if j.floor.fill(r, &ctx, SAMPLES * j.scale) {
+                    j.next();
+                }
+            }
+            LAY => {
+                let ctx = Ctx::new(&world.seed, &mut world.cache, r.own.0, r.own.1);
+                let (from, to, _done) = j.on(LAID, self.pieces.len());
+                for n in from..to {
+                    lay(r, &ctx, &j.floor, &mut self.pieces[n], &j.gone, self.weak, &mut j.leaners);
+                }
+            }
+            REST => {
+                let ctx = Ctx::new(&world.seed, &mut world.cache, r.own.0, r.own.1);
+                let takes = collapse::TAKES as f32;
+                for p in self.pieces.iter_mut() {
+                    let time = takes - 0.12 - p.after;
+                    let need = p.c0.y - p.rest.y + 20.0;
+                    p.faster = (need / (163.5 * time * time)).max(1.0);
+                }
+                standing(r, &world.pal, &mut self.stubs);
+                small_stuff(r, &world.pal, &ctx, &mut self.litter);
+                j.next();
+            }
+            _ => {
+                self.mound = Some(Mound::new(r, &world.pal, STEP));
+            }
         }
-        standing(r, &world.pal, &mut self.stubs);
-        small_stuff(r, &world.pal, &floor, &mut self.litter);
-        self.mound = Some(Mound::new(r, &world.pal, STEP));
+        if j.stage == MOUND && self.mound.is_some() {
+            return true;
+        }
+        self.job = Some(j);
+        false
     }
 
     pub fn pieces(&self) -> usize {
@@ -1444,7 +1586,12 @@ impl Broken {
         (Vec3::new(start.x + (to.x - start.x) * k, h, start.z + (to.z - start.z) * k), turn, q)
     }
 
-    // All of it as it is `r.age` seconds after it gave way, about (ox, oy): as it stood at 0, as it lies from collapse::TAKES on.
+    // What an open house had within, `down` under where it stood: drawn with the rest for the first INSIDE_SEEN seconds, until the walls are over it.
+    pub fn within_of(&self, r: &Ruin, ox: f64, oy: f64, down: f32, out: &mut Batch) {
+        Map::new(&r.spec, ox, oy).emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, Vec3::new(0.0, -down, 0.0), true);
+    }
+
+    // All of it but that as it is `r.age` seconds after it gave way, about (ox, oy): as it stood at 0, as it lies from collapse::TAKES on.
     pub fn draw(&self, r: &Ruin, ox: f64, oy: f64, out: &mut Batch) {
         let map = Map::new(&r.spec, ox, oy);
         let heaped = r.heaped();
@@ -1452,10 +1599,6 @@ impl Broken {
         map.emit(out, &self.stay, self.stay.look.len(), Quat::IDENTITY, Vec3::ZERO, true);
         if let Some(m) = &self.mound {
             m.emit(&map, heaped, out);
-        }
-        if r.age < 0.35 {
-            let down = Vec3::new(0.0, -(r.sunk(0.03) as f32), 0.0);
-            map.emit(out, &self.inside, self.inside.look.len(), Quat::IDENTITY, down, true);
         }
         for p in self.pieces.iter() {
             let (at, turn, q) = self.pose(r, p, heaped);
@@ -1474,23 +1617,22 @@ impl Broken {
     pub fn lies_how(&self, world: &mut World, r: &Ruin) -> (f32, f32, f32) {
         let s = &r.spec;
         let ctx = Ctx::new(&world.seed, &mut world.cache, r.own.0, r.own.1);
-        let floor = Floor::new(r, &ctx);
         let (mut hover, mut outside, mut over) = (f32::MIN, 0.0f32, f32::MIN);
         for p in self.pieces.iter() {
-            let (mut low, mut under) = (f32::MAX, 0.0);
+            let (mut low, mut held) = (f32::MAX, 0.0);
             for q in p.soup.pts.iter() {
                 let v = p.turn.rotate(*q) + p.rest;
-                let h = floor.exact(v.x, v.z);
+                let h = under(r, &ctx, v.x, v.z);
                 if v.y < low {
                     low = v.y;
-                    under = h;
+                    held = h;
                 }
                 over = over.max(v.y - h);
                 let du = (v.x.abs() - 0.5 * s.w as f32).max(0.0);
                 let dv = (v.z.abs() - 0.5 * s.d as f32).max(0.0);
                 outside = outside.max((du * du + dv * dv).sqrt());
             }
-            hover = hover.max(low - under);
+            hover = hover.max(low - held);
         }
         (hover, outside, over)
     }
@@ -1679,6 +1821,13 @@ impl Mound {
     }
 }
 
+// How long what an open house had within is seen, and how far down it has gone by then.
+pub const INSIDE_SEEN: f64 = 0.35;
+
+pub fn within_down(r: &Ruin) -> f32 {
+    r.sunk(0.03) as f32
+}
+
 // The heap and the stubs alone, for far off.
 pub fn coarse(r: &Ruin, pal: &Pal, ox: f64, oy: f64, out: &mut Batch) {
     let map = Map::new(&r.spec, ox, oy);
@@ -1837,6 +1986,9 @@ impl Plain {
                 self.kept.push((lx, ly, b));
             } else {
                 self.falling[at].2.draw(r, ox, oy, &mut self.now);
+                if age < INSIDE_SEEN {
+                    self.falling[at].2.within_of(r, ox, oy, within_down(r), &mut self.now);
+                }
             }
         }
         self.now.finish();

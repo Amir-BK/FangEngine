@@ -1,7 +1,9 @@
 // worldvk::ruinmesh - what is on the graphics card of the houses that come down (worldlib's ruins.rs; their shapes are worldlib's ruindraw.rs). A house
-// on its way down is drawn anew every frame. Once it lies it is one mesh, its small stuff a second one that is drawn near by, kept while it is within
-// FULL of the camera; out to FAR the heap and the stubs alone, coarse. At most one is made a frame. The cracks of a house that is about to give way, or
-// has had much of its ground floor's wall broken out, are drawn here too. With no house down, cracking or broken into, nothing happens.
+// is cut to pieces while it cracks, a slice a frame, and on its way down it is drawn anew every frame (what it had within from one mesh). Once it lies it
+// is one mesh, its small stuff a second one that is drawn near by, kept while it is within FULL of the camera; out to FAR the heap and the stubs alone,
+// coarse. At most one slice is done and one mesh is made a frame; a house razed without warning is cut whole in the frame it gives way. The cracks of a
+// house that is about to give way, or has had much of its ground floor's wall broken out, are drawn here too. With no house down, cracking or broken
+// into, nothing happens.
 //
 // Exactly one of a house is to be seen. It is drawn from here only when the chunk that drew it has been made without it, or, beyond the chunk view, when
 // neither its piece of the distant buildings (housemesh.rs) nor a stand-in not built again (trees.rs) still has it.
@@ -32,9 +34,18 @@ const BAD: f64 = 0.4; // and with this share every one (where it comes down: sur
 struct Kept {
     lot: (f64, f64),
     broken: Option<Broken>, // while it falls, and until the mesh is made
+    within: Option<MeshId>, // what an open house had within, for the first moments of its fall
     full: Option<MeshId>,
     small: Option<MeshId>,
     far: Option<MeshId>,
+}
+
+// A house that cracks, being cut to pieces.
+struct Ahead {
+    lot: (f64, f64),
+    heap: Ruin, // the heap it is to be
+    broken: Broken,
+    within: Option<MeshId>,
 }
 
 // A house that is drawn with cracks.
@@ -46,7 +57,7 @@ struct Cracked {
 
 pub struct RuinMeshes {
     kept: Vec<Kept>,
-    ahead: Vec<((f64, f64), Broken)>, // cut to pieces while the house cracks
+    ahead: Vec<Ahead>,
     groaning: Vec<Cracked>,
     groan_key: (u64, i32, i32),
     epoch: u32,
@@ -67,13 +78,32 @@ fn upload(gpu: &mut Gpu, batch: &Batch, verts: &mut Vec<Vertex>) -> Option<MeshI
     }
 }
 
-fn let_go(gpu: &mut Gpu, k: &mut Kept) {
-    for m in [k.full.take(), k.small.take(), k.far.take()] {
-        if let Some(m) = m {
-            gpu.release_mesh(m);
-        }
+fn release(gpu: &mut Gpu, m: &mut Option<MeshId>) {
+    if let Some(m) = m.take() {
+        gpu.release_mesh(m);
     }
+}
+
+fn let_go(gpu: &mut Gpu, k: &mut Kept) {
+    release(gpu, &mut k.within);
+    release(gpu, &mut k.full);
+    release(gpu, &mut k.small);
+    release(gpu, &mut k.far);
     k.broken = None;
+}
+
+fn finish(game: &mut Game, n: usize, b: &mut Broken) {
+    let r = game.world.ruins.list.remove(n);
+    b.finish(&mut game.world, &r);
+    game.world.ruins.list.insert(n, r);
+}
+
+// One slice of the work on ruin n of the list (which is taken out while the world is asked). True: it is all done.
+fn step(game: &mut Game, n: usize, b: &mut Broken) -> bool {
+    let r = game.world.ruins.list.remove(n);
+    let done = b.step(&mut game.world, &r);
+    game.world.ruins.list.insert(n, r);
+    done
 }
 
 fn far_from(game: &Game, x: f64, y: f64) -> f64 {
@@ -126,11 +156,64 @@ impl RuinMeshes {
         !w.ruins.any() && w.ruins.cracks.is_empty() && w.doors.holes.is_empty() && self.kept.is_empty() && self.ahead.is_empty() && self.groaning.is_empty()
     }
 
+    // What an open house had within, as a mesh of its own, about the footprint's middle.
+    fn within(&mut self, gpu: &mut Gpu, r: &Ruin, b: &Broken) -> Option<MeshId> {
+        self.batch = Batch::new();
+        b.within_of(r, r.x, r.y, 0.0, &mut self.batch);
+        upload(gpu, &self.batch, &mut self.verts)
+    }
+
+    // The houses that crack are cut to pieces ahead of their fall. True: a slice was done.
+    fn cut_ahead(&mut self, gpu: &mut Gpu, game: &mut Game) -> bool {
+        for n in 0..game.world.ruins.cracks.len() {
+            let s = game.world.ruins.cracks[n].spec;
+            let lot = (s.lcx, s.lcy);
+            let (x, y) = house_centre(&s);
+            if far_from(game, x, y) >= FAR {
+                continue;
+            }
+            // (more broken out of it since it was begun, or it was opened or closed: from the start again)
+            if let Some(i) = self.ahead.iter().position(|a| a.lot == lot) {
+                if !self.ahead[i].broken.fits(&game.world, &s) {
+                    release(gpu, &mut self.ahead[i].within);
+                    self.ahead.remove(i);
+                }
+            }
+            match self.ahead.iter().position(|a| a.lot == lot) {
+                None => {
+                    if let Some((heap, broken)) = ruindraw::break_ahead(&mut game.world, &s) {
+                        self.ahead.push(Ahead { lot: lot, heap: heap, broken: broken, within: None });
+                        return true;
+                    }
+                }
+                Some(i) if !self.ahead[i].broken.laid() => {
+                    let a = &mut self.ahead[i];
+                    a.broken.step(&mut game.world, &a.heap);
+                    return true;
+                }
+                Some(i) if self.ahead[i].within.is_none() => {
+                    let mut a = self.ahead.remove(i);
+                    a.within = self.within(gpu, &a.heap, &a.broken);
+                    let done = a.within.is_some();
+                    self.ahead.insert(i, a);
+                    if done {
+                        return true;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        false
+    }
+
     // Between frames, before begin_frame: what is to be made and let go.
     pub fn update(&mut self, gpu: &mut Gpu, game: &mut Game) {
         if game.world.epoch != self.epoch {
             for k in self.kept.iter_mut() {
                 let_go(gpu, k);
+            }
+            for a in self.ahead.iter_mut() {
+                release(gpu, &mut a.within);
             }
             self.kept.clear();
             self.ahead.clear();
@@ -153,30 +236,19 @@ impl RuinMeshes {
                 self.kept.remove(i);
             }
         }
-        // one that cracks is cut to pieces ahead of its fall, a step a frame
-        for n in 0..game.world.ruins.cracks.len() {
-            let s = game.world.ruins.cracks[n].spec;
-            let lot = (s.lcx, s.lcy);
-            let (x, y) = house_centre(&s);
-            if far_from(game, x, y) >= FULL {
-                continue;
-            }
-            match self.ahead.iter().position(|a| a.0 == lot) {
-                None => {
-                    if let Some(b) = ruindraw::break_ahead(&mut game.world, &s) {
-                        self.ahead.push((lot, b));
-                    }
-                    break;
-                }
-                Some(i) if !self.ahead[i].1.laid() => {
-                    ruindraw::lay_ahead(&mut game.world, &s, &mut self.ahead[i].1);
-                    break;
-                }
-                Some(_) => {}
+        let mut sliced = self.cut_ahead(gpu, game);
+        let mut i = 0;
+        while i < self.ahead.len() {
+            let lot = self.ahead[i].lot;
+            let world = &game.world;
+            let cracks = world.ruins.cracks.iter().any(|c| c.spec.lcx == lot.0 && c.spec.lcy == lot.1);
+            if cracks || world.ruins.list.iter().any(|r| r.spec.lcx == lot.0 && r.spec.lcy == lot.1 && !r.lies()) {
+                i += 1;
+            } else {
+                release(gpu, &mut self.ahead[i].within);
+                self.ahead.remove(i);
             }
         }
-        let world = &game.world;
-        self.ahead.retain(|a| world.ruins.cracks.iter().any(|c| c.spec.lcx == a.0 .0 && c.spec.lcy == a.0 .1) || world.ruins.list.iter().any(|r| r.spec.lcx == a.0 .0 && r.spec.lcy == a.0 .1 && !r.lies()));
         let mut made = false;
         for n in 0..game.world.ruins.list.len() {
             let (lot, far, age) = {
@@ -189,7 +261,7 @@ impl RuinMeshes {
                     if far > FAR {
                         continue;
                     }
-                    self.kept.push(Kept { lot: lot, broken: None, full: None, small: None, far: None });
+                    self.kept.push(Kept { lot: lot, broken: None, within: None, full: None, small: None, far: None });
                     self.kept.len() - 1
                 }
             };
@@ -197,71 +269,73 @@ impl RuinMeshes {
                 let_go(gpu, &mut self.kept[at]);
                 continue;
             }
-            let lies = age >= collapse::TAKES;
-            if !lies {
+            if age >= ruindraw::INSIDE_SEEN {
+                release(gpu, &mut self.kept[at].within);
+            }
+            if age < collapse::TAKES {
                 // on its way down: its pieces are wanted now
-                if self.kept[at].broken.is_none() {
-                    let ready = match self.ahead.iter().position(|a| a.0 == lot) {
-                        Some(i) if self.ahead[i].1.holes == game.world.ruins.list[n].holes.len() => Some(self.ahead.remove(i).1),
-                        _ => None,
-                    };
-                    let b = match ready {
-                        Some(mut b) => {
-                            if !b.laid() {
-                                let r = game.world.ruins.list.remove(n);
-                                b.lay_down(&mut game.world, &r);
-                                game.world.ruins.list.insert(n, r);
-                            }
-                            b
+                if self.kept[at].broken.as_ref().map_or(true, |b| !b.laid()) {
+                    let holes = game.world.ruins.list[n].holes.len();
+                    let (mut b, within) = match self.ahead.iter().position(|a| a.lot == lot) {
+                        Some(i) if self.ahead[i].broken.holes == holes => {
+                            let a = self.ahead.remove(i);
+                            (a.broken, a.within)
                         }
-                        None => self.cut(game, n),
+                        _ => (self.kept[at].broken.take().unwrap_or_else(|| ruindraw::begin(&game.world.ruins.list[n])), None),
+                    };
+                    finish(game, n, &mut b);
+                    self.kept[at].within = match within {
+                        Some(m) => Some(m),
+                        None => self.within(gpu, &game.world.ruins.list[n], &b),
                     };
                     self.kept[at].broken = Some(b);
                 }
                 continue;
             }
-            if self.kept[at].full.is_some() && far > FULL * KEEP {
-                let k = &mut self.kept[at];
-                for m in [k.full.take(), k.small.take()] {
-                    if let Some(m) = m {
-                        gpu.release_mesh(m);
-                    }
-                }
-            }
-            if made {
-                continue;
-            }
             if far < FULL && self.kept[at].full.is_none() {
-                let b = match self.kept[at].broken.take() {
-                    Some(b) => b,
-                    None => self.cut(game, n),
-                };
-                let r = &game.world.ruins.list[n];
-                self.batch = Batch::new();
-                b.draw(r, r.x, r.y, &mut self.batch);
-                self.kept[at].full = upload(gpu, &self.batch, &mut self.verts);
-                self.batch = Batch::new();
-                b.small(r, r.x, r.y, &mut self.batch);
-                self.kept[at].small = upload(gpu, &self.batch, &mut self.verts);
-                made = true;
-            } else if far >= FULL && self.kept[at].full.is_none() && self.kept[at].far.is_none() {
+                // made again from the start when one comes near, a slice a frame
+                match self.kept[at].broken.take() {
+                    Some(b) if b.laid() => {
+                        if made {
+                            self.kept[at].broken = Some(b);
+                        } else {
+                            let r = &game.world.ruins.list[n];
+                            self.batch = Batch::new();
+                            b.draw(r, r.x, r.y, &mut self.batch);
+                            self.kept[at].full = upload(gpu, &self.batch, &mut self.verts);
+                            self.batch = Batch::new();
+                            b.small(r, r.x, r.y, &mut self.batch);
+                            self.kept[at].small = upload(gpu, &self.batch, &mut self.verts);
+                            made = true;
+                        }
+                    }
+                    Some(mut b) => {
+                        if !sliced {
+                            step(game, n, &mut b);
+                            sliced = true;
+                        }
+                        self.kept[at].broken = Some(b);
+                    }
+                    None => self.kept[at].broken = Some(ruindraw::begin(&game.world.ruins.list[n])),
+                }
+            } else if self.kept[at].full.is_none() {
+                self.kept[at].broken = None;
+            }
+            // coarse: from far off, and near by until the whole one is there
+            let whole = self.kept[at].full.is_some() || self.kept[at].broken.as_ref().map_or(false, |b| b.laid());
+            if (!whole || far > FULL * KEEP) && self.kept[at].far.is_none() && !made {
                 let r = &game.world.ruins.list[n];
                 self.batch = Batch::new();
                 ruindraw::coarse(r, &game.world.pal, r.x, r.y, &mut self.batch);
                 self.kept[at].far = upload(gpu, &self.batch, &mut self.verts);
-                self.kept[at].broken = None;
                 made = true;
+            }
+            if far > FULL * KEEP && self.kept[at].far.is_some() {
+                release(gpu, &mut self.kept[at].full);
+                release(gpu, &mut self.kept[at].small);
             }
         }
         self.batch = Batch::new();
-    }
-
-    fn cut(&mut self, game: &mut Game, n: usize) -> Broken {
-        // (the list is taken out while the world is asked)
-        let r = game.world.ruins.list.remove(n);
-        let b = ruindraw::break_up(&mut game.world, &r);
-        game.world.ruins.list.insert(n, r);
-        b
     }
 
     // The open houses near by that have had much of their walls broken out, looked at again when a hole is made.
@@ -353,6 +427,11 @@ impl RuinMeshes {
                 continue;
             }
             let off = Vec3::new(((r.x - game.ox) * 0.01) as f32, 0.0, ((r.y - game.oy) * 0.01) as f32);
+            if let Some(m) = k.within {
+                if r.age < ruindraw::INSIDE_SEEN {
+                    gpu.draw_mesh(m, off - Vec3::new(0.0, ruindraw::within_down(r) * 0.01, 0.0));
+                }
+            }
             if let Some(m) = k.full {
                 gpu.draw_mesh(m, off);
                 if let Some(s) = k.small {
@@ -360,7 +439,7 @@ impl RuinMeshes {
                         gpu.draw_mesh(s, off);
                     }
                 }
-            } else if let Some(b) = &k.broken {
+            } else if let Some(b) = k.broken.as_ref().filter(|b| b.laid()) {
                 self.batch = Batch::new();
                 b.draw(r, game.ox, game.oy, &mut self.batch);
                 if r.age > 0.7 * collapse::TAKES && far < SMALL {
