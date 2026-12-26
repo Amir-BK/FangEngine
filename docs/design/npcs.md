@@ -163,7 +163,7 @@ smoothly at any frame rate, and nothing of the picture is read back: a tape play
 - **Arms.** The player's own stances (`survive_held.rs`): the gun is carried low, comes up when it aims and for a second after a shot, follows how far up it looks, is loaded and swung as the player's. A shot flashes at the muzzle.
 - **The dead** fall as the player's figure does and lie there; one that already lay there when it came into view is not seen to fall. What it held is not drawn: it is in its bag.
 - **Words** stand over the head for as long as `said_t`, up to 90 m, two or three ways of saying each thing by the number. No names. They show through walls, as the names of other players do.
-- **Watching.** `FANG_NPC_WATCH=1` (`NpcShow::watch`) writes level, role, health and where it is going over each head; `npc watch` in the console is to set the same.
+- **Watching.** `FANG_NPC_WATCH=1` (`NpcShow::watch`) or `npc watch` in the console writes level, role, health and what it is doing over each head.
 - **For pictures.** `FANG_NPC_ACT=aim,shoot,reload,run,sneak,dead,say,side` draws everybody as doing that; the simulation knows nothing of it. With `FANG_CMD`: `FANG_CMD="tp tower; at 897; npc bandit veteran 3" FANG_CMD_AT=2`.
 
 ## Trying them out

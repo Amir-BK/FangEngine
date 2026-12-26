@@ -87,7 +87,8 @@ impl NpcDraw {
             let mut k = 0;
             while k < taken.len() {
                 let (left, top, width) = taken[k];
-                if x < left + width && left < x + wide && (y - top).abs() < line {
+                // (half a point of slack: a line put exactly one above must not count as in the way, or this would not end)
+                if x < left + width && left < x + wide && (y - top).abs() < line - 0.5 {
                     y = top - line;
                     k = 0;
                 } else {

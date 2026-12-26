@@ -124,7 +124,7 @@ fn goal_word(what: u8) -> &'static str {
         npcio::LAST_SEEN => "to where one was",
         npcio::AWAY => "away",
         npcio::ZONE => "into the circle",
-        _ => "nothing",
+        _ => "nowhere",
     }
 }
 
@@ -134,8 +134,8 @@ pub fn watched(n: &Npc) -> String {
         "dead".to_string()
     } else {
         match n.going.goal {
-            Some(s) => goal_word(s.what).to_string(),
-            None => "stays".to_string(),
+            Some(s) => format!("{}, {}", n.mood(), goal_word(s.what)),
+            None => n.mood().to_string(),
         }
     };
     format!("{} {}  {} hp  {}", n.level.name(), n.role.name(), n.needs.health.ceil() as i64, doing)
@@ -260,7 +260,7 @@ impl NpcShow {
                     at[2] += 9.0; // (the other line above it)
                 }
             }
-            if self.watch && f.far <= HEARD {
+            if (self.watch || npcs.watch) && f.far <= HEARD {
                 all.push((at, watched(n), true));
             }
         }
