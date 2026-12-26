@@ -58,6 +58,12 @@ const POP_OUT: i32 = 4; // and are put away beyond this
 const POP_SIDE: i32 = 2 * POP_IN + 1;
 const PLAN_PER_STEP: usize = 3; // chunks planned in a step
 const PLACE_PER_STEP: usize = 7; // chunks whose waiting residents are tried in a step
+const ALL_CAP: usize = 700; // where those of a whole island are up at once (Foes::all_up): more than one has
+const ROOMS_FAR: i32 = 12; // chunks from the player: one in a house this far off goes back into the record before the house shuts round it (royale.rs, ROOMS_KEEP)
+const SHOTS_KEPT: usize = 64; // the latest shots, by which one that comes knows that it goes to one (Foes::shots)
+const SIEGE_FROM: f64 = 350.0; // this near where a shot fell in a house, it knows that somebody is in there ...
+const SIEGE_NEAR: f64 = 400.0; // ... if he has not gone farther than this from where he fired,
+const SIEGE: f64 = 25.0; // and is after him for so many seconds, doors and windows or not
 const FRESH: f64 = 3.0; // seconds at the start of a life in which they are put in wherever they live: nothing has been seen yet
 const SEEN_FAR: f64 = 1900.0; // after that nobody appears nearer than this in front of the camera with a free line to it,
 const NEVER_NEAR: f64 = 300.0; // and nobody this near at all
@@ -251,6 +257,7 @@ pub struct Noise {
     pub y: f64,
     pub z: f64,
     pub radius: f64,
+    pub carries: f64, // times the radius, to a zombie's ears (Mode::gunfire)
 }
 
 // A dead one that can still be seen (and searched).
@@ -309,6 +316,9 @@ pub struct Foes {
     pub list: Vec<Zombie>, // the ones in the world, the fallen among them
     pub fast: bool, // the kinds and speeds of the mode (Survival::set_mode)
     pub nobody: bool, // no residents: only who is called comes (testmap.rs)
+    pub all_up: bool, // those of the whole island are in the world from the start, wherever the player is (foes_everywhere)
+    shots: Vec<(f64, f64)>, // where the latest shots fell, while they are all up
+    pub notice: f64, // farther than this from everybody they notice nothing: SIM_FAR
     pub noises: Vec<Noise>, // made since the last foes_step, which answers and clears them
     cries: Vec<Noise>, // of those that noticed the player in this step
     pub knocks: Vec<(DoorAt, f64)>, // the blows of this step on doors, and their damage (survive_doors.rs lands and clears them)
@@ -381,6 +391,10 @@ impl Foes {
         m.int(self.next_id as i64);
         m.long(self.bite_wait);
         m.long(self.car_drag);
+        for s in self.shots.iter() {
+            m.long(s.0);
+            m.long(s.1);
+        }
         for i in 0..self.list.len() {
             mix_zombie(&self.list[i], m);
         }
@@ -419,7 +433,7 @@ impl Foes {
             cell_pos.push(0);
         }
         cell_start.push(0);
-        Foes { list: Vec::new(), fast: true, nobody: false, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
+        Foes { list: Vec::new(), fast: true, nobody: false, all_up: false, shots: Vec::new(), notice: SIM_FAR, noises: Vec::new(), cries: Vec::new(), knocks: Vec::new(), stored: 0, dolls: Vec::new(), flings: Vec::new(), far_rng: Rng::new((seed ^ 0x5bd1e995) | 1), car_drag: 1.0, next_id: 1, rng: Rng::new(seed | 1), bite_wait: 0.0, records: Vec::new(), start_x: 0.0, start_y: 0.0, age: 0.0, step_t: 0.0, cursor: 0, around: around, cell_of: Vec::new(), cell_start: cell_start, cell_pos: cell_pos, cell_items: Vec::new(), graphs: Vec::new(), rooms: Rooms::new(), graph_tick: 0, doll_map_id: vec![0; DOLL_MAP_CAP], doll_map_idx: vec![0; DOLL_MAP_CAP], list_map_id: vec![0; DOLL_MAP_CAP], list_map_idx: vec![0; DOLL_MAP_CAP], bones_scratch: Vec::new(), goal_scratch: Vec::new(), from_scratch: Vec::new(), drawn_scratch: Vec::new(), want_pose: None, tmp_pose: None, own: Vec::new(), own_most: zombie_pose::OWN, pose_view: None, eases: Vec::new(), rich: false, near: Vec::new() }
     }
 
     fn rebuild_doll_map(&mut self) {
@@ -553,7 +567,18 @@ impl Foes {
 
     // A noise at a point, heard by those within its radius (survival::senses::hears), each once.
     pub fn noise(&mut self, x: f64, y: f64, z: f64, radius: f64) {
-        self.noises.push(Noise { x: x, y: y, z: z, radius: radius });
+        self.noises.push(Noise { x: x, y: y, z: z, radius: radius, carries: 1.0 });
+    }
+
+    // A shot, which zombies hear so many times farther.
+    pub fn shot(&mut self, x: f64, y: f64, z: f64, radius: f64, carries: f64) {
+        self.noises.push(Noise { x: x, y: y, z: z, radius: radius, carries: carries });
+        if self.all_up {
+            if self.shots.len() >= SHOTS_KEPT {
+                self.shots.remove(0);
+            }
+            self.shots.push((x, y));
+        }
     }
 
     // The dead that still lie, at most foe::BODIES_CAP, into `out` (which is emptied first).
@@ -1852,6 +1877,63 @@ impl Survival {
         self.foes.start_y = y;
     }
 
+    // Everybody who lives on what is loaded, up at once: those out of doors at their places, the others in the record of their chunk until their house
+    // has its rooms. `share` of them, 0 to 1. Nobody is put away or added afterwards but these. How many are up, and wait.
+    pub fn foes_everywhere(&mut self, world: &World, share: f64) -> (usize, usize) {
+        self.foes.all_up = true;
+        let mut chunks: Vec<(i32, i32)> = world.slots.iter().filter(|s| s.live).map(|s| (s.cx, s.cy)).collect();
+        chunks.sort_by_key(|c| (c.1, c.0));
+        let (mut up, mut wait) = (0, 0);
+        for (cx, cy) in chunks {
+            if !surrounded(world, cx, cy) {
+                continue;
+            }
+            let mut born: Vec<Zombie> = Vec::new();
+            plan(world, cx, cy, self.foes.start_x, self.foes.start_y, self.foes.fast, 0, &mut born);
+            let at = self.foes.record_at(cx, cy);
+            self.foes.records[at].planned = true;
+            for mut z in born {
+                if (z.id.wrapping_mul(0x9e37_79b1) >> 16) as f64 >= share * 65536.0 {
+                    continue;
+                }
+                if z.inside == OUTDOORS && up < ALL_CAP && come_home(world, &mut z) {
+                    step_clear(world, &mut z, &mut self.scratch);
+                    self.foes.list.push(z);
+                    up += 1;
+                } else {
+                    self.foes.records[at].waiting.push(z);
+                    wait += 1;
+                }
+            }
+        }
+        (up, wait)
+    }
+
+    // Some of those that stand about out of doors set out for the circle (x, y, r) from less than `far` outside it, until `enough` are in it or on their
+    // way. Called now and then: `one_in` of them at a time, so that they do not all start as one.
+    pub fn foes_follow(&mut self, to: [f64; 3], far: f64, enough: usize, one_in: u32) {
+        let mut there = 0;
+        for z in self.foes.list.iter() {
+            let goes = z.mind == Mind::Investigate && flat(z.goal_x, z.goal_y, to[0], to[1]) < to[2];
+            there += (z.alive() && (goes || flat(z.x, z.y, to[0], to[1]) < to[2])) as usize;
+        }
+        for z in self.foes.list.iter_mut() {
+            if there >= enough {
+                return;
+            }
+            let d = flat(z.x, z.y, to[0], to[1]);
+            if !z.alive() || z.inside != OUTDOORS || d < to[2] || d > to[2] + far || (z.mind != Mind::Idle && z.mind != Mind::Wander) || self.foes.far_rng.next_u32() % one_in != 0 {
+                continue;
+            }
+            let (a, r) = (self.foes.far_rng.next_f32() * TWO_PI, to[2] * 0.9 * (self.foes.far_rng.next_f32() as f64).sqrt());
+            z.goal_x = to[0] + cos(a) as f64 * r;
+            z.goal_y = to[1] + sin(a) as f64 * r;
+            z.mind = Mind::Investigate;
+            z.timer = flat(z.x, z.y, z.goal_x, z.goal_y) / z.speed.max(1.0) * 2.0;
+            there += 1;
+        }
+    }
+
     // Walkers that already hunt the player, one behind the other where `yaw` looks, so that they come one after another. No part of
     // a life: for checks, and whoever wants somebody to try a weapon on.
     pub fn foes_hunters(&mut self, world: &World, x: f64, y: f64, yaw: f32, count: usize) {
@@ -1983,7 +2065,8 @@ impl Survival {
         let p = self.player;
         let pcx = chunk_of(p.x);
         let pcy = chunk_of(p.y);
-        let cap = if self.clock.is_night() { NIGHT_CAP } else { DAY_CAP };
+        let all_up = self.foes.all_up;
+        let cap = if all_up { ALL_CAP } else if self.clock.is_night() { NIGHT_CAP } else { DAY_CAP };
         let mut living = 0;
         let mut write = 0;
         for read in 0..self.foes.list.len() {
@@ -1993,7 +2076,7 @@ impl Survival {
                     if flat(z.x, z.y, p.x, p.y) > PACK_LOST {
                         continue;
                     }
-                } else if (chunk_of(z.x) - pcx).abs() > POP_OUT || (chunk_of(z.y) - pcy).abs() > POP_OUT {
+                } else if if all_up { (chunk_of(z.x) - pcx).abs().max((chunk_of(z.y) - pcy).abs()) >= ROOMS_FAR && house_at(world, z.x, z.y, z.z).is_some() } else { (chunk_of(z.x) - pcx).abs() > POP_OUT || (chunk_of(z.y) - pcy).abs() > POP_OUT } {
                     z.mind = Mind::Idle;
                     z.act = Move::Free;
                     z.sees = false;
@@ -2343,13 +2426,14 @@ impl Survival {
             n -= 1;
             let noise = self.foes.noises[n];
             let d = flat(z.x, z.y, noise.x, noise.y);
-            if d > noise.radius {
+            let radius = noise.radius * noise.carries;
+            if d > radius {
                 continue;
             }
             // the ray only where it decides
             let ear = [z.x, z.y, z.z + EYE * foe::def(z.kind).scale];
-            let wall = d > noise.radius * self.senses.1 * senses::WALL_HEARING && world.sight_blocked(ear, [noise.x, noise.y, noise.z + 40.0], &mut self.scratch).is_some();
-            if senses::hears(d, noise.radius, self.senses.1, wall) {
+            let wall = d > radius * self.senses.1 * senses::WALL_HEARING && world.sight_blocked(ear, [noise.x, noise.y, noise.z + 40.0], &mut self.scratch).is_some();
+            if senses::hears(d, radius, self.senses.1, wall) {
                 return Some((noise.x, noise.y));
             }
         }
@@ -2485,8 +2569,8 @@ impl Survival {
         z.rest -= dt;
         z.way_t -= dt;
         // (far from the player is not far from everybody)
-        let by_somebody = others.len() > 0 && (flat(z.x, z.y, player.x, player.y) <= SIM_FAR || others.iter().any(|o| flat(z.x, z.y, o.x, o.y) <= SIM_FAR));
-        if d > SIM_FAR && !by_somebody && !z.pack && z.mind != Mind::Hunt && !z.climbs() && !z.in_window() {
+        let by_somebody = others.len() > 0 && (flat(z.x, z.y, player.x, player.y) <= self.foes.notice || others.iter().any(|o| flat(z.x, z.y, o.x, o.y) <= self.foes.notice));
+        if d > self.foes.notice && !by_somebody && !z.pack && z.mind != Mind::Hunt && !(self.foes.all_up && z.mind == Mind::Investigate) && !z.climbs() && !z.in_window() {
             z.act = Move::Free;
             z.sees = false;
             z.after = 0;
@@ -2579,14 +2663,29 @@ impl Survival {
         z.goal_x = brain.goal_x;
         z.goal_y = brain.goal_y;
         z.timer = brain.timer;
+        if let Some(h) = heard.filter(|_| self.foes.all_up && z.mind == Mind::Investigate) {
+            // (as long as the way to where that was takes it: a shot is heard from far off here)
+            z.timer = z.timer.max(flat(z.x, z.y, h.0, h.1) / z.speed.max(1.0) * 1.5);
+        }
         z.hunt = brain.hunt;
+        if self.foes.all_up && z.mind == Mind::Investigate && flat(z.x, z.y, z.goal_x, z.goal_y) < SIEGE_FROM && self.foes.shots.contains(&(z.goal_x, z.goal_y)) {
+            // it has come for a shot, and who fired it is still in that house: it breaks in
+            let near = |p: &Prey| p.alive && p.in_reach && p.house.is_some() && flat(p.x, p.y, z.goal_x, z.goal_y) < SIEGE_NEAR;
+            if let Some(p) = std::iter::once(player).chain(others.iter()).find(|p| near(p)) {
+                z.after = p.who;
+                z.mind = Mind::Hunt;
+                z.hunt = SIEGE;
+                z.goal_x = p.x;
+                z.goal_y = p.y;
+            }
+        }
         z.face_x = brain.face_x;
         z.face_y = brain.face_y;
         if z.mind == Mind::Chase && (was == Mind::Idle || was == Mind::Wander || was == Mind::Investigate) {
             self.event(EventKind::Noticed, z.x, z.y, z.z, z.kind as f64);
             // its cry brings those near by to look
             let carries = if z.kind == foe::FERAL { senses::NOISE_SHRIEK } else { senses::NOISE_CRY };
-            self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: carries });
+            self.foes.cries.push(Noise { x: z.x, y: z.y, z: z.z, radius: carries, carries: 1.0 });
             self.foes_alert(world, i, z.x, z.y, z.z, prey.x, prey.y, ALERT_NOTICE);
         }
         // ---- the ladder it makes for, if any
@@ -2757,6 +2856,7 @@ impl Survival {
                 if z.after == 0 {
                     self.foes.bite_wait = foe::BITE_GAP;
                     self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                    self.royale_bitten();
                 } else if let Some(k) = self.npcs.at(z.after) {
                     self.npcs.list[k].hands.bite_wait = foe::BITE_GAP;
                     self.npc_wounded(z.after, def.damage, bleed, 0, [z.x, z.y, z.z]);
@@ -3029,6 +3129,7 @@ impl Survival {
                     self.foes.bite_wait = foe::BITE_GAP;
                     let bleed = (self.foes.rng.next_f32() as f64) < def.bleed;
                     self.hurt_player(def.damage, z.x, z.y, z.z, bleed);
+                    self.royale_bitten();
                 }
             }
         }

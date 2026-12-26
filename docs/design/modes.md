@@ -30,7 +30,7 @@ In hardcore a night is dark and nothing more: nobody comes because it is night. 
 ## Choosing one
 
 - **Launcher:** Game Mode, Survival Arcade or Hardcore Survival. A settings file says `mode=survival` (arcade, as it always meant) or `mode=hardcore`.
-- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map, `FANG_ROYALE=1` Battle Royale (both below).
+- **Without the launcher:** `FANG_SURVIVAL=1` is arcade, `FANG_HARDCORE=1` beside it hardcore, `FANG_TEST_MAP=1` beside it the Test Map, `FANG_ROYALE=1` Battle Royale, `FANG_ROYALE_ZOMBIES=1` beside that Zombie Royale (all below).
 - **Voxel Build Mode** follows the mode; `FANG_VOXEL_BUILD=1` or `0` turns it on or off in either, also from the launcher. (The owner, 25 December 2026: cubes of 1.2 m clash with the look of the game and are not the
   building that was meant for it, so hardcore is without them. The name leaves room for another build mode later, more in the way of Project Zomboid. Breaking things is in both.)
 - **Building with blueprints** ([player-building.md](player-building.md)) is in both modes; "Blueprint Building" in the options (Audio & HUD) turns it off, and `FANG_BLUEPRINT_BUILD=0` or `1` wins over that. Where there are no cubes, T is its key.
@@ -51,7 +51,7 @@ after the player, on an island of 1.5 km radius (`worldlib/src/testmap.rs`). `FA
 
 ## Battle Royale, alone against bots
 
-The launcher's last Game Mode, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
+The launcher's last Game Mode but one, `tools\royale.cmd`, or `FANG_ROYALE=1` beside `FANG_SURVIVAL=1`. In `mode.rs` it is `ROYALE` (2, `royale`), not in `ALL`: a server cannot play it yet. It has arcade's numbers for sway, speed, flesh and
 bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no building, whatever a switch or a setting says; food and water do not run down; nothing of a base (`keep.rs`) is read or written.
 
 - **The island** (`worldlib`'s `royale.rs`). Every round has a small one of its own, made from its seed: a town of 90 to 180 houses in the middle, country and lakes round it, 1.9 to 3.7 square kilometres of land, nowhere more than 1130 m from the
@@ -63,7 +63,8 @@ bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no buil
 - **Weapons** lie about, 48 places in the town and 90 over the island (a gun with its rounds, at every third a bandage and a bat or hatchet), and most are in the houses. A bot without a gun goes for the nearest that lies open within 270 m, as a player does by the gold light over it.
 - **What the houses hold** (`loot::round_room`; the switch is `shelves.round`) is a table of its own, as nobody eats or builds: guns, each with three magazines of its rounds, the strong ones rarer; rounds, bandages, medkits, things to strike with, parts for
   guns, now and then a large pack. One room of every ground floor has a gun for certain, open on the floor; in all it is between 2 and 3 a house. The owner found no weapon in the first version, which had survival's tables (food, water, a pistol in 8 of 100 bedrooms).
-  A gun that lies open within 45 m has a thin gold light over it, indoors and out (`royaledraw::lights`): a pistol on a dark floor by day was next to invisible. Walls hide it, and one in a cupboard has none, so that a look inside still pays.
+  A gun that lies open within 45 m has a thin gold light over it, indoors and out (`royaledraw::lights`): a pistol on a dark floor by day was next to invisible. Walls hide it, and one in a cupboard has none, so that a look inside still pays:
+  one cupboard in three at home, nearly half in public buildings (`ROUND_SHUT`). By survival's rule it was one in twenty, and the owner took them all for empty.
 - **The circle** (`world/survival/src/royale.rs`: pure, integers, a seed and a time say everything, so that it can become plain Rattle). Each next circle lies wholly in the last.
 
 | Stage | It stands | It closes | to a radius of | Outside, health a second |
@@ -84,6 +85,21 @@ bullets; no zombies, strangers, raids, crates, rewards, mercy or guides; no buil
 - **Checked** by `survivalcheck`'s parts `royale`, `royaleidle`, `royaleloot` and `royalefar`.
 - **For the server (R1 to R5 below):** the circle's rule (R3) and its table as they are; the order of a round's end (R2): who is left, the tie, the place; the island and the drop: the line and the bots' falls are functions of the seed and the time, but the whole island has to be loaded, and so it needs a host of its own;
   the HUD, map rings and wall (R3) as they are. Not from here: everything about other players (R1, R4, R5).
+
+## Zombie Royale
+
+The owner's idea, 26 December 2026: Battle Royale, but the zombies are still there, are drawn to gunfire and besiege buildings. The launcher's last Game Mode, `tools\zombie-royale.cmd`, or `FANG_ROYALE_ZOMBIES=1` beside
+`FANG_ROYALE=1`. In `mode.rs` it is `ZOMBIE_ROYALE` (3, `zombie-royale`): `ROYALE` with two numbers changed, so everything above holds for it too.
+
+- **`residents` 0.5:** half of those who would live there in survival, over the whole island from the start (`foes_everywhere`), not only round the player: some 350 to 550, most of them in the town. Those in houses wait until their rooms open. Nobody is
+  added or put away afterwards. With all of them (700 and more) half the bots fell to them within two minutes; with a third they hardly mattered.
+- **`gunfire` 3:** a shot is heard by zombies three times as far as elsewhere, about 85 m of a rifle, less of a pistol, a third of it with a suppressor; bots hear as they always did. They go all the way to where it fell.
+- **Sieges.** One that comes for a shot out of a house, while who fired is still in there, knows it (`SIEGE`): it is after him for 25 s, seen or not, beats down doors and climbs through windows. Whoever leaves the house in time is not found. Each new shot brings more. (Of bots only those near the player are besieged: elsewhere rooms are not open.)
+- **They follow the circle** (`foes_follow`): a few of those outside the next one set out for it each second, until 70, 45, 28 and 20 are in it or on the way, stage by stage. Without that the last circles were the quietest places. The circle does not hurt them.
+- **Bots** see them, fight them and are bitten: of 19, four to eight fall to zombies. A round takes about as long as the other's, 7 to 10 minutes.
+- **On the screen:** "Zombies killed you" where a bite or its bleeding did, and the zombies killed beside the kills at the end. The dead have nothing to eat on them, but a bandage.
+- **Cost:** 0.2 to 0.8 ms a step on the CPU for all of them and the bots together, measured without drawing.
+- **Checked** by `survivalcheck`'s parts `royalezombies` and `royalesiege`.
 
 ## Adding a mode
 

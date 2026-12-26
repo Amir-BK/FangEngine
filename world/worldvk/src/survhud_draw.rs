@@ -1006,12 +1006,14 @@ fn round_over(gpu: &mut Gpu, s: &Survival, l: &Layout, d: &Done) {
     let why = match d.by {
         By::Nobody => String::from("the last one standing"),
         By::Circle => String::from("The circle killed you"),
+        By::Zombies => String::from("Zombies killed you"),
         By::Npc { name, level, weapon } => format!("Killed by {} ({}) with {}{}", name, level, if weapon == "fists" { "" } else { "the " }, weapon),
         By::Other(end) => String::from(if end == End::Killed { "You died" } else { end_words(end) }),
     };
     word(gpu, l, l.w / 2, middle as i32, &why, WHITE, 1.0);
     let time = d.time as u64;
-    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 2, &format!("kills {}", s.npcs.slain), GREY, 1.0);
+    let dead = if s.mode.residents > 0.0 { format!(", zombies {}", s.kills) } else { String::new() };
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 2, &format!("kills {}{}", s.npcs.slain, dead), GREY, 1.0);
     word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 3, &format!("time {}:{}{}", time / 60, time % 60 / 10, time % 10), GREY, 1.0);
     word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 5, "Enter for the next round", WHITE, 1.0);
 }
