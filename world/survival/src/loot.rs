@@ -12,6 +12,7 @@ use fang::rng::Rng;
 use crate::bag::Stack;
 use crate::foe;
 use crate::item;
+use crate::weapon;
 
 pub const SEARCH_SECONDS: f64 = 2.5;
 pub const BODY_SECONDS: f64 = 1.5;
@@ -312,6 +313,68 @@ pub fn room_loot(seed: u32, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
         let pick = roll(&mut rng);
         let at = if into.is_empty() || floor { NOWHERE } else { into[((pick * (into.len() as f64)) as usize).min(into.len() - 1)] };
         out.push(Rolled { stack: Stack { item: what, count: item::def(what).pickup }, at: at });
+    }
+}
+
+// ---- a round's rooms (battle royale; docs/design/modes.md). Ours. Nobody eats or builds in a round, so none of the above: guns, each with its own
+// rounds, and what helps in a fight.
+
+// Which gun, by weight. The strong ones are the rare ones.
+pub const ROUND_GUNS: Chances = &[(item::PISTOL, 20), (item::REVOLVER, 9), (item::SHOTGUN, 14), (item::SAWN_OFF, 7), (item::SMG, 16), (item::CARBINE, 8), (item::AK, 8), (item::WINCHESTER, 6), (item::MOSIN, 5), (item::GARAND, 4), (item::RIFLE, 4), (item::CROSSBOW, 3)];
+// And what else.
+pub const ROUND_THINGS: Chances = &[(item::BANDAGE, 26), (item::MEDKIT, 9), (item::AMMO_9, 12), (item::SHELLS, 8), (item::AMMO_762, 6), (item::AMMO_556, 6), (item::AMMO_308, 6), (item::FIRE_BOTTLE, 5), (item::BAT, 3), (item::HATCHET, 3), (item::MACHETE, 3), (item::RED_DOT, 4), (item::SCOPE, 3), (item::BIG_MAGAZINE, 3), (item::FOREGRIP, 2), (item::SUPPRESSOR, 2), (item::HIKING_PACK, 3)];
+
+// One of a list by weight.
+fn drawn(rng: &mut Rng, list: Chances) -> item::ItemId {
+    let all: u32 = list.iter().map(|e| e.1).sum();
+    let mut left = (roll(rng) * all as f64) as u32;
+    for e in list.iter() {
+        if left < e.1 {
+            return e.0;
+        }
+        left -= e.1;
+    }
+    list[0].0
+}
+
+// In how many of 100 rooms of a kind there is a gun (any other kind: a room of a public building).
+pub fn round_gun_percent(room: u8) -> f64 {
+    match room {
+        BEDROOM => 35.0,
+        LIVING => 30.0,
+        KITCHEN | HALL => 15.0,
+        BATHROOM => 5.0,
+        _ => 40.0,
+    }
+}
+
+// What a room holds in a round, as room_loot. `sure`: it has a gun, and that lies open on the floor.
+pub fn round_room(seed: u32, sure: bool, room: u8, pieces: &[u8], out: &mut Vec<Rolled>) {
+    out.clear();
+    let mut rng = Rng::new(seed ^ 0x0B47_71E5);
+    let mut into: Vec<usize> = Vec::new();
+    for p in 0..pieces.len() {
+        if searchable(pieces[p]) {
+            into.push(p);
+        }
+    }
+    let has = roll(&mut rng) * 100.0 < round_gun_percent(room);
+    let gun = drawn(&mut rng, ROUND_GUNS);
+    let (open, pick) = (roll(&mut rng) < 0.5, roll(&mut rng));
+    let place = |open: bool, pick: f64| if open || into.is_empty() { NOWHERE } else { into[((pick * (into.len() as f64)) as usize).min(into.len() - 1)] };
+    if sure || has {
+        let d = weapon::def(item::def(gun).weapon);
+        let at = place(sure || open, pick);
+        out.push(Rolled { stack: Stack { item: gun, count: 1 }, at: at });
+        out.push(Rolled { stack: Stack { item: d.ammo, count: (d.magazine * 3).max(9) }, at: at });
+    }
+    for chance in [0.65, 0.3] {
+        let (is, what) = (roll(&mut rng) < chance, drawn(&mut rng, ROUND_THINGS));
+        let (open, pick) = (roll(&mut rng) < 0.4, roll(&mut rng));
+        if is {
+            let d = item::def(what);
+            out.push(Rolled { stack: Stack { item: what, count: if d.kind == item::Kind::Ammo { d.pickup * 2 } else { d.pickup } }, at: place(open, pick) });
+        }
     }
 }
 

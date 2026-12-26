@@ -27,6 +27,7 @@ const SEAT_R: f64 = START_R as f64 * 0.88;    // the ring they begin on
 const SCATTER_R: f64 = START_R as f64 * 0.90; // and where the weapons lie
 const NEAR: i32 = 7;                          // chunks to each side of the town's middle that are loaded before anybody is put there
 const ROOMS_KEEP: i32 = 14;                   // chunks: a house that has opened stays open this far off, so that nobody is shut in one
+const PLACES: usize = 48;                       // weapons that lie out of doors; the most are in the houses (survival::loot::round_room)
 const REACH: f64 = 4.0 * START_R as f64;      // everybody is awake across the whole circle, wherever the player stands in it
 const TOWN_UNITS: f64 = 40.0 * 960.0;         // roads.rs: a region of the lattice has one town at most
 const LAND: usize = 22;                       // of 25 places in the circle that have to be dry
@@ -109,14 +110,14 @@ impl Round {
     }
 }
 
-// What lies about for a round: two places for each who plays, with a gun and its rounds, and at every third a bandage and something to
+// What lies about out of doors for a round: `places` of them, with a gun and its rounds, and at every third a bandage and something to
 // strike with, within `radius` of (x, y), on dry ground out of doors (the arena's too: npccheck).
-pub fn scatter(world: &World, loot: &mut Loot, x0: f64, y0: f64, radius: f64, count: usize, dice: &mut Rng) {
+pub fn scatter(world: &World, loot: &mut Loot, x0: f64, y0: f64, radius: f64, places: usize, dice: &mut Rng) {
     let guns: [ItemId; 8] = [item::PISTOL, item::PISTOL, item::SHOTGUN, item::SMG, item::SMG, item::AK, item::RIFLE, item::MOSIN];
     let mut near = Vec::new();
     let mut lain = 0;
     for _ in 0..4000 {
-        if lain >= count * 2 {
+        if lain >= places {
             return;
         }
         let (a, r) = (dice.next_f32() * TWO_PI, radius * (dice.next_f32() as f64).sqrt());
@@ -313,7 +314,7 @@ impl Game {
             let level = mix.draw(dice.next_f32() as f64);
             let _ = s.npc_spawn(&self.world, Newcomer { role: Role::Fighter, nature: Nature::Hostile, level: level, band: 0, number: 0, at: [at[0], at[1], 0.0], indoors: false, yaw: facing(at[0], at[1], town.at), kit: false });
         }
-        scatter(&self.world, &mut s.loot, town.at[0], town.at[1], SCATTER_R, SEATS as usize, &mut dice);
+        scatter(&self.world, &mut s.loot, town.at[0], town.at[1], SCATTER_R, PLACES, &mut dice);
         let round = Round { seed: seed, town: (town.tx, town.ty), at: town.at, t: 0.0, now: royale::at(seed, 0), alive: SEATS, done: None, winner: None, struck: None, told: 1.0 };
         s.npcs.zone = Some(round.zone());
         s.round = Some(round);

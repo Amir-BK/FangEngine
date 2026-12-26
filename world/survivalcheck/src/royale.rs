@@ -4,6 +4,7 @@
 // still walk and fight.
 
 use fang::host::KEY_RESTART;
+use survival::item;
 use survival::mode::{self, ROYALE};
 use survival::needs::End;
 use survival::npc::{Nature, Role};
@@ -128,7 +129,7 @@ fn seats(g: &mut Game) -> Vec<String> {
         out.push(format!("{} alive, {} there", alive, places.len()));
     }
     let guns = s.loot.ground.iter().filter(|t| survival::item::def(t.stack.item).weapon != weapon::FISTS && weapon::def(survival::item::def(t.stack.item).weapon).gun).count();
-    if guns < SEATS as usize * 3 / 2 {
+    if guns < SEATS as usize * 3 {
         out.push(format!("only {} guns lie about", guns));
     }
     if !s.foes.list.is_empty() {
@@ -380,6 +381,55 @@ pub fn run(c: &mut Check) {
     rounds(c);
     inside_and_outside(c);
     places_and_winning(c);
+}
+
+// Every house of the village of a few rounds, as the player finds it who comes by: how many have a gun, and how many of those lie open.
+pub fn run_loot(c: &mut Check) {
+    let gun = |id: u8| weapon::def(item::def(id).weapon).gun;
+    let (mut homes, mut armed, mut open, mut guns, mut fed) = (0, 0, 0, 0, 0);
+    let mut farthest: f64 = 0.0;
+    for seed in [1, 5, 9] {
+        let (mut g, _) = start(seed);
+        survival_mut(&mut g).npcs.ghost = true;
+        let at = round(&g).at;
+        let seat = [survival(&g).player.x, survival(&g).player.y];
+        let mut near: f64 = 1.0e9;
+        for t in survival(&g).loot.ground.iter().filter(|t| gun(t.stack.item)) {
+            near = near.min(((t.x - seat[0]).powi(2) + (t.y - seat[1]).powi(2)).sqrt());
+        }
+        let mut seen: Vec<(u64, u64)> = Vec::new();
+        for k in 0..81 {
+            let (dx, dy) = ((k % 9 - 4) as f64 * 1500.0, (k / 9 - 4) as f64 * 1500.0);
+            if (dx * dx + dy * dy).sqrt() > START_R as f64 {
+                continue;
+            }
+            g.teleport(at[0] + dx, at[1] + dy, 0.0);
+            run_on(&mut g, 12, 0);
+            for slot in g.world.slots.iter() {
+                for h in slot.open.iter() {
+                    let key = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
+                    if ((h.spec.lcx - at[0]).powi(2) + (h.spec.lcy - at[1]).powi(2)).sqrt() > START_R as f64 || !worldgen::civic::homes(h.spec.civic) || seen.contains(&key) {
+                        continue;
+                    }
+                    if let Some(things) = survival(&g).things_in(&h.spec) {
+                        seen.push(key);
+                        let n = things.iter().filter(|t| gun(t.stack.item)).count();
+                        homes += 1;
+                        guns += n;
+                        armed += (n > 0) as i32;
+                        open += things.iter().any(|t| gun(t.stack.item) && !t.inside) as i32;
+                        fed += things.iter().filter(|t| item::def(t.stack.item).food > 0.0 || t.stack.item == item::WATER).count();
+                        for t in things.iter().filter(|t| gun(t.stack.item)) {
+                            near = near.min(((t.x - seat[0]).powi(2) + (t.y - seat[1]).powi(2)).sqrt());
+                        }
+                    }
+                }
+            }
+        }
+        farthest = farthest.max(near);
+    }
+    c.line(homes >= 40 && open * 100 >= homes * 95 && fed == 0, &format!("in a round nearly every house has a gun that lies open: {} of {}, {} have one at all, {:.1} guns a house, {} things to eat", open, homes, armed, guns as f64 / homes.max(1) as f64, fed));
+    c.line(farthest * 0.03 < 60.0, &format!("and the nearest gun is never far from where the player begins: {:.0} m at most", farthest * 0.03));
 }
 
 // The long ones, parts of their own so that they run beside the others.
