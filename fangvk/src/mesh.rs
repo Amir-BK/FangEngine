@@ -231,3 +231,34 @@ pub struct GroveInstance {
 }
 
 pub const GROVE_INSTANCE_BYTES: usize = 40;
+
+// A soft ball of dust or smoke, or a tongue of flame, for Gpu::draw_puffs (gpu/puff.rs): the layout of the per-instance vertex binding that
+// shaders/puff.vert reads (32 bytes, no padding). Made by Puff::cloud and Puff::flame only.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Puff {
+    pub at: [f32; 3],
+    pub wide: f32,      // a ball's radius; a flame: minus half its width
+    pub own: [f32; 3],  // a ball: the ground's height it fades out towards, its seed, its turn; a flame: its height, its seed, 0
+    pub color: [u8; 4], // r, g, b, and how thick the ball is or how strong the flame burns
+}
+
+pub const PUFF_BYTES: usize = 32;
+
+fn unorm(v: f32) -> u8 {
+    (v.max(0.0).min(1.0) * 255.0 + 0.5) as u8
+}
+
+impl Puff {
+    // A soft ball of dust or smoke at `at` (renderer units) with radius `wide`. `thick`: 0 to 1, how little one sees through its middle.
+    // `seed`: its own pattern. `turn`: how far it has turned (radians). `ground`: it fades out towards this height, so that no edge shows
+    // where it meets the ground.
+    pub fn cloud(at: Vec3, wide: f32, color: Color, thick: f32, seed: f32, turn: f32, ground: f32) -> Puff {
+        Puff { at: [at.x, at.y, at.z], wide: wide.max(0.0), own: [ground, seed % 997.0, turn], color: [color.r, color.g, color.b, unorm(thick)] }
+    }
+
+    // A tongue of flame that stands on `at`: half its width, its height, how strong it burns (0 to 1).
+    pub fn flame(at: Vec3, wide: f32, high: f32, much: f32, seed: f32) -> Puff {
+        Puff { at: [at.x, at.y, at.z], wide: -wide.max(0.001), own: [high, seed % 997.0, 0.0], color: [255, 255, 255, unorm(much)] }
+    }
+}
