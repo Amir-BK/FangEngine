@@ -259,7 +259,7 @@ of instructions too. Drawing 16 figures takes about 1.4 ms of the processor in a
 - They cannot lie down, drive, throw anything, or use a crate from the sky. Their hits wear no walls.
 - A house far from the player has no things laid out, so nobody searches it. A builder boards up ground floor windows and bars doors with one beam, nothing above and no metal.
 - Cover is offered outdoors only, and fences and hedges do not hide anybody (`sight_blocked`). Whether they can use the ladders is not tried.
-- No sound when one searches or picks something up; no flinch when hit; a weapon a dead one held is not drawn, but it is in the bag. The long guns on their backs are not drawn either (the player's are: `slung.rs`).
+- No sound when one searches or picks something up; no flinch when hit; a weapon a dead one held is not drawn, but it is in the bag. Nor are the long guns they carry and do not hold.
 - They are not saved: a game loaded again has others.
 
 ## Hooking up a model
