@@ -238,6 +238,7 @@ fn things(t: &mut Tally, g: &mut Game) {
     lay(g, at(0.0), item::PISTOL, 1);
     lay(g, at(1.0), item::AMMO_9, 15);
     lay(g, at(-1.0), item::KNIFE, 1);
+    lay(g, at(-3.0), item::SCRAP, 3);
     lay(g, at(2.0), item::WOOD, 5);
     lay(g, at(-2.0), item::CLOTH, 2);
     drive(g, id, 40);
@@ -246,7 +247,7 @@ fn things(t: &mut Tally, g: &mut Game) {
     let again = spots(g, id);
     // (the houses' things are still being laid out, so more houses may join; what was offered stays as it was)
     let same = first.len() > 1 && first.iter().all(|a| again.iter().any(|b| *a == *b));
-    t.line(same && first.iter().filter(|s| s.what == THING).count() == 1, "with nothing it is offered the pistol alone, and the same from one look to the next");
+    t.line(same && first.iter().filter(|s| s.what == THING).count() == 2, "with nothing it is offered the pistol and the knife alone, and the same from one look to the next");
     set(g, id, STANDS, WALKS);
     drive(g, id, 240);
     let w = item::def(item::PISTOL).weapon;
@@ -254,7 +255,8 @@ fn things(t: &mut Tally, g: &mut Game) {
     let loaded = s.npcs.list[index(s, id)].hands.loaded[w as usize];
     t.line(has(g, id, item::PISTOL) == 1 && has(g, id, item::AMMO_9) == 15 && loaded > 0, "it walks there and takes the pistol, which has rounds in it, and then the rounds");
     t.line(lies(g, item::PISTOL) == 0 && lies(g, item::AMMO_9) == 0, "and they no longer lie there");
-    t.line(lies(g, item::KNIFE) == 1 && lies(g, item::WOOD) == 5 && lies(g, item::CLOTH) == 2 && has(g, id, item::WOOD) == 0, "what it has no use for it leaves");
+    t.line(has(g, id, item::KNIFE) == 1, "and the knife, for when it is empty");
+    t.line(lies(g, item::SCRAP) == 3 && lies(g, item::WOOD) == 5 && lies(g, item::CLOTH) == 2 && has(g, id, item::WOOD) == 0, "what it has no use for it leaves");
     // a pack with room for more, with all that was in the old one
     clear(g);
     let id = spawn(g, Role::Scavenger, p, false);

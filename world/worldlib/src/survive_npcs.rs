@@ -71,6 +71,7 @@ pub struct Npc {
     // ---- the body
     pub feet: Feet,
     pub before: Feet, // a step ago: the picture is between the two
+    pub within: bool, // it is in an open house
     pub look: f32,    // where it looks: a yaw,
     pub pitch: f32,   // and how far up
     pub crouch: f64,  // 0 up .. 1 sneaking
@@ -110,6 +111,7 @@ impl Npc {
             age: 0.0,
             feet: Feet::nowhere(),
             before: Feet::nowhere(),
+            within: false,
             look: 0.0,
             pitch: 0.0,
             crouch: 0.0,
@@ -327,8 +329,7 @@ pub struct Newcomer {
 
 // Clothes with room in them, and nothing else.
 fn dress(bag: &mut Bag) {
-    *bag = Bag::new();
-    bag.clear();
+    *bag = Bag::empty();
     bag.add(item::JACKET, 1);
     bag.add(item::CARGO_PANTS, 1);
     bag.add(item::DAYPACK, 1);
@@ -373,8 +374,12 @@ impl Survival {
         body.sneaking = false;
         n.feet = body.feet();
         n.before = n.feet;
+        n.within = c.indoors;
         dress(&mut n.bag);
         if c.kit {
+            for what in npc::clothes(c.role, [rng.next_f32() as f64, rng.next_f32() as f64, rng.next_f32() as f64]) {
+                n.bag.dress(what);
+            }
             let rolls = [rng.next_f32() as f64, rng.next_f32() as f64, rng.next_f32() as f64];
             for (what, count) in npc::kit(c.role, c.level, self.arms, rolls) {
                 n.bag.add(what, count);
@@ -523,7 +528,7 @@ impl Survival {
             }
         }
         // (in a house that is shut up again it waits until that is open)
-        !n.going.indoors || world.indoors(p[0], p[1], p[2] + 30.0)
+        !n.within || world.indoors(p[0], p[1], p[2] + 30.0)
     }
 
     fn npc_once(&mut self, world: &mut World, i: usize) {
@@ -558,6 +563,8 @@ impl Survival {
                 self.event(EventKind::NpcSays, p[0], p[1], p[2], c.say as f64);
             }
             self.npc_moves(world, &mut n, &c);
+            let p = n.place();
+            n.within = world.indoors(p[0], p[1], p[2] + 30.0);
             self.npc_hands(world, &mut n, &c);
             self.npc_work(world, &mut n, &c);
             self.npc_needs(&mut n);

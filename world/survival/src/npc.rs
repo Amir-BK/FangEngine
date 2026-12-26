@@ -394,6 +394,25 @@ pub fn kit(role: Role, level: Level, newer: bool, rolls: [f64; 3]) -> Vec<(ItemI
     out
 }
 
+// What one wears in place of the jacket, the cargo pants and the daypack everybody has, and something on its head.
+pub fn clothes(role: Role, rolls: [f64; 3]) -> Vec<ItemId> {
+    let mut out: Vec<ItemId> = Vec::new();
+    if role != Role::Bandit && rolls[0] < 0.40 {
+        out.push(item::HOODIE);
+    }
+    if role != Role::Bandit && rolls[1] < 0.45 {
+        out.push(item::JEANS);
+    }
+    // half of all go with a bare head, but no bandit does
+    let hats: [ItemId; 3] = [item::CAP, item::BEANIE, item::BOONIE];
+    if role == Role::Bandit {
+        out.push(hats[((rolls[2] * 2.0) as usize).min(1)]);
+    } else if rolls[2] < 0.5 {
+        out.push(hats[((rolls[2] * 6.0) as usize).min(2)]);
+    }
+    out
+}
+
 pub const GIVEN: [&str; 24] = [
     "Anton", "Vera", "Pavel", "Lida", "Gleb", "Nina", "Yuri", "Sonya", "Maks", "Olga", "Taras", "Irina", "Boris", "Dasha", "Fedor", "Katya", "Lev", "Marta", "Oleg", "Rita", "Stas", "Zoya", "Ilya", "Tanya",
 ];

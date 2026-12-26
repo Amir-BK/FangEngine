@@ -38,7 +38,8 @@ struct Columns {
     way_on: usize,
     way_cos: usize,
     way_sin: usize,
-    post: usize, // place0 is somewhere to go
+    there: usize,
+    place: usize, // place0 is somewhere to go
 }
 
 fn columns() -> Columns {
@@ -53,17 +54,18 @@ fn columns() -> Columns {
         println!("FAIL  there is no column {}", name);
         std::process::exit(3);
     };
-    Columns { way_on: at("way_on"), way_cos: at("way_cos"), way_sin: at("way_sin"), post: at("place0.what_0") }
+    Columns { way_on: at("way_on"), way_cos: at("way_cos"), way_sin: at("way_sin"), there: at("way_there"), place: at("place0.what_0") }
 }
 
-// The guide's example: a row in, a row out. It goes to the best place there is, and walks where the way leads.
+// The guide's example: a row in, a row out. It goes to the best place there is, walks where the way leads, and does there what there is to do.
 fn weights(row: &[f32], c: &Columns) -> Vec<f32> {
     let mut out = vec![0.0; ANSWER];
     out[0] = row[c.way_cos] * row[c.way_on]; // ahead
     out[1] = -row[c.way_sin] * row[c.way_on]; // aside
     out[2] = row[c.way_sin] * 0.4; // turn towards it
+    out[9] = row[c.there]; // act
     out[10] = 1.0; // Hand::Keep
-    out[15] = 1.0 - row[c.post]; // the first place, if there is one
+    out[15] = 1.0 - row[c.place]; // the first place, if there is one
     out[15 + PLACES] = 0.5; // else on to where it was going
     out[15 + PLACES + 2] = 1.0; // says nothing
     out
@@ -80,7 +82,8 @@ fn own(v: &View, state: &mut Vec<f32>) -> Controls {
     controls_from(&weights(&r.values, &columns()))
 }
 
-fn walks(outside: bool) -> (f64, f32) {
+// How far it walks in 10 seconds, how many places it gets to, and how often it was asked.
+fn walks(outside: bool) -> (f64, usize, f32) {
     let mut g = arena(0.0, 0.0);
     for _ in 0..60 {
         step(&mut g);
@@ -90,8 +93,9 @@ fn walks(outside: bool) -> (f64, f32) {
     let id = s.npc_spawn(&g.world, Newcomer { role: Role::Fighter, nature: Nature::Friendly, level: Level::Regular, band: 0, number: 0, at: [x + 100.0, y, 0.0], indoors: false, yaw: 0.0, kit: false });
     let i = s.npcs.at(id).unwrap_or(0);
     s.npcs.list[i].driver = if outside { Driver::Outside } else { Driver::Own(own, Vec::new()) };
-    let from = s.npcs.list[i].place();
+    let mut from = s.npcs.list[i].place();
     let mut far: f64 = 0.0;
+    let mut got: Vec<(u8, u32)> = Vec::new();
     let mut r = Row::new(false);
     let c = columns();
     for _ in 0..300 {
@@ -102,14 +106,21 @@ fn walks(outside: bool) -> (f64, f32) {
             r.view(&s.npcs.list[i].view);
             s.npcs.list[i].controls = controls_from(&weights(&r.values, &c));
         }
-        let p = s.npcs.list[i].place();
-        far = far.max(((p[0] - from[0]) * (p[0] - from[0]) + (p[1] - from[1]) * (p[1] - from[1])).sqrt());
+        let n = &s.npcs.list[i];
+        let p = n.place();
+        far += ((p[0] - from[0]) * (p[0] - from[0]) + (p[1] - from[1]) * (p[1] - from[1])).sqrt();
+        from = p;
+        if let Some(goal) = n.going.goal {
+            if n.going.there && !got.contains(&(goal.what, goal.id)) {
+                got.push((goal.what, goal.id));
+            }
+        }
     }
     let steps = match &survival(&mut g).npcs.list[i].driver {
         Driver::Own(_, state) => state[0],
         _ => 300.0,
     };
-    (far, steps)
+    (far, got.len(), steps)
 }
 
 pub fn run(t: &mut Tally) {
@@ -137,10 +148,10 @@ pub fn run(t: &mut Tally) {
     let odd = [f32::NAN; ANSWER];
     let c = controls_from(&odd);
     t.line(c.ahead == 0.0 && c.turn == 0.0 && !c.fire && c.hand == Hand::Keep && controls_from(&[1.0; 3]) == Controls::still(), "numbers that are none, or too few, do nothing");
-    let (far, steps) = walks(false);
-    t.line(far > 200.0 && steps == 300.0, &format!("the guide's example walks as a function of its own: {} units, asked {} times in 10 seconds", far.round(), steps));
-    let (far, _) = walks(true);
-    t.line(far > 200.0, &format!("and from outside: {} units", far.round()));
+    let (far, got, steps) = walks(false);
+    t.line(far > 300.0 && got > 0 && steps == 300.0, &format!("the guide's example walks as a function of its own: {} units and {} places in 10 seconds, asked {} times", far.round(), got, steps));
+    let (far, got, _) = walks(true);
+    t.line(far > 300.0 && got > 0, &format!("and from outside: {} units and {} places", far.round(), got));
 }
 
 // ---- rows to train one on ------------------------------------------------------------------------------------------------------------------------

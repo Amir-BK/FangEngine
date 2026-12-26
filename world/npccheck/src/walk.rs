@@ -20,20 +20,31 @@ fn walked() -> (f64, u64, usize) {
     let from = survival(&mut g).npcs.list[0].place();
     let mut far: f64 = 0.0;
     let mut knew = 0;
-    for k in 0..420 {
-        // alone for ten seconds, then there is another one before it
-        if k == 300 {
+    let mut met = 0; // the step in which another one came
+    let mut near = Vec::new();
+    for k in 0..1200 {
+        // alone for ten seconds, then there is another one before it, as soon as it looks along a clear line
+        if k >= 300 && met == 0 {
             let s = survival(&mut g);
-            let (p, look) = (s.npcs.list[0].place(), s.npcs.list[0].look);
-            let (dx, dy) = (-(fang::math::sin(look) as f64), -(fang::math::cos(look) as f64));
-            let s = g.survival.as_mut().unwrap();
-            let _ = s.npc_spawn(&g.world, one(Role::Fighter, p[0] + dx * 300.0, p[1] + dy * 300.0, look + 3.1415));
+            let (p, look, within) = (s.npcs.list[0].place(), s.npcs.list[0].look, s.npcs.list[0].within);
+            let (x, y) = (p[0] - fang::math::sin(look) as f64 * 300.0, p[1] - fang::math::cos(look) as f64 * 300.0);
+            let z = g.world.footing(x, y);
+            if !within && !g.world.indoors(x, y, z + 30.0) && g.world.sight_blocked([p[0], p[1], p[2] + 55.0], [x, y, z + 45.0], &mut near).is_none() {
+                let s = g.survival.as_mut().unwrap();
+                let _ = s.npc_spawn(&g.world, one(Role::Fighter, x, y, look + 3.1415));
+                met = k;
+            }
+        }
+        if met > 0 && k > met + 120 {
+            break;
         }
         step(&mut g);
         let s = survival(&mut g);
         if let Some(i) = s.npcs.at(a) {
             let p = s.npcs.list[i].place();
-            far = far.max(((p[0] - from[0]) * (p[0] - from[0]) + (p[1] - from[1]) * (p[1] - from[1])).sqrt());
+            if k < 300 {
+                far = far.max(((p[0] - from[0]) * (p[0] - from[0]) + (p[1] - from[1]) * (p[1] - from[1])).sqrt());
+            }
             knew = knew.max(s.npcs.list[i].eyes.known.len());
         }
     }

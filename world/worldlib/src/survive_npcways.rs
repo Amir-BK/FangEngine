@@ -39,7 +39,6 @@ const HEADWAY: f64 = 1.0; // seconds in which one has to have got on,
 const ASIDE_FOR: f64 = 0.4; // else one steps aside so long;
 const TRIES: u8 = 5; // and after so many times in a row there is no way
 const LOST_FOR: f64 = 4.0; // seconds until one without a way tries again
-const INSIDE: f64 = 18.0; // so far within its walls it has to be to count as indoors: more than a step takes it
 const AT_DOOR: f64 = 22.0; // the points before and behind an outer doorway, from the wall
 const FORGET: u32 = 300; // steps after which the graphs of the houses are made anew (walls get broken)
 const OPEN: usize = 64; // the buckets of a search: more than one step can add to what is left
@@ -771,12 +770,7 @@ impl Survival {
         let p = n.place();
         let here = xy(p);
         let own = house_at(world, p[0], p[1], p[2]);
-        // Indoors only well inside: who is, and then walks out before this is asked again, is not taken for one whose house has been shut up round it, and left
-        // standing until it is open (survive_npcs.rs, npc_awake).
-        n.going.indoors = own.map_or(false, |(i, k)| {
-            let h = &world.slots[i].open[k];
-            [(-INSIDE, -INSIDE), (INSIDE, -INSIDE), (-INSIDE, INSIDE), (INSIDE, INSIDE)].iter().all(|d: &(f64, f64)| h.indoors(p[0] + d.0, p[1] + d.1, p[2] + 30.0))
-        });
+        n.going.indoors = own.is_some();
         let g = match n.going.goal {
             Some(g) => g,
             None => {

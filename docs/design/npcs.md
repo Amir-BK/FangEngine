@@ -127,7 +127,7 @@ ground's slope stops nobody, as `walker::walk` has it. The way is pulled straigh
 goes as the zombies do (`route`: the doorways, the stairs, round the furniture), with a cache of its own, so that the zombies' stays what it was. A shut door in the way is opened after 0.4 s; a barred one is a wall. One who gets nowhere for
 a second steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors. A gap narrower than 50 units may be taken for shut: it need not have the middle of a square in it.
 
-`indoors` is said only of one who is 18 units or more within the walls. The reason is `npc_awake`: it lets one stand still who was indoors and no longer is (its house shut up round it), and who has just stepped out must not count.
+One whose house is shut up round it, because the player has gone away, stands still until the house is open again (`Npc::within`, `npc_awake`).
 
 **Room.** For 16 ways along the world's yaws, how far a body gets before a wall, furniture, a shut door or deep water, up to 300 units.
 
@@ -174,7 +174,7 @@ Each one that is seen has a `Character` of its own, as the other players of a sh
 smoothly at any frame rate, and nothing of the picture is read back: a tape plays the same with and without it.
 
 - **Who is drawn.** The 16 nearest that are not behind the eye, none farther than 420 m. A figure is built when one first comes into view, at most one a frame, and dropped after 5 s out of use. Without NPCs none of this runs.
-- **Clothes.** What is in its bag (`clothes::worn`); colours, hair and skin from its number, the same every time. Bandits wear dark tops and black trousers, and a cap or a beanie where the bag has nothing for the head (only in the picture).
+- **Clothes.** What it wears by its bag (`npc::clothes`, `clothes::worn`), so that whoever searches the body finds what was seen on it; colours, hair and skin from its number, the same every time. Bandits wear dark jackets and black trousers, and a cap or a beanie.
 - **Arms.** The player's own stances (`survive_held.rs`): the gun is carried low, comes up when it aims and for a second after a shot, follows how far up it looks, is loaded and swung as the player's. A shot flashes at the muzzle.
 - **The dead** fall as the player's figure does and lie there; one that already lay there when it came into view is not seen to fall. What it held is not drawn: it is in its bag.
 - **Words** stand over the head for as long as `said_t`, up to 90 m, two or three ways of saying each thing by the number. No names. They show through walls, as the names of other players do.

@@ -83,7 +83,7 @@ fn looks(id: u32) -> Outfit {
     Outfit::random(id.wrapping_mul(0x2545f491).wrapping_add(0x51ed))
 }
 
-// What one is drawn in: what is in its bag, and bandits in dark tops and with something on their heads.
+// What one is drawn in: what it wears by its bag, bandits in dark colours.
 pub fn dress(n: &Npc) -> Outfit {
     let mut chosen = looks(n.id);
     let bandit = n.role == survival::npc::Role::Bandit;
@@ -92,11 +92,7 @@ pub fn dress(n: &Npc) -> Outfit {
         chosen.top_color = [3, 4, 7][(n.id % 3) as usize];
         chosen.pants = people::PANTS_BLACK;
     }
-    let mut o = clothes::worn(&n.bag.list, &chosen);
-    if bandit && o.hat == people::HAT_NONE {
-        o.hat = if n.id & 1 == 0 { people::HAT_BEANIE } else { people::HAT_CAP };
-    }
-    o.clamped()
+    clothes::worn(&n.bag.list, &chosen).clamped()
 }
 
 // What one says (npcio::WARN ...), two or three ways each.
