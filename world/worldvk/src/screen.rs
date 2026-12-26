@@ -188,6 +188,12 @@ impl Screen {
                 prompt(gpu, foot, u, "F", "board");
             }
         }
+        if !self.map.open {
+            // in a shared world: into a car or on to a bicycle, out of it, over to a free wheel
+            for (i, (key, words)) in game.ride_prompts().into_iter().enumerate() {
+                prompt(gpu, foot - (i as i32) * (30.0 * u) as i32, u, key, words);
+            }
+        }
         if game.onslaught.on {
             score(gpu, game, u);
         }

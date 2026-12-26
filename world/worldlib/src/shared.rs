@@ -244,6 +244,11 @@ impl Game {
         match self.led.as_ref() {
             Some(l) if l.convoy.mine.is_some() => return self.ride_shared(input),
             Some(l) if l.aboard && l.placed => self.got_out(),
+            Some(l) if l.aboard => {
+                // (out of it, but the server has not said yet where: what one sat in is shown as it was, and the camera stands)
+                self.world.step_doors(input.dt as f64);
+                return 0.0;
+            }
             _ => {}
         }
         self.show_ride(None, None, 0.0, 0.0, input);
