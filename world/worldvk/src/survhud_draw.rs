@@ -14,6 +14,7 @@ use survival::weapon;
 use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::invwin::{self, View, Window};
+use worldlib::royale::{By, Done, Round};
 use worldlib::survive::Survival;
 use worldlib::survive_lying;
 use worldlib::survive_sights;
@@ -200,16 +201,28 @@ impl SurvHud {
         if s.dead {
             // not at once: the figure is seen to fall (Enter starts again whenever it is pressed)
             if s.dead_for >= DEATH_WAIT {
-                death(gpu, s, &l, self.best_kills, self.best_seconds);
+                match s.round.as_ref().and_then(|r| r.done) {
+                    Some(d) => round_over(gpu, s, &l, &d),
+                    None => death(gpu, s, &l, self.best_kills, self.best_seconds),
+                }
             }
             return;
+        }
+        // a round that is won, told a moment after the last of the others fell
+        if let Some(r) = &s.round {
+            if let Some(d) = r.done {
+                if d.won && r.t - d.time >= DEATH_WAIT {
+                    round_over(gpu, s, &l, &d);
+                    return;
+                }
+            }
         }
         if !s.player.on_foot {
             // in the car and the plane only health (once hurt) and the clock are added, clear of the speed and the dashboards; food and water
             // too once they run low
             aboard(gpu, s, &l);
             if !map {
-                clock(gpu, s, &l);
+                clock(gpu, game, s, &l);
                 crate_line(gpu, game, s, &l);
                 self.line(gpu, s, &l);
             }
@@ -236,7 +249,7 @@ impl SurvHud {
             slats(gpu, &l);
             self.edges(gpu, game, s, &l);
             if !map {
-                clock(gpu, s, &l);
+                clock(gpu, game, s, &l);
                 self.line(gpu, s, &l);
             }
             prompt(gpu, l.h - (PROMPT * l.u) as i32, l.u, "B", "get out");
@@ -256,7 +269,7 @@ impl SurvHud {
         if map {
             return;
         }
-        clock(gpu, s, &l);
+        clock(gpu, game, s, &l);
         hotbar(gpu, self.pics.as_ref(), &s.bag, false, self.hotbar_awake, &l);
         self.cross(gpu, game, s, &l);
         crate::craftdraw::world_label(gpu, game, s, &l);
@@ -947,7 +960,61 @@ fn way_to(game: &Game, s: &Survival, what: &str, x: f64, y: f64) -> String {
     format!("{} {} m {}", what, far, way)
 }
 
-fn clock(gpu: &mut Gpu, s: &Survival, l: &Layout) {
+// A round's lines where the clock is: who is left, the circle, and the way back into it.
+fn round_lines(gpu: &mut Gpu, game: &Game, s: &Survival, r: &Round, l: &Layout) {
+    let y = (22.0 * l.u) as i32;
+    word(gpu, l, l.w / 2, y, &format!("{} alive", r.alive), WHITE, 0.9);
+    let left = (r.now.left + 999) / 1000;
+    let text = if r.done.is_some() {
+        String::from("the round is over")
+    } else if r.now.left == 0 {
+        String::from("the last circle")
+    } else {
+        format!("circle {} {}:{}{}", if r.now.closing { "closing" } else { "closes in" }, left / 60, left % 60 / 10, left % 10)
+    };
+    word(gpu, l, l.w / 2, y + 12 * l.text, &text, if r.now.closing { WHITE } else { GREY }, 0.9);
+    if r.done.is_none() {
+        if let Some(far) = r.outside(s.player.x, s.player.y) {
+            // the way to the middle, the distance to the edge
+            let c = r.placed(r.now.current);
+            let d = far + c[2];
+            let part = (far.max(33.0) + 16.0) / d;
+            let text = way_to(game, s, "outside the circle:", s.player.x + (c[0] - s.player.x) * part, s.player.y + (c[1] - s.player.y) * part);
+            word(gpu, l, l.w / 2, y + 24 * l.text, &text, RED, 1.0);
+        }
+    }
+    if s.npcs.slain > 0 {
+        let n = format!("kills {}", s.npcs.slain);
+        gpu.hud_label(l.w - (24.0 * l.u) as i32 - gpu.hud_label_width(l.text, &n), y, l.text, WHITE, 0.9, &n);
+    }
+}
+
+// The player's round is over: his place, what did it, and the way to the next.
+fn round_over(gpu: &mut Gpu, s: &Survival, l: &Layout, d: &Done) {
+    gpu.hud_panel(0, 0, l.w, l.h, BLACK, 0.55);
+    let middle = 0.5 * (l.h as f32);
+    let of = survival::royale::SEATS;
+    let ending = match d.place { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" };
+    let head = if d.won { String::from("You won") } else { format!("{}{} of {}", d.place, ending, of) };
+    banner(gpu, middle - 40.0 * l.u, 44.0 * l.u, if d.won { WHITE } else { RED }, &head);
+    let why = match d.by {
+        By::Nobody => String::from("the last one standing"),
+        By::Circle => String::from("The circle killed you"),
+        By::Npc { name, level, weapon } => format!("Killed by {} ({}) with {}{}", name, level, if weapon == "fists" { "" } else { "the " }, weapon),
+        By::Other(end) => String::from(if end == End::Killed { "You died" } else { end_words(end) }),
+    };
+    word(gpu, l, l.w / 2, middle as i32, &why, WHITE, 1.0);
+    let time = d.time as u64;
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 2, &format!("kills {}", s.npcs.slain), GREY, 1.0);
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 3, &format!("time {}:{}{}", time / 60, time % 60 / 10, time % 10), GREY, 1.0);
+    word(gpu, l, l.w / 2, middle as i32 + 12 * l.text * 5, "Enter for the next round", WHITE, 1.0);
+}
+
+fn clock(gpu: &mut Gpu, game: &Game, s: &Survival, l: &Layout) {
+    if let Some(r) = &s.round {
+        round_lines(gpu, game, s, r, l);
+        return;
+    }
     let text = format!("day {}  {}", s.clock.day, s.clock.label());
     let y = (22.0 * l.u) as i32;
     word(gpu, l, l.w / 2, y, &text, WHITE, 0.9);
@@ -1009,12 +1076,15 @@ fn aboard(gpu: &mut Gpu, s: &Survival, l: &Layout) {
 
 fn bars(gpu: &mut Gpu, s: &Survival, l: &Layout) {
     let x = (24.0 * l.u) as i32;
-    let y = l.h - (FOOT * l.u) as i32 - 4 * row_high(l);
+    let eats = s.round.is_none(); // (in a round nobody grows hungry: royale.rs)
+    let y = l.h - (FOOT * l.u) as i32 - if eats { 4 } else { 2 } * row_high(l);
     let n = &s.needs;
     meter(gpu, l, x, y, "health", n.health, 30.0);
-    meter(gpu, l, x, y + row_high(l), "food", n.food, 20.0);
-    meter(gpu, l, x, y + 2 * row_high(l), "water", n.water, 20.0);
-    meter(gpu, l, x, y + 3 * row_high(l), "stamina", n.stamina, if n.winded { 101.0 } else { 0.0 });
+    if eats {
+        meter(gpu, l, x, y + row_high(l), "food", n.food, 20.0);
+        meter(gpu, l, x, y + 2 * row_high(l), "water", n.water, 20.0);
+    }
+    meter(gpu, l, x, l.h - (FOOT * l.u) as i32 - row_high(l), "stamina", n.stamina, if n.winded { 101.0 } else { 0.0 });
     let mut over = y - row_high(l);
     if n.bleeding > 0 {
         let text = if n.bleeding > 1 { format!("bleeding x{}", n.bleeding) } else { "bleeding".to_string() };

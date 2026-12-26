@@ -15,8 +15,8 @@ cores=$(nproc); JOBS=${JOBS:-$((cores < 12 ? cores : 12))}
 D=build/survival-parts; rm -rf $D; mkdir -p $D
 one() { local bin=build/survivalcheck-$1; [ $1 = rattle ] && bin=build/survivalcheck; $bin $2 > $3/$1-$2.txt 2>&1; echo $? > $3/$1-$2.status; }
 export -f one
-# (the slowest first: boats, edits, rivers, roads)
-for p in boats edits rivers roads $parts; do for n in rustc rattle o3; do echo "$n $p $D"; done; done | awk '!seen[$0]++' | xargs -P $JOBS -L 1 bash -c 'one "$@"' _
+# (the slowest first: royaleidle, boats, edits, rivers, roads)
+for p in royaleidle boats edits rivers roads $parts; do for n in rustc rattle o3; do echo "$n $p $D"; done; done | awk '!seen[$0]++' | xargs -P $JOBS -L 1 bash -c 'one "$@"' _
 rc=0
 for n in rustc rattle o3; do
   : > build/survival-$n.txt

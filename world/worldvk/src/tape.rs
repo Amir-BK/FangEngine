@@ -39,7 +39,7 @@ const EVERY: u64 = 60; // frames between two fingerprints (FANG_TAPE_EVERY=N: an
 
 // The switches that change the game or the picture: the only ones a tape keeps, and the only ones tools/tape.sh takes from one (it reads
 // this list). None may name a file or a folder. Sound is not among them: it changes nothing in the game.
-pub const SWITCHES: [&str; 50] = [
+pub const SWITCHES: [&str; 52] = [
     "FANG_ARMS",
     "FANG_AUTOPILOT",
     "FANG_BALLISTICS",
@@ -65,6 +65,8 @@ pub const SWITCHES: [&str; 50] = [
     "FANG_RELIEF",
     "FANG_RIVERS",
     "FANG_ROADS",
+    "FANG_ROYALE",
+    "FANG_ROYALE_SEED",
     "FANG_SEA",
     "FANG_SIGHTS",
     "FANG_SURVHUD_DEMO",
@@ -176,8 +178,9 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    // To the file `path`, None for no name or a file that cannot be written.
-    pub fn new(path: &str, settings: &str, markers: &str, base: &str) -> Option<Recorder> {
+    // To the file `path`, None for no name or a file that cannot be written. `seed`: of a battle royale's first round (royale.rs), which the program
+    // may have taken from the clock: the tape has it as FANG_ROYALE_SEED.
+    pub fn new(path: &str, settings: &str, markers: &str, base: &str, seed: Option<u32>) -> Option<Recorder> {
         if path.len() == 0 {
             return None;
         }
@@ -202,6 +205,8 @@ impl Recorder {
             let full = settings::FULL.contains(&SWITCHES[i]) && std::env::var("FANG_TAPE_PLAY").is_err();
             let value = if towns {
                 Ok(String::from(TOWNS))
+            } else if let (true, Some(n)) = (SWITCHES[i] == "FANG_ROYALE_SEED", seed) {
+                Ok(n.to_string())
             } else if full {
                 Ok(String::from(if settings::full(SWITCHES[i], false) { "1" } else { "0" }))
             } else {

@@ -42,7 +42,7 @@
 // is the share of the way, which holds where the picture itself has no fog),
 // FANG_VK_POSE=1 (a line a frame on stderr: the frame number, the eye in renderer units from the world's origin, and its forward, right and up).
 
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use fang::camera::Camera;
 use fang::batch::Batch;
@@ -82,6 +82,7 @@ mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zo
 mod fortifydraw; // making a house fast: the plans, and their list beside the bag
 mod map; // the map on M
 mod markdraw; // and its markers in the world
+mod royaledraw; // the wall of a battle royale's circle
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
@@ -1202,6 +1203,7 @@ impl Scene {
         pointerdraw::ghost(gpu, game, &mut self.skin_verts); // see-through: after everything opaque
         craftdraw::ghost(gpu, game, &mut self.skin_verts);
         fortifydraw::ghost(gpu, game, &mut self.skin_verts);
+        royaledraw::wall(gpu, game, &mut self.skin_verts);
         self.split.dynamic = micros(t);
     }
 
@@ -1358,6 +1360,15 @@ fn shared_game(host_streams: bool, s: &settings::Settings) -> Game {
     game
 }
 
+// The seed of a battle royale's first round: FANG_ROYALE_SEED, else in a window the clock's (so that each session begins elsewhere; its tape
+// has it), and offscreen always the same.
+fn royale_seed(window: bool) -> u32 {
+    if let Some(n) = std::env::var("FANG_ROYALE_SEED").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+        return n;
+    }
+    if window { SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32) } else { 1 }
+}
+
 // `host_streams`: the window loop builds the chunks beyond the 3 x 3 itself, within a time budget (the offscreen path builds a few
 // per frame: no clock, so a run is a function of its input).
 fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
@@ -1389,6 +1400,8 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     let survival = if from_launcher { mode.survival() } else { env_on("FANG_SURVIVAL") };
     // FANG_TEST_MAP=1 beside FANG_SURVIVAL=1, or the launcher's Test Map: a small island with one of everything (worldlib's testmap.rs)
     let test_map = survival && if from_launcher { mode == settings::GameMode::TestMap } else { env_on("FANG_TEST_MAP") };
+    // FANG_ROYALE=1 beside FANG_SURVIVAL=1, or the launcher's Battle Royale: rounds of last one standing against bots (worldlib's royale.rs)
+    let royale = survival && if from_launcher { mode == settings::GameMode::Royale } else { env_on("FANG_ROYALE") };
     if env_off("FANG_ISLAND") {
         game.set_island(0);
     } else if let Some(km) = env_float("FANG_ISLAND_KM") {
@@ -1517,7 +1530,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     if want_survival {
         // FANG_HARDCORE=1: the slow mode (the crate survival's mode.rs); from the launcher the mode that was picked
         let hardcore = if from_launcher { mode == settings::GameMode::Hardcore } else { env_on("FANG_HARDCORE") };
-        game.mode = if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
+        game.mode = if royale { survival::mode::ROYALE } else if hardcore { survival::mode::HARDCORE } else { survival::mode::ARCADE };
         // FANG_BALLISTICS=0|1: whether bullets fly, whatever the mode and the setting say
         game.ballistics = match settings {
             Some(st) => st.ballistics_now(),
@@ -1536,6 +1549,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.npcs_on = settings::full("FANG_NPCS", false);
         if test_map && !game.begin_test_map() {
             eprintln!("worldvk: the test map has no airfield to lay things out on");
+        }
+        if royale {
+            game.begin_royale(royale_seed(host_streams));
         }
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
@@ -1558,6 +1574,9 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
     let missing = game.lay_test_map();
     if missing > 0 {
         eprintln!("worldvk: the test map has no place for {} things", missing);
+    }
+    if game.royale.is_some() && !game.lay_royale() {
+        eprintln!("worldvk: battle royale: no town has room for a round");
     }
     weather::from_env(&mut game, look_on);
     game
@@ -2651,7 +2670,7 @@ fn open_session(
     let mut step_at: usize = 0;
     let mut reports = if play.is_some() { None } else { report::Reports::from_env() };
     let mut perf = perf::PerfLog::open(reports.as_ref().map(|r| r.session()), &settings.line(), &mut gpu);
-    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &game.markers.text(), &kept) };
+    let mut record = if play.is_some() || game.led.is_some() { None } else { report::recorder(&reports, &settings.line(), &game.markers.text(), &kept, game.royale.as_ref().map(|r| r.first)) };
     // the clocks of the script and of FANG_VK_SECONDS start here, after the window, the device and the first chunks exist
     let run_start = Instant::now();
     let mut script_t0 = Instant::now();

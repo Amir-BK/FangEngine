@@ -49,6 +49,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::royale::Round;
 use crate::survive_npcs::Npcs;
 use crate::survive_sights::Sights;
 use crate::survive_steady::Steady;
@@ -388,6 +389,7 @@ pub struct Survival {
     streak_kills: u32,   // the kills counted so far
     pub haunt: Haunt, // who is in a house that looked empty
     pub npcs: Npcs,   // people who are not players (docs/design/npcs.md)
+    pub round: Option<Round>, // of last one standing (royale.rs)
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -512,6 +514,7 @@ impl Survival {
             streak_kills: 0,
             haunt: Haunt::new(seed ^ 0x4a0f7),
             npcs: Npcs::new(seed ^ 0x9bc5),
+            round: None,
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -761,6 +764,7 @@ impl Survival {
         self.thump_blocks(world);
         self.bash_forts(world);
         self.npcs_step(&s, world);
+        self.royale_step(s.dt, world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);

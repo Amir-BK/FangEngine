@@ -17,7 +17,7 @@
 use fang::color::Color;
 use fang::font;
 use fang::host::{Input, BUTTON_LEFT, BUTTON_RIGHT, KEY_LESS, KEY_M, KEY_MORE};
-use fang::math::{cos, sin};
+use fang::math::{cos, sin, TWO_PI};
 use fangvk::gpu::Gpu;
 use fangvk::typing;
 use worldgen::roads::{HAMLET, TOWN, VILLAGE};
@@ -259,6 +259,7 @@ pub struct MapView {
     pub open: bool,
     pub can_draw: bool, // the richer look is on: without it there is no map
     zoom: usize,
+    was_open: bool,
     x: f64, // the middle of the view
     y: f64,
     placed: bool,   // x and y say something
@@ -294,6 +295,7 @@ impl MapView {
             open: false,
             can_draw: true,
             zoom: FIRST_ZOOM,
+            was_open: false,
             x: 0.0,
             y: 0.0,
             placed: false,
@@ -434,6 +436,11 @@ impl MapView {
             self.open = false;
             self.naming = None;
         }
+        // a round's circle is small on the widest views: the map opens at the nearest one
+        if self.open && !self.was_open && game.round().is_some() {
+            self.zoom = 0;
+        }
+        self.was_open = self.open;
         if self.open {
             self.move_view(input, pressed, clicked, game);
             self.baker.step(&mut game.world, self.x, self.y, self.zoom);
@@ -616,6 +623,18 @@ impl MapView {
         if let Some(b) = &game.boats {
             if let Some(at) = b.left_at {
                 boat_mark(gpu, &v, at);
+            }
+        }
+        // a round: the circle as it is, and the one it closes to (royale.rs)
+        if let Some(r) = game.round() {
+            let mut tris: Vec<CachedTri> = Vec::new();
+            let mut buf = TriBuf { verts: &mut tris, room: gpu.hud_room(), truncated: false };
+            if r.now.next != r.now.current {
+                ring(&mut buf, &v, r.placed(r.now.next), 1.6 * u, CRATE);
+            }
+            ring(&mut buf, &v, r.placed(r.now.current), 2.6 * u, WHITE);
+            for i in 0..tris.len() {
+                gpu.hud_triangle(tris[i].at, tris[i].color);
             }
         }
         // the radio tower's answer: its crate, until somebody has been at it
@@ -903,6 +922,20 @@ fn disc(buf: &mut TriBuf, v: &View, d: [f64; 3]) {
     let rim = [[x + r, y], [x + q, y + q], [x, y + r], [x - q, y + q], [x - r, y], [x - q, y - q], [x, y - r], [x + q, y - q]];
     for i in 1..7 {
         buf.tri([rim[0], rim[i], rim[i + 1]], [k, k, k]);
+    }
+}
+
+// A circle of the world (middle and radius) as a line `wide` pixels broad.
+fn ring(buf: &mut TriBuf, v: &View, c: [f64; 3], wide: f32, color: Color) {
+    if c[2] <= 0.0 {
+        return;
+    }
+    let mut last = (c[0] + c[2], c[1]);
+    for i in 1..49 {
+        let a = i as f32 / 48.0 * TWO_PI;
+        let at = (c[0] + c[2] * (cos(a) as f64), c[1] + c[2] * (sin(a) as f64));
+        strip(buf, v, &Strip { x0: last.0, y0: last.1, x1: at.0, y1: at.1, hw: 0.0, kind: ROAD_RUNWAY }, wide, color);
+        last = at;
     }
 }
 
