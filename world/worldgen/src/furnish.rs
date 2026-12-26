@@ -10,7 +10,10 @@
 // crossing walls.
 //
 // Ideas of ZombieGame's furniture.js and ROOM_FURNITURE, not a port: backs to walls, a free space where a piece is used, and a
-// walking test that a piece has to pass before it stays.
+// walking test that a piece has to pass before it stays: no door may be cut off, and no floor either.
+//
+// A room is furnished by what is done in it (docs/design/look2.md, "Rooms with a purpose"): first its own group (a bed with its stands,
+// a sofa before the tv, the kitchen's run), then, as long as much of the floor is empty, corners of other uses that suit it (`corners`).
 
 use crate::hash::mix;
 use crate::houseplan::{HousePlan, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_HALL, ROOM_KITCHEN, ROOM_LIVING};
@@ -56,6 +59,10 @@ pub const WALL_GAP: f64 = 4.0; // a door's leaf may lie flat along the wall besi
 pub const HUNG_GAP: f64 = 0.5; // of a picture or a mirror
 const WINDOW_DEPTH: f64 = 14.0;
 const GRID: f64 = 4.0;
+const FRAME: f64 = 6.0;      // what is taller than a sill keeps this far beside a window: its frame is on the wall there,
+const SILL_OUT: f64 = 10.0;  // and what hangs keeps clear of the ends of its sill, and of a door's frame
+const PASS: f64 = 17.0;      // half a way between furniture: more than a body, so that one does not have to squeeze through
+const LOST: usize = 8;       // grid points of a room that its furniture may shut off in all: slits, not corners
 
 #[derive(Clone, Copy)]
 pub struct Rect {
@@ -420,6 +427,15 @@ pub fn window_zone(h: &Hole) -> Rect {
     }
 }
 
+// A zone of a window or door made wider by `g` along its wall, and a little deeper: a cupboard on the next wall is not to stand into it.
+fn beside_hole(z: &Rect, h: &Hole, g: f64) -> Rect {
+    if h.along_x {
+        rect(z.x0 - g, z.y0 - 7.0, z.x1 + g, z.y1 + 7.0)
+    } else {
+        rect(z.x0 - 7.0, z.y0 - g, z.x1 + 7.0, z.y1 + g)
+    }
+}
+
 // The room of a point. The wall between two rooms stands half a cell beyond the boundary of their rectangles (houseplanner.rs), so the
 // cells that say whose a point is are shifted by that half.
 pub fn room_at(grid: &Vec<i32>, plan: &HousePlan, w: f64, d: f64, x: f64, y: f64) -> i32 {
@@ -466,12 +482,14 @@ struct Room {
     nx: usize,
     ny: usize,
     base: Vec<bool>,           // free for a body in the empty room
+    ways: Vec<bool>,           // and to be got to from its doors and stairs
     open: Vec<bool>,           // and with the pieces placed so far
     goals: Vec<Vec<usize>>,    // grid points by door and stair: any one of a list will do
     group: Vec<usize>,         // for each goal, the first goal the empty room connects it with (a room may be in two parts)
     faces: Vec<Face>,
     pieces: Vec<Piece>,
     keep: Vec<Rect>,           // where the pieces placed so far are used
+    near: (f64, f64),          // what LIKE_NEAR is near to
     seed: u32,
     draws: u32,
     house: u32,
@@ -544,11 +562,11 @@ impl Room {
     // The open grid points that `p` takes from a body.
     fn covered(&self, p: &Piece) -> Vec<usize> {
         let r = p.rect();
-        let near = self.points_in(&r.grown(BODY_TEST), &self.open);
+        let near = self.points_in(&r.grown(PASS), &self.open);
         let mut out: Vec<usize> = Vec::new();
         for m in 0..near.len() {
             let (x, y) = self.point(near[m] % self.nx, near[m] / self.nx);
-            if r.dist2(x, y) < BODY_TEST * BODY_TEST {
+            if r.dist2(x, y) < PASS * PASS {
                 out.push(near[m]);
             }
         }
@@ -580,8 +598,22 @@ impl Room {
         }
     }
 
-    // With `p` added: does every door still reach every other one and the stair, and can one still get to where pieces are used?
-    fn walkable(&self, p: &Piece, zone: Option<Rect>) -> bool {
+    // Can one get from a door to some place in `r`?
+    fn reached(&self, r: &Rect) -> bool {
+        for first in 0..self.goals.len() {
+            if self.group[first] == first {
+                let seen = self.flood(&self.open, &self.goals[first]);
+                if self.points_in(r, &seen).len() > 0 {
+                    return true;
+                }
+            }
+        }
+        self.goals.len() == 0
+    }
+
+    // With `p` added: does every door still reach every other one and the stair, can one still get to where pieces are used and to all of
+    // the open floor, and to one of the places in `either`, if there are any?
+    fn walkable(&self, p: &Piece, zone: Option<Rect>, either: &Vec<Rect>) -> bool {
         if !p.blocks {
             return true;
         }
@@ -610,6 +642,22 @@ impl Room {
         }
         if self.goals.len() == 0 {
             return true;
+        }
+        let mut lost = 0;
+        for n in 0..open.len() {
+            if open[n] && self.ways[n] && !used[n] {
+                lost += 1;
+            }
+        }
+        if lost > LOST {
+            return false;
+        }
+        let mut got = either.len() == 0;
+        for n in 0..either.len() {
+            got = got || self.points_in(&either[n], &used).len() > 0;
+        }
+        if !got {
+            return false;
         }
         for n in 0..self.keep.len() + 1 {
             let z = if n < self.keep.len() {
@@ -724,6 +772,21 @@ impl Storey {
         if !self.open_rect(&r, if hung { 0.0 } else { WALL_GAP }, p.top() >= LOW) {
             return false;
         }
+        // (a lamp may be beside a window)
+        for i in 0..self.geo.holes.len() {
+            let h = &self.geo.holes[i];
+            if !h.door && p.top() >= LOW && p.kind != TABLE_LAMP && beside_hole(&window_zone(h), h, FRAME).hits(&r) {
+                return false;
+            }
+        }
+        if hung {
+            for i in 0..self.geo.holes.len() {
+                let h = &self.geo.holes[i];
+                if beside_hole(&window_zone(h), h, SILL_OUT).hits(&r) {
+                    return false;
+                }
+            }
+        }
         for i in 0..room.pieces.len() {
             let q = &room.pieces[i];
             // a rug lies under what stands on it, but not under another rug
@@ -734,7 +797,9 @@ impl Storey {
             if stands_on(p, q) {
                 continue;
             }
-            if q.rect().hits(&r) && p.base < q.top() + 0.4 && q.base < p.top() + 0.4 {
+            // (what stands against a wall hides a picture behind it, though it does not touch it)
+            let near = if hung != (q.kind == PICTURE || q.kind == MIRROR) { WALL_GAP } else { 0.0 };
+            if q.rect().grown(near).hits(&r) && p.base < q.top() + 0.4 && q.base < p.top() + 0.4 {
                 return false;
             }
         }
@@ -772,6 +837,22 @@ impl Storey {
                 if q.blocks && q.rect().hits(&z) {
                     return false;
                 }
+            }
+        }
+        true
+    }
+
+    // Is there wall behind all of a piece's back?
+    fn backed(&self, p: &Piece) -> bool {
+        for k in 0..2 {
+            let s = if k == 0 { -0.45 } else { 0.45 };
+            let (x, y) = beside(p, width_of(p) * s, -depth_of(p) * 0.5 - WALL_GAP - 2.0);
+            let mut wall = false;
+            for i in 0..self.geo.walls.len() {
+                wall = wall || self.geo.walls[i].r.has(x, y);
+            }
+            if !wall {
+                return false;
             }
         }
         true
@@ -869,6 +950,7 @@ fn wall_spots(room: &Room, wide: f64, deep: f64, gap: f64) -> Vec<(f64, f64, u8)
 
 // Keeps the best of the candidates that also pass the walking test, and adds it to the room. `zone`: depth of the free strip in front.
 fn take(room: &mut Room, list: &mut Vec<(f64, Piece)>, zone: f64) -> Option<Piece> {
+    let none: Vec<Rect> = Vec::new();
     for _tries in 0..16 {
         if list.len() == 0 {
             return None;
@@ -881,7 +963,7 @@ fn take(room: &mut Room, list: &mut Vec<(f64, Piece)>, zone: f64) -> Option<Piec
         }
         let p = list[best].1;
         let z = if zone > 0.0 { Some(front_zone(&p, zone)) } else { None };
-        if room.walkable(&p, z) {
+        if room.walkable(&p, z, &none) {
             room.place(p);
             if let Some(z) = z {
                 room.keep.push(z);
@@ -905,6 +987,8 @@ const LIKE_CORNER: u8 = 0; // wardrobes, shelves, fridges, lamps: in a corner or
 const LIKE_QUIET: u8 = 1; // beds, sofas: far from the doors, much room ahead, away from corners
 const LIKE_WINDOW: u8 = 2; // desks: under a window
 const LIKE_FAR: u8 = 3; // toilets, baths: far from the door, in a corner
+const LIKE_NEAR: u8 = 4; // what belongs to something: as close to Room::near as it goes
+const LIKE_ROW: u8 = 5; // shelves side by side: where the wall is free for more of them
 
 // The best place against a wall.
 fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, like: u8, zone: f64) -> Option<Piece> {
@@ -919,6 +1003,15 @@ fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: 
             continue;
         }
         let mut score = room.random() * 12.0;
+        if kind == ARMCHAIR {
+            // one to read in, away from the others
+            for i in 0..room.pieces.len() {
+                let q = &room.pieces[i];
+                if (q.kind == ARMCHAIR || q.kind == SOFA) && q.rect().grown(60.0).hits(&p.rect()) {
+                    score -= 50.0;
+                }
+            }
+        }
         if like == LIKE_CORNER {
             score += st.snug(room, &p) * 30.0;
         } else if like == LIKE_QUIET {
@@ -931,6 +1024,21 @@ fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: 
                 }
             }
             score += st.snug(room, &p) * 10.0;
+        } else if like == LIKE_NEAR {
+            score += st.snug(room, &p) * 12.0 - ((x - room.near.0) * (x - room.near.0) + (y - room.near.1) * (y - room.near.1)).sqrt();
+        } else if like == LIKE_ROW {
+            score += st.snug(room, &p) * 20.0;
+            for k in 0..2 {
+                let s = if k == 0 { -1.0 } else { 1.0 };
+                for m in 1..3 {
+                    let (ax, ay) = beside(&p, s * (m as f64) * (wide + 0.6), 0.0);
+                    let next = piece(room, kind, ax, ay, turn, wide, deep, height);
+                    if !st.backed(&next) || !st.fits(plan, room, &next, None) {
+                        break;
+                    }
+                    score += 14.0;
+                }
+            }
         } else {
             score += st.from_doors(x, y) * 0.2 + st.snug(room, &p) * 20.0;
         }
@@ -941,7 +1049,7 @@ fn against_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: 
 
 // A piece at a given spot, if it may stand there.
 fn put(st: &Storey, plan: &HousePlan, room: &mut Room, p: Piece) -> bool {
-    if !st.fits(plan, room, &p, None) || !room.walkable(&p, None) {
+    if !st.fits(plan, room, &p, None) || !room.walkable(&p, None, &Vec::new()) {
         return false;
     }
     room.place(p);
@@ -980,10 +1088,43 @@ fn rug(st: &Storey, plan: &HousePlan, room: &mut Room, x: f64, y: f64, turn: u8,
     }
 }
 
+// How a room was before a group was tried in it: a group that does not come to anything goes again.
+fn undo(room: &mut Room, pieces: usize, keep: usize) {
+    while room.pieces.len() > pieces {
+        room.pieces.pop();
+    }
+    while room.keep.len() > keep {
+        room.keep.pop();
+    }
+    room.reopen();
+}
+
+// A piece at a given spot with the strip before it (or behind it, for a chair: to pull it out) free for good.
+fn put_used(st: &Storey, plan: &HousePlan, room: &mut Room, p: Piece, zone: Rect) -> bool {
+    if !st.fits(plan, room, &p, Some(zone)) || !room.walkable(&p, Some(zone), &Vec::new()) {
+        return false;
+    }
+    room.place(p);
+    room.keep.push(zone);
+    true
+}
+
+// The strip behind a chair, where one stands who pulls it out.
+fn behind(p: &Piece) -> Rect {
+    let mut q = *p;
+    q.turn = (p.turn + 2) % 4;
+    front_zone(&q, 20.0)
+}
+
 // A picture on a wall, over the piece `under` if there is one and the wall is free.
 fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>) {
     let wide = 22.0 + room.random() * 12.0;
-    if let Some(u) = under {
+    // (a sofa may stand out on the floor)
+    let behind = match under {
+        Some(u) => st.backed(&u),
+        None => false,
+    };
+    if let (Some(u), true) = (under, behind) {
         let (x, y) = beside(&u, 0.0, -depth_of(&u) * 0.5 - WALL_GAP + 1.3);
         let mut p = piece(room, PICTURE, x, y, u.turn, wide, 1.5, 17.0);
         p.base = 40.0;
@@ -997,7 +1138,10 @@ fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>)
         let (x, y, turn) = spots[n];
         let mut p = piece(room, PICTURE, x, y, turn, wide, 1.5, 17.0);
         p.base = 36.0;
-        if st.fits(plan, room, &p, None) {
+        // with some bare wall on both sides: not in a corner, nor squeezed in beside a cupboard or a window
+        let mut wider = piece(room, PICTURE, x, y, turn, wide + 24.0, 1.5, 17.0);
+        wider.base = 36.0;
+        if st.fits(plan, room, &wider, None) {
             let score = room.random() * 100.0;
             list.push((score, p));
         }
@@ -1005,32 +1149,185 @@ fn picture(st: &Storey, plan: &HousePlan, room: &mut Room, under: Option<Piece>)
     take(room, &mut list, 0.0);
 }
 
-fn extras(st: &Storey, plan: &HousePlan, room: &mut Room) {
-    if room.random() < 0.75 {
-        against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
+// A mirror over a low piece.
+fn mirror(st: &Storey, plan: &HousePlan, room: &mut Room, under: &Piece) {
+    let (x, y) = beside(under, 0.0, -depth_of(under) * 0.5 - WALL_GAP + 1.3);
+    let mut m = piece(room, MIRROR, x, y, under.turn, width_of(under).min(26.0), 1.5, 20.0);
+    m.base = 34.0;
+    put(st, plan, room, m);
+}
+
+// Against a wall, as near as it goes to (x, y).
+fn near_wall(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, x: f64, y: f64, zone: f64) -> Option<Piece> {
+    room.near = (x, y);
+    against_wall(st, plan, room, kind, wide, deep, height, LIKE_NEAR, zone)
+}
+
+// Up to `count` of the same side by side along one wall. Returns the first.
+fn row(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, count: usize) -> Option<Piece> {
+    let first = match against_wall(st, plan, room, kind, wide, deep, height, LIKE_ROW, 26.0) {
+        Some(p) => p,
+        None => return None,
+    };
+    let mut n = 1;
+    for side in 0..2 {
+        let s = if side == 0 { -1.0 } else { 1.0 };
+        let mut k = 1;
+        while n < count {
+            let (x, y) = beside(&first, s * (k as f64) * (wide + 0.6), 0.0);
+            let p = piece(room, kind, x, y, first.turn, wide, deep, height);
+            if !st.backed(&p) || !put_used(st, plan, room, p, front_zone(&p, 26.0)) {
+                break;
+            }
+            n += 1;
+            k += 1;
+        }
     }
+    Some(first)
+}
+
+// What a room with floor to spare gets besides its own group: each a corner for one use.
+const NOOK: u8 = 0;    // an armchair with a lamp and a small table
+const LIBRARY: u8 = 1; // shelves side by side
+const STUDY: u8 = 2;   // a desk with its chair, and shelves by it
+const PAIR: u8 = 3;    // two armchairs with a table between them, by a window if there is one
+const GAMES: u8 = 4;   // a table with chairs
+const CHEST: u8 = 5;   // a chest of drawers with a mirror
+const GREEN: u8 = 6;   // a plant and a picture
+const ROBES: u8 = 7;   // wardrobes side by side
+
+fn corner(st: &Storey, plan: &HousePlan, room: &mut Room, what: u8) -> bool {
+    if what == NOOK {
+        let a = match against_wall(st, plan, room, ARMCHAIR, 30.0, 28.0, 25.0, LIKE_CORNER, 24.0) {
+            Some(a) => a,
+            None => return false,
+        };
+        let first = if room.random() < 0.5 { -1.0 } else { 1.0 };
+        let (x, y) = beside(&a, first * 25.0, -5.0);
+        let p = piece(room, FLOOR_LAMP, x, y, a.turn, 14.0, 14.0, 52.0);
+        let lit = put(st, plan, room, p);
+        let (x, y) = beside(&a, -first * 25.0, -5.0);
+        if lit {
+            let p = piece(room, NIGHTSTAND, x, y, a.turn, 16.0, 15.0, 17.0);
+            if put(st, plan, room, p) {
+                let mut l = piece(room, TABLE_LAMP, x, y, a.turn, 10.0, 10.0, 15.0);
+                l.base = 17.0;
+                put(st, plan, room, l);
+            }
+        } else {
+            let p = piece(room, FLOOR_LAMP, x, y, a.turn, 14.0, 14.0, 52.0);
+            put(st, plan, room, p);
+        }
+        near_wall(st, plan, room, BOOKSHELF, 34.0, 12.0, 58.0, a.x, a.y, 24.0);
+        return true;
+    }
+    if what == LIBRARY {
+        return row(st, plan, room, BOOKSHELF, 40.0, 12.0, 60.0, 3).is_some();
+    }
+    if what == STUDY {
+        return desk(st, plan, room);
+    }
+    if what == PAIR {
+        return pair(st, plan, room);
+    }
+    if what == GAMES {
+        return dining(st, plan, room, 1);
+    }
+    if what == CHEST {
+        if let Some(d) = against_wall(st, plan, room, DRESSER, 42.0, 17.0, 25.0, LIKE_QUIET, 24.0) {
+            mirror(st, plan, room, &d);
+            return true;
+        }
+        return false;
+    }
+    if what == ROBES {
+        return row(st, plan, room, WARDROBE, 38.0, 20.0, 62.0, 2).is_some();
+    }
+    let green = against_wall(st, plan, room, PLANT, 15.0, 15.0, 34.0, LIKE_CORNER, 0.0).is_some();
     picture(st, plan, room, None);
-    if room.area > 45000.0 {
-        picture(st, plan, room, None);
+    green
+}
+
+// One more use for every so much floor beyond `from`, in the order of the list, over again if it has to be.
+fn corners(st: &Storey, plan: &HousePlan, room: &mut Room, from: f64, list: &[u8]) {
+    let want = ((room.area - from) / 15000.0).ceil().max(0.0).min(7.0) as i32;
+    let mut done = 0;
+    for n in 0..list.len() * 2 {
+        if done >= want {
+            return;
+        }
+        if corner(st, plan, room, list[n % list.len()]) {
+            done += 1;
+        }
     }
 }
 
-// Big rooms are not left bare: something more along the walls for every so much floor.
-fn fill(st: &Storey, plan: &HousePlan, room: &mut Room) {
-    let count = ((room.area - 35000.0) / 18000.0).floor().max(0.0).min(5.0) as i32;
-    for n in 0..count {
-        if n == 0 {
-            against_wall(st, plan, room, BOOKSHELF, 34.0, 12.0, 58.0, LIKE_CORNER, 18.0);
-        } else if n == 1 {
-            against_wall(st, plan, room, PLANT, 15.0, 15.0, 34.0, LIKE_CORNER, 0.0);
-        } else if n == 2 {
-            against_wall(st, plan, room, ARMCHAIR, 30.0, 28.0, 25.0, LIKE_CORNER, 14.0);
-        } else if n == 3 {
-            against_wall(st, plan, room, DRESSER, 40.0, 17.0, 25.0, LIKE_CORNER, 18.0);
-        } else {
-            against_wall(st, plan, room, BOOKSHELF, 46.0, 12.0, 44.0, LIKE_CORNER, 18.0);
+// The places on open floor for something `wide` by `deep` and 25 high, with a score that grows with the room round it.
+fn floor_spots(st: &Storey, plan: &HousePlan, room: &mut Room, wide: f64, deep: f64) -> Vec<(f64, Piece)> {
+    let mut list: Vec<(f64, Piece)> = Vec::new();
+    let mut y = room.bounds.y0 + 8.0;
+    while y < room.bounds.y1 {
+        let mut x = room.bounds.x0 + 8.0;
+        while x < room.bounds.x1 {
+            for turn in 0..2 {
+                let p = piece(room, TABLE, x, y, turn as u8, wide, deep, 25.0);
+                if st.fits(plan, room, &p, None) {
+                    let mut score = room.random() * 20.0;
+                    if st.open_rect(&p.rect().grown(30.0), 0.0, false) {
+                        score += 30.0;
+                    }
+                    // and clear of what other groups there are
+                    for i in 0..room.pieces.len() {
+                        if room.pieces[i].blocks && room.pieces[i].rect().grown(34.0).hits(&p.rect()) {
+                            score -= 25.0;
+                        }
+                    }
+                    list.push((score, p));
+                }
+            }
+            x += 10.0;
         }
+        y += 10.0;
     }
+    list
+}
+
+// Two armchairs that face each other over a low table.
+fn pair(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
+    let mut list = floor_spots(st, plan, room, 100.0, 34.0);
+    for n in 0..list.len() {
+        let p = list[n].1;
+        let mut near = 0.0f64;
+        for i in 0..st.geo.holes.len() {
+            let h = &st.geo.holes[i];
+            if !h.door && window_zone(h).grown(50.0).hits(&p.rect()) {
+                near = 40.0;
+            }
+        }
+        list[n].0 += near + st.from_doors(p.x, p.y) * 0.1;
+    }
+    let (pieces, keep) = (room.pieces.len(), room.keep.len());
+    let all = match take(room, &mut list, 0.0) {
+        Some(p) => p,
+        None => return false,
+    };
+    // (the whole of it was only tried for size)
+    undo(room, pieces, keep);
+    let t = piece(room, COFFEE_TABLE, all.x, all.y, all.turn, 32.0, 20.0, 13.0);
+    let mut good = put(st, plan, room, t);
+    for k in 0..2 {
+        let s = if k == 0 { -1.0 } else { 1.0 };
+        let (x, y) = beside(&t, s * 36.0, 0.0);
+        let turn = if s < 0.0 { (t.turn + 1) % 4 } else { (t.turn + 3) % 4 };
+        let a = piece(room, ARMCHAIR, x, y, turn, 30.0, 28.0, 25.0);
+        good = good && put(st, plan, room, a);
+    }
+    if !good {
+        undo(room, pieces, keep);
+        return false;
+    }
+    rug(st, plan, room, t.x, t.y, t.turn, &[(116.0, 62.0), (100.0, 50.0), (60.0, 40.0)]);
+    true
 }
 
 // A stand on each side of the bed's head where there is room, a lamp on one.
@@ -1048,8 +1345,68 @@ fn nightstands(st: &Storey, plan: &HousePlan, room: &mut Room, b: Piece) {
     }
 }
 
-// A bed, from size `first` of the list down.
-fn place_bed(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize) -> Option<Piece> {
+// The floor along a bed's two long sides, below the stands, where one gets in: those with nothing on them.
+fn bedsides(st: &Storey, plan: &HousePlan, room: &Room, b: &Piece) -> Vec<Rect> {
+    let mut out: Vec<Rect> = Vec::new();
+    for k in 0..2 {
+        let s = if k == 0 { -1.0 } else { 1.0 };
+        let (x, y) = beside(b, s * (width_of(b) * 0.5 + 15.0), 7.0);
+        let r = piece(room, RUG, x, y, b.turn, 29.0, depth_of(b) * 0.5, 1.0).rect();
+        let mut free = room_at(&st.cells, plan, st.w, st.d, x, y) == room.index as i32;
+        for i in 0..st.geo.walls.len() {
+            free = free && !st.geo.walls[i].r.hits(&r);
+        }
+        for i in 0..st.geo.stairs.len() {
+            free = free && !st.geo.stairs[i].r.hits(&r);
+        }
+        for i in 0..room.pieces.len() {
+            free = free && !(room.pieces[i].blocks && room.pieces[i].rect().hits(&r));
+        }
+        if free {
+            out.push(r);
+        }
+    }
+    out
+}
+
+// The best of a list of beds that leaves the way to one of its long sides, which then stays free.
+fn take_bed(st: &Storey, plan: &HousePlan, room: &mut Room, list: &mut Vec<(f64, Piece)>) -> Option<Piece> {
+    for _tries in 0..16 {
+        if list.len() == 0 {
+            return None;
+        }
+        let mut best = 0;
+        for i in 1..list.len() {
+            if list[i].0 > list[best].0 {
+                best = i;
+            }
+        }
+        let p = list[best].1;
+        let sides = bedsides(st, plan, room, &p);
+        if sides.len() > 0 && room.walkable(&p, None, &sides) {
+            room.place(p);
+            for n in 0..sides.len() {
+                // (both, if both can be got to)
+                if room.reached(&sides[n]) {
+                    room.keep.push(sides[n]);
+                }
+            }
+            return Some(p);
+        }
+        let mut rest: Vec<(f64, Piece)> = Vec::new();
+        for i in 0..list.len() {
+            let q = list[i].1;
+            if q.turn != p.turn || (q.x - p.x).abs() + (q.y - p.y).abs() > 9.0 {
+                rest.push(list[i]);
+            }
+        }
+        *list = rest;
+    }
+    None
+}
+
+// A bed, from size `first` of the list down; beside `twin`, if there is one, and the same way round.
+fn place_bed(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize, twin: Option<Piece>) -> Option<Piece> {
     // head against a wall, largest first; one long side has to stay free to get in by
     let beds: [(f64, f64); 4] = [(54.0, 70.0), (46.0, 68.0), (34.0, 64.0), (30.0, 56.0)];
     let mut bed: Option<Piece> = None;
@@ -1066,27 +1423,25 @@ fn place_bed(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize) -> Op
                     continue;
                 }
             }
-            let mut sides = 0.0;
-            for k in 0..2 {
-                let s = if k == 0 { -1.0 } else { 1.0 };
-                let (ax, ay) = beside(&p, s * (wide * 0.5 + 9.0), 0.0);
-                let strip = piece(room, RUG, ax, ay, turn, 17.0, long * 0.6, 1.0);
-                if st.open_rect(&strip.rect(), 0.0, false) {
-                    sides += 1.0;
-                }
-            }
+            let sides = bedsides(st, plan, room, &p).len() as f64;
             if sides == 0.0 {
                 continue;
             }
-            let score = sides * 45.0 + p.height + st.from_doors(x, y) * 0.2 + st.ahead(&p).min(120.0) * 0.3 + room.random() * 12.0;
+            let mut score = sides * 45.0 + p.height + st.from_doors(x, y) * 0.2 + st.ahead(&p).min(120.0) * 0.3 + room.random() * 12.0;
+            if let Some(t) = twin {
+                score -= (x - t.x).abs() + (y - t.y).abs();
+                if turn == t.turn {
+                    score += 60.0;
+                }
+            }
             list.push((score, p));
         }
-        bed = take(room, &mut list, 0.0);
+        bed = take_bed(st, plan, room, &mut list);
         if bed.is_some() {
             break;
         }
     }
-    if bed.is_none() {
+    if bed.is_none() && twin.is_none() {
         // no room to head it against a wall: along one
         let spots = wall_spots(room, 56.0, 30.0, WALL_GAP);
         let mut list: Vec<(f64, Piece)> = Vec::new();
@@ -1098,91 +1453,88 @@ fn place_bed(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize) -> Op
                 list.push((score, p));
             }
         }
-        bed = take(room, &mut list, 0.0);
+        bed = take_bed(st, plan, room, &mut list);
     }
     bed
 }
 
 fn bedroom(st: &Storey, plan: &HousePlan, room: &mut Room) {
-    let bed = place_bed(st, plan, room, if room.area < 26000.0 { 2 } else { 0 });
+    // children share a room now and then: two single beds side by side
+    let shared = room.area > 30000.0 && room.random() < 0.3;
+    let bed = place_bed(st, plan, room, if room.area < 26000.0 || shared { 2 } else { 0 }, None);
     if let Some(b) = bed {
         nightstands(st, plan, room, b);
+        if shared {
+            if let Some(second) = place_bed(st, plan, room, 2, bed) {
+                nightstands(st, plan, room, second);
+            }
+        }
     }
+    // the clothes together: the wardrobe, and the drawers by it with a mirror over them
     let robes: [f64; 3] = [52.0, 38.0, 28.0];
+    let mut robe: Option<Piece> = None;
     for n in 0..robes.len() {
-        if against_wall(st, plan, room, WARDROBE, robes[n], 20.0, 62.0, LIKE_CORNER, 20.0).is_some() {
+        robe = against_wall(st, plan, room, WARDROBE, robes[n], 20.0, 62.0, LIKE_CORNER, 26.0);
+        if robe.is_some() {
             break;
         }
     }
-    if room.area > 75000.0 {
-        if let Some(second) = place_bed(st, plan, room, 2) {
-            nightstands(st, plan, room, second);
+    if room.area > 26000.0 {
+        if let Some(r) = robe {
+            if let Some(d) = near_wall(st, plan, room, DRESSER, 40.0, 17.0, 25.0, r.x, r.y, 24.0) {
+                mirror(st, plan, room, &d);
+            }
         }
     }
     if room.area > 20000.0 {
         desk(st, plan, room);
-    }
-    if room.area > 34000.0 {
-        against_wall(st, plan, room, DRESSER, 40.0, 17.0, 25.0, LIKE_CORNER, 18.0);
-        against_wall(st, plan, room, BOOKSHELF, 36.0, 12.0, 58.0, LIKE_CORNER, 18.0);
-    }
-    if room.area > 62000.0 {
-        against_wall(st, plan, room, ARMCHAIR, 30.0, 28.0, 28.0, LIKE_CORNER, 14.0);
-        against_wall(st, plan, room, WARDROBE, 38.0, 20.0, 62.0, LIKE_CORNER, 20.0);
-        against_wall(st, plan, room, BOOKSHELF, 30.0, 12.0, 44.0, LIKE_CORNER, 18.0);
     }
     if let Some(b) = bed {
         let (x, y) = beside(&b, 0.0, depth_of(&b) * 0.3);
         rug(st, plan, room, x, y, b.turn, &[(width_of(&b) + 46.0, 50.0), (width_of(&b) + 24.0, 40.0), (44.0, 30.0)]);
         picture(st, plan, room, Some(b));
     }
-    fill(st, plan, room);
-    extras(st, plan, room);
+    corners(st, plan, room, 36000.0, &[NOOK, GREEN, ROBES, PAIR, LIBRARY, CHEST]);
+    picture(st, plan, room, None);
 }
 
-fn desk(st: &Storey, plan: &HousePlan, room: &mut Room) {
+// A desk with its chair, under a window if one is free, and shelves by it. Returns whether it stands.
+fn desk(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
+    let (pieces, keep) = (room.pieces.len(), room.keep.len());
     // the chair is part of the desk's need for room: its strip has to be free before the desk stands
-    if let Some(d) = against_wall(st, plan, room, DESK, 40.0, 21.0, 25.0, LIKE_WINDOW, 22.0) {
-        room.keep.pop();
-        let (x, y) = beside(&d, 0.0, depth_of(&d) * 0.5 + 8.5);
-        let c = piece(room, CHAIR, x, y, (d.turn + 2) % 4, 15.0, 15.0, 30.0);
-        let low = piece(room, CHAIR, x, y, (d.turn + 2) % 4, 15.0, 15.0, 25.0);
-        if !put(st, plan, room, c) {
-            put(st, plan, room, low);
-        }
+    let d = match against_wall(st, plan, room, DESK, 40.0, 21.0, 25.0, LIKE_WINDOW, 36.0) {
+        Some(d) => d,
+        None => return false,
+    };
+    room.keep.pop();
+    let (x, y) = beside(&d, 0.0, depth_of(&d) * 0.5 + 8.5);
+    let c = piece(room, CHAIR, x, y, (d.turn + 2) % 4, 15.0, 15.0, 30.0);
+    let low = piece(room, CHAIR, x, y, (d.turn + 2) % 4, 15.0, 15.0, 25.0);
+    if !put_used(st, plan, room, c, behind(&c)) && !put_used(st, plan, room, low, behind(&low)) {
+        undo(room, pieces, keep);
+        return false;
     }
+    if room.area > 30000.0 {
+        near_wall(st, plan, room, BOOKSHELF, 36.0, 12.0, 58.0, d.x, d.y, 24.0);
+    }
+    true
 }
 
-// A table with chairs on open floor. Returns whether it stands.
-fn dining(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
+// A table with chairs on open floor, from size `first` of the list down. Returns whether it stands.
+fn dining(st: &Storey, plan: &HousePlan, room: &mut Room, first: usize) -> bool {
     let tables: [(f64, f64, i32); 3] = [(62.0, 34.0, 6), (46.0, 32.0, 4), (30.0, 30.0, 2)];
-    for n in 0..tables.len() {
+    for n in first..tables.len() {
         let (wide, deep, seats) = tables[n];
-        let mut list: Vec<(f64, Piece)> = Vec::new();
-        let mut y = room.bounds.y0 + 8.0;
-        while y < room.bounds.y1 {
-            let mut x = room.bounds.x0 + 8.0;
-            while x < room.bounds.x1 {
-                for turn in 0..2 {
-                    let p = piece(room, TABLE, x, y, turn as u8, wide, deep, 25.0);
-                    // room for the chairs all round
-                    let around = piece(room, TABLE, x, y, turn as u8, wide + 2.0, deep + 36.0, 25.0);
-                    if st.fits(plan, room, &p, None) && st.fits(plan, room, &around, None) {
-                        let wider = p.rect().grown(34.0);
-                        let mut score = room.random() * 20.0;
-                        if st.open_rect(&wider, 0.0, false) {
-                            score += 30.0;
-                        }
-                        let cx = (room.bounds.x0 + room.bounds.x1) * 0.5;
-                        let cy = (room.bounds.y0 + room.bounds.y1) * 0.5;
-                        score -= ((x - cx).abs() + (y - cy).abs()) * 0.1;
-                        list.push((score, p));
-                    }
-                }
-                x += 10.0;
-            }
-            y += 10.0;
+        // room for the chairs on both sides, and to pull them out
+        let mut list = floor_spots(st, plan, room, wide + 2.0, deep + if n < 2 { 66.0 } else { 36.0 });
+        for m in 0..list.len() {
+            let p = list[m].1;
+            let cx = (room.bounds.x0 + room.bounds.x1) * 0.5;
+            let cy = (room.bounds.y0 + room.bounds.y1) * 0.5;
+            list[m].0 -= ((p.x - cx).abs() + (p.y - cy).abs()) * 0.1;
+            list[m].1 = piece(room, TABLE, p.x, p.y, p.turn, wide, deep, 25.0);
         }
+        let (pieces, keep) = (room.pieces.len(), room.keep.len());
         if let Some(t) = take(room, &mut list, 0.0) {
             let mut seated = 0;
             let long = width_of(&t);
@@ -1195,7 +1547,7 @@ fn dining(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
                     let (x, y) = beside(&t, u, s * (across * 0.5 + 8.5));
                     let turn = if s < 0.0 { t.turn } else { (t.turn + 2) % 4 };
                     let c = piece(room, CHAIR, x, y, turn, 15.0, 15.0, 30.0);
-                    if seated < seats && put(st, plan, room, c) {
+                    if seated < seats && put_used(st, plan, room, c, behind(&c)) {
                         seated += 1;
                     }
                 }
@@ -1205,96 +1557,128 @@ fn dining(st: &Storey, plan: &HousePlan, room: &mut Room) -> bool {
                 let (x, y) = beside(&t, s * (long * 0.5 + 8.5), 0.0);
                 let turn = if s < 0.0 { (t.turn + 1) % 4 } else { (t.turn + 3) % 4 };
                 let c = piece(room, CHAIR, x, y, turn, 15.0, 15.0, 30.0);
-                if seated < seats && put(st, plan, room, c) {
+                if seated < seats && put_used(st, plan, room, c, behind(&c)) {
                     seated += 1;
                 }
             }
-            if seated >= 2 {
+            if seated >= 2 && (n == 2 || seated * 2 > seats) {
                 rug(st, plan, room, t.x, t.y, t.turn, &[(long + 44.0, across + 52.0), (long + 20.0, across + 36.0)]);
                 return true;
             }
-            // a table nobody can sit at goes again, with its chair
-            while room.pieces.len() > 0 && (room.pieces[room.pieces.len() - 1].kind == CHAIR || room.pieces[room.pieces.len() - 1].kind == TABLE) {
-                let last = room.pieces.pop();
-                if let Some(q) = last {
-                    if q.kind == TABLE {
-                        break;
-                    }
-                }
-            }
-            room.reopen();
+            // a table too few can sit at goes again, with its chairs
+            undo(room, pieces, keep);
         }
     }
     false
 }
 
-// A sofa with what it looks at: coffee table, rug, tv, armchair, lamp.
-fn seating(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
-    let sofas: [(f64, f64); 3] = [(68.0, 30.0), (54.0, 28.0), (42.0, 26.0)];
-    let mut sofa: Option<Piece> = None;
-    for n in 0..sofas.len() {
-        let (wide, deep) = sofas[n];
-        let spots = wall_spots(room, wide, deep, WALL_GAP);
-        let mut list: Vec<(f64, Piece)> = Vec::new();
+// The sideboard for the plates of the table that was placed last, with a picture over it.
+fn sideboard(st: &Storey, plan: &HousePlan, room: &mut Room) {
+    let mut at: Option<(f64, f64)> = None;
+    for n in 0..room.pieces.len() {
+        if room.pieces[n].kind == TABLE {
+            at = Some((room.pieces[n].x, room.pieces[n].y));
+        }
+    }
+    if let Some((x, y)) = at {
+        if let Some(d) = near_wall(st, plan, room, DRESSER, 46.0, 16.0, 25.0, x, y, 24.0) {
+            picture(st, plan, room, Some(d));
+        }
+    }
+}
+
+const SOFAS: [(f64, f64); 3] = [(68.0, 30.0), (54.0, 28.0), (42.0, 26.0)];
+
+// A tv and the sofa that looks at it, close enough to watch: across the room with its back to the wall, or in a deep room out on the
+// floor with a way behind it.
+fn sofa_and_tv(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
+    for n in 0..SOFAS.len() {
+        let (wide, deep) = SOFAS[n];
+        let spots = wall_spots(room, 40.0, 13.0, WALL_GAP);
+        let mut list: Vec<(f64, Piece, Piece)> = Vec::new();
         for m in 0..spots.len() {
             let (x, y, turn) = spots[m];
-            let mut p = piece(room, SOFA, x, y, turn, wide, deep, 28.0);
-            let mut z = front_zone(&p, 10.0);
-            if !st.fits(plan, room, &p, Some(z)) {
-                p.height = 25.0; // a low back goes under a window
-                z = front_zone(&p, 10.0);
-                if !st.fits(plan, room, &p, Some(z)) {
+            let tv = piece(room, TV, x, y, turn, 40.0, 13.0, 36.0);
+            if !st.fits(plan, room, &tv, Some(front_zone(&tv, 40.0))) {
+                continue;
+            }
+            let most = st.ahead(&tv) - deep - WALL_GAP - 1.0;
+            for k in 0..2 {
+                let far = if k == 0 { most } else { 82.0 + room.random() * 16.0 };
+                if (k == 0 && (far < 60.0 || far > 165.0)) || (k == 1 && most - far < 36.0) {
                     continue;
                 }
+                let (sx, sy) = beside(&tv, 0.0, 6.5 + far + deep * 0.5);
+                let mut p = piece(room, SOFA, sx, sy, (turn + 2) % 4, wide, deep, 28.0);
+                let z = front_zone(&p, 10.0);
+                if !st.fits(plan, room, &p, Some(z)) {
+                    p.height = 25.0; // a low back goes under a window
+                    if !st.fits(plan, room, &p, Some(z)) {
+                        continue;
+                    }
+                }
+                let score = st.from_doors(sx, sy) * 0.15 + st.from_doors(x, y) * 0.1 - (far - 95.0).abs() * 0.3 + room.random() * 25.0 + if k == 0 { 20.0 } else { 0.0 };
+                list.push((score, tv, p));
             }
-            let ahead = st.ahead(&p);
-            // close up to a wall is no place for a sofa; a tv across the room is
-            let mut score = ahead.min(170.0) * 0.6 + st.from_doors(x, y) * 0.1 + room.random() * 14.0;
-            if ahead < 60.0 {
-                score -= 80.0;
+        }
+        for _tries in 0..14 {
+            if list.len() == 0 {
+                break;
             }
-            // a wall across the room that takes the tv counts for more than a long view
-            let (dx, dy) = front_of(turn);
-            if ahead > 50.0 && ahead < 250.0 {
-                let far = ahead + deep * 0.5 - 12.0;
-                let tv = piece(room, TV, x + dx * far, y + dy * far, (turn + 2) % 4, 40.0, 13.0, 36.0);
-                if st.fits(plan, room, &tv, None) {
-                    score += 90.0;
+            let mut best = 0;
+            for i in 1..list.len() {
+                if list[i].0 > list[best].0 {
+                    best = i;
                 }
             }
-            list.push((score, p));
+            let (tv, p) = (list[best].1, list[best].2);
+            let (pieces, keep) = (room.pieces.len(), room.keep.len());
+            if put(st, plan, room, tv) && put_used(st, plan, room, p, front_zone(&p, 10.0)) {
+                return Some(p);
+            }
+            undo(room, pieces, keep);
+            let mut rest: Vec<(f64, Piece, Piece)> = Vec::new();
+            for i in 0..list.len() {
+                let q = list[i].2;
+                if q.turn != p.turn || (q.x - p.x).abs() + (q.y - p.y).abs() > 14.0 {
+                    rest.push(list[i]);
+                }
+            }
+            list = rest;
         }
-        sofa = take(room, &mut list, 10.0);
-        if sofa.is_some() {
-            break;
+    }
+    None
+}
+
+// A sofa against a wall in a room that has no place for a tv across from one.
+fn lone_sofa(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
+    for n in 0..SOFAS.len() {
+        let (wide, deep) = SOFAS[n];
+        for low in 0..2 {
+            let height = if low == 0 { 28.0 } else { 25.0 };
+            let s = against_wall(st, plan, room, SOFA, wide, deep, height, LIKE_QUIET, 24.0);
+            if s.is_some() {
+                // (the strip was for the test: the coffee table comes there)
+                room.keep.pop();
+                return s;
+            }
         }
+    }
+    None
+}
+
+// A sofa with what it looks at: tv, coffee table, rug, armchairs, lamp.
+fn seating(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
+    let mut sofa = sofa_and_tv(st, plan, room);
+    if sofa.is_none() {
+        sofa = lone_sofa(st, plan, room);
     }
     let s = match sofa {
         Some(s) => s,
         None => return None,
     };
     let front = depth_of(&s) * 0.5;
-    // the tv on the wall the sofa looks at, as near its axis as it goes
-    let spots = wall_spots(room, 40.0, 13.0, WALL_GAP);
-    let mut list: Vec<(f64, Piece)> = Vec::new();
-    let (dx, dy) = front_of(s.turn);
-    for m in 0..spots.len() {
-        let (x, y, turn) = spots[m];
-        if turn != (s.turn + 2) % 4 {
-            continue;
-        }
-        let far = (x - s.x) * dx + (y - s.y) * dy;
-        let off = ((x - s.x) * dy - (y - s.y) * dx).abs();
-        if far < 60.0 || far > 260.0 || off > 30.0 {
-            continue;
-        }
-        let p = piece(room, TV, x, y, turn, 40.0, 13.0, 36.0);
-        if st.fits(plan, room, &p, None) {
-            list.push((-off - far * 0.05, p));
-        }
-    }
-    take(room, &mut list, 0.0);
-    let offs: [f64; 3] = [0.0, -12.0, 12.0];
+    let offs: [f64; 5] = [0.0, -12.0, 12.0, -24.0, 24.0];
     let mut table: Option<Piece> = None;
     for n in 0..offs.len() {
         let (x, y) = beside(&s, offs[n], front + 12.0 + 10.0);
@@ -1307,16 +1691,21 @@ fn seating(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
     }
     if let Some(t) = table {
         rug(st, plan, room, t.x, t.y, s.turn, &[(width_of(&s) + 30.0, 70.0), (width_of(&s), 56.0), (48.0, 36.0)]);
-        // an armchair at an end of the table, turned to it
+        // an armchair at an end of the table, turned to it; at both in a large room
         let first = if room.random() < 0.5 { -1.0 } else { 1.0 };
         for k in 0..2 {
             let side = if k == 0 { first } else { -first };
             let (x, y) = beside(&t, side * (width_of(&t) * 0.5 + 24.0), 4.0);
             let turn = if side < 0.0 { (s.turn + 1) % 4 } else { (s.turn + 3) % 4 };
             let p = piece(room, ARMCHAIR, x, y, turn, 30.0, 28.0, 25.0);
-            if put(st, plan, room, p) && room.area < 70000.0 {
+            if put(st, plan, room, p) && room.area < 55000.0 {
                 break;
             }
+        }
+        // nothing comes between the table and the tv
+        room.keep.push(front_zone(&t, 30.0));
+        if !room.reached(&front_zone(&t, 30.0)) {
+            room.keep.pop();
         }
     }
     let first = if room.random() < 0.5 { -1.0 } else { 1.0 };
@@ -1334,25 +1723,31 @@ fn seating(st: &Storey, plan: &HousePlan, room: &mut Room) -> Option<Piece> {
 
 fn living(st: &Storey, plan: &HousePlan, room: &mut Room) {
     let sofa = seating(st, plan, room);
-    let shelves: [f64; 2] = [46.0, 30.0];
-    for n in 0..shelves.len() {
-        if against_wall(st, plan, room, BOOKSHELF, shelves[n], 12.0, 60.0, LIKE_CORNER, 18.0).is_some() {
-            break;
-        }
-    }
-    if room.area > 48000.0 {
-        dining(st, plan, room);
-    }
-    fill(st, plan, room);
     if sofa.is_none() {
         against_wall(st, plan, room, ARMCHAIR, 30.0, 28.0, 25.0, LIKE_CORNER, 10.0);
     }
-    extras(st, plan, room);
+    if room.area > 45000.0 && dining(st, plan, room, 0) {
+        sideboard(st, plan, room);
+    }
+    if room.area > 32000.0 {
+        row(st, plan, room, BOOKSHELF, 40.0, 12.0, 60.0, 2);
+    } else {
+        against_wall(st, plan, room, BOOKSHELF, 30.0, 12.0, 60.0, LIKE_CORNER, 24.0);
+    }
+    corners(st, plan, room, 38000.0, &[NOOK, GREEN, STUDY, PAIR, LIBRARY, CHEST]);
+    if room.random() < 0.75 {
+        against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
+    }
+    picture(st, plan, room, None);
+    if room.area > 45000.0 {
+        picture(st, plan, room, None);
+    }
 }
 
 // The next piece of a kitchen's run: beside the last one if it goes there.
 fn run_piece(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64, deep: f64, height: f64, last: Option<Piece>) -> Option<Piece> {
-    let zone = 24.0;
+    // (a fridge at the end of a run that turns the corner still opens)
+    let zone = if kind == FRIDGE { 36.0 } else { 24.0 };
     let mut spots = wall_spots(room, wide, deep, WALL_GAP);
     if let Some(l) = last {
         for k in 0..2 {
@@ -1382,9 +1777,10 @@ fn run_piece(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64
                         let s = if side == 0 { -1.0 } else { 1.0 };
                         let (nx, ny) = beside(&p, s * (k as f64) * 27.0, (20.0 - deep) * 0.5);
                         let next = piece(room, COUNTER, nx, ny, turn, 24.0, 20.0, 30.0);
-                        if st.fits(plan, room, &next, None) {
-                            run += 1.0;
+                        if !st.fits(plan, room, &next, None) {
+                            break;
                         }
+                        run += 1.0;
                     }
                     // one side counts: the fridge belongs at an end of the run
                     more = more.max(run);
@@ -1395,6 +1791,34 @@ fn run_piece(st: &Storey, plan: &HousePlan, room: &mut Room, kind: u8, wide: f64
         list.push((score, p));
     }
     take(room, &mut list, zone)
+}
+
+// Two worktops on the floor before the kitchen's run, a passage away from its piece `l`.
+fn island(st: &Storey, plan: &HousePlan, room: &mut Room, l: &Piece) {
+    let (pieces, keep) = (room.pieces.len(), room.keep.len());
+    let offs: [f64; 5] = [0.0, -30.0, 30.0, -60.0, 60.0];
+    for n in 0..offs.len() {
+        let mut stands = true;
+        for k in 0..2 {
+            let s = if k == 0 { -1.0 } else { 1.0 };
+            let (x, y) = beside(l, offs[n] + s * 17.3, depth_of(l) * 0.5 + 52.0);
+            let p = piece(room, COUNTER, x, y, (l.turn + 2) % 4, 34.0, 20.0, 30.0);
+            stands = stands && put(st, plan, room, p);
+        }
+        let mut seats = 0;
+        for k in 0..2 {
+            let s = if k == 0 { -1.0 } else { 1.0 };
+            let (x, y) = beside(l, offs[n] + s * 17.3, depth_of(l) * 0.5 + 71.0);
+            let c = piece(room, CHAIR, x, y, (l.turn + 2) % 4, 15.0, 15.0, 30.0);
+            if stands && put_used(st, plan, room, c, behind(&c)) {
+                seats += 1;
+            }
+        }
+        if stands && seats > 0 {
+            return;
+        }
+        undo(room, pieces, keep);
+    }
 }
 
 fn kitchen(st: &Storey, plan: &HousePlan, room: &mut Room) {
@@ -1422,9 +1846,26 @@ fn kitchen(st: &Storey, plan: &HousePlan, room: &mut Room) {
     if counters == 0 {
         run_piece(st, plan, room, COUNTER, 24.0, 18.0, 25.0, last);
     }
-    dining(st, plan, room);
-    fill(st, plan, room);
-    extras(st, plan, room);
+    // a large kitchen has an island to work at before its run, with stools on the far side
+    if room.area > 48000.0 {
+        if let Some(l) = last {
+            island(st, plan, room, &l);
+        }
+    }
+    if dining(st, plan, room, 0) && room.area > 26000.0 {
+        sideboard(st, plan, room);
+    }
+    // the larder: shelves at the end of the run
+    if room.area > 30000.0 {
+        if let Some(l) = last {
+            near_wall(st, plan, room, BOOKSHELF, 34.0, 14.0, 60.0, l.x, l.y, 24.0);
+        }
+    }
+    corners(st, plan, room, 60000.0, &[LIBRARY, GREEN, CHEST, GAMES, GREEN, NOOK]);
+    if room.random() < 0.75 {
+        against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
+    }
+    picture(st, plan, room, None);
 }
 
 fn bathroom(st: &Storey, plan: &HousePlan, room: &mut Room) {
@@ -1444,28 +1885,60 @@ fn bathroom(st: &Storey, plan: &HousePlan, room: &mut Room) {
         basin = against_wall(st, plan, room, BASIN, 18.0, 13.0, 25.0, LIKE_CORNER, 12.0);
     }
     if let Some(b) = basin {
-        let (x, y) = beside(&b, 0.0, -depth_of(&b) * 0.5 - WALL_GAP + 1.3);
-        let mut m = piece(room, MIRROR, x, y, b.turn, width_of(&b), 1.5, 20.0);
-        m.base = 34.0;
-        put(st, plan, room, m);
+        mirror(st, plan, room, &b);
+        // a second one beside it where a family washes, and the towels
+        if room.area > 24000.0 {
+            for k in 0..2 {
+                let s = if k == 0 { -1.0 } else { 1.0 };
+                let (x, y) = beside(&b, s * (width_of(&b) + 8.0), 0.0);
+                let two = piece(room, BASIN, x, y, b.turn, width_of(&b), depth_of(&b), b.height);
+                if put_used(st, plan, room, two, front_zone(&two, 16.0)) {
+                    mirror(st, plan, room, &two);
+                    break;
+                }
+            }
+        }
+        if room.area > 16000.0 {
+            near_wall(st, plan, room, DRESSER, 34.0, 15.0, 25.0, b.x, b.y, 20.0);
+        }
     }
     if room.area > 30000.0 {
-        against_wall(st, plan, room, DRESSER, 34.0, 15.0, 25.0, LIKE_CORNER, 16.0);
+        against_wall(st, plan, room, BOOKSHELF, 30.0, 12.0, 44.0, LIKE_CORNER, 20.0);
         against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
     }
 }
 
+// The hall: what one takes off on coming in stands by the front door, and one upstairs or a large one is a room to sit in too.
 fn hall(st: &Storey, plan: &HousePlan, room: &mut Room) {
-    against_wall(st, plan, room, SHOE_CABINET, 32.0, 13.0, 19.0, LIKE_CORNER, 12.0);
-    if room.floor == 0 {
-        against_wall(st, plan, room, COAT_STAND, 12.0, 12.0, 54.0, LIKE_CORNER, 0.0);
-    } else {
-        against_wall(st, plan, room, BOOKSHELF, 34.0, 12.0, 44.0, LIKE_CORNER, 16.0);
+    // the front door, or the head of the stair
+    let mut at = ((room.bounds.x0 + room.bounds.x1) * 0.5, (room.bounds.y0 + room.bounds.y1) * 0.5);
+    let mut turn = if room.bounds.x1 - room.bounds.x0 > room.bounds.y1 - room.bounds.y0 { 1 } else { 0 };
+    for n in 0..st.geo.stairs.len() {
+        let s = &st.geo.stairs[n];
+        if !s.from_here {
+            at = ((s.head.x0 + s.head.x1) * 0.5, (s.head.y0 + s.head.y1) * 0.5);
+        }
     }
-    against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
-    // a runner down the middle of the longer way
-    let along_x = room.bounds.x1 - room.bounds.x0 > room.bounds.y1 - room.bounds.y0;
-    let turn = if along_x { 1 } else { 0 };
+    let mut front = false;
+    for n in 0..st.geo.holes.len() {
+        let h = &st.geo.holes[n];
+        if !h.door || h.side < 0 || (h.a != room.index as i32 && h.b != room.index as i32) || (front && h.side != 1) {
+            continue;
+        }
+        let u = (h.lo + h.hi) * 0.5;
+        let v = if h.side == 0 || h.side == 2 { h.t1 } else { h.t0 };
+        at = if h.along_x { (u, v) } else { (v, u) };
+        turn = if h.along_x { 0 } else { 1 };
+        front = true;
+    }
+    if front {
+        let shoes = near_wall(st, plan, room, SHOE_CABINET, 32.0, 13.0, 19.0, at.0, at.1, 20.0);
+        near_wall(st, plan, room, COAT_STAND, 12.0, 12.0, 54.0, at.0, at.1, 0.0);
+        if let Some(s) = shoes {
+            mirror(st, plan, room, &s);
+        }
+    }
+    // a runner on the way in
     let mut list: Vec<(f64, Piece)> = Vec::new();
     let mut y = room.bounds.y0 + 8.0;
     while y < room.bounds.y1 {
@@ -1473,18 +1946,24 @@ fn hall(st: &Storey, plan: &HousePlan, room: &mut Room) {
         while x < room.bounds.x1 {
             let p = piece(room, RUG, x, y, turn, 28.0, 66.0, 1.0);
             if st.fits(plan, room, &p, None) {
-                list.push((room.random() * 100.0, p));
+                list.push((-(x - at.0).abs() - (y - at.1).abs(), p));
             }
-            x += 8.0;
+            x += 4.0;
         }
-        y += 8.0;
+        y += 4.0;
     }
     take(room, &mut list, 0.0);
-    if room.area > 30000.0 {
-        against_wall(st, plan, room, DRESSER, 44.0, 15.0, 25.0, LIKE_CORNER, 12.0);
+    if room.area > 24000.0 {
+        if let Some(d) = against_wall(st, plan, room, DRESSER, 44.0, 15.0, 25.0, LIKE_QUIET, 24.0) {
+            picture(st, plan, room, Some(d));
+        }
     }
-    fill(st, plan, room);
-    picture(st, plan, room, None);
+    if front {
+        corners(st, plan, room, 24000.0, &[GREEN, PAIR, LIBRARY, NOOK, ROBES, GREEN, STUDY]);
+    } else {
+        corners(st, plan, room, 14000.0, &[LIBRARY, PAIR, GREEN, NOOK, STUDY, ROBES, GREEN]);
+    }
+    against_wall(st, plan, room, PLANT, 14.0, 14.0, 30.0, LIKE_CORNER, 0.0);
     picture(st, plan, room, None);
 }
 
@@ -1514,12 +1993,14 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
         nx: nx,
         ny: ny,
         base: vec![false; nx * ny],
+        ways: vec![false; nx * ny],
         open: Vec::new(),
         goals: Vec::new(),
         group: Vec::new(),
         faces: Vec::new(),
         pieces: Vec::new(),
         keep: Vec::new(),
+        near: (0.0, 0.0),
         seed: room_tint(seed, floor, index),
         draws: 0,
         house: house,
@@ -1575,6 +2056,9 @@ fn new_room(st: &Storey, plan: &HousePlan, floor: usize, index: usize, seed: u32
             continue;
         }
         let seen = room.flood(&room.base, &room.goals[first]);
+        for n in 0..seen.len() {
+            room.ways[n] = room.ways[n] || seen[n];
+        }
         for g in first..room.goals.len() {
             if any_of(&seen, &room.goals[g]) {
                 room.group[g] = first;
@@ -1628,9 +2112,17 @@ pub fn furnish(plan: &HousePlan, width: f64, depth: f64, seed: u32) -> Vec<Piece
 
 // The same for room r of storey k alone, added to `out`: a room a frame is what a game can spare (a house takes several milliseconds).
 pub fn furnish_room(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, out: &mut Vec<Piece>) {
+    furnish_round(plan, width, depth, seed, k, r, &Vec::new(), out);
+}
+
+// The same with places that nothing may stand in: ways through the room that its doors do not tell of.
+pub fn furnish_round(plan: &HousePlan, width: f64, depth: f64, seed: u32, k: usize, r: usize, ways: &Vec<Rect>, out: &mut Vec<Piece>) {
     let house = house_colour(seed);
     let st = Storey { geo: floor_geo(plan, width, depth, k), cells: cell_rooms(plan, k), w: width, d: depth };
     let mut room = new_room(&st, plan, k, r, seed, house);
+    for n in 0..ways.len() {
+        room.keep.push(ways[n]);
+    }
     if room.kind == ROOM_BEDROOM {
         bedroom(&st, plan, &mut room);
     } else if room.kind == ROOM_LIVING {

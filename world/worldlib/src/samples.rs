@@ -18,7 +18,10 @@ pub struct Sample {
     pub spec: HouseSpec,
 }
 
-pub const LOBBY: u8 = crate::civic::SERVICE; // the kind of a room that is only gone through
+// Is a room only gone through? The halls of the public buildings and the stairwells of the flats.
+pub fn passage(kind: u8) -> bool {
+    kind == crate::civic::SERVICE || kind == crate::flats::STAIRWELL
+}
 
 fn lot(civic: u8, n: u32, w: f64, d: f64, storeys: i32) -> HouseSpec {
     // (the lot names the house: its place is the seed of what is in it)

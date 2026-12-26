@@ -18,7 +18,7 @@ use worldlib::samples::{samples, Sample};
 
 const BODY: f64 = 14.0;
 const STEP: f64 = 4.0;
-const POCKET: f64 = 500.0; // square units of standing room (places for a body's middle) that make a pocket
+const POCKET: f64 = 784.0; // square units of standing room (places for a body's middle) that make a pocket: a body's own width squared
 const REACH: f64 = 30.0;
 const BARE: f64 = 0.045;
 const NAMES: [&str; 6] = ["window", "door", "pocket", "use", "back", "bare"];
@@ -249,7 +249,7 @@ fn look(ctx: &Ctx, seed: &Seed, s: &Sample) -> (Vec<Fault>, usize, f64, f64) {
             floor_area += area;
             under += used;
             // (a stair hall, a landing and a storey of a tower are to go through)
-            let through = room.kind == worldlib::samples::LOBBY || h.stairs.iter().any(|q| q.floor == k || q.floor + 1 == k) && slot.plan.floors[k].rooms.len() == 1;
+            let through = worldlib::samples::passage(room.kind) || h.stairs.iter().any(|q| q.floor == k || q.floor + 1 == k) && slot.plan.floors[k].rooms.len() == 1;
             if area > 12000.0 && used < area * BARE && !through {
                 out.push(Fault { what: 5, text: format!("floor {} room {} (kind {}): {:.1} percent of {:.0} square units", k, r, room.kind, used / area * 100.0, area) });
             }
