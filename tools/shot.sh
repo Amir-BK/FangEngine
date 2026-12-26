@@ -17,5 +17,5 @@ echo "[[${FRAMES:-900},0]]" > build/shots/$n.json
 export MSYS_NO_PATHCONV=1
 node bridge/snapshot.mjs --script build/shots/$n.json --out build/shots/$n.png -- wsl -d rattle -u root -- env \
   VK_ICD_FILENAMES=/opt/mesa-dzn/share/vulkan/icd.d/dzn_icd.x86_64.json LD_LIBRARY_PATH=/usr/lib/wsl/lib \
-  FANG_VK_SIZE=${SIZE:-1280x720} FANG_VK_START=$x,$y,$a,$h,$p "$@" "$W/build/worldvk-rustc" 2>&1 | grep -E "^wrote|error" || true
+  FANG_VK_SIZE=${SIZE:-1280x720} FANG_VK_START=$x,$y,$a,$h,$p "$@" "$W/build/worldvk-rustc" 2>&1 | grep -E "^wrote|^skyscene|error" || true
 sha1sum build/shots/$n.png
