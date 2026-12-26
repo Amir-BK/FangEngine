@@ -1,12 +1,12 @@
 //! The island and who is on it: where everybody stands, and what is still to be done of what they pressed. The ground, the walls and the
 //! step itself are asked of worldlib (its walker.rs), which the clients walk with too. It has the book of doors as well: what is in it is so. What
-//! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars and bicycles and who sits in them in rides.rt.
+//! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars, bicycles and aircraft and who sits in them in rides.rt.
 
 use crate::dice::Dice;
 use crate::ground::{seen, Ground, Rounds};
 use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
-use crate::rides::{Out, Rides, Seating, Want};
+use crate::rides::{self, Out, Rides, Seating, Want};
 use areas::book;
 use areas::carry::{self, Cell, Owed};
 use areas::graves::Grave;
@@ -25,6 +25,7 @@ use worldlib::character::Character;
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::fleet;
+use worldlib::fleetair;
 use worldlib::obstacle::Obstacle;
 use worldlib::people::Outfit;
 use worldlib::standin::{every, SWING};
@@ -39,6 +40,10 @@ const VIEW: i32 = 4;
 /// The most that is built ahead in a step: chunks, and houses' plans or rooms.
 const CHUNKS_A_STEP: i32 = 4;
 const ROOMS_A_STEP: i32 = 3;
+/// Why one is carried off, as wire's Moved has it: a zombie has caught it; its aircraft has crashed; it came down too fast.
+const CAUGHT: u8 = 1;
+const CRASHED: u8 = 2;
+const FELL: u8 = 3;
 /// Pieces of rooms that are made in a step at the most, while less than so many microseconds of it have gone by.
 const ROOMS_MOST: u32 = 40;
 const MAKES_FOR: u128 = 14000;
@@ -172,8 +177,12 @@ impl Player {
     /// Its player is there (again), with a new line: what the old one still had to say is void. Its turn is 0 again; one that still sits
     /// somewhere (`aboard`) gets the next, and is told.
     pub fn joins(&mut self, aboard: bool) {
+        // (one in the air is there still: it has fallen on without the line)
+        let dive = self.seat.dive;
         self.seat = Seating::new();
-        if aboard {
+        if let Some(d) = dive {
+            self.seat.jumps(d);
+        } else if aboard {
             self.seat.changes(0);
         }
         if !self.here {
@@ -192,9 +201,9 @@ impl Player {
 
     /// A zombie has caught it: a spot is looked for, as for one who has only just come. What it wears and carries stays with it.
     #[unconfined]
-    pub fn is_caught(&mut self) {
+    pub fn is_caught(&mut self, why: u8) {
         self.is_lost();
-        self.moved = 1;
+        self.moved = why;
         let s = self.feet.seen();
         self.left = Some(Place { x: s.x, y: s.y, z: s.z });
     }
@@ -455,7 +464,7 @@ pub fn up_to_32(bytes: &[u8]) -> Vec<u8>
 }
 
 /// A player as it is saved. (Nothing of it is longer than wire has it; what were would be left out.)
-fn folk_of(p: &Player) -> Folk
+fn folk_of(p: &Player, stands: &Feet, placed: bool) -> Folk
     ensures { areas_folk_short result }
 {
     let mut name: Vec<u8> = Vec::new();
@@ -466,9 +475,9 @@ fn folk_of(p: &Player) -> Folk
     if p.looks.len() <= 16 {
         looks.extend_from_slice(&p.looks);
     }
-    let f = &p.feet;
+    let f = stands;
     let feet = Own { x: f.x, y: f.y, z: f.z, road: f.road, depth: f.depth, yaw: f.yaw, speed: f.speed, aside: f.aside, legs: f.legs, state: f.state };
-    Folk { who: p.who, hash: up_to_32(&p.hash), name, looks, placed: if p.placed { 1 } else { 0 }, feet, spent: p.spent }
+    Folk { who: p.who, hash: up_to_32(&p.hash), name, looks, placed: if placed { 1 } else { 0 }, feet, spent: p.spent }
 }
 
 impl Island {
@@ -650,7 +659,7 @@ impl Island {
 
     /// The figure of the player at `at` takes the steps it may.
     #[unconfined]
-    fn walk(&mut self, at: usize) {
+    fn walk(&mut self, at: usize, now: u64) {
         if at >= self.players.len() {
             return;
         }
@@ -672,13 +681,28 @@ impl Island {
                 self.clear_of_vehicles(at);
             }
         }
+        // one in the air without a line goes on falling, a step for a step, as with nothing pressed
+        if at < self.players.len() && self.players[at].alone > 0 {
+            if let Some(d) = self.players[at].seat.dive {
+                let press = fleetair::still_diving(&d);
+                self.dives(at, &press, now);
+                return;
+            }
+        }
         while at < self.players.len() && self.players[at].waiting.len() > 0 {
             if !self.players[at].pace.take() {
                 break;
             }
             let a = self.players[at].waiting.remove(0);
-            let press = if self.players[at].seat.counts(a.turn) { a.press } else { fleet::still(&a.press) };
             let who = self.players[at].who;
+            if let Some(d) = self.players[at].seat.dive {
+                let press = if self.players[at].seat.counts(a.turn) { a.press } else { fleetair::still_diving(&d) };
+                self.players[at].answered = a.seq;
+                self.players[at].aim = press.yaw;
+                self.dives(at, &press, now);
+                continue;
+            }
+            let press = if self.players[at].seat.counts(a.turn) { a.press } else { self.rides.still(who, &a.press) };
             let (inside, place) = self.rides.seated(who);
             let mut fell = false;
             if inside == 0 {
@@ -702,18 +726,66 @@ impl Island {
                 self.players[at].answered = a.seq;
                 self.players[at].aim = press.yaw;
                 if fell {
-                    // (the rest of its inputs wait for the next step: it is out of its seat only when everybody has moved)
-                    self.players[at].seat.falls();
+                    // (the rest of its inputs wait for the next step: it is out of its seat only when everybody has moved. Whose
+                    // aircraft has crashed is carried off then, `carry`.)
+                    if self.rides.kind_of(who) == Some(fleet::BIKE) {
+                        self.players[at].seat.falls();
+                    }
                     break;
                 }
             }
         }
     }
 
+    /// One step of the fall of the player at `at`, who is in the air, by that input; and if it ends with it, the figure that stands there, or
+    /// who is carried off because nobody comes down so fast and lives.
+    #[unconfined]
+    fn dives(&mut self, at: usize, press: &Press, now: u64) {
+        if at >= self.players.len() {
+            return;
+        }
+        let mut d = match self.players[at].seat.dive {
+            Some(d) => d,
+            None => return,
+        };
+        let c = self.players[at].feet.chunk();
+        self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+        let end = fleetair::dive(&self.world, &mut d, press);
+        let landed = match end {
+            Some(l) => l,
+            None => {
+                if at < self.players.len() {
+                    let p = &mut self.players[at];
+                    p.seat.dive = Some(d);
+                    p.feet = fleetair::feet_of(&d);
+                }
+                return;
+            }
+        };
+        let c = fleetair::feet_of(&d).chunk();
+        self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+        let feet = fleetair::lands(&self.world, &landed, &mut self.near);
+        if at >= self.players.len() {
+            return;
+        }
+        let p = &mut self.players[at];
+        p.seat.lands();
+        p.feet = feet;
+        let who = p.who;
+        if fleetair::kills(&landed) {
+            self.carried_off(who, FELL, now);
+        }
+    }
+
+    /// Is the figure of the player at `at` off the ground: in a vehicle, or in the air?
+    fn is_up(&self, at: usize) -> bool {
+        at < self.players.len() && (self.players[at].seat.dive.is_some() || self.rides.aboard(self.players[at].who))
+    }
+
     /// Saved in a seat, or in a world without vehicles: where a car or bicycle stands now, it is put beside it.
     #[unconfined]
     fn clear_of_vehicles(&mut self, at: usize) {
-        if at >= self.players.len() || self.rides.aboard(self.players[at].who) {
+        if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
             return;
         }
         let feet = self.players[at].feet;
@@ -763,7 +835,7 @@ impl Island {
         let p = &mut self.players[at];
         // (every try costs, whatever comes of it)
         p.busy = HANDS;
-        let free = p.alone == 0 && p.feet.state & (SWIMS | CLIMBS) == 0 && !p.seat.is_down();
+        let free = p.alone == 0 && p.feet.state & (SWIMS | CLIMBS) == 0 && !p.seat.is_down() && p.seat.dive.is_none();
         if let Some(seat) = self.rides.board(&mut self.world, p.who, &p.feet, free, want, &eyes, now, &mut self.near) {
             p.feet = seat;
             p.seat.changes(0);
@@ -774,7 +846,19 @@ impl Island {
     /// The player at `at` wants out: it gets out if it is slow enough and there is room.
     #[unconfined]
     fn leave(&mut self, at: usize, now: u64) {
+        if at >= self.players.len() || self.players[at].seat.dive.is_some() {
+            return;
+        }
+        // out of one that flies, from every place: into the air
+        let jumps = self.rides.jump(self.players[at].who, now);
         if at >= self.players.len() {
+            return;
+        }
+        if let Some(d) = jumps {
+            let p = &mut self.players[at];
+            p.busy = HANDS;
+            p.seat.jumps(d);
+            p.feet = fleetair::feet_of(&d);
             return;
         }
         let p = &mut self.players[at];
@@ -792,6 +876,21 @@ impl Island {
         if at >= self.players.len() {
             return;
         }
+        // in the air: on the ground below, or if there is none (the sea, no room) a spot as one that arrives
+        if let Some(d) = self.players[at].seat.dive {
+            let c = fleetair::feet_of(&d).chunk();
+            let _ = self.world.settle(c[0], c[1], walker::NEAR);
+            let below = fleetair::below(&self.world, f64::from_bits(d.at[0]), f64::from_bits(d.at[1]), 0, &mut self.near);
+            if at < self.players.len() {
+                let p = &mut self.players[at];
+                p.seat.changes(how);
+                match below {
+                    Some(feet) => p.feet = feet,
+                    None => p.is_lost(),
+                }
+            }
+            return;
+        }
         let p = &mut self.players[at];
         match self.rides.out(&mut self.world, p.who, true, &mut self.near, now) {
             Out::Beside(feet) => {
@@ -807,7 +906,8 @@ impl Island {
         }
     }
 
-    /// What rolls by itself takes its step, everybody aboard goes with its seat, and riders who have come off get out.
+    /// What rolls by itself takes its step, everybody aboard goes with its seat, riders who have come off get out, and who was aboard an
+    /// aircraft that has crashed is carried off.
     #[unconfined]
     fn carry(&mut self, now: u64) {
         let mut lines: Vec<u16> = Vec::new();
@@ -832,6 +932,9 @@ impl Island {
             }
             at += 1;
         }
+        for who in self.rides.crashed() {
+            self.carried_off(who, CRASHED, now);
+        }
     }
 
     /// The vehicles that the player at `at` is told roll near it.
@@ -842,7 +945,19 @@ impl Island {
         if at >= self.players.len() {
             return Vec::new();
         }
-        self.rides.rolling(&self.world, self.players[at].who, &self.players[at].feet)
+        let (who, feet) = (self.players[at].who, self.players[at].feet);
+        let mut list = self.rides.rolling(&self.world, who, &feet);
+        // (who is in the air is told of as what moves is, and not as who walks: main.rt)
+        'divers: for p in self.players.iter() {
+            if let Some(d) = p.seat.dive {
+                if p.here && p.who != who && list.len() < 64 {
+                    if let Some(r) = rides::diver_rolls(&d, p.who, &feet) {
+                        list.push(r);
+                    }
+                }
+            }
+        }
+        list
     }
 
     /// The fists of the player at `at`: a blow, if it wants one and it is time.
@@ -851,12 +966,12 @@ impl Island {
         if at >= self.players.len() {
             return;
         }
-        let aboard = self.rides.aboard(self.players[at].who);
+        let up = self.is_up(at);
         if at >= self.players.len() {
             return;
         }
         let p = &mut self.players[at];
-        let can = p.set && p.alone == 0 && p.feet.state & SWIMS == 0 && p.feet.state & CLIMBS == 0 && !aboard;
+        let can = p.set && p.alone == 0 && p.feet.state & SWIMS == 0 && p.feet.state & CLIMBS == 0 && !up;
         let (fists, falls) = strikes(&p.fists, can, every());
         p.fists = fists;
         if falls {
@@ -871,16 +986,22 @@ impl Island {
         let mut caught: Vec<u16> = Vec::new();
         std::mem::swap(&mut caught, &mut self.horde.standin.caught);
         for &who in caught.iter() {
-            if let Some(i) = index_of(&self.players, who) {
-                if i < self.players.len() && self.players[i].placed {
-                    self.put_out(i, 2, now);
-                    if i < self.players.len() {
-                        self.players[i].is_caught();
-                    }
+            self.carried_off(who, CAUGHT, now);
+        }
+    }
+
+    /// Player `who` is out of any seat and at a landing place, as one that has only just come. `why` as wire's Moved has it.
+    #[unconfined]
+    fn carried_off(&mut self, who: u16, why: u8, now: u64) {
+        if let Some(i) = index_of(&self.players, who) {
+            if i < self.players.len() && self.players[i].placed {
+                self.put_out(i, 2, now);
+                if i < self.players.len() {
+                    self.players[i].is_caught(why);
                 }
             }
-            self.horde.forget(who);
         }
+        self.horde.forget(who);
     }
 
     /// Is all there that the next steps of this figure ask for?
@@ -927,8 +1048,8 @@ impl Island {
         if at >= self.players.len() || self.players[at].works.len() == 0 {
             return;
         }
-        // (from a seat one opens no door and no cupboard; `spot` and `reaches` see to what lies on the ground)
-        let aboard = self.rides.aboard(self.players[at].who);
+        // (from a seat or in the air one opens no door and no cupboard; `spot` and `reaches` see to what lies on the ground)
+        let aboard = self.is_up(at);
         if at >= self.players.len() || self.players[at].works.len() == 0 {
             return;
         }
@@ -962,7 +1083,7 @@ impl Island {
     /// Can the figure of the player at `at` reach what lies at that place?
     #[unconfined]
     fn reaches(&mut self, at: usize, x: u32, y: u32, z: u32) -> bool {
-        if at >= self.players.len() || self.rides.aboard(self.players[at].who) || at >= self.players.len() {
+        if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
             return false;
         }
         let feet = self.players[at].feet;
@@ -1065,10 +1186,10 @@ impl Island {
         self.ground.next = after(spot.id);
     }
 
-    /// Where the next thing that the player at `at` lets go of comes to lie. None: it swims, or it sits in a vehicle.
+    /// Where the next thing that the player at `at` lets go of comes to lie. None: it swims, or it is off the ground.
     #[unconfined]
     fn spot(&mut self, at: usize, now: u64) -> Option<Spot> {
-        if at >= self.players.len() || self.rides.aboard(self.players[at].who) || at >= self.players.len() {
+        if at >= self.players.len() || self.is_up(at) || at >= self.players.len() {
             return None;
         }
         let feet = self.players[at].feet;
@@ -1274,6 +1395,22 @@ impl Island {
         self.houses.secret = k.secret;
     }
 
+    /// Where a save has a player: one in the air, or in an aircraft that flies, on the ground below it, as one who has to get out; and if there
+    /// is no ground there, nowhere, so that a spot is looked for when it comes back.
+    #[unconfined]
+    fn on_the_ground(&self, p: &Player) -> (Feet, bool) {
+        let mut near: Vec<Obstacle> = Vec::new();
+        let below = match p.seat.dive {
+            Some(d) => Some(fleetair::below(&self.world, f64::from_bits(d.at[0]), f64::from_bits(d.at[1]), 0, &mut near)),
+            None => self.rides.grounds(&self.world, p.who, &mut near),
+        };
+        match below {
+            Some(Some(feet)) => (feet, p.placed),
+            Some(None) => (p.feet, false),
+            None => (p.feet, p.placed),
+        }
+    }
+
     /// What is to be saved. `word`: the password that holds, `given`: the one that the server was started with.
     #[unconfined]
     pub fn remember(&self, at: u64, word: &str, given: &str) -> Whole
@@ -1282,7 +1419,8 @@ impl Island {
         let mut folk: Vec<Folk> = Vec::new();
         'folk: for p in self.players.iter() {
             if folk.len() < 65535 {
-                folk.push(folk_of(p));
+                let (stands, placed) = self.on_the_ground(p);
+                folk.push(folk_of(p, &stands, placed));
             }
         }
         let mut bags: Vec<Bagged> = Vec::new();
@@ -1366,8 +1504,14 @@ impl Island {
             // (who sits in a vehicle looks out of the vehicle's own eyes, below)
             if p.here && (p.placed || p.tries > 0) && !self.rides.aboard(p.who) {
                 // (a chunk's border is crossed in one step, and then the rooms of five more chunks have to be there: made in that step they took 43 ms)
-                for c in p.feet.chunks_soon() {
-                    eyes.push(c);
+                if let Some(d) = p.seat.dive {
+                    for c in fleetair::dive_soon(&d) {
+                        eyes.push(c);
+                    }
+                } else {
+                    for c in p.feet.chunks_soon() {
+                        eyes.push(c);
+                    }
                 }
             }
         }
@@ -1386,7 +1530,7 @@ impl Island {
         while at < self.players.len() {
             if self.players[at].here {
                 if self.players[at].placed {
-                    self.walk(at);
+                    self.walk(at, now);
                 } else {
                     self.arrive(at, dice);
                 }
@@ -1403,7 +1547,7 @@ impl Island {
             }
             at += 1;
         }
-        self.rides.rest(&mut self.world);
+        self.rides.rest(&mut self.world, now);
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.horde.step(&self.world, &self.players, &self.rides, &self.home);
         self.take_away(now);

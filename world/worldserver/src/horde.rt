@@ -9,7 +9,7 @@ use minds::senses::{self, Ear, Track};
 use minds::standin::{self as rules, Act, Blow};
 use wire::near;
 use wire::tell::{self, Tell};
-use worldlib::fleet::{BIKE, CAR};
+use worldlib::fleet::{BIKE, CAR, HELICOPTER, PLANE};
 use worldlib::horde::{residents, Body, Herd, Resident, Wish};
 use worldlib::standin::loud;
 use worldlib::walker::{Feet, SNEAKS, SWIMS};
@@ -17,7 +17,7 @@ use worldlib::world::World;
 
 use crate::dice::Dice;
 use crate::island::{shifted, Player};
-use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD};
+use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD, WRECK_HEARD};
 use crate::standin::{self, Quarry as Prey, Standin};
 
 /// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
@@ -66,9 +66,9 @@ struct Figure {
     area: (u16, u16),
     speed: u16,
     since: u32,
-    /// It sits in a car: none sees it or gets hold of it.
+    /// It sits in a car or an aircraft: none sees it or gets hold of it.
     unseen: bool,
-    /// It sits in a car or on a bicycle: it makes no steps.
+    /// It sits in a car, in an aircraft or on a bicycle: it makes no steps.
     rides: bool,
 }
 
@@ -157,7 +157,7 @@ fn find(figures: &[Figure], who: u16) -> Option<Figure> {
     None
 }
 
-/// Where somebody is whom a zombie can get hold of: not one who has only just come, nor one who sits in a car.
+/// Where somebody is whom a zombie can get hold of: not one who has only just come, nor one who sits in a car or an aircraft.
 fn known(figures: &[Figure], who: u16) -> Option<Feet> {
     match find(figures, who) {
         Some(f) if f.since >= UNNOTICED && !f.unseen => Some(f.feet),
@@ -208,7 +208,9 @@ impl Horde {
                 let s = p.feet.seen();
                 let c = p.feet.chunk();
                 let kind = rides.kind_of(p.who);
-                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: kind == Some(CAR), rides: kind == Some(CAR) || kind == Some(BIKE) });
+                // (nor one who is in the air)
+                let shut = kind == Some(CAR) || kind == Some(PLANE) || kind == Some(HELICOPTER) || p.seat.dive.is_some();
+                out.push(Figure { who: p.who, feet: p.feet, at: Place { x: s.x, y: s.y, z: s.z }, area: (shifted(c[0]), shifted(c[1])), speed: s.speed, since: if p.is_ready() { p.since } else { 0 }, unseen: shut, rides: shut || kind == Some(BIKE) });
             }
         }
         out
@@ -399,7 +401,7 @@ impl Horde {
         }
     }
 
-    /// What the vehicles make: an engine that moves, every 18 steps as steps are; a car that runs into something; a bicycle's bell.
+    /// What the vehicles make: an engine that moves, every 18 steps as steps are; a car or an aircraft that runs into something; a bicycle's bell.
     #[unconfined]
     fn vehicles(&mut self, world: &World, rides: &Rides) {
         for m in rides.motors(world) {
@@ -410,7 +412,7 @@ impl Horde {
         }
         for h in rides.heard() {
             // (a crash and a bell as in the game for one, where who comes off a bicycle is not heard by them)
-            let loud = if h.what == CRASH_HEARD { SHRIEK } else if h.what == BELL_HEARD { CRY } else { 0 };
+            let loud = if h.what == CRASH_HEARD || h.what == WRECK_HEARD { SHRIEK } else if h.what == BELL_HEARD { CRY } else { 0 };
             if loud > 0 {
                 let s = h.at.seen();
                 self.noise(Place { x: s.x, y: s.y, z: s.z }, loud);
@@ -481,7 +483,7 @@ impl Horde {
         };
         let after = z.head.mind == Mind::Sees || z.head.mind == Mind::Hunts;
         let heard = if after || seen.is_some() || z.head.rest > 0 { None } else { self.hears(world, &z, count) };
-        // (one who has got into a car is not known of any more: it goes to look where it saw them last)
+        // (one who has got into a car or an aircraft is not known of any more: it goes to look where it saw them last)
         let lost = match find(figures, z.head.after) {
             Some(f) if z.head.after != 0 && !f.unseen => Some(f.at),
             _ => None,

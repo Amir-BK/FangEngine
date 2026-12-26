@@ -8,15 +8,20 @@
 //   netwalk back URL WORD KEPT       which this looks at
 //   netwalk again URL WORD           on a server with --sooner 540: what comes back when nobody is near, and only then (ground.rs)
 //   netwalk window-save IN OUT, window URL WORD [ACTIONS]   what the inventory window asks of the server, see window.rs
+//   netwalk restamp IN OUT          OUT is IN (a save of format 6, tools/fixtures/save6-vehicles.bin) with this island's stamp
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
+//   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with eight), see airmen.rs
+//   netwalk air-carry SAVE KEPT   the first four beside an An-2 (after `come` with four), for tools/check-online-vehicles.mjs
+//   netwalk airmen keep URL WORD KEPT OUT, airmen back URL WORD KEPT OUT   killed while one flies and one falls (after `come` with five)
 //   netwalk air [keys|circuit|circuit-bad|jumps|wrong|handover]   aircraft, jumps and parachutes, with a stand-in for the server, see air.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
 //   netwalk fists PART URL WORD KEPT DEAD   who is caught, and whom a fist kills, see standin.rs
 //   netwalk horde URL WORD KEPT FOLK, horde-again URL WORD KEPT FOLK, killed URL WORD KEPT DEAD SECRET, dead URL WORD KEPT DEAD, pace URL WORD KEPT FILE, full URL WORD KEPT SECONDS   what the zombies do, see horde.rs
 
 mod air;
+mod airmen;
 mod ground;
 mod horde;
 mod ladder;
@@ -1014,17 +1019,26 @@ fn main() {
     if args[1] == "window-save" {
         return window::save(stamp, &args[2], &args[3]);
     }
+    if args[1] == "restamp" {
+        return wheels::restamp(stamp, &args[2], &args[3]);
+    }
     let stamp = walker::sign(stamp, walker::rules(&world));
     // every scripted player's world has the cars and bicycles of the server's (only after the stamp and the rules)
     world.set_fleet(true);
     if args[1] == "rides-carry" {
         return rides::carry(world, &args[2], &args[3]);
     }
+    if args[1] == "air-carry" {
+        return airmen::by_the_plane(world, &args[2], &args[3]);
+    }
     if args[1] == "rides" {
         return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
     }
     if args[1] == "wheels" {
         return wheels::part(world, stamp, &args[2..]);
+    }
+    if args[1] == "airmen" {
+        return airmen::part(world, stamp, &args[2..]);
     }
     if args[1] == "back" {
         return back(world, stamp, &args[2], &args[3], &args[4]);
