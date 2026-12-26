@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules.
 
-**Status:** D1 (trees) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees) and D2 (houses) are being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -46,16 +46,32 @@ Public buildings of concrete come down by the same rule; the buildings of the ai
 
 ## Fire
 
-The world burns in cells of 100 units (3 m, a storey high). Only cells that burn or are being heated exist.
+What burns is a list of **parts**: a room-sized piece of a house (about 130 units wide, a storey high), a tree, a length of a log, a fence, a cube. Each gets warm, catches, burns for its time and is used up. Only parts that burn or are being warmed exist.
 
-1. **What burns, and how long**: furniture, fences and hedges 20 s, doors, boards and wooden cubes 35 s, wooden walls and what is inside a house 45 s, trees 40 s times their size, logs 60 s. **Not**: brick, render, concrete, metal, rock, roads, grass. In a brick house all that is inside burns and the shell stays.
-2. **How it spreads.** A burning cell heats its neighbours: up three times as fast as sideways, down a third. A wooden cell catches after about 8 s, so a wooden house of two storeys is wholly alight in under a minute and down in about three.
-3. **Wind** makes it up to 2.5 times as fast downwind, and from a strength of 0.4 carries sparks 10 to 25 m: that is how a street burns. **Rain** makes everything harder to light and at half strength stops any spreading in the open. Without weather it is calm and dry: fire stays in its house unless something stands within 6 m.
-4. **What it leaves.** Each thing goes by the entry above when its time is up: fences and furniture are gone, wooden walls get holes, and the house comes down by its own rule. A tree stays as a black trunk.
-5. **Who is in it** burns as today. A burning zombie sets alight what it beats on. In a house with three cells alight the smoke takes 2 health a second from who stands upright, and nothing from who sneaks.
-6. **Putting it out**: a bottle of water for one cell; a gap of 6 m; stone and metal; rain.
-7. **Bounds.** At most 160 cells burn at once and at most 3 houses; what is over that waits. Nothing catches farther than 160 m from the player. Every thing burnt outdoors takes one of the 4,000 changes a world can hold, so fire stops lighting things there when fewer than 1,000 are left.
+1. **What burns, and how long**: fences, hedges, furniture that stands alone 20 s, boards, cubes and crafted things 35 s, trees 40 s times their size, a length of log 60 s, a part of a house 170 s. **Not**: brick, render, concrete, metal, rock, roads, grass. In a brick house all that is inside burns and the shell stays.
+2. **How it spreads.** A part in full flames lights the one beside it in 14 s, the one above it in 5, the one below in 40. What is only warmed a little cools again. A wooden house of two storeys is wholly alight after 50 s, groans after two and a quarter minutes and is down after two and a half.
+3. **Wind** makes it up to 2.5 times as fast downwind and carries it over wider gaps (the table below); from a strength of 0.4 it carries sparks 10 to 25 m as well. **Rain** makes everything in the open harder to light, and at half strength nothing there catches. Without weather it is calm and dry.
+4. **What it leaves.** Each thing goes by the entry above when its time is up: fences and furniture are gone, wooden walls get holes in the second half of their time, and the house comes down by its own rule. A tree that has burnt falls, and lies as a black log without a crown.
+5. **Who is in it** burns as today. A burning zombie sets alight what it beats on. In a house with three parts alight the smoke takes 2 health a second from who stands upright, and nothing from who sneaks.
+6. **Putting it out**: a bottle of water for one part; a gap of 10 m; stone and metal; rain.
+7. **Bounds.** At most 160 parts burn at once and at most 3 houses; what is over that waits. Every thing burnt outdoors takes one of the 4,000 changes a world can hold, so fire stops lighting things there when fewer than 1,000 are left.
 8. **What starts it**: a fire bottle. A campfire within a metre of something wooden, after a minute.
+
+When a neighbour catches from a wooden house that began to burn at 0 (seconds; from a simulation with the numbers above):
+
+| Wind towards it | 3 m away | 6 m | 10 m | 15 m |
+|---|---|---|---|---|
+| calm | 57 | 88 | never | never |
+| 0.2, a breeze | 48 | 58 | 101 | never |
+| 0.5 | 40 | 44 | 55 | 101 |
+| 0.9, a storm | 32 | 35 | 42 | 53 |
+
+Rain of 0.3 makes the 57 s of the first row 82; from 0.5 on it never catches. A brick house 3 m away does not catch.
+
+**Only round the player.** Houses have rooms, and walls that can break, within about 100 m of the player (`INNER_R`). Fire lives there and nowhere else, so each house that burns has real walls to burn through and nothing has to be kept about others. When the player leaves one behind so far that it shuts (`INNER_KEEP`), it is settled at once: a
+wooden house that was half alight is rubble, any other fire goes out.
+
+**Cost.** Each step warms a tenth of the parts. Pieces that have burnt through go together, once a second and house, because the house's chunk is made again for them. The soot on walls is painted in when that happens.
 
 ## Sieges
 
