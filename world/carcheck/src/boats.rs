@@ -209,7 +209,7 @@ pub fn check(rep: &mut Report) {
     stream(&mut g, at);
     // (the stroke near its end, so that it goes round while looked at)
     let mut boat = ride::Boat::at(at.0, at.1, 0.0, ROW);
-    boat.state.stroke = 4.0;
+    boat.state.stroke = 5.2;
     let boat = boat.ride();
     record(&mut g, 30, &stand(ROW, ROLLS, at.0, at.1, 0.0), &[1, 0, 0, 0, 0, 0, 0, 0]);
     if let Some(led) = g.led.as_mut() {
