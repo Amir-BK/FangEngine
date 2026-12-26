@@ -2,6 +2,7 @@
 // after a death; nobody lives on the island and nobody comes, by day or by night, but who is called.
 
 use fang::host::{KEY_RESTART, KEY_UP};
+use fang::math::atan2;
 use survival::item::{self, ItemId};
 use survival::mode::ARCADE;
 use worldgen::island;
@@ -146,6 +147,28 @@ pub fn run(c: &mut Check) {
     let w = wrong(&g);
     c.line(w.is_empty(), &format!("every item, car, bicycle, boat and aircraft is there once{}", w.iter().map(|s| format!(", {}", s)).collect::<String>()));
 
+    // to the boats, each from the yard, where the ground round them is not loaded
+    let yard_at = g.start_place();
+    let mut small = g.teleport_boat();
+    // (it leads to the beach near her: on through the shallows, straight to her)
+    let at = g.at();
+    let row = g.boats.as_ref().unwrap().lying().into_iter().find(|b| (b.x - at.0).abs() < 700.0 && (b.y - at.1).abs() < 700.0);
+    if let Some(b) = row {
+        small = small && g.teleport(at.0, at.1, atan2((at.0 - b.x) as f32, (at.1 - b.y) as f32));
+    }
+    let mut steps = 0;
+    while small && steps < 300 && g.boat_in_reach().is_none() {
+        run_on(&mut g, 1, KEY_UP, 1.0 / 30.0);
+        steps += 1;
+    }
+    small = small && g.boat_in_reach().map_or(false, |b| g.boats.as_ref().unwrap().kind_of(b.1) != boatmodel::FERRY);
+    let _ = g.teleport(yard_at.0, yard_at.1, 0.0);
+    run_on(&mut g, 30, 0, 1.0 / 30.0);
+    let large = g.teleport_ferry() && g.boat_in_reach().map_or(false, |b| g.boats.as_ref().unwrap().kind_of(b.1) == boatmodel::FERRY);
+    let _ = g.teleport(yard_at.0, yard_at.1, 0.0);
+    run_on(&mut g, 30, 0, 1.0 / 30.0);
+    c.line(small && large, &format!("tp boat and tp boat ferry lead to boats that F takes ({} after {} steps, {})", small, steps, large));
+
     // out of the yard at the wheel
     let car = g.cars.as_ref().and_then(|c| c.nearest(g.ch.x, g.ch.y)).unwrap_or((0.0, 0.0));
     let _ = g.teleport(car.0, car.1, 0.0);
@@ -163,10 +186,6 @@ pub fn run(c: &mut Check) {
     // (out of the car: its keys are the boats' too)
     let _ = g.teleport(0.0, 0.0, 0.0);
     c.line(sail(&mut g) == boatmodel::KINDS, "each boat puts to sea");
-
-    let small = g.teleport_boat() && g.boat_in_reach().map_or(false, |b| g.boats.as_ref().unwrap().kind_of(b.1) != boatmodel::FERRY);
-    let large = g.teleport_ferry() && g.boat_in_reach().map_or(false, |b| g.boats.as_ref().unwrap().kind_of(b.1) == boatmodel::FERRY);
-    c.line(small && large, &format!("tp boat and tp boat ferry lead to boats that F takes ({} {})", small, large));
 
     // in the town over a night: nobody
     let _ = g.teleport(0.0, 0.0, 0.0);

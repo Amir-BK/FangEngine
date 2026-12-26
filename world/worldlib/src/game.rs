@@ -1151,13 +1151,17 @@ impl Game {
             Some(b) => b.1,
             None => return false,
         };
+        // (can_swim asks the ground that is loaded)
+        self.world.stream((b.x / 1000.0).floor() as i32, (b.y / 1000.0).floor() as i32, 2, 0);
         let off = hull(FERRY).half as f64 + 40.0;
         for side in [1.0, -1.0] {
             let (x, y) = hull_point(b.x, b.y, b.angle, 0.0, side * off);
-            if self.can_swim(x, y) && self.teleport(x, y, atan2((b.x - x) as f32, (b.y - y) as f32)) {
+            if self.can_swim(x, y) && self.teleport(x, y, atan2((x - b.x) as f32, (y - b.y) as f32)) {
                 return true;
             }
         }
+        // the ground where the player still is comes back
+        self.world.stream(self.ccx, self.ccy, 1, 0);
         false
     }
 
