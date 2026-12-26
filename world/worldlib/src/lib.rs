@@ -35,6 +35,7 @@ pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
 pub mod deck;
+pub mod felled; // what cars have knocked down in a shared world
 pub mod fishers;
 pub mod fleet; // the cars and bicycles of a shared world
 pub mod fleetair; // the aircraft and the parachutes of such a world

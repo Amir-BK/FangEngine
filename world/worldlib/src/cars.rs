@@ -21,7 +21,7 @@ use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
-use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
+use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, Lets, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
@@ -135,7 +135,7 @@ pub struct CarView {
     pub braking: bool,
 }
 
-const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+pub(crate) const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
 const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
@@ -254,6 +254,30 @@ pub(crate) fn in_reach_of(s: &CarState, x: f64, y: f64) -> Option<f64> {
     let d = (a * a + b * b).sqrt();
     if at_door || d <= ENTER_RANGE { Some(d) } else { None }
 }
+
+// The nearest free ground for a car that is wedged in, with room to drive on from there: `way` 1.0 ahead, -1.0 back. `own`: where its own box
+// stands, in a shared world (cardrive::Lets).
+pub(crate) fn free_ground(world: &World, plane: Option<&Flight>, car: &CarState, way: f64, own: Option<(u64, u64)>, scratch: &mut Vec<Obstacle>) -> Option<CarState> {
+    // (nothing gives way to one that stands, and it is in nothing that far off)
+    let lets = Lets::new(&CarState::at(FAR_OFF, FAR_OFF, 0.0), own);
+    let lets = if own.is_some() { Some(&lets) } else { None };
+    for ring in 1..41 {
+        for k in 0..16 {
+            let a = (k as f32) * (TWO_PI / 16.0);
+            let r = 6.0 * (ring as f64);
+            let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
+            // far off either way will do, and at last any place: fences can be pushed over from there
+            let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
+            let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
+            if !cardrive::blocked_but(&at, world, plane, lets, scratch) && (ring > 24 || !cardrive::blocked_but(&next, world, plane, lets, scratch)) {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+const FAR_OFF: f64 = 1.0e9;
 
 // May a walker stand at (x, y) beside a car?
 fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
@@ -987,21 +1011,9 @@ impl Cars {
             return;
         }
         self.stuck = PUSHES;
-        let way = if throttle > 0.0 { 1.0 } else { -1.0 };
-        for ring in 1..41 {
-            for k in 0..16 {
-                let a = (k as f32) * (TWO_PI / 16.0);
-                let r = 6.0 * (ring as f64);
-                let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
-                // far off either way will do, and at last any place: fences can be pushed over from there
-                let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
-                let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
-                if !cardrive::blocked(&at, world, plane, &mut self.scratch) && (ring > 24 || !cardrive::blocked(&next, world, plane, &mut self.scratch)) {
-                    *car = at;
-                    self.stuck = 0.0;
-                    return;
-                }
-            }
+        if let Some(at) = free_ground(world, plane, car, if throttle > 0.0 { 1.0 } else { -1.0 }, None, &mut self.scratch) {
+            *car = at;
+            self.stuck = 0.0;
         }
     }
 

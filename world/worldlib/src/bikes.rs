@@ -839,6 +839,7 @@ fn in_something(world: &World, p: &Placed, z: f64, near: &mut Vec<Obstacle>) -> 
         return false;
     }
     world.obstacles_near(p.x, p.y, AROUND, near);
+    world.felled_near(p.x, p.y, AROUND, near);
     near.iter().any(|o| o.kind != KIND_BIKE && o.kind != KIND_CAR && !o.rooftop && o.blocks_at(z + 6.0) && overlaps(o, p.x, p.y, p.angle))
 }
 

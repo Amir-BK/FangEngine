@@ -155,7 +155,7 @@ fn of_houses(list: &Vec<Mark>) -> Vec<Mark> {
 
 // What a car can knock down, as removals.
 const BREAKS: [u8; 11] = [edits::SHED, edits::LAMP, edits::FENCE, edits::HEDGE, edits::BENCH, edits::MAILBOX, edits::BIN, edits::SIGN, edits::SHRUB, edits::HYDRANT, edits::WASHING];
-const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
+pub(crate) const WASHING_R: f64 = 80.0; // a washing line lies in the middle between its posts
 
 // A floor that is not the ground's: the deck of the ferry while she lies somewhere (boats.rs). Its middle, the way it is long, its half
 // length and width and its height.
@@ -204,6 +204,7 @@ pub struct World {
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
     pub doors: Doors, // whether doors work (survival), and those that are not as they were made
     pub fleet: Fleet, // the vehicles of a world that several play in (fleet.rs); off unless switched on
+    pub(crate) felled: Vec<crate::felled::Thing>, // what cars have knocked down in such a world (felled.rs)
     pub(crate) eyes: Vec<[i32; 2]>, // the chunks the eyes were in when the streaming last ran; for one eye, the camera's alone
     pub(crate) many: bool,          // chunks are kept for several eyes (for_many): found by `places`, not in a ring
     pub(crate) places: Places,
@@ -231,7 +232,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), felled: Vec::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -810,7 +811,7 @@ impl World {
         let mut inner = self.houses && self.eye_d2(cx, cy) <= INNER_R * INNER_R;
         if let Some(i) = self.get(cx, cy) {
             // built again for an edit: a house does not close, or open, because of one beside it
-            if self.slots[i].stale {
+            if self.slots[i].stale || self.slots[i].repaint {
                 inner = self.slots[i].inner;
                 if inner && detail {
                     self.rooms_anew(i, cx, cy);
@@ -858,6 +859,13 @@ impl World {
             self.built_far += 1;
         }
         self.slots[i] = ch;
+        if !self.felled.is_empty() {
+            self.fell_in(i);
+            self.slots[i].repaint = false;
+            if self.pictures {
+                self.repaint(i, inner);
+            }
+        }
         self.set_open_slot(i, !self.slots[i].open.is_empty());
         if came {
             self.live += 1;
@@ -865,6 +873,27 @@ impl World {
                 self.places.add(&self.slots, i);
             }
         }
+    }
+
+    // The picture of the chunk just built in slot i without what lies in it: built a second time, by the edits that would take it away, for its
+    // picture alone.
+    fn repaint(&mut self, i: usize, inner: bool) {
+        let (cx, cy, detail) = (self.slots[i].cx, self.slots[i].cy, self.slots[i].detail);
+        let e = match self.felled_edits(cx, cy) {
+            Some(e) => e,
+            None => return,
+        };
+        let was = std::mem::replace(&mut self.cache.edits, e);
+        let ch = build_with(&self.seed, &mut self.cache, &self.look, &self.pal, cx, cy, detail, self.houses, inner, &self.plans, &self.doors);
+        self.cache.edits = was;
+        let c = &mut self.slots[i];
+        c.land = ch.land;
+        c.water = ch.water;
+        c.tris = ch.tris;
+        c.gcol = ch.gcol;
+        c.grove = ch.grove;
+        c.lamps = ch.lamps;
+        c.screens = ch.screens;
     }
 
     // Before the stale chunk in slot i is built again with rooms.
@@ -967,7 +996,7 @@ impl World {
             None => return Some((d, self.want_detail(d, None))),
         };
         let cur = self.slots[i].detail;
-        if self.slots[i].stale {
+        if self.slots[i].stale || self.slots[i].repaint {
             return Some((d, cur));
         }
         let want = self.want_detail(d, Some(cur));

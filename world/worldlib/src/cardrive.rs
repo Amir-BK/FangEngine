@@ -349,8 +349,46 @@ fn sample(car: &CarState, k: usize) -> (f64, f64) {
     world_point(car, ((k % 3) as f64 - 1.0) * HALF_LENGTH, ((k / 3) as f64 - 1.0) * HALF_WIDTH)
 }
 
+// Can a car knock it down at all, and does it at this speed?
+pub fn can_give(o: &Obstacle) -> bool {
+    breaks(o) || is_lamp(o) || is_heavy(o)
+}
+
+pub fn gives_way(o: &Obstacle, speed: f64) -> bool {
+    let v = speed.abs();
+    (v >= SMASH_FROM && breaks(o)) || (v > LAMP_FROM && (is_lamp(o) || is_heavy(o)))
+}
+
+// What stops a car of a shared world no more than air (docs/design/vehicles.md, "Through fences"), from where it is at the start of a step:
+// what gives way to one so fast; what it is in already, for it has knocked that down, whether the lists of what is solid say so yet or not;
+// and its own box, which is in them for everybody else while it stands with somebody in it. So a step needs to remember nothing, and is
+// the same before and after the server has said that the fence is gone.
+#[derive(Clone, Copy)]
+pub struct Lets {
+    from: CarState,
+    own: Option<(u64, u64)>, // where that box stands, as bits
+}
+
+impl Lets {
+    pub fn new(from: &CarState, own: Option<(u64, u64)>) -> Lets {
+        Lets { from: *from, own: own }
+    }
+
+    fn through(&self, o: &Obstacle) -> bool {
+        if o.kind == KIND_CAR {
+            return self.own == Some((o.x.to_bits(), o.y.to_bits()));
+        }
+        can_give(o) && (gives_way(o, self.from.speed) || hits_obstacle(&self.from, o))
+    }
+}
+
 // May the car stand here? The chunks round the car must exist. `plane` is the aeroplane (None: none to run into).
 pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> bool {
+    blocked_but(car, world, plane, None, scratch)
+}
+
+// The same, but for what `lets` lets it through.
+pub fn blocked_but(car: &CarState, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> bool {
     for k in 0..9 {
         let p = sample(car, k);
         if world.footing(p.0, p.1) < world.water(p.0, p.1) {
@@ -362,7 +400,7 @@ pub fn blocked(car: &CarState, world: &World, plane: Option<&Flight>, scratch: &
     }
     world.obstacles_near(car.x, car.y, REACH, scratch);
     for i in 0..scratch.len() {
-        if hits_obstacle(car, &scratch[i]) {
+        if hits_obstacle(car, &scratch[i]) && !lets.map_or(false, |l| l.through(&scratch[i])) {
             return true;
         }
     }
@@ -409,9 +447,9 @@ pub fn drive(car: &CarState, throttle: f64, steer: f64, handbrake: bool, dt: f32
 }
 
 // One frame of the driver's controls using per-style handling parameters.
-pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+pub fn step_car_spec(car: &CarState, spec: &VehicleSpec, throttle: f64, steer: f64, dt: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> CarState {
     let next = step_free_spec(car, spec, throttle, steer, dt);
-    if blocked(&next, world, plane, scratch) {
+    if blocked_but(&next, world, plane, lets, scratch) {
         return CarState { x: car.x, y: car.y, angle: car.angle, speed: 0.0, steer: next.steer };
     }
     next
@@ -426,7 +464,7 @@ const GLANCE_ASIDE: f64 = 3.0; // this much farther aside
 const GLANCE_LOSS: f64 = 0.06; // and this much slower
 const THROWN: f64 = 0.35; // of the speed, back
 
-fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, lets: Option<&Lets>, scratch: &mut Vec<Obstacle>) -> CarState {
     for k in 1..(GLANCES + 1) {
         for i in 0..2 {
             let side = if i == 0 { 1.0 } else { -1.0 };
@@ -437,7 +475,7 @@ fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, scratch
             let s = js_sin(angle);
             let aside = side * GLANCE_ASIDE * n;
             let next = CarState { x: car.x + c * speed * h - s * aside, y: car.y + s * speed * h + c * aside, angle: angle, speed: speed, steer: car.steer };
-            if !blocked(&next, world, plane, scratch) {
+            if !blocked_but(&next, world, plane, lets, scratch) {
                 return next;
             }
         }
@@ -446,6 +484,24 @@ fn glance(car: &CarState, h: f64, world: &World, plane: Option<&Flight>, scratch
 }
 
 pub fn drive_style(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, scratch: &mut Vec<Obstacle>) -> CarState {
+    drive_on(car, style, throttle, steer, handbrake, dt, world, plane, None, scratch)
+}
+
+// How a car of a shared world is let through things: where its own box stands, if it does, and what it has knocked down, which its caller tells
+// the world of after the step.
+pub struct Way {
+    pub own: Option<(u64, u64)>,
+    pub broke: Vec<Obstacle>,
+}
+
+impl Way {
+    pub fn new(own: Option<(u64, u64)>) -> Way {
+        Way { own: own, broke: Vec::new() }
+    }
+}
+
+// The same with a `way` through fences and posts: each that the car is in now and was not before is knocked down, and costs some of its speed.
+pub fn drive_on(car: &CarState, style: u8, throttle: f64, steer: f64, handbrake: bool, dt: f32, world: &World, plane: Option<&Flight>, mut way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) -> CarState {
     let spec = vehicle_spec(style);
     let n = ((dt / SUBSTEP) as i32 + 1).max(1).min(8);
     let h = (dt as f64) / (n as f64);
@@ -460,9 +516,25 @@ pub fn drive_style(car: &CarState, style: u8, throttle: f64, steer: f64, handbra
                 c.speed = (c.speed + spec.brake * h).min(0.0);
             }
         }
-        let next = step_car_spec(&c, &spec, t, steer, h, world, plane, scratch);
+        let lets = way.as_ref().map(|w| Lets::new(&c, w.own));
+        let next = step_car_spec(&c, &spec, t, steer, h, world, plane, lets.as_ref(), scratch);
         // brakes do not take that much in one step: something stood in the way
-        c = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, scratch) } else { next };
+        let next = if next.speed == 0.0 && c.speed.abs() > GLANCE_FROM { glance(&c, h, world, plane, lets.as_ref(), scratch) } else { next };
+        if let Some(w) = way.as_mut() {
+            if world.collide && c.speed.abs() >= SMASH_FROM && (next.x != c.x || next.y != c.y) {
+                world.obstacles_near(next.x, next.y, REACH, scratch);
+                let mut keeps = 1.0;
+                for o in scratch.iter() {
+                    if gives_way(o, c.speed) && hits_obstacle(&next, o) && !hits_obstacle(&c, o) {
+                        w.broke.push(*o);
+                        keeps *= SMASH_KEEPS;
+                    }
+                }
+                c = CarState { speed: next.speed * keeps, ..next };
+                continue;
+            }
+        }
+        c = next;
     }
     c
 }

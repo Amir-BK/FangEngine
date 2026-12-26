@@ -24,16 +24,16 @@ use worldlib::parkedcars::{parked_cars, Parked};
 use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
-use crate::{boats, Check, Dice, VIEW};
+use crate::{boats, fences, Check, Dice, VIEW};
 
-fn many() -> World {
+pub(crate) fn many() -> World {
     let mut w = World::for_many(SEEDS[walker::SEED], VIEW);
     w.pictures = false;
     walker::dress(&mut w);
     w
 }
 
-fn ring() -> World {
+pub(crate) fn ring() -> World {
     let mut w = World::with_max(SEEDS[walker::SEED], VIEW);
     w.radius = VIEW;
     walker::dress(&mut w);
@@ -52,12 +52,12 @@ pub(crate) fn chunk_at(x: f64, y: f64) -> [i32; 2] {
     [(x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32]
 }
 
-fn is_vehicle(o: &Obstacle) -> bool {
+pub(crate) fn is_vehicle(o: &Obstacle) -> bool {
     o.kind == KIND_CAR || o.kind == KIND_BIKE || o.kind == KIND_PLANE || o.kind == KIND_BOAT
 }
 
 // The list of a chunk in one number; None: the chunk is not there.
-fn list_of(w: &World, x: i32, y: i32) -> Option<u64> {
+pub(crate) fn list_of(w: &World, x: i32, y: i32) -> Option<u64> {
     let i = w.get(x, y)?;
     let mut m = Mix::new();
     m.word(w.slots[i].obs.len() as u64);
@@ -135,11 +135,11 @@ fn homes(cx: i32, cy: i32, out: &mut Vec<Home>) {
     }
 }
 
-fn record(home: Home, how: u8, x: f64, y: f64, angle: f64) -> Stand {
+pub(crate) fn record(home: Home, how: u8, x: f64, y: f64, angle: f64) -> Stand {
     Stand { home: home, how: how, x: x.to_bits(), y: y.to_bits(), angle: angle.to_bits(), style: 0, look: 0, paint: 0, z: 0, pitch: 0, roll: 0 }
 }
 
-fn place(x: f64, y: f64, z: f64) -> Feet {
+pub(crate) fn place(x: f64, y: f64, z: f64) -> Feet {
     let mut f = Feet::nowhere();
     f.x = x.to_bits();
     f.y = y.to_bits();
@@ -148,7 +148,7 @@ fn place(x: f64, y: f64, z: f64) -> Feet {
 }
 
 // The car or bicycle of a stand, and the town chunks' middles.
-fn towns(w: &World, n: usize) -> Vec<[i32; 2]> {
+pub(crate) fn towns(w: &World, n: usize) -> Vec<[i32; 2]> {
     towns_of(&w.seed).iter().take(n).map(|q| [((q.cx as f64) * OMT_F / 1000.0).floor() as i32, ((q.cy as f64) * OMT_F / 1000.0).floor() as i32]).collect()
 }
 
@@ -338,7 +338,7 @@ fn stamps(check: &mut Check, land: (f64, f64), stamp: u32, rules: u32) {
 }
 
 // Open ground near the landing: room for a vehicle and a walk up to it from the side.
-fn open_spot(w: &mut World, other: &mut World, land: (f64, f64), dice: &mut Dice) -> Option<(f64, f64)> {
+pub(crate) fn open_spot(w: &mut World, other: &mut World, land: (f64, f64), dice: &mut Dice) -> Option<(f64, f64)> {
     let mut body = Character::new();
     let mut near: Vec<Obstacle> = Vec::new();
     for _k in 0..400 {
@@ -969,6 +969,7 @@ pub fn run(check: &mut Check, land: (f64, f64), stamp: u32, rules: u32) {
         Some(spot) => {
             solid(check, &mut a, &mut b, spot);
             rides(check, &mut a, &mut b, spot);
+            fences::run(check, &mut a, &mut b, spot);
         }
         None => check.line(false, "fleet: open ground near the landing"),
     }

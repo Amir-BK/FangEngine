@@ -4,9 +4,10 @@
 // The rules are those of the game for one, called and not copied: cardrive::drive_style, boats::step_on, bikes::ride_step, flightlib's
 // Player and Plane and flight.rs's sweep. World::settle has to have been asked for walker::NEAR chunks round `chunk()` before each step.
 //
-// Not in a step, because the game for one does these outside those rules: a car knocking down fences and posts and being freed after
-// a while of pushing (Cars::go_through and work_free, which change the world and keep a timer), a car or an aircraft running into a
-// parked aircraft that is not in World's obstacle lists, and cameras, wake, engine sound and all else that is only seen or heard.
+// A car goes through fences and posts if it is given a way through them (`drive_on`), and says which: the world is changed by whoever keeps it.
+// Not in a step, because the game for one does these outside those rules: a car being freed after a while of pushing (Cars::work_free, which
+// keeps a timer; fleet::works_free), a car or an aircraft running into a parked aircraft that is not in World's obstacle lists, and cameras,
+// wake, engine sound and all else that is only seen or heard.
 //
 // Press for a vehicle (the two ends know from who sits where that it is one):
 //   ahead, aside   car and boat: throttle and steering, 128 none, 255 full ahead or right. Aircraft: only the side of 128 counts, as the
@@ -28,7 +29,7 @@ use fang::math::{clamp, Quat, Vec3, PI};
 use crate::bikes::{self, BikeState};
 use crate::boatmodel;
 use crate::boats::{self, BoatState};
-use crate::cardrive::{self, CarState};
+use crate::cardrive::{self, CarState, Way};
 use crate::carmodel::{WHEEL_X, WHEEL_Y};
 use crate::cars;
 use crate::flight::{self, WorldGround, GU};
@@ -151,10 +152,10 @@ impl Car {
         self.style = r.style;
     }
 
-    pub fn go(&mut self, world: &World, press: &Press, scratch: &mut Vec<Obstacle>) {
+    pub fn go(&mut self, world: &World, press: &Press, way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) {
         let throttle = lever(press.ahead);
         let steer = -lever(press.aside); // (a positive wheel turns left)
-        let mut next = cardrive::drive_style(&self.state, self.style, throttle, steer, press.held & BRAKE != 0, STEP, world, None, scratch);
+        let mut next = cardrive::drive_on(&self.state, self.style, throttle, steer, press.held & BRAKE != 0, STEP, world, None, way, scratch);
         next.angle = cars::wrap64(next.angle);
         self.state = next;
         self.pose = cardrive::ground_pose(world, &next, WHEEL_X, WHEEL_Y);
@@ -195,8 +196,13 @@ impl CarRide {
 // One step of a car. `body` is only worked in; what counts goes in and comes out in `ride`. A step that does not end in a sound state
 // has not been taken, and the answer is false. (So for the boat and the aircraft too.)
 pub fn drive(world: &World, body: &mut Car, ride: &mut CarRide, press: &Press, scratch: &mut Vec<Obstacle>) -> bool {
+    drive_on(world, body, ride, press, None, scratch)
+}
+
+// The same with a way through what a car can knock down (cardrive::Way). None: nothing gives way.
+pub fn drive_on(world: &World, body: &mut Car, ride: &mut CarRide, press: &Press, way: Option<&mut Way>, scratch: &mut Vec<Obstacle>) -> bool {
     body.sit_as(ride);
-    body.go(world, press, scratch);
+    body.go(world, press, way, scratch);
     let next = body.ride();
     if !next.sound() {
         return false;
