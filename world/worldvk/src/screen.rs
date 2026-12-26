@@ -7,6 +7,7 @@
 use fang::color::Color;
 use fang::host::Input;
 use fangvk::gpu::Gpu;
+use worldlib::fleetair;
 use worldlib::game::{speed_kmh, Game, HudText};
 use worldlib::onslaught;
 use worldlib::skydive;
@@ -125,7 +126,9 @@ impl Screen {
         if self.mode == PLANE {
             if let Some(f) = &game.flight {
                 let rd = f.plane.readouts();
-                if !dashed {
+                // (in a shared world a passenger has no numbers and no warnings)
+                let flies = !crate::dash::passenger(game);
+                if !dashed && flies {
                     let x = measure(gpu, left, foot, u, &format!("{}", nearest(rd.ias_kmh)), "km/h");
                     measure(gpu, x + (30.0 * u) as i32, foot, u, &format!("{}", nearest(rd.altitude_agl.max(0.0))), "m");
                 }
@@ -135,9 +138,13 @@ impl Screen {
                     let text = if done == 0 { "Hold F to jump".to_string() } else { format!("Hold F to jump  {}{}", "|".repeat(done.min(10)), ".".repeat(10 - done.min(10))) };
                     banner(gpu, 0.5 * h + 160.0 * u, 18.0 * u, WHITE, &text);
                 }
-                if f.plane.crashed() {
-                    let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
-                    banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
+                if !flies {
+                } else if f.plane.crashed() {
+                    // (in a shared world the server takes who was aboard out: there is nothing to reset)
+                    if game.led.is_none() {
+                        let text = format!("CRASHED: {} - F TO RESET", f.plane.crash_reason().name());
+                        banner(gpu, 0.5 * h - 50.0 * u, 24.0 * u, RED, &text);
+                    }
                 } else {
                     if rd.stall_warning && (f.frame / 8) % 2 == 0 {
                         banner(gpu, 0.5 * h + 70.0 * u, 34.0 * u, RED, "STALL");
@@ -192,7 +199,17 @@ impl Screen {
         }
         if !self.map.open {
             // in a shared world: into a car or on to a bicycle, out of it, over to a free wheel
-            for (i, (key, words)) in game.ride_prompts().into_iter().enumerate() {
+            let mut told = game.ride_prompts();
+            // (and over to a free stick, from any other place of an aircraft)
+            if let Some(led) = &game.led {
+                let flown = led.convoy.mine.filter(|m| m.place != 0 && led.convoy.seats(m.id).first() == Some(&0));
+                let aircraft = flown.and_then(|m| led.convoy.stand(m.id)).map_or(false, |s| fleetair::is_aircraft(s.home.kind));
+                if aircraft {
+                    told.retain(|t| t.0 != "R");
+                    told.insert(0, ("R", "Take the stick"));
+                }
+            }
+            for (i, (key, words)) in told.into_iter().enumerate() {
                 prompt(gpu, foot - (i as i32) * (30.0 * u) as i32, u, key, words);
             }
         }
@@ -204,7 +221,9 @@ impl Screen {
         if shown <= 0.0 || self.map.open || game.pointer.shows(game) {
             return; // the map and edit mode have their own line of keys
         }
-        if game.in_helicopter() {
+        if self.mode == PLANE && crate::dash::passenger(game) {
+            keys(gpu, u, shown, &["Alt", "look round", "V", "view", "F", "jump, get out"]);
+        } else if game.in_helicopter() {
             keys(gpu, u, shown, &["W S A D", "cyclic", "Q E", "pedals", "Shift Ctrl", "climb, sink (stays set)", "B", "auto-hover", "V", "view", "F", "leave"]);
         } else if self.mode == PLANE {
             keys(gpu, u, shown, &["W S", "pitch", "A D", "roll", "Q E", "rudder", "Shift Ctrl", "throttle", "Space", "brakes", "B", "assist", "R", "flaps", "V", "view", "F", "leave"]);

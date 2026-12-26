@@ -1,6 +1,6 @@
-// onlinefleet - the vehicles of a world shared with others (docs/design/vehicles.md, "Piece two"): those that roll, drawn every frame
-// from the convoy, the names of who sits in the cars, and what the log says of them. Those that stand or lie are the keepers' (cardraw,
-// bikedraw), and only cars and bicycles are known here.
+// onlinefleet - the vehicles of a world shared with others (docs/design/vehicles.md, "Piece two"): the cars and bicycles that roll, drawn
+// every frame from the convoy, the names of who sits in the cars and aircraft, and what the log says of all of them. Cars and bicycles that
+// stand or lie are the keepers' (cardraw, bikedraw); aircraft are all flightshown.rs's and drawn with one's own (main.rs).
 
 use fang::camera::Camera;
 use fang::color::Color;
@@ -12,6 +12,9 @@ use worldlib::carbody;
 use worldlib::cars::CAR_RADIUS;
 use worldlib::company::Fellow;
 use worldlib::fleet::{BIKE, CAR};
+use worldlib::fleetair::{self, HELICOPTER, PLANE};
+use worldlib::flight::GU;
+use worldlib::flightshown;
 use worldlib::game::Game;
 use worldlib::rigdata;
 
@@ -22,9 +25,11 @@ const FAR_BIKE: f32 = 10.0; // a bicycle's beyond 30
 const BEHIND: f32 = -6.0; // farther behind the camera than this and nothing of it is seen
 // Of the frame's vertex buffer, for the figures and what else comes after. Less than a quarter of the buffer as it starts: the
 // vehicles can then fill it past three quarters, at which the backend makes it larger for the next frame.
-const KEPT_FREE: usize = 3 << 19;
+pub const KEPT_FREE: usize = 3 << 19;
 const LAMPS_ON: f32 = 0.3; // the day's lamps are on from here (Daylight::lamps_on)
-const OVER_ROOF: f64 = 85.0; // game units from the road to the names over a car
+const OVER_ROOF: f64 = 85.0; // game units from the road to the names over a car,
+const OVER_PLANE: f64 = 130.0; // and from the centre of gravity to those over the An-2
+const OVER_HELICOPTER: f64 = 100.0; // and the helicopter
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
 const SEEN_INSIDE: f64 = 3000.0; // game units (90 m): farther off nothing is made out through a car's glass
@@ -42,6 +47,9 @@ fn near(game: &Game, x: f64, y: f64) -> bool {
 // The figure of one who sits at `place` of the car with record `id`, where that car is drawn (one's own as its keeper has it, another's
 // as the convoy has it), and the car's place. None: no such car is drawn, or too far off to be looked into.
 pub fn figure_in(game: &Game, id: u32, place: u8) -> Option<(Seated, [f64; 3])> {
+    if game.led.as_ref().and_then(|l| l.convoy.stand(id)).map_or(false, |s| fleetair::is_aircraft(s.home.kind)) {
+        return flightshown::figure_aboard(game, id, place);
+    }
     let own = game.cars.as_ref().filter(|c| c.own() == Some(id)).and_then(|c| c.driven.as_ref().map(|d| ([d.state.x, d.state.y, d.z], d.state.angle, d.pitch, d.roll, d.look)));
     let other = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id && v.kind == CAR).map(|v| ([v.x, v.y, v.z], v.angle, v.pitch, v.roll, v.looks[1])));
     let (at, angle, pitch, roll, look) = match own.or(other) {
@@ -162,10 +170,22 @@ impl FleetView {
                 out.push(InUse { kind: v.kind, id: v.id, x: v.x, y: v.y, z: v.z });
             }
         }
+        // aircraft: one's own, and the others' with a record (flightshown.rs draws them)
+        if let Some(f) = &game.flight {
+            if let Some(m) = led.convoy.mine.filter(|_| f.aboard) {
+                let (x, y, z) = f.pos_game();
+                out.push(InUse { kind: if f.rotor { HELICOPTER } else { PLANE }, id: m.id, x: x, y: y, z: z });
+            }
+            for o in f.shown_others().iter().filter(|o| o.id != 0) {
+                let p = o.plane.pos;
+                out.push(InUse { kind: if o.rotor { HELICOPTER } else { PLANE }, id: o.id, x: (o.origin.0 + p.x as f64) * GU, y: (o.origin.1 + p.z as f64) * GU, z: p.y as f64 * GU });
+            }
+        }
         out
     }
 
-    // The names of all in a car stand over its roof in one line. (A cyclist's stands over his head, as anybody's does.)
+    // The names of all in a car stand over its roof in one line, and so do those of an aircraft. (A cyclist's stands over his head, as
+    // anybody's does.)
     pub fn names(&self, gpu: &mut Gpu, game: &Game, camera: &Camera, company: &[Fellow], me: u16, size: i32) {
         let led = match &game.led {
             Some(l) => l,
@@ -175,9 +195,12 @@ impl FleetView {
         let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
         let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
         for car in self.in_use(game).iter() {
-            if car.kind != CAR {
-                continue;
-            }
+            let over = match car.kind {
+                CAR => OVER_ROOF,
+                PLANE => OVER_PLANE,
+                HELICOPTER => OVER_HELICOPTER,
+                _ => continue,
+            };
             let mut text = String::new();
             for &who in led.convoy.seats(car.id).iter() {
                 if who == me {
@@ -190,7 +213,7 @@ impl FleetView {
                     text.push_str(&f.name);
                 }
             }
-            let v = place(game, car.x, car.y, car.z + OVER_ROOF) - camera.position;
+            let v = place(game, car.x, car.y, car.z + over) - camera.position;
             let d = v.dot(forward);
             if text.is_empty() || d < 0.3 || v.length() > NAMED {
                 continue;
@@ -209,8 +232,8 @@ impl FleetView {
         }
     }
 
-    // What one sits in, and every vehicle with a record that is drawn, or would be if one turned round (kind=number@place:who sits in it), for
-    // FANG_ONLINE_LOG and tools/check-online.mjs. None: there is no shared world yet.
+    // What one sits in, every vehicle with a record that is drawn, or would be if one turned round (kind=number@place:who sits in it), and
+    // every other who is in the air (diver=who@place), for FANG_ONLINE_LOG and tools/check-online.mjs. None: there is no shared world yet.
     pub fn log(&self, game: &Game) -> Option<String> {
         let led = match &game.led {
             Some(l) => l,
@@ -223,8 +246,8 @@ impl FleetView {
         let mut s = String::from("sits=-");
         if let Some(m) = led.convoy.mine {
             let at = used.iter().find(|u| u.id == m.id).map(|u| (u.x, u.y));
-            let at = at.or_else(|| led.convoy.rolling.iter().find(|v| v.id == m.id && (v.kind == CAR || v.kind == BIKE)).map(|v| (v.x, v.y)));
-            let at = at.or_else(|| led.convoy.stand(m.id).filter(|t| t.home.kind == CAR || t.home.kind == BIKE).map(|t| (f64::from_bits(t.x), f64::from_bits(t.y))));
+            let at = at.or_else(|| led.convoy.rolling.iter().find(|v| v.id == m.id).map(|v| (v.x, v.y)));
+            let at = at.or_else(|| led.convoy.stand(m.id).map(|t| (f64::from_bits(t.x), f64::from_bits(t.y))));
             if let Some((x, y)) = at {
                 s = format!("sits={}:{}@{:.0},{:.0}", m.id, m.place, x, y);
             }
@@ -232,7 +255,13 @@ impl FleetView {
         for u in used.iter() {
             let who: Vec<String> = led.convoy.seats(u.id).iter().filter(|w| **w != 0).map(|w| w.to_string()).collect();
             let who = if who.is_empty() { String::from("-") } else { who.join("+") };
-            s.push_str(&format!(" {}={}@{:.0},{:.0}:{}", if u.kind == CAR { "car" } else { "bike" }, u.id, u.x, u.y, who));
+            let word = match u.kind {
+                CAR => "car",
+                PLANE => "plane",
+                HELICOPTER => "heli",
+                _ => "bike",
+            };
+            s.push_str(&format!(" {}={}@{:.0},{:.0}:{}", word, u.id, u.x, u.y, who));
         }
         let mut cars: Vec<(u32, f64, f64)> = Vec::new();
         if let Some(c) = &game.cars {
@@ -247,6 +276,9 @@ impl FleetView {
         }
         for &(id, x, y, lies) in bikes.iter() {
             s.push_str(&format!(" bike={}@{:.0},{:.0}:{}", id, x, y, if lies { "lies" } else { "-" }));
+        }
+        for d in led.convoy.falling.iter() {
+            s.push_str(&format!(" diver={}@{:.0},{:.0}", d.who, d.x, d.y));
         }
         Some(s)
     }

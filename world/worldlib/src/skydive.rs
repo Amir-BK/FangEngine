@@ -372,6 +372,18 @@ impl Diving {
         Diving { now: d, before: d, since: 0.0, since_pull: 0.0, opened: false, pulled: false, wants_open: false }
     }
 
+    // A dive that somebody else steps (a shared world: led.rs goes ahead of the server): after the last two steps, the picture `part` of the
+    // way from the one to the other. `was`: what was shown `dt` seconds before (None: she has just left the aircraft).
+    pub fn shown_between(before: Dive, now: Dive, part: f64, was: Option<&Diving>, dt: f32) -> Diving {
+        let mut d = Diving { now: now, before: before, since: part.max(0.0).min(1.0) * (STEP as f64), since_pull: 0.0, opened: false, pulled: false, wants_open: false };
+        if let Some(w) = was {
+            d.pulled = w.now.state == FALLS && now.state != FALLS;
+            d.opened = w.now.state != GLIDES && now.state == GLIDES;
+            d.since_pull = if now.state == FALLS { 0.0 } else { w.since_pull + dt };
+        }
+        d
+    }
+
     // `dt` seconds have gone by with `pull` held; `pull.open` says that the key has just been pressed. Some(..): she has landed.
     pub fn advance(&mut self, world: &World, pull: &Pull, dt: f32) -> Option<Landed> {
         const BEHIND_MOST: f64 = 5.0; // steps made up after a slow frame

@@ -12,6 +12,8 @@ use survival::senses::Mind;
 use survival::weapon;
 
 use crate::boatmodel::ROW;
+use crate::fleet::WRECK;
+use crate::fleetair;
 use crate::game::Game;
 use crate::ladders::RUNG;
 use crate::mob::Mob;
@@ -32,6 +34,8 @@ const KEEP: f32 = 3.2; // seconds a sound is kept in the list: longer than any p
 const HEAD: f64 = 52.0; // game units above the feet of a full-sized figure
 const HEART_FROM: f64 = 35.0; // health below which one hears it
 const FIRST_KEY: u32 = 0x10000;
+const CRASH_NEAR: f32 = 40.0; // metres within which an aircraft's crash is as loud as its patch
+const FLEW: f32 = 3.0; // seconds after it was last in the air that a wreck of it is heard to come down
 
 // Why a sound may end before it is over.
 #[derive(Clone, Copy, PartialEq)]
@@ -89,6 +93,7 @@ pub struct Once {
     bells: u32,   // the bicycle's bell and falls a frame ago (bikes.rs)
     spills: u32,
     bumped: bool, // a shared world: one's own car was running into something a frame ago
+    flew: Vec<(u32, f32)>, // and the aircraft that were in the air or rolling lately: record, and seconds since
     lived: f64, // Survival::seconds a frame ago
     pub quiet: Vec<(EventKind, &'static str)>, // what happened since the frame before and is not heard, and why
     pub scratch: Vec<Obstacle>, // for World::sight_blocked
@@ -250,7 +255,7 @@ pub fn name_of(kind: EventKind) -> &'static str {
 
 impl Once {
     pub fn new() -> Once {
-        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, bumped: false, lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
+        Once { rings: Vec::new(), near: Vec::new(), rng: Rng::new(0x50c4d), next: FIRST_KEY, foot: false, since: 1.0, beat: 0.0, swam: false, strokes: 0, bells: 0, spills: 0, bumped: false, flew: Vec::new(), lived: 0.0, quiet: Vec::new(), scratch: Vec::new() }
     }
 
     // One frame of dt seconds: what is over goes, and what the last step of the game brought begins. Once a frame, or an event is heard twice.
@@ -274,6 +279,7 @@ impl Once {
         self.parachute(game);
         self.bicycle(game);
         self.bumps(game);
+        self.wrecks(game, dt);
         if let Some(s) = &game.survival {
             if s.seconds < self.lived {
                 // a new life
@@ -891,6 +897,43 @@ impl Once {
             }
         }
         self.bumped = at.is_some();
+    }
+
+    // In a shared world, an aircraft that was in the air or rolling and now lies as a wreck: the blow, for whoever is near.
+    fn wrecks(&mut self, game: &Game, dt: f32) {
+        let led = match &game.led {
+            Some(l) => l,
+            None => return,
+        };
+        for f in self.flew.iter_mut() {
+            f.1 += dt;
+        }
+        // (one's own is not among the rolling ones)
+        let own = match (led.convoy.mine, &game.flight) {
+            (Some(m), Some(f)) if f.aboard => Some(m.id),
+            _ => None,
+        };
+        let rolling = led.convoy.rolling.iter().filter(|r| fleetair::is_aircraft(r.kind)).map(|r| r.id);
+        for id in rolling.chain(own.into_iter()) {
+            match self.flew.iter().position(|f| f.0 == id) {
+                Some(k) => self.flew[k].1 = 0.0,
+                None => self.flew.push((id, 0.0)),
+            }
+        }
+        self.flew.retain(|f| f.1 < FLEW);
+        if self.flew.len() == 0 {
+            return;
+        }
+        let wrecks: Vec<(u32, [f64; 3])> = game
+            .world
+            .fleet_aircraft()
+            .filter(|r| r.1.how == WRECK && self.flew.iter().any(|f| f.0 == r.0))
+            .map(|r| (r.0, [f64::from_bits(r.1.x), f64::from_bits(r.1.y), (r.1.z as f64 - 2147483648.0) / 256.0]))
+            .collect();
+        for (id, at) in wrecks {
+            self.flew.retain(|f| f.0 != id);
+            self.ring(game, "blow", "hit_car", (at[0], at[1], at[2]), CRASH_NEAR, 1.0);
+        }
     }
 
     // The bicycle's bell, and the clatter as its rider comes off (bikes.rs).
