@@ -132,6 +132,7 @@ impl Flight {
 fn placed_plane(kind: u8, origin: (f64, f64), at: [f64; 3], angle: f64, pitch: f32, roll: f32, prop: f32) -> Plane {
     let heading = (angle + 0.5 * PI as f64) as f32;
     let mut p = fleetair::picture(kind, heading, pitch, roll);
+    (p.rpm, p.power, p.throttle) = (0.0, 0.0, 0.0); // (its engine is off unless what is told says otherwise)
     p.pos = Vec3::new((at[0] / GU - origin.0) as f32, (at[2] / GU) as f32, (at[1] / GU - origin.1) as f32);
     p.prop_angle = prop;
     p.set_attitude(heading, pitch, roll); // (which holds the drawn place and the propeller too)
