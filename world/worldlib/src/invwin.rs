@@ -18,7 +18,7 @@
 // on the ground), R turns it, X drops it. The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_R, KEY_RESTART, KEY_RIGHT, KEY_UP};
-use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, FITTED, HANDS, HEAD, INSIDE, LEGS, LYING, PLACES, SHOULDER, SIDE, TOP, VEST};
+use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, FITTED, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
 use survival::fit::{self, Dest, Done, Fitted, Loaded};
 use survival::item::{self, ItemId, Kind};
 use survival::weapon;
@@ -34,7 +34,7 @@ pub const KEYS: usize = 9;
 const DOUBLE_CLICK: f32 = 0.35;
 // The mark is on nothing of one's own: X then drops nothing.
 pub const NOWHERE: Cell = Cell { place: 255, x: 0, y: 0 };
-pub const PLACE_WORDS: [&str; 8] = ["hands", "head", "top", "vest", "legs", "back", "shoulder", "side"];
+pub const PLACE_WORDS: [&str; 10] = ["hands", "head", "top", "vest", "legs", "back", "shoulder", "melee", "shoulder 2", "sidearm"];
 
 // The column a thing is in: the fixed middle, or one of the two that scroll.
 pub const MIDDLE: u8 = 0;
@@ -371,7 +371,7 @@ impl Layout {
         let side_x = x0 + pad + middle + gap; // (a narrow frame: beside the places)
         let mut panes: Vec<Pane> = Vec::new();
         let mut heads: Vec<Head> = Vec::new();
-        let places: [(u8, i32, i32); 7] = [(HEAD, 0, 0), (TOP, 0, 1), (VEST, 0, 2), (LEGS, 0, 3), (BACK, 1, 0), (SHOULDER, 1, 1), (SIDE, 1, 2)];
+        let places: [(u8, i32, i32); 8] = [(HEAD, 0, 0), (TOP, 0, 1), (VEST, 0, 2), (LEGS, 0, 3), (BACK, 1, 0), (SHOULDER, 1, 1), (SECOND, 1, 2), (HOLSTER, 1, 3)];
         for i in 0..places.len() {
             let (place, side, at) = places[i];
             let x = mid_x + side * (middle - 2 * c);
@@ -399,6 +399,11 @@ impl Layout {
             info = Rect::new(side_x, y, gear, (body_top + places_high - y).max(0));
             status = Rect::new(x0 + pad, top, total - 2 * pad, title);
         }
+        // a blade or a bat beside them, as high as they are, in what is left of the width
+        let edge = if wide { mid_x + middle } else { side_x + gear };
+        let melee = Rect::new(hands.x + hands.w + c / 4, hands.y, edge - (hands.x + hands.w + c / 4), hands.h);
+        panes.push(Pane { place: SIDE, of: 0, cols: 1, rows: 1, at: melee, column: MIDDLE });
+        heads.push(Head { at: Rect::new(melee.x, melee.y - label, melee.w, label), words: PLACE_WORDS[SIDE as usize].to_string(), note: String::new(), column: MIDDLE, place: true });
         panes.push(Pane { place: HANDS, of: 0, cols: 1, rows: 1, at: hands, column: MIDDLE });
         heads.push(Head { at: Rect::new(hands.x, hands.y - label, hands.w, label), words: PLACE_WORDS[0].to_string(), note: String::new(), column: MIDDLE, place: true });
         if row_of_parts {

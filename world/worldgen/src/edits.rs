@@ -51,7 +51,7 @@ pub const TREE_CACTUS: u8 = 4;
 pub const TREES: [&str; 5] = ["pine", "leafy", "autumn", "cypress", "cactus"];
 pub const CARS: [&str; 2] = ["sedan", "pickup"];
 
-const PLACEABLE: [&str; 13] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub", "house"];
+pub const PLACEABLE: [&str; 13] = ["tree", "rock", "car", "lamp", "mailbox", "bin", "bench", "hydrant", "sign", "shed", "table", "shrub", "house"];
 
 // A placed house: its sizes (`variant`), width across the front by depth, its shapes and the side of its front door.
 pub const SIZES: [&str; 3] = ["small", "medium", "large"];

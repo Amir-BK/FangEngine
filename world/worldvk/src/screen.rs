@@ -40,6 +40,8 @@ pub struct Screen {
     pub debug: bool, // Tab: the numbers of the debug text too
     pub dash: Dash,  // the instruments of the car and the plane (dash.rs)
     pub map: MapView, // the map on M (map.rs)
+    pub markers: Option<bool>, // the setting: the map's markers in the world; None: as the mode has it
+    pub marked: String, // the markers that were in sight in the last frame (markdraw.rs's log)
     prev_tab: bool,
     mode: i32,
     since: f32, // seconds of game time in this mode
@@ -49,7 +51,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new() -> Screen {
-        Screen { debug: false, dash: Dash::new(), map: MapView::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
+        Screen { debug: false, dash: Dash::new(), map: MapView::new(), markers: None, marked: String::new(), prev_tab: false, mode: -1, since: 0.0, items: Vec::new(), survival: SurvHud::new() }
     }
 
     // The frame survival's windows are clicked in; before update.

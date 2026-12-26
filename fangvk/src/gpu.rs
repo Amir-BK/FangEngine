@@ -35,7 +35,7 @@ use crate::sys::*;
 mod grove; // branching trees in great number
 pub use grove::GroveDraw;
 mod look; // the richer look: shadows, materials, clouds (FANG_VK_LOOK=1)
-pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_STARS}; // the block of the time of day (Gpu::look_day)
+pub use look::{DAY_FLOATS, DAY_HEAD, DAY_HEAVEN, DAY_LAMPS, DAY_MIST, DAY_STARS}; // the block of the time of day (Gpu::look_day)
 mod post; // what the look does to the finished scene (ambient occlusion, glow, grade) and its overlay
 mod sprite; // pictures, texel by texel (rattlib's sprites and textured shapes)
 pub use sprite::PictureVertex;
@@ -3725,25 +3725,34 @@ impl Gpu {
     // of lit pixels. A pixel of the font is `scale` pixels of the frame; a character advances 6 of them.
     pub fn hud_text(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
         let bytes = text.as_bytes();
-        let mut cx = x;
         for i in 0..bytes.len() {
-            let rows = font::glyph_rows(bytes[i]);
-            for row in 0..7 {
-                let bits = rows[row];
-                let mut col = 0;
-                while col < 5 {
-                    if (bits >> (4 - col)) & 1 == 0 {
-                        col += 1;
-                        continue;
-                    }
-                    let start = col;
-                    while col < 5 && (bits >> (4 - col)) & 1 != 0 {
-                        col += 1;
-                    }
-                    self.hud_rect(cx + (start as i32) * scale, y + (row as i32) * scale, ((col - start) as i32) * scale, scale, c);
+            self.hud_glyph(x + (i as i32) * 6 * scale, y, scale, c, &font::glyph_rows(bytes[i]));
+        }
+    }
+
+    // The same with small letters as small ones (letters.rs), which reach two rows lower.
+    pub fn hud_text_cased(&mut self, x: i32, y: i32, scale: i32, c: Color, text: &str) {
+        let bytes = text.as_bytes();
+        for i in 0..bytes.len() {
+            self.hud_glyph(x + (i as i32) * 6 * scale, y, scale, c, &crate::letters::rows(bytes[i]));
+        }
+    }
+
+    fn hud_glyph(&mut self, x: i32, y: i32, scale: i32, c: Color, rows: &[u8]) {
+        for row in 0..rows.len() {
+            let bits = rows[row];
+            let mut col = 0;
+            while col < 5 {
+                if (bits >> (4 - col)) & 1 == 0 {
+                    col += 1;
+                    continue;
                 }
+                let start = col;
+                while col < 5 && (bits >> (4 - col)) & 1 != 0 {
+                    col += 1;
+                }
+                self.hud_rect(x + (start as i32) * scale, y + (row as i32) * scale, ((col - start) as i32) * scale, scale, c);
             }
-            cx += 6 * scale;
         }
     }
 

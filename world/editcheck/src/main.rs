@@ -9,6 +9,7 @@
 
 mod byhand;
 mod cars;
+mod commands;
 mod console;
 mod dressing;
 mod furniture;
@@ -83,6 +84,7 @@ fn main() {
     cars::run(&mut t);
     partial::run(&mut t);
     console::run(&mut t);
+    commands::run(&mut t);
     kept::run(&mut t);
     pointer::run(&mut t);
     houses::run(&mut t);

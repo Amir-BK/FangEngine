@@ -28,6 +28,7 @@ pub mod chute; // the parachute as it is seen
 pub mod clock;
 pub mod clothes; // what the figure of single player wears
 pub mod collide;
+pub mod commands; // the words of the console: what there is, what each takes, and how a line begun goes on
 pub mod company; // the other players of a shared world, as a client draws them
 pub mod convoy; // and the vehicles they sit in
 pub mod cyrillic;
@@ -118,6 +119,7 @@ pub mod wildlife;
 mod animal;
 pub mod strikes; // the poses of blows
 pub mod survive;
+pub mod testmap; // a small island with one of everything
 mod survive_bag;
 pub mod survive_doors;
 pub mod survive_fight;

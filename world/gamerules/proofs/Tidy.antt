@@ -187,16 +187,16 @@ garment_new (r ∷ rest) h more p none cell = garment_off r (rest ++ h ∷ more)
 
 -- An entry stands in another list too, if the room it lies in is the same there.
 
-pub room_off : (list : List Entry) (place : ℕ) → 24 ≤ place → room_in list place ≡ (0, 0)
+pub room_off : (list : List Entry) (place : ℕ) → 26 ≤ place → room_in list place ≡ (0, 0)
 room_off list place high-up = grind (high-up)
 
 pub stands_garment : (list new : List Entry) (e : Entry) →
-  ((p : ℕ) → p + 16 ≡ e.place → p < 8 → 0 < (garment list p).0 → garment new p ≡ garment list p) → Stands list e → Stands new e
+  ((p : ℕ) → p + 16 ≡ e.place → p < 10 → 0 < (garment list p).0 → garment new p ≡ garment list p) → Stands list e → Stands new e
 stands_garment list new e same stands =
   (stands.0, (stands.1.0, λ grid.
     let fits = stands.1.1 grid in
     let w = wide_pos e.item e.turned in
-    let cases : (e.place < 24) ⊎ (24 ≤ e.place) = omega in
+    let cases : (e.place < 26) ⊎ (26 ≤ e.place) = omega in
     elim cases [
       | inl low ↦
           let p = e.place - 16 in
@@ -212,14 +212,14 @@ stands_garment list new e same stands =
     ]))
 
 -- With nothing at a place on the body, nothing lies inside it.
-pub bare : (list : List Entry) (p : ℕ) → Every (Stands list) list → p < 8 → Every (λ x. x.place ≡ p → ⊥) list →
+pub bare : (list : List Entry) (p : ℕ) → Every (Stands list) list → p < 10 → Every (λ x. x.place ≡ p → ⊥) list →
   Every (λ x. x.place ≡ p + 16 → ⊥) list
 bare list p all small none =
   every_imp (Stands list) (λ x. x.place ≡ p + 16 → ⊥) (λ x stands is.
     let grid : 16 ≤ x.place = omega (is) in
     let fits = stands.1.1 grid in
     let w = wide_pos x.item x.turned in
-    let low : x.place < 24 = omega (is, small) in
+    let low : x.place < 26 = omega (is, small) in
     let back : x.place - 16 ≡ p = omega (is) in
     let room : room_in list x.place ≡ (0, 0) =
       room_of list x.place grid low ∙ ap (garment list) back ∙ garment_empty list p none in
@@ -383,17 +383,17 @@ neat_recount list i e c found some neat =
   (every_set (Stands new) list i (recounted c e) all (some, old.1), pairs_recount list i e c found neat.1)
 
 pub neat_but : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e →
-  (e.place < 8 → Every (λ x. x.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (but list i)
+  (e.place < 10 → Every (λ x. x.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (but list i)
 neat_but list i e found empty neat =
   let new = but list i in
-  let outside : Every (λ x. e.place < 8 → x.place ≡ e.place + 16 → ⊥) list =
-    every_intro (λ x. e.place < 8 → x.place ≡ e.place + 16 → ⊥) list
+  let outside : Every (λ x. e.place < 10 → x.place ≡ e.place + 16 → ⊥) list =
+    every_intro (λ x. e.place < 10 → x.place ≡ e.place + 16 → ⊥) list
       (λ j x at small. every_get (λ y. y.place ≡ e.place + 16 → ⊥) list j x (empty small) at) in
   let all : Every (Stands new) list =
     every_intro (Stands new) list (λ j x at.
       stands_garment list new x (λ p is small _.
           garment_but list i e p found (λ same.
-            every_get (λ y. e.place < 8 → y.place ≡ e.place + 16 → ⊥) list j x outside at (omega (same, small))
+            every_get (λ y. e.place < 10 → y.place ≡ e.place + 16 → ⊥) list j x outside at (omega (same, small))
               (omega (same, is))))
         (every_get (Stands list) list j x neat.0 at)) in
   (every_but (Stands new) list i all, pairs_but list i neat.1)
@@ -409,7 +409,7 @@ neat_push list t neat stands clear =
   (every_append (Stands new) list [ t ] all (step t stands, tt), pairs_append list [ t ] neat.1 (tt, tt) cross)
 
 -- With the entry at `i` gone from the reckoning, is a place on the body empty?
-pub vacated : (list : List Entry) (i : ℕ) (e : Entry) (item place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → place < 8 →
+pub vacated : (list : List Entry) (i : ℕ) (e : Entry) (item place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → place < 10 →
   (e.place ≡ place → ⊥) → Clear list item place x y turned (Some i) → Every (λ z. z.place ≡ place → ⊥) list
 vacated list i e item place x y turned found small elsewhere clear =
   every_intro (λ z. z.place ≡ place → ⊥) list (λ j z at is. elim (ℕ_discrete j i) [
@@ -424,30 +424,30 @@ vacated list i e item place x y turned found small elsewhere clear =
 
 -- A whole entry to another cell, with nothing inside it.
 pub neat_move : (list : List Entry) (i : ℕ) (e : Entry) (place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e →
-  Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → (e.place < 8 → place ≡ e.place + 16 → ⊥) →
-  (e.place < 8 → Every (λ z. z.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (set list i (laid place x y turned e))
+  Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → (e.place < 10 → place ≡ e.place + 16 → ⊥) →
+  (e.place < 10 → Every (λ z. z.place ≡ e.place + 16 → ⊥) list) → Neat list → Neat (set list i (laid place x y turned e))
 neat_move list i e place x y turned found fits clear pocket empty neat =
   let u = laid place x y turned e in
   let new = set list i u in
   let old-stands = every_get (Stands list) list i e neat.0 found in
-  let taken-up : Every (λ z. place < 8 → z.place ≡ place + 16 → ⊥) list =
-    every_intro (λ z. place < 8 → z.place ≡ place + 16 → ⊥) list (λ j z at small. elim (ℕ_discrete e.place place) [
+  let taken-up : Every (λ z. place < 10 → z.place ≡ place + 16 → ⊥) list =
+    every_intro (λ z. place < 10 → z.place ≡ place + 16 → ⊥) list (λ j z at small. elim (ℕ_discrete e.place place) [
       | yes same ↦ λ is.
           every_get (λ w. w.place ≡ e.place + 16 → ⊥) list j z (empty (omega (same, small))) at (omega (same, is))
       | no other ↦
           every_get (λ w. w.place ≡ place + 16 → ⊥) list j z
             (bare list place neat.0 small (vacated list i e e.item place x y turned found small other clear)) at
     ]) in
-  let inside : Every (λ z. e.place < 8 → z.place ≡ e.place + 16 → ⊥) list =
-    every_intro (λ z. e.place < 8 → z.place ≡ e.place + 16 → ⊥) list
+  let inside : Every (λ z. e.place < 10 → z.place ≡ e.place + 16 → ⊥) list =
+    every_intro (λ z. e.place < 10 → z.place ≡ e.place + 16 → ⊥) list
       (λ j z at small. every_get (λ w. w.place ≡ e.place + 16 → ⊥) list j z (empty small) at) in
   let all : Every (Stands new) list =
     every_intro (Stands new) list (λ j z at.
       stands_garment list new z (λ p is small _.
           garment_set list i e u p found
-            (λ same. every_get (λ w. e.place < 8 → w.place ≡ e.place + 16 → ⊥) list j z inside at (omega (same, small))
+            (λ same. every_get (λ w. e.place < 10 → w.place ≡ e.place + 16 → ⊥) list j z inside at (omega (same, small))
               (omega (same, is)))
-            (λ same. every_get (λ w. place < 8 → w.place ≡ place + 16 → ⊥) list j z taken-up at (omega (same, small))
+            (λ same. every_get (λ w. place < 10 → w.place ≡ place + 16 → ⊥) list j z taken-up at (omega (same, small))
               (omega (same, is))))
         (every_get (Stands list) list j z neat.0 at)) in
   let moved-one : Stands new u =
@@ -457,8 +457,8 @@ neat_move list i e place x y turned found fits clear pocket empty neat =
   (every_set (Stands new) list i u all moved-one, pairs_set list i u neat.1 (λ j z at other. clear j z at (λ some. other (grind (some)))))
 
 -- A garment with things in it to another place on the body: the things go along.
-pub neat_carry : (list : List Entry) (i : ℕ) (e : Entry) (place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → e.place < 8 →
-  place < 8 → (e.place ≡ place → ⊥) → Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → Neat list →
+pub neat_carry : (list : List Entry) (i : ℕ) (e : Entry) (place x y : ℕ) (turned : Bool) → get_elem? list i ≡ Some e → e.place < 10 →
+  place < 10 → (e.place ≡ place → ⊥) → Fits list e.item place x y turned → Clear list e.item place x y turned (Some i) → Neat list →
   Neat (relabelled (e.place + 16) (place + 16) (set list i (laid place x y turned e)))
 neat_carry list i e place x y turned found worn small elsewhere fits clear neat =
   let u = laid place x y turned e in
@@ -487,7 +487,7 @@ neat_carry list i e place x y turned found worn small elsewhere fits clear neat 
           let w = wide_pos z.item z.turned in
           let grid : 16 ≤ z.place = omega (is) in
           let fit = stands.1.1 grid in
-          let low : z.place < 24 = omega (is, worn) in
+          let low : z.place < 26 = omega (is, worn) in
           let back : z.place - 16 ≡ e.place = omega (is) in
           let before : room_in list z.place ≡ grid_size e.item =
             room_of list z.place grid low ∙ ap (garment list) back ∙ old-room in
@@ -539,7 +539,7 @@ loose_one e some =
   (refl, tt, (((some, body), tt), (tt, tt)))
 
 -- What `part` gives when the entry was worn or held: it, and what was inside, as if in the hands.
-pub loose_all : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → e.place < 8 → Neat list →
+pub loose_all : (list : List Entry) (i : ℕ) (e : Entry) → get_elem? list i ≡ Some e → e.place < 10 → Neat list →
   Loose (lifted e ∷ all_to 16 (those (e.place + 16) (but list i)))
 loose_all list i e found worn neat =
   let q = e.place + 16 in
@@ -557,7 +557,7 @@ loose_all list i e found worn neat =
       let stands = every_get (Stands list) list j x neat.0 at in
       let grid : 16 ≤ x.place = omega (is) in
       let fit = stands.1.1 grid in
-      let low : x.place < 24 = omega (is, worn) in
+      let low : x.place < 26 = omega (is, worn) in
       let back : x.place - 16 ≡ e.place = omega (is) in
       let before : room_in list x.place ≡ grid_size e.item = room_of list x.place grid low ∙ ap (garment list) back ∙ old-room in
       let room : room_in out 16 ≡ room_in list x.place = new-room ∙ sym before in
@@ -584,7 +584,7 @@ loose_all list i e found worn neat =
 
 -- And `join`: the first entry to where `room` said it may lie, the others inside it.
 pub neat_join : (list : List Entry) (h : Entry) (rest : List Entry) (place x y : ℕ) (turned : Bool) → Neat list → Loose (h ∷ rest) →
-  Fits list h.item place x y turned → Clear list h.item place x y turned None → (0 < length rest → place < 8) →
+  Fits list h.item place x y turned → Clear list h.item place x y turned None → (0 < length rest → place < 10) →
   Neat (list ++ laid place x y turned h ∷ all_to (place + 16) rest)
 neat_join list h [] place x y turned neat loose fits clear worn =
   let head = laid place x y turned h in
@@ -595,7 +595,7 @@ neat_join list h (r ∷ more) place x y turned neat loose fits clear worn =
   let to = place + 16 in
   let inner = all_to to rest in
   let new = list ++ head ∷ inner in
-  let small : place < 8 = worn (grind) in
+  let small : place < 10 = worn (grind) in
   let body = fits.0 (omega (small)) in
   let loose-stands = loose.2.0 in
   let was = loose-stands.0.1.0 (omega (loose.0)) in
