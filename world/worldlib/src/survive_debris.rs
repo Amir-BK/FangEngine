@@ -8,6 +8,7 @@ use fang::rng::Rng;
 use survival::breaking;
 
 use crate::grove::{self, GroveTree, Shapes};
+use crate::obstacle::Obstacle;
 use crate::shapes::{pt, quad_pts, SCALE};
 use crate::survive::{EventKind, Step, Survival};
 use crate::survive_loot::slab;
@@ -185,26 +186,73 @@ fn beam(out: &mut Batch, at: &dyn Fn(f64, f64, f64) -> Vec3, h0: f64, h1: f64, w
     quad_pts(out, c(0, h0), c(1, h0), c(2, h0), c(3, h0), inside, col);
 }
 
-impl Survival {
-    pub fn debris_step(&mut self, s: &Step, world: &World) {
-        for i in 0..self.debris.bits.len() {
-            let mut b = self.debris.bits[i];
-            b.age += s.dt;
+impl Debris {
+    // What broke has fallen: pieces, and of a tree or a lamp the trunk or the post, falling the way (ux, uy) of the blow. `grown`: the branching tree
+    // that it is. `speed`: of the car that did it, 0 for a blow. Answers how high the ground is there.
+    pub fn topples(&mut self, world: &World, o: &Obstacle, stuff: u8, way: (f64, f64), speed: f64, grown: Option<GroveTree>) -> f64 {
+        let ground = world.footing(o.x, o.y);
+        let long = if o.is_box() { o.hu.max(o.hv) } else { 6.0 };
+        let count = if stuff == breaking::TREE { 16 } else { 8 };
+        self.burst([o.x, o.y, ground + (o.top - ground).min(40.0) * 0.6], way, count, long, stuff);
+        if speed > 0.0 {
+            // (a car's own speed goes into them)
+            for b in self.bits.iter_mut().rev().take(count) {
+                b.vx += way.0 * speed * 0.6;
+                b.vy += way.1 * speed * 0.6;
+            }
+        }
+        if stuff == breaking::TREE || stuff == breaking::LAMP {
+            // away from who felled it
+            let high = if stuff == breaking::TREE { (o.crown_top.max(o.top) - ground).min(420.0) * 0.8 } else { o.top - ground };
+            let rise = world.footing(o.x + way.0 * high * 0.7, o.y + way.1 * high * 0.7) - ground;
+            let rise = (rise / 0.7).max(-high * 0.5).min(high * 0.5);
+            self.fell([o.x, o.y, ground], way, high, if stuff == breaking::TREE { o.hu } else { 2.5 }, stuff == breaking::TREE, rise, grown);
+        }
+        ground
+    }
+
+    // `dt` seconds go by.
+    pub fn step(&mut self, world: &World, dt: f64) {
+        for i in 0..self.bits.len() {
+            let mut b = self.bits[i];
+            b.age += dt;
             let ground = world.footing(b.x, b.y) + 0.5;
             if b.z > ground || b.vz > 0.0 {
-                b.vz -= GRAVITY * s.dt;
-                b.x += b.vx * s.dt;
-                b.y += b.vy * s.dt;
-                b.z = (b.z + b.vz * s.dt).max(ground);
-                b.turn += b.spin * (s.dt as f32);
+                b.vz -= GRAVITY * dt;
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+                b.z = (b.z + b.vz * dt).max(ground);
+                b.turn += b.spin * (dt as f32);
             }
-            self.debris.bits[i] = b;
+            self.bits[i] = b;
         }
-        self.debris.bits.retain(|b| b.age < LASTS);
-        for i in 0..self.debris.felled.len() {
-            self.debris.felled[i].age += s.dt;
+        self.bits.retain(|b| b.age < LASTS);
+        for i in 0..self.felled.len() {
+            self.felled[i].age += dt;
         }
-        self.debris.felled.retain(|f| f.age < LASTS);
+        self.felled.retain(|f| f.age < LASTS);
+    }
+
+    pub fn draw(&self, ox: f64, oy: f64, out: &mut Batch) {
+        for i in 0..self.bits.len() {
+            let b = self.bits[i];
+            if b.stone > 0 {
+                let col = if b.stone == 2 { Color::rgb(142, 80, 62) } else { Color::rgb(186, 178, 162) };
+                slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, b.long * 0.7, 4.0, col);
+                continue;
+            }
+            let col = if b.metal { Color::rgb(96, 100, 106) } else if b.green { Color::rgb(70, 104, 52) } else { Color::rgb(170, 146, 112) };
+            slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, 4.0, 2.0, col);
+        }
+        for i in 0..self.felled.len() {
+            felled(out, &self.felled[i], ox, oy);
+        }
+    }
+}
+
+impl Survival {
+    pub fn debris_step(&mut self, s: &Step, world: &World) {
+        self.debris.step(world, s.dt);
         let cars = match s.cars {
             Some(c) => c,
             None => return,
@@ -247,18 +295,6 @@ impl Survival {
     }
 
     pub fn debris_props(&self, ox: f64, oy: f64, out: &mut Batch) {
-        for i in 0..self.debris.bits.len() {
-            let b = self.debris.bits[i];
-            if b.stone > 0 {
-                let col = if b.stone == 2 { Color::rgb(142, 80, 62) } else { Color::rgb(186, 178, 162) };
-                slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, b.long * 0.7, 4.0, col);
-                continue;
-            }
-            let col = if b.metal { Color::rgb(96, 100, 106) } else if b.green { Color::rgb(70, 104, 52) } else { Color::rgb(170, 146, 112) };
-            slab(out, b.x - ox, b.y - oy, b.z, b.turn, 0.0, b.long, 4.0, 2.0, col);
-        }
-        for i in 0..self.debris.felled.len() {
-            felled(out, &self.debris.felled[i], ox, oy);
-        }
+        self.debris.draw(ox, oy, out);
     }
 }

@@ -55,7 +55,7 @@ const FLYING: u32 = 0x1000_0000; // and the record's number: the engines of othe
 const SAILING: u32 = 0x0800_0000; // and the record's number: the engines of others' motor boats and ferries,
 const SAILING_NEAREST: usize = 2; // so many of them
 const FLYING_NEAREST: usize = 2; // so many of them, the nearest,
-const FLYING_FAR: f32 = 3000.0; // heard as far as they are seen (fleetair::TOLD_FROM)
+const FLYING_FAR: f32 = 3000.0; // heard half as far as they are seen (fleetair::TOLD_FROM)
 
 #[derive(Clone)]
 pub struct Emitter {

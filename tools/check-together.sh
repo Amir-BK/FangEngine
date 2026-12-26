@@ -4,15 +4,17 @@
 # server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; four do
 # by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
 # through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs); and eight fly an An-2
-# and a helicopter and jump from them (netwalk's airmen.rs); and nine row, drive a motor boat and cross on the ferry (netwalk's crews.rs). And, with no server, the game itself flies and jumps against a stand-in for it in
+# and a helicopter and jump from them (netwalk's airmen.rs); and nine row, drive a motor boat and cross on the ferry (netwalk's crews.rs); and seven at the loose
+# ends of the cars: through fences, wedged, waiting, pushing (netwalk's loose.rs). And, with no server, the game itself flies and jumps against a stand-in for it in
 # the same program (netwalk's air.rs). About six minutes, nearly all of them the flights of those last two, side by side.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 #   bash tools/check-together.sh --only air|live      only the lane of aircraft and jumps (netwalk's airmen.rs), or that of the game itself in them (airlive.rs)
 #   bash tools/check-together.sh --only boats         only that of the boats and the ferry (netwalk's crews.rs)
 #   bash tools/check-together.sh --only boatlive      only that of the game itself in them (netwalk's boatlive.rs)
+#   bash tools/check-together.sh --only loose         only that of the loose ends of the cars (netwalk's loose.rs)
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,14p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,16p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
@@ -121,9 +123,29 @@ boatlive() {
   kill $s; wait $s
   return $rc
 }
+# (and the loose ends of the cars, a port and a save of their own: seven come and are put beside five cars and far away, see netwalk's loose.rs;
+# the server makes seconds of the two hours after which what lies stands again; `--only loose`: this alone)
+loose() {
+  local url=ws://127.0.0.1:$((PORT + 9))/ kept=$O/loose-kept.txt s rc
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 9)) --word sesame --caught stay --sooner 3600 --save "$T/loose" --steps "$2" --log 900 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  rm -f "$T/loose" "$T"/loose.*
+  serve loose-come 3000
+  timeout 120 "$O/netwalk" come $url sesame "$kept" 7; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" loose-carry "$T/loose" "$kept" || return 1
+  serve loose 9000
+  timeout 200 "$O/netwalk" loose $url sesame "$kept" "$@"; rc=$?
+  kill $s; wait $s
+  return $rc
+}
 if [ "${1:-}" = --only ]; then
-  case "${2:-}" in air|live|boats|boatlive) "$2"; exit;; esac
-  echo "usage: check-together.sh --only air|live|boats|boatlive" >&2; exit 2
+  case "${2:-}" in air|live|boats|boatlive|loose) "$2"; exit;; esac
+  echo "usage: check-together.sh --only air|live|boats|boatlive|loose" >&2; exit 2
 fi
 air > "$O/air.txt" 2>&1 &
 air=$!
@@ -133,6 +155,8 @@ live > "$O/live.txt" 2>&1 &
 live=$!
 boatlive > "$O/boatlive.txt" 2>&1 &
 boatlive=$!
+loose "${1:-100}" "${2:-40}" > "$O/loose.txt" 2>&1 &
+loose=$!
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
 again() {
   local url=ws://127.0.0.1:$((PORT + 3))/ try s
@@ -255,6 +279,8 @@ wait $boatlive || rc=1
 cat "$O/boatlive.txt"
 wait $boats || rc=1
 cat "$O/boats.txt"
+wait $loose || rc=1
+cat "$O/loose.txt"
 for a in $airs; do
   wait "${a%:*}" || rc=1
   cat "$O/air-${a#*:}.txt"

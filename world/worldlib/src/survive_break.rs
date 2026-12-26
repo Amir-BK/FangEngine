@@ -367,16 +367,7 @@ impl Survival {
         } else if !world.break_things(&one) {
             return; // (as many edits as a world takes: it stays)
         }
-        let ground = world.footing(o.x, o.y);
-        let long = if o.is_box() { o.hu.max(o.hv) } else { 6.0 };
-        self.debris.burst([o.x, o.y, ground + (o.top - ground).min(40.0) * 0.6], way, if stuff == breaking::TREE { 16 } else { 8 }, long, stuff);
-        if stuff == breaking::TREE || stuff == breaking::LAMP {
-            // away from who felled it
-            let high = if stuff == breaking::TREE { (o.crown_top.max(o.top) - ground).min(420.0) * 0.8 } else { o.top - ground };
-            let rise = world.footing(o.x + way.0 * high * 0.7, o.y + way.1 * high * 0.7) - ground;
-            let rise = (rise / 0.7).max(-high * 0.5).min(high * 0.5);
-            self.debris.fell([o.x, o.y, ground], way, high, if stuff == breaking::TREE { o.hu } else { 2.5 }, stuff == breaking::TREE, rise, grown);
-        }
+        let ground = self.debris.topples(world, o, stuff, way, 0.0, grown);
         self.gone(stuff, size, [o.x, o.y, ground]);
         self.leave(world, stuff, size, o.x - way.0 * 8.0, o.y - way.1 * 8.0, ground);
     }

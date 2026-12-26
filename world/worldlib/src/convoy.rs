@@ -2,7 +2,7 @@
 // where, and those that roll, a moment ago and between two of the server's reports, at the same moment as the other players (company.rs).
 // Data only: led.rs drives one's own, the keepers (cars.rs, bikes.rs) draw, and what is solid is fleet.rs's.
 
-use crate::fleet::{Rolled, Stand, CAR, GONE, ROLLS};
+use crate::fleet::{Rolled, Stand, CAR, GONE};
 use crate::fleetair::{self, DIVERS};
 use crate::walker::{Seen, STEPS};
 
@@ -117,7 +117,7 @@ impl Convoy {
         r.stand = Some(*s);
         r.seats.clear();
         r.seats.extend_from_slice(seats);
-        if s.how != ROLLS {
+        if !s.in_use() {
             r.past.clear();
         }
     }
@@ -192,7 +192,7 @@ impl Convoy {
                 r.past.clear();
             }
             let stand = match r.stand {
-                Some(s) if s.how == ROLLS && r.id != drives && r.past.len() > 0 => Some(s),
+                Some(s) if s.in_use() && r.id != drives && r.past.len() > 0 => Some(s),
                 // (one who jumped is in the reports until he is down, and on foot from the next one on)
                 None if r.id >= DIVERS && r.past.last().map_or(false, |p| at - p.0 <= DOWN_AFTER) => None,
                 _ => continue,

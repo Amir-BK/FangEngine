@@ -3,6 +3,7 @@
 //! lies in the houses is in houses.rt, what lies on the ground in ground.rt, and the cars, bicycles and aircraft and who sits in them in rides.rt.
 
 use crate::dice::Dice;
+use crate::fences::Fences;
 use crate::ground::{seen, Ground, Rounds};
 use crate::horde::{Horde, SEARCHING};
 use crate::houses::{marks_of, Houses};
@@ -21,7 +22,7 @@ use minds::choice::{gap, Place};
 use minds::standin::{is_refused, strikes, Fists};
 use std::time::Instant;
 use wire::tell::{Own, Piece, Tell};
-use worldlib::character::Character;
+use worldlib::character::{Character, BODY_RADIUS};
 use worldlib::clothes;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::fleet;
@@ -324,6 +325,8 @@ pub struct Island {
     /// Something is as it was again, and that has yet to be saved.
     pub renewed: bool,
     pub rides: Rides,
+    /// What cars have knocked down.
+    pub fences: Fences,
 }
 
 /// A place where something is worn.
@@ -504,7 +507,7 @@ impl Island {
         let home = walker::home(&world);
         // (after the stamp: from here on the chunks have their cars and bicycles in them)
         world.set_fleet(true);
-        Island { rides: Rides::new(), world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
+        Island { rides: Rides::new(), fences: Fences::new(), world, body: Character::new(), near: Vec::new(), home, stamp, rules, sign: walker::sign(stamp, rules), players: Vec::new(), book: Vec::new(), changed: Vec::new(), shut: Vec::new(), houses: Houses::new(), ground: Ground::new(), rounds: Rounds::new(), horde: Horde::new(chance), took: (0, 0, 0), late: 0, renewed: false }
     }
 
     /// How many play. Figures that only stand on are not counted, or a few people could keep everybody else out.
@@ -1004,6 +1007,36 @@ impl Island {
         for who in self.rides.crashed() {
             self.carried_off(who, CRASHED, now);
         }
+        self.make_way();
+    }
+
+    /// Who stands on foot in the way of a car that moves is pushed aside, and not hurt.
+    #[unconfined]
+    fn make_way(&mut self) {
+        let cars = self.rides.moving(&self.world);
+        for m in cars.iter() {
+            let mut at = 0;
+            while at < self.players.len() {
+                let p = &self.players[at];
+                if p.here && p.placed && p.set && p.seat.dive.is_none() && !self.rides.aboard(p.who) {
+                    let feet = p.feet;
+                    let [x, y, z] = feet.place();
+                    // (nearly always nobody: only then is the world round it needed)
+                    if m.by.touches(x, y, z, BODY_RADIUS).is_none() {
+                        at += 1;
+                        continue;
+                    }
+                    let c = feet.chunk();
+                    self.late = self.late.saturating_add(self.world.settle(c[0], c[1], walker::NEAR));
+                    if let Some(next) = fleet::pushed(&self.world, &mut self.body, &feet, &m.by, &mut self.near) {
+                        if at < self.players.len() {
+                            self.players[at].feet = next;
+                        }
+                    }
+                }
+                at += 1;
+            }
+        }
     }
 
     /// The vehicles that the player at `at` is told roll near it.
@@ -1384,6 +1417,7 @@ impl Island {
         if self.rounds.vehicles(&mut self.rides, &mut self.world, &eyes, now) {
             self.renewed = true;
         }
+        self.rounds.fences(&mut self.fences, &mut self.world, &eyes, now);
     }
 
     /// Opens or shuts a door for the player at `at`, if it can.
@@ -1607,6 +1641,11 @@ impl Island {
             at += 1;
         }
         self.carry(now);
+        // (nothing changes a list of what is solid before everybody has moved: what has been run into falls now)
+        let hit = self.rides.broke();
+        self.fences.fell(&mut self.world, hit, now);
+        // (and what the keeper has sent home goes)
+        let _ = self.rides.go_home(&mut self.world);
         // (when everybody has walked: so one report says where they all were before a door changed, and what they do next they do after it)
         at = 0;
         while at < self.players.len() {
@@ -1629,7 +1668,7 @@ impl Island {
             }
         }
         let walked = (begins.elapsed().as_micros() % 1000000000) as u64;
-        self.horde.step(&self.world, &self.players, &self.rides, &self.home);
+        self.horde.step(&self.world, &self.players, &mut self.rides, &self.home, now);
         self.take_away(now);
         let all = (begins.elapsed().as_micros() % 1000000000) as u64;
         self.took = (made, walked.saturating_sub(made), all.saturating_sub(walked));

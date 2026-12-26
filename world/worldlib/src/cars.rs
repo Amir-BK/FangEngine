@@ -21,7 +21,7 @@ use worldgen::edits::Place;
 use worldgen::terrain::Ctx;
 
 use crate::carbody;
-use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, HALF_LENGTH, HALF_WIDTH};
+use crate::cardrive::{self, car_obstacle, ground_pose, hits_circle, hits_obstacle, world_point, CarState, Lets, HALF_LENGTH, HALF_WIDTH};
 use crate::carmodel::{bone_rest, car_mesh, roof_top, style_name, ALL_STYLES, AMBULANCE, BONES, PAINTS, PICKUP, TRUCK, WHEEL_R, WHEEL_X, WHEEL_Y};
 use crate::character::{eased_back, BODY_RADIUS};
 use crate::collide::{CHASE_MIN, CHASE_ROOM};
@@ -31,6 +31,7 @@ use crate::editfile;
 use crate::fingerprint::Mix;
 use crate::fleet::{Standing, CAR};
 use crate::flight::Flight;
+use crate::homing::{self, Clock};
 use crate::housechange::{self, Raised};
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{parked_cars, placed_car, placed_numbers, Parked, MAX_PER_CHUNK, STATION_N};
@@ -89,6 +90,7 @@ struct Taken {
     cx: i32,
     cy: i32,
     n: i32,
+    at: (f64, f64), // where it stood
 }
 
 #[derive(Clone, Copy)]
@@ -99,6 +101,8 @@ struct LeftCar {
     style: u8,
     paint: u8,
     look: u8,
+    home: Option<Taken>, // the parked one that it was; None: it was made (the console's)
+    since: f64,          // of `clock`
 }
 
 // Has it the pickup's engine (slower, deeper), and not a car's?
@@ -135,7 +139,7 @@ pub struct CarView {
     pub braking: bool,
 }
 
-const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
+pub(crate) const STILL: f64 = 12.0; // slower than so many game units a second the car does not move
 const PUSHES: f32 = 0.35; // seconds on the pedals after which it pushes over what it leans on
 const WORKS_FREE: f32 = 1.0; // and after which it is put on free ground
 const ROOM_TO_GO: f64 = 45.0; // with this much room to drive on
@@ -178,7 +182,7 @@ pub fn pedal_of(speed: f64, gains: f64, slows: bool) -> f32 {
 }
 
 // Is there a mesh that looks so?
-fn drawn_as(looks: &[u8; 3]) -> bool {
+pub(crate) fn drawn_as(looks: &[u8; 3]) -> bool {
     (looks[0] as usize) < ALL_STYLES && (looks[1] as usize) < carbody::LOOKS && (looks[2] as usize) < PAINTS
 }
 
@@ -209,6 +213,8 @@ pub struct Cars {
     groups: Vec<Group>,
     taken: Vec<Taken>,
     left: Vec<LeftCar>,
+    from: Option<Taken>, // the parked car that the driven one was
+    clock: Clock,
     pub driven: Option<Driven>,
     tag: u32,
     edits_seen: u32, // World::edits_stamp of the groups
@@ -254,6 +260,30 @@ pub(crate) fn in_reach_of(s: &CarState, x: f64, y: f64) -> Option<f64> {
     let d = (a * a + b * b).sqrt();
     if at_door || d <= ENTER_RANGE { Some(d) } else { None }
 }
+
+// The nearest free ground for a car that is wedged in, with room to drive on from there: `way` 1.0 ahead, -1.0 back. `own`: where its own box
+// stands, in a shared world (cardrive::Lets).
+pub(crate) fn free_ground(world: &World, plane: Option<&Flight>, car: &CarState, way: f64, own: Option<(u64, u64)>, scratch: &mut Vec<Obstacle>) -> Option<CarState> {
+    // (nothing gives way to one that stands, and it is in nothing that far off)
+    let lets = Lets::new(&CarState::at(FAR_OFF, FAR_OFF, 0.0), own);
+    let lets = if own.is_some() { Some(&lets) } else { None };
+    for ring in 1..41 {
+        for k in 0..16 {
+            let a = (k as f32) * (TWO_PI / 16.0);
+            let r = 6.0 * (ring as f64);
+            let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
+            // far off either way will do, and at last any place: fences can be pushed over from there
+            let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
+            let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
+            if !cardrive::blocked_but(&at, world, plane, lets, scratch) && (ring > 24 || !cardrive::blocked_but(&next, world, plane, lets, scratch)) {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+const FAR_OFF: f64 = 1.0e9;
 
 // May a walker stand at (x, y) beside a car?
 fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
@@ -388,6 +418,8 @@ impl Cars {
             shapes: Vec::new(),
             groups: groups,
             taken: Vec::new(),
+            from: None,
+            clock: Clock::new(),
             left: Vec::new(),
             driven: None,
             tag: 0,
@@ -769,6 +801,17 @@ impl Cars {
         self.driven.is_some()
     }
 
+    // Are the cars of a chunk drawn from here (`group`), for the camera's chunk and the view's radius? Those of the others are afar.rs's.
+    pub fn draws(&self, cx: i32, cy: i32, ccx: i32, ccy: i32, radius: i32) -> bool {
+        let r = CAR_RADIUS.min(radius);
+        (cx - ccx).abs() <= r && (cy - ccy).abs() <= r && self.group_at(cx, cy).is_some()
+    }
+
+    // The cars that the player has left: how each stands, and its style, look and paint.
+    pub fn left_ones(&self) -> Vec<(CarState, [u8; 3])> {
+        self.left.iter().filter(|l| l.tag == self.tag).map(|l| (l.state, [l.style, l.look, l.paint])).collect()
+    }
+
     // The nearest standing car that F would take from (x, y): the distance to its outline, its group and its number there.
     pub fn in_reach(&self, x: f64, y: f64) -> Option<(f64, usize, usize)> {
         let mut best: Option<(f64, usize, usize)> = None;
@@ -822,7 +865,7 @@ impl Cars {
         if self.rich {
             self.ensure(c.look, c.paint);
         }
-        self.leave_place(i, &c);
+        self.from = self.leave_place(i, &c);
         self.driven = Some(Driven { state: CarState::at(c.state.x, c.state.y, c.state.angle), style: c.style, paint: c.paint, look: c.look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(c.style)) });
         self.rebuild(i, world);
         self.sync(i, world);
@@ -865,16 +908,50 @@ impl Cars {
         false
     }
 
-    // A standing car of group i stands there no more.
-    fn leave_place(&mut self, i: usize, c: &Car) {
+    // A standing car of group i stands there no more. The answer: the parked one that it is.
+    fn leave_place(&mut self, i: usize, c: &Car) -> Option<Taken> {
         if c.parked >= 0 {
-            self.taken.push(Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked });
-            return;
+            let t = Taken { tag: self.tag, cx: self.groups[i].cx, cy: self.groups[i].cy, n: c.parked, at: (c.state.x, c.state.y) };
+            self.taken.push(t);
+            return Some(t);
         }
         for n in 0..self.left.len() {
             if self.left[n].id == c.left {
-                self.left.swap_remove(n);
-                break;
+                return self.left.swap_remove(n).home;
+            }
+        }
+        None
+    }
+
+    // Once a frame in the game for one, the player at (px, py): a car that was left somewhere is parked where it was at first again, by homing.rs.
+    pub fn go_home(&mut self, world: &mut World, dt: f32, px: f64, py: f64) {
+        if self.shared || !self.clock.tick(dt) {
+            return;
+        }
+        let mut n = 0;
+        while n < self.left.len() {
+            let l = self.left[n];
+            let h = match l.home {
+                Some(h) if l.tag == self.tag && h.tag == l.tag && self.clock.is_due(l.since) => h,
+                _ => {
+                    n += 1;
+                    continue;
+                }
+            };
+            let at = (l.state.x, l.state.y);
+            let away = homing::apart(at, (px, py), homing::CLEAR) && homing::apart(h.at, (px, py), homing::CLEAR);
+            // (and nobody has left another one there)
+            if !away || self.left.iter().any(|o| o.tag == l.tag && o.id != l.id && !homing::apart((o.state.x, o.state.y), h.at, 2.0 * HALF_LENGTH)) {
+                n += 1;
+                continue;
+            }
+            self.left.remove(n);
+            self.taken.retain(|t| !(t.tag == h.tag && t.cx == h.cx && t.cy == h.cy && t.n == h.n));
+            for (cx, cy) in [((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32), (h.cx, h.cy)] {
+                if let Some(i) = self.group_at(cx, cy) {
+                    self.rebuild(i, world);
+                    self.sync(i, world);
+                }
             }
         }
     }
@@ -887,7 +964,7 @@ impl Cars {
         };
         self.next_left = self.next_left.wrapping_add(1);
         let state = CarState::at(d.state.x, d.state.y, d.state.angle);
-        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look });
+        self.left.push(LeftCar { tag: self.tag, id: self.next_left, state: state, style: d.style, paint: d.paint, look: d.look, home: self.from.take(), since: self.clock.now });
         self.driven = None;
         if let Some(i) = self.group_at((state.x / 1000.0).floor() as i32, (state.y / 1000.0).floor() as i32) {
             self.rebuild(i, world);
@@ -927,6 +1004,7 @@ impl Cars {
             self.ensure(look, paint);
         }
         let c = car_at(world, state, style, paint, look, -1, 0);
+        self.from = None;
         self.driven = Some(Driven { state: state, style: style, paint: paint, look: look, z: c.z, pitch: c.pitch, roll: c.roll, spin: 0.0, bump: 0.0, braking: false, train: Drivetrain::new(rules_of(style)) });
         self.off = [0.0, 0.0, 0.0];
         self.follow_yaw = atan2(-(cos(angle as f32)), -(sin(angle as f32)));
@@ -987,21 +1065,9 @@ impl Cars {
             return;
         }
         self.stuck = PUSHES;
-        let way = if throttle > 0.0 { 1.0 } else { -1.0 };
-        for ring in 1..41 {
-            for k in 0..16 {
-                let a = (k as f32) * (TWO_PI / 16.0);
-                let r = 6.0 * (ring as f64);
-                let at = CarState { x: car.x + (cos(a) as f64) * r, y: car.y + (sin(a) as f64) * r, angle: car.angle, speed: 0.0, steer: car.steer };
-                // far off either way will do, and at last any place: fences can be pushed over from there
-                let on = world_point(&at, if ring > 12 && k % 2 == 1 { -way } else { way } * ROOM_TO_GO, 0.0);
-                let next = CarState { x: on.0, y: on.1, angle: at.angle, speed: 0.0, steer: at.steer };
-                if !cardrive::blocked(&at, world, plane, &mut self.scratch) && (ring > 24 || !cardrive::blocked(&next, world, plane, &mut self.scratch)) {
-                    *car = at;
-                    self.stuck = 0.0;
-                    return;
-                }
-            }
+        if let Some(at) = free_ground(world, plane, car, if throttle > 0.0 { 1.0 } else { -1.0 }, None, &mut self.scratch) {
+            *car = at;
+            self.stuck = 0.0;
         }
     }
 

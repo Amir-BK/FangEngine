@@ -2141,6 +2141,16 @@ impl Game {
         if let Some(f) = self.flight.as_mut() {
             f.step_alone(&mut self.world, dt, px, py);
         }
+        // and what was left somewhere goes back to its place
+        if let Some(c) = self.cars.as_mut() {
+            c.go_home(&mut self.world, dt, px, py);
+        }
+        if let Some(b) = self.bikes.as_mut() {
+            b.go_home(&mut self.world, dt, px, py);
+        }
+        if let Some(b) = self.boats.as_mut() {
+            b.go_home(&mut self.world, dt, px, py);
+        }
 
         // streaming: the chunk ring around the camera (one new chunk per frame)
         let mut ccx = (self.cam.x / 1000.0).floor() as i32;

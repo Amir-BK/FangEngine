@@ -3,6 +3,9 @@
 //!
 //! One line of words a message. The answer is lines, with tabs in them, and an empty one last:
 //!   status        a name and a value in each line
+//!   vehicles      every car, bicycle, boat and aircraft that somebody has touched: number, what it is, metres east and south of the island's
+//!                 middle, how it is, seconds since somebody last got in or out, and who sits in it
+//!   home NUMBER   that one goes back to where the world's seed has it, at once, whoever is near, if nobody sits in it
 //!   players       number, name, "here", "away" (its line is gone, the figure stands on), "comes" (looks for a spot) or "gone" (only remembered),
 //!                 metres east and south of the island's middle, minutes played, inputs that wait, address
 //!   log           seconds ago, and what happened: the last 60 things
@@ -19,12 +22,16 @@ use std::fs;
 use std::str;
 use survival::mode::{self, Mode};
 use wire::tell::Tell;
+use worldlib::boatmodel;
+use worldlib::fleet::{BIKE, BOAT, CAR, HELD, HELICOPTER, LIES_LEFT, LIES_RIGHT, PLANE, ROLLS, STANDS, WRECK};
 
 const NOTES_MOST: usize = 60;
 /// Steps from "restart" to the end, in which the players hear of it.
 const LAST_STEPS: u32 = 30;
 /// Why a player is let go (Tell::No): the keeper wants it.
 const SENT_OFF: u8 = 6;
+/// So many bytes of a line of `vehicles` are for the names: who does not fit is only counted.
+const NAMES_MOST: usize = 160;
 
 #[derive(Drop)]
 struct Note {
@@ -204,6 +211,72 @@ fn players(guests: &mut Vec<Guest>, isle: &Island, at: usize) {
     }
 }
 
+fn kind_name(kind: u8, style: u8) -> &'static str {
+    if kind == CAR {
+        "car"
+    } else if kind == BIKE {
+        "bicycle"
+    } else if kind == BOAT {
+        if style == boatmodel::ROW { "rowing boat" } else if style == boatmodel::MOTOR { "motor boat" } else { "ferry" }
+    } else if kind == PLANE {
+        "aeroplane"
+    } else if kind == HELICOPTER {
+        "helicopter"
+    } else {
+        "vehicle"
+    }
+}
+
+fn how_name(how: u8) -> &'static str {
+    if how == STANDS {
+        "stands"
+    } else if how == LIES_LEFT || how == LIES_RIGHT {
+        "lies"
+    } else if how == ROLLS {
+        "in use"
+    } else if how == HELD {
+        "waits"
+    } else if how == WRECK {
+        "wrecked"
+    } else {
+        "gone"
+    }
+}
+
+#[unconfined]
+fn vehicles(guests: &mut Vec<Guest>, isle: &Island, at: usize, now: u64) {
+    let mut i = 0;
+    while i < isle.rides.len() {
+        if let Some(v) = isle.rides.about(i) {
+            let mut names = String::new();
+            let mut more: u8 = 0;
+            for &who in v.seats.iter() {
+                if who == 0 {
+                    continue;
+                }
+                let name = match index_of(&isle.players, who) {
+                    Some(p) if p < isle.players.len() => name_of(&isle.players[p].name),
+                    _ => String::from("?"),
+                };
+                if more > 0 || names.len().saturating_add(name.len()) > NAMES_MOST {
+                    more = more.saturating_add(1);
+                    continue;
+                }
+                if names.len() > 0 {
+                    names.push_str(", ");
+                }
+                names.push_str(&name);
+            }
+            if more > 0 {
+                names.push_str(&format!(" and {} more", more));
+            }
+            let [east, south] = v.at;
+            line(guests, at, &format!("{}\t{}\t{}\t{}\t{}\t{}\t{}", v.id, kind_name(v.kind, v.style), east, south, how_name(v.how), now.saturating_sub(v.touched), names));
+        }
+        i += 1;
+    }
+}
+
 #[unconfined]
 fn off(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, who: u16) -> bool {
     let i = match index_of(&isle.players, who) {
@@ -250,6 +323,7 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("mean\t{}", desk.mean));
         line(guests, at, &format!("worst\t{}", desk.worst));
         line(guests, at, &format!("memory\t{}", memory()));
+        line(guests, at, &format!("vehicles\t{}", isle.rides.len()));
         line(guests, at, &format!("doors\t{}", isle.book.len()));
         line(guests, at, &format!("houses\t{}", isle.houses.list.len()));
         line(guests, at, &format!("ground\t{}", isle.ground.things.len()));
@@ -259,6 +333,8 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
         line(guests, at, &format!("word\t{}", desk.word));
     } else if verb == "players" {
         players(guests, isle, at);
+    } else if verb == "vehicles" {
+        vehicles(guests, isle, at, now);
     } else if verb == "log" {
         for n in desk.notes.iter() {
             line(guests, at, &format!("{}\t{}", desk.steps.saturating_sub(n.at) / 30, n.text));
@@ -291,11 +367,22 @@ pub fn keep(desk: &mut Desk, guests: &mut Vec<Guest>, isle: &mut Island, at: usi
             desk.note(format!("{} zombies round player {} were killed", dead, rest));
         }
         line(guests, at, &format!("{} dead", dead));
+    } else if verb == "home" {
+        // (it goes when everybody has moved, in this very step: rides.rt)
+        let answer = match rest.parse::<u32>() {
+            Ok(id) => isle.rides.send_home(id),
+            Err(_) => 0,
+        };
+        if answer == 2 {
+            desk.unsaved = true;
+            desk.note(format!("vehicle {} was sent home", rest));
+        }
+        line(guests, at, if answer == 2 { "goes home" } else if answer == 1 { "somebody sits in it" } else { "no such vehicle" });
     } else if verb == "restart" {
         desk.ends(guests);
         line(guests, at, "starts again");
     } else {
-        line(guests, at, "status, players, log, say TEXT, word WORD, off NUMBER, clear NUMBER, restart");
+        line(guests, at, "status, players, vehicles, log, say TEXT, word WORD, off NUMBER, clear NUMBER, home NUMBER, restart");
     }
     line(guests, at, "");
 }

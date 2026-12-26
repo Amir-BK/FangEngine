@@ -11,6 +11,7 @@
 //   netwalk restamp IN OUT          OUT is IN (a save of format 6, tools/fixtures/save6-vehicles.bin) with this island's stamp
 //   netwalk come URL WORD KEPT [PLAYERS [full]], carry SAVE KEPT, climb URL WORD KEPT [DELAY JITTER]   up a ladder and down again, see ladder.rs
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
+//   netwalk loose-carry SAVE KEPT, loose URL WORD KEPT [DELAY JITTER]   fences, stuck and waiting cars (after `come` with seven), see loose.rs
 //   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
 //   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with eight), see airmen.rs
 //   netwalk air-carry SAVE KEPT   the first four beside an An-2 (after `come` with four), for tools/check-online-vehicles.mjs
@@ -31,6 +32,7 @@ mod crews;
 mod ground;
 mod horde;
 mod ladder;
+mod loose;
 mod loot;
 mod rides;
 mod standin;
@@ -1039,6 +1041,12 @@ fn main() {
     }
     if args[1] == "rides" {
         return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
+    }
+    if args[1] == "loose-carry" {
+        return loose::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "loose" {
+        return loose::run(stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));
     }
     if args[1] == "wheels" {
         return wheels::part(world, stamp, &args[2..]);
