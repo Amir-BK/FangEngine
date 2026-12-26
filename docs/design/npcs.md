@@ -98,7 +98,7 @@ The cone, bloom, climb and sway of the gun come on top, from the body, as for a 
 
 **What must hold** (`npccheck aim`): the true lay hits; in every case a better level hits no less often a second, and elite clearly more often than rookie, in both kinds of ballistics; and a moving target at 50 m and beyond is hit less with flying rounds. The duels of the arena will ask the same of whole fights.
 
-**Numbers of `npc.rs` that the check sets itself, and that the table should take:** `burst` 6, 4, 4, 4 and `pause` 0.9, 0.55, 0.5, 0.45 (else a regular gets off fewer rounds a second than a rookie, and an elite's pistol never comes back to rest between
+Why `burst` and `pause` are what they are: with much longer pauses a better level gets off fewer rounds a second than a rookie, and with shorter ones a pistol never comes back to rest between two shots.
 shots), and `lead` 0.65 for a regular.
 
 ## What a weapon does to a person
@@ -117,6 +117,24 @@ blows, the player's too. An NPC draws its dice from its own, so the player's sho
 - **Zombies** go for the player or an NPC, whom they keep (`Zombie::after`). One that knows nobody takes the nearest it sees; else it turns only to one nearer than 0.7 of the way, or when its own is dead, gone or out of reach. One that is
   hit knows who did it. A kill or a hit by an NPC tells the player nothing: no count, no mark, and so far no sound of its own either.
 - **Fall**: a shot is meant for the one the NPC sees nearest to the line of its gun, within 0.15 radians. It learns where the round went beside that one when it gets there.
+
+## Ways and cover
+
+`survive_npcways.rs` answers three questions about the ground round an NPC.
+
+**The way.** Outdoors it is searched in squares of 24 units round the walker and the goal (at most 96 a side; a goal farther off is made for half the way). What stands about is grown by the body; water too deep to wade is a wall; the
+ground's slope stops nobody, as `walker::walk` has it. The way is pulled straight, and `next` is its first corner. A house is one box out there: who has to get in or out picks an outer door that is not barred or boarded up, and inside it
+goes as the zombies do (`route`: the doorways, the stairs, round the furniture), with a cache of its own, so that the zombies' stays what it was. A shut door in the way is opened after 0.4 s; a barred one is a wall. One who gets nowhere for
+a second steps aside, and after five times, or where there is no way at all, says `lost` and tries again 4 s later. A plan is made every half second outdoors and every third step indoors.
+
+`indoors` is said only of one who is 18 units or more within the walls. The reason is `npc_awake`: it lets one stand still who was indoors and no longer is (its house shut up round it), and who has just stepped out must not count.
+
+**Room.** For 16 ways along the world's yaws, how far a body gets before a wall, furniture, a shut door or deep water, up to 300 units.
+
+**Cover.** Places behind houses, cars, trunks, rocks and posts, where one who crouches (30 and 43 units up) is hidden from the eye, and a step of 40 units to one side gives the line again (`side`: 1 its left, -1 its right, 0 over the top). They
+are looked for where the shadows of these things begin. Only outdoors: the walls inside a house are not offered. Fences and hedges hide nobody, because `sight_blocked` does not know them.
+
+`npccheck ways` walks 60 ways in two towns, walks every free direction for a second, makes 200 fights for cover, bars a house, and times 24 walking.
 
 ## In the game
 

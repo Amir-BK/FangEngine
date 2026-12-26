@@ -322,21 +322,6 @@ fn faultless(head: f64) -> Skill {
     k
 }
 
-// The levels as npc.rs's TABLE has them, but for three numbers, which are proposed for it. With its pauses (0.9, 0.7, 0.5, 0.35 s) and bursts (6, 4, 3, 3) an
-// automatic weapon gets off 4.3, 4.0, 4.3 and 5.5 rounds a second, so a regular hits less often than a rookie where both hit nearly always; and a pause
-// of 0.35 s is shorter than a pistol's cooldown and the bloom's grace together, so an elite's pistol never comes back to rest. With a lead of 0.55 a regular
-// hits a running man with a submachine gun at 25 m, rounds flying, no more often a second than a rookie (0.35 and 0.38).
-fn level(l: Level) -> Skill {
-    let mut k = Skill::of(l);
-    let i = l.index();
-    k.set("burst", [6.0, 4.0, 4.0, 4.0][i]);
-    k.set("pause", [0.9, 0.55, 0.5, 0.45][i]);
-    if l == Level::Regular {
-        k.set("lead", 0.65);
-    }
-    k
-}
-
 // The true lay: with no error there is no miss, but for what a load strays by itself.
 fn true_lay(t: &mut Tally) {
     let ways: [([f64; 2], [f64; 2], f64); 8] = [
@@ -410,7 +395,7 @@ fn table(t: &mut Tally) {
                     let mut rookie = 0.0;
                     for l in ALL_LEVELS {
                         let i = l.index();
-                        let sum = many(&level(l), scene(w, metres, moving, flying), SEEDS);
+                        let sum = many(&Skill::of(l), scene(w, metres, moving, flying), SEEDS);
                         row.push_str(&format!(" {:3.0}/{:<4.1}", 100.0 * sum.share, sum.first));
                         rates[i] = sum.rate;
                         if l == Level::Rookie {
