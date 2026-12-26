@@ -80,7 +80,7 @@ fn frame(s: &mut Stage3, hands: &mut [Hand]) {
     let dt = (s.now() - was) as f32;
     for (k, h) in hands.iter_mut().enumerate() {
         let c = &mut s.clients[k];
-        h.around.look(&mut c.led, &s.world, dt);
+        h.around.look(&mut c.led, &s.world);
         h.asking.tick(&h.around, &mut c.led, dt);
         h.around.keep(&mut c.led, dt);
     }
@@ -88,7 +88,8 @@ fn frame(s: &mut Stage3, hands: &mut [Hand]) {
 
 // ---- what there is
 
-// What `k` has been told of the garments that it looks into, by their ids.
+// What `k` has been told of the garments that it looks into, by their ids. (`same_told`: all of the first are in the second as they
+// were; one may have been told of since.)
 fn told(s: &Stage3, k: usize) -> Vec<(u32, Vec<Entry>)> {
     let mut all: Vec<(u32, Vec<Entry>)> = s.clients[k].led.cargo.iter().map(|c| (c.id, c.list.clone())).collect();
     all.sort_by_key(|c| c.0);
@@ -96,7 +97,7 @@ fn told(s: &Stage3, k: usize) -> Vec<(u32, Vec<Entry>)> {
 }
 
 fn same_told(a: &[(u32, Vec<Entry>)], b: &[(u32, Vec<Entry>)]) -> bool {
-    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.0 == b.0 && invshared::same(&a.1, &b.1, 0))
+    a.iter().all(|a| b.iter().any(|b| b.0 == a.0 && invshared::same(&a.1, &b.1, 0)))
 }
 
 // Everything that everybody has and that lies there, by item. A garment that lies there is looked into by whoever can: false if nobody could.
@@ -493,7 +494,7 @@ pub fn run_check(world: World, stamp: u32, url: &str, word: &str, actions: u32) 
             s.clients[k].led.wishes.push(wish);
             run(&mut s, &mut hands, 0.6);
             let now = (s.clients[k].led.bag.list.clone(), told(&s, k));
-            if !invshared::same(&now.0, &before.0, 0) || !same_told(&now.1, &before.1) || crate::ground::lying_of(&s.clients[k]) != lay {
+            if !invshared::same(&now.0, &before.0, 0) || !same_told(&before.1, &now.1) || crate::ground::lying_of(&s.clients[k]) != lay {
                 t.moved_red += 1;
                 println!("     P{}: red, yet done: {}: had {} | {}, has {} | {}", k, words(action), listed(&before.0), listed_all(&before.1), listed(&now.0), listed_all(&now.1));
             }

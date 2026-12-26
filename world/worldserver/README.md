@@ -72,7 +72,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 
 | From the client | |
 |---|---|
-| 1 hello | protocol u16 (now 12), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
+| 1 hello | protocol u16 (now 13), world u32 (the sign of the client's own world, see below), key (0 or 16 bytes), name (up to 24), password (up to 32; case and spaces round it do not count), looks (up to 16: a byte for each field of `people.rs`'s `Outfit`; of these the colours, hair, skin and the trousers that jeans are drawn as are the player's, the rest is what it wears) |
 | 2 step | number u32, ahead u8, aside u8 (128 is nothing), held keys u16 (1 runs, 2 sneaks, 4 faces that way, 8 strikes; in a vehicle its bits are `ride.rs`'s), yaw u16 (65536ths of a turn), pitch u16, turn u8 (the turn it was pressed in: one of another turn than the player's counts as nothing pressed) |
 | 3 looks | looks: one has changed one's clothes |
 | 4 who | nothing: a list of servers asks, before any hello. This and its answer stay as they are in every version |
@@ -83,7 +83,7 @@ A WebSocket binary frame holds one message. Numbers have their lowest byte first
 | 9 move | id u32, from cell, to cell, turned u8, count u16: that many of what is in a cell go to another, onto its like, onto the body or into the hands. A cell is place u8, x u8, y u8; place 24 is a cell of the garment `id` that lies on the ground (else `id` is 0) |
 | 10 drop | cell: what is in it to the ground, with all that is in it |
 | 11 pick | id u32, place u8, x u8, y u8, turned u8: what lies there into that cell; place 255: wherever there is room, as much of a stack as goes |
-| 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until another open; 0: no more, and nothing is told |
+| 12 open | id u32: what is in the garment that lies there? Told now, and again when it changes, until an open with 0; up to 8 at once. 0: of none any more, and nothing is told |
 | 13 board | kind u8 (0 car, 1 bicycle, 2 boat, 3 aeroplane, 4 helicopter), chunk u16, u16, which u16, id u32, place u8 (255: the first free one): into the vehicle with that record; `id` 0: into the seed's one of that kind, chunk and number (with another `id` those do not count). From a seat of the same vehicle: moving over |
 | 14 leave | nothing: out of the vehicle, if it is slow enough and there is room; out of an aircraft that flies, from any place, into the air |
 
