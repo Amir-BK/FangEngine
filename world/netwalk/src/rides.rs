@@ -11,8 +11,9 @@ use fangnet::{Socket, State};
 use netplay::{Player, Session, Stage};
 use wire_rs::ask::{self, Ask};
 use wire_rs::tell::{self, Roll, Tell};
+use worldlib::cardrive::Way;
 use worldlib::character::{Character, BODY_RADIUS};
-use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, DOWN, GONE, LIES_LEFT, LIES_RIGHT, ROLLS, STANDS};
+use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, DOWN, GONE, HELD, LIES_LEFT, LIES_RIGHT, ROLLS, STANDS};
 use worldlib::game::SEEDS;
 use worldlib::led::{Led, Wish};
 use worldlib::obstacle::{Obstacle, KIND_CAR};
@@ -130,11 +131,13 @@ impl Rider {
         self.led.corrected
     }
 
-    // One step of a vehicle, to see where keys would take it.
+    // One step of a vehicle, to see where keys would take it: as led.rs steps it, a car's own box not in its way while it waits (HELD), and
+    // through what gives way.
     fn roll(&mut self, ride: &mut Ride, press: &Press) -> fleet::Went {
         let c = ride.chunk();
         self.world.settle(c[0], c[1], walker::NEAR);
-        fleet::step(&mut self.world, ride, Some(press), &mut self.near)
+        let own = self.led.convoy.mine.and_then(|m| self.world.fleet_own(m.id));
+        fleet::step_on(&mut self.world, ride, Some(press), &mut Way::new(own), &mut self.near)
     }
 
     // What a message says is noted, and netplay does with it what a game does.
@@ -533,11 +536,12 @@ fn lines_of(r: &Rider) -> String {
     r.fixes.iter().map(|f| format!("     {}\n", f)).collect()
 }
 
-// What a driver's own prediction was worth: no Ride other than its own but where the server had let inputs go.
+// What a driver's own prediction was worth: no Ride other than its own but where the server had let inputs go, or where the car ran a
+// zombie over, which slows it on the server alone (one Ride for each that is heard, at most).
 pub(crate) fn judged(check: &mut Check, r: &Rider, least: u32, what: &str) {
     let led = &r.led;
-    let ok = led.checked >= least && r.wrong() <= r.let_go;
-    check.timed(ok, &format!("{}: of {} Rides {} were others than its own, on foot {} of {} ({} of them after the server let inputs go)", what, led.checked, led.off_wheel, led.corrected - led.off_wheel, led.walked, r.let_go));
+    let ok = led.checked >= least && r.wrong() <= r.let_go + r.thuds;
+    check.timed(ok, &format!("{}: of {} Rides {} were others than its own, on foot {} of {} ({} of them after the server let inputs go, {} zombies run over)", what, led.checked, led.off_wheel, led.corrected - led.off_wheel, led.walked, r.let_go, r.thuds));
     print!("{}", lines_of(r));
 }
 
@@ -956,7 +960,9 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     s.run(1.0);
     // (and it is still on its line: a line that sends more is hung up on)
     let heeded = s.riders[C].owns.len() > reports + 40;
-    let same = s.riders[C].heard.len() == heard && s.riders.iter().zip(seated.iter()).all(|(r, n)| r.seats.len() == *n);
+    // (the car waits now that it stands with somebody in it, and says so: who sits where is as before)
+    let sat = s.riders[C].heard[..heard].iter().rev().find(|h| h.0 == id).map(|h| h.2.clone());
+    let same = s.riders[C].heard[heard..].iter().all(|h| h.0 == id && (h.1 == HELD || h.1 == ROLLS) && Some(&h.2) == sat.as_ref()) && s.riders.iter().zip(seated.iter()).all(|(r, n)| r.seats.len() == *n);
     check.line(same && heeded && s.riders[B].sits() == (id, 0), &format!("Leave at speed, Board from far away, of homes that are none and while sitting, {} times Board in 4 s: nothing changes", asked));
     check.line(fast > 100.0 && slower < fast, &format!("inputs of another turn press nothing: from {:.1} to {:.1} m/s", fast * 0.03, slower * 0.03));
     judged(&mut check, &s.riders[B], 80, "and the driver is where the server has it all the while");
@@ -1022,8 +1028,11 @@ pub fn run(world: World, stamp: u32, url: &str, word: &str, kept: &str, delay: f
     let deep = r.box_of(id).map(|o| inside(&o, p[0], p[1]));
     let how = r.records.get(&id).map(|r| r.0.how);
     check.line(out && how == Some(STANDS) && pushed > 3.0 && deep.map_or(false, |d| d <= -BODY_RADIUS * 0.5), &format!("a car comes to rest on somebody: it is pushed {:.0} units, and stands beside it", pushed));
-    let now = s.riders[A].led.corrected - s.riders[A].led.off_wheel;
-    check.timed(now == strayed, &format!("and both sides agree where ({} corrections)", now - strayed));
+    // (the server alone pushes who stands before a car that moves, and its own game hears it in the reports: from then on they agree)
+    let pushes = s.riders[A].led.corrected - s.riders[A].led.off_wheel - strayed;
+    s.run(1.0);
+    let now = s.riders[A].led.corrected - s.riders[A].led.off_wheel - strayed;
+    check.timed(now == pushes, &format!("and from then on both sides agree where ({} corrections while it was pushed, {} after)", pushes, now - pushes));
     print!("{}", lines_of(&s.riders[A]));
 
     // and it is stopped by the car where it stands now
