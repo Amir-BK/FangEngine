@@ -599,6 +599,20 @@ The rules are in `fleetboat.rs`; server and clients call them through `fleet.rs`
 - **For the clients,** in the order of the messages of one step: getting in or off is `Seated`, the report (`Now`, and the driver's `Ride`), then `Stands`. After getting in it has how 4 (rolls), and from it the ferry has no deck. The last one off the ferry gets `Seated` with id 0 and, in the same step, `Stands` with how 1 (stands; it can come twice), while his `Now` already has him on her deck: a client that walks him on from there has to take the `Stands` first.
 - **Not checked:** zombies and boats (they would have to come to the water by chance), somebody swimming where a boat comes to lie, a place that a forced way out finds no room for, and going home after two hours (the same code as for a car).
 
+#### As built: boats seen, heard and rowed
+
+The keeper of the game for one, `Boats`, is kept in a shared world too, with what `boatshown.rs` adds. Nothing moves a boat there: it draws what the records, `convoy.rs` and one's own going ahead (`Led::boat_shown`) say.
+
+- **Lying:** the seed's are still meshes as at their berths, a record's rides the swell. A few chunks are asked a frame, again when their records change. How high a boat floats, her swell, trim and lean are the game for one's, worked out by each client.
+- **Others':** the oars, the propeller's work and the rudder from the report; the turning, which is not told, from the headings of one picture and the next.
+- **One's own** is shown as in the game for one: oars or wheel by its keys, the chase camera, the wake, the sounds. A passenger's too; at the ferry's rail the figure stands.
+- **Figures and names:** the rower in the rowing pose, others sit with their hands in the lap, seven stand at the ferry's rail. The names are one line over the boat.
+- **F and R:** between a boat and another vehicle the game for one's choice. F says "Row", "Drive boat" or "Take the wheel" (the ferry), and "Get in" when somebody is at it; R "Take the oars" or "Take the wheel". Who swims is offered boats only.
+- **Sounds:** the engines of the nearest two motor boats or ferries of others, and the oars of the nearest rowing boat of another within 120 m.
+- **One wake:** the renderer takes one line, so only one's own boat leaves one. Another's motor boat and ferry leave none.
+- **Checked:** `carcheck`'s `boats.rs` (no server); `netwalk/src/boatlive.rs` on the real one (`check-together.sh --only boatlive`), where on a line that loses nothing no `Ride` differs from the game's own, and getting off the ferry last corrects nothing; pictures by `tools/sea-shots.sh`.
+- **Not checked:** walking a ferry's deck across the border of two chunks as such, climbing from the water on to a lying ferry's deck with the game, a gamepad.
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").
