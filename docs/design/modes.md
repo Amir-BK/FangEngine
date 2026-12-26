@@ -98,7 +98,7 @@ The owner's idea, 26 December 2026: Battle Royale, but the zombies are still the
 - **They follow the circle** (`foes_follow`): a few of those outside the next one set out for it each second, until 70, 45, 28 and 20 are in it or on the way, stage by stage. Without that the last circles were the quietest places. The circle does not hurt them.
 - **Bots** see them, fight them and are bitten: of 19, four to eight fall to zombies. A round takes about as long as the other's, 7 to 10 minutes.
 - **On the screen:** "Zombies killed you" where a bite or its bleeding did, and the zombies killed beside the kills at the end. The dead have nothing to eat on them, but a bandage.
-- **Cost:** 0.2 to 0.8 ms a step on the CPU for all of them and the bots together, measured without drawing.
+- **Cost:** about 1 ms a frame of simulation more than the same round of Battle Royale, on a busy machine; nothing that shows on the graphics card.
 - **Checked** by `survivalcheck`'s parts `royalezombies` and `royalesiege`.
 
 ## Adding a mode
