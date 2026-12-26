@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kills the multiplayer server at the moment it saves, a hundred times, and starts it again each time: there has to be a whole world always. Then saves that are torn, damaged, or of another world; and cars, bicycles and aircraft.
+# Kills the multiplayer server at the moment it saves, a hundred times, and starts it again each time: there has to be a whole world always. Then saves that are torn, damaged, or of another world; and cars, bicycles, aircraft and boats.
 # Usage (Linux; from Windows bash tools/wsl.sh tools/check-saves.sh): bash tools/check-saves.sh [TIMES]     after tools/build-server.sh. About two minutes, ten servers at a time
 [ "${1:-}" = "--help" ] && { sed -n '2,3p' "$0"; exit 0; }
 set -uo pipefail
@@ -179,6 +179,27 @@ before() {
   if [ $ok = 1 ]; then echo "PASS a save of format 6 of the server before the aircraft: its car and its bicycle are where they were"
   else echo "FAIL a save of format 6 of the server before the aircraft: $(grep 'vehicles' "$d/log")"; return 1; fi
 }
+# the server is killed with a rowing boat left out on the water and one aboard the motor boat and one aboard the ferry (netwalk's crews.rs)
+afloat() {
+  local port=$((BASE + 46)) d=$T/afloat crews ok=1
+  local url=ws://127.0.0.1:$port/
+  mkdir "$d"
+  come $port "$d" 9 && $N crews carry "$d/world" "$d/kept" || return 1
+  serve $port "$d" || return 1
+  timeout 250 $N crews keep $url sesame "$d/kept" "$d/was" > "$d/keep" & crews=$!
+  for _ in $(seq 1500); do grep -q '^READY' "$d/keep" && break; kill -0 $crews 2>/dev/null || break; sleep 0.1; done
+  touch "$d/mark"
+  for _ in $(seq 600); do [ "$d/world" -nt "$d/mark" ] && break; sleep 0.1; done
+  kill -9 $server $crews 2>/dev/null; wait $server $crews 2>/dev/null
+  grep -v '^READY' "$d/keep"
+  grep -q '^READY' "$d/keep" && ! grep -q '^FAIL' "$d/keep" && build/worldserver --check "$d/world" | grep -q ", 3 vehicles," || ok=0
+  serve $port "$d" || return 1
+  timeout 60 $N crews back $url sesame "$d/kept" "$d/was" || ok=0
+  finish
+  grep -q "3 of 3 vehicles, .* from" "$d/log" && build/worldserver --check "$d/world" | grep -q ", 3 vehicles," || ok=0
+  if [ $ok = 1 ]; then echo "PASS a kill with boats out on the water: they lie where they were, and nobody is under water or in one"
+  else echo "FAIL a kill with boats out on the water: $(grep 'vehicles' "$d/log")"; return 1; fi
+}
 moves=()
 vehicles > "$T/moved7.txt" 2>&1 & moves+=($!)
 full > "$T/moved9.txt" 2>&1 & moves+=($!)
@@ -186,6 +207,7 @@ home > "$T/moved10.txt" 2>&1 & moves+=($!)
 fifth > "$T/moved8.txt" 2>&1 & moves+=($!)
 sky > "$T/moved11.txt" 2>&1 & moves+=($!)
 before > "$T/moved12.txt" 2>&1 & moves+=($!)
+afloat > "$T/moved13.txt" 2>&1 & moves+=($!)
 moved 6 $((BASE + 36)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things, the dead and vehicles are gone" > "$T/moved6.txt" & moves+=($!)
 moved 5 $((BASE + 35)) ", 12 players, $some doors, $some houses, $some things on the ground, $some zombies dead," "its 12 players have their bags; doors, houses, things and the dead are gone" > "$T/moved5.txt" & moves+=($!)
 moved 4 $((BASE + 34)) ", 12 players, $some doors, $some houses, $some things on the ground, 0 zombies dead," "its 12 players have their bags; doors, houses and things are gone" > "$T/moved4.txt" & moves+=($!)
@@ -193,7 +215,7 @@ moved 3 $((BASE + 33)) ", 12 players, $some doors, $some houses, $some things on
 moved 2 $((BASE + 32)) ", 12 players, $some doors, $some houses, 0 things on the ground, 0 zombies dead," "its 12 players have clothes, and in them what was in their pockets; doors and houses are gone" > "$T/moved2.txt" & moves+=($!)
 moved 1 $((BASE + 31)) ", 12 players, $some doors, 0 houses, 0 things on the ground, 0 zombies dead," "its 12 players are known; its doors are gone" > "$T/moved1.txt" & moves+=($!)
 for m in "${moves[@]}"; do wait $m || status=1; done
-cat "$T"/moved[1-9].txt "$T/moved10.txt" "$T/moved11.txt" "$T/moved12.txt"
+cat "$T"/moved[1-9].txt "$T/moved10.txt" "$T/moved11.txt" "$T/moved12.txt" "$T/moved13.txt"
 
 # ---- a save that is whole to the byte, but in which a list is not in order: it is damaged, and no world begins over it
 for n in 1 2 3; do

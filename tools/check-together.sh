@@ -4,13 +4,14 @@
 # server is started again from what it has saved. Meanwhile, on servers of their own: one climbs a ladder and another looks on; houses, doors and things become as they were; four do
 # by dice what the inventory window does, to see that the server does what its colours say (netwalk's window.rs); and four drive a car and a bicycle
 # through a town, share it, come off and lose their line, each going ahead of the server on his own (netwalk's rides.rs); and eight fly an An-2
-# and a helicopter and jump from them (netwalk's airmen.rs). And, with no server, the game itself flies and jumps against a stand-in for it in
+# and a helicopter and jump from them (netwalk's airmen.rs); and nine row, drive a motor boat and cross on the ferry (netwalk's crews.rs). And, with no server, the game itself flies and jumps against a stand-in for it in
 # the same program (netwalk's air.rs). About six minutes, nearly all of them the flights of those last two, side by side.
 #   bash tools/check-together.sh [DELAY UNEVENNESS]   in milliseconds; after tools/build-server.sh
 #   bash tools/check-together.sh --build              only build/together/netwalk, which tools/check-online.mjs asks for ways
 #   bash tools/check-together.sh --only air|live      only the lane of aircraft and jumps (netwalk's airmen.rs), or that of the game itself in them (airlive.rs)
+#   bash tools/check-together.sh --only boats         only that of the boats and the ferry (netwalk's crews.rs)
 # Linux; from Git Bash through tools/wsl.sh.
-[ "${1:-}" = "--help" ] && { sed -n '2,12p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,13p' "$0"; exit 0; }
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ "${1:-}" = --build ] || [ -x build/worldserver ] || { echo "error: no build/worldserver: run tools/build-server.sh first" >&2; exit 1; }
@@ -53,6 +54,28 @@ air() {
   kill $s; wait $s
   return $rc
 }
+# (boats and the ferry, a port and a save of their own: nine come and are put by boats, see netwalk's crews.rs; `--only boats`: this alone)
+boats() {
+  local url=ws://127.0.0.1:$((PORT + 7))/ kept=$O/boats-kept.txt s rc
+  serve() {
+    : > "$O/server-$1.txt"
+    build/worldserver --listen 127.0.0.1:$((PORT + 7)) --word sesame --caught stay --save "$T/boats" --steps "$2" --log 900 > "$O/server-$1.txt" 2>&1 &
+    s=$!
+    for _ in $(seq 300); do grep -q 'listening on' "$O/server-$1.txt" && break; sleep 0.1; done
+  }
+  rm -f "$T/boats" "$T"/boats.*
+  serve boats-come 3000
+  timeout 120 "$O/netwalk" come $url sesame "$kept" 9; rc=$?
+  kill $s; wait $s
+  [ $rc = 0 ] && "$O/netwalk" crews carry "$T/boats" "$kept" || return 1
+  serve boats 9000
+  NETWALK_SERVER=$s timeout 280 "$O/netwalk" crews run $url sesame "$kept"; rc=$?
+  kill $s; wait $s
+  # the steps with all that going on, out on the sea: as long as they may be, and nothing made late
+  awk '/^step /{ split($0, w, " "); match($0, /mean [0-9]+/); m = substr($0, RSTART + 5, RLENGTH - 5) + 0; match($0, /[0-9]+ longer/); o = substr($0, RSTART, RLENGTH - 7) + 0; match($0, /[0-9]+ chunks late/); late += substr($0, RSTART, RLENGTH - 12) + 0; n += 900; over += o; if (m > worst) worst = m }
+    END { ok = n > 0 && worst < 33333 && over * 100 < n; printf "%s the server keeps its steps: the worst mean of %d us, %d of %d longer than a step, %d chunks late\n", ok ? "PASS" : "FAIL", worst, over, n, late; exit !ok }' "$O/server-boats.txt" || rc=1
+  return $rc
+}
 # (the game itself on a server, with its own prediction: three at an An-2 and two at a helicopter, side by side, see netwalk's airlive.rs; `--only live`: this alone)
 live() {
   local url=ws://127.0.0.1:$((PORT + 6))/ kept=$O/live-kept.txt s rc heli
@@ -76,11 +99,13 @@ live() {
   return $rc
 }
 if [ "${1:-}" = --only ]; then
-  case "${2:-}" in air|live) "$2"; exit;; esac
-  echo "usage: check-together.sh --only air|live" >&2; exit 2
+  case "${2:-}" in air|live|boats) "$2"; exit;; esac
+  echo "usage: check-together.sh --only air|live|boats" >&2; exit 2
 fi
 air > "$O/air.txt" 2>&1 &
 air=$!
+boats > "$O/boats.txt" 2>&1 &
+boats=$!
 live > "$O/live.txt" 2>&1 &
 live=$!
 # beside it, on another one: what comes back when nobody is near, on a server where that takes seconds
@@ -201,6 +226,8 @@ wait $air || rc=1
 cat "$O/air.txt"
 wait $live || rc=1
 cat "$O/live.txt"
+wait $boats || rc=1
+cat "$O/boats.txt"
 for a in $airs; do
   wait "${a%:*}" || rc=1
   cat "$O/air-${a#*:}.txt"
