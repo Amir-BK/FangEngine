@@ -271,6 +271,9 @@ impl Game {
         if let Some(f) = self.flight.as_mut() {
             f.begin(0.0, 0.0);
         }
+        if let Some(t) = self.traffic.as_mut() {
+            t.reset();
+        }
     }
 
     // Is there dry ground with nothing on it, out of doors?
