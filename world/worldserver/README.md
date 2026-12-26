@@ -156,7 +156,7 @@ Which there are follows from the island's seed; the server keeps a record only o
 
 A wish to get in (13) is worked like one for a door, after everybody has moved: on foot, not swimming or climbing, within reach, the vehicle slower than one gets out at, the place free. A driver drives it with his inputs, by the step that his own game takes too, and is told its bits after each report (18). Those near are told where it rolls (19); everybody is told who sits where (20). `Seated` (17) gives a player the next *turn*: an input of another turn presses nothing, so that the keys one walked up to a car with are no throttle.
 
-Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. Nothing of this is saved yet, and nothing goes back to where its seed has it unless room is needed.
+Whoever has to get out, for a line gone 15 s, room made, the keeper, a fall from a bicycle or a zombie, gets out at any speed. One who has come off is down for 24 inputs. A car or bicycle that nobody drives rolls out and stands, or goes over and lies. The records are in the save, with their places empty after a restart; nothing goes back to where its seed has it unless room is needed.
 
 ## Zombies
 
@@ -195,15 +195,15 @@ keeps, so everybody on the island hears of one that is as it was made. Each step
 
 ## What it keeps
 
-`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
+`--save FILE` keeps the players (the hash of the key, name, chosen looks, place), what each wears and carries, the doors and houses that somebody has touched, what lies on the ground, which zombies are dead, the vehicles that somebody has got into, the secret of the houses, and the password in one file, which [`areas`](../areas) writes and reads. It is saved every 30 s while somebody is there, and at
 the end: on `SIGTERM`, `SIGINT` or a restart from the console the server tells everybody, goes on for a second, saves and ends.
 
 - **Never half a world.** Each save goes to `FILE.new`, is made sure to be on the disk, and takes the name `FILE`; the one before is `FILE.prev`. The first of every hour is kept a day as `FILE.h00` to `FILE.h23`.
 - **At the start** the newest whole one of `FILE`, `FILE.new` and `FILE.prev` is taken. A damaged `FILE` is put aside as `FILE.bad`. If there are saves but none can be read, the server does not start (exit status 3) and leaves them as they are.
-- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
+- **A save of another world** (the generator has changed since) keeps its players, who arrive anew. Its doors, its houses, its dead, its vehicles and what lies on its ground are left out, and the file is put aside with that world's stamp in its name. So before a new version goes up: `--check` on a copy of the save says its stamp and what is in it, and that is what starts over if the new server's stamp is another one.
 - **Other loot tables** in the same world: doors and bags stay, and the houses are full again. The file is put aside with the number of its tables in its name.
 - The file is of format 6. A list in it that is not in order (two things in one cell, a garment with things in it inside another, a vehicle listed twice or a player in two places) makes it a damaged file.
-- **Vehicles** have their place in the format, but this server does not save them yet: it writes an empty list, and leaves out what a file holds. Who was saved in a seat is put beside whatever stands there when he comes back.
+- **Vehicles.** When a save is read nobody sits anywhere. A record is taken if its ride can be read, the seed still has that vehicle at its home with the same looks, and its number is below 2^31; one that was in use stands, or a bicycle lies, as its ride says. New numbers are above all of them. The log says how many of the file's were taken (`2 of 2 vehicles`), and `--check` how many the file holds. Who was saved in a seat, or where a car or bicycle stands now, is put beside it when he comes back.
 - **Formats before it** are still read. One of format 5 has no vehicles, one of format 4 no dead. In one of format 3 whoever had pockets gets a T-shirt, jeans and a tactical pack, with the things in them; what has no room is owed, and laid at the player's feet when it is next there. Of format 2 there is nothing lying on the ground; format 1 has no bags or houses either.
 - **The password** that was set in the console holds after a restart too, unless the server is started with another `--word` than the time before.
 - The files can be read by their owner only.

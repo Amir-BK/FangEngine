@@ -1224,7 +1224,7 @@ impl Island {
         }
     }
 
-    /// What was saved. The players and their bags are always taken. The doors, the houses, what lies on the ground and the dead only if they are of the same world;
+    /// What was saved. The players and their bags are always taken. The doors, the houses, what lies on the ground, the dead and the vehicles only if they are of the same world;
     /// in another one nobody stands where they stood. And what was taken out of the houses counts only while the same things are rolled for them.
     #[unconfined]
     pub fn recall(&mut self, w: Whole) {
@@ -1263,6 +1263,7 @@ impl Island {
             }
             self.ground.recall(k.things);
             self.horde.graves = w.graves;
+            self.rides.recall(&mut self.world, w.fleet);
         }
         self.houses.secret = k.secret;
     }
@@ -1310,7 +1311,7 @@ impl Island {
                 dead.push(*g);
             }
         }
-        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead, fleet: Vec::new() }
+        Whole { kept: Kept { save, secret: up_to_32(&self.houses.secret), rules: self.rules, bags, houses, things }, graves: dead, fleet: self.rides.copy() }
     }
 
     /// The zombies round a player are dead: 60 m each way. Answers how many.

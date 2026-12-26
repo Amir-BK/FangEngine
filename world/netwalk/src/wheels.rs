@@ -1,0 +1,470 @@
+// Somebody at a wheel, for what tools/check-saves.sh and tools/check-horde.sh ask of the server's cars and bicycles (docs/design/vehicles.md).
+// These drivers do not go ahead of the server on their own, as those of rides.rs do: they send what is pressed, with the turn that they were told
+// last, and take what the server says. Before a check the server's players are put beside their vehicles in its save (`carry`).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use fangnet::{Socket, State};
+use netplay::PROTOCOL;
+use wire_rs::ask::{self, Ask};
+use wire_rs::tell::{self, Tell};
+use worldlib::fleet::{self, Home, Ride, Stand, BIKE, CAR, GONE, ROLLS};
+use worldlib::obstacle::Obstacle;
+use worldlib::ride;
+use worldlib::walker::{self, Feet, Press};
+use worldlib::world::World;
+
+use crate::horde;
+use crate::ladder::{end, players, put_in};
+use crate::Check;
+
+// How a record was told last: where and which way as bits.
+#[derive(Clone, PartialEq)]
+pub struct Told {
+    pub home: Home,
+    pub how: u8,
+    pub at: [u64; 3],
+    pub looks: [u8; 3],
+    pub seats: Vec<u16>,
+}
+
+pub struct Wheel {
+    socket: Option<Socket>,
+    name: String,
+    key: Vec<u8>,
+    greeted: bool,
+    seq: u32,
+    turn: u8,
+    pub keys: (u8, u8, u16, u16), // ahead, aside, held, yaw
+    pub who: u16,
+    pub id: u32,
+    pub place: u8,
+    pub own: Option<[f64; 3]>,
+    pub ride: Option<Ride>,
+    pub stands: HashMap<u32, Told>,
+    pub closed: bool,
+}
+
+pub struct Gang {
+    pub all: Vec<Wheel>,
+    pub mute: bool, // nobody sends what is pressed: the server walks nobody, and a figure stays where it was put
+    stamp: u32,
+    word: String,
+    from: Instant,
+    sent: u64,
+}
+
+impl Gang {
+    pub fn new(url: &str, word: &str, stamp: u32, kept: &str) -> Gang {
+        let all = players(kept).into_iter().enumerate().map(|(k, (key, _))| Wheel { socket: Socket::open(url).ok(), name: format!("L{}", k), key: key, greeted: false, seq: 0, turn: 0, keys: (128, 128, 0, 0), who: 0, id: 0, place: 0, own: None, ride: None, stands: HashMap::new(), closed: false }).collect();
+        Gang { all: all, mute: false, stamp: stamp, word: word.to_string(), from: Instant::now(), sent: 0 }
+    }
+
+    pub fn now(&self) -> f64 {
+        self.from.elapsed().as_secs_f64()
+    }
+
+    // What has come is taken, and thirty times a second everybody sends what is pressed.
+    pub fn frame(&mut self) {
+        std::thread::sleep(Duration::from_millis(5));
+        for w in self.all.iter_mut() {
+            w.hear(self.stamp, &self.word);
+        }
+        let due = (self.now() * 30.0) as u64;
+        // (a program that had to wait does not send it all at once)
+        self.sent = self.sent.max(due.saturating_sub(10));
+        while self.sent < due {
+            self.sent += 1;
+            if self.mute {
+                continue;
+            }
+            for w in self.all.iter_mut() {
+                if w.who != 0 {
+                    w.seq += 1;
+                    let (ahead, aside, held, yaw) = w.keys;
+                    let step = Ask::Step { seq: w.seq, ahead: ahead, aside: aside, held: held, yaw: yaw, pitch: 16384, turn: w.turn };
+                    w.say(step);
+                }
+            }
+        }
+    }
+
+    pub fn run(&mut self, seconds: f64) {
+        let end = self.now() + seconds;
+        while self.now() < end {
+            self.frame();
+        }
+    }
+
+    pub fn until(&mut self, most: f64, f: impl Fn(&Gang) -> bool) -> bool {
+        let end = self.now() + most;
+        while self.now() < end {
+            if f(self) {
+                return true;
+            }
+            self.frame();
+        }
+        f(self)
+    }
+
+    // Everybody is on the island, knows where he stands, and has been told of so many records.
+    pub fn arrive(&mut self, records: usize) -> bool {
+        self.until(30.0, move |g| g.all.iter().all(|w| w.who != 0 && w.own.is_some() && w.stands.len() >= records))
+    }
+
+    // `k` asks for a place in the seed's one of that home, or with an `id` in that record, and sits there within 5 s.
+    pub fn board(&mut self, k: usize, home: Home, id: u32) -> bool {
+        let ask = if id != 0 {
+            Ask::Board { kind: 0, area_x: 0, area_y: 0, n: 0, id: id, place: 255 }
+        } else {
+            Ask::Board { kind: home.kind, area_x: (home.cx + 32768) as u16, area_y: (home.cy + 32768) as u16, n: home.n, id: 0, place: 255 }
+        };
+        self.all[k].say(ask);
+        self.until(5.0, move |g| g.all[k].id != 0)
+    }
+
+    pub fn leave(&mut self, k: usize) -> bool {
+        self.all[k].say(Ask::Leave);
+        self.until(5.0, move |g| g.all[k].id == 0)
+    }
+
+    // A driver presses these for so long.
+    pub fn press(&mut self, k: usize, ahead: u8, aside: u8, held: u16, seconds: f64) {
+        self.all[k].keys = (ahead, aside, held, self.all[k].keys.3);
+        self.run(seconds);
+        self.all[k].keys = (128, 128, 0, self.all[k].keys.3);
+    }
+
+    // Until the vehicle that `k` drives has been where it is for a second.
+    pub fn rests(&mut self, k: usize) -> bool {
+        let end = self.now() + 15.0;
+        let (mut was, mut since) = (None, self.now());
+        while self.now() < end {
+            self.frame();
+            let at = self.all[k].ride.map(|r| rolled(&r));
+            if at != was {
+                was = at;
+                since = self.now();
+            } else if at.is_some() && self.now() > since + 1.0 {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Wheel {
+    fn say(&mut self, ask: Ask) {
+        if let Some(s) = self.socket.as_mut() {
+            s.send(&ask::write(&ask));
+        }
+    }
+
+    fn hear(&mut self, stamp: u32, word: &str) {
+        let s = match self.socket.as_mut() {
+            Some(s) => s,
+            None => return,
+        };
+        if s.state() == State::Open && !self.greeted {
+            self.greeted = true;
+            s.send(&ask::write(&Ask::Hello { protocol: PROTOCOL, world: stamp, key: self.key.clone(), name: self.name.as_bytes().to_vec(), word: word.as_bytes().to_vec(), looks: Vec::new() }));
+        }
+        while let Some(m) = s.next() {
+            match tell::read(&m) {
+                Some(Tell::Welcome { who, .. }) => self.who = who,
+                Some(Tell::Now { own, .. }) => self.own = Some([f64::from_bits(own.x), f64::from_bits(own.y), f64::from_bits(own.z)]),
+                Some(Tell::Seated { turn, id, place }) => {
+                    self.turn = turn;
+                    self.id = id;
+                    self.place = place;
+                    self.ride = None;
+                }
+                Some(Tell::Ride { kind, bits, .. }) => self.ride = Ride::from_bytes(kind, &bits),
+                Some(Tell::Stands { id, kind, area_x, area_y, n, how, x, y, angle, style, look, paint, seats }) => {
+                    if how == GONE {
+                        self.stands.remove(&id);
+                    } else {
+                        let home = Home { kind: kind, cx: area_x as i32 - 32768, cy: area_y as i32 - 32768, n: n };
+                        self.stands.insert(id, Told { home: home, how: how, at: [x, y, angle], looks: [style, look, paint], seats: seats });
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.closed = s.state() == State::Closed;
+    }
+}
+
+// Where a ride is, and how fast it goes.
+fn rolled(r: &Ride) -> (u32, u32, u16) {
+    let v = fleet::rolls(r);
+    (v.x, v.y, v.speed)
+}
+
+fn stands_of(r: &Ride, t: &Told) -> Stand {
+    fleet::stands(r, &t.home, t.looks)
+}
+
+// ---- before a check: where the vehicles are that the players are put beside
+
+// So far a car gets from where it stands with nothing but the throttle, in three seconds.
+fn runway(world: &mut World, stand: &Stand, near: &mut Vec<Obstacle>) -> f64 {
+    let mut ride = fleet::starts(world, stand);
+    world.fleet_put(1, &Stand { how: ROLLS, ..*stand });
+    world.settle(stand.home.cx, stand.home.cy, walker::NEAR);
+    let press = Press { ahead: 255, aside: 128, held: 0, yaw: 0, pitch: 16384 };
+    let (x, y) = (f64::from_bits(stand.x), f64::from_bits(stand.y));
+    let mut far = 0.0_f64;
+    for _ in 0..90 {
+        let went = fleet::step(world, &mut ride, Some(&press), near);
+        let v = fleet::rolls(&ride);
+        let at = [(v.x as f64 - 2147483648.0) / 256.0, (v.y as f64 - 2147483648.0) / 256.0];
+        far = far.max((at[0] - x).hypot(at[1] - y));
+        if went.bump > 0.0 {
+            break;
+        }
+    }
+    world.fleet_put(1, &Stand { how: GONE, ..*stand });
+    world.settle(stand.home.cx, stand.home.cy, walker::NEAR);
+    far
+}
+
+// The chunks round a place are there.
+fn settle_round(world: &mut World, at: (f64, f64), reach: i32) -> Vec<[i32; 2]> {
+    let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
+    let mut eyes = Vec::new();
+    for dy in -reach..=reach {
+        for dx in -reach..=reach {
+            eyes.push([tx + dx, ty + dy]);
+        }
+    }
+    world.set_eyes(&eyes);
+    for e in eyes.iter() {
+        world.settle(e[0], e[1], walker::NEAR);
+    }
+    eyes
+}
+
+// A vehicle of that kind round a place that one can walk up to and get into, and where one stands for that. A car has `room` to drive off.
+fn find(world: &mut World, at: (f64, f64), kind: u8, room: f64) -> Option<(Home, Stand, Feet)> {
+    let mut near = Vec::new();
+    let eyes = settle_round(world, at, 4);
+    let (tx, ty) = ((at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32);
+    for e in eyes.iter().filter(|e| (e[0] - tx).abs() <= 2 && (e[1] - ty).abs() <= 2) {
+        for n in 0..24u16 {
+            let home = Home { kind: kind, cx: e[0], cy: e[1], n: n };
+            let stand = match fleet::seeded(world, &home) {
+                Some(s) => s,
+                None => continue,
+            };
+            if room > 0.0 && runway(world, &stand, &mut near) < room {
+                continue;
+            }
+            let ride = fleet::starts(world, &stand);
+            if let Some(spot) = fleet::beside(world, &ride, 0, true, &mut near) {
+                if fleet::reaches(world, &spot, &stand, &mut near) {
+                    return Some((home, stand, spot));
+                }
+            }
+        }
+    }
+    None
+}
+
+// The homes of the vehicles that the players are to get into, one a line.
+fn homes(kept: &str) -> Vec<Home> {
+    let text = std::fs::read_to_string(format!("{}.homes", kept)).unwrap();
+    text.lines().map(|l| { let w: Vec<i32> = l.split(' ').map(|w| w.parse().unwrap()).collect(); Home { kind: w[0] as u8, cx: w[1], cy: w[2], n: w[3] as u16 } }).collect()
+}
+
+fn line_of(h: &Home) -> String {
+    format!("{} {} {} {}\n", h.kind, h.cx, h.cy, h.n)
+}
+
+// The k-th player who has come is put as the k-th of `plan` says: `car:T` or `bike:T` beside such a one in town T (0 is the nearest to the
+// landing), `foot:T` a few steps from where the player before is, `in:T` where a parked car stands.
+fn carry(mut world: World, save: &str, kept: &str, plan: &[String]) {
+    let mut check = Check::new();
+    let mids = horde::middles(&world);
+    let mut spots: Vec<(f64, f64, f64)> = Vec::new();
+    let mut list = String::new();
+    for what in plan {
+        let (word, town) = what.split_once(':').unwrap();
+        let town = mids[town.parse::<usize>().unwrap()];
+        let found = match word {
+            "car" => find(&mut world, town, CAR, 250.0),
+            "bike" => find(&mut world, town, BIKE, 0.0),
+            "in" => find(&mut world, town, CAR, 0.0),
+            _ => None,
+        };
+        match found {
+            Some((home, stand, spot)) => {
+                let p = if word == "in" { let (x, y) = (f64::from_bits(stand.x), f64::from_bits(stand.y)); [x, y, world.footing(x, y)] } else { spot.place() };
+                spots.push((p[0], p[1], p[2]));
+                list.push_str(&line_of(&home));
+            }
+            None => {
+                if word == "foot" {
+                    if let Some(&(x, y, z)) = spots.last() {
+                        spots.push((x + 30.0, y, z));
+                        list.push_str(&line_of(&Home { kind: 255, cx: 0, cy: 0, n: 0 }));
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(format!("{}.homes", kept), list).unwrap();
+    let moved = put_in(save, kept, &spots);
+    check.line(moved == plan.len(), &format!("{} of {} players are put beside their vehicles in the save", moved, plan.len()));
+    end(&check);
+}
+
+// The same save as a server of before the vehicles wrote it: format 5 is format 6 without the list of them, which here is empty.
+fn fifth(save: &str) {
+    let mut check = Check::new();
+    let mut bytes = std::fs::read(save).unwrap();
+    let ok = bytes.len() > 24 && bytes[8] == 6 && bytes[bytes.len() - 2..] == [0, 0];
+    if ok {
+        bytes.truncate(bytes.len() - 2);
+        bytes[8] = 5;
+        let long = (bytes.len() - 22) as u32;
+        bytes[10..14].copy_from_slice(&long.to_le_bytes());
+        reseal(&mut bytes);
+        std::fs::write(save, bytes).unwrap();
+    }
+    check.line(ok, "the save, which has no vehicle, is made one of format 5");
+    end(&check);
+}
+
+// The sum of a file's body, as areas' save.rt has it.
+fn reseal(bytes: &mut [u8]) {
+    let mut sum = 0xcbf29ce484222325u64;
+    for b in bytes[22..].iter() {
+        sum = sum.wrapping_mul(0x100000001b3).wrapping_add(*b as u64 + 1);
+    }
+    bytes[14..22].copy_from_slice(&sum.to_le_bytes());
+}
+
+// ---- tools/check-saves.sh
+
+// One drives a car off and leaves it, another pedals a little way and stays on the bicycle. What the server holds then goes into `out`, and
+// their lines stay open: the server is killed with them.
+fn keep(stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check::new();
+    let homes = homes(kept);
+    let mut g = Gang::new(url, word, stamp, kept);
+    check.line(g.arrive(0), "two come, one beside a car and one beside a bicycle");
+    g.run(2.0);
+    let car = g.board(0, homes[0], 0);
+    let bike = g.board(1, homes[1], 0);
+    check.line(car && bike, "both get in");
+    let (car, bike) = (g.all[0].id, g.all[1].id);
+    g.press(0, 255, 128, 0, 1.5);
+    g.press(0, 128, 128, ride::BRAKE, 0.5);
+    g.press(1, 255, 128, 0, 1.0);
+    g.press(1, 0, 128, 0, 0.3);
+    let still = g.rests(0) && g.rests(1);
+    check.line(still && g.leave(0), "the car is driven off and left, and the bicycle stands with its rider on it");
+    let settled = g.until(10.0, move |g| g.all[1].stands.get(&car).map_or(false, |t| t.how != ROLLS && t.seats.iter().all(|&s| s == 0)));
+    check.line(settled, "everybody is told how the car stands now");
+    g.run(1.0);
+    let mut text = String::new();
+    if let (Some(c), Some(t), Some(r)) = (g.all[1].stands.get(&car).cloned(), g.all[0].stands.get(&bike).cloned(), g.all[1].ride) {
+        text.push_str(&told_line(car, &c, c.how, c.at));
+        let s = stands_of(&r, &t);
+        text.push_str(&told_line(bike, &t, s.how, [s.x, s.y, s.angle]));
+    }
+    check.line(text.lines().count() == 2, "what the server holds is written down");
+    std::fs::write(out, text).unwrap();
+    println!("READY");
+    g.run(90.0);
+    end(&check);
+}
+
+fn told_line(id: u32, t: &Told, how: u8, at: [u64; 3]) -> String {
+    format!("{} {} {} {} {} {} {} {} {} {} {} {}\n", id, t.home.kind, t.home.cx, t.home.cy, t.home.n, how, at[0], at[1], at[2], t.looks[0], t.looks[1], t.looks[2])
+}
+
+// Is somebody who stands there inside a vehicle, by the records that he was told and what the seed has?
+fn inside(world: &mut World, stands: &HashMap<u32, Told>, at: [f64; 3]) -> bool {
+    settle_round(world, (at[0], at[1]), 2);
+    for (&id, t) in stands {
+        world.fleet_put(id, &Stand { home: t.home, how: t.how, x: t.at[0], y: t.at[1], angle: t.at[2], style: t.looks[0], look: t.looks[1], paint: t.looks[2] });
+    }
+    let feet = Feet { x: at[0].to_bits(), y: at[1].to_bits(), z: at[2].to_bits(), ..Feet::nowhere() };
+    fleet::clear(world, &feet, &mut Vec::new()).is_some()
+}
+
+// The server has been started again: the vehicles are as `keep` wrote them down, and whoever sat on one stands beside it.
+fn back(mut world: World, stamp: u32, url: &str, word: &str, kept: &str, out: &str) {
+    let mut check = Check::new();
+    let was = std::fs::read_to_string(out).unwrap();
+    let mut g = Gang::new(url, word, stamp, kept);
+    // (walking would push him out of the bicycle all the same: it is the server that is to have put him beside it)
+    g.mute = true;
+    let there = g.arrive(was.lines().count());
+    g.run(2.0);
+    let mut now: Vec<String> = g.all[0].stands.iter().map(|(&id, t)| told_line(id, t, t.how, t.at)).collect();
+    now.sort();
+    let mut lines: Vec<String> = was.lines().map(|l| format!("{}\n", l)).collect();
+    lines.sort();
+    let same = there && now == lines && g.all[0].stands.values().all(|t| t.seats.iter().all(|&s| s == 0));
+    check.line(same, &format!("both vehicles are there as they were, with nobody in them: {} records", now.len()));
+    if !same {
+        println!("     was {:?}\n     is  {:?}", lines, now);
+    }
+    // the rider of the bicycle
+    let bike = g.all[0].stands.iter().find(|(_, t)| t.home.kind == BIKE).map(|(&id, t)| (id, t.home, [f64::from_bits(t.at[0]), f64::from_bits(t.at[1])]));
+    match (bike, g.all[1].own) {
+        (Some((id, home, at)), Some(own)) => {
+            let off = (own[0] - at[0]).hypot(own[1] - at[1]);
+            let stands = g.all[1].stands.clone();
+            let free = !inside(&mut world, &stands, own);
+            check.line(g.all[1].id == 0 && free && off < 150.0, &format!("its rider is off it and stands beside it, {:.1} m from its middle, in nothing", off * 0.03));
+            check.line(g.board(1, home, id), "and gets on again");
+        }
+        _ => check.line(false, "a bicycle among them, and its rider"),
+    }
+    end(&check);
+}
+
+// One who was saved where a parked car stands now stands beside it.
+fn beside(mut world: World, stamp: u32, url: &str, word: &str, kept: &str) {
+    let mut check = Check::new();
+    let home = homes(kept)[0];
+    let mut g = Gang::new(url, word, stamp, kept);
+    g.mute = true;
+    let there = g.arrive(0);
+    g.run(2.0);
+    let stand = fleet::seeded(&mut world, &home);
+    match (stand, g.all[0].own) {
+        (Some(stand), Some(own)) if there => {
+            let (x, y) = (f64::from_bits(stand.x), f64::from_bits(stand.y));
+            let off = (own[0] - x).hypot(own[1] - y);
+            let was = players(kept)[0].1;
+            let was = [f64::from_bits(was[0]), f64::from_bits(was[1]), f64::from_bits(was[2])];
+            let none = HashMap::new();
+            let before = inside(&mut world, &none, was);
+            let free = !inside(&mut world, &none, own);
+            check.line(before && free && off < 150.0, &format!("saved where a parked car stands: he stands beside it, {:.1} m from its middle", off * 0.03));
+        }
+        _ => check.line(false, "one comes back who was saved where a car stands"),
+    }
+    end(&check);
+}
+
+pub fn part(world: World, stamp: u32, args: &[String]) {
+    let a = |n: usize| args[n].as_str();
+    match a(0) {
+        "carry" => carry(world, a(1), a(2), &args[3..]),
+        "fifth" => fifth(a(1)),
+        "keep" => keep(stamp, a(1), a(2), a(3), a(4)),
+        "back" => back(world, stamp, a(1), a(2), a(3), a(4)),
+        "beside" => beside(world, stamp, a(1), a(2), a(3)),
+        _ => {
+            println!("no such part of netwalk wheels: {}", a(0));
+            std::process::exit(2);
+        }
+    }
+}

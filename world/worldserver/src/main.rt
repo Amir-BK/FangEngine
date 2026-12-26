@@ -743,7 +743,7 @@ fn check(path: &str) -> io::Result<()> {
         Some(w) => {
             let k = &w.kept;
             let s = &k.save;
-            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} zombies dead, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), w.graves.len(), clock().saturating_sub(s.at), bytes.len());
+            println!("{}: world {:08x}, {} players, {} doors, {} houses, {} things on the ground, {} zombies dead, {} vehicles, {} s old, {} bytes", path, s.stamp, s.folk.len(), s.doors.len(), k.houses.len(), k.things.len(), w.graves.len(), w.fleet.len(), clock().saturating_sub(s.at), bytes.len());
             Ok(())
         }
         None => {
@@ -784,8 +784,9 @@ fn recall(path: &str, isle: &mut Island, desk: &mut Desk) -> bool {
                 }
             }
             desk.recall(&k.save.word, &k.save.given);
+            let held = w.fleet.len();
             isle.recall(w);
-            println!("worldserver: {} zombies dead, {} things on the ground, {} players, {} doors and {} houses from {}", isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
+            println!("worldserver: {} of {} vehicles, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses from {}", isle.rides.len(), held, isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len(), from);
             true
         }
         Found::Broken(why) => {
@@ -918,7 +919,7 @@ fn main() -> io::Result<()> {
     if let Some(s) = &store {
         let now = clock();
         s.end(now, &save::write_all(&isle.remember(now, &desk.word, &desk.given)))?;
-        println!("worldserver: the world is saved, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses", isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len());
+        println!("worldserver: the world is saved, {} vehicles, {} zombies dead, {} things on the ground, {} players, {} doors and {} houses", isle.rides.len(), isle.horde.graves.len(), isle.ground.things.len(), isle.players.len(), isle.book.len(), isle.houses.list.len());
     }
     Ok(())
 }

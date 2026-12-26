@@ -4,7 +4,7 @@
 //! sits is in the records and nowhere else.
 //!
 //! A vehicle is in use from the first one who gets in until nobody sits in it and it has come to rest. In use it is ROLLS and solid to
-//! nobody. The lists of what is solid change only here, in `board` and `rest`: after everybody has moved.
+//! nobody. The lists of what is solid change only here: in `board` and `rest`, after everybody has moved, and in `recall`, before anybody is there.
 
 use crate::island::shifted;
 use areas::fleet::{self, Home, Sat, Vehicle, FLEET_MOST};
@@ -17,10 +17,14 @@ use worldlib::walker::{self, Feet, Press};
 use worldlib::world::World;
 
 ghost { from Rattle.wire.types use tell-Tell as ToldTell, tell-Roll as ToldRoll };
+ghost { from Rattle.areas.specs use all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
 /// Vehicles are told of within 1 km, as players are (main.rt), and so many at once at the most (wire's ROLLS_MOST).
 const SEEN_FROM: u32 = 33333;
 const ROLLS_TOLD: usize = 64;
+
+/// Records have numbers below this; from here on they name others in the Rolls.
+const NUMBERS: u32 = 2147483648;
 
 /// A vehicle that is in use: its number, all that its next step depends on, and whether it has come to rest.
 #[derive(Clone, Copy)]
@@ -120,7 +124,7 @@ fn seeds(h: Home) -> Seeds {
 }
 
 fn after(id: u32) -> u32 {
-    if id >= 4294967295 { 1 } else { id + 1 }
+    if id >= NUMBERS - 1 { 1 } else { id + 1 }
 }
 
 /// How a record is told: where it is and who sits where.
@@ -130,9 +134,75 @@ fn told(v: &Vehicle, how: u8, x: u64, y: u64, angle: u64) -> Tell
     Tell::Stands { id: v.id, kind: v.home.kind, area_x: v.home.area_x, area_y: v.home.area_y, n: v.home.n, how, x, y, angle, style: v.style, look: v.look, paint: v.paint, seats: fleet::seats_told(v) }
 }
 
+/// Does a record of a save still mean a vehicle of this world: its ride is read and the seed names its home with the same looks? Answers how it
+/// stands: one that was in use stands or lies as its ride says.
+#[unconfined]
+fn stand_of(world: &mut World, v: &Vehicle) -> Option<Stand> {
+    let ride = Ride::from_bytes(v.home.kind, &v.ride)?;
+    let home = seeds(v.home);
+    let seeded = rules::seeded(world, &home)?;
+    if seeded.style != v.style || seeded.look != v.look || seeded.paint != v.paint {
+        return None;
+    }
+    let mut stand = rules::stands(&ride, &home, [v.style, v.look, v.paint]);
+    if v.how != rules::ROLLS {
+        stand.how = v.how;
+    }
+    Some(stand)
+}
+
 impl Rides {
     pub fn new() -> Rides {
         Rides { records: Records::new(), used: Vec::new(), next: 1, news: Vec::new(), gone: Vec::new() }
+    }
+
+    /// The records for a save.
+    pub fn copy(&self) -> Vec<Vehicle>
+        ensures short { (length result ≤ 256) × areas_all_of areas_vehicle_short result }
+    {
+        self.records.copy()
+    }
+
+    /// The records of a save of this world, before anybody is there: every place is empty. One is taken if it still means a vehicle here
+    /// (`stand_of`) and its number is one that a record can have.
+    #[unconfined]
+    pub fn recall(&mut self, world: &mut World, mut list: Vec<Vehicle>) {
+        let mut k = 0;
+        while k < list.len() {
+            if list[k].id < NUMBERS && stand_of(world, &list[k]).is_some() {
+                k += 1;
+            } else {
+                let _ = list.remove(k);
+            }
+        }
+        // (a list that was read is sound, and stays so with fewer in it)
+        self.records = match Records::of(list) {
+            Some(records) => records,
+            None => return,
+        };
+        let mut last = 0;
+        let mut i = 0;
+        while i < self.records.all().len() {
+            let all = self.records.all();
+            if i < all.len() {
+                let v = &all[i];
+                let id = v.id;
+                if let Some(stand) = stand_of(world, v) {
+                    if v.how != stand.how {
+                        if let Some(ride) = Ride::from_bytes(v.home.kind, &v.ride) {
+                            let (area_x, area_y) = (v.area_x, v.area_y);
+                            let _ = self.records.moved(i, stand.how, ride.bytes(), area_x, area_y);
+                        }
+                    }
+                    world.fleet_put(id, &stand);
+                }
+                if id > last {
+                    last = id;
+                }
+            }
+            i += 1;
+        }
+        self.next = after(last);
     }
 
     /// Where a player sits. None: on foot.
@@ -607,7 +677,7 @@ pub mod records {
     use areas::fleet::{self, Sat, Vehicle};
     use areas::resets::{self, Eye};
 
-    ghost { from Rattle.areas.specs use sound_fleet as areas_sound_fleet };
+    ghost { from Rattle.areas.specs use sound_fleet as areas_sound_fleet, unseated as areas_unseated, all_of as areas_all_of, vehicle_short as areas_vehicle_short };
 
     /// The records, always a sound list: at most 256, each well formed, no number and no home twice, nobody in two places. The invariant is
     /// part of the type, so no code can make or change one without proving it, whatever a line asks for.
@@ -622,6 +692,19 @@ pub mod records {
             ensures { result.list ≡ [] }
         {
             Records { list: Vec::new() }
+        }
+
+        /// The records of a list that was read from a file, with nobody in any place. None: the list is not sound.
+        pub fn of(list: Vec<Vehicle>) -> Option<Records>
+            ensures empty { (r : types.rides-records-Records) → result ≡ Some r → r.list ≡ areas_unseated list }
+            ensures refused { result ≡ None → areas_sound_fleet list → ⊥ }
+        {
+            let mut all = list;
+            fleet::clear_seats(&mut all);
+            if !fleet::is_sound(&all) {
+                return None;
+            }
+            Some(Records { list: all })
         }
 
         /// To read.
@@ -676,7 +759,8 @@ pub mod records {
 
         /// The list for a save: all of it, since it is sound.
         pub fn copy(&self) -> Vec<Vehicle>
-            ensures { result ≡ self.now.list }
+            ensures same { result ≡ self.now.list }
+            ensures short { (length result ≤ 256) × areas_all_of areas_vehicle_short result }
         {
             fleet::copy(&self.list)
         }
