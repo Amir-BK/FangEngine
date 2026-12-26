@@ -42,18 +42,22 @@ function wheels(lines) {
 }
 
 // Runs in the page: walks towards `to`, looking at every line of the log, and stops beside it; window.arrived when it is there.
-function walkUp(to) {
+function walkUp([to, near]) {
   const input = window.fang.input;
   window.arrived = false;
+  // (the mouse turns while the right button is down too: a page that was opened anew may not get the mouse)
+  input.button(2, true);
   const real = console.warn;
   console.warn = (...a) => {
     real(...a);
     const m = /online: here who \d+ at (\S+) facing (\S+)/.exec(a.join(' '));
     if (!m || window.arrived) return;
     const [x, y] = m[1].split(',').map(Number);
-    // (from the car's middle: its side is some 30 from it, and F reaches 60 from the side)
-    if (Math.hypot(to[0] - x, to[1] - y) < 75) {
+    // (from the car's middle: its side is some 30 from it, and F reaches 60 from the side; an aircraft is wider, and F reaches 6 m from the
+    // axis of its fuselage)
+    if (Math.hypot(to[0] - x, to[1] - y) < near) {
       input.keyUp('KeyW');
+      input.button(2, false);
       window.arrived = true;
       console.warn = real;
       return;
@@ -114,7 +118,7 @@ try {
     for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
   }
   await sleep(800);
-  await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([Number(car[1]), Number(car[2])])})`);
+  await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([[Number(car[1]), Number(car[2])], 75])})`);
   await until('the first at the car', 20, () => pages[0].evaluate('window.arrived'));
   await sleep(800);
   await hold(pages[0], 'KeyF', 110);
@@ -154,11 +158,25 @@ try {
   if (!lane) {
     console.log('SKIP the aircraft: netwalk has no air-carry yet');
   } else {
+    // a new world and new keys: whoever has driven is not where the save that `netwalk` writes in was told
+    // (a page that has the mouse asks whether to leave, and nobody here answers: the mouse is let go first)
+    for (const p of pages) {
+      await p.evaluate('document.exitPointerLock()');
+      await sleep(500);
+      await p.goto(`${site.url}/files.json`);
+    }
+    await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT} forget`).over;
+    await up.over;
+    up = server();
+    await until('the server anew', 30, () => up.text.includes('worldserver: protocol'));
+    await answer(`build/together/netwalk come ${SERVER} ${WORD} ${KEPT} 4`);
     await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
     await up.over;
     const put = await answer(`build/together/netwalk air-carry ${WORLD} ${KEPT}`);
     const plane = /a plane at (-?\d+) (-?\d+)/.exec(put);
-    if (!plane) throw new Error(`nobody was put beside an aircraft: ${put}`);
+    if (!/PASS 4 of them/.test(put) || !plane) throw new Error(`nobody was put beside an aircraft: ${put}`);
+    const anew = readFileSync(KEPT, 'utf8').split('\n').map((l) => l.split(' ')[0]);
+    for (const [i, p] of pages.entries()) await p.evaluate(`localStorage.setItem('fang/fang-online.txt', btoa(${JSON.stringify(`at=${SERVER}\nword=${WORD}\nkey=${anew[i]}\n`)}))`);
     up = server();
     await until('the server once more', 30, () => up.text.includes('worldserver: protocol'));
     for (const [i, p] of pages.entries()) {
@@ -167,7 +185,7 @@ try {
       for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
     }
     await sleep(800);
-    await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([Number(plane[1]), Number(plane[2])])})`);
+    await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([[Number(plane[1]), Number(plane[2])], 150])})`);
     await until('the first at the aircraft', 20, () => pages[0].evaluate('window.arrived'));
     await sleep(800);
     await hold(pages[0], 'KeyF', 110);

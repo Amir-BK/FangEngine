@@ -13,6 +13,7 @@
 //   netwalk rides-carry SAVE KEPT, rides URL WORD KEPT [DELAY JITTER]   cars and bicycles (after `come` with four), see rides.rs
 //   netwalk wheels PART ...   drivers who do not go ahead of the server: what it saves of cars and bicycles, and what zombies make of them, see wheels.rs
 //   netwalk airmen carry SAVE KEPT, airmen fly URL WORD KEPT   aircraft and jumps (after `come` with eight), see airmen.rs
+//   netwalk air-carry SAVE KEPT   the first four beside an An-2 (after `come` with four), for tools/check-online-vehicles.mjs
 //   netwalk airmen keep URL WORD KEPT OUT, airmen back URL WORD KEPT OUT   killed while one flies and one falls (after `come` with five)
 //   netwalk air [keys|circuit|circuit-bad|jumps|wrong|handover]   aircraft, jumps and parachutes, with a stand-in for the server, see air.rs
 //   netwalk towns SAVE KEPT TOWN...  puts the players who have come into towns (0 is the nearest), and there
@@ -1026,6 +1027,9 @@ fn main() {
     world.set_fleet(true);
     if args[1] == "rides-carry" {
         return rides::carry(world, &args[2], &args[3]);
+    }
+    if args[1] == "air-carry" {
+        return airmen::by_the_plane(world, &args[2], &args[3]);
     }
     if args[1] == "rides" {
         return rides::run(world, stamp, &args[2], &args[3], &args[4], number(5, 100.0), number(6, 40.0));

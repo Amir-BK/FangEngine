@@ -91,6 +91,54 @@ fn carry(mut world: World, save: &str, kept: &str) {
     end(&check);
 }
 
+// ---- tools/check-online-vehicles.mjs
+
+// The first four players beside an An-2 at the end of a runway, as rides-carry puts them beside a car: the first farther out on the pilot's
+// side, from where he walks up to it, the second at the other front door.
+pub fn by_the_plane(mut world: World, save: &str, kept: &str) {
+    let mut check = Check::new();
+    let land = walker::landing(&world);
+    let _ = world.airfield_near(land.0, land.1);
+    let mut fields: Vec<_> = world.cache.air.fixed.iter().filter(|a| a.ok).cloned().collect();
+    fields.sort_by(|a, b| (a.cx - land.0).hypot(a.cy - land.1).total_cmp(&(b.cx - land.0).hypot(b.cy - land.1)));
+    let mut near: Vec<Obstacle> = Vec::new();
+    let mut moved = 0;
+    for af in fields.iter() {
+        let p = worldlib::flight::spot(af, false);
+        settle_round(&mut world, p, 2);
+        let home = Home { kind: PLANE, cx: (p.0 / 1000.0).floor() as i32, cy: (p.1 / 1000.0).floor() as i32, n: 0 };
+        let mut stand = match fleet::seeded(&mut world, &home) {
+            Some(s) => s,
+            None => continue,
+        };
+        let at = af.world(-af.end * 9200.0, 0.0);
+        stand.x = at.0.to_bits();
+        stand.y = at.1.to_bits();
+        stand.angle = (af.end * af.dy).atan2(af.end * af.dx).to_bits();
+        settle_round(&mut world, at, 2);
+        let ride = fleet::starts(&world, &stand);
+        let doors = (fleet::beside(&world, &ride, 0, true, &mut near), fleet::beside(&world, &ride, 1, true, &mut near));
+        let (door, other) = match doors {
+            (Some(a), Some(b)) => (a.place(), b.place()),
+            _ => continue,
+        };
+        let farther = |p: [f64; 3], metres: f64| {
+            let (dx, dy) = (p[0] - at.0, p[1] - at.1);
+            let out = metres * METRE / dx.hypot(dy).max(1.0);
+            (p[0] + dx * out, p[1] + dy * out, p[2])
+        };
+        moved = put_in(save, kept, &[farther(door, 3.0), farther(other, 0.0), farther(door, 6.0), farther(other, 6.0)]);
+        let mut records = Vec::new();
+        record(&mut records, AN2, &(home, stand, ride.bytes()), [(at.0 / 1000.0).floor() as i32, (at.1 / 1000.0).floor() as i32], 0);
+        if write_records(save, 1, &records) {
+            println!("     a plane at {:.0} {:.0}", at.0, at.1);
+        }
+        break;
+    }
+    check.line(moved == 4, &format!("{} of them are put beside an An-2 in the save", moved));
+    end(&check);
+}
+
 // ---- what a ride's bits are held against
 
 // What one player's inputs step: the ride that it drives, or itself in the air.
