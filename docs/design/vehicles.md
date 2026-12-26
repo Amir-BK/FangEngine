@@ -591,13 +591,13 @@ The rules are in `fleetboat.rs`; server and clients call them through `fleet.rs`
 `worldserver`, as written above; its scripted players are `netwalk/src/crews.rs`, run by `tools/check-together.sh` (`--only boats`: alone) and by `tools/check-saves.sh`. Protocol 11; no byte of a message or of a save changed (format 6).
 
 - **Lying first** is done for the ferry only, when the one who gets off is the only one aboard and she is slower than one gets off at: she is stopped dead and `Stands` says so from that step on.
-- **Her deck goes with the first one who gets in**, at any place, since a vehicle in use rolls for all. Others on it swim with their next step; one who sends nothing for a second is stepped once by the server.
-- **A boat that comes to lie** pushes whoever is in her hull out (`fleet::clear`, everybody on foot).
+- **Her deck goes with the first one who gets in**, at any place, since a vehicle in use rolls for all. Others on it swim with their next step; one who sends nothing for a second is stepped by the server.
+- **A boat that comes to lie** pushes whoever is in her hull out (`fleet::clear`, everybody on foot). The ferry is too big for that (box by box one goes from one part of her into the next), so who swims or wades where she comes to lie is put on her deck. The server sends no message of its own for it: the next `Now` has him there.
 - **Swimmers** get into boats and into nothing else (`Rides::board`).
 - **A save** has who was aboard a boat ashore or swimming beside her, and who was aboard the ferry at the first place at her rail, on the deck that is there when she lies after the restart.
 - **Zombies:** a motor boat and the ferry that move are heard as a car is, and hide who is aboard; a rowing boat does neither. No sound of a grounding, as in the game for one: a boat's `bump` is dropped.
 - **For the clients,** in the order of the messages of one step: getting in or off is `Seated`, the report (`Now`, and the driver's `Ride`), then `Stands`. After getting in it has how 4 (rolls), and from it the ferry has no deck. The last one off the ferry gets `Seated` with id 0 and, in the same step, `Stands` with how 1 (stands; it can come twice), while his `Now` already has him on her deck: a client that walks him on from there has to take the `Stands` first.
-- **Not checked:** zombies and boats (they would have to come to the water by chance), somebody swimming where a boat comes to lie, a place that a forced way out finds no room for, and going home after two hours (the same code as for a car).
+- **Not checked:** zombies and boats (they would have to come to the water by chance), somebody forced off the ferry last, somebody swimming where a small boat comes to lie, a place that a forced way out finds no room for, and going home after two hours (the same code as for a car).
 
 ### In steps
 
