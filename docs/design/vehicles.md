@@ -562,6 +562,7 @@ A diver is in the same list: `id` is 2^31 + his number, and the fields are his: 
 - **Jumping.** `Seating` has the dive. Whatever asked whether somebody is in a seat now asks whether the figure is off the ground (`Island::is_up`): doors, cupboards, things, fists, getting in. Zombies do not see, hear or catch one in the air. A line that comes back finds the dive as it has gone on.
 - **A save** has a player who flew or fell on the ground below (`Island::on_the_ground`): only the server that writes knows that somebody was in the air. A record is taken from a save only if its ride stays, so a lying wreck goes with a restart as well. The format is still 6: no byte of a record's layout changes (kinds and lengths of rides are new), and `check-saves` reads a save that the server of before wrote (`tools/fixtures/save6-vehicles.bin`), its car and bicycle where they were.
 - **Heard by zombies:** an aircraft that moves, as a car at its loudest; a crash as a car's, but no `Heard` is sent for it: the players' games sound it from the record that turns into a wreck. A wreck that falls runs no engine.
+- **In two browsers:** `netwalk air-carry` puts them beside an An-2 at the end of a runway, so the aircraft step of `check-online-vehicles` runs.
 - **Not checked:** that nobody gets into a wreck while it still falls (one that has crashed is not slow, so it is refused as any vehicle that moves; nobody can walk up to one that falls), and going home after two hours for an aircraft (the same code as for a car, which is checked).
 
 ### In steps
