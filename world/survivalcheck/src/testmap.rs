@@ -85,8 +85,9 @@ fn wrong(g: &Game) -> Vec<String> {
     // (every shape there is, so that a new one is missed here)
     for look in 0..(BODY_AMBULANCE + 1) {
         let style = CARS.iter().find(|c| c.1 == look).map(|c| c.0);
-        if !cars.iter().any(|c| c.look == look && Some(c.style) == style && near(c.state.x, c.state.y)) {
-            out.push(format!("no car {}", look));
+        let n = cars.iter().filter(|c| c.look == look && Some(c.style) == style && near(c.state.x, c.state.y)).count();
+        if n != 1 {
+            out.push(format!("{} of car {}", n, look));
         }
     }
     for kind in 0..bikemodel::KINDS {
@@ -167,7 +168,7 @@ pub fn run(c: &mut Check) {
     let large = g.teleport_ferry() && g.boat_in_reach().map_or(false, |b| g.boats.as_ref().unwrap().kind_of(b.1) == boatmodel::FERRY);
     let _ = g.teleport(yard_at.0, yard_at.1, 0.0);
     run_on(&mut g, 30, 0, 1.0 / 30.0);
-    c.line(small && large, &format!("tp boat and tp boat ferry lead to boats that F takes ({} after {} steps, {})", small, steps, large));
+    c.line(small && large, &format!("tp boat leads to the beach by a boat, a short wade from it, and tp boat ferry to within reach of her ({} {})", small, large));
 
     // out of the yard at the wheel
     let car = g.cars.as_ref().and_then(|c| c.nearest(g.ch.x, g.ch.y)).unwrap_or((0.0, 0.0));
