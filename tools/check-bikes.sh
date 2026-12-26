@@ -5,10 +5,11 @@
 # getting on and off and survival's rider. The texts are build/bikes/check-{rustc,dev,o3}.txt.
 #   bash tools/check-bikes.sh            build and check
 #   bash tools/check-bikes.sh --no-build check the binaries already in build/
+# While working: build/bikecheck-rustc ride   (only how they are ridden, not where they stand: some seconds)
 # Run from Git Bash on Windows (the compilers are in the WSL distro `rattle`, as for tools/build.sh) or on Linux.
 set -euo pipefail
 P=$(cd "$(dirname "$0")/.." && pwd)
-[ "${1:-}" = "--help" ] && { sed -n '2,9p' "$0"; exit 0; }
+[ "${1:-}" = "--help" ] && { sed -n '2,10p' "$0"; exit 0; }
 if [ "$(uname -s)" != Linux ] && command -v wsl.exe >/dev/null 2>&1; then
   lp=$(echo "$P" | sed 's#^/\([a-zA-Z]\)/#/mnt/\L\1/#')
   export MSYS_NO_PATHCONV=1
@@ -32,10 +33,15 @@ if [ $BUILD = 1 ]; then
   EXAMPLES=bikecheck OUT_SUFFIX=-o3 bash tools/build.sh -O3 2>&1 | grep -i -E '^(error|warning)' -A7 || true
 fi
 status=0
+# (the three at once: each takes one processor for a minute and a half)
 for v in rustc dev o3; do
   case $v in rustc) bin=build/bikecheck-rustc ;; dev) bin=build/bikecheck ;; o3) bin=build/bikecheck-o3 ;; esac
   [ -x "$bin" ] || { echo "missing $bin" >&2; exit 1; }
-  if "$bin" > "$O/check-$v.txt"; then :; else status=1; fi
+  { if "$bin" > "$O/check-$v.txt"; then echo 0; else echo 1; fi > "$O/exit-$v"; } &
+done
+wait
+for v in rustc dev o3; do
+  [ "$(cat "$O/exit-$v")" = 0 ] || status=1
   echo "== $v: $(grep -c '^PASS' "$O/check-$v.txt") PASS, $(grep -c '^FAIL' "$O/check-$v.txt") FAIL"
 done
 cat "$O/check-rustc.txt"

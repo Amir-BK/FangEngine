@@ -85,7 +85,7 @@ fn tyres(key: u32, preset: &'static str, at: Vec3, motion: Vec3, near: f32, spee
     Emitter { key: key, patch: "tyres", preset: preset, at: at, motion: motion, near: near, gain: 1.0, passes: OPEN, side: None, once: None, inputs: vec![("speed", speed), ("skid", skid), ("road", g.0), ("sand", g.1), ("mud", g.2)] }
 }
 
-const CRANK_METRES: f32 = 5.55; // the road one turn of a bicycle's cranks takes it (bikes.rs: wheels of 0.68 m, 2.6 turns)
+const CRANK_METRES: f32 = 7.48; // the road one turn of a bicycle's cranks takes it (bikes.rs: wheels of 0.68 m, 3.5 turns)
 const RIVERS: usize = 3; // the loudest pieces of the rivers about are heard,
 const RIVER_FAR: f64 = 260.0; // within so many metres
 

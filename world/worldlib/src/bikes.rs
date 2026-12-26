@@ -41,36 +41,45 @@ use crate::world::World;
 // ---------------------------------------------------------------- the numbers (the table of docs/design/vehicles.md)
 
 pub const U: f64 = 100.0 / 3.0; // game units in a metre
-pub const CRUISE: f64 = 6.5 * U;
-pub const HARD: f64 = 9.5 * U;
-pub const TOP: f64 = 14.0 * U; // the most it rolls downhill
+pub const CRUISE: f64 = 10.0 * U; // (the figure runs at 5.6 and sprints at 8.7, on any ground: a bicycle beats it in the same gear)
+pub const HARD: f64 = 14.0 * U;
+pub const TOP: f64 = 19.0 * U; // the most it rolls downhill
 pub const BACK: f64 = 1.0 * U; // walked backwards
-pub const ON_GRASS: f64 = 0.7; // of the speed on a road
-pub const ON_SAND: f64 = 0.55;
+pub const ON_GRASS: f64 = 0.75; // of the speed on a road
+pub const ON_SAND: f64 = 0.65;
 pub const HAND: f64 = 0.1 * U; // deeper water than this stops it
 pub const HALF_LENGTH: f64 = 0.875 * U; // 1.75 m by 0.5 m
 pub const HALF_WIDTH: f64 = 0.25 * U;
-pub const STOPS_BELOW: f64 = 5.0 * U; // slower it only stops at what it runs into; faster one comes off
-pub const FALLS_HARD: f64 = 9.0 * U; // and above this it hurts more
-pub const GET_OFF: f64 = 1.6 * U; // F gets off below walking speed
-pub const TURN_LEAST: f64 = 2.0 * U; // the radius at walking speed
-pub const TAN_LEAN: f64 = 0.7002075382097097; // of 35 degrees: it never leans more
+pub const STOPS_BELOW: f64 = 8.0 * U; // slower it only stops at what it runs into; faster one comes off
+pub const FALLS_HARD: f64 = 13.0 * U; // and above this it hurts more
+pub const GET_OFF: f64 = 3.0 * U; // F gets off below this
+pub const LOCK: f64 = 0.675; // the front wheel's angle at full lock (34 degrees), as its tangent
+const CORNER: f64 = 5.0 * U; // how hard it is turned at the most (a second squared): so much up to CORNER_FROM,
+const CORNER_FAST: f64 = 8.5 * U; // and so much from CORNER_TO on
+const CORNER_FROM: f64 = 4.0 * U;
+const CORNER_TO: f64 = 12.0 * U;
+pub const LEANS_FROM: f64 = 5.0 * U; // slower it stays upright and only the front wheel turns; from here on it leans into a turn more and more
+const LEANS_TO: f64 = 13.0 * U;
+const LEANS: f64 = 0.65; // and then so much of what the turn would ask of a real one,
+const LEAN_IN: f64 = 7.0; // a second
 pub const G: f64 = 9.81 * U;
-const ACCEL: f64 = 1.8 * U;
-const BRAKE: f64 = 4.7 * U;
-const ROLLING: f64 = 0.3 * U; // what slows it when nothing is done,
-const AIR: f64 = 0.012 / U; // and more the faster
+const ACCEL: f64 = 6.5 * U; // from a stand; near the speed that is pedalled for less than a third of it
+const ACCEL_HARD: f64 = 1.3; // and so much more when pedalled hard
+const BRAKE: f64 = 7.0 * U;
+const ROLLING: f64 = 0.4 * U; // what slows it when nothing is done,
+const AIR: f64 = 0.007 / U; // and more the faster
 const SOFT: f64 = 1.2 * U; // and more off the road, by what the ground takes of the speed
 const CLIMB: f64 = 6.666666666666667; // up 1 in 10 pedalling gives 0.6 of the speed
 const ROLLS_AWAY: f64 = -0.05; // from a stand it rolls off down a slope steeper than this
 pub const REST: f64 = 0.15 * U; // slower than this and not pedalled, one puts a foot down
-const STEER_IN: f64 = 4.0; // the steering, full in this share of a second
+const STEER_IN: f64 = 4.0; // the steering, full in this share of a second,
+const STEER_OUT: f64 = 6.0; // and straight again in this
 const WHEELBASE: f64 = 1.08 * U;
 const KERB: f64 = 14.0; // a higher step is run into
 const LEDGE: f64 = 12.0; // a drop of up to this is ridden down; more is fallen
 const COMES_OFF: f64 = 5.4 * U; // landing faster than this (a fall of 1.5 m)
 const WHEEL_R: f64 = 0.34 * U;
-const GEAR: f64 = 2.6; // turns of the wheels for one of the cranks
+const GEAR: f64 = 3.5; // turns of the wheels for one of the cranks
 const DT: f64 = 1.0 / 30.0;
 const AROUND: f64 = 120.0; // obstacles are looked for this far round
 
@@ -98,6 +107,10 @@ const FILL_PER_FRAME: usize = 1;
 const CAM_BACK: f64 = 190.0;
 const CAM_UP: f64 = 50.0;
 const CAM_PITCH: f32 = -0.2;
+const CAM_FAST: f64 = 25.0; // the camera falls back this far at speed,
+const WIDER: f32 = 0.16; // and sees this much more
+const RUSH_FROM: f64 = 6.0 * U; // from this speed on, all of it at RUSH_TO
+const RUSH_TO: f64 = 15.0 * U;
 const LOOK_HOLD: f32 = 2.5;
 const STRIDE: f64 = 300.0;     // farther than this in one frame and one of the others' was put elsewhere: its wheels do not spin for it
 const SLOWING: f64 = -0.25 * U; // one of the others' that loses more than this a second is not pedalled
@@ -374,6 +387,21 @@ impl BikeState {
     }
 }
 
+// 0 up to a, 1 from b on, and smooth between.
+fn rise(v: f64, a: f64, b: f64) -> f64 {
+    let t = ((v - a) / (b - a)).max(0.0).min(1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+// The tangent of the angle that the front wheel is turned by, right positive, with the handlebar `steer` of the way over: less the faster
+// it goes.
+pub fn tan_wheel(steer: f64, speed: f64) -> f64 {
+    let v = speed.abs();
+    let most = CORNER + (CORNER_FAST - CORNER) * rise(v, CORNER_FROM, CORNER_TO);
+    let full = if v * v * LOCK > most * WHEELBASE { most * WHEELBASE / (v * v) } else { LOCK };
+    steer * full
+}
+
 fn wrap64(a: f64) -> f64 {
     let two = 6.283185307179586;
     a - two * ((a + 3.141592653589793) / two).floor()
@@ -476,7 +504,9 @@ pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&F
         } else {
             let target = (if s.hard { HARD } else { CRUISE }) * factor / (1.0 + CLIMB * grade.max(0.0));
             if v < target {
-                v = (v + ACCEL * DT).min(target);
+                // (most of it at the start, so that it is off at once)
+                let push = ACCEL * (if s.hard { ACCEL_HARD } else { 1.0 }) * (1.0 - 0.7 * v / target);
+                v = (v + push * DT).min(target);
             } else {
                 v = (v - (drag + slope) * DT).max(target);
             }
@@ -498,15 +528,19 @@ pub fn ride_step(was: &BikeState, press: &Press, world: &World, plane: Option<&F
         v = (-(slope + drag) * DT).max(0.0);
     }
     v = v.min(TOP);
-    // the handlebar, the circle and the lean
+    // the handlebar, the circle and the lean. The front wheel goes where it points and the rear one follows the frame: the rear wheel
+    // rolls straight ahead, and the frame turns about it.
     let want = if aside > 0 { 1.0 } else if aside < 0 { -1.0 } else { 0.0 };
-    s.steer += (want - s.steer).max(-STEER_IN * DT).min(STEER_IN * DT);
-    let radius = (v * v / (G * TAN_LEAN)).max(TURN_LEAST);
-    let rate = v / radius * s.steer;
-    s.lean = atan2((v * rate) as f32, G as f32) as f64;
+    let quick = if want * s.steer > 0.0 || s.steer == 0.0 { STEER_IN } else { STEER_OUT };
+    s.steer += (want - s.steer).max(-quick * DT).min(quick * DT);
+    let rate = v * tan_wheel(s.steer, v) / WHEELBASE;
+    let upright = rise(v.abs(), LEANS_FROM, LEANS_TO) * LEANS * atan2((v * rate) as f32, G as f32) as f64;
+    s.lean += (upright - s.lean) * LEAN_IN * DT;
     s.speed = v;
     let angle = wrap64(s.angle + rate * DT);
-    let (nx, ny) = (s.x + js_cos(angle) * v * DT, s.y + js_sin(angle) * v * DT);
+    let (hc, hn) = (js_cos(angle), js_sin(angle));
+    let (mc, mn) = (js_cos(s.angle + rate * DT * 0.5), js_sin(s.angle + rate * DT * 0.5));
+    let (nx, ny) = (s.x + mc * v * DT + (hc - c) * half, s.y + mn * v * DT + (hn - n) * half);
     let mut off = None;
     if v != 0.0 || angle != s.angle {
         world.obstacles_near(s.x, s.y, AROUND, near);
@@ -702,6 +736,7 @@ pub struct Bikes {
     freed: bool,
     pub cam_yaw: f32,
     pub cam_pitch: f32,
+    rush: f32, // 0 to 1: how fast it goes, as the camera shows it
     near: Vec<Obstacle>,
 }
 
@@ -837,7 +872,7 @@ impl Bikes {
         for _i in 0..(RING * RING) {
             groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false, mark: 0 });
         }
-        Bikes { shared: false, under: 0, fleet: 0, others: Vec::new(), meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, near: Vec::new() }
+        Bikes { shared: false, under: 0, fleet: 0, others: Vec::new(), meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, rush: 0.0, near: Vec::new() }
     }
 
     // For Game::fingerprint.
@@ -1408,12 +1443,27 @@ impl Bikes {
         }
         self.cam_yaw = wrap(self.follow_yaw + self.look_yaw);
         self.cam_pitch = clamp(CAM_PITCH + self.look_pitch, -1.0, 0.18);
-        let back = CAM_BACK * (cos(self.cam_pitch) as f64);
-        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -CAM_BACK * (sin(self.cam_pitch) as f64)];
+        let far = CAM_BACK + CAM_FAST * self.rush as f64;
+        let back = far * (cos(self.cam_pitch) as f64);
+        let want = [(sin(self.cam_yaw) as f64) * back, (cos(self.cam_yaw) as f64) * back, -far * (sin(self.cam_pitch) as f64)];
         let k = (8.0 * dt).min(1.0) as f64;
         for i in 0..3 {
             self.off[i] += (want[i] - self.off[i]) * k;
         }
+    }
+
+    // Once a frame: the view widens with the speed, and is itself again soon after.
+    pub fn hurry(&mut self, dt: f32) {
+        let want = self.ridden.map_or(0.0, |r| rise(r.state.speed, RUSH_FROM, RUSH_TO)) as f32;
+        self.rush += (want - self.rush) * (3.0 * dt).min(1.0);
+        if want == 0.0 && self.rush < 0.002 {
+            self.rush = 0.0;
+        }
+    }
+
+    // The field of view is so many times as wide.
+    pub fn wider(&self) -> f32 {
+        1.0 + WIDER * self.rush
     }
 
     // The camera in game units (x, y, altitude), pulled in where a building is in the way and kept above the ground and water.
@@ -1485,13 +1535,13 @@ impl Bikes {
     }
 }
 
-// How far the handlebar is turned as it is drawn: less the faster one goes.
+// How far the handlebar is turned as it is drawn, radians: as the step has it, so that it goes where its front wheel points.
 fn turned(s: &BikeState) -> f32 {
     turned_by(s.steer, s.speed)
 }
 
 fn turned_by(steer: f64, speed: f64) -> f32 {
-    (steer / (1.0 + speed.abs() / (2.0 * U))) as f32 * 0.7
+    atan2(tan_wheel(steer, speed) as f32, 1.0)
 }
 
 // What the keys say, as walker::Press has it.
