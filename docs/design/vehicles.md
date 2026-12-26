@@ -534,6 +534,18 @@ A diver is in the same list: `id` is 2^31 + his number, and the fields are his: 
 
 **Checks.** `check-step`: `fleet`'s aircraft, with and without somebody at the stick, and a jump from them, on four builds. `check-together`, a lane of its own: one flies the An-2 with three aboard; one pulls, one leaves it to the device, one goes out too low and is carried off; the pilot jumps too, the aircraft comes down alone and its wreck is told to all; then a helicopter, whose passenger takes the stick in the air. Every `Ride` that is told is, bit for bit, what the game had at that input. `check-saves`: an aircraft left in a field, and a player saved in one that flies.
 
+#### As built: aircraft on the server
+
+`worldserver`, as written under "Aircraft, jumps and parachutes"; its scripted players are `netwalk/src/airmen.rs`, run by `tools/check-together.sh` (`--only air`: alone) and by `tools/check-saves.sh`.
+
+- **One stick, one rule.** An input that does not count is `Ride::still` for who is at the stick or the wheel, `fleet::still` for all else, and `still_diving` in the air.
+- **A crash** is noticed where the ride takes its step, with somebody at the stick or nobody (`Rides::crashed`). Everybody aboard is carried off by the function that a zombie's catch uses (`Island::carried_off`).
+- **A pilot without a line:** the aircraft gets `still` in every step, and only an aircraft does. A car rolls out as before.
+- **Jumping.** `Seating` has the dive. Whatever asked whether somebody is in a seat now asks whether the figure is off the ground (`Island::is_up`): doors, cupboards, things, fists, getting in. Zombies do not see, hear or catch one in the air. A line that comes back finds the dive as it has gone on.
+- **A save** has a player who flew or fell on the ground below (`Island::on_the_ground`): only the server that writes knows that somebody was in the air. A record is taken from a save only if its ride stays, so a lying wreck goes with a restart as well. The format is still 6: no byte of a record's layout changes (kinds and lengths of rides are new), and `check-saves` reads a save that the server of before wrote (`tools/fixtures/save6-vehicles.bin`), its car and bicycle where they were.
+- **Heard by zombies:** an aircraft that moves, as a car at its loudest; a crash as a car's, but no `Heard` is sent for it: the players' games sound it from the record that turns into a wreck. A wreck that falls runs no engine.
+- **Not checked:** that nobody gets into a wreck while it still falls (one that has crashed is not slow, so it is refused as any vehicle that moves; nobody can walk up to one that falls), and going home after two hours for an aircraft (the same code as for a car, which is checked).
+
 ### In steps
 
 Each is merged by itself and leaves a game one can play, but V4a and V4b go together ("The wiring").

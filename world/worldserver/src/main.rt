@@ -578,6 +578,9 @@ fn tell_fleet(guests: &mut Vec<Guest>, isle: &mut Island) {
 #[unconfined]
 fn tell_heard(guests: &mut Vec<Guest>, isle: &Island) {
     for s in isle.rides.heard() {
+        if s.what == rides::WRECK_HEARD {
+            continue;
+        }
         let at = s.at.seen();
         let t = Tell::Heard { what: s.what, loud: s.loud, x: at.x, y: at.y, z: at.z };
         for g in guests.iter_mut() {

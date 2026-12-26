@@ -17,7 +17,7 @@ use worldlib::world::World;
 
 use crate::dice::Dice;
 use crate::island::{shifted, Player};
-use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD};
+use crate::rides::{Rides, BELL_HEARD, CRASH_HEARD, WRECK_HEARD};
 use crate::standin::{self, Quarry as Prey, Standin};
 
 /// The residents of chunks so near to somebody, both ways, are awake; one that is farther than STAYS from everybody is not.
@@ -412,7 +412,7 @@ impl Horde {
         }
         for h in rides.heard() {
             // (a crash and a bell as in the game for one, where who comes off a bicycle is not heard by them)
-            let loud = if h.what == CRASH_HEARD { SHRIEK } else if h.what == BELL_HEARD { CRY } else { 0 };
+            let loud = if h.what == CRASH_HEARD || h.what == WRECK_HEARD { SHRIEK } else if h.what == BELL_HEARD { CRY } else { 0 };
             if loud > 0 {
                 let s = h.at.seen();
                 self.noise(Place { x: s.x, y: s.y, z: s.z }, loud);

@@ -30,6 +30,8 @@ const ROLLS_TOLD: usize = 64;
 pub const BELL_HEARD: u8 = 1;
 pub const FALL_HEARD: u8 = 2;
 pub const CRASH_HEARD: u8 = 3;
+/// An aircraft that crashes: the zombies hear it, and it is not sent. The players' games sound it from the record that turns into a wreck.
+pub const WRECK_HEARD: u8 = 4;
 /// A bell rings no oftener than every so many steps (0.4 s).
 const BELL_AGAIN: u8 = 12;
 
@@ -457,7 +459,7 @@ impl Rides {
         let went = rules::step(world, &mut ride, press, near);
         // a car that runs into something, a rider who comes off, and an aircraft that crashes
         let crash = flies_at_all(ride.kind()) && went.fell;
-        let what = if ride.kind() == rules::CAR && went.bump > 0.0 || crash { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
+        let what = if crash { WRECK_HEARD } else if ride.kind() == rules::CAR && went.bump > 0.0 { CRASH_HEARD } else if ride.kind() == rules::BIKE && went.fell { FALL_HEARD } else { 0 };
         if what != 0 {
             self.heard.push(Sound { what, loud: metres(was), at: rules::seat(world, &ride, 0), by });
         }
