@@ -214,6 +214,6 @@ impl Survival {
 
     // Does nobody know where the player is?
     pub fn unseen(&self) -> bool {
-        self.hide.map(|h| !h.found).unwrap_or(false)
+        self.npcs.ghost || self.hide.map(|h| !h.found).unwrap_or(false)
     }
 }

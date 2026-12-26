@@ -32,6 +32,7 @@ use crate::onslaught::{self, Figure, Onslaught};
 use crate::ragdoll::{self, Bumper, Doll, Kick};
 use crate::rigdata::{CLIP_JOG, CLIP_SYNC, CLIP_WALK};
 use crate::survive::{EventKind, Step, Survival, CHEST};
+use crate::survive_npceyes::Heard;
 use crate::survive_rooms::{on_stairs, Rooms};
 use crate::survive_sill::Sill;
 use crate::town::HouseSpec;
@@ -1904,6 +1905,11 @@ impl Survival {
         for i in 0..self.foes.list.len() {
             if self.foes.list[i].alive() {
                 self.foe_step(s, world, i, &prey);
+            }
+        }
+        if self.npcs.on {
+            for n in self.foes.noises.iter() {
+                self.npcs.heard.push(Heard { x: n.x, y: n.y, z: n.z, radius: n.radius });
             }
         }
         // all have been heard (those of the slices after this one come at the next step)

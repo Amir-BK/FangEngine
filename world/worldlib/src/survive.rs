@@ -49,6 +49,7 @@ use crate::survive_fight::Fight;
 use crate::survive_foes::Foes;
 use crate::survive_loot::Loot;
 use crate::survive_night::Night;
+use crate::survive_npcs::Npcs;
 use crate::survive_sights::Sights;
 use crate::survive_steady::Steady;
 use crate::survive_signal::Signal;
@@ -152,6 +153,11 @@ pub enum EventKind {
     Band,         // a band has caught the player's scent (survive_director.rs): how many
     Dawn,         // nights lived through
     PlayerDied,   // zombies killed
+    NpcShot,      // one who is no player shoots (survive_npcs.rs): the weapon
+    NpcSwing,     // or strikes
+    NpcHurt,      // or is hurt: the health it cost
+    NpcDied,      // or dies: its number
+    NpcSays,      // or says something: survival::npcio::WARN ...
 }
 
 #[derive(Clone, Copy)]
@@ -377,6 +383,7 @@ pub struct Survival {
     streak_left: f64,    // and seconds until that ends
     streak_kills: u32,   // the kills counted so far
     pub haunt: Haunt, // who is in a house that looked empty
+    pub npcs: Npcs,   // people who are not players (docs/design/npcs.md)
     pub seed: u32, // from the world's seed: what loot and the rest are drawn from
     pub senses: (f64, f64), // how far zombies see and hear in the weather of now, as shares (skies.rs); (1, 1) in a dry one
     pub scratch: Vec<Obstacle>,
@@ -500,6 +507,7 @@ impl Survival {
             streak_left: 0.0,
             streak_kills: 0,
             haunt: Haunt::new(seed ^ 0x4a0f7),
+            npcs: Npcs::new(seed ^ 0x9bc5),
             seed: seed,
             senses: (1.0, 1.0),
             scratch: Vec::new(),
@@ -748,6 +756,7 @@ impl Survival {
         self.knock_doors(world);
         self.thump_blocks(world);
         self.bash_forts(world);
+        self.npcs_step(&s, world);
         self.hide_dragged(ch);
         self.debris_step(&s, world);
         self.break_step(dt);
@@ -1215,6 +1224,9 @@ impl Survival {
         }
         if word == "fort" {
             return Some(self.fort_command(arg));
+        }
+        if word == "npc" {
+            return Some(self.npc_command(arg));
         }
         if word == "heal" {
             self.needs = Needs::new();

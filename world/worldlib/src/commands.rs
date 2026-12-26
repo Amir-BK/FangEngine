@@ -43,7 +43,7 @@ const fn row(group: &'static str, word: &'static str, usage: &'static str, when:
 
 pub const GROUPS: [&str; 7] = ["GO", "DRIVE", "SKY", "FIGHT", "BUILD", "LOOK", "OTHER"];
 
-pub const COMMANDS: [Command; 41] = [
+pub const COMMANDS: [Command; 42] = [
     row("GO", "tp", "PLACE, or X Y", When::Always, "go to a place: a town, an airfield, a marker, or coordinates"),
     row("GO", "heli", "", When::Always, "to the nearest airfield, beside the helicopter"),
     row("GO", "plane", "", When::Always, "to the nearest airfield, beside the aeroplane"),
@@ -60,6 +60,7 @@ pub const COMMANDS: [Command; 41] = [
     row("FIGHT", "fit", "PART", When::Survival, "fit a part to the gun in the hands; none takes all off"),
     row("FIGHT", "heal", "", When::Survival, "full health, food and water"),
     row("FIGHT", "night", "", When::Survival, "night falls now"),
+    row("FIGHT", "npc", "WHO", When::Survival, "people: bandit, scavenger, builder, a level, how many; list, clear"),
     row("FIGHT", "zombies", "COUNT", When::Survival, "zombies come at you (6, at most 40)"),
     row("FIGHT", "band", "", When::Hunts, "a band comes now"),
     row("FIGHT", "brute", "", When::Hunts, "a brute comes now"),

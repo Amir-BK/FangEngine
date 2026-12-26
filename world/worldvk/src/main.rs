@@ -1504,6 +1504,7 @@ fn new_game(host_streams: bool, settings: Option<&settings::Settings>) -> Game {
         game.newcomers = true;
         game.sights_on = settings::full("FANG_SIGHTS", false);
         game.arms_on = settings::full("FANG_ARMS", false);
+        game.npcs_on = settings::full("FANG_NPCS", false);
         game.enable_survival();
         if let Some(s) = game.survival.as_mut() {
             let env_time = std::env::var("FANG_TIME").ok();
