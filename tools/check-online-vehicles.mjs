@@ -1,8 +1,7 @@
 // Two in one car, and a third who looks on, all hidden: the proved server, two browsers and the Windows exe. The three are put beside a car
-// of a town in the server's save (netwalk's rides-carry); the first browser presses F at the driver's door and drives off, the second sits
-// beside him, and the exe looks on; all three have to have the car in one place, with the same two in it.
-// It needs the client to get into a vehicle and drive it (docs/design/vehicles.md, "Piece one"). Until that is there only the first check
-// passes and the others fail, so tools/check-online.mjs runs this only with FANG_CHECK_VEHICLES=1.
+// of a town in the server's save (netwalk's rides-carry); the first browser walks up to the driver's door, presses F and drives off, the
+// second sits beside him, and the exe looks on; all three have to have the car in one place, with the same two in it.
+// tools/check-online.mjs runs it at its end.
 // Usage (Git Bash or PowerShell): node tools/check-online-vehicles.mjs     two to three minutes; writes a picture to build/online/.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn } from 'node:child_process';
@@ -13,7 +12,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online-vehicles.mjs', 'utf8').split('\n').slice(0, 7).join('\n'));
+  console.log(readFileSync('tools/check-online-vehicles.mjs', 'utf8').split('\n').slice(0, 6).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -41,6 +40,32 @@ function wheels(lines) {
   return { sits: s ? { id: Number(s[1]), place: Number(s[2]), at: [Number(s[3]), Number(s[4])] } : null, drawn };
 }
 
+// Runs in the page: walks towards `to`, looking at every line of the log, and stops beside it; window.arrived when it is there.
+function walkUp(to) {
+  const input = window.fang.input;
+  window.arrived = false;
+  const real = console.warn;
+  console.warn = (...a) => {
+    real(...a);
+    const m = /online: here who \d+ at (\S+) facing (\S+)/.exec(a.join(' '));
+    if (!m || window.arrived) return;
+    const [x, y] = m[1].split(',').map(Number);
+    // (from the car's middle: its side is some 30 from it, and F reaches 60 from the side)
+    if (Math.hypot(to[0] - x, to[1] - y) < 75) {
+      input.keyUp('KeyW');
+      window.arrived = true;
+      console.warn = real;
+      return;
+    }
+    // (forward is -sin, -cos; the mouse to the right turns the other way round)
+    const want = Math.atan2(x - to[0], y - to[1]);
+    const off = Math.atan2(Math.sin(want - Number(m[2])), Math.cos(want - Number(m[2])));
+    input.move(Math.round((-off / 0.0025) * 0.6), 0);
+    if (Math.abs(off) < 0.6) input.keyDown('KeyW');
+    else input.keyUp('KeyW');
+  };
+}
+
 const site = await serve('build/web', Number(process.env.PORT || 8796));
 let pages = [];
 const started = Date.now();
@@ -53,13 +78,15 @@ try {
   await wsl(`bash tools/server-parts.sh ${OUT} stop ${PORT}`).over;
   await up.over;
   const carried = await answer(`build/together/netwalk rides-carry ${WORLD} ${KEPT}`);
-  if (!/PASS 4 of them/.test(carried)) throw new Error(`nobody was put beside a car: ${came} ${carried}`);
+  const car = /a car at (-?\d+) (-?\d+)/.exec(carried);
+  if (!/PASS 4 of them/.test(carried) || !car) throw new Error(`nobody was put beside a car: ${came} ${carried}`);
   const keys = readFileSync(KEPT, 'utf8').split('\n').map((l) => l.split(' ')[0]);
   const file = (i) => `at=${SERVER}\nword=${WORD}\nkey=${keys[i]}\n`;
   up = server();
   await until('the server again', 30, () => up.text.includes('worldserver: protocol'));
 
-  // the first two are the browsers, at the two front doors; the third, farther out, the Windows exe
+  // the first two are the browsers: the first farther out on the driver's side, the second at the other front door; the third, on a side of its
+  // own, is the Windows exe
   pages = await Promise.all(['build/web-profile', 'build/web-profile-2'].map((keep) => openBrowser(960, 540, { keep })));
   const names = ['Ann', 'Bob'];
   for (let i = 0; i < 2; i++) {
@@ -85,6 +112,9 @@ try {
   for (const p of pages) {
     for (const kind of ['mousePressed', 'mouseReleased']) await p.send('Input.dispatchMouseEvent', { type: kind, x: 480, y: 270, button: 'left', clickCount: 1 });
   }
+  await sleep(800);
+  await pages[0].evaluate(`(${walkUp.toString()})(${JSON.stringify([Number(car[1]), Number(car[2])])})`);
+  await until('the first at the car', 20, () => pages[0].evaluate('window.arrived'));
   await sleep(800);
   await hold(pages[0], 'KeyF', 110);
   await sleep(1500);

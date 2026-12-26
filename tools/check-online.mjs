@@ -4,8 +4,8 @@
 // a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
 // find back to it by themselves, and to where they stood.
 // Then tools/check-online-window.mjs: the whole inventory window, between two players with full packs.
-// With FANG_CHECK_VEHICLES=1 also tools/check-online-vehicles.mjs: two in one car, and a third who looks on.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others, three more when cupboards are empty; writes pictures to
+// And tools/check-online-vehicles.mjs: two in one car, and a third who looks on.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     five minutes, up to seven beside others, three more when cupboards are empty; writes pictures to
 //   build/online/. Exit status 3: nothing failed, but no cupboard with something in it was found in two worlds, so what needs one is not judged. That is chance.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
@@ -480,8 +480,8 @@ try {
 if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
 // the whole inventory window, on a server with a save of its own (the browsers above are closed: it takes the same two)
 if (spawnSync(process.execPath, ['tools/check-online-window.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
-// two in one car and a third who looks on: it takes a client that gets into vehicles (the script says more), so only when asked for until then
-if (process.env.FANG_CHECK_VEHICLES === '1' && spawnSync(process.execPath, ['tools/check-online-vehicles.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
+// two in one car and a third who looks on
+if (spawnSync(process.execPath, ['tools/check-online-vehicles.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
 if (unjudged) console.log('NOT JUDGED twice: there was nothing to be found, which is chance (not a failure of the game, and not a pass)');
 console.log(`${failed ? `${failed} FAILED` : unjudged ? 'NOT ALL JUDGED' : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : unjudged ? 3 : 0);

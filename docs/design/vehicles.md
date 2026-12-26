@@ -466,7 +466,7 @@ and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; w
 - **Names:** one line over a car, with the distance as for one on foot. Lines of cars that stand close can overlap.
 - **Sounds:** the nearest three others within 250 m. One's own engine, tyres and freewheel are heard in a shared world as they are. One's own bell rings as it is: `Game::update` calls `Bikes::bell` in a shared world too, so it rings once `show` has put one in the saddle. One's own fall is heard only through `Bikes::spill`, which only the game for one calls: **piece one has to call it** when one comes off. One's own car rings once when `show` is first given a `bump` above 0.
 - **The log:** `worldvk: online: wheels sits=ID:PLACE@X,Y car=ID@X,Y:WHO+WHO bike=ID@X,Y:lies` (`sits=-` on foot; who `-` for nobody). It names what rolls and is drawn, and what stands or lies with a record.
-- **Checked:** `check-cars` has the keepers, the sounds and what is told in a shared world. `tools/check-online-vehicles.mjs` (two in a car, a third who looks on; `FANG_CHECK_VEHICLES=1 node tools/check-online.mjs`) waits for piece one: today only its first check passes, that the three come beside a car.
+- **Checked:** `check-cars` has the keepers, the sounds and what is told in a shared world. `tools/check-online-vehicles.mjs` (two in a car, a third who looks on; `check-online` runs it) passes since piece one is beside it.
 
 #### Aircraft, jumps and parachutes (V4c)
 
