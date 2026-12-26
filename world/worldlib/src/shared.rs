@@ -114,6 +114,12 @@ fn speed_of(led: &Led) -> f64 {
     led.convoy.rolling.iter().find(|r| r.id == m.id).map_or(0.0, |r| r.speed)
 }
 
+// A passenger in an aircraft that rolls and of which no report is at hand (just after a new line, or with the reports late): whether it is up
+// is not known, so F is neither offered nor taken.
+fn unseen(led: &Led, m: Mine) -> bool {
+    m.place != 0 && led.convoy.stand(m.id).map_or(false, |s| s.how == ROLLS) && !led.convoy.rolling.iter().any(|r| r.id == m.id)
+}
+
 // Getting out of what one sits in: under which speed, and the prompt's words. None: it is no car and no bicycle (or there is no word of it
 // yet), and F and R do nothing.
 fn getting_out(kind: Option<u8>) -> Option<(f64, &'static str)> {
@@ -213,6 +219,9 @@ impl Game {
         }
         if let Some(m) = led.convoy.mine {
             if kind_of(led, m.id).map_or(false, fleetair::is_aircraft) {
+                if unseen(led, m) {
+                    return;
+                }
                 let slow = speed_of(led).abs() / GU * 3.6 < flight::LEAVE_KMH as f64;
                 if self.flies() {
                     // (held: aircraft_shared counts it)
@@ -267,7 +276,8 @@ impl Game {
             if m.place != 0 && led.convoy.seats(m.id).first() == Some(&0) {
                 out.push(("R", "Take the stick"));
             }
-            if self.flies() {
+            if unseen(led, m) {
+            } else if self.flies() {
                 out.push(("F", "Jump"));
             } else if speed_of(led).abs() / GU * 3.6 < flight::LEAVE_KMH as f64 {
                 out.push(("F", "Get out"));

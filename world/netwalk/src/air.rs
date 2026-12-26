@@ -822,7 +822,7 @@ fn keys_check(check: &mut Check) {
         let (differ, far, high) = same_flight(rotor, false);
         check.line(differ == 0 && high > 10.0, &format!("{}: the same keys for 60 s give the game for one's flight to the bit: {} of 1800 steps differ, up to {:.6} m apart, {:.0} m high", name, differ, far, high));
         let (differ, far, high) = same_flight(rotor, true);
-        check.line(far < 2.0 && high > 10.0, &format!("{}: with the mouse's stick, which a press has in 32767ths: {} of 1800 steps differ, at most {:.4} m apart", name, differ, far));
+        check.line(far < 0.02 && high > 10.0, &format!("{}: with the mouse's stick, which a press has in 32767ths: {} of 1800 steps differ, at most {:.4} m apart", name, differ, far));
     }
 }
 
