@@ -156,7 +156,7 @@ impl Around {
         let mut shown: Vec<Shown> = Vec::new();
         for k in 0..SHOWN {
             if let (Some(t), Some(cargo)) = (self.near.iter().find(|t| t.id == self.shown[k]), self.told_of(self.shown[k])) {
-                shown.push(Shown { slot: k as u8, id: t.id, item: t.item, cargo: cargo });
+                shown.push(Shown { slot: k as u8, id: t.id, title: None, item: t.item, cargo: cargo });
             }
         }
         // (`bag_open` false: X is then the window's own, as beside a container)

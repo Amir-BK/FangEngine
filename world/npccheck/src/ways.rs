@@ -1,6 +1,6 @@
 // ways - the way to a place, room and cover (worldlib::survive_npcways). In two towns: ways outdoors, into houses, upstairs and from house to house, walked by
 // NPCs that only follow View::way; a second's walk along every direction said to be free; cover in made-up fights; ways to and from the cover; ways longer than
-// the squares of a search reach; dead ends and a wood with rocks and fences, planted for it; and what it all takes. The times are printed and not judged: they are the only thing
+// the squares of a search reach; dead ends, a row of benches and a wood with rocks and fences, planted for it; and what it all takes. The times are printed and not judged: they are the only thing
 // here that is not the same every run.
 // Past the leaf of an open door, which has to be shut for it; and nobody shuts a door on one who stands in it.
 //   npccheck ways          both towns
@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use fang::math::{atan2, cos, sin, TWO_PI};
 use fang::rng::Rng;
+use survival::craft::PROP_WORKBENCH;
 use survival::npc::{Level, Nature, Role};
 use survival::npcio::{Controls, View, GO_ON, POST, ROOM, TURN, WAYS};
 use worldgen::isleroads::towns_of;
@@ -20,6 +21,7 @@ use worldlib::doors::DoorAt;
 use worldlib::game::Game;
 use worldlib::housewalk;
 use worldlib::obstacle::{Obstacle, KIND_FENCE, KIND_ROCK, KIND_TRUNK};
+use worldlib::survive_craft::CraftProp;
 use worldlib::survive_npcs::{Driver, Newcomer, Npc, Spot};
 use worldlib::survive_npcways::{COVER_CHEST, COVER_HEAD, SIDE_STEP, STANDING, THERE};
 use worldlib::walker::{self, Press};
@@ -748,6 +750,26 @@ fn slots(g: &mut Game, mid: [f64; 3], say: bool) -> (usize, usize) {
     (w.arrived[0], w.all[0])
 }
 
+// A row of workbenches that somebody crafted, across every way, on open ground: one goes round it.
+fn benches(g: &mut Game, mid: [f64; 3], say: bool) -> (usize, usize) {
+    let mut list = Vec::new();
+    for k in 0..5 {
+        let y = mid[1] + (k as f64 - 2.0) * 50.0;
+        let z = g.world.footing(mid[0], y);
+        let bench = CraftProp { id: 0, kind: PROP_WORKBENCH, x: mid[0], y: y, z: z, yaw: TWO_PI * 0.25, age: 0.0, hp: 16.0, on: false };
+        let _ = survival(g).craft.put_prop(bench);
+        for side in [-1.0, 1.0] {
+            let end = |far: f64| [mid[0] + far * side, y, g.world.footing(mid[0] + far * side, y)];
+            list.push(Trip { kind: 0, from: end(130.0), from_in: false, to: end(-130.0) });
+        }
+    }
+    step(g);
+    let w = walk_all(g, &list, say);
+    survival(g).craft.props.clear();
+    step(g);
+    (w.arrived[0], w.all[0])
+}
+
 // A wood with rocks and two fences where nothing stood: ways through it, room in it and cover among it.
 fn wood(t: &mut Tally, g: &mut Game, town: (f64, f64), say: bool) {
     let mut rng = Rng::new(31);
@@ -768,6 +790,8 @@ fn wood(t: &mut Tally, g: &mut Game, town: (f64, f64), say: bool) {
     };
     let (came, of) = slots(g, mid, say);
     t.line(came == of, &format!("out of dead ends a little wider than a body: {} of {}", came, of));
+    let (came, of) = benches(g, mid, say);
+    t.line(came == of, &format!("round a row of crafted workbenches: {} of {}", came, of));
     for k in 0..70 {
         let x = mid[0] + (rng.next_f32() as f64 * 2.0 - 1.0) * 250.0;
         let y = mid[1] + (rng.next_f32() as f64 * 2.0 - 1.0) * 250.0;
