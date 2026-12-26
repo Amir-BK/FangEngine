@@ -97,22 +97,25 @@ Out of breath, with the other in sight within 6.6 m, he turns on him for at leas
 Whoever runs has no eyes in his back. He goes on for five seconds after he last saw the other, then turns round while he goes on backwards, and only when nobody is there does he stop to bandage himself (until then even a beginner does not forget from whom he runs; and one who has begun with a bandage drops it to run). With a gun behind him he does not run straight. After six seconds he turns and fights if the odds
 have changed (his gun against a bat that is now far off). Once the other has been out of sight for eight seconds he goes on with his day, does not look for him, and for two minutes goes nowhere past the place where he was. Bandits do: they fall back, and come again.
 
-How many of 100 stand up for themselves in the first four seconds, and how many hurt the player before it is over (`struck open 80`: half of them friendly and half wary scavengers; the one with a pistol shoots from 9 m):
+How many of 100 stand up for themselves in the first four seconds, and how many hurt the player before it is over (`struck open 80`: half of them friendly and half wary scavengers; the one with a pistol shoots from 9 m; the player goes after whoever runs, for 25 seconds, and never steps aside, so he is hurt more than a person would be):
 
 | Struck with | He has | rookie | regular | veteran | elite |
 |---|---|---|---|---|---|
-| fists | what he came with | 100 / 96 | 100 / 100 | 100 / 100 | 100 / 100 |
-| fists | a pistol | 100 / 92 | 100 / 100 | 100 / 100 | 100 / 100 |
+| fists | what he came with | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
+| fists | a pistol | 100 / 99 | 100 / 100 | 100 / 100 | 100 / 100 |
 | fists | a bat | 100 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
 | fists | bare hands | 84 / 100 | 100 / 100 | 100 / 100 | 100 / 100 |
 | a bat | what he came with | 78 / 95 | 100 / 94 | 100 / 100 | 100 / 100 |
 | a bat | a pistol | 100 / 91 | 100 / 100 | 100 / 100 | 100 / 100 |
-| a bat | a bat | 60 / 94 | 100 / 100 | 100 / 100 | 100 / 100 |
-| a bat | bare hands | 1 / 26 | 60 / 96 | 100 / 100 | 100 / 100 |
-| a pistol | what he came with | 16 / 15 | 78 / 55 | 99 / 89 | 100 / 96 |
+| a bat | a bat | 60 / 95 | 100 / 100 | 100 / 100 | 100 / 100 |
+| a bat | bare hands | 1 / 91 | 60 / 99 | 100 / 100 | 100 / 100 |
+| a pistol | what he came with | 18 / 16 | 78 / 55 | 99 / 89 | 100 / 96 |
 | a pistol | a pistol | 64 / 38 | 89 / 81 | 100 / 96 | 99 / 100 |
-| a pistol | a bat | 0 / 10 | 46 / 26 | 91 / 79 | 100 / 89 |
+| a pistol | a bat | 0 / 9 | 46 / 26 | 91 / 79 | 100 / 89 |
 | a pistol | bare hands | 0 / 9 | 0 / 8 | 8 / 9 | 14 / 11 |
+
+Those are numbers of the arcade mode; with hardcore's harder weapons those with what they came with stand as often, to within six in a hundred. A rookie with bare hands runs from a bat and is caught all the same, out of breath: that is where his 91 come from. Whether so many should stand is a matter of taste: `courage` in the table of
+`npc.rs`, or `npc tune rookie courage 0.2` in the console, for the next that come (it is 0.4; at 0.2 of 100 rookies 42 stand up to a bat instead of 78).
 
 ## Aim, in both kinds of ballistics
 
@@ -263,21 +266,21 @@ By distance they differ more: with an AK two elites are done in a second at 15 m
 
 | Nights lived, bandits | regular | veteran | elite | stands there |
 |---|---|---|---|---|
-| 0: two | 29 / 29 % | 74 / 67 % | 93 / 92 % | 15 s |
-| 3: three | 2 / 2 % | 32 / 27 % | 58 / 49 % | 9 s |
-| 3: four | 2 / 0 % | 19 / 11 % | 45 / 29 % | 11 s |
-| 7: four | 1 / 0 % | 15 / 10 % | 40 / 25 % | 8 s |
-| 7: five | 0 / 0 % | 6 / 3 % | 19 / 15 % | 8 s |
+| 0: two | 26 / 27 % | 75 / 64 % | 93 / 92 % | 15 s |
+| 3: three | 2 / 1 % | 33 / 25 % | 58 / 49 % | 9 s |
+| 3: four | 0 / 0 % | 21 / 11 % | 45 / 28 % | 11 s |
+| 7: four | 0 / 0 % | 18 / 9 % | 41 / 25 % | 8 s |
+| 7: five | 0 / 0 % | 4 / 4 % | 19 / 14 % | 8 s |
 
 That is a fight to the end. Bandits in the game may break off, and mostly some do: with them (`bands town 96 bandits`) a lone one is alive after two minutes in
 
 | Nights lived, bandits | regular | veteran | elite | somebody runs |
 |---|---|---|---|---|
-| 0: two | 50 / 48 % | 80 / 78 % | 97 / 91 % | 79 % |
-| 3: three | 6 / 5 % | 51 / 39 % | 70 / 65 % | 65 % |
-| 3: four | 0 / 2 % | 28 / 20 % | 60 / 44 % | 67 % |
-| 7: four | 0 / 2 % | 25 / 16 % | 49 / 35 % | 59 % |
-| 7: five | 0 / 0 % | 15 / 11 % | 41 / 24 % | 68 % |
+| 0: two | 49 / 52 % | 80 / 78 % | 97 / 92 % | 79 % |
+| 3: three | 5 / 5 % | 51 / 42 % | 69 / 63 % | 65 % |
+| 3: four | 1 / 2 % | 28 / 21 % | 61 / 43 % | 67 % |
+| 7: four | 0 / 2 % | 25 / 16 % | 48 / 35 % | 59 % |
+| 7: five | 0 / 0 % | 15 / 15 % | 42 / 27 % | 68 % |
 
 So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. Several guns at once are what kills: with the levels
 of a band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.
@@ -290,7 +293,7 @@ of a band growing as fast as those of strangers, a raid after a week killed whoe
 | finds a gun | 86 % | 88 % | 90 % | 93 % |
 | kills | 0.4 | 0.9 | 1.5 | 1.8 |
 
-**Lives**, 40 scavengers of each level for half an hour among the zombies of a town: alive at the end 0 rookies, 7 regulars, 14 veterans, 12 elites, and they last 8, 11, 16 and 14 minutes on average. Against zombies the two upper levels are alike: it is numbers
+**Lives**, 50 scavengers of each level for half an hour among the zombies of a town: alive at the end 1 rookie, 6 regulars, 28 veterans, 27 elites, and they last 6, 10, 20 and 23 minutes on average. Against zombies the two upper levels are alike: it is numbers
 that kill, a better aim is little help, and `flee` at 12, 30 or 45 makes no difference to an elite. Still open, should levels matter there too. All of 24 builders live through an hour, nine tenths of it behind their boards.
 
 **In the game** (`soak`, six walks of 20 minutes through towns): 12 to 15 come, the first is met after five and a half to eight and a half minutes, then up to 5 scavengers, now and then a builder, and 3 to 8 bandits. In an hour it is
