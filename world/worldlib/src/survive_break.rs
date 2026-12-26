@@ -71,6 +71,12 @@ impl Survival {
         out
     }
 
+    // A tree has been struck without a blow (the console's word `fell`).
+    pub fn notch(&mut self, o: &Obstacle, way: (f64, f64), up: f64, left: f64) {
+        self.breaking.struck.retain(|s| s.x != o.x || s.y != o.y || s.kind != o.kind);
+        self.breaking.struck.push(Struck { x: o.x, y: o.y, kind: o.kind, left: left, way: way, up: up, r: o.hu });
+    }
+
     pub fn break_step(&mut self, dt: f64) {
         self.breaking.told = (self.breaking.told - dt).max(0.0);
     }

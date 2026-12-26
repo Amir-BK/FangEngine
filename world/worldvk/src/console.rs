@@ -371,7 +371,7 @@ impl Console {
                 if game.led.is_some() {
                     self.say("not in a shared world");
                 } else {
-                    let said = game.world.fell_word(line.trim()[4..].trim(), eye, dir);
+                    let said = game.fell_word(line.trim()[4..].trim(), eye, dir);
                     self.say(&said);
                 }
             }

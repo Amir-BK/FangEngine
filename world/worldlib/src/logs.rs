@@ -9,6 +9,7 @@ use fang::math::{atan2, cos, exp2, log2, sin};
 use survival::timber;
 
 use crate::collide;
+use crate::game::Game;
 use crate::grove::GroveTree;
 use crate::obstacle::{Obstacle, KIND_CAR, KIND_ROCK, KIND_TRUNK};
 use crate::skydive;
@@ -19,6 +20,11 @@ const STEEPEST: f64 = 2.2; // and at most, down a slope
 const SETTLES: f64 = 0.6; // seconds it still stirs after it has come down
 const JUMPS: f64 = 0.03; // and how far, radians
 const TAPER: f64 = 0.85; // of its radius a trunk loses on the way to its top
+// Log::told.
+pub const FALLS: u8 = 0; // it has been cut through (or falls on), and nobody has heard of it yet
+pub const HEARD: u8 = 1; // it is on its way down
+pub const LANDED: u8 = 2; // it has come down, and what lay under it has been hit
+
 const APART: f64 = 12.0; // game units between the places where what stops it is looked for
 const HELD_UP: f64 = 0.12; // of the crown's radius its boughs hold the trunk off the ground, at most
 const HELD_MOST: f64 = 14.0; // so far
@@ -38,7 +44,7 @@ pub struct Log {
     pub rest: f64,    // how far it leans in the end, radians from upright
     pub takes: f64,   // seconds until then
     pub age: f64,     // seconds since it was cut through
-    pub fell: bool,   // it has come down, and what lay under it has been hit (survive_timber.rs)
+    pub told: u8,     // FALLS, HEARD or LANDED: what survive_timber.rs has made of it
     pub n: u8,        // the lengths it can be chopped into, the first at the stump
     pub gone: u16,    // those that have been taken, as bits
     pub at: u8,       // the one that was struck last,
@@ -90,6 +96,31 @@ impl Log {
 
     pub fn has(&self, k: u8) -> bool {
         k < self.n && self.gone & (1 << k) == 0
+    }
+
+    // Where (x, y) is beside it as it leans now, seen from above: how far along it, and how far from its middle line. None: before its butt or beyond its top.
+    pub fn beside(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let (a, b) = (self.point(0.0), self.point(self.high));
+        let long = (b[0] - a[0]) * self.ux + (b[1] - a[1]) * self.uy;
+        let (dx, dy) = (x - a[0], y - a[1]);
+        let t = dx * self.ux + dy * self.uy;
+        if long < 1.0 || t < 0.0 || t > long {
+            return None;
+        }
+        Some((t / long * self.high, (dy * self.ux - dx * self.uy).abs()))
+    }
+
+    // What it leant on has gone: it falls on from where it is, until it leans `rest`.
+    pub fn falls_on(&mut self, rest: f64) {
+        self.age = self.takes.min(self.age);
+        self.rest = rest;
+        self.takes = self.gets_to(rest);
+        self.told = FALLS;
+    }
+
+    // Seconds until it leans so far (lean() the other way round).
+    fn gets_to(&self, rest: f64) -> f64 {
+        timber::falls_in(self.high) * (exp2(0.4 * log2((rest / LEVEL) as f32)) as f64)
     }
 
     // Nothing but the stump is left of it.
@@ -182,16 +213,15 @@ impl World {
         if !self.break_things(&one) {
             return false;
         }
-        let mut l = Log { x: o.x, y: o.y, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: (o.crown_z0 - z - cut).max(0.0).min(high), crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, fell: false, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: tree };
+        let mut l = Log { x: o.x, y: o.y, z: z, ux: way.0, uy: way.1, r: o.hu, cut: cut, high: high, crown: (o.crown_z0 - z - cut).max(0.0).min(high), crown_r: o.crown_r, rest: LEVEL, takes: 0.0, age: 0.0, told: FALLS, n: timber::lengths(high), gone: 0, at: 0, left: 1.0, tree: tree };
         l.rest = self.stops_at(&l);
-        // when lean() gets there
-        l.takes = timber::falls_in(high) * (exp2(0.4 * log2((l.rest / LEVEL) as f32)) as f64);
+        l.takes = l.gets_to(l.rest);
         self.logs.add(l, near.0, near.1);
         true
     }
 
     // How far it can lean until its lower side meets something.
-    fn stops_at(&self, l: &Log) -> f64 {
+    pub fn stops_at(&self, l: &Log) -> f64 {
         let (x0, y0, z0) = (l.x + l.ux * l.r, l.y + l.uy * l.r, l.z + l.cut);
         let held = (l.crown_r * HELD_UP).min(HELD_MOST);
         let reach = l.high * 0.96;
@@ -233,55 +263,102 @@ impl World {
         found
     }
 
-    // The console's word `fell`: the tree one looks at (from `eye` the way `dir`), or the nearest to X Y; it falls away from the eye, or to the compass
-    // bearing after `turn`.
-    pub fn fell_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
-        let w: Vec<&str> = arg.split_whitespace().collect();
-        let mut numbers: Vec<f64> = Vec::new();
-        for k in w.iter() {
-            if let Ok(v) = k.parse::<f64>() {
-                numbers.push(v);
+    // The first tree met from `eye` the way `dir`, at most `far` away. (One some way off is thinner than one can aim: each counts as a little thicker.)
+    pub fn tree_met(&self, eye: [f64; 3], dir: [f64; 3], far: f64) -> Option<Obstacle> {
+        let mut near: Vec<Obstacle> = Vec::new();
+        self.obstacles_near(eye[0] + dir[0] * far * 0.5, eye[1] + dir[1] * far * 0.5, far * 0.5, &mut near);
+        let mut best = 1.0;
+        let mut met = None;
+        for o in near.iter() {
+            if o.kind != KIND_TRUNK {
+                continue;
+            }
+            let mut wide = *o;
+            wide.hu = o.hu + 12.0;
+            wide.top = o.top.max(o.crown_top);
+            let t = collide::sight_enter(&wide, eye, [dir[0] * far, dir[1] * far, dir[2] * far], false);
+            if t < best {
+                best = t;
+                met = Some(*o);
             }
         }
-        let turn = w.iter().any(|k| *k == "turn");
-        if numbers.len() + turn as usize != w.len() || numbers.len() == 1 && !turn || numbers.len() > 3 || turn && numbers.len() % 2 == 0 {
-            return "fell, fell X Y, or fell X Y turn DEGREES".to_string();
-        }
-        let tree = if numbers.len() >= 2 {
-            self.tree_near(numbers[0], numbers[1], 400.0)
-        } else {
-            let mut near: Vec<Obstacle> = Vec::new();
-            let far = 3000.0;
-            self.obstacles_near(eye[0] + dir[0] * far * 0.5, eye[1] + dir[1] * far * 0.5, far * 0.5, &mut near);
-            let mut best = 1.0;
-            let mut met = None;
-            for o in near.iter() {
-                // (a tree some way off is thinner than one can aim)
-                let mut wide = *o;
-                wide.hu = o.hu + 12.0;
-                wide.top = o.top.max(o.crown_top);
-                let t = collide::sight_enter(&wide, eye, [dir[0] * far, dir[1] * far, dir[2] * far], false);
-                if o.kind == KIND_TRUNK && t < best {
-                    best = t;
-                    met = Some(*o);
+        met
+    }
+}
+
+impl Game {
+    // The console's word `fell`: the tree one looks at (from `eye` the way `dir`), or the nearest to X Y; it falls away from the eye, or to the compass
+    // bearing after `turn`. For pictures: `notch P` only takes P hundredths of its strength (in survival), and with `less K ...` it lies at once,
+    // without its lengths K (from 0).
+    pub fn fell_word(&mut self, arg: &str, eye: [f64; 3], dir: [f64; 3]) -> String {
+        let usage = "fell, fell X Y, fell X Y turn DEGREES (notch PERCENT, less LENGTH ...)".to_string();
+        let mut at: Vec<f64> = Vec::new();
+        let mut turn: Vec<f64> = Vec::new();
+        let mut notch: Vec<f64> = Vec::new();
+        let mut less: Vec<f64> = Vec::new();
+        let mut lies = false;
+        let mut group = 0;
+        for w in arg.split_whitespace() {
+            match w {
+                "turn" => group = 1,
+                "notch" => group = 2,
+                "less" => {
+                    group = 3;
+                    lies = true;
+                }
+                _ => {
+                    let v = match w.parse::<f64>() {
+                        Ok(v) => v,
+                        Err(_) => return usage,
+                    };
+                    match group {
+                        0 => at.push(v),
+                        1 => turn.push(v),
+                        2 => notch.push(v),
+                        _ => less.push(v),
+                    }
                 }
             }
-            met
-        };
+        }
+        if at.len() == 1 || at.len() > 2 || turn.len() > 1 || notch.len() > 1 {
+            return usage;
+        }
+        let tree = if at.len() == 2 { self.world.tree_near(at[0], at[1], 400.0) } else { self.world.tree_met(eye, dir, 3000.0) };
         let o = match tree {
             Some(o) => o,
             None => return "no tree there".to_string(),
         };
-        let way = if turn {
-            let a = (numbers[numbers.len() - 1] * 0.017453292519943295) as f32;
+        let way = if turn.len() == 1 {
+            let a = (turn[0] * 0.017453292519943295) as f32;
             (sin(a) as f64, -(cos(a) as f64))
         } else {
             let (dx, dy) = (o.x - eye[0], o.y - eye[1]);
             let far = (dx * dx + dy * dy).sqrt().max(1.0e-6);
             (dx / far, dy / far)
         };
-        if !self.fell_tree(&o, way, 20.0, (eye[0], eye[1])) {
+        if notch.len() == 1 {
+            return match self.survival.as_mut() {
+                Some(s) => {
+                    s.notch(&o, way, 20.0, 1.0 - (notch[0] * 0.01).max(0.0).min(0.99));
+                    "it has a notch".to_string()
+                }
+                None => "only in survival".to_string(),
+            };
+        }
+        if !self.world.fell_tree(&o, way, 20.0, (eye[0], eye[1])) {
             return "this world takes no more changes".to_string();
+        }
+        if lies {
+            let last = self.world.logs.list.len() - 1;
+            let l = &mut self.world.logs.list[last];
+            l.age = l.takes + SETTLES;
+            l.told = LANDED;
+            for k in less.iter() {
+                if *k >= 0.0 && *k < l.n as f64 {
+                    l.gone |= 1 << (*k as u16);
+                }
+            }
+            self.world.logs.touch();
         }
         format!("a tree of {} m falls", ((o.crown_top.max(o.top) - o.z0) * 0.03).round() as i64)
     }

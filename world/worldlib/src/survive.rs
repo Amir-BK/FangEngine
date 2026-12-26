@@ -129,6 +129,9 @@ pub enum EventKind {
     Shove,        // `amount` zombies pushed back
     Chop,         // a blow met a thing or a wall: what it is made of (survival::breaking)
     Breaks,       // and that gave way
+    TreeCreaks,   // a tree is nearly cut through: how high it is (game units), here and below
+    TreeFalls,    // it begins to fall, x y z is its foot
+    TreeDown,     // and has come down, x y z is the middle of its trunk
     Placed,       // the player put a block there: its kind (survival::building)
     TakenBack,    // and took one away again
     CraftPlaced,  // placed a crafting blueprint: recipe id (a plan for a house: survive_fortify::EVENT and its kind, here and below)
