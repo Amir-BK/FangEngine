@@ -20,7 +20,9 @@ use crate::cardraw;
 const FAR_CAR: f32 = 20.0; // renderer units of 3 m: the far mesh beyond 60 m,
 const FAR_BIKE: f32 = 10.0; // a bicycle's beyond 30
 const BEHIND: f32 = -6.0; // farther behind the camera than this and nothing of it is seen
-const KEPT_FREE: usize = 3 << 20; // of the frame's vertex buffer, for the figures and what else comes after
+// Of the frame's vertex buffer, for the figures and what else comes after. Less than a quarter of the buffer as it starts: the
+// vehicles can then fill it past three quarters, at which the backend makes it larger for the next frame.
+const KEPT_FREE: usize = 3 << 19;
 const LAMPS_ON: f32 = 0.3; // the day's lamps are on from here (Daylight::lamps_on)
 const OVER_ROOF: f64 = 85.0; // game units from the road to the names over a car
 const NAMED: f32 = 340.0; // renderer units: as far as other players are named
