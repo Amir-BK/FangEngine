@@ -118,6 +118,48 @@ draw about as much as the woods before them, since the tall trees stand farther 
 there a tree's pixels have the distance of what is behind it. What pops in a forest is measured by `tools/check-forest-pop.sh`: the camera stands still and
 only the point that distances are taken from moves (`FANG_VK_FOREST_SHIFT`).
 
+## What the trees cost, and what makes them cheaper (27 December 2026; measured, not built yet)
+
+The owner asked whether impostors (pictures of a tree on a flat card, as other engines draw far trees) would make the game faster now that it is third person.
+Hardly: perfect ones that cost nothing and cast no shadow would save 0.2 to 0.5 ms on foot and 1.0 ms above a forest. Four other changes save 0.9 ms where a game starts and 3.1 to 3.6 ms in dense forest, and three of them leave the picture as it is.
+
+Scene pass / whole frame of the GPU in ms, one change on top of the other. RTX 5080, 3840x2160, 4x MSAA, 24 chunks, the variants by turns in one run, the 10th percentile of the
+frames (so that what other programs do to the GPU drops out; the halves of a run agree to 0.1 ms). Other runs gave the first column again, and 11.95 / 8.87 ms for the first and fourth row of the second, so that the four save 3.1 to 3.6 ms there:
+
+| | On foot where a survival game starts, 10:00 (4.6 M triangles) | On foot in dense forest, 10:00, `tp 1862500 28500`, no island (12.6 M) | Free camera 45 m above that forest, 10:00 | Battle royale from the aeroplane (few trees in view) |
+|---|---|---|---|---|
+| now | 4.82 / 7.82 | 8.73 / 12.39 | 7.28 / 10.74 | 1.99 / 4.63 |
+| 1 index buffers, 2 nearest trees first | | 6.52 / 9.94 | 6.38 / 9.57 | |
+| 3 small shaders for leaves and bark | 4.29 / 7.24 | 6.13 / 9.51 | 5.79 / 9.01 | 1.94 / 4.54 |
+| 4 far stand-ins as flat outlines | 3.99 / 6.95 | 5.41 / 8.80 | 5.45 / 8.68 | 1.92 / 4.54 |
+| what perfect impostors from 100 m on would save on top, with their shadows | 0.2 | 0.5 | 1.0 | 0.2 |
+| no trees at all (their shadows stay) | 3.74 / 6.74 | 3.16 / 6.78 | 3.00 / 6.22 | 1.79 / 4.34 |
+
+It is the GPU that counts: in seven recorded sessions of play (4K, 143 Hz) it needs more than 7 ms in 70% of the seconds, and there a frame is as long as its work and 0.1 ms.
+The processor's 3 ms run beside it. The first three changes add 0.1 to 0.2 ms to those (sorting).
+
+1. **Index buffers.** Nothing in the engine has one: a leaf blade runs the vertex shader six times for four corners, and a stand-in's shape is worse. Leaves keep
+   four vertices a blade in the order of the blades, so that a prefix is still a fair sample; `grove.vert` then counts four to a blade. The shadow maps gain too (0.93 to 0.75 ms).
+   `vkweb.rs` needs the same.
+2. **Nearest trees first**: the lists in the order of their detail, and each list by distance, so that near leaves hide far ones before those are shaded.
+3. **Small shaders** for leaves and for bark in place of the one that knows every material (`look.frag` with a constant material). Without its `discard`, or it gains nothing; but that is what
+   thins out a trunk between the camera and the player. So trees within the camera's distance to the player and a crown's width (18 m in the measurement) keep today's shader.
+4. **Outlines.** A stand-in is a turned solid of 41 triangles (15 beyond 3 km) and one to a few pixels wide. An outline that turns to the camera needs 9 (5): an impostor without a texture.
+
+**The picture.** 1 to 3: the same bits from a free camera at eye height and 45, 90, 270 and 600 m up, and in third person at eight places, four of them with a trunk or a bush between the camera
+and the player, but for two pixels that are 1 or 2 of 255 off. (With the small shaders everywhere the player is hidden behind the trunk.) 4 is another picture: from 90 m up 0.8% of the pixels differ by
+more than 16 of 255, from 270 m 1.9%, at eye height next to none. From 1,800 m, looking 60 degrees down, the woods look a little thin: there the solids have to stay. It has to pass `tools/check-forest-pop.sh`.
+Not looked at: night, rain and snow, the browser, a moving camera, vehicles.
+
+**Measured and not worth it:** a pass for the depth first (nothing on top of 2 and 3); one shadow sample a leaf pixel in place of nine (0 to 0.3 ms); a shader of their own for the stand-ins; no `discard`
+in the whole scene; less MSAA. Impostors with textures were not built, only bounded as above; they would also need what the engine lacks (mipmaps, textures for each species) and their own answer to
+wind, tint, night lamps and four shadow maps.
+
+**What is left** after the four where a game starts is 6.95 ms, about 0.3 of it trees in the picture and 0.5 all shadows: 3.7 the rest of the scene, 2.0 clouds, 0.5 the last pass. The next gain is there. On the
+built-in Radeon of a Ryzen (1280x720) the same place takes 124 ms now, 114 with the four and 111 without trees.
+
+To measure again: branch `tree-cost`, never to be merged (`fangvk/src/x.rs`, `world/worldvk/src/cycle.rs`: `FANG_X="name:bits|name:bits"`; run `tools/shaders.sh` before the build).
+
 ## The world
 
 - **Switch**: `Pal::forest`, beside `Pal::rich`: `scatter.rs` and `farforest.rs` both have the palette. `tree_style` stays as it is;
