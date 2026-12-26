@@ -32,7 +32,8 @@ const BEAM: u8 = 6;
 
 const UP: f32 = GROUND_UP as f32; // the plinth's top, over the base
 const COLUMN: f64 = 40.0; // a piece of wall is about so wide (as breakwall.rs breaks them), and three of them go to a storey
-const PANEL: f64 = 80.0; // a panel of roof or floor
+const ROOF_PANEL: f64 = 52.0; // a panel of the roof, about
+const FLOOR_PANEL: f64 = 56.0; // and one of a floor
 const WOOD_T: f32 = 4.0; // how thick a wooden wall is in pieces
 const WALL_T: f32 = 11.0; // and one of brick, plaster or concrete
 const ROOF_T: f32 = 7.0;
@@ -306,6 +307,17 @@ fn cell(cells: &mut Cells, key: (u8, i32, i32, i32, i32)) -> usize {
     }
 }
 
+// A flat shape without dents into its cell.
+fn fan(cells: &mut Cells, key: (u8, i32, i32, i32, i32), p: &Vec<Vec3>, l: Look) {
+    if p.len() < 3 {
+        return;
+    }
+    let at = cell(cells, key);
+    for m in 2..p.len() {
+        cells.list[at].soup.raw(p[0], p[m - 1], p[m], l);
+    }
+}
+
 // The point at (t along the wall, h) of side `side`, `depth` in from its outer face.
 fn on_wall(w: f32, d: f32, side: i32, t: f32, h: f32, depth: f32) -> Vec3 {
     if side == 0 {
@@ -564,15 +576,15 @@ impl Grid {
             wall.push(planes);
         }
         // no panel lies across the ridge
-        let mut ru = even(-0.5 * w - 30.0, 0.5 * w + 30.0, PANEL);
-        let mut rv = even(-0.5 * d - 30.0, 0.5 * d + 30.0, PANEL);
+        let mut ru = even(-0.5 * w - 30.0, 0.5 * w + 30.0, ROOF_PANEL);
+        let mut rv = even(-0.5 * d - 30.0, 0.5 * d + 30.0, ROOF_PANEL);
         // of odd sizes
         let seed = hash_int(s.lcx.floor() as i32, s.lcy.floor() as i32) as i32;
         for k in 0..ru.len() {
-            ru[k] += 38.0 * (hash2(seed, k as i32, 87) as f32 - 0.5);
+            ru[k] += 14.0 * (hash2(seed, k as i32, 87) as f32 - 0.5);
         }
         for k in 0..rv.len() {
-            rv[k] += 38.0 * (hash2(seed, k as i32, 89) as f32 - 0.5);
+            rv[k] += 14.0 * (hash2(seed, k as i32, 89) as f32 - 0.5);
         }
         if s.pitched {
             if s.ridge_lat {
@@ -584,7 +596,7 @@ impl Grid {
             }
         }
         let roof = [ru, Vec::new(), rv];
-        let rest = [even(-0.5 * w, 0.5 * w, PANEL), even(0.0, top + 0.5 * w.max(d), 50.0), even(-0.5 * d, 0.5 * d, PANEL)];
+        let rest = [even(-0.5 * w, 0.5 * w, FLOOR_PANEL), even(0.0, top + 0.5 * w.max(d), 50.0), even(-0.5 * d, 0.5 * d, FLOOR_PANEL)];
         Grid { w: w as f32, d: d as f32, top: top as f32, wall: wall, roof: roof, rest: rest }
     }
 
@@ -609,26 +621,35 @@ impl Grid {
         let c = middle(part);
         let planes = if kind == WALL { &self.wall[side as usize] } else if kind == ROOF { &self.roof } else { &self.rest };
         if kind == ROOF && !skin {
-            // a panel is mostly in two, broken along an odd line through it
+            // of a panel a corner is often broken off, and what is left is in two along an odd line through it
             let i = below(&planes[0], c.x);
             let k = below(&planes[2], c.z);
-            let mid = |p: &Vec<f32>, n: i32, lo: f32, hi: f32| 0.5 * (if n > 0 { p[n as usize - 1] } else { lo } + if (n as usize) < p.len() { p[n as usize] } else { hi });
-            let (mu, mv) = (mid(&planes[0], i, -0.5 * self.w - 30.0, 0.5 * self.w + 30.0), mid(&planes[2], k, -0.5 * self.d - 30.0, 0.5 * self.d + 30.0));
-            let draw = hash2(i * 61 + k, side + 7, 91) as f32;
-            if draw < 0.75 {
-                let a = 40.0 * draw;
-                let (cu, su) = (cos(a), sin(a));
-                let (one, other) = halves(part, &|q| (q.x - mu) * cu + (q.z - mv) * su);
-                for (n, half) in [one, other].iter().enumerate() {
-                    if half.len() >= 3 {
-                        let at = cell(cells, (ROOF, side, i, n as i32, k));
-                        for m in 2..half.len() {
-                            cells.list[at].soup.raw(half[0], half[m - 1], half[m], l);
-                        }
-                    }
-                }
-                return;
+            let edge = |p: &Vec<f32>, n: i32, lo: f32, hi: f32| if n <= 0 { lo } else if n as usize > p.len() { hi } else { p[n as usize - 1] };
+            let (u0, u1) = (edge(&planes[0], i, -0.5 * self.w - 30.0, 0.5 * self.w + 30.0), edge(&planes[0], i + 1, -0.5 * self.w - 30.0, 0.5 * self.w + 30.0));
+            let (v0, v1) = (edge(&planes[2], k, -0.5 * self.d - 30.0, 0.5 * self.d + 30.0), edge(&planes[2], k + 1, -0.5 * self.d - 30.0, 0.5 * self.d + 30.0));
+            let mut rest = part.clone();
+            let chip = hash2(i * 67 + k, side + 9, 92) as f32;
+            if chip < 0.45 {
+                let which = (hash2(i * 71 + k, side + 9, 93) * 4.0) as i32;
+                let (cu, su) = (if which % 2 == 0 { u0 } else { u1 }, if which % 2 == 0 { 1.0 } else { -1.0 });
+                let (cv, sv) = (if which / 2 == 0 { v0 } else { v1 }, if which / 2 == 0 { 1.0 } else { -1.0 });
+                let off = 16.0 + 36.0 * chip;
+                let (left, corner) = halves(&rest, &|q| (q.x - cu) * su + (q.z - cv) * sv - off);
+                fan(cells, (ROOF, side, i, 2, k), &corner, l);
+                rest = left;
             }
+            let draw = hash2(i * 61 + k, side + 7, 91) as f32;
+            if draw < 0.7 {
+                let a = 45.0 * draw;
+                let (cu, su) = (cos(a), sin(a));
+                let (mu, mv) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+                let (one, other) = halves(&rest, &|q| (q.x - mu) * cu + (q.z - mv) * su);
+                fan(cells, (ROOF, side, i, 0, k), &one, l);
+                fan(cells, (ROOF, side, i, 1, k), &other, l);
+            } else {
+                fan(cells, (ROOF, side, i, 0, k), &rest, l);
+            }
+            return;
         }
         // a wall's cells go by the place along and up it
         let key = if kind == WALL {
@@ -871,7 +892,7 @@ fn thicken_roof(s: &HouseSpec, c: &mut Cell) {
         let out = Vec3::new((a.0 + b.0) * 0.5 - mid.0, 0.0, (a.1 + b.1) * 0.5 - mid.1);
         c.soup.quad(pa, pb, pb + down, pa + down, out, edge);
     }
-    if s.pitched {
+    if s.pitched && c.key.3 == 0 && (c.key.2 + c.key.4) % 2 == 0 {
         // down the slope, under the middle of the panel
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for p in top.iter() {
@@ -901,8 +922,8 @@ fn within(r: &Ruin, cells: &mut Cells) {
     let (w, d) = (s.w, s.d);
     let boards = if r.stuff == breaking::CONCRETE { look(150, 148, 142, MAT_CONCRETE) } else { look(150, 116, 80, MAT_WOOD) };
     let ceiling = look(198, 193, 180, MAT_PLASTER);
-    let nx = (((w - 28.0) / PANEL) + 0.5).floor().max(1.0) as i32;
-    let nz = (((d - 28.0) / PANEL) + 0.5).floor().max(1.0) as i32;
+    let nx = (((w - 28.0) / FLOOR_PANEL) + 0.5).floor().max(1.0) as i32;
+    let nz = (((d - 28.0) / FLOOR_PANEL) + 0.5).floor().max(1.0) as i32;
     let mut k = 1;
     while k <= s.storeys {
         let h = if k < s.storeys { s.level(k) - s.base + GROUND_UP } else { top };
@@ -913,17 +934,23 @@ fn within(r: &Ruin, cells: &mut Cells) {
         let h = (h.min(top - 1.0)) as f32;
         for i in 0..nx {
             for j in 0..nz {
-                let n = cell(cells, (FLOOR, k, i, 0, j));
                 // the cells' corners are drawn a little aside, so that no panel is square
                 let x = |i: i32, j: i32| (-0.5 * w + 14.0 + (w - 28.0) * (i as f64) / (nx as f64) + if i > 0 && i < nx { 16.0 * (r.draw(k * 97 + i * 13 + j, 30) - 0.5) } else { 0.0 }) as f32;
                 let z = |i: i32, j: i32| (-0.5 * d + 14.0 + (d - 28.0) * (j as f64) / (nz as f64) + if j > 0 && j < nz { 16.0 * (r.draw(k * 89 + i * 7 + j, 31) - 0.5) } else { 0.0 }) as f32;
-                let c = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-                let mut q = [Vec3::ZERO; 8];
-                for m in 0..4 {
-                    q[m] = Vec3::new(x(c[m].0, c[m].1), h - 7.0, z(c[m].0, c[m].1));
-                    q[m + 4] = Vec3::new(q[m].x, h, q[m].z);
+                let at = |i: i32, j: i32| Vec3::new(x(i, j), h, z(i, j));
+                let c = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+                // broken across, and here and there a half of it gone to splinters
+                let one = c[0] + (c[1] - c[0]) * (0.25 + 0.5 * r.draw(k * 83 + i * 11 + j, 42) as f32);
+                let two = c[3] + (c[2] - c[3]) * (0.25 + 0.5 * r.draw(k * 79 + i * 17 + j, 43) as f32);
+                for half in 0..2 {
+                    if r.draw(k * 73 + i * 19 + j * 2 + half, 44) < 0.22 {
+                        continue;
+                    }
+                    let q = if half == 0 { [c[0], one, two, c[3]] } else { [one, c[1], c[2], two] };
+                    let down = Vec3::new(0.0, -7.0, 0.0);
+                    let n = cell(cells, (FLOOR, k, i, half, j));
+                    cells.list[n].soup.solid(&[q[0] + down, q[1] + down, q[2] + down, q[3] + down, q[0], q[1], q[2], q[3]], ceiling, boards);
                 }
-                cells.list[n].soup.solid(&q, ceiling, boards);
             }
         }
     }
@@ -1081,8 +1108,11 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
     let mut lean: Option<usize> = None;
     let mut tilt = 0.55 * draw(1) * draw(2);
     let mut yaw = (draw(3) - 0.5) * 1.4;
-    let mut embed = 1.0 + 5.0 * draw(4);
+    let mut embed; // how far into what is under it
+    // Some(share): sunk until no more than this share of its height stands out of the rubble, 0: under it
+    let mut out_of: Option<f32> = None;
     if p.kind == WALL {
+        embed = 0.5 + 3.5 * draw(4); // the walls are what one sees
         face = outward(p.side);
         // out or in, the higher the farther
         let out = high * 80.0 * (draw(5) - 0.45) + (draw(6) - 0.6) * 40.0;
@@ -1107,11 +1137,15 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
         }
     } else if p.kind == ROOF {
         to = to * (0.7 + 0.25 * draw(5)) + Vec3::new((draw(6) - 0.5) * 70.0, 0.0, (draw(7) - 0.5) * 70.0) + toward * 55.0;
-        tilt = 0.42 * draw(1);
-        yaw = (draw(3) - 0.5) * 0.8;
-        embed = 1.0 + 2.0 * draw(4);
-        if draw(15) < 0.35 {
-            embed = 9.0 + 12.0 * draw(16); // half under the rubble
+        tilt = 0.45 * draw(1);
+        yaw = (draw(3) - 0.5) * 1.6;
+        embed = 2.0 + 4.0 * draw(4);
+        // much of the roof is gone under what came down on it, and much of the rest sticks out of the heap aslant
+        if draw(15) < 0.55 {
+            out_of = Some(0.0);
+        } else if draw(15) < 0.86 {
+            tilt = 0.3 + 0.55 * draw(1);
+            out_of = Some(0.35 + 0.3 * draw(16));
         }
     } else if p.kind == BEAM {
         to = to * 1.05 + Vec3::new((draw(6) - 0.5) * 120.0, 0.0, (draw(7) - 0.5) * 120.0);
@@ -1125,14 +1159,20 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
     } else {
         // floors and the walls inside, under the rest
         to = to + Vec3::new((draw(6) - 0.5) * 80.0, 0.0, (draw(7) - 0.5) * 80.0) + toward * (20.0 * high);
-        embed = if p.kind == FLOOR { 5.0 + 9.0 * draw(4) } else { 3.0 + 8.0 * draw(4) };
+        embed = 3.0 + 8.0 * draw(4);
+        if p.kind == FLOOR {
+            // the floors are under it all but for a corner here and there
+            tilt = 0.3 + 0.5 * draw(1);
+            out_of = Some(if draw(15) < 0.7 { 0.0 } else { 0.3 + 0.25 * draw(16) });
+        }
         if p.kind == INNER {
             face = if p.side == 0 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 0.0, 1.0) };
         } else if p.kind == OTHER {
             face = Vec3::new(draw(8) - 0.5, 0.6, draw(9) - 0.5).normalized();
         }
     }
-    let down = (p.kind == WALL && draw(11) < 0.42) || (p.kind == INNER && draw(11) < 0.5);
+    // (more walls than not lie with their outer face up: that is what tells one they were walls)
+    let down = (p.kind == WALL && draw(11) < 0.22) || (p.kind == INNER && draw(11) < 0.5);
     let up = Vec3::new(0.0, if down { -1.0 } else { 1.0 }, 0.0);
     if p.kind == ROOF {
         // its own slope: the mean way its tiles look
@@ -1199,7 +1239,11 @@ fn lay(r: &Ruin, ctx: &Ctx, floor: &Floor, p: &mut Piece, stumps: &Vec<Gone>, we
         over = over.max(d);
     }
     let under_low = under(r, ctx, to.x + w[lowest].x, to.z + w[lowest].z);
-    let mut h = (-gap - embed).min(under_low - w[lowest].y - 1.0);
+    let sunk = match out_of {
+        Some(share) => share * (over - gap) - over - 1.0,
+        None => -gap - embed,
+    };
+    let mut h = sunk.min(under_low - w[lowest].y - 1.0);
     let top_rel = h + over;
     if top_rel > 38.0 {
         h -= top_rel - 38.0;
