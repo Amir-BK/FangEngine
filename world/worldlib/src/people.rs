@@ -19,6 +19,7 @@ use fang::math::{cos, sin, Vec3, PI};
 use fang::skin::SoftMesh;
 
 use crate::faces;
+use crate::planar;
 use crate::rigdata::BONE_NAMES;
 
 const HIPS_TO_HEAD: f32 = 60.3;
@@ -384,7 +385,7 @@ impl Outfit {
                 self.face = i;
                 return Ok(format!("face: {}", faces::FACE_NAMES[i as usize]));
             }
-            return Err("face: classic, plain, lean, broad, soft, weathered, sharp".to_string());
+            return Err("face: classic, plain, lean, broad, soft, weathered, sharp, test".to_string());
         }
         Err("outfit: top, color, pants, vest, pack, hat, hair, haircolor, skin, face, random, reset".to_string())
     }
@@ -497,7 +498,7 @@ pub const PART_COLLAR: u8 = 6;
 pub const PART_SKIRT: u8 = 7;
 pub const PART_HOOD: u8 = 8;
 
-fn material(region: u8) -> u8 {
+pub fn material(region: u8) -> u8 {
     if region == R_SKIN || region == R_FACE || region == R_TINT || region == R_HAND || region == R_LIP || region == R_BELLY {
         MAT_SKIN
     } else if region == R_HAIR || region == R_LOCK || region == R_BOOT || region == R_SOLE || region == R_BELT || region == R_METAL || region == R_PACK_ACCENT {
@@ -2109,6 +2110,9 @@ fn make(skel: &Skeleton, crowd: bool, detail: usize, height: f32, outfit: &Outfi
     let mut m = Maker { skel: skel, mesh: SoftMesh::new(), k: 1.0, crowd: crowd, detail: detail, height: height, outfit: o, palette: pal, ink: [0; 3] };
     let head = m.joint("Head");
     m.k = (head - m.joint("Hips")).length() / HIPS_TO_HEAD;
+    if !crowd && o.face == faces::PLANAR {
+        return planar::survivor(skel, m.k);
+    }
     m.trunk();
     m.neck();
     m.head();
@@ -2186,6 +2190,12 @@ pub fn survivor_with(skel: &Skeleton, height: f32, outfit: &Outfit) -> SoftMesh 
 // The survivor the player is, with the default outfit.
 pub fn survivor(skel: &Skeleton, height: f32) -> SoftMesh {
     survivor_with(skel, height, &Outfit::default())
+}
+
+// The planar zombie, at the crowd's size.
+pub fn planar_zombie(skel: &Skeleton) -> SoftMesh {
+    let at = |name: &str| skel.bind_world[BONE_NAMES.iter().position(|n| *n == name).unwrap_or(0)].transform_point(Vec3::ZERO);
+    planar::zombie(skel, (at("Head") - at("Hips")).length() / HIPS_TO_HEAD)
 }
 
 // The mesh the whole crowd shares, at one of two levels of detail.

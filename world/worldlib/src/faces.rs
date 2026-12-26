@@ -2,8 +2,9 @@
 // for each. Sizes are people.rs's: centimetres on a 180 cm figure, x to the side, h above the head joint, z in front of the skull's middle.
 // Face 0 is not here: it is the older head, flat pieces on a smooth skull, which the crowd has too.
 
-pub const FACE_COUNT: u8 = 7;
-pub const FACE_NAMES: [&str; 7] = ["Classic", "Plain", "Lean", "Broad", "Soft", "Weathered", "Sharp"];
+pub const PLANAR: u8 = 7; // not a face but the whole planar survivor (planar.rs)
+pub const FACE_COUNT: u8 = 8;
+pub const FACE_NAMES: [&str; 8] = ["Classic", "Plain", "Lean", "Broad", "Soft", "Weathered", "Sharp", "Test"];
 
 pub struct Shape {
     pub wide: f32,   // the skull's width against the older one's
@@ -44,7 +45,7 @@ const SHAPES: [Shape; 6] = [
 ];
 
 pub fn shape(face: u8) -> Option<&'static Shape> {
-    if face == 0 || face >= FACE_COUNT {
+    if face == 0 || face >= PLANAR {
         return None;
     }
     Some(&SHAPES[face as usize - 1])

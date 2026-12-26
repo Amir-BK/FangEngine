@@ -17,6 +17,7 @@
 //   crew     two sitting in a helicopter on the ground, seen from near
 //   full     an An-2 on the ground with all eight aboard, seen from near
 //   faces    a row of people who differ in their faces only (FANG_FACES=METRES,DEGREES,SET: how far off, how far they turn away, which looks)
+//   pair     today's survivor and the planar one, and two zombies (FANG_PLANAR=1: the planar ones); FANG_FACES as for faces
 //   crowd    16 divers with open canopies and 4 aircraft, counted (the line `skyscene: counts`)
 
 use fang::batch::Batch;
@@ -34,10 +35,14 @@ use worldlib::people::{self, Outfit};
 use worldlib::skydive::Dive;
 use worldlib::walker;
 
+use worldlib::onslaught::Figure;
+use worldlib::zombie_pose;
+
 use crate::online::{Online, Wishes};
 
 const QUARTER: f64 = 1.5707963267948966;
 const ME: u16 = 1;
+const PAIR_STEP: f64 = 0.95; // metres between those of "pair"
 
 pub struct Scene {
     name: String,
@@ -89,6 +94,20 @@ impl Scene {
         o
     }
 
+    // The zombies of "pair": one stands, one strikes.
+    pub fn dead(&self, game: &Game, out: &mut Vec<Figure>) {
+        if self.name != "pair" || !self.ready {
+            return;
+        }
+        let angle = self.angle(0.0) + 3.141592653589793 + faces_asked()[1] as f64 * 3.141592653589793 / 180.0;
+        let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
+        for k in 0..2 {
+            let at = self.point(30.0, (k as f64 + 0.5) * PAIR_STEP, 0.0);
+            let pose = if k == 0 { zombie_pose::SHARED_IDLE } else { zombie_pose::SHARED_SHAMBLE + 5 };
+            out.push(Figure { x: at[0], y: at[1], z: game.world.footing(at[0], at[1]), yaw: yaw, lean: 0.0, kind: 0, variant: 0, pose: pose as u16, id: 8 + 5 * k as u32, own: 0, doll: 0 });
+        }
+    }
+
     // A point beside the middle of the two spots: metres the way they face and to the right of it, and above the ground there.
     fn point(&self, ahead: f64, right: f64, up: f64) -> [f64; 3] {
         let (dx, dy) = self.along;
@@ -121,7 +140,7 @@ impl Scene {
             "crew" => (self.point(31.0, -7.0, 2.0), self.point(30.0, 0.0, 1.6)),
             "full" => (self.point(30.0, -11.0, 3.5), self.point(30.0, 0.0, 2.0)),
             "crowd" => (self.point(-20.0, 0.0, 2.0), self.point(30.0, 0.0, 30.0)),
-            "faces" => {
+            "faces" | "pair" => {
                 let far = faces_asked()[0] as f64;
                 (self.point(30.0 - far, 0.0, 1.62), self.point(30.0, 0.0, 1.62))
             }
@@ -258,14 +277,16 @@ impl Scene {
 
     // After it: the camera where the picture is taken from, and the counts.
     pub fn after(&mut self, game: &mut Game, online: &mut Online, input: &Input) {
-        if self.name == "faces" {
+        if self.name == "faces" || self.name == "pair" {
+            let pair = self.name == "pair";
             let [far, turned, set] = faces_asked();
             let angle = self.angle(0.0) + 3.141592653589793 + turned as f64 * 3.141592653589793 / 180.0;
             let yaw = (-angle.cos()).atan2(-angle.sin()) as f32;
             let mut list = Vec::new();
-            let count = faces::FACE_COUNT as usize;
+            let count = if pair { 2 } else { faces::PLANAR as usize };
             for k in 0..count {
-                let at = self.point(30.0, (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24), 0.0);
+                let aside = if pair { k as f64 * PAIR_STEP - 1.5 * PAIR_STEP } else { (k as f64 - (count as f64 - 1.0) * 0.5) * 0.62f64.max(far as f64 * 0.24) };
+                let at = self.point(30.0, aside, 0.0);
                 let z = game.world.footing(at[0], at[1]);
                 let seen = walker::Seen { x: walker::grid(at[0]), y: walker::grid(at[1]), z: walker::grid(z), yaw: walker::turn_of(yaw), speed: 0, aside: 0, state: 0 };
                 let mut o = Outfit::default();
@@ -293,8 +314,8 @@ impl Scene {
                     }
                     _ => {}
                 }
-                o.face = k as u8;
-                list.push((2 + k as u16, faces::FACE_NAMES[k], o.to_bytes(), seen));
+                o.face = if pair { k as u8 * faces::PLANAR } else { k as u8 };
+                list.push((2 + k as u16, if pair { ["Today", "Test"][k & 1] } else { faces::FACE_NAMES[k] }, o.to_bytes(), seen));
             }
             online.pretend_stand(self.frame / 2, input.dt, &list);
         }

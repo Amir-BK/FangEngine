@@ -109,6 +109,8 @@ pub mod parks;
 mod waterpoints;
 pub mod paving;
 pub mod faces;
+pub mod planar; // the planar test pair
+mod planardata;
 pub mod people; // the dressed figures of the richer look
 pub mod premises;
 pub mod pointed;
