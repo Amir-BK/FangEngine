@@ -651,8 +651,11 @@ fn status(gpu: &mut Gpu, s: &Survival, at: Rect, scale: i32) {
     let n = &s.needs;
     let mut rows: Vec<(String, bool)> = Vec::new();
     rows.push((format!("health {}", n.health.ceil() as i64), n.health < 30.0));
-    rows.push((format!("food {}", n.food.ceil() as i64), n.food < 20.0));
-    rows.push((format!("water {}", n.water.ceil() as i64), n.water < 20.0));
+    if s.round.is_none() {
+        // (in a round nobody grows hungry: royale.rs)
+        rows.push((format!("food {}", n.food.ceil() as i64), n.food < 20.0));
+        rows.push((format!("water {}", n.water.ceil() as i64), n.water < 20.0));
+    }
     if n.bleeding > 0 {
         rows.push(("bleeding".to_string(), true));
     }

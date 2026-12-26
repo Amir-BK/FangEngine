@@ -594,6 +594,7 @@ pub fn run_loot(c: &mut Check) {
     let (mut homes, mut armed, mut open, mut guns, mut fed) = (0, 0, 0, 0, 0);
     let mut farthest: f64 = 0.0;
     let (mut tried, mut took) = (0, 0);
+    let mut cupboards = [(0, 0); 2]; // (there, with something in it): in homes, in public buildings
     for seed in [1, 5, 9] {
         let (mut g, _) = start(seed);
         survival_mut(&mut g).npcs.ghost = true;
@@ -616,11 +617,20 @@ pub fn run_loot(c: &mut Check) {
             for slot in g.world.slots.iter() {
                 for h in slot.open.iter() {
                     let key = (h.spec.lcx.to_bits(), h.spec.lcy.to_bits());
-                    if !worldgen::civic::homes(h.spec.civic) || seen.contains(&key) {
+                    if seen.contains(&key) {
                         continue;
                     }
                     if let Some(things) = survival(&g).things_in(&h.spec) {
                         seen.push(key);
+                        let home = worldgen::civic::homes(h.spec.civic);
+                        for o in survival(&g).openings_in(&h.spec).iter().flat_map(|l| l.iter()) {
+                            let c = &mut cupboards[!home as usize];
+                            c.0 += 1;
+                            c.1 += things.iter().any(|t| t.inside && t.piece == o.key) as i32;
+                        }
+                        if !home {
+                            continue;
+                        }
                         let n = things.iter().filter(|t| gun(t.stack.item)).count();
                         homes += 1;
                         guns += n;
@@ -653,6 +663,8 @@ pub fn run_loot(c: &mut Check) {
     }
     c.line(tried >= 6 && took == tried, &format!("a gun that lies in a house and its rounds are taken with E and it is in the hands ({} of {})", took, tried));
     c.line(homes >= 40 && open * 100 >= homes * 95 && fed == 0, &format!("in a round nearly every house has a gun that lies open: {} of {}, {} have one at all, {:.1} guns a house, {} things to eat", open, homes, armed, guns as f64 / homes.max(1) as f64, fed));
+    let share = |c: (i32, i32)| c.1 * 100 / c.0.max(1);
+    c.line(share(cupboards[0]) >= 25 && share(cupboards[1]) >= 25, &format!("cupboards and drawers are worth opening: {} of 100 hold something in homes, {} in public buildings", share(cupboards[0]), share(cupboards[1])));
     c.line(farthest * 0.03 < 250.0, &format!("and the nearest gun is never far from where one comes down: {:.0} m at most", farthest * 0.03));
 }
 
