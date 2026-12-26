@@ -92,6 +92,10 @@ pub fn furnish(s: &HouseSpec, seed: u32, room: usize, out: &mut Vec<Piece>) {
         add(BOOKSHELF, OUTER_T + 6.5, d * 0.42 + 23.0 + (k as f64) * 47.0, 46.0, 12.0, 60.0, 1);
     }
     add(WARDROBE, OUTER_T + 11.0, d - OUTER_T - 40.0, 38.0, 20.0, 62.0, 1);
+    // the free end of the other side wall, where the lot is deep enough for it: a second bench, clear of the window and the first one
+    if d >= 400.0 {
+        add(COUNTER, w - OUTER_T - 14.0, d * 0.84, 68.0, 26.0, 27.0, 3);
+    }
 }
 
 // The front door's hole is the double door's, whatever the plan's cells make of it.
