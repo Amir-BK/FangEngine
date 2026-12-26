@@ -206,28 +206,33 @@ Measured on 26 December 2026. After a change of a number run the table again (15
 
 | | regular against rookie | veteran against regular | elite against veteran | elite against rookie |
 |---|---|---|---|---|
-| rounds at once | 83 % 24 s | 83 % 13 s | 74 % 7 s | 96 % 9 s |
-| flying rounds | 86 % 23 s | 85 % 12 s | 73 % 6 s | 98 % 7 s |
+| rounds at once | 83 % 23 s | 85 % 13 s | 75 % 7 s | 97 % 9 s |
+| flying rounds | 85 % 23 s | 88 % 12 s | 76 % 7 s | 98 % 7 s |
 
 By distance they differ more: with an AK two elites are done in a second at 15 m and in half a minute at 80 m.
 
-**Raids**, in a town, from 40 m, both sides knowing of each other: won by the lone one with rounds at once / flying, and how long somebody lives who only stands there.
+**Raids**, in a town, from 40 m, both sides knowing of each other: won by the lone one with rounds at once / flying (24 fights each), and how long somebody lives who only stands there.
 
 | Nights lived, bandits | regular | veteran | elite | stands there |
 |---|---|---|---|---|
-| 0: two | 33 / 21 % | 83 / 71 % | 88 / 79 % | 42 s |
-| 3: three | 0 / 0 % | 25 / 13 % | 33 / 42 % | 9 s |
-| 3: four | 0 / 0 % | 17 / 0 % | 25 / 13 % | 10 s |
-| 7: four | 0 / 0 % | 13 / 0 % | 25 / 13 % | 8 s |
-| 7: five | 0 / 0 % | 4 / 4 % | 17 / 13 % | 10 s |
+| 0: two | 33 / 21 % | 83 / 71 % | 79 / 83 % | 42 s |
+| 3: three | 0 / 0 % | 25 / 13 % | 46 / 29 % | 9 s |
+| 3: four | 0 / 0 % | 17 / 0 % | 25 / 17 % | 10 s |
+| 7: four | 0 / 0 % | 13 / 0 % | 25 / 21 % | 8 s |
+| 7: five | 0 / 0 % | 4 / 4 % | 17 / 4 % | 10 s |
 
-So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. It is the guns at once that kill: with the levels of a
-band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.
+So the first raid is a fight one can win, and a later one is not to be met in the open: a house, a door shut in time, a car or a long shot have to make up for it. The bot alone in this table uses none of them but cover. Several guns at once are what kills: with the levels
+of a band growing as fast as those of strangers, a raid after a week killed whoever stood in the open in 2 s.
 
-**Last one standing**, 8 rounds of 12 in each kind of ballistics: all end with one, after 144 s (at once) and 166 s (flying) on average. Veterans win 9 of 16, regulars 4, rookies 3, and the single elite of most rounds none: who finds a gun first matters more
-than the level. 5 to 9 of the 12 find one.
+**Last one standing**, 96 rounds of 12 who begin with nothing, half of them with each kind of ballistics. All end with one left, after 2 minutes on average.
 
-**Lives**: of 24 scavengers for half an hour among the zombies of a town, 0 of 6 rookies, 1 of 6 regulars, 5 of 6 veterans and 4 of 6 elites are alive at the end.
+| | rookie | regular | veteran | elite |
+|---|---|---|---|---|
+| wins, of 100 places | 2 | 6 | 17 | 20 |
+| finds a gun | 82 % | 84 % | 88 % | 90 % |
+| kills | 0.4 | 0.9 | 1.5 | 1.6 |
+
+**Lives**, scavengers for half an hour among the zombies of a town: alive at the end 0 of 12 rookies, 4 regulars, 7 veterans, 9 elites.
 
 ## Not yet
 
