@@ -301,7 +301,7 @@ impl Game {
         if m.place == 0 {
             return self.flight.as_ref().map_or(false, |f| f.at_stick && f.airborne());
         }
-        led.convoy.rolling.iter().find(|r| r.id == m.id).map_or(false, |r| fleetair::is_aircraft(r.kind) && height_of(&self.world, r) > flight::JUMP_AGL)
+        led.up
     }
 
     // A frame on foot, aboard or in the air. `sneak_key`: it was pressed just now. Returns how fast the figure, or what it is in, goes.
@@ -559,11 +559,17 @@ impl Game {
     fn aircraft_shared(&mut self, input: &Input, m: Mine) -> f32 {
         let dt = input.dt;
         let scale = self.mouse_sens / MOUSE_SENS;
-        // (the ground under a passenger, which says whether F is a jump; under one at the stick the steps have it built)
+        // (whether a passenger is in the air, which makes F a jump: said here, where the ground under the aircraft is sure to be built,
+        // for the frame's later streaming goes by the camera)
         if m.place != 0 {
-            if let Some(r) = self.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|r| r.id == m.id)) {
-                let c = [(r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32];
-                self.world.settle(c[0], c[1], walker::NEAR);
+            if let Some(l) = self.led.as_mut() {
+                l.up = match l.convoy.rolling.iter().find(|r| r.id == m.id) {
+                    Some(r) => {
+                        self.world.settle((r.x / 1000.0).floor() as i32, (r.y / 1000.0).floor() as i32, walker::NEAR);
+                        fleetair::is_aircraft(r.kind) && height_of(&self.world, r) > flight::JUMP_AGL
+                    }
+                    None => false,
+                };
             }
         }
         let flies = self.flies();

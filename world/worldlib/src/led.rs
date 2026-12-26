@@ -145,6 +145,7 @@ pub struct Led {
     taps: u16,  // at the stick: what has been tapped since the last input,
     notches: i32, // and how far the wheel has been turned
     pub took: bool,  // the stick was taken with R, which is still down (shared.rs)
+    pub up: bool,    // as a passenger one is in the air, as far as the others see it (shared.rs)
     pub pulls: bool, // the parachute has been asked for (flightkeys.rs)
     pub bump: f64,      // the speed that one's own vehicle has run into something at, since this was last put back
     pub came_off: bool, // the server has said that one came off a bicycle (whoever shows it puts this back)
@@ -204,7 +205,7 @@ impl Led {
         let n = Feet::nowhere();
         let mut shelves = Shelves::new(0);
         shelves.shared = true;
-        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
+        Led { stamp: 0, placed: false, feet: n, before: n, since: 0.0, seq: 0, settled: (0, n), kept: Vec::new(), out: Vec::new(), off: [0.0; 3], corrected: 0, worst: 0.0, walked: 0, checked: 0, off_wheel: 0, turn: 0, askew: 0, ride: None, ride_before: None, base: None, at_wheel: (0, None), fell: None, falls: false, off_turn: 0.0, aloft: Aloft::No, dive_before: None, air_base: None, at_air: (0, None), down_at: None, short: None, amiss: false, told_down: None, landed: None, off_air: 0, taps: 0, notches: 0, took: false, up: false, pulls: false, bump: 0.0, came_off: false, said: Vec::new(), jumped: false, sneaks: false, slow: false, rate: 1.0, door: None, target: None, wishes: Vec::new(), shelves: shelves, bag: Bag::empty(), told: false, looking: 0, cargo: None, bag_open: false, strikes: false, blows: Blows::new(), convoy: Convoy::new(), pressed: false, pressed_r: false, nearby: None, aboard: false, seen: None, queue: 0, near: Vec::new() }
     }
 
     // The line is a new one: the server numbers from the start, and will say where the figure is.
@@ -249,6 +250,7 @@ impl Led {
         self.seen = None;
         self.taps = 0;
         self.notches = 0;
+        self.up = false;
     }
 
     // Nobody is in the air any more.
