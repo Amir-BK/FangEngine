@@ -6,6 +6,9 @@
 // A standing bicycle is put into its chunk's obstacle list, as a standing car is, so that walkers and cars stop at it. The world's own
 // walls are not changed by it: nothing here is part of building a chunk.
 //
+// In a world shared with others (`shared`) the server has them, as it has the cars (cars.rs): what stands or lies in a chunk is what
+// World::fleet_in says, and here they are only drawn.
+//
 // Lengths are game units, 100 of them 3 m; U is one metre.
 
 use fang::batch::Batch;
@@ -25,7 +28,9 @@ use crate::bikemodel::{bike_mesh, bone_rest, KINDS, PAINTS};
 use crate::cardrive::{self, hits_box, CarState};
 use crate::cars::{Cars, CAR_RADIUS};
 use crate::character::{eased_back, Pedals, BODY_RADIUS};
+use crate::convoy::{Convoy, Rolling};
 use crate::fingerprint::Mix;
+use crate::fleet::{Standing, BIKE};
 use crate::flight::Flight;
 use crate::obstacle::{Obstacle, KIND_BIKE, KIND_CAR};
 use crate::parkedcars::{atan2_fine, parked_cars, Parked};
@@ -78,8 +83,9 @@ const GEAR: f64 = 3.5; // turns of the wheels for one of the cranks
 const DT: f64 = 1.0 / 30.0;
 const AROUND: f64 = 120.0; // obstacles are looked for this far round
 
-const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
-const LYING: f64 = 1.42; // radians over, of one that was fallen off
+pub(crate) const ENTER_RANGE: f64 = 40.0; // F takes a bicycle from this near its outline
+pub(crate) const LYING: f64 = 1.42; // radians over, of one that was fallen off
+pub(crate) const ON_ITS_STAND: f32 = -0.14; // ... and of one that was left standing
 pub const DOWN: f32 = 0.8; // seconds before the rider who came off is on their feet
 pub const BELL_AGAIN: f32 = 0.4; // seconds: the bell rings no oftener
 pub const HEIGHT: f64 = 1.05 * U; // the obstacle of one that stands,
@@ -106,6 +112,8 @@ const WIDER: f32 = 0.16; // and sees this much more
 const RUSH_FROM: f64 = 6.0 * U; // from this speed on, all of it at RUSH_TO
 const RUSH_TO: f64 = 15.0 * U;
 const LOOK_HOLD: f32 = 2.5;
+const STRIDE: f64 = 300.0;     // farther than this in one frame and one of the others' was put elsewhere: its wheels do not spin for it
+const SLOWING: f64 = -0.25 * U; // one of the others' that loses more than this a second is not pedalled
 
 // ---------------------------------------------------------------- where they stand
 
@@ -613,6 +621,7 @@ struct Group {
     stamp: u32,
     dirty: bool,
     stale: bool,
+    mark: u64, // shared: World::fleet_mark as it was when the chunk was asked
 }
 
 #[derive(Clone, Copy)]
@@ -657,7 +666,46 @@ pub struct BikeView {
     pub model: Mat4,
 }
 
+// The bicycle one rides in a shared world, between its last two steps (led.rs): `part` of the way from `was` to `now`.
+#[derive(Clone, Copy)]
+pub struct Saddle {
+    pub id: u32,
+    pub was: BikeState,
+    pub now: BikeState,
+    pub part: f64,
+    pub kind: u8,
+    pub paint: u8,
+}
+
+// One of the others' bicycles that rolls, as it is kept from frame to frame.
+#[derive(Clone, Copy)]
+struct Other {
+    id: u32,
+    x: f64,
+    y: f64,
+    spin: f64,  // how far its wheels have turned, radians,
+    crank: f64, // and its cranks
+    pace: f64,  // game units a second, either way,
+    gains: f64, // and what it gains of them in a second, evened out
+}
+
+impl Other {
+    // Are the cranks going round? As long as it goes forwards and does not slow down.
+    fn pedals(&self, speed: f64) -> bool {
+        speed > REST && self.gains > SLOWING
+    }
+}
+
+// Is there a mesh that looks so?
+fn drawn_as(looks: &[u8; 3]) -> bool {
+    (looks[0] as usize) < KINDS && (looks[2] as usize) < PAINTS
+}
+
 pub struct Bikes {
+    pub shared: bool, // the server has them: what stands where is fleet.rs's, what rolls convoy.rs's, and nothing here moves one
+    under: u32,       // the record of the one that is shown as one's own there
+    fleet: u32,       // World::fleet_version as the groups have it there
+    others: Vec<Other>,
     meshes: Vec<SkinMesh>, // every kind in every paint, near and far
     groups: Vec<Group>,
     taken: Vec<Taken>,
@@ -725,17 +773,63 @@ fn bake(b: &mut Batch, m: &SkinMesh, c: &Bike, ox: f64, oy: f64) {
 }
 
 // The obstacle of a bicycle.
-fn bike_obstacle(c: &Bike) -> Obstacle {
+pub(crate) fn bike_box(x: f64, y: f64, z: f64, angle: f64, lies: bool) -> Obstacle {
     let mut o = Obstacle::new(KIND_BIKE);
-    o.x = c.x;
-    o.y = c.y;
-    o.ux = js_cos(c.angle);
-    o.uy = js_sin(c.angle);
+    o.x = x;
+    o.y = y;
+    o.ux = js_cos(angle);
+    o.uy = js_sin(angle);
     o.hu = HALF_LENGTH;
     o.hv = HALF_WIDTH;
-    o.z0 = c.z - 5.0;
-    o.top = c.z + if c.lies() { FLAT } else { HEIGHT };
+    o.z0 = z - 5.0;
+    o.top = z + if lies { FLAT } else { HEIGHT };
     o
+}
+
+fn bike_obstacle(c: &Bike) -> Obstacle {
+    bike_box(c.x, c.y, c.z, c.angle, c.lies())
+}
+
+// How far (px, py) is from the outline of a bicycle at (x, y) heading `angle`.
+pub(crate) fn outline(x: f64, y: f64, angle: f64, px: f64, py: f64) -> f64 {
+    let (ux, uy) = (js_cos(angle), js_sin(angle));
+    let a = (((px - x) * ux + (py - y) * uy).abs() - HALF_LENGTH).max(0.0);
+    let b = (((py - y) * ux - (px - x) * uy).abs() - HALF_WIDTH).max(0.0);
+    js_hypot(a, b)
+}
+
+// May a walker stand at (x, y) beside a bicycle?
+pub(crate) fn free_spot(world: &World, plane: Option<&Flight>, x: f64, y: f64, near: &mut Vec<Obstacle>) -> bool {
+    let z = world.footing(x, y);
+    if world.water_over(x, y) > HAND {
+        return false;
+    }
+    let mut px = x;
+    let mut py = y;
+    if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, near) {
+        return false;
+    }
+    if let Some(f) = plane {
+        if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
+            return false;
+        }
+    }
+    true
+}
+
+// Where the rider stands who gets off a bicycle: beside it, the left first (`first` -1: the right), else past an end. The third of the
+// answer: how far to the right of the bicycle that is.
+pub(crate) fn exit_spot(world: &World, x: f64, y: f64, angle: f64, first: f64, plane: Option<&Flight>, near: &mut Vec<Obstacle>) -> Option<(f64, f64, f64)> {
+    let car = CarState::at(x, y, angle);
+    let out = HALF_WIDTH + BODY_RADIUS + 4.0;
+    let end = HALF_LENGTH + BODY_RADIUS + 4.0;
+    for p in [(0.0, -out), (0.0, out), (20.0, -out), (-20.0, -out), (20.0, out), (-20.0, out), (-end, 0.0), (end, 0.0)] {
+        let q = cardrive::world_point(&car, p.0, p.1 * first);
+        if free_spot(world, plane, q.0, q.1, near) {
+            return Some((q.0, q.1, p.1 * first));
+        }
+    }
+    None
 }
 
 // Is something solid where one would stand (a porch, a wall of a public building, a fence)? Other vehicles do not count: a parked car
@@ -776,9 +870,9 @@ impl Bikes {
         }
         let mut groups: Vec<Group> = Vec::new();
         for _i in 0..(RING * RING) {
-            groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false });
+            groups.push(Group { live: false, cx: 0, cy: 0, placed: Vec::new(), bikes: Vec::new(), batch: Batch::new(), far: Batch::new(), stamp: 0, dirty: false, stale: false, mark: 0 });
         }
-        Bikes { meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, rush: 0.0, near: Vec::new() }
+        Bikes { shared: false, under: 0, fleet: 0, others: Vec::new(), meshes: meshes, groups: groups, taken: Vec::new(), left: Vec::new(), ridden: None, since: 0.0, steps: 0, tag: 0, edits_seen: 0, stamps: 0, next_left: 0, fell: 0.0, down: 0.0, rings: 0, spills: 0, spill_at: (0.0, 0.0, 0.0), bell_held: false, bell_wait: 0.0, bell_now: false, falls_left: false, off: [0.0; 3], follow_yaw: 0.0, look_yaw: 0.0, look_pitch: 0.0, idle: 0.0, freed: false, cam_yaw: 0.0, cam_pitch: 0.0, rush: 0.0, near: Vec::new() }
     }
 
     // For Game::fingerprint.
@@ -869,8 +963,13 @@ impl Bikes {
                 bikes.push(Bike { x: l.x, y: l.y, z: world.footing(l.x, l.y), angle: l.angle, lean: l.lean, kind: l.kind, paint: l.paint, placed: -1, left: l.id });
             }
         }
-        let ox = (cx as f64) * 1000.0;
-        let oy = (cy as f64) * 1000.0;
+        self.bake_group(i, bikes);
+    }
+
+    // The bicycles of group i are these: their triangles.
+    fn bake_group(&mut self, i: usize, bikes: Vec<Bike>) {
+        let ox = (self.groups[i].cx as f64) * 1000.0;
+        let oy = (self.groups[i].cy as f64) * 1000.0;
         let mut b = Batch::new();
         let mut far = Batch::new();
         for c in bikes.iter() {
@@ -888,9 +987,47 @@ impl Bikes {
         g.dirty = true;
     }
 
+    // The bicycles standing and lying in the chunk of group i in a shared world: what the server has there (World::fleet_in). A chunk
+    // that is not there any more is asked again when it is.
+    fn ask(&mut self, i: usize, world: &mut World) {
+        let (cx, cy) = (self.groups[i].cx, self.groups[i].cy);
+        if !Cars::ready(world, cx, cy) {
+            self.groups[i].live = false;
+            return;
+        }
+        let mut standing: Vec<Standing> = Vec::new();
+        world.fleet_in(cx, cy, &mut standing);
+        let mut bikes: Vec<Bike> = Vec::new();
+        for s in standing.iter() {
+            let t = &s.stand;
+            if t.home.kind == BIKE && drawn_as(&[t.style, t.look, t.paint]) {
+                let (x, y) = (f64::from_bits(t.x), f64::from_bits(t.y));
+                bikes.push(Bike { x: x, y: y, z: world.footing(x, y), angle: f64::from_bits(t.angle), lean: s.lean, kind: t.style, paint: t.paint, placed: -1, left: s.id });
+            }
+        }
+        self.groups[i].mark = world.fleet_mark(cx, cy);
+        self.bake_group(i, bikes);
+    }
+
+    // When the server's records have changed, the chunks that they reach are asked again, at once.
+    fn follow(&mut self, world: &mut World) {
+        if world.fleet_version() == self.fleet {
+            return;
+        }
+        self.fleet = world.fleet_version();
+        for i in 0..self.groups.len() {
+            if self.groups[i].live && world.fleet_mark(self.groups[i].cx, self.groups[i].cy) != self.groups[i].mark {
+                self.ask(i, world);
+            }
+        }
+    }
+
     // Puts group i's bicycles into its chunk's obstacle list where they are not there (a chunk built again has lost them). The cars of
     // cars.rs stay the last of the list.
     fn sync(&mut self, i: usize, world: &mut World) {
+        if self.shared {
+            return;
+        }
         let g = &mut self.groups[i];
         if !g.live || (!g.dirty && g.bikes.len() == 0) {
             return;
@@ -929,14 +1066,23 @@ impl Bikes {
             g.stale = false;
             g.cx = cx;
             g.cy = cy;
-            bikes_in(world, cx, cy, &mut g.placed);
+            if !self.shared {
+                bikes_in(world, cx, cy, &mut g.placed);
+            }
         }
-        self.rebuild(i, world);
+        if self.shared {
+            self.ask(i, world);
+        } else {
+            self.rebuild(i, world);
+        }
     }
 
     // Once a frame, after the world has streamed.
     pub fn stream(&mut self, world: &mut World, ccx: i32, ccy: i32) {
         self.retag(world);
+        if self.shared {
+            self.follow(world);
+        }
         let rad = CAR_RADIUS.min(world.radius - 1);
         let mut filled = 0;
         for ring in 0..(rad + 1) {
@@ -983,10 +1129,7 @@ impl Bikes {
                 };
                 for k in 0..self.groups[i].bikes.len() {
                     let c = &self.groups[i].bikes[k];
-                    let (ux, uy) = (js_cos(c.angle), js_sin(c.angle));
-                    let a = (((x - c.x) * ux + (y - c.y) * uy).abs() - HALF_LENGTH).max(0.0);
-                    let b = (((y - c.y) * ux - (x - c.x) * uy).abs() - HALF_WIDTH).max(0.0);
-                    let d = js_hypot(a, b);
+                    let d = outline(c.x, c.y, c.angle, x, y);
                     if d <= ENTER_RANGE && d < bd {
                         bd = d;
                         best = Some((d, i, k));
@@ -1042,7 +1185,7 @@ impl Bikes {
     pub fn leave_at(&mut self, world: &mut World, x: f64, y: f64, angle: f64, lies: bool, kind: u8, paint: u8) {
         self.retag(world);
         self.next_left = self.next_left.wrapping_add(1);
-        let lean = if !lies { -0.14 } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
+        let lean = if !lies { ON_ITS_STAND } else if self.falls_left { -(LYING as f32) } else { LYING as f32 };
         self.falls_left = false;
         self.left.push(LeftBike { tag: self.tag, id: self.next_left, x: x, y: y, angle: angle, lean: lean, kind: kind, paint: paint });
         if let Some(i) = self.group_at(chunk_of(x), chunk_of(y)) {
@@ -1058,41 +1201,19 @@ impl Bikes {
         }
     }
 
-    fn free_spot(&mut self, world: &World, plane: Option<&Flight>, x: f64, y: f64) -> bool {
-        let z = world.footing(x, y);
-        if world.water_over(x, y) > HAND {
-            return false;
-        }
-        let mut px = x;
-        let mut py = y;
-        if world.collide && world.collide_circle(&mut px, &mut py, BODY_RADIUS, z, &mut self.near) {
-            return false;
-        }
-        if let Some(f) = plane {
-            if f.push_walker(&mut px, &mut py, BODY_RADIUS) {
-                return false;
-            }
-        }
-        true
-    }
-
-    // Where the rider stands who gets off: beside it, the left first, else past an end, else (there is always somewhere) where it is.
+    // Where the rider stands who gets off: the left first, else (there is always somewhere) where it is.
     pub fn beside(&mut self, world: &World, plane: Option<&Flight>) -> (f64, f64) {
         let r = match &self.ridden {
             Some(r) => r.state,
             None => return (0.0, 0.0),
         };
-        let car = CarState::at(r.x, r.y, r.angle);
-        let out = HALF_WIDTH + BODY_RADIUS + 4.0;
-        let end = HALF_LENGTH + BODY_RADIUS + 4.0;
-        for p in [(0.0, -out), (0.0, out), (20.0, -out), (-20.0, -out), (20.0, out), (-20.0, out), (-end, 0.0), (end, 0.0)] {
-            let q = cardrive::world_point(&car, p.0, p.1);
-            if self.free_spot(world, plane, q.0, q.1) {
-                self.falls_left = p.1 > 0.0;
-                return q;
+        match exit_spot(world, r.x, r.y, r.angle, 1.0, plane, &mut self.near) {
+            Some(q) => {
+                self.falls_left = q.2 > 0.0;
+                (q.0, q.1)
             }
+            None => (r.x, r.y),
         }
-        (r.x, r.y)
     }
 
     // ---------------------------------------------------------------- riding
@@ -1120,6 +1241,107 @@ impl Bikes {
             }
         }
         self.ridden = Some(r);
+    }
+
+    // A frame in a shared world: the bicycle one rides is there, or (None) one rides none. It moves nothing, and the camera follows.
+    // `eye`: the camera as it is and its heading, which the chase camera eases from when one has got on.
+    pub fn show(&mut self, world: &World, on: Option<&Saddle>, eye: (f64, f64, f64, f32), input: &Input, mouse_sens: f32) {
+        let s = match on {
+            Some(s) if (s.kind as usize) < KINDS && (s.paint as usize) < PAINTS => s,
+            _ => {
+                self.ridden = None;
+                self.under = 0;
+                return;
+            }
+        };
+        if self.ridden.is_none() || self.under != s.id {
+            self.put_ridden(world, s.now.x, s.now.y, s.now.angle, s.kind, s.paint);
+            self.under = s.id;
+            self.off = [eye.0 - s.now.x, eye.1 - s.now.y, eye.2 - (s.now.z + CAM_UP)];
+            self.follow_yaw = eye.3;
+            self.cam_yaw = eye.3;
+        }
+        self.ridden = Some(Ridden { state: s.now, before: s.was, kind: s.kind, paint: s.paint });
+        self.since = s.part * DT;
+        self.chase(input, mouse_sens);
+    }
+
+    // Once a frame in a shared world, after `stream`: the others' bicycles that roll. Their wheels turn by the way they have gone, and
+    // their cranks while they do not slow down. (The convoy is the one of the frame before: what is drawn is asked of it anew.)
+    pub fn others(&mut self, _world: &World, convoy: &Convoy, dt: f32) {
+        let mut next: Vec<Other> = Vec::new();
+        for v in convoy.rolling.iter() {
+            if v.kind != BIKE || !drawn_as(&v.looks) {
+                continue;
+            }
+            let mut o = match self.others.iter().find(|o| o.id == v.id) {
+                Some(o) => *o,
+                None => Other { id: v.id, x: v.x, y: v.y, spin: 0.0, crank: 0.0, pace: v.speed.abs(), gains: 0.0 },
+            };
+            if dt > 0.0 {
+                let along = (v.x - o.x) * js_cos(v.angle) + (v.y - o.y) * js_sin(v.angle);
+                let pace = v.speed.abs();
+                o.gains += ((pace - o.pace) / (dt as f64) - o.gains) * (5.0 * dt as f64).min(1.0);
+                o.pace = pace;
+                if along.abs() < STRIDE {
+                    o.spin = wrap64(o.spin + along / WHEEL_R);
+                    if o.pedals(v.speed) {
+                        o.crank = wrap64(o.crank + along / (WHEEL_R * GEAR));
+                    }
+                }
+            }
+            o.x = v.x;
+            o.y = v.y;
+            next.push(o);
+        }
+        self.others = next;
+    }
+
+    // The record of the bicycle that is shown as one's own in a shared world: it is not one of the others.
+    pub fn own(&self) -> Option<u32> {
+        if self.shared && self.ridden.is_some() { Some(self.under) } else { None }
+    }
+
+    // The rider of one of the others' bicycles, as Character::ride draws him. None: not a bicycle.
+    pub fn other_pedals(&self, v: &Rolling) -> Option<Pedals> {
+        if v.kind != BIKE || !drawn_as(&v.looks) {
+            return None;
+        }
+        let o = self.others.iter().find(|o| o.id == v.id);
+        let crank = o.map_or(0.0, |o| o.crank);
+        let pedals = o.map_or(false, |o| o.pedals(v.speed));
+        Some(Pedals { x: v.x, y: v.y, z: v.z, angle: v.angle, lean: v.roll as f32, crank: crank as f32, turned: turned_by(v.steer, v.speed), hard: pedals && v.speed > (CRUISE + HARD) * 0.5, stands: v.speed.abs() < REST })
+    }
+
+    // Do the cranks of one of the others' go round (for what is heard of it)?
+    pub fn other_pedalling(&self, v: &Rolling) -> bool {
+        self.others.iter().find(|o| o.id == v.id).map_or(false, |o| o.pedals(v.speed))
+    }
+
+    // One of the others' as it is drawn, relative to the renderer's origin (ox, oy); `far`: with less to it. None: not a bicycle.
+    pub fn other_view(&self, v: &Rolling, far: bool, ox: f64, oy: f64) -> Option<BikeView> {
+        if v.kind != BIKE || !drawn_as(&v.looks) {
+            return None;
+        }
+        let (spin, crank) = self.others.iter().find(|o| o.id == v.id).map_or((0.0, 0.0), |o| (o.spin, o.crank));
+        let bones = crate::bikemodel::bones(turned_by(v.steer, v.speed), spin as f32, crank as f32);
+        Some(BikeView { mesh: mesh_index(v.looks[0], v.looks[2], far), bones: bones, model: model_matrix(v.x, v.y, v.z, v.angle, v.roll as f32, ox, oy) })
+    }
+
+    // The bicycles that stand or lie where the server has a record of them, in the chunks that are drawn: the record, the place, and
+    // whether it lies.
+    pub fn standing_records(&self, ccx: i32, ccy: i32, radius: i32, out: &mut Vec<(u32, f64, f64, bool)>) {
+        let r = CAR_RADIUS.min(radius);
+        for g in self.groups.iter() {
+            if !self.shared || !g.live || (g.cx - ccx).abs() > r || (g.cy - ccy).abs() > r {
+                continue;
+            }
+            for c in g.bikes.iter() {
+                if c.left != 0 {
+                    out.push((c.left, c.x, c.y, c.lies()));
+                }
+            }
+        }
     }
 
     // Once a frame, dt seconds after the last: the bell rings on a press of its button, from the saddle, when nothing else has the
@@ -1315,7 +1537,11 @@ impl Bikes {
 
 // How far the handlebar is turned as it is drawn, radians: as the step has it, so that it goes where its front wheel points.
 fn turned(s: &BikeState) -> f32 {
-    atan2(tan_wheel(s.steer, s.speed) as f32, 1.0)
+    turned_by(s.steer, s.speed)
+}
+
+fn turned_by(steer: f64, speed: f64) -> f32 {
+    atan2(tan_wheel(steer, speed) as f32, 1.0)
 }
 
 // What the keys say, as walker::Press has it.

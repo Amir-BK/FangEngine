@@ -2,7 +2,7 @@
 // drawn like the chunk, and the driven car is skinned into the dynamic vertex buffer like the figure. Nothing happens without cars.
 // In the richer look a chunk's cars have a second mesh with less to it (carbody.rs), drawn when the chunk is far from the camera.
 
-use fang::batch::{MAT_LIT, MAT_TAILLAMP};
+use fang::batch::{MAT_CARPAINT, MAT_LAMP, MAT_LIT, MAT_TAILLAMP};
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
 use fangvk::mesh::{push_batch, push_skinned, Vertex};
@@ -12,6 +12,31 @@ use worldlib::game::Game;
 // A chunk whose nearest point is farther from the camera than this (renderer units of 3 m) shows its far cars: 60 m, where a door cut or
 // a spoke is well under a pixel.
 const NEAR: f32 = 20.0;
+
+// The lamps of a car in the dynamic buffer. The tail lamps are brighter while it brakes. For one of the others' by night (`lit`) the lamps
+// are made of the glass that glows by itself, as the shader lights a car's lamps only inside the driven one's box (night_scene.glsl); a
+// cracked head lamp stays dark.
+pub fn lamps(verts: &mut [Vertex], braking: bool, lit: bool) {
+    let head = (MAT_CARPAINT + MAT_LIT) as i8;
+    let tail = (MAT_TAILLAMP + MAT_LIT) as i8;
+    let glows = (MAT_LAMP + MAT_LIT) as i8;
+    let red = brake_red();
+    for v in verts.iter_mut() {
+        if v.normal[3] == tail {
+            if braking {
+                v.color = [red.r, red.g, red.b, 255];
+            }
+            if lit {
+                v.normal[3] = glows;
+            }
+        } else if lit && v.normal[3] == head && v.color[0].max(v.color[1]).max(v.color[2]) > 180 {
+            if v.color[0] > 200 && v.color[1] > 200 && v.color[2] > 180 {
+                v.color = [245, 248, 255, 255]; // (a little more blue than red is the shader's mark for a white lamp)
+            }
+            v.normal[3] = glows;
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -108,15 +133,7 @@ impl CarDraw {
         if let Some(v) = cars.driven_view(game.ox, game.oy) {
             self.verts.clear();
             push_skinned(cars.mesh(v.mesh), &v.bones, &v.model, skin_mats, skin_posed, &mut self.verts);
-            if v.braking {
-                let lamp = (MAT_TAILLAMP + MAT_LIT) as i8;
-                let red = brake_red();
-                for k in 0..self.verts.len() {
-                    if self.verts[k].normal[3] == lamp {
-                        self.verts[k].color = [red.r, red.g, red.b, 255];
-                    }
-                }
-            }
+            lamps(&mut self.verts, v.braking, false);
             gpu.draw_dynamic(&self.verts);
         }
     }

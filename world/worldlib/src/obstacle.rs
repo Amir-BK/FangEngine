@@ -18,6 +18,8 @@ pub const KIND_BLOCK: u8 = 8; // what the player has built (blocks.rs), for cars
 
 pub const KIND_BIKE: u8 = 9; // a bicycle that stands or lies (bikes.rs puts them in as cars.rs does): a low, narrow box
 
+pub const KIND_PLANE: u8 = 10; // the fuselage of an aircraft that stands in a world for several (fleetair.rs): three circles
+
 pub const RIDGE_NONE: u8 = 0; // a flat roof: a slab `rise` above the walls
 pub const RIDGE_U: u8 = 1; // the ridge runs along u: the roof falls away with |v|
 pub const RIDGE_V: u8 = 2; // the ridge runs along v: the roof falls away with |u|

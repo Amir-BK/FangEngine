@@ -5,9 +5,12 @@
 
 use fang::math::{Mat4, Vec3};
 use fangvk::gpu::{Gpu, MeshId};
-use fangvk::mesh::{push_batch, push_skinned, Vertex};
-use worldlib::boats::{BoatView, Boats};
+use fangvk::mesh::{push_batch, push_skinned, Vertex, VERTEX_BYTES};
+use worldlib::boats::{BoatView, Boats, BOAT_RADIUS};
+use worldlib::boatshown::Afloat;
 use worldlib::game::Game;
+
+use crate::onlinefleet::KEPT_FREE;
 
 // As the cars': a chunk farther from the camera than this (renderer units of 3 m) shows the far mesh.
 const NEAR: f32 = 20.0;
@@ -90,6 +93,22 @@ impl BoatDraw {
         gpu.draw_dynamic(&self.verts);
     }
 
+    // The boats of a shared world that move or ride the swell: the nearest first, as far as there is room for them in the frame's buffer,
+    // none beyond the chunks that boats are drawn in.
+    fn shared(&mut self, gpu: &mut Gpu, game: &Game, boats: &Boats, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
+        let reach = (BOAT_RADIUS.min(game.world.radius) as f64) * 1000.0;
+        let far = |a: &Afloat| (a.x - game.cam.x) * (a.x - game.cam.x) + (a.y - game.cam.y) * (a.y - game.cam.y);
+        let mut all = boats.shown(&game.world, game.seconds);
+        all.retain(|a| far(a) < reach * reach);
+        all.sort_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal));
+        for a in all.iter() {
+            let v = boats.view(a, game.ox, game.oy, game.cam.x, game.cam.y);
+            if boats.mesh(v.mesh).indices.len() * VERTEX_BYTES + KEPT_FREE <= gpu.dynamic_free() {
+                self.skinned(gpu, boats, &v, skin_mats, skin_posed);
+            }
+        }
+    }
+
     pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, skin_mats: &mut Vec<Mat4>, skin_posed: &mut Vec<Vec3>) {
         let boats = match &game.boats {
             Some(b) => b,
@@ -113,11 +132,15 @@ impl BoatDraw {
                 }
             }
         }
-        for v in boats.left_views(&game.world, game.ox, game.oy, game.seconds).iter() {
-            self.skinned(gpu, boats, v, skin_mats, skin_posed);
-        }
-        if let Some(v) = boats.driven_view(game.ox, game.oy) {
-            self.skinned(gpu, boats, &v, skin_mats, skin_posed);
+        if boats.is_shared() {
+            self.shared(gpu, game, boats, skin_mats, skin_posed);
+        } else {
+            for v in boats.left_views(&game.world, game.ox, game.oy, game.seconds).iter() {
+                self.skinned(gpu, boats, v, skin_mats, skin_posed);
+            }
+            if let Some(v) = boats.driven_view(game.ox, game.oy) {
+                self.skinned(gpu, boats, &v, skin_mats, skin_posed);
+            }
         }
         self.lids.clear();
         boats.lids(&game.world, game.cam.x, game.cam.y, DRY, game.ox, game.oy, game.seconds, &mut self.lids);

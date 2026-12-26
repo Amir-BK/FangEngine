@@ -174,10 +174,10 @@ pub struct Game {
     pub landed: Option<(Landed, f32)>, // how the last dive ended, and how long ago, seconds
     pub chute_hue: u8,                 // the colours of the parachute (chute.rs)
     pub dive_at_start: Option<f64>,    // FANG_DIVE: metres up, in the first frame
-    prev_fire: bool,            // space in the last frame: the parachute is opened by a press
+    pub(crate) prev_fire: bool,            // space in the last frame: the parachute is opened by a press
     pub cars: Option<Cars>,     // the cars (cars.rs); present with FANG_CARS=1 (enable_cars)
     pub boats: Option<Boats>,   // the boats (boats.rs); present while the deep sea is on (set_sea)
-    pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, never in a shared world
+    pub bikes: Option<Bikes>,   // the bicycles (bikes.rs); present after enable_bikes, and in a shared world
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
@@ -348,6 +348,9 @@ impl Game {
     // The bicycle F would take: one within reach of the figure, unless a car, a boat or the plane is as near or nearer.
     pub fn bike_in_reach(&self) -> Option<(f64, usize, usize)> {
         let bikes = self.bikes.as_ref()?;
+        if self.led.is_some() {
+            return None; // (the server says what there is: shared.rs)
+        }
         if !self.char_mode || self.aboard() || self.driving() || self.boating() || self.riding() || self.dive.is_some() || self.ch.swimming || self.aloft() || bikes.down > 0.0 {
             return None;
         }
@@ -739,6 +742,9 @@ impl Game {
             Some(c) => c,
             None => return None,
         };
+        if self.led.is_some() {
+            return None; // (as bike_in_reach)
+        }
         if !self.char_mode || self.aboard() || cars.driving() || self.boating() || self.riding() || self.ch.swimming || self.aloft() || self.dive.is_some() {
             return None;
         }
@@ -771,7 +777,7 @@ impl Game {
 
     // The nearest boat within reach of the figure, wading and swimming too.
     fn boat_near(&self) -> Option<(f64, usize)> {
-        if !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.dive.is_some() {
+        if self.led.is_some() || !self.char_mode || self.aboard() || self.driving() || self.riding() || self.aloft() || self.dive.is_some() {
             return None;
         }
         match &self.boats {
@@ -837,6 +843,10 @@ impl Game {
 
     // F in a boat: once it is slow, the figure on the nearest dry or shallow ground within reach, else in the water beside it.
     fn leave_boat(&mut self) {
+        // (in a shared world it is the server that says one is out of a boat, and no boat is left or laid here)
+        if self.led.is_some() {
+            return;
+        }
         let mut out: Option<(f64, f64, f32)> = None;
         if let Some(b) = self.boats.as_mut() {
             out = b.leave(&mut self.world);
@@ -847,7 +857,7 @@ impl Game {
     }
 
     // The figure out of a boat, standing or swimming at (x, y), the boom camera behind it.
-    fn put_figure(&mut self, x: f64, y: f64, yaw: f32) {
+    pub(crate) fn put_figure(&mut self, x: f64, y: f64, yaw: f32) {
         self.world.stream((x / 1000.0).floor() as i32, (y / 1000.0).floor() as i32, 1, 0);
         self.ch.place(x, y, yaw);
         // on to the ferry's deck one steps from the wheel, not from the water under it
@@ -863,7 +873,7 @@ impl Game {
 
     // As abandon_car: the player is out at once, the boat stays where it is.
     fn abandon_boat(&mut self) {
-        if !self.boating() {
+        if !self.boating() || self.led.is_some() {
             return;
         }
         if let Some(b) = self.boats.as_mut() {
@@ -1321,6 +1331,7 @@ impl Game {
             if let Some(v) = f.view_other(&self.world, self.ox, self.oy, cam, self.reach) {
                 out.push(v);
             }
+            f.other_views(self.ox, self.oy, cam, self.standing_reach(), &mut out);
         }
         out
     }
@@ -1412,6 +1423,10 @@ impl Game {
 
     // F: board a plane within reach; aboard, leave it (on the ground, nearly stopped) or, after a crash, start with a fresh one.
     fn press_board(&mut self) {
+        if self.led.is_some() {
+            self.press_ride(); // (the server is asked: shared.rs)
+            return;
+        }
         if self.dive.is_some() {
             return;
         }
@@ -1692,17 +1707,17 @@ impl Game {
         if let Some(l) = self.landed.as_mut() {
             l.1 += dt;
         }
-        let flying = self.aboard();
-        let driving = self.driving();
-        let boating = self.boating();
-        let riding = self.riding();
+        let mut flying = self.aboard();
+        let mut driving = self.driving();
+        let mut boating = self.boating();
+        let mut riding = self.riding();
         if flying || driving || boating || self.dive.is_some() {
             // put into something else by the console: nobody gets up later from a fall before it
             if let Some(b) = self.bikes.as_mut() {
                 b.down = 0.0;
             }
         }
-        if !boating && self.ch.seated() {
+        if !boating && self.ch.seated() && self.led.is_none() {
             // another world (another island, rivers or town layout) took the boat away from under him
             let (x, y, yaw) = (self.ch.x, self.ch.y, self.cam.yaw);
             self.put_figure(x, y, yaw);
@@ -1739,7 +1754,16 @@ impl Game {
         let speed_now: f32;
         let mouse_dx = input.mouse_dx();
         let mouse_dy = input.mouse_dy();
-        if flying {
+        if self.led.is_some() {
+            // (before all the others: in a shared world the server's step has every frame, also aboard)
+            speed_now = self.walk_shared(input, sneak_key);
+            // (one may have got in or out in this frame: the camera below is for what is so now)
+            flying = self.aboard();
+            driving = self.driving();
+            riding = self.riding();
+            boating = self.boating();
+            ground = self.ch.z;
+        } else if flying {
             // the plane flies, the figure goes with it, and the camera is the plane's
             if let Some(f) = self.flight.as_mut() {
                 f.step_aboard(&mut self.world, &hands, self.mouse_sens / MOUSE_SENS);
@@ -1832,9 +1856,6 @@ impl Game {
             }
         } else if self.dive.is_some() {
             speed_now = self.dive_frame(&hands);
-            ground = self.ch.z;
-        } else if self.led.is_some() {
-            speed_now = self.walk_shared(input, sneak_key);
             ground = self.ch.z;
         } else if self.char_mode {
             // what the keys do on foot: survival changes some of them
@@ -2181,6 +2202,21 @@ impl Game {
             b.bell(input.buttons & BUTTON_LEFT != 0, free, input.dt);
             b.hurry(input.dt);
         }
+        if let Some(led) = &self.led {
+            let reach = self.standing_reach();
+            if let Some(f) = self.flight.as_mut() {
+                f.others(&mut self.world, &led.convoy, (self.cam.x, self.cam.y), reach, input.dt);
+            }
+            if let Some(c) = self.cars.as_mut() {
+                c.others(&self.world, &led.convoy, input.dt);
+            }
+            if let Some(b) = self.bikes.as_mut() {
+                b.others(&self.world, &led.convoy, input.dt);
+            }
+            if let Some(b) = self.boats.as_mut() {
+                b.others(&self.world, &led.convoy, input.dt, self.seconds);
+            }
+        }
         if !self.char_mode {
             // stay above the ground (the mesh itself, a little ahead too) and above the water
             let fx = -(sin(self.cam.yaw) as f64);
@@ -2425,11 +2461,21 @@ impl Game {
             if let Some(f) = &self.flight {
                 flight_hud(f, width, height, s, out);
             }
+            if self.led.is_some() {
+                let mut x6 = 8 * s;
+                for (key, words) in self.ride_prompts() {
+                    x6 = push_label(out, x6, height - 60 * s, s, &format!("{} {}", key, words.to_uppercase()));
+                }
+            }
         } else if driving || boating || riding {
             let kmh = round_i32(speed_kmh(self.speed_now));
             let mut x5 = push_label(out, 8 * s, height - 24 * s, s, "KM/H");
             x5 = push_value(out, x5, height - 24 * s, s, kmh);
-            if (self.speed_now as f64) < if riding { bikes::GET_OFF } else if boating { boats::EXIT_SPEED } else { EXIT_SPEED } {
+            if self.led.is_some() {
+                for (key, words) in self.ride_prompts() {
+                    x5 = push_label(out, x5, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
+                }
+            } else if (self.speed_now as f64) < if riding { bikes::GET_OFF } else if boating { boats::EXIT_SPEED } else { EXIT_SPEED } {
                 push_label(out, x5, height - 24 * s, s, if riding { "F GET OFF" } else { "F GET OUT" });
             }
         } else if let Some(d) = &self.dive {
@@ -2442,6 +2488,8 @@ impl Game {
             }
         } else if let Some(word) = self.boat_prompt() {
             push_label(out, 8 * s, height - 24 * s, s, &format!("F {}", word));
+        } else if let Some((key, words)) = self.ride_prompts().first() {
+            push_label(out, 8 * s, height - 24 * s, s, &format!("{} {}", key, words.to_uppercase()));
         } else if self.bike_in_reach().is_some() {
             push_label(out, 8 * s, height - 24 * s, s, "F RIDE");
         } else if self.car_in_reach().is_some() {
