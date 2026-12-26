@@ -89,7 +89,7 @@ play_all() {
       elif [ $m = thunder ]; then
         for g in "0.05 1" "0.3 0.15" "1 0"; do "$bin" play thunder $s takes "$dir" far=${g% *} crack=${g#* } > "$dir/thunder-far${g% *}.txt" || st=1; done
       elif [ $m = timber ]; then
-        for g in 0 0.5 1; do "$bin" play timber $s takes "$dir" size=$g > "$dir/timber-$s-size$g.txt" || st=1; done
+        for g in "0 1.3" "0.5 2.7" "1 4.1"; do "$bin" play timber $s takes "$dir" size=${g% *} falls_for=${g#* } > "$dir/timber-$s-size${g% *}.txt" || st=1; done
       else "$bin" play $m $s takes "$dir" > "$dir/$m-$s-takes.txt" || st=1; fi
     done
     exit $st; } & pids+=($!)

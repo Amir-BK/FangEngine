@@ -1,8 +1,9 @@
 patch timber
 about A tree that is felled: the standing trunk that groans, the hinge of wood that tears as it goes and the rush of its leaves, and the blow on the ground.
-once  3.1
+once  5.4
 
 in    size      0.5       0..1     How tall: 0 a tree of 3 m, 1 one of 25 m or more (deeper, slower, longer, louder)
+in    falls_for 2.7  s    0.9..5   Seconds from the last blow until it lands: how long the fall is heard
 
 knob  groan     0         0..3     The slow creaks of a standing trunk
 knob  groan_hz  21   Hz   12..40   How fast the wood sticks and slips
@@ -16,6 +17,7 @@ knob  settle    0         0..3     The smaller second thump as it settles
 knob  twigs     0         0..3     What comes down after
 knob  lasts     1    s    0.3..3   How long it is heard, for a small tree
 knob  grows     0.2  s    0..3     and how much longer for a tall one
+knob  follows   0         0..1     1: it lasts as long as the fall does, whatever `lasts` and `grows` say
 knob  level     1         0..4     Loudness
 
 t       = clock
@@ -49,17 +51,17 @@ knock   = bandpass in=white*snaps hz=230*deep*vary q=5
 crack   = cracks*(1.5*split+0.5*bright+3*knock)
 
 # then it tears, faster and higher as it goes over
-fall    = min(1.3+2.8*size,2.9)
+fall    = falls_for
 way     = clamp(t/fall,0,1)
-pull    = envelope at=0.1 attack=0.3*fall hold=0.1*fall decay=0.6*fall
+pull    = envelope at=0.1 attack=0.3*fall hold=0.35*fall decay=0.9*fall
 stick   = pulse    hz=(17+38*way)*vary*(1+0.3*uneven+0.25*quick)*(1-0.2*size) width=0.09
 grain1  = bandpass in=stick hz=deep*(330+420*way) q=6
 grain2  = bandpass in=stick hz=deep*(760+900*way) q=7
-slivers = grains   rate=65*clamp(1-1.2*way,0,1) hz=2300 spread=0.8 length=0.009 seed=6
+slivers = grains   rate=65*clamp(1-0.8*way,0,1) hz=2300 spread=0.8 length=0.009 seed=6
 tears   = tear*(pull*(1.5*grain1+1.1*grain2)+0.35*slivers)
 
-# the air through the crown: swells all the way down
-gust    = envelope at=0.2 attack=0.75*fall-0.2 hold=0.1*fall decay=0.7
+# the air through the crown: swells all the way down, to the blow on the ground
+gust    = envelope at=0.2 attack=fall-0.2 decay=0.6
 hiss    = bandpass in=other hz=deep*(420+1500*way*way) q=0.8
 leafy   = highpass in=white hz=2400
 low     = lowpass  in=white hz=300*deep q=0.7
@@ -98,7 +100,7 @@ after   = clamp((t-0.6*slow)*5,0,1)*pow(0.001,max(0,t-0.6*slow)/(3.2*slow))
 bits    = grains   rate=38*after hz=3900 spread=0.6 length=0.007 thump=0.2 seed=9
 tail    = 1.5*twigs*bits
 
-ends    = envelope hold=min(lasts+grows*size,2.75) decay=0.3
+ends    = envelope hold=follows*fall+(1-follows)*min(lasts+grows*size,2.75) decay=0.3+0.1*follows
 whole   = level*(0.55+0.45*size)*ends*(groans+crack+tears+rushes+thumps+crashes+swishes+settles+tail)
 bent    = drive    in=whole amount=1.2
 out     = highpass in=bent hz=28
