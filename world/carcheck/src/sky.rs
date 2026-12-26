@@ -256,7 +256,13 @@ pub fn check(rep: &mut Report) {
     let (place, eye, _) = drawn(&g);
     let inside = (place - eye).length();
     let sits = g.flight.as_ref().map_or(false, |f| f.aboard && !f.at_stick);
-    rep.check("a.seat", off && sits && outside > 20.0 && inside < 5.0, "a passenger looks from outside or out of the cabin", &format!("off {}, sits {}, camera {} m, then {}", off, sits, fx(outside as f64, 1), fx(inside as f64, 1)));
+    let may = g.flight.as_ref().map_or(false, |f| f.airborne());
+    // and out of a helicopter as out of the An-2
+    let h = rolling(2, HELICOPTER, [at.0, at.1, ground + 3000.0], 0.8);
+    show(&mut g, None, None, 0);
+    show(&mut g, None, Some((&h, 2)), 0);
+    let may_heli = g.flight.as_ref().map_or(false, |f| f.airborne());
+    rep.check("a.seat", off && sits && outside > 20.0 && inside < 5.0 && may && may_heli, "a passenger looks from outside or out of the cabin, and may jump", &format!("off {}, sits {}, camera {} m, then {}, may jump {} and from a helicopter {}", off, sits, fx(outside as f64, 1), fx(inside as f64, 1), may, may_heli));
 
     // who sits in one is drawn from near
     let spot = fleetair::stood(&g.world, HELICOPTER, at.0, at.1, 0.0).body().place();

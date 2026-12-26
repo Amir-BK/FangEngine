@@ -163,6 +163,10 @@ pub fn told_plane(world: &World, r: &Rolling, origin: (f64, f64), prop: f32) -> 
         let (ap, _) = p.inner();
         p.set_inner(ap, (world.footing(r.x, r.y) / GU) as f32);
     }
+    // (a helicopter is made with its weight on the skids: what flies has none there, and may be jumped from)
+    if p.readouts().altitude_agl > 0.5 {
+        p.wheel_load = [0.0; 3];
+    }
     p
 }
 
