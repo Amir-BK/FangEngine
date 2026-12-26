@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks full screen in the Windows exe: the launcher, a game and a shared world start in full screen when they were left so, Alt+Enter and F11
-# switch it, and the settings file keeps what was switched. The windows are on desktops of their own that are never on the screen; all four at once.
+# Checks full screen in the Windows exe: it starts as it was left, Alt+Enter and F11 switch it, and the switch is kept.
+# The launcher, a game and a shared world, and the launcher left in a window. The windows are on desktops of their own that are never on the screen; all four at once.
 # Prints PASS or FAIL per case and overall.
 # Usage (Git Bash): bash tools/check-win-full.sh [EXE]     EXE: build/worldvk.exe (default); first: bash tools/wsl.sh tools/build-vk-win.sh
 [ "$1" = "--help" ] && { sed -n '2,5p' "$0"; exit 0; }

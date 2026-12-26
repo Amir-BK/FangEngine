@@ -739,7 +739,7 @@ impl Settings {
                 self.start[i] = line.clone();
             }
         }
-        let old = std::fs::read_to_string(path).unwrap_or_else(|_| "# FangEngine settings\n".to_string());
+        let old = std::fs::read_to_string(path).unwrap_or_else(|_| format!("# FangEngine settings\n{}\n", self.file.join("\n")));
         let mut out = String::new();
         for kept in old.lines() {
             if !kept.trim().starts_with("fullscreen=") {
