@@ -26,7 +26,7 @@
 // when the run is over), FANG_VK_HIST_AFTER=n (the end's counts of slow frames and the five worst begin n seconds into the script, default 5; frames.rs).
 // Beyond the chunks: a ray-marched height map out to about 16 km with sun shadows and haze (fangvk/README.md), and on it stand-in trees, houses, and
 // flat strips of road, runway and apron (trees.rs).
-// FANG_WEATHER=auto|clear|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
+// FANG_WEATHER=auto|clear|mist|windy|rain|storm|snow|blizzard (off by default; needs the look): weather.rs; FANG_REDUCE_FLASHES=1: gentle lightning.
 // FANG_VK_SOUND=1 (off by default): the world is heard; see sound.rs for its other switches.
 // FANG_CMD="tp town; time 21:00": console commands to start with (console.rs; ` or F1 opens the console in the window), before the
 // first frame or, with FANG_CMD_AT=N, after the Nth frame's update; `at N` among them holds back what follows it in the same way.
@@ -79,6 +79,7 @@ mod groves;
 mod craftdraw; // diegetic C1 crafting: translucent blueprint ghosts and drop-zone overlay
 mod fortifydraw; // making a house fast: the plans, and their list beside the bag
 mod map; // the map on M
+mod markdraw; // and its markers in the world
 mod plants;
 mod pointerdraw; // edit mode: the thing in the hand, the frame round the one aimed at, the words
 mod screen; // the clean overlay of the richer look
@@ -756,7 +757,7 @@ impl Scene {
 
     // After the game's update: the weather of now to the light and the clouds, and the clouds' clock.
     fn weather_step(&mut self, gpu: &mut Gpu, game: &Game, dt: f32) {
-        self.day.air = self.weather.update(game, dt);
+        self.day.air = self.weather.update(game, dt, self.day.when());
         // the weather needs an hour: it brings one if none is set, and takes it away again
         if self.day.air.is_some() {
             self.weather.brought = self.weather.brought || !self.day.on;
@@ -782,6 +783,13 @@ impl Scene {
             n += r.built_tiles;
         }
         n
+    }
+
+    // The map's markers in the world; before the rest of the overlay, which lies over them.
+    fn draw_markers(&self, gpu: &mut Gpu, game: &Game, screen: &mut screen::Screen) {
+        if gpu.look_on() && !screen.map.open && screen.markers.unwrap_or(game.mode.markers) {
+            markdraw::draw(gpu, game, &self.camera, self.far.as_ref().map(|f| &f.baker.front), &mut screen.marked);
+        }
     }
 
     fn swaps(&self) -> u64 {
@@ -1744,6 +1752,7 @@ fn run_offscreen(width: i32, height: i32) {
 
         // the richer look draws the words on the GPU, over its finished picture (screen.rs)
         if gpu.look_on() && !hud_hidden() {
+            scene.draw_markers(&mut gpu, &game, &mut screen);
             screen.draw(&mut gpu, &game, scale);
             if game.survival.is_none() {
                 scene.day.draw_label(&mut gpu); // survival has its own clock
@@ -2027,6 +2036,9 @@ fn draw_hud(gpu: &mut Gpu, game: &Game, scene: &Scene, screen: &mut screen::Scre
     let scale = if rates.fixed { (fw / 640).max(1) } else { window_hud_scale(fw, fh) };
     let hidden = hud_hidden();
     let look = gpu.look_on();
+    if !hidden {
+        scene.draw_markers(gpu, game, screen);
+    }
     if !hidden && (!look || screen.numbers()) {
         game.hud_items(fw, fh, scale, gpu.stats.triangles as i32, &mut rates.items);
         let mode = gpu.present_mode_name();
@@ -2134,6 +2146,7 @@ fn apply_game_settings(s: &settings::Settings, gpu: &mut Gpu, game: &mut Game, s
     game.set_blueprint_build(s.blueprints_now());
     screen.dash.enabled = s.dash;
     screen.debug = s.debug_hud;
+    screen.markers = s.markers;
 }
 
 fn open_window(width: i32, height: i32, headless: bool) -> Window {
@@ -2554,6 +2567,7 @@ fn open_session(
     let mut screen = screen::Screen::new();
     screen.dash.enabled = settings.dash;
     screen.debug = settings.debug_hud;
+    screen.markers = settings.markers;
     let mut sound = sound::Sound::new_with(Some(headless), settings.sound, settings.volume_f32());
     let mut stats = WindowStats { frames: 0, stream_us: 0, built: 0, lag_sum: 0.0, lag_max: 0.0, lag_frames: 0, view_tris: 0, view_chunks: 0, build_max_us: 0, air_max_us: 0, filled_frames: 0, plain_sum: 0, plain_max: 0, sum_ms: 0.0, worst_ms: 0.0, poll: 0, game: 0, upload: 0, record: 0, hud: 0, wait: 0, submit: 0, acquire: 0, present: 0, triangles: 0, sim: 0, prepare: 0, pose: 0, fill: 0 };
 

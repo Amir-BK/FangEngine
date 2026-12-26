@@ -285,6 +285,7 @@ fn values(game: &Game, look: bool, before: &[&str]) -> Vec<Choice> {
         add(&mut out, "00:00", "midnight");
     } else if first == "weather" && n == 1 {
         add_all(&mut out, &worldgen::weather::WORDS, "");
+        add(&mut out, "mist", "a misty night's, at any hour");
         add(&mut out, "auto", "the world's own");
         add(&mut out, "off", "none");
     } else if first == "give" && n == 1 {

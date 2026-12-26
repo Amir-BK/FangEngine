@@ -14,12 +14,65 @@ float wx_haze(vec3 ray, float dist) {
     return 1.0 - exp(-day.haze.x * exp(-max(day.haze.z, 0.0) * day.haze.y) * path);
 }
 
-// The sky with that haze in front of it.
-vec3 wx_sky(vec3 col, vec3 ray, vec3 l) {
-    if (day.haze.x <= 0.0) {
+// The mist of still nights: a layer on the low ground, as thick as at its foot down to one depth under it (and nothing below that, or a valley
+// seen from an aeroplane would be full to the brim), and thinner by e with every depth above. This is how much of it lies under a height.
+float wx_under(float y) {
+    return y > 0.0 ? day.mist.y * (1.0 - exp(-y / day.mist.y)) : max(y, -day.mist.y);
+}
+
+// It lies in banks: how dense it is on the ray's way through it, against the average, from three places. `a` is the eye's height over its foot.
+float wx_banks(vec3 ray, float dist, float a) {
+    float top = 2.0 * day.mist.y;
+    float from = 0.0;
+    float to = dist;
+    if (ray.y < 0.0 && a > top) {
+        from = min((a - top) / -ray.y, dist);
+    }
+    if (ray.y > 0.0) {
+        to = min(to, max(top - a, 0.0) / ray.y);
+    }
+    to = min(to, from + 140.0);
+    float n = 0.0;
+    for (int i = 0; i < 3; i++) {
+        vec2 p = vec2(day.mist.w, day.haze.w) + ray.xz * mix(from, to, (float(i) + 0.4) / 3.0);
+        n += 0.65 * lk_noise(p, 1.0 / 32.0) + 0.35 * lk_noise(p + 57.0, 1.0 / 8.0);
+    }
+    return 0.30 + 1.40 * smoothstep(0.28, 0.72, n / 3.0);
+}
+
+// The share of what lies `dist` away along the ray that it hides.
+float wx_mist(vec3 ray, float dist) {
+    if (day.mist.x <= 0.0) {
+        return 0.0;
+    }
+    float a = day.haze.z - day.mist.z;
+    float rise = ray.y * dist;
+    // a level ray: a rise too small to divide by is taken as a small one
+    float b = a + (abs(rise) < 0.05 ? 0.05 : rise);
+    float path = dist * max((wx_under(b) - wx_under(a)) / (b - a), 0.0);
+    return 1.0 - exp(-day.mist.x * wx_banks(ray, dist, a) * path);
+}
+
+// Its light: what comes from the sky all round, and the sun's or the moon's when one looks towards it. Not the sky's colour behind it: that is the
+// afterglow far above, in which mist and mountains near the ground do not stand.
+vec3 wx_mist_light(vec3 ray, vec3 l) {
+    float d = max(dot(ray, l), 0.0);
+    return 0.32 * (day.amb_up.rgb + day.amb_side.rgb) + day.key.rgb * (0.03 + 0.09 * pow(d, 6.0));
+}
+
+vec3 wx_misted(vec3 col, vec3 ray, float dist, vec3 l) {
+    if (day.mist.x <= 0.0) {
         return col;
     }
-    return mix(col, lk_sky(normalize(vec3(ray.x, 0.0, ray.z) + vec3(1.0e-5, 0.0, 0.0)), l), wx_haze(ray, 1.0e5));
+    return mix(col, wx_mist_light(ray, l), wx_mist(ray, dist));
+}
+
+// The sky with the haze and the mist in front of it.
+vec3 wx_sky(vec3 col, vec3 ray, vec3 l) {
+    if (day.haze.x > 0.0) {
+        col = mix(col, lk_sky(normalize(vec3(ray.x, 0.0, ray.z) + vec3(1.0e-5, 0.0, 0.0)), l), wx_haze(ray, 1.0e5));
+    }
+    return wx_misted(col, ray, 1.0e5, l);
 }
 
 const vec3 WX_SNOW = vec3(0.80, 0.85, 0.92); // lying snow, linear

@@ -497,7 +497,7 @@ None of this is ZombieGame's, and none of it changes a row of the tables that th
 
 **How it looks and sounds** (`worldvk/src/daylight.rs`, `fangvk/shaders/night.glsl`, only in survival)
 
-- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Days are clear unless the weather says otherwise; mist at night until half past ten in the morning (it lies on the ground: from 24 m up it thins, and from 150 m the ground is seen as by day, but dark; aboard an aircraft it is gone from 24 m up, so that a pilot finds the way by the ground at dusk and at night)
+- The power is out: no street lamps or lit windows, rooms nearly black at night, a narrow torch. Without it the eyes get used to the dark. Days are clear unless the weather says otherwise; some nights have mist on the low ground until half past nine in the morning (`weather.md`, "As built: mist") (thin from above, so that a pilot finds the way by the ground at dusk and at night)
   (where the weather of `weather.md` is on, that decides the sky and the haze instead).
 - Fires, flares, the siren's light bar and burning zombies are lamps in the night's block: a lamp's w is above 0 for a street lamp, below 0 for a porch, 2 and up red, 4 and up blue, 6 and up fire. The siren's light changes slowly
   (3.2 times a second) for the sake of people whom flashes harm; keep it so.
