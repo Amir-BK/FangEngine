@@ -63,7 +63,8 @@ function check(what, good, seen = '') {
 // unanswered. Only a pause that the page has measured itself just before counts, or so many unanswered.
 function unexplained(lines) {
   let was = null, pause = -1e9, n = 0;
-  lines.forEach((l, i) => {
+  // (without the lines that say the vehicles, one beside each of a player: the pause is so many lines of the others back)
+  lines.filter((l) => !l.includes('online: wheels ')).forEach((l, i) => {
     if (l.includes('check: pause ')) pause = i;
     const s = standing(l);
     if (s?.stage !== 'here') return;

@@ -95,9 +95,18 @@ try {
   const stood = sat[0]?.at;
   await hold(pages[0], 'KeyW', 2500);
   await hold(pages[0], 'KeyS', 1500);
-  await sleep(3000);
-  const seen = [wheels(pages[0].log), wheels(pages[1].log), wheels(cid())];
   const id = sat[0]?.id;
+  // (a car that still rolls is at three places in three logs, each half a second or so old)
+  let was = '';
+  await until('the car to stand', 20, async () => {
+    const at = String(wheels(pages[0].log)?.drawn.get(id)?.at);
+    const same = at === was;
+    was = at;
+    await sleep(900);
+    return same;
+  }).catch(() => {});
+  await sleep(1000);
+  const seen = [wheels(pages[0].log), wheels(pages[1].log), wheels(cid())];
   const cars = seen.map((w) => w?.drawn.get(id));
   const off = cars.map((c) => c && cars[0] && Math.hypot(c.at[0] - cars[0].at[0], c.at[1] - cars[0].at[1]) / METRE);
   check('the first drives off', stood && cars[0] && Math.hypot(cars[0].at[0] - stood[0], cars[0].at[1] - stood[1]) > 3 * METRE, [stood, cars[0]]);
