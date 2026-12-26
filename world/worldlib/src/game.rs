@@ -66,6 +66,7 @@ use crate::obstacle::Obstacle;
 use crate::onslaught::{self, Onslaught};
 use crate::skies::Skies;
 use crate::survive::{Gait, Survival};
+use crate::royale::Royale;
 use crate::testmap::Yard;
 use crate::survive_rounds;
 use crate::survive_sights;
@@ -182,6 +183,7 @@ pub struct Game {
     thrown: f64,                // the speed one came off a bicycle at, for survival's step
     boats_for: (usize, u32, bool), // the seed, island and relief whose start the boats were told
     pub yard: Option<Yard>,        // the test map's (testmap.rs): what there is lies there, and every life begins there
+    pub royale: Option<Royale>,    // battle royale (royale.rs): each life is a round
     pub traffic: Option<Traffic>, // the other aeroplanes (traffic.rs); None unless set_traffic asked for some
     pub skies: Option<Skies>,     // the weather (skies.rs); None unless a host asks for it (FANG_WEATHER)
     pub editor: Editor,           // the edit file as the console changes it (editor.rs)
@@ -264,6 +266,7 @@ impl Game {
             thrown: 0.0,
             boats_for: (usize::MAX, 0, false),
             yard: None,
+            royale: None,
             traffic: None,
             skies: None,
             editor: Editor::new(),
@@ -579,8 +582,10 @@ impl Game {
         if self.survival.as_ref().map(|s| s.dead).unwrap_or(false) {
             self.life += 1;
         }
-        let mut s = Survival::again(&self.world, self.life);
-        s.newcomer = self.life == 0 && self.newcomers;
+        // (a round's loot is of its seed, so that the next one's is another also after a win)
+        let of = self.royale.as_ref().map_or(self.life, |r| r.seed());
+        let mut s = Survival::again(&self.world, of);
+        s.newcomer = self.life == 0 && self.newcomers && self.royale.is_none();
         s.set_mode(self.mode);
         s.ballistics = self.ballistics.unwrap_or(self.mode.ballistics);
         s.arms = self.arms_on;
@@ -592,14 +597,14 @@ impl Game {
             s.clock_at_start = old.clock_at_start;
             s.director.on = old.director.on;
             s.story = old.story;
-            // what lies about a base stays there (keep.rs)
+            // what lies about a base stays there (keep.rs); a round starts clean
             for g in old.loot.ground.iter() {
-                if self.world.is_kept(g.x, g.y) {
+                if self.royale.is_none() && self.world.is_kept(g.x, g.y) {
                     let _ = s.loot.lay(g.x, g.y, g.z, g.stack, g.cargo.clone());
                 }
             }
             // and so does what was crafted to stand in the world, wherever that is (in this world, not one before it)
-            if old.fort.born == Some(self.world.wiped) {
+            if self.royale.is_none() && old.fort.born == Some(self.world.wiped) {
                 for p in old.craft.props.iter() {
                     s.craft.put_prop(*p);
                 }
@@ -645,6 +650,7 @@ impl Game {
 
     // Whether houses are made fast with blueprints: for the life that goes on too. What stands stays.
     pub fn set_blueprint_build(&mut self, on: bool) {
+        let on = on && !self.mode.round;
         self.mode.blueprint_build = on;
         if let Some(s) = self.survival.as_mut() {
             s.mode.blueprint_build = on;
@@ -668,6 +674,22 @@ impl Game {
     fn restart_survival(&mut self) {
         let (x, y) = self.start_place();
         self.abandon_car();
+        // the next round (royale.rs): its own town, and it puts the player there itself
+        if let Some(r) = self.royale.as_mut() {
+            r.number = r.number.wrapping_add(1);
+            if let Some(c) = self.cars.as_mut() {
+                c.start_over();
+            }
+            if let Some(b) = self.bikes.as_mut() {
+                b.start_over();
+            }
+            if let Some(b) = self.boats.as_mut() {
+                b.start_over();
+            }
+            self.new_life();
+            self.lay_royale();
+            return;
+        }
         if let Some(c) = self.cars.as_mut() {
             c.start_over();
         }
@@ -1654,7 +1676,8 @@ impl Game {
         let survival = self.survival.is_some() || self.led.is_some(); // no other worlds, aeroplanes and flying cameras there
         let mut again = false; // Enter after death, in survival
         if let Some(s) = &self.survival {
-            again = s.dead && input.restart() && !self.prev_restart;
+            // (and after a round that was won: royale.rs)
+            again = (s.dead || s.round.as_ref().map_or(false, |r| r.won())) && input.restart() && !self.prev_restart;
         }
         if again {
             self.restart_survival();

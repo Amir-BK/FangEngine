@@ -43,6 +43,7 @@ mod played;
 mod rivers;
 mod roads;
 mod rounds;
+mod royale;
 mod sea;
 mod sight;
 mod sights;
@@ -108,6 +109,7 @@ fn main() {
     if part("hardcore") { hardcore::run(&mut c); }
     if part("island") { island::run(&mut c); }
     if part("testmap") { testmap::run(&mut c); }
+    if part("royale") { royale::run(&mut c); }
     if part("life") { life::run(&mut c); }
     if part("lens") { lens::run(&mut c); }
     if part("pads") { pads::run(&mut c); }

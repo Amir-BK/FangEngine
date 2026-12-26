@@ -199,6 +199,7 @@ pub struct World {
     pub built_far: u32,
     pub epoch: u32, // goes up whenever every chunk is dropped: a copy of a chunk made under another number is of an older world
     pub houses: bool, // walk-in houses (FANG_HOUSES=1; off by default, and then nothing changes)
+    pub rooms_keep: i32, // a house that has opened stays open this far from the eye, chunks (INNER_KEEP; a round's is wider, royale.rs)
     pub plans: Vec<PlanSlot>, // the plans of the houses near the camera
     pub blocks: Blocks, // what the player has built (blocks.rs; what stays of it in a new life: keep.rs)
     pub wiped: u32,     // how often the world was changed as a whole, with all that was built in it gone
@@ -231,7 +232,7 @@ impl World {
         for _i in 0..(w * w) {
             slots.push(Chunk::empty());
         }
-        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
+        let mut world = World { rafts: Vec::new(), seed: Seed::new(names), seed_idx: 0, live: 0, cache: Cache::new(), look: Look::new(), pal: Pal::new(), slots: slots, open_slots: Vec::new(), radius: R_DEFAULT, rmax: rm, w: w, detail: DETAIL_ALL, organic: true, grown: true, collide: true, airfield: true, relief: false, island: 0, rivers: false, flow: true, roads: false, sea: false, built_detail: 0, built_far: 0, epoch: 0, houses: false, rooms_keep: INNER_KEEP, plans: Vec::new(), blocks: Blocks::none(), wiped: 0, doors: Doors::none(), fleet: Fleet::new(), eyes: vec![[0, 0]], many: false, places: Places::new(), pictures: true, plans_made: 0, interiors_built: 0, house_tris_built: 0, edits: Edits::none(), edits_stamp: 0, pieces_changed: 0, log: Vec::new(), house_log: Vec::new(), made: 0 };
         world.cache = world.fresh_cache();
         world.seed.grown = true;
         world.seed.flow = true;
@@ -991,7 +992,7 @@ impl World {
         if !c.inner && d <= INNER_R * INNER_R && (c.lots.len() > 0 || c.sheds > 0) && self.planned(i) {
             return d;
         }
-        if c.inner && c.open.len() > 0 && d > INNER_KEEP * INNER_KEEP {
+        if c.inner && c.open.len() > 0 && d > self.rooms_keep * self.rooms_keep {
             return d + (1 << 20);
         }
         1 << 28
@@ -1035,7 +1036,7 @@ impl World {
     pub(crate) fn forget_plans(&mut self) {
         let mut k = 0;
         while k < self.plans.len() {
-            if !self.seen_within(self.plans[k].cx, self.plans[k].cy, INNER_KEEP + 1) {
+            if !self.seen_within(self.plans[k].cx, self.plans[k].cy, self.rooms_keep + 1) {
                 self.plans.swap_remove(k);
             } else {
                 k += 1;

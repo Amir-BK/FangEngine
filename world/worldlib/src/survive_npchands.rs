@@ -422,6 +422,7 @@ impl Survival {
     pub(crate) fn person_hit(&mut self, who: u32, damage: f64, head: bool, at: [f64; 3], by: &Shooter) {
         let harm = npc::harm(damage, head, self.mode.flesh);
         if who == PLAYER {
+            self.royale_struck(by.by);
             self.hurt_player(harm, by.from[0], by.from[1], by.from[2], harm >= npc::BLEEDS_FROM);
             return;
         }

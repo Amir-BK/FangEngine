@@ -335,7 +335,7 @@ pub struct Newcomer {
 }
 
 // Clothes with room in them, and nothing else.
-fn dress(bag: &mut Bag) {
+pub(crate) fn dress(bag: &mut Bag) {
     *bag = Bag::empty();
     bag.add(item::JACKET, 1);
     bag.add(item::CARGO_PANTS, 1);
@@ -521,7 +521,7 @@ impl Survival {
     }
 
     // Is the world there round this one, and is the player near enough for it to matter?
-    fn npc_awake(&self, world: &World, n: &Npc) -> bool {
+    pub(crate) fn npc_awake(&self, world: &World, n: &Npc) -> bool {
         let p = n.feet.place();
         let (dx, dy) = (p[0] - self.player.x, p[1] - self.player.y);
         if dx * dx + dy * dy > self.npcs.reach * self.npcs.reach {
@@ -662,7 +662,9 @@ impl Survival {
         if let Some(z) = self.npcs.zone {
             let p = n.place();
             let (dx, dy) = (p[0] - z.x, p[1] - z.y);
-            if dx * dx + dy * dy > z.radius * z.radius && !n.needs.dead() {
+            // (a round does not take the last one left, once the player's is over: royale.rs)
+            let spared = self.round.as_ref().map_or(false, |r| r.done.is_some()) && self.npcs.alive() == 0;
+            if dx * dx + dy * dy > z.radius * z.radius && !n.needs.dead() && !spared {
                 n.needs.health = (n.needs.health - z.hurts * STEP).max(0.0);
             }
         }
