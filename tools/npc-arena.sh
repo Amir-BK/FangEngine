@@ -17,7 +17,7 @@ what=$1; ground=${2:-open}; times=$3
 out=build/npc-arena; mkdir -p $out; rm -f $out/$what-*.txt
 parts=()
 case "$what" in
-  duels) for how in straight flying; do for gun in pistol shotgun smg ak winchester mosin; do parts+=("$gun $how $ground ${times:-16}"); done; done ;;
+  duels) for how in straight flying; do for gun in pistol shotgun smg ak rifle mosin; do parts+=("$gun $how $ground ${times:-16}"); done; done ;;
   bands) for how in straight flying; do for l in rookie regular veteran elite; do parts+=("$l $how $ground ${times:-12}"); done; done ;;
   royale) for how in straight flying; do for k in $(seq 1 ${times:-8}); do parts+=("$k $how"); done; done ;;
   lives) for k in $(seq 1 ${times:-8}); do parts+=("$k"); done ;;

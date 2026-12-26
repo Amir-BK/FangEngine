@@ -167,7 +167,7 @@ pub const GUNS: [(&str, ItemId, [f64; 3]); 6] = [
     ("shotgun", item::SHOTGUN, [8.0, 16.0, 25.0]),
     ("smg", item::SMG, [10.0, 25.0, 45.0]),
     ("ak", item::AK, [15.0, 40.0, 80.0]),
-    ("winchester", item::RIFLE, [20.0, 45.0, 80.0]),
+    ("rifle", item::RIFLE, [20.0, 45.0, 80.0]),
     ("mosin", item::MOSIN, [25.0, 55.0, 90.0]),
 ];
 const PAIRS: [(usize, usize); 4] = [(0, 1), (1, 2), (2, 3), (0, 3)];
