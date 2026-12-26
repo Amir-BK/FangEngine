@@ -464,12 +464,15 @@ Everything of V4a and V4b holds; this says what is different in the air. The phy
 
 | | |
 |---|---|
-| The line of the pilot breaks | he keeps his seat for 15 s, and the aircraft flies as if nothing were pressed (`still`), not as if nobody were there: a helicopter does not tip over because of a bad line |
+| The line of the pilot breaks | he keeps his seat for 15 s, and the aircraft flies as if nothing were pressed, not as if nobody were there: a helicopter does not tip over because of a bad line |
+| A press that does not count (another turn's) | **"Nothing pressed" goes by what one is in.** `fleet::still` keeps where one looks, which is right on foot, in a car and on a bicycle; at the stick the same numbers are the stick and in free fall the way one turns to. So it takes the ride: an aircraft's stick is in the middle, and a diver goes on facing as he does. Else a passenger who looks aside and presses R would kick the stick |
 | The pilot jumps, or is gone | it flies on alone as in V1. A passenger's R takes the stick |
 | It hits something, or the ground too hard | `Went::fell`: a wreck. Whoever is aboard is carried off as somebody a zombie has caught is (`Moved`, a new `why`: 2). The wreck falls, lies, and is a record with `how` `WRECK` (5): seen, solid, not to be got into, gone after 10 minutes |
 | It stands with nobody aboard | a record that stands, there. Two hours, as a car |
 
-`Stand` has no room for how a wreck lies, and an aircraft has no style, look or paint: for a wreck `look` and `paint` in `Tell::Stands` are its pitch and roll in 256ths of a turn. The record itself keeps the ride's bits, which say it exactly.
+**How a wreck lies** nobody can work out from its place (it may be on a roof, on its nose): `Stand` and `Tell::Stands` get `z`, `pitch` and `roll` (8 bytes), 0 for everything else, whose height is the ground's. `fleet_put` and `is_drawn` take the new kinds and `WRECK`, and refuse the rest as now.
+
+**A save or a restart while something flies:** a vehicle that is in the air is not taken from a save; its record is gone and the seed's stands on its spot. Whoever sat in it or fell is put on the ground below, by the same function as one who is forced out. An aircraft in use that stood on its wheels stands there, as a car does.
 
 **Getting in and out.** `reaches`: 6 m from the fuselage's axis, as for one. An-2 8 places, helicopter 4, the pilot's first. `Leave` on the ground and slower than 5 km/h: beside the door, then on the other side, then round about. In the air (off the wheels and higher than 3 m): **a jump, from every place**. Between the two it is refused ("Too fast to get out").
 The holding of F for half a second is the client's; the server does not ask for it. Forced out in the air (no line for 15 s, the keeper's `off`): on the ground straight below if there is room and no sea, else a spot as for one who arrives.
@@ -482,7 +485,7 @@ The holding of F for half a second is the client's; the server does not ask for 
 - **Harm:** what would kill a healthy figure in survival carries him off (`why` 3); less does nothing until slice 5 has health.
 
 **How others are told.** `Roll::pitch` and `roll` become 16 bits, 65536ths of a turn (25 bytes a vehicle): in 256ths a passenger's horizon would jump by a degree and a half. No server has protocol 9 yet, so it stays 9. Aircraft are told within 3 km, all else within 1 km as before. For an aircraft `wheel` is how fast the engine turns (0 to 255 of the most).
-A diver is in the same list: `id` is 2^31 + his number, and the fields are his: `pitch` how far he is tipped, `roll` the turn (32768 straight), `wheel` how far the canopy is open, `speed` the brakes. A record's number stays below 2^31.
+A diver is in the same list: `id` is 2^31 + his number, and the fields are his: `pitch` how far he is tipped, `roll` the turn (32768 straight), `wheel` how far the canopy is open, `speed` the brakes. A record's number stays below 2^31: the next one after the last is 1, and a save with a higher one is not taken.
 
 **The client.** `Led` goes ahead in the air by the same way as at the wheel: aircraft for the pilot, `ride::dive` for one who has jumped, the change to `Feet` at the landing by the same step. What the keys mean is `Flight`'s (the mouse's stick and its creeping back are kept by the client, the `Press` has only where it is); toggles for flaps and hover stay presses, since the line loses none, and a wrong guess is put right by the next `Ride`.
 `Flight` gets what `Cars` and `Bikes` have: `shared`, `show` (one's own, for the picture, the dials, the ear and the cameras) and `others`. A passenger has the outside camera, or looks out of the cabin; he has no dials.
@@ -507,4 +510,4 @@ Each protocol number is a new one for staging, so staging gets V4b, V4c, V4d or 
 
 **What to measure in V4a:** steps with 16 driving through 16 towns (rooms are made round an eye: a car needs walls and not rooms, so an eye in a vehicle should ask for none), and with 4 aircraft (V3: 3 % of a core each).
 
-**For the owner to change:** players are not hurt by other players' cars; 2 h until a vehicle goes home; every airfield has its own An-2 and helicopter, so there are many of them on the island.
+**For the owner to change:** players are not hurt by other players' cars; 2 h until a vehicle goes home; every airfield has its own An-2 and helicopter, so there are many of them on the island. In the air (V4c): the parachute opens by itself in every shared world, which has no hardcore mode yet (alone it does not in hardcore); a hard landing does nothing short of what kills; a crash carries everybody aboard off.
