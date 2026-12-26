@@ -12,6 +12,10 @@ use netplay::probe;
 use netplay::{reason, Player, Session, Stage};
 use worldlib::character::{Character, PLAYER_HEIGHT};
 use worldlib::company::Fellow;
+use worldlib::fleet::{BIKE, BOAT, CAR};
+use worldlib::boatshown::{self, Aboard};
+use worldlib::fleetair;
+use worldlib::flightshown;
 use worldlib::game::Game;
 use worldlib::led::Led;
 use worldlib::clothes;
@@ -22,6 +26,7 @@ use survival::weapon::FISTS;
 
 use crate::figures::Figures;
 use crate::onlinebag::BagView;
+use crate::onlinefleet::{figure_in, FleetView};
 use crate::screen;
 use crate::survhud_draw::PROMPT;
 
@@ -35,6 +40,7 @@ pub const SERVER_MOST: usize = 120;
 
 const DRAWN: f64 = 14000.0; // game units (420 m): a figure farther off is a pixel or two
 const NAMED: f64 = 34000.0; // the server tells of nobody farther than this
+const OVER_CANOPY: f64 = 250.0; // game units from a diver's feet to the name over his canopy
 const KEPT_FREE: usize = 1 << 20; // of the frame's vertex buffer, for what comes after the figures: one that overflows ends the run
 const NOTICE_SECONDS: f32 = 10.0;
 const WHITE: Color = Color { r: 255, g: 255, b: 255 };
@@ -269,6 +275,8 @@ struct Body {
     blows: Blows, // of its fists
     seen: bool, // it is somewhere in this frame
     far: f64,   // game units from the eye
+    dives: Option<f32>, // he is in the air: how far the canopy is open
+    rails: bool,        // he stands at a ferry's rail: named with her, as who sits
 }
 
 pub struct Online {
@@ -280,6 +288,7 @@ pub struct Online {
     logged: f32, // seconds since it was
     bag: BagView,
     notice: Option<(String, f32)>, // what the server's keeper said last, and for how many more seconds it is shown
+    fleet: FleetView,
 }
 
 impl Online {
@@ -288,13 +297,40 @@ impl Online {
             Ok(v) => v.trim().parse::<f32>().unwrap_or(0.0),
             Err(_) => 0.0,
         };
-        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None }
+        Online { session: Session::new(wishes.player(), stamp), line: Line::new(&wishes.server), bodies: Vec::new(), since: 0.0, log: log, logged: 0.0, bag: BagView::new(), notice: None, fleet: FleetView::new() }
+    }
+
+    // A picture's made-up company (skyscene.rs), with no server: somebody of this name is there, under this number; the first is oneself.
+    pub fn pretend(&mut self, who: u16, name: &str) {
+        if self.session.stage != Stage::Here {
+            self.session.stage = Stage::Here;
+            self.session.who = who;
+        } else {
+            self.session.company.came(who, name.to_string(), Vec::new());
+        }
+    }
+
+    // FANG_ONLINE_LOG's line of the vehicles, for the checks of a client with no server.
+    pub fn wheels_line(&self, game: &Game) -> Option<String> {
+        self.fleet.log(game)
+    }
+
+    // What the figures that the last `draw` had to draw are made of, for its counts.
+    pub fn figure_vertices(&self) -> usize {
+        self.bodies.iter().filter(|b| b.seen && b.far <= DRAWN).map(|b| b.ch.dressed().map_or(0, |m| m.indices.len())).sum()
+    }
+
+    // What is heard once since the last frame, for whoever plays it.
+    pub fn heard(&mut self) -> Vec<netplay::Heard> {
+        std::mem::take(&mut self.session.heard)
     }
 
     // Before the game's update: what the server says. `dt`: seconds since the last frame, also with the menu open.
     pub fn hear(&mut self, game: &mut Game, wishes: &mut Wishes, save: Option<&str>, dt: f32) {
         // (what was chosen goes out; what the others see of it, and what one sees of oneself, is as what one wears has it)
         self.session.wear(&game.ch.chosen.to_bytes());
+        // one's own canopy has one's own colours, as the others see it
+        game.chute_hue = flightshown::hue_for(self.session.who);
         if let Some(led) = game.led.as_mut() {
             self.line.hear(&mut self.session, led, &mut game.world, &mut game.ch, dt);
             if led.told {
@@ -350,6 +386,11 @@ impl Online {
             }
         }
         self.write_log(game, dt);
+        self.show_others(game, dt, swings);
+    }
+
+    // The others' figures as they are now: walking, seated, falling.
+    pub fn show_others(&mut self, game: &mut Game, dt: f32, mut swings: Vec<[f64; 3]>) {
         self.since = if self.session.stage == Stage::Here { self.since + dt } else { 0.0 };
         let company = &mut self.session.company;
         self.bodies.retain(|b| company.list.iter().any(|f| f.who == b.who));
@@ -361,11 +402,12 @@ impl Online {
                 None => {
                     let mut ch = Character::new();
                     ch.set_rich(true);
-                    self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0 });
+                    self.bodies.push(Body { who: who, ch: ch, blows: Blows::new(), seen: false, far: 0.0, dives: None, rails: false });
                     self.bodies.len() - 1
                 }
             };
             let b = &mut self.bodies[at];
+            b.rails = false;
             let wears = worn(&company.list[i]);
             if b.ch.outfit != wears {
                 b.ch.set_outfit(wears);
@@ -373,8 +415,84 @@ impl Online {
                     eprintln!("worldvk: online: {} wears {}", company.list[i].name, wears.summary());
                 }
             }
+            // Who has jumped falls or hangs under his canopy, and is not on foot either.
+            let falls = game.led.as_ref().and_then(|l| l.convoy.falling.iter().find(|f| f.who == who).copied());
+            if let Some(d) = falls {
+                let (dx, dy) = (d.x - game.cam.x, d.y - game.cam.y);
+                b.far = (dx * dx + dy * dy).sqrt();
+                flightshown::pose_diver(&game.world, &mut b.ch, &d, game.seconds as f32 + who as f32 * 0.7, dt);
+                b.seen = true;
+                b.dives = Some(d.open);
+                continue;
+            }
+            if b.dives.is_some() {
+                b.dives = None;
+                let (x, y, yaw) = (b.ch.x, b.ch.y, b.ch.yaw);
+                flightshown::diver_down(&mut b.ch, x, y, yaw);
+            }
+            // Who sits in a vehicle is not on foot: a cyclist rides his bicycle, and who is in a car sits on its seats, behind the glass,
+            // as who is in an aircraft does.
+            let seated = game.led.as_ref().and_then(|l| l.convoy.seat_of(who).and_then(|(id, place)| l.convoy.stand(id).map(|s| (id, place, s.home.kind))));
+            if let Some((id, place, _)) = seated.filter(|s| s.2 == BOAT) {
+                b.seen = false;
+                if b.ch.riding() {
+                    b.ch.place(b.ch.x, b.ch.y, b.ch.yaw);
+                }
+                if let Some(a) = game.boats.as_ref().and_then(|boats| boats.find(&game.world, id, game.seconds)) {
+                    let (dx, dy) = (a.x - game.cam.x, a.y - game.cam.y);
+                    b.far = (dx * dx + dy * dy).sqrt();
+                    b.seen = true;
+                    match boatshown::aboard(&a, place) {
+                        Aboard::Sits(s) => {
+                            b.ch.sit(s, dt);
+                            (b.ch.x, b.ch.y, b.ch.z) = (a.x, a.y, a.pose.z);
+                        }
+                        Aboard::Stands(at, yaw) => {
+                            if b.ch.seated() {
+                                b.ch.place(at[0], at[1], yaw);
+                            }
+                            (b.ch.x, b.ch.y, b.ch.z) = (at[0], at[1], at[2]);
+                            b.ch.yaw = yaw;
+                            b.rails = true;
+                            if b.far < DRAWN {
+                                b.ch.animate(dt);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some((id, place, kind)) = seated.filter(|s| s.2 == CAR || s.2 == BIKE || fleetair::is_aircraft(s.2)) {
+                b.seen = false;
+                if (kind == BIKE && b.ch.seated()) || (kind != BIKE && b.ch.riding()) {
+                    b.ch.place(b.ch.x, b.ch.y, b.ch.yaw); // from the one into the other
+                }
+                if kind != BIKE {
+                    if let Some((s, at)) = figure_in(game, id, place) {
+                        let (dx, dy) = (at[0] - game.cam.x, at[1] - game.cam.y);
+                        b.far = (dx * dx + dy * dy).sqrt();
+                        b.ch.sit(s, dt);
+                        b.ch.x = at[0];
+                        b.ch.y = at[1];
+                        b.ch.z = at[2];
+                        b.seen = true;
+                    }
+                } else {
+                    let rolls = game.led.as_ref().and_then(|l| l.convoy.rolling.iter().find(|v| v.id == id));
+                    if let Some(p) = rolls.and_then(|v| game.bikes.as_ref().and_then(|bikes| bikes.other_pedals(v))) {
+                        let (dx, dy) = (p.x - game.cam.x, p.y - game.cam.y);
+                        b.far = (dx * dx + dy * dy).sqrt();
+                        b.ch.ride(p, dt);
+                        b.seen = true;
+                    }
+                }
+                continue;
+            }
             b.seen = shown.is_some();
             if let Some(s) = shown {
+                if b.ch.riding() || b.ch.seated() {
+                    b.ch.place(s.at[0], s.at[1], s.yaw); // it has got off, or out
+                }
                 let (dx, dy) = (s.at[0] - game.cam.x, s.at[1] - game.cam.y);
                 b.far = (dx * dx + dy * dy).sqrt();
                 b.ch.show_as(&s, &game.world);
@@ -414,7 +532,7 @@ impl Online {
         let p = led.shown().at;
         let mut others = String::new();
         for b in self.bodies.iter() {
-            if b.seen {
+            if b.seen && b.dives.is_none() && !b.ch.seated() && !b.rails {
                 others.push_str(&format!(" {}:{:.0},{:.0},{:.0}", b.who, b.ch.x, b.ch.y, b.ch.z));
             }
         }
@@ -432,10 +550,15 @@ impl Online {
         // (how many zombies are drawn, and the nearest three)
         let zombies = game.mob.as_ref().map_or(String::new(), |m| m.words(p[0], p[1]));
         eprintln!("worldvk: online: {} who {} at {:.0},{:.0},{:.0} facing {:.3} {} corrected {} waiting {} door {} hand {} bag {} others{}{} ground {} {}", stage, self.session.who, p[0], p[1], p[2], game.boom.yaw, if game.world.indoors(p[0], p[1], p[2] + 1.0) { "indoors" } else { "outdoors" }, led.corrected, led.waiting(), match led.door { Some((_, true)) => "open", Some(_) => "shut", None => "none" }, hand, bag, others, zombies, led.shelves.lying.len(), self.line.trouble);
+        if let Some(wheels) = self.fleet.log(game) {
+            eprintln!("worldvk: online: wheels {}", wheels);
+        }
     }
 
-    // The others' figures, the nearest first, as far as there is room for them.
-    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+    // The others' vehicles, then their figures, the nearest first, as far as there is room for them. `lamps`: how far the day's lamps
+    // are on (Daylight::lamps_on).
+    pub fn draw(&mut self, gpu: &mut Gpu, game: &Game, camera: &Camera, lamps: f32, figures: &mut Figures, scratch: &mut Vec<Vec3>) {
+        self.fleet.draw(gpu, game, camera, lamps, scratch);
         for b in self.bodies.iter_mut() {
             let size = match b.ch.dressed() {
                 Some(m) => m.indices.len() * VERTEX_BYTES,
@@ -466,13 +589,17 @@ impl Online {
             }
         }
         if !map_open {
+            self.fleet.names(gpu, game, camera, &self.session.company.list, self.session.who, small);
             let (forward, right, up) = (camera.forward(), camera.right(), camera.up());
             let focal = 0.5 * (h as f32) / tan(0.5 * camera.fov_y);
             for b in self.bodies.iter() {
-                if !b.seen || b.far > NAMED {
+                if !b.seen || b.far > NAMED || b.ch.seated() || b.rails {
+                    // (who sits in a car is named in the car's line)
                     continue;
                 }
-                let v = place(game, b.ch.x, b.ch.y, b.ch.z + (PLAYER_HEIGHT as f64) * 1.2) - camera.position;
+                // (over the canopy of one who hangs under it)
+                let over = if b.dives.map_or(false, |open| open > 0.3) { OVER_CANOPY } else { (PLAYER_HEIGHT as f64) * 1.2 };
+                let v = place(game, b.ch.x, b.ch.y, b.ch.z + over) - camera.position;
                 let d = v.dot(forward);
                 if d < 0.3 {
                     continue;

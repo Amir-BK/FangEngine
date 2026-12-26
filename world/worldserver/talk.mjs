@@ -10,7 +10,7 @@ export function helloOf({ protocol, world, key = '', name = 'Ann', word = '', lo
 }
 export const WHO = Buffer.from([4]);
 export function step(seq) {
-  const b = Buffer.alloc(13);
+  const b = Buffer.alloc(14); // (the last byte: the turn, 0 before the first)
   b[0] = 2; b.writeUInt32LE(seq >>> 0, 1); b[5] = 128; b[6] = 128;
   return b;
 }

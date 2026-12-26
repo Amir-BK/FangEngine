@@ -111,7 +111,7 @@ fn reason(why: u8) -> &'static str {
         2 => "it is of another version of the server",
         3 => "a part of it is missing",
         4 => "it is damaged",
-        6 => "a list of things in it is not in order",
+        6 => "a list in it is not in order",
         _ => "it cannot be read",
     }
 }
@@ -123,7 +123,7 @@ pub fn load(bytes: &[u8]) -> Option<Whole> {
         return Some(w);
     }
     match save::read_old(bytes) {
-        Some(was) => Some(Whole { kept: save::migrate(was), graves: Vec::new() }),
+        Some(was) => Some(Whole { kept: save::migrate(was), graves: Vec::new(), fleet: Vec::new() }),
         None => None,
     }
 }

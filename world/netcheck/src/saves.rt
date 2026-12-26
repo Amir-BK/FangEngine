@@ -3,6 +3,7 @@
 //! inventory, for a save with a list that is not in order is refused.
 
 use areas::carry::{self, Owed};
+use areas::fleet::{Home, Vehicle};
 use areas::goods::House;
 use areas::ground::Thing;
 use areas::graves::Grave;
@@ -219,7 +220,31 @@ impl Dice {
         Kept { save, secret, rules, bags, houses, things }
     }
 
-    /// The same with up to 60 dead.
+    /// Up to 40 vehicles: no id and no home twice, and nobody in two places.
+    fn fleet(&mut self) -> Vec<Vehicle>
+        ensures { (length result ≤ 40) × specs.all_of specs.vehicle_short result }
+    {
+        let many = self.below(41) as usize;
+        let mut v: Vec<Vehicle> = Vec::new();
+        'fleet: while v.len() < many {
+            let n = v.len() as u16;
+            let places = 1 + self.below(8) as usize;
+            let mut seats: Vec<u16> = Vec::new();
+            'seats: while seats.len() < places {
+                // (a number that no other place of any vehicle has)
+                let who = if self.below(3) == 0 { n * 8 + seats.len() as u16 + 1 } else { 0 };
+                seats.push(who);
+            }
+            let home = Home { kind: self.u8(), area_x: self.u16(), area_y: self.u16(), n };
+            let (how, style, look, paint) = (self.u8(), self.u8(), self.u8(), self.u8());
+            let ride = self.bytes(200);
+            let (area_x, area_y, touched) = (self.u16(), self.u16(), self.next());
+            v.push(Vehicle { id: n as u32 + 1, home, how, style, look, paint, ride, seats, area_x, area_y, touched });
+        }
+        v
+    }
+
+    /// The same with up to 60 dead and the vehicles.
     fn whole(&mut self) -> Whole
         ensures { specs.whole_short result }
     {
@@ -230,7 +255,8 @@ impl Dice {
             let (id, area_x, area_y, touched) = (self.u32(), self.u16(), self.u16(), self.next());
             graves.push(Grave { id, area_x, area_y, touched });
         }
-        Whole { kept, graves }
+        let fleet = self.fleet();
+        Whole { kept, graves, fleet }
     }
 
     /// Twelve players with the numbers 1 to 12, each of whom stood somewhere.
@@ -285,7 +311,7 @@ impl Dice {
         let k = w.kept;
         let s = k.save;
         let save = Save { stamp: s.stamp, at: s.at, word: s.word, given: s.given, folk, doors: s.doors };
-        Whole { kept: Kept { save, secret: k.secret, rules: k.rules, bags, houses: k.houses, things: k.things }, graves: w.graves }
+        Whole { kept: Kept { save, secret: k.secret, rules: k.rules, bags, houses: k.houses, things: k.things }, graves: w.graves, fleet: w.fleet }
     }
 
     /// One of before the grid inventory.
@@ -499,22 +525,50 @@ fn same_all(a: &Kept, b: &Kept) -> bool {
     same_houses(&a.houses, &b.houses) && same_things(&a.things, &b.things)
 }
 
-fn same_whole(a: &Whole, b: &Whole) -> bool {
-    if !same_all(&a.kept, &b.kept) || a.graves.len() != b.graves.len() {
+fn same_graves(a: &[Grave], b: &[Grave]) -> bool {
+    if a.len() != b.len() {
         return false;
     }
     let mut i = 0;
-    while i < a.graves.len() {
-        if i >= b.graves.len() {
+    while i < a.len() {
+        if i >= b.len() {
             return false;
         }
-        let (g, h) = (&a.graves[i], &b.graves[i]);
+        let (g, h) = (&a[i], &b[i]);
         if g.id != h.id || g.area_x != h.area_x || g.area_y != h.area_y || g.touched != h.touched {
             return false;
         }
         i += 1;
     }
     true
+}
+
+fn same_fleet(a: &[Vehicle], b: &[Vehicle]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if i >= b.len() {
+            return false;
+        }
+        let (v, w) = (&a[i], &b[i]);
+        if v.id != w.id || v.home.kind != w.home.kind || v.home.area_x != w.home.area_x || v.home.area_y != w.home.area_y || v.home.n != w.home.n {
+            return false;
+        }
+        if v.how != w.how || v.style != w.style || v.look != w.look || v.paint != w.paint || v.ride != w.ride || v.seats != w.seats {
+            return false;
+        }
+        if v.area_x != w.area_x || v.area_y != w.area_y || v.touched != w.touched {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn same_whole(a: &Whole, b: &Whole) -> bool {
+    same_all(&a.kept, &b.kept) && same_graves(&a.graves, &b.graves) && same_fleet(&a.fleet, &b.fleet)
 }
 
 /// A save of the first format, without bags and houses, in FILE: for a server that has to read it.
@@ -600,20 +654,43 @@ pub fn fourth(file: &String) -> bool {
     }
     match fs::read(file) {
         Ok(bytes) => match save::read_all(&bytes) {
-            Some(w) => same_all(&s, &w.kept) && w.graves.len() == 0,
+            Some(w) => same_all(&s, &w.kept) && w.graves.len() == 0 && w.fleet.len() == 0,
             None => false,
         },
         Err(_) => false,
     }
 }
 
-/// The save of an island that somebody has lived on, in one of the five formats, and what a server of today understands of it, with a bag for each of
+/// And one of format 5, which has the dead but no vehicles.
+#[unconfined]
+pub fn fifth(file: &String) -> bool {
+    let mut d = Dice { x: 0x9e3779b97f4a7c15 };
+    let s = d.whole();
+    if fs::write(file, save::write_fifth(&s)).is_err() {
+        return false;
+    }
+    match fs::read(file) {
+        Ok(bytes) => match save::read_all(&bytes) {
+            Some(w) => same_all(&s.kept, &w.kept) && same_graves(&s.graves, &w.graves) && w.fleet.len() == 0,
+            None => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// The save of an island that somebody has lived on, in one of the six formats, and what a server of today understands of it, with a bag for each of
 /// the players. No island has its stamp.
 fn lived(format: u32) -> (Vec<u8>, Kept) {
     let mut d = Dice { x: 0x9e3779b97f4a7c15 };
     if format > 3 {
         let w = d.lived();
-        let bytes = if format == 4 { save::write_fourth(&w.kept) } else { save::write_all(&w) };
+        let bytes = if format == 4 {
+            save::write_fourth(&w.kept)
+        } else if format == 5 {
+            save::write_fifth(&w)
+        } else {
+            save::write_all(&w)
+        };
         return (bytes, w.kept);
     }
     let o = d.lived_before();
@@ -638,7 +715,7 @@ pub fn moved(format: u32, file: &String) -> bool {
 }
 
 /// Has the server that was given that save left in FILE what stays when the island is another one? The players, each with its bag, and nobody stands
-/// anywhere. No door, no house, nothing on the ground and nobody dead: those were of the island before. If not: what is wrong.
+/// anywhere. No door, no house, nothing on the ground, nobody dead and no vehicle: those were of the island before. If not: what is wrong.
 #[unconfined]
 pub fn stayed(format: u32, file: &String) -> Option<&'static str> {
     let (_, was) = lived(format);
@@ -660,6 +737,9 @@ pub fn stayed(format: u32, file: &String) -> Option<&'static str> {
     }
     if w.graves.len() > 0 {
         return Some("the dead of the island before");
+    }
+    if w.fleet.len() > 0 {
+        return Some("vehicles of the island before");
     }
     let (old, new) = (&was.save.folk, &w.kept.save.folk);
     if old.len() != new.len() || was.bags.len() != old.len() || w.kept.bags.len() != old.len() {
@@ -733,14 +813,23 @@ pub fn round(n: u32, file: &String) -> (u32, u64) {
 }
 
 /// A save that is whole to the byte but whose lists are not in order, in FILE, for a server that has to refuse it: two things in one cell of a
-/// player's list (`what` 1), or a garment on the ground with a garment with something in it inside (2).
+/// player's list (`what` 1), a garment on the ground with a garment with something in it inside (2), or a player who sits in two vehicles (3).
 #[unconfined]
 pub fn crossed(what: u32, file: &String) -> bool {
     let mut d = Dice { x: 0x9e3779b97f4a7c15 };
     let (save, secret) = (d.save(), d.bytes(32));
     let mut list: Vec<Entry> = Vec::new();
     let mut things: Vec<Thing> = Vec::new();
-    if what == 1 {
+    let mut fleet: Vec<Vehicle> = Vec::new();
+    if what == 3 {
+        let mut first: Vec<u16> = Vec::new();
+        first.push(1);
+        let mut second: Vec<u16> = Vec::new();
+        second.push(1);
+        let (a, b) = (Home { kind: 0, area_x: 0, area_y: 0, n: 0 }, Home { kind: 0, area_x: 0, area_y: 0, n: 1 });
+        fleet.push(Vehicle { id: 1, home: a, how: 0, style: 0, look: 0, paint: 0, ride: Vec::new(), seats: first, area_x: 0, area_y: 0, touched: 0 });
+        fleet.push(Vehicle { id: 2, home: b, how: 0, style: 0, look: 0, paint: 0, ride: Vec::new(), seats: second, area_x: 0, area_y: 0, touched: 0 });
+    } else if what == 1 {
         list.push(Entry { item: 0, count: 1, place: HANDS, x: 0, y: 0, turned: false });
         list.push(Entry { item: 1, count: 1, place: HANDS, x: 0, y: 0, turned: false });
     } else {
@@ -753,7 +842,7 @@ pub fn crossed(what: u32, file: &String) -> bool {
     let mut bags: Vec<Bagged> = Vec::new();
     bags.push(Bagged { who: 1, list, owed: Vec::new() });
     let k = Kept { save, secret, rules: 0, bags, houses: Vec::new(), things };
-    fs::write(file, save::write_all(&Whole { kept: k, graves: Vec::new() })).is_ok() && match fs::read(file) {
+    fs::write(file, save::write_all(&Whole { kept: k, graves: Vec::new(), fleet })).is_ok() && match fs::read(file) {
         Ok(bytes) => save::read_all(&bytes).is_none() && save::why_all(&bytes) == 6,
         Err(_) => false,
     }

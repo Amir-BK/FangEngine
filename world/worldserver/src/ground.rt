@@ -3,9 +3,10 @@
 //! goes round and asks.
 
 use crate::houses::Houses;
+use crate::rides::Rides;
 use areas::graves::{self, Grave};
 use areas::ground::{self, Thing};
-use areas::resets::{self, Eye, DOORS_AFTER, HOUSES_AFTER, THINGS_AFTER};
+use areas::resets::{self, Eye, DOORS_AFTER, HOUSES_AFTER, THINGS_AFTER, VEHICLES_AFTER, WRECKS_AFTER};
 use areas::save::Door;
 use worldlib::doorways::{DoorLeft, DoorName};
 use worldlib::world::World;
@@ -93,11 +94,12 @@ pub struct Rounds {
     door: usize,
     thing: usize,
     grave: usize,
+    vehicle: usize,
 }
 
 impl Rounds {
     pub fn new() -> Rounds {
-        Rounds { sooner: 1, house: 0, door: 0, thing: 0, grave: 0 }
+        Rounds { sooner: 1, house: 0, door: 0, thing: 0, grave: 0, vehicle: 0 }
     }
 
     fn after(&self, seconds: u64) -> u64 {
@@ -163,6 +165,28 @@ impl Rounds {
             }
             looks += 1;
         }
+    }
+
+    /// Cars and bicycles go back where the seed has them (rides.rt tells everybody). True if one went.
+    #[unconfined]
+    pub fn vehicles(&mut self, rides: &mut Rides, world: &mut World, eyes: &[Eye], now: u64) -> bool {
+        let after = self.after(VEHICLES_AFTER);
+        // (a wreck does not wait so long)
+        let wrecks = self.after(WRECKS_AFTER);
+        let (mut looks, mut changes) = (0, 0);
+        while looks < LOOKS && looks < rides.count() && changes < CHANGES {
+            if self.vehicle >= rides.count() {
+                self.vehicle = 0;
+            }
+            let wait = if rides.is_wrecked(self.vehicle) { wrecks } else { after };
+            if rides.home_again(world, self.vehicle, eyes, wait, now) {
+                changes += 1;
+            } else {
+                self.vehicle = self.vehicle.wrapping_add(1);
+            }
+            looks += 1;
+        }
+        changes > 0
     }
 
     pub fn things(&mut self, ground: &mut Ground, eyes: &[Eye], now: u64) {

@@ -4,7 +4,8 @@
 // a thing that the other picks up. Then a page loaded again and an exe started again are the same players, and when the server is started again the pages
 // find back to it by themselves, and to where they stood.
 // Then tools/check-online-window.mjs: the whole inventory window, between two players with full packs.
-// Usage (Git Bash or PowerShell): node tools/check-online.mjs     three minutes, up to five beside others, three more when cupboards are empty; writes pictures to
+// And tools/check-online-vehicles.mjs: two in one car, and a third who looks on.
+// Usage (Git Bash or PowerShell): node tools/check-online.mjs     five minutes, up to seven beside others, three more when cupboards are empty; writes pictures to
 //   build/online/. Exit status 3: nothing failed, but no cupboard with something in it was found in two worlds, so what needs one is not judged. That is chance.
 //   first: bash tools/wsl.sh tools/build-server.sh, bash tools/wsl.sh tools/build-web.sh and bash tools/wsl.sh tools/build-vk-win.sh
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,7 +16,7 @@ import { serve, openBrowser } from './web-browser.mjs';
 
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 if (process.argv.includes('--help')) {
-  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 9).join('\n'));
+  console.log(readFileSync('tools/check-online.mjs', 'utf8').split('\n').slice(0, 10).join('\n'));
   process.exit(0);
 }
 const OUT = 'build/online';
@@ -49,8 +50,10 @@ const held = (bag) => (bag === 'empty' ? [] : bag.split(',').filter((p) => !['2.
 const what = (thing) => thing.split(':')[1];
 // (the word for a thing, as the label of what would be taken has it, which is not the short one of item.rs: survive_loot.rs, `word`)
 const WORDS = [...readFileSync('world/worldlib/src/survive_loot.rs', 'utf8').match(/const SHORT[^=]*= \[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].replaceAll(' ', '_'));
-// A medkit or a submachine gun in the hands of one who has only jeans with pockets has no other place to go.
-const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && ['13', '52'].includes(what(p).split('x')[0]));
+// What does not go into the jeans' 5 by 2 cells as it lies (gamerules' things.rt; a drag here does not turn it), as a medkit, a hoodie or a bottle of
+// water, has no other place to go from the hands of one who wears nothing else with pockets.
+const BULKY = [9, 10, 11, 13, 14, 16, 18, 19, 23, 28, 29, 30, 41, 42, 43, 44, 48, 49, 50, 51, 52, 56, 57, 60, 61, 64, 65, 66, 67, 68];
+const stuck = (bag) => held(bag).some((p) => p.startsWith('0.0.0:') && BULKY.includes(Number(what(p).split('x')[0])));
 writeFileSync(`${OUT}/cid-settings.txt`, WEARS.Cid.settings);
 let failed = 0, unlucky = false, unjudged = false;
 function check(what, good, seen = '') {
@@ -62,7 +65,8 @@ function check(what, good, seen = '') {
 // unanswered. Only a pause that the page has measured itself just before counts, or so many unanswered.
 function unexplained(lines) {
   let was = null, pause = -1e9, n = 0;
-  lines.forEach((l, i) => {
+  // (without the lines that say the vehicles, one beside each of a player: the pause is so many lines of the others back)
+  lines.filter((l) => !l.includes('online: wheels ')).forEach((l, i) => {
     if (l.includes('check: pause ')) pause = i;
     const s = standing(l);
     if (s?.stage !== 'here') return;
@@ -478,6 +482,8 @@ try {
 if (unlucky) process.exit(spawnSync(process.execPath, ['tools/check-online.mjs'], { stdio: 'inherit', windowsHide: true, env: { ...process.env, FANG_AGAIN: '1' } }).status ?? 1);
 // the whole inventory window, on a server with a save of its own (the browsers above are closed: it takes the same two)
 if (spawnSync(process.execPath, ['tools/check-online-window.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
+// two in one car and a third who looks on
+if (spawnSync(process.execPath, ['tools/check-online-vehicles.mjs'], { stdio: 'inherit', windowsHide: true }).status !== 0) failed++;
 if (unjudged) console.log('NOT JUDGED twice: there was nothing to be found, which is chance (not a failure of the game, and not a pass)');
 console.log(`${failed ? `${failed} FAILED` : unjudged ? 'NOT ALL JUDGED' : 'ALL PASS'} in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 process.exit(failed ? 1 : unjudged ? 3 : 0);

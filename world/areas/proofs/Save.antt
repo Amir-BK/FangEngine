@@ -12,8 +12,9 @@ from Rattle.areas.specs use
     all_of, bagged_bytes, bagged_fits, body_bytes, door_bytes, door_fits, each_bytes, feet_bytes, folk_bytes, folk_fits, framed_as,
     house_bytes, house_fits, third_body, saved_mark_bytes, saved_mark_fits, saved_pocket_bytes, saved_pocket_fits, second_bytes, sum_from, sum_of,
     thing_bytes, thing_fits, kept_bytes,
-    entry_bytes, entry_fits, holder_bytes, holder_fits, placed_bytes, placed_fits, grave_bytes, grave_fits, whole_bytes
-from Rattle.areas.types use goods-House as House, graves-Grave as Grave, save-Whole as Whole, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, save-Old as Old, save-Save as Save, carry-Owed as Owed, save-Kept as Kept, save-Bagged as Bagged, ground-Thing as Thing
+    entry_bytes, entry_fits, holder_bytes, holder_fits, placed_bytes, placed_fits, grave_bytes, grave_fits, whole_bytes,
+    saved_seat_bytes, saved_seat_fits, vehicle_bytes, vehicle_fits, six_body
+from Rattle.areas.types use goods-House as House, graves-Grave as Grave, save-Whole as Whole, save-Dropped as Dropped, save-Pocketed as Pocketed, save-Door as Door, save-Folk as Folk, save-Old as Old, save-Save as Save, carry-Owed as Owed, save-Kept as Kept, save-Bagged as Bagged, ground-Thing as Thing, fleet-Vehicle as Vehicle
 from Rattle.gamerules.types use pack-Entry as Entry
 from Rattle.wire.types use tell-Mark as Mark
 from Rattle.wire.specs use text_bytes
@@ -192,3 +193,55 @@ whole-short w kept many graves =
   let them : length (each_bytes grave_bytes w.graves) ≤ 16 * length w.graves =
     each_bytes-short grave_bytes grave_fits 16 grave-short w.graves graves in
   grind (lengths, kept, many, them)
+
+-- Format 4 read at the front, with something behind it: each part, and then `rest`.
+abbrev pub front_things : Kept → List ℕ → List ℕ
+front_things k rest = little_endian 2 (length k.things) ++ (each_bytes placed_bytes k.things ++ rest)
+
+abbrev pub front_houses : Kept → List ℕ → List ℕ
+front_houses k rest = little_endian 2 (length k.houses) ++ (each_bytes house_bytes k.houses ++ front_things k rest)
+
+abbrev pub front_bags : Kept → List ℕ → List ℕ
+front_bags k rest = little_endian 2 (length k.bags) ++ (each_bytes holder_bytes k.bags ++ front_houses k rest)
+
+abbrev pub front_rules : Kept → List ℕ → List ℕ
+front_rules k rest = little_endian 4 k.rules ++ front_bags k rest
+
+abbrev pub front_secret : Kept → List ℕ → List ℕ
+front_secret k rest = text_bytes k.secret ++ front_rules k rest
+
+pub front-front : (k : Kept) (rest : List ℕ) → kept_bytes k ++ rest ≡ body_bytes k.save ++ front_secret k rest
+front-front k rest = grind (append_assoc)
+
+-- A vehicle: what stands at the front first.
+abbrev pub vehicle_tail : Vehicle → List ℕ → List ℕ
+vehicle_tail v rest =
+  length v.seats ∷ (each_bytes saved_seat_bytes v.seats ++ (little_endian 2 v.area_x ++ (little_endian 2 v.area_y ++ (little_endian 8 v.touched ++ rest))))
+
+pub vehicle-front : (v : Vehicle) (rest : List ℕ) → vehicle_bytes v ++ rest
+  ≡ little_endian 4 v.id ++ (v.home.kind ∷ (little_endian 2 v.home.area_x ++ (little_endian 2 v.home.area_y ++ (little_endian 2 v.home.n
+    ++ (v.how ∷ (v.style ∷ (v.look ∷ (v.paint ∷ (text_bytes v.ride ++ vehicle_tail v rest)))))))))
+vehicle-front v rest = grind (append_assoc)
+
+pub seat-short : (who : ℕ) → saved_seat_fits who → length (saved_seat_bytes who) ≤ 2
+seat-short who _ = omega
+
+pub vehicle-short : (v : Vehicle) → vehicle_fits v → length (vehicle_bytes v) ≤ 250
+vehicle-short v fits =
+  let them : length (each_bytes saved_seat_bytes v.seats) ≤ 2 * length v.seats =
+    each_bytes-short saved_seat_bytes saved_seat_fits 2 seat-short v.seats fits.6 in
+  grind (lengths, them, fits.4, fits.5)
+
+abbrev pub six_fleet : Whole → List ℕ
+six_fleet w = little_endian 2 (length w.fleet) ++ each_bytes vehicle_bytes w.fleet
+
+pub six-front : (w : Whole) → six_body w ≡ little_endian 2 (length w.graves) ++ (each_bytes grave_bytes w.graves ++ (kept_bytes w.kept ++ six_fleet w))
+six-front w = grind (append_assoc)
+
+pub six-short : (w : Whole) → length (kept_bytes w.kept) ≤ 950000000 → length w.graves ≤ 65535 → all_of grave_fits w.graves →
+  length w.fleet ≤ 65535 → all_of vehicle_fits w.fleet → length (six_body w) < 4294967296
+six-short w kept many graves more fleet =
+  let them : length (each_bytes grave_bytes w.graves) ≤ 16 * length w.graves = each_bytes-short grave_bytes grave_fits 16 grave-short w.graves graves in
+  let those : length (each_bytes vehicle_bytes w.fleet) ≤ 250 * length w.fleet =
+    each_bytes-short vehicle_bytes vehicle_fits 250 vehicle-short w.fleet fleet in
+  grind (lengths, kept, many, more, them, those)
