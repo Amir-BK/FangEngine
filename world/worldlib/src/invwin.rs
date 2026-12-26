@@ -6,16 +6,18 @@
 // Under the hands, with a gun in them that takes parts, are its four places (docs/design/arms.md, "What is fitted"): a part of the bag is
 // dragged there or onto the gun, and what is there is clicked or dragged off.
 //
-// Left the vicinity: the open container or the garment opened where it lies, and what lies on the ground within reach. In the
-// middle the figure with the places on the body around it, the hands below. Right the grids of all that is worn, one under
-// another. The two outer columns scroll (the wheel; by keys as the mark moves). A narrow frame has the places above and the two
-// columns below.
+// Left the vicinity: the open container, a section for every garment within reach that is shown with its grid (its head is the garment,
+// with "take all" at its right end), and what else lies on the ground within reach. In the middle the figure with the places on the
+// body around it, the hands below. Right the grids of all that is worn, one under another. The two outer columns scroll (the wheel; by
+// keys as the mark moves). A narrow frame has the places above and the two columns below.
 //
-// Mouse: the mark goes with the pointer. A click takes what lies in the vicinity (on a garment with room inside it opens it); a
-// double click uses, wears or takes in hand; a drag moves a thing to a cell, a place, a key of the hotbar, or (from one's own
-// things) to the ground, which is the vicinity or anywhere outside the window. R turns what is dragged; Ctrl takes half a stack.
+// Mouse: the mark goes with the pointer. A click takes what lies in the vicinity (an empty garment with room inside, or one that has no
+// slot, it makes a section of; a section's head it only marks); a double click uses, wears or takes in hand; a drag moves a thing to a
+// cell, a place, a key of the hotbar, or (from one's own things) to the ground, which is the vicinity or anywhere outside the window.
+// R turns what is dragged; Ctrl takes half a stack.
 // Keys: the arrows (WASD) move the mark, Enter uses or takes it, M picks it up and puts it down (also on a key of the hotbar and
-// on the ground), R turns it, X drops it. The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
+// on the ground), R turns it, X drops it, E takes all of the section that the mark is in (elsewhere as Enter; beside a container E is
+// survive.rs's). The pad presses these keys (padkeys.rs). I closes (survive.rs), Escape too (main.rs).
 
 use fang::host::{Input, BUTTON_LEFT, KEY_BRAKE, KEY_CTRL, KEY_DOWN, KEY_E, KEY_LEFT, KEY_M, KEY_R, KEY_RESTART, KEY_RIGHT, KEY_UP};
 use survival::bag::{self, Bag, Cell, Entry, Stack, Verdict, BACK, FITTED, HANDS, HEAD, HOLSTER, INSIDE, LEGS, LYING, PLACES, SECOND, SHOULDER, SIDE, TOP, VEST};
@@ -69,12 +71,14 @@ pub struct Near<'a> {
     pub id: u32,
     pub item: ItemId,
     pub count: u16,
-    pub cargo: &'a [Entry], // what is in it, if it is a garment (place INSIDE)
+    pub cargo: &'a [Entry], // what is in it, if it is a garment (place INSIDE),
+    pub known: bool,        // and whether that is known (a server may not have told yet)
 }
 
-// The garment that is open where it lies.
+// A garment within reach whose grid is shown where it lies.
 #[derive(Clone, Copy)]
-pub struct Opened<'a> {
+pub struct Shown<'a> {
+    pub slot: u8, // its cells are those of place LYING + slot
     pub id: u32,
     pub item: ItemId,
     pub cargo: &'a [Entry],
@@ -102,10 +106,10 @@ pub struct View<'a> {
     pub home: Option<Cell>, // where what is in the hands came from
     pub bag_open: bool,     // the bag itself is open (a container shows it without): X is then survive.rs's
     pub found: Option<Found<'a>>,
-    pub opened: Option<Opened<'a>>,
-    pub near: Vec<Near<'a>>, // the opened garment among them
-    pub outfit: Outfit,      // of the figure
-    pub mark: Cell,          // the marked cell when the window opens
+    pub shown: Vec<Shown<'a>>, // in the order of their slots
+    pub near: Vec<Near<'a>>,   // the shown garments among them
+    pub outfit: Outfit,        // of the figure
+    pub mark: Cell,            // the marked cell when the window opens
     pub shared: Option<Shared>, // a world shared with others: its server says what may be done (invshared.rs)
 }
 
@@ -124,6 +128,27 @@ impl<'a> View<'a> {
         None
     }
 
+    // The shown garment whose grid a place is,
+    pub fn shown_in(&self, place: u8) -> Option<Shown<'a>> {
+        let slot = bag::lies(place)? as u8;
+        for s in self.shown.iter() {
+            if s.slot == slot {
+                return Some(*s);
+            }
+        }
+        None
+    }
+
+    // and the one with this id.
+    pub fn shown_id(&self, id: u32) -> Option<Shown<'a>> {
+        for s in self.shown.iter() {
+            if s.id == id {
+                return Some(*s);
+            }
+        }
+        None
+    }
+
     // The gun in the hands that parts are put on (also one that takes none).
     pub fn gun_in_hands(&self) -> Option<u8> {
         self.gun?;
@@ -134,15 +159,15 @@ impl<'a> View<'a> {
 
     // Would what is in this cell of the bag, used or dragged onto the gun, be fitted rather than anything else?
     pub fn is_for_the_gun(&self, cell: Cell) -> bool {
-        cell.place != HANDS && cell.place != LYING && cell.place != FITTED && self.gun_in_hands().is_some() && self.thing(cell).map_or(false, |e| item::def(e.item).kind == Kind::Part)
+        cell.place != HANDS && bag::lies(cell.place).is_none() && cell.place != FITTED && self.gun_in_hands().is_some() && self.thing(cell).map_or(false, |e| item::def(e.item).kind == Kind::Part)
     }
 
-    // Has a thing within reach a grid that can be looked into where it lies? (One in a wardrobe or on a table is taken first.)
+    // Has a thing within reach a grid that can be shown where it lies? (One in a wardrobe or on a table is taken first.)
     fn opens(&self, t: &Near) -> bool {
         bag::grid(t.item).0 > 0 && (self.shared.is_some() || t.id & OF_HOUSE == 0)
     }
 
-    // The thing named by a cell: one's own, of the opened garment (place LYING), or on the gun in the hands (FITTED).
+    // The thing named by a cell: one's own, of a shown garment (place LYING + slot), or on the gun in the hands (FITTED).
     pub fn thing(&self, cell: Cell) -> Option<Entry> {
         if cell.place == FITTED {
             let w = self.gun_in_hands()?;
@@ -153,17 +178,17 @@ impl<'a> View<'a> {
             let part = self.gun?.fitted.on(w)[slot]?;
             return Some(Entry { item: part, count: 1, place: FITTED, x: cell.x, y: 0, turned: false });
         }
-        if cell.place != LYING {
+        if bag::lies(cell.place).is_none() {
             return match bag::index_in(self.list, cell) {
                 Some(i) => Some(self.list[i]),
                 None => None,
             };
         }
-        let o = self.opened?;
+        let o = self.shown_in(cell.place)?;
         for e in o.cargo.iter() {
             if e.x == cell.x && e.y == cell.y {
                 let mut e = *e;
-                e.place = LYING;
+                e.place = cell.place;
                 return Some(e);
             }
         }
@@ -175,12 +200,12 @@ impl<'a> View<'a> {
         if cell.place == FITTED {
             return cell;
         }
-        if cell.place != LYING {
+        if bag::lies(cell.place).is_none() {
             return bag::covering(self.list, cell.place, cell.x, cell.y).unwrap_or(cell);
         }
-        if let Some(o) = self.opened {
+        if let Some(o) = self.shown_in(cell.place) {
             if let Some(c) = bag::covering(o.cargo, INSIDE, cell.x, cell.y) {
-                return Cell::new(LYING, c.x, c.y);
+                return Cell::new(cell.place, c.x, c.y);
             }
         }
         cell
@@ -188,10 +213,10 @@ impl<'a> View<'a> {
 
     // The garment whose grid a place is.
     pub fn garment(&self, place: u8) -> Option<ItemId> {
-        if place == LYING {
-            return self.opened.map(|o| o.item);
+        if bag::lies(place).is_some() {
+            return self.shown_in(place).map(|o| o.item);
         }
-        if place < INSIDE || place == FITTED {
+        if place < INSIDE || place >= INSIDE + PLACES {
             return None;
         }
         self.thing(Cell::on(place - INSIDE)).map(|e| e.item)
@@ -202,9 +227,9 @@ impl<'a> View<'a> {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Spot {
     Cell(Cell),    // a place on the body, a cell of a grid
-    Near(u32),     // a thing on the ground
+    Near(u32),     // a thing on the ground (of a shown garment: its section's head)
     Found(usize),  // a thing of the container
-    All,           // the "take all" line
+    All(u8),       // a "take all": the container's (OF_CONTAINER), or a section's by the place of its grid
     Ground,        // the ground itself (for what is carried)
     Key(usize),    // a key of the hotbar (for what is carried)
 }
@@ -243,16 +268,21 @@ impl Pane {
     }
 }
 
-// A thing of the vicinity, in its cells.
+pub const OF_CONTAINER: u8 = 255; // Spot::All's
+
+// A thing of the vicinity, in its cells, or the head of a shown garment's section.
 #[derive(Clone, Copy)]
 pub struct Tile {
     pub spot: Spot,
     pub item: ItemId,
     pub count: u16,
     pub turned: bool, // (too long for the column as it is)
-    pub holds: bool,  // a garment with room inside: a click opens it
-    pub open: bool,   // it is the one that is open
-    pub full: bool,   // and there are things in it
+    pub holds: bool,  // a garment with room inside that can be shown where it lies,
+    pub known: bool,  // whether what is in it is known,
+    pub full: bool,   // and whether there are things in it
+    pub head: bool,   // a section's head: `at` ends where its "take all" begins,
+    pub used: u16,    // and of its grid so many cells are taken,
+    pub cells: u16,   // of so many
     pub at: Rect,
 }
 
@@ -283,8 +313,8 @@ pub struct Layout {
     pub panes: Vec<Pane>,
     pub tiles: Vec<Tile>,
     pub heads: Vec<Head>,
-    pub all: Option<Rect>,
-    pub ground: Rect, // of the left column: what is let go of here falls to the ground
+    pub all: Vec<(u8, Rect)>, // the "take all"s, as Spot::All names them
+    pub ground: Rect,         // of the left column: what is let go of here falls to the ground
     pub high: [i32; 3], // of each column's content
     pub keys: [Rect; 9],
 }
@@ -421,7 +451,7 @@ impl Layout {
 
         // the vicinity
         let mut tiles: Vec<Tile> = Vec::new();
-        let mut all = None;
+        let mut all: Vec<(u8, Rect)> = Vec::new();
         let mut y = left.y - scroll[0];
         let mut places_of: Vec<(u8, u8, bool)> = Vec::new();
         if let Some(f) = view.found {
@@ -437,40 +467,50 @@ impl Layout {
                 let (mut tw, mut th) = bag::shape(f.items[i].item, turned);
                 tw = tw.min(VICINITY_COLUMNS);
                 th = th.max(1);
-                tiles.push(Tile { spot: Spot::Found(i), item: f.items[i].item, count: f.items[i].count, turned: turned, holds: false, open: false, full: false, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw as i32 * c, th as i32 * c) });
+                tiles.push(Tile { spot: Spot::Found(i), item: f.items[i].item, count: f.items[i].count, turned: turned, holds: false, known: true, full: false, head: false, used: 0, cells: 0, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw as i32 * c, th as i32 * c) });
             }
             y += rows as i32 * c;
-            all = Some(Rect::new(left.x, y, left.w, title));
+            all.push((OF_CONTAINER, Rect::new(left.x, y, left.w, title)));
             y += title + c / 4;
-        } else if let Some(o) = view.opened {
+        }
+        for o in view.shown.iter() {
             let (cols, rows) = bag::grid(o.item);
             let mut used = 0u32;
             for e in o.cargo.iter() {
                 let (ew, eh) = bag::shape(e.item, e.turned);
                 used += ew as u32 * eh as u32;
             }
-            heads.push(Head { at: Rect::new(left.x, y, cols.max(5) as i32 * c, title), words: item::def(o.item).name.to_string(), note: format!("{}/{}", used, cols as u32 * rows as u32), column: LEFT, place: false });
+            // "take all" at the head's right end, where there is something to take and room for the words beside the name
+            let wide_all = 50 * text + 4;
+            let takes = !o.cargo.is_empty() && left.w >= wide_all + 5 * title;
+            let head_wide = if takes { left.w - wide_all } else { left.w };
+            tiles.push(Tile { spot: Spot::Near(o.id), item: o.item, count: 1, turned: false, holds: true, known: true, full: !o.cargo.is_empty(), head: true, used: used as u16, cells: cols as u16 * rows as u16, at: Rect::new(left.x, y, head_wide, title) });
+            if takes {
+                all.push((LYING + o.slot, Rect::new(left.x + head_wide, y, wide_all, title)));
+            }
             y += title;
-            panes.push(Pane { place: LYING, of: o.item, cols: cols, rows: rows, at: Rect::new(left.x, y, cols as i32 * c, rows as i32 * c), column: LEFT });
-            y += rows as i32 * c;
-            all = Some(Rect::new(left.x, y, left.w, title));
-            y += title + c / 4;
+            panes.push(Pane { place: LYING + o.slot, of: o.item, cols: cols, rows: rows, at: Rect::new(left.x, y, cols as i32 * c, rows as i32 * c), column: LEFT });
+            y += rows as i32 * c + c / 4;
         }
         let ground_top = y;
         heads.push(Head { at: Rect::new(left.x, y, left.w, title), words: "within reach".to_string(), note: String::new(), column: LEFT, place: false });
         y += title;
+        // (the shown garments are their sections' heads, and not here)
+        let mut rest: Vec<Near> = Vec::new();
         let mut things: Vec<ItemId> = Vec::new();
         for n in view.near.iter() {
-            things.push(n.item);
+            if view.shown_id(n.id).is_none() {
+                rest.push(*n);
+                things.push(n.item);
+            }
         }
         let rows = pack_tiles(&things, VICINITY_COLUMNS, &mut places_of);
         for i in 0..places_of.len() {
             let (tx, ty, turned) = places_of[i];
-            let n = view.near[i];
+            let n = rest[i];
             let (tw, th) = bag::shape(n.item, turned);
             let holds = view.opens(&n);
-            let open = view.opened.map_or(false, |o| o.id == n.id);
-            tiles.push(Tile { spot: Spot::Near(n.id), item: n.item, count: n.count, turned: turned, holds: holds, open: open, full: n.cargo.len() > 0, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw.min(VICINITY_COLUMNS) as i32 * c, th as i32 * c) });
+            tiles.push(Tile { spot: Spot::Near(n.id), item: n.item, count: n.count, turned: turned, holds: holds, known: n.known, full: n.cargo.len() > 0, head: false, used: 0, cells: 0, at: Rect::new(left.x + tx as i32 * c, y + ty as i32 * c, tw.min(VICINITY_COLUMNS) as i32 * c, th as i32 * c) });
         }
         y += rows.max(2) as i32 * c;
         let left_high = y - (left.y - scroll[0]);
@@ -549,12 +589,21 @@ impl Layout {
         None
     }
 
+    pub fn all_of(&self, place: u8) -> Option<Rect> {
+        for a in self.all.iter() {
+            if a.0 == place {
+                return Some(a.1);
+            }
+        }
+        None
+    }
+
     pub fn column_of(&self, spot: Spot) -> u8 {
         match spot {
             Spot::Cell(c) => self.pane(c.place).map_or(MIDDLE, |p| p.column),
             Spot::Near(_) => LEFT,
             Spot::Found(_) => LEFT,
-            Spot::All => LEFT,
+            Spot::All(_) => LEFT,
             Spot::Ground => LEFT,
             Spot::Key(_) => MIDDLE,
         }
@@ -583,7 +632,7 @@ impl Layout {
             }
             Spot::Near(_) => self.tile(spot).map(|t| t.at),
             Spot::Found(_) => self.tile(spot).map(|t| t.at),
-            Spot::All => self.all,
+            Spot::All(place) => self.all_of(place),
             Spot::Ground => Some(Rect::new(self.ground.x, self.ground.y, self.ground.w, self.title)),
             Spot::Key(k) => {
                 if k < KEYS {
@@ -611,20 +660,28 @@ impl Layout {
         if !self.views[1].has(x, y) {
             return None;
         }
+        for a in self.all.iter() {
+            if a.1.has(x, y) {
+                return Some(Spot::All(a.0));
+            }
+        }
         for t in self.tiles.iter() {
             if t.at.has(x, y) {
                 return Some(t.spot);
-            }
-        }
-        if let Some(a) = self.all {
-            if a.has(x, y) {
-                return Some(Spot::All);
             }
         }
         if carried {
             return Some(Spot::Ground);
         }
         None
+    }
+}
+
+fn take_all_of(view: &View, place: u8, out: &mut Vec<Action>) {
+    if place == OF_CONTAINER {
+        out.push(Action::TakeAll);
+    } else if let Some(o) = view.shown_in(place) {
+        out.push(Action::TakeLying(o.id));
     }
 }
 
@@ -655,6 +712,12 @@ fn own_of(view: &View) -> Bag {
     Bag { list: list, hot: view.hot }
 }
 
+// The list of the shown garment whose grid a place is: it in the hands, its things in place INSIDE.
+fn list_of(view: &View, place: u8) -> Option<Vec<Entry>> {
+    let o = view.shown_in(place)?;
+    bag::held_list(o.item, 1, o.cargo)
+}
+
 // What taking the part in `slot` off the gun in the hands to `to` would do.
 fn off_verdict(view: &View, slot: u8, to: Dest) -> Verdict {
     let (w, smith) = match (view.gun_in_hands(), view.gun) {
@@ -675,7 +738,7 @@ fn gun_verdict(view: &View, held: &Held, to: Cell) -> Option<Verdict> {
         _ => return if to.place == FITTED { Some(Verdict::No) } else { None },
     };
     if from.place == FITTED {
-        if to.place == FITTED || to.place == LYING {
+        if to.place == FITTED || bag::lies(to.place).is_some() {
             return Some(Verdict::No);
         }
         return Some(off_verdict(view, from.x, Dest::Cell(to, held.turned)));
@@ -719,54 +782,48 @@ pub fn verdict(view: &View, held: &Held, to: Cell, n: u16) -> Verdict {
     }
     let mut own = own_of(view);
     let mut home = view.home;
-    let mut lying = match view.opened {
-        Some(o) => bag::held_list(o.item, 1, o.cargo),
-        None => None,
+    // the grid that it goes into, if that is a shown garment's
+    let mut into = list_of(view, to.place);
+    if bag::lies(to.place).is_some() && into.is_none() {
+        return Verdict::No;
+    }
+    let taken = match &into {
+        Some(l) => bag::index_in(l, there(to)).is_some(),
+        None => bag::index_in(&own.list, to).is_some(),
     };
-    let taken = if to.place == LYING { lying.as_ref().map_or(false, |l| bag::index_in(l, there(to)).is_some()) } else { bag::index_in(&own.list, to).is_some() };
     let went = match held.from {
-        Spot::Cell(from) => {
-            if from.place == LYING {
-                match lying.as_mut() {
-                    Some(l) => {
-                        if to.place == LYING {
-                            bag::shift_in(l, there(from), there(to), held.turned, n)
-                        } else {
-                            bag::move_across(&mut own, Some(l), there(from), None, to, held.turned, n, &mut home).is_some()
-                        }
-                    }
-                    None => false,
+        Spot::Cell(from) => match list_of(view, from.place) {
+            Some(mut l) => {
+                if from.place == to.place {
+                    bag::shift_in(&mut l, there(from), there(to), held.turned, n)
+                } else {
+                    let dst = if into.is_some() { there(to) } else { to };
+                    bag::move_across(&mut own, Some(&mut l), there(from), into.as_mut(), dst, held.turned, n, &mut home).is_some()
                 }
-            } else if to.place == LYING {
-                match lying.as_mut() {
-                    Some(l) => bag::move_across(&mut own, None, from, Some(l), there(to), held.turned, n, &mut home).is_some(),
-                    None => false,
-                }
-            } else {
-                bag::move_across(&mut own, None, from, None, to, held.turned, n, &mut home).is_some()
             }
-        }
+            None if bag::lies(from.place).is_some() => false,
+            None => {
+                let dst = if into.is_some() { there(to) } else { to };
+                bag::move_across(&mut own, None, from, into.as_mut(), dst, held.turned, n, &mut home).is_some()
+            }
+        },
         Spot::Near(id) => match view.near_of(id) {
-            Some(t) => match bag::held_list(t.item, t.count, t.cargo) {
+            // (nothing goes into itself)
+            Some(t) if view.shown_in(to.place).map_or(true, |o| o.id != id) => match bag::held_list(t.item, t.count, t.cargo) {
                 Some(mut src) => {
-                    if to.place == LYING {
-                        match lying.as_mut() {
-                            Some(l) if view.opened.map_or(false, |o| o.id != id) => bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), Some(l), there(to), held.turned, n, &mut home).is_some(),
-                            _ => false,
-                        }
-                    } else {
-                        bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), None, to, held.turned, n, &mut home).is_some()
-                    }
+                    let dst = if into.is_some() { there(to) } else { to };
+                    bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), into.as_mut(), dst, held.turned, n, &mut home).is_some()
                 }
                 None => false,
             },
-            None => false,
+            _ => false,
         },
         Spot::Found(i) => match view.found {
-            Some(f) if i < f.items.len() && to.place != LYING => {
+            Some(f) if i < f.items.len() => {
                 let mut src: Vec<Entry> = Vec::new();
                 src.push(bag::loose(f.items[i].item, f.items[i].count));
-                bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), None, to, held.turned, n, &mut home).is_some()
+                let dst = if into.is_some() { there(to) } else { to };
+                bag::move_across(&mut own, Some(&mut src), Cell::on(HANDS), into.as_mut(), dst, held.turned, n, &mut home).is_some()
             }
             _ => false,
         },
@@ -946,12 +1003,17 @@ impl Window {
                         self.mark = Spot::Found(f.items.len() - 1);
                         return;
                     }
-                    self.mark = Spot::All;
+                    self.mark = Spot::All(OF_CONTAINER);
                     return;
                 }
             }
-            Spot::All => {
-                if l.all.is_some() {
+            Spot::All(place) => {
+                if l.all_of(place).is_some() {
+                    return;
+                }
+                // (a section that has been emptied has none: to its head)
+                if let Some(o) = view.shown_in(place) {
+                    self.mark = Spot::Near(o.id);
                     return;
                 }
             }
@@ -1040,15 +1102,16 @@ impl Window {
         }
         if clicked {
             // The second click on a thing of the ground is known by where the pointer is, for the first has moved the ground's things
-            // under it: a garment that it opened is taken, and after a thing that it took the second takes nothing else.
+            // under it: a garment that is shown is taken (also one that the first click made a section of), and after a thing that it
+            // took the second takes nothing else.
             let again = self.since_click <= DOUBLE_CLICK && (self.px - self.press.0).abs() + (self.py - self.press.1).abs() <= l.cell / 3;
             let second = match self.clicked_at {
                 Some(Spot::Near(id)) if again => {
-                    let opened = view.opened.map_or(false, |o| o.id == id);
-                    if opened {
+                    let shown = view.shown_id(id).is_some();
+                    if shown {
                         out.push(Action::PickUp(id));
                     }
-                    opened || view.near_of(id).is_none()
+                    shown || view.near_of(id).is_none()
                 }
                 _ => false,
             };
@@ -1061,9 +1124,9 @@ impl Window {
                 self.clicked_at = None;
             }
             match spot {
-                Some(Spot::All) => {
-                    self.mark = Spot::All;
-                    out.push(Action::TakeAll);
+                Some(Spot::All(place)) => {
+                    self.mark = Spot::All(place);
+                    take_all_of(view, place, out);
                     self.clicked_at = None;
                 }
                 Some(Spot::Key(_)) => {}
@@ -1127,8 +1190,8 @@ impl Window {
             Spot::Found(i) => out.push(Action::Take(i)),
             Spot::Near(id) => {
                 let holds = view.near_of(id).map_or(false, |t| view.opens(&t));
-                let open = view.opened.map_or(false, |o| o.id == id);
-                if holds && !open {
+                let shown = view.shown_id(id).is_some();
+                if holds && !shown {
                     out.push(Action::Open(id));
                 } else if !holds {
                     out.push(Action::PickUp(id));
@@ -1243,14 +1306,22 @@ impl Window {
                 }
             }
         }
-        // E is the window's only without a container or an open garment (with one it is loot's: take all, or close)
-        let loot = view.found.is_some() || view.opened.is_some();
-        if pressed & KEY_RESTART != 0 || (pressed & KEY_E != 0 && !loot) {
+        // E is the window's only without a container (with one it is loot's: take all, or close); with the mark in a section it takes all
+        // of that one
+        let loot = view.found.is_some();
+        let e = pressed & KEY_E != 0 && !loot;
+        if pressed & KEY_RESTART != 0 || e {
+            let section = if e && pressed & KEY_RESTART == 0 { self.section(view) } else { None };
             match self.carry {
                 Some(held) => {
                     let mark = self.mark;
                     self.put(view, &held, Some(mark), false, half, out);
                     self.carry = None;
+                }
+                None if section.is_some() => {
+                    if let Some(id) = section {
+                        out.push(Action::TakeLying(id));
+                    }
                 }
                 None => match self.mark {
                     Spot::Cell(c) => {
@@ -1259,16 +1330,16 @@ impl Window {
                             out.push(Action::Use(named));
                         }
                     }
-                    // (by keys an open garment is taken by the second Enter, as by the second click)
+                    // (by keys a shown garment is taken from its head by Enter, as by the second click)
                     Spot::Near(id) => {
-                        if view.opened.map_or(false, |o| o.id == id) {
+                        if view.shown_id(id).is_some() {
                             out.push(Action::PickUp(id));
                         } else {
                             self.once(view, Spot::Near(id), out);
                         }
                     }
                     Spot::Found(i) => out.push(Action::Take(i)),
-                    Spot::All => out.push(Action::TakeAll),
+                    Spot::All(place) => take_all_of(view, place, out),
                     _ => {}
                 },
             }
@@ -1278,6 +1349,16 @@ impl Window {
             if let Spot::Cell(c) = self.mark {
                 out.push(Action::Drop(view.named(c)));
             }
+        }
+    }
+
+    // The shown garment whose section the mark is in: on its head, a cell of its grid, or its "take all".
+    fn section(&self, view: &View) -> Option<u32> {
+        match self.mark {
+            Spot::Cell(c) => view.shown_in(c.place).map(|o| o.id),
+            Spot::All(place) => view.shown_in(place).map(|o| o.id),
+            Spot::Near(id) => view.shown_id(id).map(|o| o.id),
+            _ => None,
         }
     }
 
@@ -1324,8 +1405,8 @@ impl Window {
             for t in l.tiles.iter() {
                 look(t.spot, t.at, LEFT);
             }
-            if let Some(a) = l.all {
-                look(Spot::All, a, LEFT);
+            for a in l.all.iter() {
+                look(Spot::All(a.0), a.1, LEFT);
             }
             if self.carry.is_some() {
                 look(Spot::Ground, Rect::new(l.ground.x, l.ground.y, l.ground.w, l.title), LEFT);

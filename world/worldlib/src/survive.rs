@@ -175,8 +175,8 @@ pub struct Event {
 }
 
 // What the bag and container windows ask for (Survival::act): applied at the start of the next step.
-// A thing is named by its cell (survival::bag): a place on the body, a cell of a worn garment's grid, or of the grid of the garment that is
-// open where it lies (place LYING).
+// A thing is named by its cell (survival::bag): a place on the body, a cell of a worn garment's grid, or of the grid of a garment that is
+// shown where it lies (place LYING + its slot).
 #[derive(Clone, Copy)]
 pub enum Action {
     Select(Cell),       // the marked cell of the bag window (X drops what is in it)
@@ -185,11 +185,12 @@ pub enum Action {
     Move { from: Cell, to: Cell, turned: bool, count: u16 }, // move, merge or split; onto what is worn or held: change with it
     Drop(Cell),         // with all that is in it
     Bind(usize, Cell),  // key 1 is 0: it names that kind of thing from now on
-    Open(u32),          // a garment with things in it that lies near (Ground::id)
+    Open(u32),          // a garment that lies near (Ground::id) is to be shown with its grid
     Take(usize),        // one thing of the open container
-    TakeAll,
+    TakeAll,            // all of the open container,
+    TakeLying(u32),     // or of a shown garment (Ground::id)
     Close,              // the windows
-    // what lies within reach, by its Ground::id: into any room; `count` of it to a cell (one's own, or of the opened garment); into any
+    // what lies within reach, by its Ground::id: into any room; `count` of it to a cell (one's own, or of a shown garment); into any
     // room and onto a key
     PickUp(u32),
     TakeGround { id: u32, to: Cell, turned: bool, count: u16 },
@@ -649,7 +650,7 @@ impl Survival {
                 self.own_keys(pressed, ch);
             } else {
                 self.bind_aboard(pressed);
-                if riding && (self.bag_open || self.loot.container.is_some() || self.loot.opened.is_some()) {
+                if riding && (self.bag_open || self.loot.container.is_some()) {
                     self.close_container();
                     self.bag_open = false;
                 }
@@ -749,7 +750,7 @@ impl Survival {
             reload: pressed & KEY_R != 0 && !busy && free && !self.lie_between, // (in a window R turns a thing)
             // with only the bag open E is the window's (survhud.rs); with a container open it is loot's
             // (at a window it waits for whether it is held: survive_window.rs)
-            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none() && self.loot.opened.is_none()),
+            interact: ((pressed & KEY_E != 0 && self.leap_hold.is_none()) || self.use_late) && !climbing && (!riding || stands) && !(self.bag_open && self.loot.container.is_none()),
             interact_held: input.keys & KEY_E != 0 && !climbing && (!riding || stands),
             wheel: if free && !zooming { input.wheel } else { 0 },
         };
@@ -835,6 +836,8 @@ impl Survival {
             }
         }
         self.rounds_step(dt, world);
+        // (after all that may have moved, taken or let fall something: the garments that the window shows with their grids)
+        self.show_lying();
         // the figure wears what is worn (what was chosen for it gives the colours)
         ch.wear(crate::clothes::worn(&self.bag.list, &ch.chosen));
         // last, so that whoever was hit in this step is already falling in this frame's picture
@@ -1007,15 +1010,11 @@ impl Survival {
             self.event(EventKind::Torch, x, y, z, 0.0);
         }
         if pressed & KEY_I != 0 {
-            if self.loot.container.is_some() || self.loot.opened.is_some() {
+            if self.loot.container.is_some() {
                 self.close_container();
                 self.bag_open = false;
             } else {
                 self.bag_open = !self.bag_open;
-                // a garment with things in it that lies near is open beside what one wears
-                if self.bag_open {
-                    self.loot.opened = self.garment_near();
-                }
             }
         }
         if pressed & KEY_BRAKE != 0 && self.bag_open {
@@ -1072,7 +1071,7 @@ impl Survival {
 
     // Is the bag or a container open (the mouse belongs to it)?
     pub fn ui_open(&self) -> bool {
-        self.bag_open || self.loot.container.is_some() || self.loot.opened.is_some()
+        self.bag_open || self.loot.container.is_some()
     }
 
     pub fn event(&mut self, kind: EventKind, x: f64, y: f64, z: f64, amount: f64) {

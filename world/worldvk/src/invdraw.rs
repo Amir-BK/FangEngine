@@ -8,7 +8,7 @@ use survival::bag::{self, Cell, Verdict, FITTED, HANDS};
 use survival::fit;
 use survival::item::{self, ItemId, Kind};
 use survival::weapon;
-use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, View, Window, LEFT, MIDDLE, RIGHT};
+use worldlib::invwin::{drop_verdict, key_verdict, verdict, Goes, Held, Layout, Pane, Rect, Spot, Tile, View, Window, LEFT, MIDDLE, OF_CONTAINER, RIGHT};
 
 use crate::invpics::Pictures;
 use crate::screen::WHITE;
@@ -174,8 +174,10 @@ fn contents(gpu: &mut Gpu, l: &Layout, pics: &Pictures, view: &View, p: Pane, he
         return;
     }
     let clip = l.views[p.column as usize];
-    let list = if p.place == bag::LYING { view.opened.map_or(view.list, |o| o.cargo) } else { view.list };
-    let of = if p.place == bag::LYING { bag::INSIDE } else { p.place };
+    let (list, of) = match view.shown_in(p.place) {
+        Some(o) => (o.cargo, bag::INSIDE),
+        None => (view.list, p.place),
+    };
     for e in list.iter() {
         if e.place != of {
             continue;
@@ -207,6 +209,28 @@ fn heads(gpu: &mut Gpu, l: &Layout) {
             gpu.hud_label(h.at.x + h.at.w - note, h.at.y + (h.at.h - 7 * l.small) / 2, l.small, GREY, 1.0, &h.note);
         }
     }
+}
+
+// The head of a shown garment's section: its picture, its name, the cells used of all; the "take all" at its right end is drawn with the
+// others.
+fn section_head(gpu: &mut Gpu, l: &Layout, pics: &Pictures, t: Tile, clip: Rect, alpha: f32) {
+    let all = match t.spot {
+        Spot::Near(_) => l.views[LEFT as usize].x + l.views[LEFT as usize].w - t.at.x,
+        _ => t.at.w,
+    };
+    fill(gpu, Rect::new(t.at.x, t.at.y + 1, all, t.at.h - 2), clip, WHITE, 0.13);
+    let side = t.at.h - 2;
+    pics.item_within(gpu, t.item, Rect::new(t.at.x + 1, t.at.y + 1, side, side), side, alpha);
+    if t.at.y < clip.y || t.at.y + 7 * l.text > clip.y + clip.h {
+        return;
+    }
+    let note = format!("{}/{}", t.used, t.cells);
+    let wide = gpu.hud_label_width(l.small, &note);
+    let x = t.at.x + side + 2 * l.small + 2;
+    let words = item::def(t.item).name;
+    let s = fitting(gpu, l.text, words, t.at.x + t.at.w - x - wide - 4 * l.small);
+    gpu.hud_label(x, t.at.y + (t.at.h - 7 * s) / 2, s, WHITE, alpha, words);
+    gpu.hud_label(t.at.x + t.at.w - wide - 2 * l.small, t.at.y + (t.at.h - 7 * l.small) / 2, l.small, GREY, alpha, &note);
 }
 
 fn scrollbar(gpu: &mut Gpu, l: &Layout, win: &Window, k: usize, all: Rect) {
@@ -337,7 +361,8 @@ fn hint(view: &View, win: &Window) -> &'static str {
     if win.carry.is_some() {
         return "Arrows move   M put down   R turn   Ctrl half   I close";
     }
-    let loot = view.found.is_some() || view.opened.is_some();
+    // (beside a container E takes all of that, wherever the mark is)
+    let loot = takes_all(view, win);
     if view.shared.is_some() {
         return shared_hint(view, win, loot);
     }
@@ -345,9 +370,8 @@ fn hint(view: &View, win: &Window) -> &'static str {
         Spot::Cell(c) if c.place == FITTED && view.thing(c).is_some() => "Click or Enter take off   M move   drag to a cell   X drop",
         Spot::Cell(c) if view.is_for_the_gun(c) => "Double click or Enter fit   drag to the gun   M move   X drop",
         Spot::Near(id) => {
-            let open = view.opened.map_or(false, |o| o.id == id);
-            if open {
-                "Double click or Enter take   M move   drag to a cell   I close"
+            if view.shown_id(id).is_some() {
+                if loot { "Double click or Enter take   M move   drag to a cell   I close" } else { "Double click or Enter take   M move   E take all   I close" }
             } else if view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) {
                 "Click or Enter open   double click take   M move   I close"
             } else {
@@ -355,7 +379,7 @@ fn hint(view: &View, win: &Window) -> &'static str {
             }
         }
         Spot::Found(_) => "Click or Enter take   M move   E take all   I close",
-        Spot::All => "Enter or E take all   I close",
+        Spot::All(_) => "Enter or E take all   I close",
         _ => {
             if loot {
                 "Enter use   M move   X drop   E take all   I close"
@@ -364,6 +388,11 @@ fn hint(view: &View, win: &Window) -> &'static str {
             }
         }
     }
+}
+
+// Would E take all of something here: of the container, or of the section that the mark is in?
+fn takes_all(view: &View, win: &Window) -> bool {
+    view.found.is_some() || matches!(win.mark, Spot::Cell(c) if view.shown_in(c.place).is_some())
 }
 
 // The same in a shared world, where nothing can be eaten, drunk or bound up yet: what is used is taken in hand, clothes are worn.
@@ -380,15 +409,15 @@ fn shared_hint(view: &View, win: &Window, loot: bool) -> &'static str {
             }
         }
         Spot::Near(id) => {
-            if view.opened.map_or(false, |o| o.id == id) {
-                "Double click or Enter take   M move   drag to a cell   I close"
+            if view.shown_id(id).is_some() {
+                "Double click or Enter take   M move   E take all   I close"
             } else if view.near_of(id).map_or(false, |t| bag::grid(t.item).0 > 0) {
                 "Click or Enter open   double click take   M move   I close"
             } else {
                 "Click or Enter take   M move   drag to a cell   I close"
             }
         }
-        Spot::All => "Enter or E take all   I close",
+        Spot::All(_) => "Enter or E take all   I close",
         _ => "M move   I close",
     }
 }
@@ -467,21 +496,22 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
         contents(gpu, l, pics, view, l.panes[i], held);
     }
     // what lies about, and the container's things
-    for t in l.tiles.iter() {
+    for &t in l.tiles.iter() {
         let alpha = if is_held(held, t.spot) { 0.3 } else { 1.0 };
+        if t.head {
+            section_head(gpu, l, pics, t, left, alpha);
+            continue;
+        }
         thing(gpu, l, pics, t.at, t.item, t.count, t.turned, left, alpha);
         if t.holds {
-            // a garment with room: full or empty, and open. (A shared world does not say what is in one that is not open.)
+            // a garment with room: full or empty. (What is in one that a server has not told of yet is not known: no mark.)
             let d = (l.cell / 5).max(4);
             let mark = Rect::new(t.at.x + 3, t.at.y + 3, d, d);
             if t.full {
                 fill(gpu, mark, left, WHITE, 0.9);
-            } else if view.shared.is_none() || t.open {
+            } else if t.known {
                 edge(gpu, mark, 1, left, WHITE, 0.9);
             }
-        }
-        if t.open {
-            edge(gpu, shrink(t.at, 1), 2, left, YELLOW, 0.8);
         }
     }
     let empty_ground = view.near.is_empty();
@@ -491,17 +521,23 @@ pub fn draw<F: Fn(&mut Gpu)>(gpu: &mut Gpu, win: &Window, view: &View, l: &Layou
             gpu.hud_label(left.x + 3, y, l.small, DIM, 1.0, "nothing within reach");
         }
     }
-    if let Some(a) = l.all {
-        let none = match view.found {
-            Some(f) => f.items.is_empty(),
-            None => view.opened.map_or(true, |o| o.cargo.is_empty()),
-        };
+    for &(place, a) in l.all.iter() {
+        // (a section has one only while there is something in it; the container's also says that it is empty)
+        let container = place == OF_CONTAINER;
+        let none = container && view.found.map_or(true, |f| f.items.is_empty());
         if a.y >= left.y && a.y + a.h <= left.y + left.h {
-            let words = if none { "empty" } else { "E  take all" };
+            let words = if none {
+                "empty"
+            } else if container {
+                "E  take all"
+            } else {
+                "take all"
+            };
             if !none && win.by_mouse && a.has(win.px, win.py) {
                 fill(gpu, a, left, WHITE, 0.2);
             }
-            gpu.hud_label(a.x + 3, a.y + (a.h - 7 * l.text) / 2, l.text, if none { DIM } else { WHITE }, 1.0, words);
+            let x = if container { a.x + 3 } else { a.x + a.w - gpu.hud_label_width(l.text, words) - 3 };
+            gpu.hud_label(x, a.y + (a.h - 7 * l.text) / 2, l.text, if none { DIM } else { WHITE }, 1.0, words);
         }
     }
     scrollbar(gpu, l, win, 0, all);

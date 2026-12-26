@@ -1,12 +1,12 @@
 // onlinebag - the inventory window in a shared world: the same window as single player's (worldlib's invwin, drawn by invdraw.rs), with
-// the hotbar. The bag and the garment that one looks into are the server's (led.rs), and what is done in the window is a wish to it
+// the hotbar. The bag and the garments that one looks into are the server's (led.rs), and what is done in the window is a wish to it
 // (worldlib's invshared, which also says what the colours and the lines say there): a thing lies where it was put once the server says so.
 //
-// I opens and closes it; with it open one looks into the nearest garment with room inside that can be reached, and E takes all of it. 1 to 9
-// take in hand, put away or put on, with the window open or not. The figure stands while it is open.
+// I opens and closes it; with it open one looks into every garment within reach, and those with things in them are sections of the window.
+// 1 to 9 take in hand, put away or put on, with the window open or not. The figure stands while it is open.
 
 use fang::color::Color;
-use fang::host::{Input, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_E, KEY_I};
+use fang::host::{Input, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_CTRL, KEY_I};
 use fangvk::gpu::Gpu;
 use survival::bag::Entry;
 use survival::item;
@@ -15,7 +15,6 @@ use worldlib::invshared::{self, Around, Asking};
 use worldlib::invwin::Window;
 use worldlib::led::Led;
 use worldlib::people::Outfit;
-use worldlib::survive::Action;
 use worldlib::world::World;
 
 use crate::invpics::Pictures;
@@ -68,11 +67,9 @@ impl BagView {
         }
         if pressed & KEY_I != 0 && led.placed {
             led.bag_open = !led.bag_open;
-            let near = if led.bag_open { self.around.garment_near(led) } else { 0 };
-            led.look_into(near);
         }
         // (also when Escape has shut the window)
-        self.around.keep(led);
+        self.around.keep(led, input.dt);
         // (a copy: what is asked for changes the led)
         let mine = led.bag.copy();
         let view = self.around.view(&mine, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);
@@ -93,14 +90,6 @@ impl BagView {
             if let Some(p) = self.pics.as_mut() {
                 p.tint(ch.chosen);
                 p.dress(self.outfit, [None; 2]);
-            }
-            // E with a garment open: all of it, or shuts an empty one (without one it is the window's)
-            if pressed & KEY_E != 0 && self.around.open != 0 {
-                if self.around.cargo.is_empty() {
-                    led.look_into(0);
-                } else {
-                    self.asking.act(&view, led, Action::TakeAll);
-                }
             }
             let keys = Layout::new(width, height).keys(true);
             let mut asks = Vec::new();
@@ -156,9 +145,10 @@ impl BagView {
         for t in self.around.near.iter() {
             line.push_str(&format!(" {}:{}x{}", t.id, item::WORDS[t.item as usize], t.count));
         }
-        if self.around.open != 0 {
-            line.push_str(&format!(" | open {}:{}", self.around.open, item::WORDS[self.around.what as usize]));
-            for e in self.around.cargo.iter() {
+        let view = self.around.view(&led.bag, invshared::swims(led), self.outfit, self.asking.home(), self.asking.selected);
+        for o in view.shown.iter() {
+            line.push_str(&format!(" | open {}:{}", o.id, item::WORDS[o.item as usize]));
+            for e in o.cargo.iter() {
                 line.push_str(&format!(" {},{}:{}x{}", e.x, e.y, item::WORDS[e.item as usize], e.count));
             }
         }
