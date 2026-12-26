@@ -492,7 +492,7 @@ and no oftener than every 12 steps. `netplay` puts them into `Session::heard`; w
 
 Everything of V4a and V4b holds; this says what is different in the air. The physics is V1's and V3's (`ride::fly`, `ride::dive`) and is not touched.
 
-**Kinds** in `fleet.rs`: 2 is kept for boats, `PLANE` 3, `HELICOPTER` 4, and `DIVER` 5, which is a ride and a `Roll` but never has a home or a record.
+**Kinds** in `fleet.rs`: `BOAT` 2 (below), `PLANE` 3, `HELICOPTER` 4, and `DIVER` 5, which is a ride and a `Roll` but never has a home or a record.
 
 **Which there are:** one An-2 and one helicopter on every airfield's spots (`flight::spot`), named by the chunk that the spot is in and `n` 0. Air traffic (`traffic.rs`) stays off in a shared world.
 
@@ -533,6 +533,26 @@ A diver is in the same list: `id` is 2^31 + his number, and the fields are his: 
 **Seen and heard:** aircraft on their spots, in the air, alone and as wrecks; propellers and rotors by `wheel`; the nearest two others' engines, which one hears for as far as one sees them; divers with their canopies and postures, the colours by the player's number; a canopy lies where one came down for as long as in the game for one; names over the aircraft as over a car.
 
 **Checks.** `check-step`: `fleet`'s aircraft, with and without somebody at the stick, and a jump from them, on four builds. `check-together`, a lane of its own: one flies the An-2 with three aboard; one pulls, one leaves it to the device, one goes out too low and is carried off; the pilot jumps too, the aircraft comes down alone and its wreck is told to all; then a helicopter, whose passenger takes the stick in the air. Every `Ride` that is told is, bit for bit, what the game had at that input. `check-saves`: an aircraft left in a field, and a player saved in one that flies.
+
+#### Boats and the ferry (V4d)
+
+The rules are in `fleetboat.rs`; server and clients call them through `fleet.rs`, as for every kind. Everything of V4a and V4b holds; this says what is different on the water. The physics is the game for one's (`ride::sail`) and is not touched.
+
+**Which there are:** the boats of the game for one: 143 rowing boats, 16 motor boats, the ferry at her landing. They are not found chunk by chunk: `boats::survey` goes once round the coast (0.1 to 0.2 s, when the fleet is switched on) and names 158 berths; a berth's boats are worked out when somebody first asks about a chunk they could lie in (1 to 3 ms). The answer does not depend on who asked when. `Home::n` is the number within the chunk, a `Stand`'s `style` says which kind of boat (`ROW`, `MOTOR`, `FERRY`).
+
+**Solid** while she lies: a small boat is one box, the ferry her hull, rails and wheelhouse, over two or three chunks. Her deck is something to stand on (`World::rafts`), wherever she lies and only while she does.
+
+**The ride** is `BoatRide` (85 bytes). With nobody at the wheel nothing is pressed, and she glides until she is slower than 3 units a second; then she lies there, and a record says so. She stays where she is when the server starts again, on the open sea too.
+
+**Places:** rowing boat 2 (at the oars, looking aft; on the stern bench, facing the rower), motor boat 4 (at the wheel, beside it, two on the bench behind), ferry 8 (in the wheelhouse; seven who stand at the rail and look out). `fleetboat::place_of` says where, how high and which way.
+
+**Getting off** below 90 units a second: ashore, if dry or shallow ground is within a few steps; else on to the ferry's deck, if she lies; else into the water beside the boat, swimming. So that the last one off the ferry finds a deck under him, **the server lets her lie first**: with nobody else aboard and slow enough to get off, the record is put as standing before `fleet::beside` is asked. Who gets off while others stay aboard and no shore is near is in the water.
+
+**Told:** a `Roll` as for a car. `wheel` is the steering, `speed` the way she makes ahead; `pitch` and `roll` carry the oars' place in the stroke and how hard the engine works (`fleetboat::told`, back again with `parts`). How high she floats, her swell, trim and lean each client works out from the water it has: nothing of that is a rule.
+
+**Zombies:** a motor boat and the ferry are heard as a car is, a rowing boat is not. Who sits in a rowing boat can be seen and caught, as on a bicycle; in the other two not.
+
+**Checked** in `stepcheck`'s `boats.rs`, on four builds: a shared world has the boats of the game for one; eleven of them go out and are left, with the same bits in both kinds of world at every step; solid and listed once wherever they lie; whoever gets out stays where he was put; the last one off the ferry stands on her deck.
 
 ### In steps
 
