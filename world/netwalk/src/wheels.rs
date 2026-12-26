@@ -639,14 +639,15 @@ fn about(g: &Gang, k: usize, from: [f64; 3], reverse: &mut bool) -> u8 {
     if *reverse { 0 } else { 255 }
 }
 
-// One at the wheel of a car among zombies, alone: they hear it when it moves, and none of them sees him.
+// Two in a car among zombies, one at the wheel and one beside him: they hear it when it moves, and none of them sees either.
 fn driver(stamp: u32, url: &str, word: &str, kept: &str) {
     let mut check = Check::new();
     let homes = homes(kept);
     let mut g = Gang::new(url, word, stamp, kept);
-    check.line(g.arrive(0), "one comes, beside a car");
+    check.line(g.arrive(0), "two come, beside a car");
     g.run(1.0);
-    check.line(g.board(0, homes[0], 0), "and gets in");
+    let both = g.board(0, homes[0], 0) && g.board(1, homes[0], 0);
+    check.line(both && g.all[0].place == 0 && g.all[1].place != 0 && g.all[1].id == g.all[0].id, "and get in, the second beside the driver");
     // (for 10 s after one has come no zombie takes notice)
     g.run(11.0);
     let off = |z: &horde::Z, g: &Gang| g.all[0].own.map_or(1.0e9, |p| horde::flat(&z.at, &p));
@@ -682,8 +683,8 @@ fn driver(stamp: u32, url: &str, word: &str, kept: &str) {
         watch(&g, &mut pursued);
         nearest = g.all[0].herd.iter().fold(nearest, |n, z| n.min(off(z, &g)));
     }
-    let caught = g.all[0].said.iter().any(|s| matches!(s, Said::Moved(_)));
-    check.line(nearest < 300.0 && pursued == 0 && !caught && g.all[0].id != 0, &format!("zombies come up to {:.1} m from the driver: none is ever after him, and he is not caught", nearest * 0.03));
+    let caught = g.all.iter().any(|w| w.said.iter().any(|s| matches!(s, Said::Moved(_))));
+    check.line(nearest < 300.0 && pursued == 0 && !caught && g.all[0].id != 0 && g.all[1].id != 0, &format!("zombies come up to {:.1} m from the car: none is ever after the driver or the one beside him, and neither is caught", nearest * 0.03));
     end(&check);
 }
 

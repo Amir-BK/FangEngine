@@ -2,7 +2,7 @@
 # Checks the zombies of the multiplayer server (world/worldserver's horde.rt, world/minds) with world/netwalk's scripted players, on five servers at once: three players in two
 # towns (all are told the same, they come into the world out of sight, one goes for a player and then for the other one, they are the same after a restart); the killed (away for
 # 20, 30 and 40 min, here 60 times sooner, never back where somebody is, and dead after a restart too); arcade's against hardcore's, which are slower; and 16 players in
-# 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms; and cars and bicycles (heard, a driver left alone, a cyclist caught). About 3 min.
+# 16 towns on a server that is kept to one processor, whose steps have to stay under 33 ms; and cars and bicycles (heard, who is in a car left alone, a cyclist caught). About 3 min.
 #   bash tools/check-horde.sh [--no-build] [--only LANE[,LANE ...]] [SECONDS]   lanes: meet killed pace full fists heard driver cyclist (drivers only when named); how long the 16 walk, 40 if not given; after tools/build-server.sh
 # Linux; from Git Bash through tools/wsl.sh.
 [ "${1:-}" = "--help" ] && { sed -n '2,7p' "$0"; exit 0; }
@@ -58,7 +58,7 @@ wheels() {
   return $rc
 }
 heard() { wheels heard $((PORT + 6)) heard "hits:0 foot:0 falls:0 foot:0 bike:5"; }
-driver() { wheels driver $((PORT + 7)) driver "car:0"; }
+driver() { wheels driver $((PORT + 7)) driver "car:0 foot:0"; }
 cyclist() { wheels cyclist $((PORT + 8)) cyclist "bike:0 foot:0 bike:1 foot:1 bike:2 foot:2 bike:3 foot:3"; }
 meet() {
   local url=ws://127.0.0.1:$PORT/ rc=0
