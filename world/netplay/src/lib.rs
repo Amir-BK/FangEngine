@@ -206,9 +206,11 @@ impl Session {
                     led.convoy.rolls(step, r.id, &fleet::Rolled { x: r.x, y: r.y, z: r.z, yaw: r.angle, pitch: r.pitch, roll: r.roll, wheel: r.steer, speed: r.speed });
                 }
             }
-            Tell::Seated { id, place, .. } => led.convoy.seated(id, place),
-            // (driving is not here yet)
-            Tell::Ride { .. } => {}
+            Tell::Seated { turn, id, place } => led.seated(turn, id, place),
+            // (bits that are no state, or a kind of vehicle that this game does not know, are let be)
+            Tell::Ride { answered, id, kind, bits, .. } => {
+                let _ = led.driven(world, body, answered, id, kind, &bits);
+            }
             Tell::Heard { what, loud, x, y, z } => {
                 if self.heard.len() < HEARD_MOST {
                     self.heard.push(Heard { what: what, loud: loud, at: Seen { x: x, y: y, z: z, yaw: 0, speed: 0, aside: 0, state: 0 }.place() });
@@ -243,8 +245,11 @@ impl Session {
             self.throng.advance(at);
         }
         led.convoy.advance(self.company.now());
-        for (seq, press) in led.out.drain(..) {
-            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch, turn: 0 }));
+        for why in led.said.drain(..) {
+            self.notices.push(why.to_string());
+        }
+        for (seq, press, turn) in led.out.drain(..) {
+            self.out.push(ask::write(&Ask::Step { seq: seq, ahead: press.ahead, aside: press.aside, held: press.held, yaw: press.yaw, pitch: press.pitch, turn: turn }));
         }
         for w in led.wishes.drain(..) {
             self.out.push(ask::write(&match w {
@@ -257,6 +262,8 @@ impl Session {
                     Ask::Pick { id: id, place: cell.place, x: cell.x, y: cell.y, turned: turned as u8 }
                 }
                 Wish::Open { id } => Ask::Open { id: id },
+                Wish::Board { id, home, place } => Ask::Board { kind: home.kind, area_x: (home.cx + 32768) as u16, area_y: (home.cy + 32768) as u16, n: home.n, id: id, place: place },
+                Wish::Leave => Ask::Leave,
             }));
         }
         for (lot_x, lot_y) in led.shelves.ask.drain(..) {
