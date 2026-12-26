@@ -225,9 +225,9 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         put(BOOKSHELF, wall, 215.0, 46.0, 12.0, 70.0, 1);
         put(SOFA, w - 32.0, 340.0, 62.0, 28.0, 27.0, 3);
         // a table to fill in papers at
-        put(TABLE, 330.0, 210.0, 62.0, 34.0, 25.0, 0);
-        put(CHAIR, 330.0, 184.0, 15.0, 15.0, 30.0, 0);
-        put(CHAIR, 330.0, 236.0, 15.0, 15.0, 30.0, 2);
+        put(TABLE, 312.0, 210.0, 62.0, 34.0, 25.0, 0);
+        put(CHAIR, 312.0, 184.0, 15.0, 15.0, 30.0, 0);
+        put(CHAIR, 312.0, 236.0, 15.0, 15.0, 30.0, 2);
         put(COAT_STAND, 28.0, d - 30.0, 12.0, 12.0, 54.0, 2);
     } else if kind == FILES && s.civic == HARBOUR_OFFICE {
         for x in [46.0, 188.0] {

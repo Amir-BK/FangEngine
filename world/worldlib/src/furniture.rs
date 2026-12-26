@@ -431,7 +431,7 @@ fn seat(k: &Kit, b: &mut Batch, c: &Paints, col: Color, shade: Color, cushions: 
     let hd = k.d * 0.5;
     let arm = if k.w > 40.0 { 7.0 } else { 6.0 };
     k.legs(b, c.wood_dark, 1.0, 2.5, 3.5);
-    k.cube(b, MAT_PLAIN, shade, -hw + arm, hw - arm, -hd + 1.0, hd - 0.5, 3.5, 10.0);
+    k.cube(b, MAT_PLAIN, shade, -hw + arm, hw - arm, -hd + 6.0, hd - 0.5, 3.5, 10.0);
     let cw = (k.w - 2.0 * arm) / cushions as f64;
     for i in 0..cushions {
         let u0 = -hw + arm + i as f64 * cw;

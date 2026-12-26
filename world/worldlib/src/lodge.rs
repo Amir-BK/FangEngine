@@ -180,10 +180,10 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
         add(ARMCHAIR, 318.0, 470.0, 30.0, 28.0, 25.0, 0);
         add(COFFEE_TABLE, 318.0, 510.0, 34.0, 20.0, 13.0, 0);
         add(ARMCHAIR, 318.0, 550.0, 30.0, 28.0, 25.0, 2);
-        add(BOOKSHELF, 230.0, 590.0, 46.0, 12.0, 60.0, 1);
-        add(BOOKSHELF, 343.0, 590.0, 46.0, 12.0, 60.0, 3);
+        add(BOOKSHELF, 226.0, 590.0, 46.0, 12.0, 60.0, 1);
+        add(BOOKSHELF, 350.0, 603.0, 46.0, 12.0, 60.0, 3);
         add(PLANT, 232.0, 420.0, 14.0, 14.0, 30.0, 0);
-        add(DRESSER, 343.0, 170.0, 40.0, 17.0, 25.0, 3);
+        add(DRESSER, 348.0, 170.0, 40.0, 17.0, 25.0, 3);
         return;
     }
     let fire = (HEARTH[2] + HEARTH[3]) * 0.5;

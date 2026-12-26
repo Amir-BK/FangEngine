@@ -106,10 +106,10 @@ pub fn furnish(plan: &HousePlan, s: &HouseSpec, seed: u32, floor: usize, room: u
     } else if kind == WATCHROOM {
         piece(seed, floor, room, DESK, 120.0, OUTER_T + 15.0, [56.0, 28.0, 26.0], 0, out);
         piece(seed, floor, room, CHAIR, 120.0, 54.0, [15.0, 15.0, 30.0], 2, out);
-        piece(seed, floor, room, WARDROBE, 50.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
+        piece(seed, floor, room, WARDROBE, 45.0, d - OUTER_T - 11.0, [38.0, 20.0, 62.0], 2, out);
     } else if kind == SPARES {
         piece(seed, floor, room, COUNTER, 118.0, d - OUTER_T - 13.0, [80.0, 24.0, 27.0], 2, out);
-        piece(seed, floor, room, WARDROBE, 50.0, OUTER_T + 11.0, [38.0, 20.0, 62.0], 0, out);
+        piece(seed, floor, room, WARDROBE, 45.0, OUTER_T + 11.0, [38.0, 20.0, 62.0], 0, out);
     } else if kind == LANTERN {
         piece(seed, floor, room, COUNTER, 130.0, d - OUTER_T - 9.0, [48.0, 16.0, 20.0], 2, out);
     }
