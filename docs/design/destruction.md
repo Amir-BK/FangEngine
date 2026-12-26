@@ -2,7 +2,7 @@
 
 Asked for on 26 December 2026: the breaking that is there is liked and is to grow. Trees are not to vanish, houses are to be destructible, fire is to spread, and zombie sieges need mechanics and rules.
 
-**Status:** D1 (trees) is being built; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
+**Status:** D1 (trees) is built and waits for the owner; the rest is a plan. The owner answered the four questions of the plan on 26 December 2026 ("Decided", at the end). Each slice is shown with pictures before it is merged.
 
 ## The idea
 
@@ -30,6 +30,16 @@ Everything that stands has a strength already: wall pieces, doors, boards, cubes
    the boughs. So a piece of wood costs about three blows, as before, and a tree is worth two to three times as many pieces and as many blows.
 5. **It slows, and stops nobody on foot.** One clambers over a log at 0.4 of one's speed and through its crown at 0.6; so do zombies, and nobody needs a way round. Only where a thick trunk lies too high to climb (46 units) and too low to walk under (52) does it stop a body: of 205 trees 4 % of their length, never more than 27 % of one. It stops cars, and shots that go low: cover for who lies or crouches. So a belt of felled trees is worth something and is never a wall that cannot be broken.
 6. **How long.** A log stays as long as its tree is gone: for the session, and beyond it near a base (a line `log` in `fang-base.txt`). At most 120; then the one farthest from the player goes.
+
+**As built** (26 December 2026). Rules: `survival/src/timber.rs`; where a log is and how it falls: `worldlib/src/logs.rs`; what it hits, chopping it up: `survive_timber.rs`; as something in the way: `logwalk.rs`; one entry for whatever a tree, a fire, a zombie or a car breaks:
+`survive_harm.rs`. Checks: `survivalcheck timber logs treesounds`. What came to it while building:
+
+- Whoever sits in a car loses 20 under the trunk and nothing under the crown. Under a roof, or beside a cube that holds the trunk up, nobody is hurt; the cube loses half its strength. Zombies that a tree kills count as the player's.
+- When what a log leans on goes (a cube is broken, a wall falls), it falls on, and hits again. What hangs in the air beyond a length that is cut comes down with it, and gives its wood.
+- A car that fells a young tree (radius under 14) sends it 70 degrees to the side the tree is on, so that it does not run into its own log. A car or a bicycle that a tree has come down on can drive out of it.
+- A log counts as something in the way only once it lies. Feet go over it as over a hump, up to 46 units; cars, boats, aircraft and parachutists meet boxes along it; sight and shots meet the trunk, never the leaves; a stump stops neither. Bots look for a way round where a trunk is a wall.
+- Felled trees stay felled in a new life, and so do their logs. A tree that is put back (the console's `undo`) takes its log with it.
+- 120 logs with 120 walkers cost about 25 microseconds a step; with none felled nothing is asked and every picture is as before.
 
 ## Houses
 
