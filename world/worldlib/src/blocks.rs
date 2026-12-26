@@ -505,19 +505,42 @@ fn draw_one(b: &Built, ox: f64, oy: f64, near: bool, seed: usize, out: &mut Batc
     let worn = 0.55 + 0.45 * b.left.max(0.0).min(1.0);
     let col = shade(if metal { Color::rgb(126, 134, 142) } else { Color::rgb(166, 122, 74) }, worn);
     if b.kind == STAIRS {
+        const LIP: f64 = 2.2;
         for k in 0..STEPS {
             let mut c = b.part(k);
-            for side in 0..5u8 {
+            if near {
+                // a board on each step, that stands out over the one below; under it the body, darker
+                let mut lid = c;
+                lid.z0 = c.z1 - LIP;
+                match b.turn {
+                    EAST => lid.a0 -= 1.4,
+                    NORTH => lid.f0 -= 1.4,
+                    WEST => lid.a1 += 1.4,
+                    _ => lid.f1 += 1.4,
+                }
+                for side in 0..6u8 {
+                    if side != b.turn {
+                        face(b, &lid, side, 0.0, 1.0, 0.0, 1.0, 0.0, ox, oy, shade(col, if side == TOP { 1.08 } else { 0.98 }), out);
+                    }
+                }
+                c.z1 -= LIP;
+            }
+            for side in 0..if near { 4u8 } else { 5 } {
                 if side == b.turn && (k > 0 || b.hid & (1 << side) != 0) {
                     continue; // (the back is one face, that of the first step's box up to its height and the rest above it)
                 }
                 if side < 4 && side != b.turn {
                     // each step's own strip above the one below it
                     c.z0 = if k == 0 { b.foot } else { b.part(k - 1).z1 };
+                } else {
+                    c.z1 = b.part(k).z1;
                 }
                 let tone = if side == TOP { 1.05 } else if (side + 2) % 4 == b.turn { 0.8 } else { 0.92 };
                 face(b, &c, side, 0.0, 1.0, 0.0, 1.0, 0.0, ox, oy, shade(col, tone), out);
                 c.z0 = b.foot;
+                if near {
+                    c.z1 = b.part(k).z1 - LIP;
+                }
             }
         }
         if b.hid & (1 << b.turn) == 0 {

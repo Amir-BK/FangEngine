@@ -224,15 +224,16 @@ fn check_tower(rep: &mut Report, rich: bool) {
     let mut w = Walker::new(&s);
     let there = stand(&mut g, &mut w, 120.0);
     rep.line(there && boxed(&g, &s), "it has its rooms, and is still one box to a car and an aeroplane");
-    let mut flights: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    let mut flights: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut edge = 0.0;
     if let Some(h) = walk_of(&g, &s) {
         for k in 0..9 {
             for n in 0..h.stairs.len() {
                 let q = h.stairs[n];
                 if q.floor == k {
-                    let mid = (q.b.a0 + q.b.a1) * 0.5;
-                    // even flights climb to the back, odd ones to the front
-                    flights.push(if k % 2 == 0 { ((mid, q.b.f1 + 22.0), (mid, q.b.f0 - 24.0)) } else { ((mid, q.b.f0 - 22.0), (mid, q.b.f1 + 24.0)) });
+                    // up one wall, along the back one and up the other
+                    flights.push(q.way(22.0));
+                    edge = q.b.f1 + 24.0;
                 }
             }
         }
@@ -241,8 +242,10 @@ fn check_tower(rep: &mut Report, rich: bool) {
     let mut ok = w.go(&mut g, 0.0, s.front_b - 40.0) && w.on(&g, 0);
     rep.line(ok, "in at the door");
     for k in 0..flights.len() {
-        ok = ok && w.go(&mut g, (flights[k].0).0, (flights[k].0).1) && w.on(&g, k);
-        ok = ok && w.go(&mut g, (flights[k].1).0, (flights[k].1).1) && w.on(&g, k + 1);
+        for (i, p) in flights[k].iter().enumerate() {
+            ok = ok && w.go(&mut g, p.0, p.1) && (i > 0 || w.on(&g, k));
+        }
+        ok = ok && w.on(&g, k + 1);
     }
     rep.line(ok, &format!("up to the cab ({} above the ground floor)", (g.ch.z - w.floor(0)).round() as i64));
     // against each side of the cab, over the shaft's own walls
@@ -265,11 +268,13 @@ fn check_tower(rep: &mut Report, rich: bool) {
     }
     rep.line(clear == 4 && shut == 8, &format!("one sees out over the field on {} sides, and not through the walls below ({} of 8)", clear, shut));
     // back over the free side of the cab to the last flight
-    ok = ok && w.go(&mut g, 0.0, -150.0);
+    ok = ok && w.go(&mut g, 0.0, edge);
     for n in 0..flights.len() {
         let k = flights.len() - 1 - n;
-        ok = ok && w.go(&mut g, (flights[k].1).0, (flights[k].1).1) && w.on(&g, k + 1);
-        ok = ok && w.go(&mut g, (flights[k].0).0, (flights[k].0).1) && w.on(&g, k);
+        for (i, p) in flights[k].iter().rev().enumerate() {
+            ok = ok && w.go(&mut g, p.0, p.1) && (i > 0 || w.on(&g, k + 1));
+        }
+        ok = ok && w.on(&g, k);
     }
     // round the open leaf of the front door
     ok = ok && w.go(&mut g, 0.0, s.front_b - 80.0) && w.go(&mut g, 0.0, s.front_b + 120.0);

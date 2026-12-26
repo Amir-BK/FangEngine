@@ -11,7 +11,7 @@ use fang::color::Color;
 use worldgen::civic::LODGE;
 use worldgen::furnish::{furnish_room, Piece, ARMCHAIR, BOOKSHELF, CHAIR, COAT_STAND, COUNTER, OF_SEED, SOFA, TABLE, WARDROBE};
 use worldgen::hash::mix;
-use worldgen::houseplan::{Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN};
+use worldgen::houseplan::{FORM_STRAIGHT, Floor, HousePlan, Opening, Room, Stair, Wall, OPEN_BACK, OPEN_FRONT, OPEN_INNER, OPEN_WINDOW, ROOM_BATHROOM, ROOM_BEDROOM, ROOM_KITCHEN};
 
 use crate::civic::SERVICE;
 use crate::gfx::Pal;
@@ -98,7 +98,7 @@ pub fn plan(_s: &HouseSpec) -> HousePlan {
     g.wall(true, ROW, RIGHT, cw);
     g.wall(false, LEFT, 0.0, ROW);
     g.wall(false, RIGHT, 0.0, ROW);
-    g.f.stairs.push(Stair { rect: [LEFT, STAIR[0] / CELL, LEFT + 60.0 / CELL, STAIR[1] / CELL], up: 0 });
+    g.f.stairs.push(Stair { rect: [LEFT, STAIR[0] / CELL, LEFT + 60.0 / CELL, STAIR[1] / CELL], up: 0, form: FORM_STRAIGHT });
     g.hole(OPEN_FRONT, true, ch, mid, 21.0, 0, -1);
     g.hole(OPEN_BACK, true, 0.0, mid, 21.0, 0, -1);
     g.hole(OPEN_INNER, true, ROW, 160.0, 21.0, 1, 0);

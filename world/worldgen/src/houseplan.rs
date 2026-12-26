@@ -46,12 +46,27 @@ pub struct Room {
     pub rects: Vec<[f64; 4]>,
 }
 
-// A straight flight from this floor to the next over the rectangle i0, j0, i1, j1. `up` is the way one climbs: 0 towards the back
+// The forms of a stair (worldlib's stairs.rs has their shapes). The flipped one has its foot on the other side.
+pub const FORM_STRAIGHT: u8 = 0;
+pub const FORM_HALF: u8 = 1; // up to a landing and back: it arrives at the edge it left from
+pub const FORM_HALF_FLIP: u8 = 2;
+pub const FORM_ROUND: u8 = 3; // round a post, and also back to that edge
+pub const FORM_ROUND_FLIP: u8 = 4;
+
+// A stair from this floor to the next over the rectangle i0, j0, i1, j1. `up` is the way one climbs, at first: 0 towards the back
 // (-j), 1 towards +i, 2 towards the front (+j), 3 towards -i. The floor above is open over the whole rectangle.
 #[derive(Clone, Copy)]
 pub struct Stair {
     pub rect: [f64; 4],
     pub up: u8,
+    pub form: u8,
+}
+
+impl Stair {
+    // Does it arrive at the edge it left from?
+    pub fn comes_back(&self) -> bool {
+        self.form != FORM_STRAIGHT
+    }
 }
 
 #[derive(Clone)]
@@ -131,6 +146,13 @@ impl HousePlan {
                     1
                 } else {
                     s.up
+                };
+                f.stairs[n].form = match s.form {
+                    FORM_HALF => FORM_HALF_FLIP,
+                    FORM_HALF_FLIP => FORM_HALF,
+                    FORM_ROUND => FORM_ROUND_FLIP,
+                    FORM_ROUND_FLIP => FORM_ROUND,
+                    form => form,
                 };
             }
         }
