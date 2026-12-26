@@ -110,7 +110,7 @@ fn eased(t: f64, slow: f64) -> f64 {
 fn colour(stuff: u8) -> Color {
     match stuff {
         breaking::SIDING => Color::rgb(174, 160, 138),
-        breaking::BRICK => Color::rgb(174, 142, 130),
+        breaking::BRICK => Color::rgb(170, 148, 138),
         _ => Color::rgb(190, 184, 174),
     }
 }
